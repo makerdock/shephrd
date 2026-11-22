@@ -1,0 +1,327 @@
+import express, { type Request, type Response } from 'express';
+import type { CloseResult, NewTabResult, ServerEvent, TabAgentKind, VerdictName } from '@shephrd/shared';
+import type { Fleet } from '../fleet.ts';
+import { HerdrError, closeTab, createTab, focusAgent, getSnapshot, promptAgent, readPane, sendKeys, startAgent } from '../herdr/client.ts';
+import { addPost, listPosts } from '../feed/store.ts';
+import { Pa, PaBusyError } from '../pa/pa.ts';
+import { parseSettings } from '../pa/settings.ts';
+import { paToolsRouter } from '../pa/tools.ts';
+import { PromptParser } from '../prompts/parse.ts';
+import { PromptChanged, answerPrompt } from '../prompts/answer.ts';
+import { checkImages, saveImages } from '../tabs/new-tab.ts';
+import { startProject } from '../hierarchy/projects.ts';
+import { Interviews } from '../alignment/interview.ts';
+import { Scheduler } from '../calendar/scheduler.ts';
+import { shephrdRouter } from './shephrd-routes.ts';
+import { mcpRouter } from './mcp-routes.ts';
+import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
+import { markActed } from '../workspace-agent/phase.ts';
+import { CorrectionError, VERDICTS } from '../triage/status-check.ts';
+
+/** Keys the UI may send to a blocked agent (approval menus, interrupts). */
+/** Harnesses a tab opened from the app can start. */
+const TAB_KINDS: readonly TabAgentKind[] = ['claude', 'codex', 'opencode'];
+
+const ALLOWED_KEYS = new Set(['enter', 'esc', 'tab', 'up', 'down', 'left', 'right', 'ctrl+c', 'shift+tab', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'y', 'n']);
+
+function fail(res: Response, err: unknown) {
+  const status = err instanceof HerdrError && err.code === 'socket' ? 503 : 500;
+  res.status(status).json({ error: (err as Error).message, code: (err as HerdrError).code });
+}
+
+export function apiRouter(fleet: Fleet) {
+  const r = express.Router();
+  /** You sent a Project or Session something: it's its turn now (workspace-agent/phase.ts). */
+  const actedOn = (paneId: string) => {
+    const o = fleet.orchestratorOf(paneId);
+    if (o) markActed(o.id);
+  };
+  // A new tab's first Message can carry images (base64, up to 8 × 10 MB); every other body stays small.
+  r.use('/workspaces/:id/tabs', express.json({ limit: '110mb' }));
+  r.use(express.json({ limit: '256kb' }));
+  const pa = new Pa((ev) => fleet.emit('event', ev), fleet);
+  const prompts = new PromptParser();
+
+  r.get('/state', (_req, res) => {
+    res.json(fleet.state);
+  });
+
+  // Server-Sent Events: state snapshots, new transcript messages, feed posts.
+  r.get('/events', (req: Request, res: Response) => {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    const send = (ev: ServerEvent) => res.write(`data: ${JSON.stringify(ev)}\n\n`);
+    send({ type: 'state', state: fleet.state });
+    const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
+    fleet.on('event', send);
+    req.on('close', () => {
+      clearInterval(ping);
+      fleet.off('event', send);
+    });
+  });
+
+  /** The app was opened: sync every Workspace's checkout with its remote and re-profile what moved (throttled). */
+  r.post('/workspaces/refresh', (_req, res) => {
+    fleet.refreshWorkspaces();
+    res.json({ ok: true });
+  });
+
+  /**
+   * A Workspace's logo, as its profile found it (`workspaces/profile.ts`). A repo's SVG is untrusted, so it is served
+   * sandboxed: opened directly, it can't run script on this origin.
+   */
+  r.get('/workspaces/:id/logo', (req, res) => {
+    const logo = fleet.workspaceLogo(req.params.id);
+    if (!logo) return void res.status(404).json({ error: 'no logo' });
+    res.set({
+      'Content-Type': logo.type,
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, max-age=31536000, immutable',
+    });
+    res.sendFile(logo.file);
+  });
+
+  r.get('/agents/:paneId/content', async (req, res) => {
+    try {
+      const content = await fleet.content(req.params.paneId);
+      if (!content) return void res.status(404).json({ error: 'agent not found' });
+      res.json(content);
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.get('/agents/:paneId/screen', async (req, res) => {
+    try {
+      res.json({ text: await readPane(req.params.paneId, Number(req.query.lines ?? 120)) });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** The choice a blocked agent is waiting on, parsed through acpx (`PanePrompt`). Poll it: `parsing` until done. */
+  r.get('/agents/:paneId/prompt', async (req, res) => {
+    const agent = fleet.channel(req.params.paneId);
+    if (!agent) return void res.status(404).json({ error: 'agent not found' });
+    if (agent.status !== 'blocked') {
+      prompts.forget(req.params.paneId);
+      return void res.json({ status: 'ready', prompt: null });
+    }
+    try {
+      res.json(await prompts.prompt(req.params.paneId));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.post('/agents/:paneId/prompt', async (req, res) => {
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!text) return void res.status(400).json({ error: 'text is required' });
+    // Workers (stamped panes) can be messaged too: "@ a todo to talk to the subagent working on it".
+    if (!fleet.channel(req.params.paneId) && !fleet.herdrAgent(req.params.paneId)) return void res.status(404).json({ error: 'agent not found' });
+    try {
+      await promptAgent(req.params.paneId, text);
+      actedOn(req.params.paneId);
+      res.json({ ok: true });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /**
+   * Answer a blocked agent's prompt: `{optionIndex}` or `{text}`, with `expect` = the question the app showed.
+   * Moves the cursor with arrows and presses Enter (prompts/answer.ts). 409 when the prompt changed.
+   */
+  r.post('/agents/:paneId/prompt/answer', async (req, res) => {
+    const { optionIndex, text, expect } = req.body ?? {};
+    try {
+      const out = await answerPrompt(prompts, req.params.paneId, { optionIndex, text, expect });
+      actedOn(req.params.paneId);
+      res.json(out);
+    } catch (err) {
+      if (err instanceof PromptChanged) return void res.status(409).json({ error: err.message });
+      fail(res, err);
+    }
+  });
+
+  r.post('/agents/:paneId/keys', async (req, res) => {
+    const keys: unknown = req.body?.keys;
+    if (!Array.isArray(keys) || keys.length === 0 || !keys.every((k) => typeof k === 'string' && ALLOWED_KEYS.has(k))) {
+      return void res.status(400).json({ error: `keys must be a subset of ${[...ALLOWED_KEYS].join(', ')}` });
+    }
+    try {
+      await sendKeys(req.params.paneId, keys as string[]);
+      actedOn(req.params.paneId);
+      res.json({ ok: true });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.post('/agents/:paneId/focus', async (req, res) => {
+    try {
+      await focusAgent(req.params.paneId);
+      res.json({ ok: true });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** `{checkId, verdict}`: the Verdict chip's "wrong" control. Logs the correction and returns the updated Verdict. */
+  r.post('/orchestrators/:id/verdict/correction', (req, res) => {
+    const checkId = typeof req.body?.checkId === 'string' ? req.body.checkId : '';
+    const verdict = req.body?.verdict as VerdictName;
+    if (!checkId || !VERDICTS.includes(verdict)) {
+      return void res.status(400).json({ error: `expected {checkId, verdict: ${VERDICTS.join(' | ')}}` });
+    }
+    try {
+      res.json(fleet.statusChecks.correct(req.params.id, checkId, verdict));
+    } catch (err) {
+      res.status(err instanceof CorrectionError ? 409 : 500).json({ error: (err as Error).message });
+    }
+  });
+
+  /**
+   * `{text}`: a Message from the Group chat's `@name` straight to the Orchestrator's Lead agent, bypassing the PA. The
+   * web resolves `@name` to the tab id; it's logged in the Group chat as yours, so the conversation there reads whole.
+   */
+  r.post('/orchestrators/:id/message', async (req, res) => {
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!text) return void res.status(400).json({ error: 'text is required' });
+    const o = fleet.state.workspaces.flatMap((w) => w.orchestrators).find((x) => x.id === req.params.id);
+    if (!o) return void res.status(404).json({ error: 'Orchestrator not found' });
+    try {
+      await promptAgent(o.leadPaneId, text);
+      const post = addPost({ workspaceId: o.workspaceId, kind: 'message', paneId: o.leadPaneId, orchestratorId: o.id, author: 'You', role: 'you', text, detail: null });
+      fleet.emit('event', { type: 'feed', post });
+      res.json({ ok: true });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /**
+   * `{kind, prompt, images?}` → `NewTabResult`: a new herdr tab in the Workspace's root, labelled from `prompt`, with an
+   * agent started in it (it is an Orchestrator once herdr detects the agent). `prompt` is sent as its first Message,
+   * with the saved images' paths after it. The agent gets a name no other agent has, since herdr refuses a taken one.
+   * The tab is closed again if the agent fails to start, so no bare shell tab is left behind.
+   */
+  r.post('/workspaces/:id/tabs', async (req, res) => {
+    const ws = fleet.state.workspaces.find((w) => w.id === req.params.id);
+    if (!ws) return void res.status(404).json({ error: 'Workspace not found' });
+    const kind = req.body?.kind as TabAgentKind;
+    if (!TAB_KINDS.includes(kind)) return void res.status(400).json({ error: `kind must be one of ${TAB_KINDS.join(', ')}` });
+    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+    if (!prompt) return void res.status(400).json({ error: 'prompt is required' });
+    let images;
+    try {
+      images = checkImages(req.body?.images);
+    } catch (err) {
+      return void res.status(400).json({ error: (err as Error).message });
+    }
+    try {
+      const imagePaths = await saveImages(images);
+      // startProject closes the tab again if the agent fails to start.
+      const result: NewTabResult = await startProject(ws, kind, prompt, imagePaths);
+      res.json(result);
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** The Close check alone (`CloseCheck`), closing nothing. */
+  r.get('/orchestrators/:id/close-check', async (req, res) => {
+    const o = fleet.orchestrators().find((x) => x.id === req.params.id);
+    if (!o) return void res.status(404).json({ error: 'Orchestrator not found' });
+    try {
+      res.json(await fleet.closeCheck(o));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /**
+   * `{force?}` → `CloseResult`. Without `force`, the Close check runs first (`tabs/close-check.ts`) and any `warn`
+   * finding pauses the close: `{closed: false, check}`, nothing closed. `force` closes without checking.
+   */
+  r.post('/orchestrators/:id/close', async (req, res) => {
+    const o = fleet.orchestrators().find((x) => x.id === req.params.id);
+    if (!o) return void res.status(404).json({ error: 'Orchestrator not found' });
+    try {
+      const check = req.body?.force === true ? null : await fleet.closeCheck(o);
+      if (check?.findings.some((f) => f.severity === 'warn')) {
+        const paused: CloseResult = { closed: false, check };
+        return void res.json(paused);
+      }
+      await closeTab(o.id);
+      const closed: CloseResult = { closed: true, check };
+      res.json(closed);
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.get('/workspaces/:id/feed', (req, res) => {
+    const before = req.query.before ? Number(req.query.before) : undefined;
+    res.json(listPosts(req.params.id, before));
+  });
+
+  // ---- PA: one global chat, reachable from any Workspace ----------------------
+
+  r.get('/pa', (_req, res) => {
+    res.json(pa.chat());
+  });
+
+  /**
+   * `{text, workspaceId?, via?}` → the stored user message. The reply streams over SSE. `via: 'group-chat'` when it was
+   * typed in that Workspace's Group chat. Turns queue while the PA is busy; nothing is dropped.
+   */
+  r.post('/pa/messages', (req, res) => {
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!text) return void res.status(400).json({ error: 'text is required' });
+    const workspaceId = typeof req.body?.workspaceId === 'string' ? req.body.workspaceId : null;
+    const ws = fleet.state.workspaces.find((w) => w.id === workspaceId) ?? null;
+    const via = req.body?.via === 'group-chat' && ws ? 'group-chat' : undefined;
+    res.json(pa.send(text, ws, 'prompted', via));
+  });
+
+  /** `PaSettings` → the new `PaStatus`. 409 while a turn is in flight or queued. */
+  r.put('/pa/settings', (req, res) => {
+    const settings = parseSettings(req.body);
+    if (!settings) return void res.status(400).json({ error: 'expected {agent: "claude" | "codex" | null, model: string | null}' });
+    try {
+      res.json(pa.setSettings(settings));
+    } catch (err) {
+      res.status(err instanceof PaBusyError ? 409 : 500).json({ error: (err as Error).message });
+    }
+  });
+
+  // Shephrd's tools, called by the PA through its MCP server (pa/mcp.ts).
+  r.use('/pa/tools', paToolsRouter(fleet, () => pa.origin()));
+
+  // Shephrd's hierarchy, calendar and voice interviews (app), and the supervisor tools (shephrd MCP server).
+  const emit = (ev: ServerEvent) => fleet.emit('event', ev);
+  const interviews = new Interviews(emit);
+  const scheduler = new Scheduler(fleet, interviews, emit);
+  scheduler.start();
+  // The headless Workspace agent, ledger, recall and the "Needs you" feed (workspace-agent/).
+  r.use(workspaceAgentRouter(fleet, prompts));
+  r.use(shephrdRouter(fleet, interviews, scheduler));
+  r.use('/mcp', mcpRouter(fleet, interviews, scheduler));
+
+  r.post('/pa/cancel', async (_req, res) => {
+    try {
+      await pa.cancel();
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  return r;
+}

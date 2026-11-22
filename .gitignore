@@ -1,0 +1,9 @@
+node_modules
+dist
+dev-dist
+*.log
+.DS_Store
+.env*
+mac/.build
+mac/build
+*.xcuserstate

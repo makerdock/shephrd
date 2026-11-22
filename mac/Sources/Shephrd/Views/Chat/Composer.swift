@@ -1,0 +1,181 @@
+import SwiftUI
+
+/// Message box with a mic and a send button. Typing `@` lists `mentionables`; picking one makes the next send go to
+/// that agent's pane (a Worker, or another Project's agent) instead of the chat's own agent.
+struct Composer: View {
+    var placeholder: String
+    var hint: String
+    var mentionables: [Mentionable]
+    /// While a prompt card without free text is open: the box only says "Answer the question above".
+    var disabled = false
+    /// Picking a mention writes `@name` into the text instead of retargeting the send (the Workspace agent reads it).
+    var mentionInsertsText = false
+    /// Text to put in the box (a suggestion chip); `onPrefillUsed` clears it in the store.
+    var prefill: String? = nil
+    var onPrefillUsed: (() -> Void)? = nil
+    /// A bar above the box ("Replying to …").
+    var accessory: AnyView? = nil
+    var onSend: (String, Mentionable?) -> Void
+    var onMic: (() -> Void)?
+
+    @State private var text = ""
+    @State private var target: Mentionable?
+    @State private var highlighted = 0
+    @FocusState private var focused: Bool
+
+    /// The `@word` being typed at the end of the text, if any.
+    private var mentionQuery: String? {
+        guard let last = text.split(separator: " ", omittingEmptySubsequences: false).last, last.hasPrefix("@") else { return nil }
+        return String(last.dropFirst())
+    }
+
+    private var matches: [Mentionable] {
+        guard let q = mentionQuery?.lowercased() else { return [] }
+        let list = q.isEmpty ? mentionables : mentionables.filter {
+            $0.label.lowercased().contains(q) || $0.detail.lowercased().contains(q)
+        }
+        return Array(list.prefix(8))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let accessory { accessory }
+            ZStack(alignment: .bottomLeading) {
+                box
+                if !matches.isEmpty {
+                    mentionList.offset(y: -64).zIndex(1)
+                }
+            }
+            Text(hint).font(Theme.font(12)).foregroundStyle(Theme.textFaint).padding(.leading, 16)
+        }
+        .onAppear(perform: usePrefill)
+        .onChange(of: prefill) { usePrefill() }
+    }
+
+    private func usePrefill() {
+        guard let prefill, !prefill.isEmpty else { return }
+        text = prefill
+        focused = true
+        onPrefillUsed?()
+    }
+
+    private var box: some View {
+        HStack(spacing: 10) {
+            if let target {
+                HStack(spacing: 4) {
+                    Text("@\(target.label)").font(Theme.font(12, .medium)).foregroundStyle(Theme.accent).lineLimit(1)
+                    Button { self.target = nil } label: {
+                        Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.text)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(Capsule().fill(Theme.accent.opacity(0.15)))
+                .frame(maxWidth: 220)
+            }
+            TextField("", text: $text, prompt: Text(target == nil ? placeholder : "Message \(target!.label)…").foregroundStyle(Theme.textFaint), axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(Theme.font(14.5))
+                .foregroundStyle(Theme.textStrong)
+                .lineLimit(1...6)
+                .focused($focused)
+                .disabled(disabled)
+                .onSubmit(submit)
+                .onKeyPress(.upArrow) { moveHighlight(-1) }
+                .onKeyPress(.downArrow) { moveHighlight(1) }
+                .onKeyPress(.tab) { pickHighlighted() }
+                .onChange(of: mentionQuery) { highlighted = 0 }
+            if let onMic {
+                Button(action: onMic) {
+                    Image(systemName: "mic").font(.system(size: 12)).foregroundStyle(Theme.text)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Theme.ink3))
+                }
+                .buttonStyle(.plain)
+                .help("Voice mode: the agent interviews you, one question at a time")
+            }
+            Button(action: submit) {
+                Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textStrong)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Theme.page))
+                    .overlay(Circle().strokeBorder(Theme.textStrong.opacity(0.85), lineWidth: 1.5))
+            }
+            .buttonStyle(.plain)
+            .disabled(disabled)
+            .opacity(disabled ? 0.4 : 1)
+            .keyboardShortcut(.return, modifiers: .command)
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 9)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.raised.opacity(0.75)))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.lineFaint))
+        .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+    }
+
+    private var mentionList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(matches.enumerated()), id: \.element.id) { i, m in
+                Button { pick(m) } label: {
+                    HStack(spacing: 10) {
+                        Text("@").font(Theme.mono(12, .medium)).foregroundStyle(Theme.textFaint)
+                        Text(m.label).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text(m.detail).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(i == highlighted ? Theme.ink3 : .clear))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(5)
+        .frame(width: 440)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.raised))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+        .shadow(color: .black.opacity(0.4), radius: 16, y: 8)
+        .alignmentGuide(.bottom) { d in d[.bottom] }
+    }
+
+    private func moveHighlight(_ delta: Int) -> KeyPress.Result {
+        guard !matches.isEmpty else { return .ignored }
+        highlighted = (highlighted + delta + matches.count) % matches.count
+        return .handled
+    }
+
+    private func pickHighlighted() -> KeyPress.Result {
+        guard !matches.isEmpty else { return .ignored }
+        pick(matches[min(highlighted, matches.count - 1)])
+        return .handled
+    }
+
+    private func pick(_ m: Mentionable) {
+        if mentionInsertsText {
+            var words = text.split(separator: " ", omittingEmptySubsequences: false)
+            if words.last?.hasPrefix("@") == true { words.removeLast() }
+            text = (words + ["@\(m.label) "]).joined(separator: " ").trimmingCharacters(in: .init(charactersIn: " ")) + " "
+            focused = true
+            return
+        }
+        target = m
+        // Drop the `@query` being typed; the target chip shows who it goes to.
+        var words = text.split(separator: " ", omittingEmptySubsequences: false)
+        if words.last?.hasPrefix("@") == true { words.removeLast() }
+        text = words.joined(separator: " ")
+        focused = true
+    }
+
+    private func submit() {
+        if !matches.isEmpty {
+            pick(matches[min(highlighted, matches.count - 1)])
+            return
+        }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        onSend(t, target)
+        text = ""
+        target = nil
+    }
+}

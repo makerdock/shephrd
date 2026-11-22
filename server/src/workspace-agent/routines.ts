@@ -1,0 +1,218 @@
+import { randomUUID } from 'node:crypto';
+import { query } from '@anthropic-ai/claude-agent-sdk';
+import type { Orchestrator, Routine } from '@shephrd/shared';
+import type { Fleet } from '../fleet.ts';
+import { db } from '../store/db.ts';
+import type { Activity } from './activity.ts';
+import type { WorkspaceAgents } from './agent.ts';
+import { prInfo } from './attention.ts';
+import { remember } from './ledger.ts';
+import { stillRunning } from './phase.ts';
+import { readAgentText } from './sessions.ts';
+
+/**
+ * Routines: a yes/no check an orchestrator registers when it is waiting on something ("is PR #19 merged?", "has the
+ * dispatch run finished all 17 tickets?"), re-run by Shephrd on a timer instead of the agent polling or promising to
+ * look later. When a check comes back true, the Workspace agent gets a `[report]` to look at it again and act.
+ *
+ * - `pr-merged`: `gh pr view` only, no model. True when the PR merged; a PR closed without merging also fires (as
+ *   false-but-final) so nobody waits forever.
+ * - `question`: the cheapest model run that works: one tool-less Haiku turn (your Claude Code login, not persisted)
+ *   over the Session's recent conversation, live activity and plan, which must answer `{"answer": true|false, "why"}`.
+ *   Skipped while nothing changed in the Session since the last check, so an idle wait costs nothing.
+ * - Each routine runs every `everyMs` (≥ 1 min) until it fires, is cancelled, or expires (default 24 h; the agent is
+ *   told when one expires).
+ */
+
+db.exec(`CREATE TABLE IF NOT EXISTS routines (
+  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, status TEXT NOT NULL, next_at INTEGER NOT NULL, json TEXT NOT NULL
+)`);
+
+const TICK_MS = 30_000;
+const MIN_EVERY_MS = 60_000;
+const DEFAULT_TTL_MS = 24 * 3600_000;
+
+const save = (r: Routine) =>
+  db.prepare(`INSERT OR REPLACE INTO routines (id, workspace_id, status, next_at, json) VALUES (?, ?, ?, ?, ?)`).run(r.id, r.workspaceId, r.status, r.nextAt, JSON.stringify(r));
+
+export function listRoutines(workspaceId: string, activeOnly = false): Routine[] {
+  const rows = db
+    .prepare(`SELECT json FROM routines WHERE workspace_id = ? ${activeOnly ? `AND status = 'active'` : ''} ORDER BY next_at DESC LIMIT 50`)
+    .all(workspaceId) as { json: string }[];
+  return rows.map((r) => JSON.parse(r.json) as Routine);
+}
+
+export function getRoutine(id: string): Routine | null {
+  const row = db.prepare(`SELECT json FROM routines WHERE id = ?`).get(id) as { json: string } | undefined;
+  return row ? (JSON.parse(row.json) as Routine) : null;
+}
+
+export interface NewRoutine {
+  workspaceId: string;
+  /** The Project it watches; null for a Workspace-wide question. */
+  orchestratorId: string | null;
+  title: string;
+  check: Routine['check'];
+  everyMin?: number;
+  hours?: number;
+  createdBy: string;
+}
+
+export function addRoutine(n: NewRoutine): Routine {
+  if (n.check.kind === 'pr-merged' && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/.test(n.check.prUrl)) throw new Error('check.prUrl must be a GitHub PR URL');
+  if (n.check.kind === 'question' && !n.check.question.trim()) throw new Error('check.question is required');
+  const now = Date.now();
+  const r: Routine = {
+    id: `rt-${randomUUID().slice(0, 8)}`,
+    workspaceId: n.workspaceId,
+    orchestratorId: n.orchestratorId,
+    title: n.title.slice(0, 120),
+    check: n.check,
+    everyMs: Math.max(MIN_EVERY_MS, Math.round((n.everyMin ?? 5) * 60_000)),
+    expiresAt: now + Math.max(0.1, n.hours ?? DEFAULT_TTL_MS / 3600_000) * 3600_000,
+    status: 'active',
+    // The first check runs on the next tick.
+    nextAt: now,
+    createdAt: now,
+    createdBy: n.createdBy,
+    checks: 0,
+    last: null,
+  };
+  save(r);
+  remember({ kind: 'note', ref: r.id, workspaceId: r.workspaceId, text: `Routine "${r.title}" added by ${r.createdBy}: ${describeCheck(r)}` });
+  return r;
+}
+
+export function cancelRoutine(id: string): Routine | null {
+  const r = getRoutine(id);
+  if (!r || r.status !== 'active') return r;
+  r.status = 'cancelled';
+  save(r);
+  return r;
+}
+
+export const describeCheck = (r: Routine) => (r.check.kind === 'pr-merged' ? `is ${r.check.prUrl} merged?` : r.check.question);
+
+/** The model's reply: `{"answer": true|false, "why": "..."}`, possibly inside a code fence or with words around it. */
+export function readVerdict(text: string): { answer: boolean; why: string } | null {
+  const m = text.match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try {
+    const j = JSON.parse(m[0]);
+    if (typeof j.answer !== 'boolean') return null;
+    return { answer: j.answer, why: typeof j.why === 'string' ? j.why.slice(0, 300) : '' };
+  } catch {
+    return null;
+  }
+}
+
+/** One check's outcome; `final` ends the routine. `fingerprint` is the Session state a question check read. */
+interface CheckResult {
+  answer: boolean;
+  final: boolean;
+  why: string;
+  fingerprint?: string | null;
+}
+
+export class Routines {
+  private fleet: Fleet;
+  private agents: WorkspaceAgents;
+  private activity: Activity;
+  private running = false;
+
+  constructor(fleet: Fleet, agents: WorkspaceAgents, activity: Activity) {
+    this.fleet = fleet;
+    this.agents = agents;
+    this.activity = activity;
+    setInterval(() => void this.tick(), TICK_MS);
+  }
+
+  private async tick() {
+    if (this.running) return;
+    this.running = true;
+    try {
+      const due = db.prepare(`SELECT json FROM routines WHERE status = 'active' AND next_at <= ?`).all(Date.now()) as { json: string }[];
+      // One at a time: each may make a model call.
+      for (const row of due) await this.run(JSON.parse(row.json) as Routine).catch((err) => console.error('[routines] check failed:', (err as Error).message));
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async run(r: Routine) {
+    const now = Date.now();
+    if (now >= r.expiresAt) {
+      r.status = 'expired';
+      save(r);
+      this.ping(r, `Routine "${r.title}" [${r.id}] expired after ${r.checks} checks without becoming true (${describeCheck(r)}). Look at it again if it still matters.`);
+      return;
+    }
+    r.nextAt = now + r.everyMs;
+    const o = r.orchestratorId ? this.fleet.orchestrators().find((x) => x.id === r.orchestratorId) : undefined;
+    const result = r.check.kind === 'pr-merged' ? await this.checkPr(r.check.prUrl) : await this.checkQuestion(r, r.check.question, o);
+    r.checks++;
+    if (result) r.last = { at: now, answer: result.answer, why: result.why, fingerprint: result.fingerprint ?? r.last?.fingerprint ?? null };
+    if (result?.final) {
+      r.status = 'fired';
+      save(r);
+      this.ping(
+        r,
+        `Routine "${r.title}" [${r.id}] is ${result.answer ? 'TRUE' : 'settled (false)'}: ${result.why}${o ? ` — ${o.session ? 'Session' : 'Project'} "${o.name}" [${o.id}]` : ''}. Look at it again and act: close the Session, tell the user, or start the next step.`,
+      );
+      return;
+    }
+    save(r);
+  }
+
+  private ping(r: Routine, text: string) {
+    remember({ kind: 'report', ref: r.id, workspaceId: r.workspaceId, text });
+    this.agents.get(r.workspaceId).report(text);
+  }
+
+  private async checkPr(url: string): Promise<CheckResult | null> {
+    const pr = await prInfo(url);
+    if (!pr) return null;
+    if (pr.state === 'merged') return { answer: true, final: true, why: `${pr.repo}#${pr.number} "${pr.title}" merged` };
+    if (pr.state === 'closed') return { answer: false, final: true, why: `${pr.repo}#${pr.number} was closed without merging` };
+    return { answer: false, final: false, why: `${pr.repo}#${pr.number} is ${pr.state}, checks ${pr.checks ?? 'none'}` };
+  }
+
+  /** What the model reads: the Session's state, plan, live activity and recent conversation. Also the change fingerprint. */
+  private async context(o: Orchestrator) {
+    const transcript = (await readAgentText(this.fleet, o.leadPaneId, 16)).slice(-6000);
+    const todos = o.plan?.waves.flatMap((w) => w.todos) ?? [];
+    const activity = this.activity.recent(o.id, 10, 6 * 3600_000).map((l) => `${new Date(l.at).toISOString().slice(11, 16)} ${l.who}: ${l.text}`);
+    const facts = [
+      `Agent "${o.name}" — status ${o.status}${o.needsYou ? ', blocked on the user' : ''}`,
+      `Still running: ${stillRunning(o) ?? 'no'}`,
+      o.plan ? `Plan "${o.plan.title}": ${o.plan.status}, ${todos.filter((t) => t.status === 'merged').length}/${todos.length} todos merged, PRs ${o.plan.pullRequests.map((p) => `#${p.number} ${p.state}`).join(', ') || 'none'}` : 'No plan reported',
+      `Workers: ${o.spawned.map((w) => `${w.role} ${w.status}`).join(', ') || 'none'}`,
+    ].join('\n');
+    const fingerprint = `${o.status}|${o.lastActivityAt}|${todos.filter((t) => t.status === 'merged').length}|${o.spawned.map((w) => w.status).join(',')}|${activity.at(-1) ?? ''}`;
+    return { text: `${facts}\n\nLive activity (newest last):\n${activity.join('\n') || 'none'}\n\nRecent conversation:\n${transcript}`, fingerprint };
+  }
+
+  private async checkQuestion(r: Routine, question: string, o: Orchestrator | undefined): Promise<CheckResult | null> {
+    if (r.orchestratorId && !o) return { answer: false, final: true, why: 'the tab it watched is gone' };
+    const ctx = o ? await this.context(o) : { text: 'No session context.', fingerprint: `${Math.floor(Date.now() / 3600_000)}` };
+    // Nothing moved since the last check: the answer can't have changed, so don't spend a model call.
+    if (r.last && r.last.fingerprint === ctx.fingerprint) return null;
+    let out = '';
+    try {
+      const q = query({
+        prompt:
+          `You check one condition for a supervisor of coding agents. Answer ONLY with JSON: {"answer": true|false, "why": "<one short sentence citing the evidence>"}. ` +
+          `Answer true only if the context clearly shows the condition holds; if unsure, false. A turn ending is not the work being done.\n\n` +
+          `Condition: ${question}\n\nContext:\n${ctx.text}`,
+        options: { model: 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [] },
+      });
+      for await (const m of q) if (m.type === 'result' && m.subtype === 'success') out = m.result;
+    } catch (err) {
+      console.error('[routines] model check failed:', (err as Error).message);
+      return null;
+    }
+    const v = readVerdict(out);
+    if (!v) return { answer: false, final: false, why: 'unreadable answer', fingerprint: null };
+    return { ...v, final: v.answer, fingerprint: ctx.fingerprint };
+  }
+}

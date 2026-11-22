@@ -1,0 +1,308 @@
+import net from 'node:net';
+import { EventEmitter } from 'node:events';
+import { config } from '../config.ts';
+import type { HerdrSnapshot } from './types.ts';
+
+/**
+ * Minimal client for herdr's socket API.
+ *
+ * Wire format: newline-delimited JSON. Each request opens its own connection and gets a single
+ * `{id, result}` or `{id, error}` line back; `events.subscribe` keeps its connection open and
+ * streams `{event, data}` lines after `subscription_started`.
+ */
+
+export class HerdrError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+let seq = 0;
+
+export function request<T = unknown>(
+  method: string,
+  params: Record<string, unknown> = {},
+  timeoutMs = 10_000,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const id = `shephrd:${++seq}`;
+    const sock = net.createConnection(config.herdrSocket);
+    let buf = '';
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      sock.destroy();
+      fn();
+    };
+    const timer = setTimeout(
+      () => finish(() => reject(new HerdrError('timeout', `herdr ${method} timed out`))),
+      timeoutMs,
+    );
+    sock.on('connect', () => sock.write(JSON.stringify({ id, method, params }) + '\n'));
+    // Decode as a stream: a multi-byte character split across two chunks must not become U+FFFD (it garbled "—").
+    sock.setEncoding('utf8');
+    sock.on('data', (chunk: string) => {
+      buf += chunk;
+      let nl: number;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (!line.trim()) continue;
+        const msg = JSON.parse(line);
+        if (msg.id !== id) continue;
+        if (msg.error) {
+          const code = msg.error.code ?? 'error';
+          finish(() => reject(new HerdrError(code, msg.error.message ?? code)));
+        } else {
+          finish(() => resolve(msg.result as T));
+        }
+      }
+    });
+    sock.on('error', (err) => finish(() => reject(new HerdrError('socket', err.message))));
+    sock.on('close', () =>
+      finish(() => reject(new HerdrError('closed', `herdr closed the connection during ${method}`))),
+    );
+  });
+}
+
+export async function getSnapshot(): Promise<HerdrSnapshot> {
+  const res = await request<{ snapshot: HerdrSnapshot }>('session.snapshot');
+  return res.snapshot;
+}
+
+export async function readPane(paneId: string, lines = 200): Promise<string> {
+  const res = await request<{ read: { text: string } }>('pane.read', {
+    pane_id: paneId,
+    source: 'recent_unwrapped',
+    lines,
+  });
+  return res.read.text;
+}
+
+export async function promptAgent(paneId: string, text: string): Promise<void> {
+  await request('agent.prompt', { target: paneId, text });
+}
+
+/**
+ * Key presses into a pane. Uses `pane.send_keys`, not `agent.send_keys`: herdr's agent-level call refuses a blocked
+ * agent (`agent_blocked`), and answering a blocked agent's prompt (approval menus, folder trust) is what this is for.
+ */
+export async function sendKeys(paneId: string, keys: string[]): Promise<void> {
+  await request('pane.send_keys', { pane_id: paneId, keys });
+}
+
+export async function focusAgent(paneId: string): Promise<void> {
+  await request('agent.focus', { target: paneId });
+}
+
+/** `tab.create`: a new tab in a workspace, holding one shell pane (its root pane). */
+export async function createTab(workspaceId: string, cwd: string | null, label: string | null): Promise<{ tabId: string; paneId: string }> {
+  const res = await request<{ tab: { tab_id: string }; root_pane: { pane_id: string } }>('tab.create', { workspace_id: workspaceId, cwd, label, focus: false });
+  return { tabId: res.tab.tab_id, paneId: res.root_pane.pane_id };
+}
+
+/** `tab.close`: closes the tab and every pane in it, agents included. */
+export async function closeTab(tabId: string): Promise<void> {
+  await request('tab.close', { tab_id: tabId });
+}
+
+/**
+ * `agent.start` in a pane sitting at its shell prompt, then poll `agent.get` until herdr has detected that agent and
+ * reports it ready for input. Over the socket `agent.start` returns as soon as it launches the agent (the CLI does the
+ * waiting itself), and a prompt sent before the agent is detected fails with `agent_not_ready`. `agent.wait` alone
+ * doesn't do: the bare shell already counts as idle.
+ */
+export async function startAgent(paneId: string, kind: string, name: string, timeoutMs = 60_000, args: string[] = []): Promise<void> {
+  await request('agent.start', { pane_id: paneId, kind, name, timeout_ms: timeoutMs, ...(args.length ? { args } : {}) }, timeoutMs + 5_000);
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const res = await request<{ agent: { agent?: string | null; interactive_ready?: boolean; agent_status?: string } }>('agent.get', { target: paneId }).catch(() => null);
+    if (res?.agent.agent === kind && res.agent.interactive_ready) return;
+    // Started but waiting on you (Claude Code's folder-trust prompt, a login): it's up. The first Message waits for it
+    // (deliverWhenReady) and the app shows the prompt as a card, so don't hold the request for the full timeout.
+    if (res?.agent.agent === kind && res.agent.agent_status === 'blocked') return;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new HerdrError('timeout', `${kind} didn't become ready in ${Math.round(timeoutMs / 1000)} s`);
+}
+
+/** Topology events that can change what the snapshot looks like. */
+const TOPOLOGY_EVENTS = [
+  'workspace.created',
+  'workspace.updated',
+  'workspace.renamed',
+  'workspace.closed',
+  'worktree.created',
+  'worktree.opened',
+  'worktree.removed',
+  'tab.created',
+  'tab.closed',
+  'tab.renamed',
+  'tab.moved',
+  'pane.created',
+  'pane.closed',
+  'pane.updated',
+  'pane.moved',
+  'pane.exited',
+  'pane.agent_detected',
+];
+
+/**
+ * Long-lived subscription to herdr topology events with automatic reconnect.
+ * Emits `change` for every event, `connected` / `disconnected` on link changes.
+ */
+export class HerdrWatcher extends EventEmitter {
+  private sock: net.Socket | null = null;
+  private stopped = false;
+  private retryMs = 1000;
+
+  start() {
+    this.connect();
+  }
+
+  stop() {
+    this.stopped = true;
+    this.sock?.destroy();
+  }
+
+  private connect() {
+    if (this.stopped) return;
+    const sock = net.createConnection(config.herdrSocket);
+    this.sock = sock;
+    let buf = '';
+    sock.on('connect', () => {
+      sock.write(
+        JSON.stringify({
+          id: 'shephrd:subscribe',
+          method: 'events.subscribe',
+          params: { subscriptions: TOPOLOGY_EVENTS.map((type) => ({ type })) },
+        }) + '\n',
+      );
+    });
+    // Decode as a stream: a multi-byte character split across two chunks must not become U+FFFD (it garbled "—").
+    sock.setEncoding('utf8');
+    sock.on('data', (chunk: string) => {
+      buf += chunk;
+      let nl: number;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (!line.trim()) continue;
+        let msg: { id?: string; result?: { type?: string }; error?: unknown; event?: string; data?: unknown };
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (msg.id === 'shephrd:subscribe') {
+          if (msg.result?.type === 'subscription_started') {
+            this.retryMs = 1000;
+            this.emit('connected');
+          }
+          continue;
+        }
+        if (msg.event) this.emit('change', msg.event, msg.data);
+      }
+    });
+    const retry = () => {
+      if (this.sock !== sock) return;
+      this.sock = null;
+      this.emit('disconnected');
+      if (this.stopped) return;
+      setTimeout(() => this.connect(), this.retryMs);
+      this.retryMs = Math.min(this.retryMs * 2, 15_000);
+    };
+    sock.on('error', retry);
+    sock.on('close', retry);
+  }
+}
+
+/**
+ * `pane.report_metadata`: writes string tokens onto a pane (Parent stamps, `shephrd_level`). They show up as
+ * `tokens` on the pane and its agent in the snapshot. herdr caps a pane at 16 tokens.
+ */
+export async function stampPane(paneId: string, tokens: Record<string, string>): Promise<void> {
+  await request('pane.report_metadata', { pane_id: paneId, source: 'shephrd', tokens });
+}
+
+/** `pane.send_text`: literal text into a pane, no Enter. Works while the agent is blocked (free-text answers). */
+export async function sendText(paneId: string, text: string): Promise<void> {
+  await request('pane.send_text', { pane_id: paneId, text });
+}
+
+/**
+ * Send an agent its first Message once it can take one. A fresh agent may first block on a prompt only you can answer
+ * (Claude Code asks whether to trust a new folder); a prompt sent then is refused (`agent_blocked`) and lost. This waits,
+ * in the background, until the agent is idle, then sends it. Gives up after `timeoutMs` (default 30 min) and logs why.
+ */
+export function deliverWhenReady(paneId: string, text: string, timeoutMs = 30 * 60_000): void {
+  const deadline = Date.now() + timeoutMs;
+  const tick = async () => {
+    const res = await request<{ agent: { agent_status?: string; interactive_ready?: boolean } }>('agent.get', { target: paneId }).catch(() => null);
+    if (!res) return console.error(`[deliver] ${paneId} is gone; its first message was not sent`);
+    const st = res.agent.agent_status;
+    if ((st === 'idle' || st === 'done') && res.agent.interactive_ready !== false) {
+      try {
+        await promptAgent(paneId, text);
+        return;
+      } catch (err) {
+        if ((err as HerdrError).code !== 'agent_blocked' && (err as HerdrError).code !== 'agent_not_ready') {
+          return console.error(`[deliver] ${paneId}: ${(err as Error).message}`);
+        }
+      }
+    }
+    if (Date.now() > deadline) return console.error(`[deliver] ${paneId} never became ready; its first message was not sent`);
+    setTimeout(() => void tick(), 1500);
+  };
+  void tick();
+}
+
+export interface CreatedWorktree {
+  workspaceId: string;
+  /** The worktree's checkout path. */
+  path: string;
+  branch: string | null;
+  /** The new workspace's first pane (its shell), where the session's agent starts. */
+  paneId: string;
+  tabId: string;
+}
+
+/**
+ * `worktree.create`: a git worktree on a new branch, opened as its own herdr workspace. `trust_repository` pre-trusts
+ * it for the agent harness, so Claude Code starts without the folder-trust prompt.
+ */
+export async function createWorktree(opts: { workspaceId: string; branch: string; base: string; label: string }): Promise<CreatedWorktree> {
+  const res = await request<{ workspace: { workspace_id: string }; worktree: { checkout_path: string; branch?: string | null } }>(
+    'worktree.create',
+    { workspace_id: opts.workspaceId, branch: opts.branch, base: opts.base, label: opts.label, trust_repository: true, focus: false },
+    60_000,
+  );
+  const workspaceId = res.workspace.workspace_id;
+  // The new workspace opens with one tab holding one shell pane.
+  for (let i = 0; i < 20; i++) {
+    const snap = await getSnapshot();
+    const pane = snap.panes.find((p) => p.workspace_id === workspaceId);
+    if (pane) return { workspaceId, path: res.worktree.checkout_path, branch: res.worktree.branch ?? opts.branch, paneId: pane.pane_id, tabId: pane.tab_id };
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new HerdrError('timeout', `worktree workspace ${workspaceId} has no pane`);
+}
+
+/** `worktree.remove`: removes the checkout and closes its workspace. Without `force` git refuses a dirty worktree. */
+export async function removeWorktree(workspaceId: string, force = false): Promise<void> {
+  await request('worktree.remove', { workspace_id: workspaceId, force }, 60_000);
+}
+
+/** `workspace.close`: closes a herdr workspace and every pane in it (the worktree checkout stays on disk). */
+export async function closeWorkspace(workspaceId: string): Promise<void> {
+  await request('workspace.close', { workspace_id: workspaceId });
+}
+
+/** `tab.rename`. */
+export async function renameTab(tabId: string, label: string): Promise<void> {
+  await request('tab.rename', { tab_id: tabId, label });
+}

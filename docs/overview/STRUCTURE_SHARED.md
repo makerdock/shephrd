@@ -1,0 +1,46 @@
+# STRUCTURE: packages/shared
+
+The wire contract between server and web. It is type-only: import it with `import type` so nothing ships at runtime.
+The one exception is `REVIVE_REQUEST` (`src/revive.ts`), the Revive request's verbatim text: the web's Revive panel and the
+PA's `send_revive_request` tool both send it, so it lives here once. Keep its text verbatim. Add no other runtime values.
+
+| Type | Meaning |
+|---|---|
+| `AgentStatus` | herdr lifecycle: `idle`, `working`, `blocked`, `done`, `unknown`. |
+| `Agent` | One unstamped agent pane (a Lead or Co-located agent). `paneId` addresses it for content, prompts and keys. `handle` is what you type after `@` to message it in its channel. |
+| `Orchestrator` | One tab = one channel. `id` is the herdr tab id. `agents[]` is leftmost-first, so `agents[0]` is the Lead agent and `leadPaneId` is its pane. `spawnCount` counts its Spawned agents and `spawned[]` lists them (`SpawnedAgent`: pane, kind, role, status); `needsYou` is true when the Lead or any Spawned agent is blocked. `verdict` is the latest Status check's, absent until the first check. |
+| `Verdict` / `VerdictName` / `VerdictSource` / `LayaAnswer` | A Status check's result: the Verdict (`progressing`, `needs-you`, `stalled`, `run-done`, `resting`), its `confidence`, its `source` (`laya` or `fact`) with the `fact` in words, Laya's raw `LayaAnswer` (per-Verdict probabilities and `asksYou`), and your `correction`. `checkId` names the logged check. |
+| `LayaStatus` | `FleetState.laya`: `idle`, `loading`, `ready` or `unavailable`, the `problem` in words, and the `modelDir`. |
+| `SpawnCount` / `SpawnTally` | `Orchestrator.spawnCount`: live Spawned agents split into `planners` and `tasks`, each with `total`, `working` and `blocked`. `planners` is a `PlannerTally`: its `inProcess` counts planners from the Lead agent's Planner declaration, which are in `total` but have no status. |
+| `UnattributedCount` | `Workspace.unattributed`: agents with no known Orchestrator, kept apart by kind: `unstamped` (in a Worktree workspace, no Parent stamp) and `parentGone` (stamp names a pane that no longer exists). Each is a `SpawnTally`. Never part of a Spawn count. |
+| `Workspace` | One herdr workspace (never a Worktree workspace): `orchestrators[]` in herdr tab order. `id` is the herdr workspace id. `unattributed` counts its repo's Unattributed agents. |
+| `WorkspaceProfile` | `Workspace.profile`: what the Workspace profiler read from the repo in the background: `state` (`syncing`, `profiling`, `ready`, `failed`), the project's `name` as people write it, a one-line `description`, the `github` `owner/repo`, `logoUrl` (same-origin, or null for initials), the `sha` it was read at and the latest `sync`. Absent when the Workspace is never profiled. |
+| `WorkspaceSync` | One sync of a Workspace's checkout with its remote at app start: `head` after it, `branch`, `upstream`, `ahead` / `behind`, `pulled` (commits fast-forwarded), and `note` (why it wasn't fetched or pulled). |
+| `FleetState` | Everything in the sidebar and rail, plus the herdr connection flag and Laya's status. |
+| `ChatMessage` / `ToolCall` | Transcript entries. `role: 'tool'` groups consecutive tool calls. |
+| `ChannelContent` | Either `transcript` (structured) or `terminal` (raw pane text). |
+| `TabAgentKind` / `NewTabImage` / `NewTabRequest` / `NewTabResult` | `POST /api/workspaces/:id/tabs`: the harness (`claude`, `codex`), the first Message (required; the tab is labelled from it) and optional base64 images; back come the herdr tab id and the agent's pane. |
+| `CloseCheck` / `CloseFinding` / `CloseResult` | The Close check before a tab is closed from the app. Each finding has a `kind` (`uncommitted`, `unpushed`, `open-pr`, `working`, `blocked`, `spawned`, `laya`), a `severity` (`warn` pauses the close, `info` never does), a line of text, and optional `detail` and `url`. `laya` carries Laya's P(unsaved) and P(pending), or the `problem` when it didn't run. `CloseResult.closed` is false when a warning paused the close. |
+| `PanePrompt` / `PromptOption` | `GET /api/agents/:paneId/prompt`: `parsing`, `failed` (with `error`), or `ready` with the parsed `prompt` (`question`, `options[]` of `{key, label, description}`, `freeText`), or `prompt: null` when the screen isn't waiting on a choice. `key` is the keystroke that picks the option. |
+| `FeedPost` / `FeedKind` | Group chat (#fleet-updates) Updates, keyed by `workspaceId`, naming their Orchestrator in `orchestratorId` (null on older rows). Posted kinds: `needs-you`, `run-done`, `progress`, `pr`, and the PA's announcements (`role: 'pa'`, with `origin`): `pa-command` (a fallback shell / herdr CLI command, in `detail`) and `pa-action` (a Message or Revive request it sent), and `message` (`role: 'you'`: your `@name` Message to one Orchestrator from the Group chat, #12). The rest only render older rows. |
+| `ServerEvent` | The SSE union: `state`, `messages`, `feed`, and the PA's `pa-status`, `pa-message` (whole message, new or replaced) and `pa-delta` (text appended to a streaming reply). |
+| `PaAgent` | The PA's harness: `claude` or `codex`. |
+| `PaMessage` | One PA chat turn (`user`, `assistant`, or `system`), with the `workspaceId` it was sent from, and the `streaming` / `error` flags. A reply carries its `tools` (`PaToolUse[]`: name, hint, `fallback`, status) and its turn's `origin`. `via: 'group-chat'` marks a turn typed in `workspaceId`'s Group chat (and its reply), which that Group chat shows too; `endedAt` is when a reply finished. |
+| `PaOrigin` | `prompted` (you asked) or `unprompted` (Fleet HQ woke the PA). Tags PA replies and the PA's Group chat posts. |
+| `PaStatus` | The PA's `agent`, `busy`, and `problem` (plain-words reason it can't run, e.g. acpx missing), plus `installed` harnesses, the `model` in use (null = harness default), the saved `settings`, `starting` (the acpx session is being set up) and the verbatim `standingInstructions`. |
+| `PaSettings` | `PUT /api/pa/settings` body and `<dataDir>/pa/settings.json`: `agent` (null = automatic, Claude Code first) and `model` (null = harness default). |
+| `PaChat` | `GET /api/pa`: `status` plus `messages`. |
+
+Add later per-channel fields on `Orchestrator`, as `verdict` was, rather than on `Agent`.
+
+When you change a type, run `npm run lint` from the root. It typechecks all three packages.
+
+## shephrd.ts
+
+Shephrd's own wire types, re-exported from `index.ts` (`export type *`): `AgentLevel`, `ProjectPlan` / `Wave` / `Todo` /
+`PullRequest`, `Meeting` / `NewMeetingRequest` / `MeetingKind`, `Alignment` / `AlignmentQuestion`, `OrbState`, `WorkerContent`,
+and `ShephrdEvent` (`plan`, `meetings`, `alignment`), which is part of `ServerEvent`. `Orchestrator` gained `level` and `plan`;
+`Workspace` gained `workspaceAgentId`; `TabAgentKind` gained `opencode`. The Mac app mirrors these as Codable structs
+(`mac/`, see STRUCTURE_MAC.md), so change both sides together. The routes are in `docs/API.md`.
+
+Since the feature/bug Sessions change: `WorkKind` (`feature` | `bug`) on `SessionInfo.kind` and `RequestRecord.kind`; `SessionInfo.inTab` for Sessions that are a tab in their Workspace; `Routine` (routines.ts). Mirrored in `mac/…/Models/Wire.swift` (`WorkKind`, `SessionInfo`, `RequestRecord`); `Routine` has no Swift mirror yet since the app doesn't read it.

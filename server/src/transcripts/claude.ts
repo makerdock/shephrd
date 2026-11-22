@@ -1,0 +1,314 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import type { ChatMessage, ToolCall } from '@shephrd/shared';
+import { config } from '../config.ts';
+import { resultText, toolDetail, trimOutput } from './tool-detail.ts';
+
+/**
+ * Reads Claude Code session transcripts (`~/.claude/projects/<cwd-slug>/<session>.jsonl`)
+ * incrementally and turns them into chat messages: human prompts, assistant prose, grouped
+ * tool calls and PR links. Thinking blocks, tool results and sidechains are dropped.
+ */
+
+const pathCache = new Map<string, { path: string | null; checkedAt: number }>();
+
+export function locateTranscript(sessionId: string, cwd?: string): string | null {
+  const cached = pathCache.get(sessionId);
+  if (cached?.path && fs.existsSync(cached.path)) return cached.path;
+  if (cached && !cached.path && Date.now() - cached.checkedAt < 10_000) return null;
+
+  const file = `${sessionId}.jsonl`;
+  let found: string | null = null;
+  if (cwd) {
+    const guess = path.join(config.claudeProjectsDir, cwd.replace(/[^a-zA-Z0-9]/g, '-'), file);
+    if (fs.existsSync(guess)) found = guess;
+  }
+  if (!found) {
+    try {
+      for (const dir of fs.readdirSync(config.claudeProjectsDir)) {
+        const candidate = path.join(config.claudeProjectsDir, dir, file);
+        if (fs.existsSync(candidate)) {
+          found = candidate;
+          break;
+        }
+      }
+    } catch {
+      // projects dir missing: no transcripts on this machine
+    }
+  }
+  pathCache.set(sessionId, { path: found, checkedAt: Date.now() });
+  return found;
+}
+
+const truncate = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+function toolHint(input: Record<string, unknown> | undefined): string {
+  if (!input) return '';
+  const pick = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '');
+  const hint =
+    pick('description') ||
+    pick('command') ||
+    (pick('file_path') && path.basename(pick('file_path'))) ||
+    pick('pattern') ||
+    pick('url') ||
+    pick('skill') ||
+    pick('query') ||
+    pick('prompt');
+  return truncate(hint.replace(/\s+/g, ' ').trim(), 90);
+}
+
+/** Turn a raw user string into what the human actually typed, or null to hide it. */
+function cleanUserText(raw: string): string | null {
+  let text = raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
+  if (!text) return null;
+  const cmd = text.match(/<command-name>([\s\S]*?)<\/command-name>/);
+  if (cmd) {
+    const args = text.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1]?.trim() ?? '';
+    return `${cmd[1]!.trim()}${args ? ` ${args}` : ''}`;
+  }
+  if (/^<(local-command-stdout|local-command-stderr|local-command-caveat|bash-stdout|bash-stderr)>/.test(text)) {
+    return null;
+  }
+  const bash = text.match(/^<bash-input>([\s\S]*?)<\/bash-input>/);
+  if (bash) return `! ${bash[1]!.trim()}`;
+  if (text.startsWith('Caveat:')) return null;
+  // Text pasted into the prompt arrives wrapped; keep the content, drop the wrapper tags.
+  text = text.replace(/<\/?pasted_content[^>]*>/g, '').trim();
+  text = text.replace(/\[Image #\d+\]/g, '🖼');
+  return text;
+}
+
+function taskNotificationText(raw: string): string {
+  const summary = raw.match(/<summary>([\s\S]*?)<\/summary>/)?.[1];
+  const status = raw.match(/<status>([\s\S]*?)<\/status>/)?.[1];
+  const base = summary ?? raw.replace(/<[^>]+>/g, ' ');
+  return truncate(`${status ? `[${status.trim()}] ` : ''}${base.replace(/\s+/g, ' ').trim()}`, 400);
+}
+
+interface TranscriptLine {
+  type?: string;
+  uuid?: string;
+  timestamp?: string;
+  isSidechain?: boolean;
+  isMeta?: boolean;
+  origin?: { kind?: string; body?: string };
+  message?: { id?: string; content?: unknown };
+  prUrl?: string;
+  prNumber?: number;
+}
+
+export class TranscriptTracker {
+  readonly sessionId: string;
+  readonly file: string;
+  messages: ChatMessage[] = [];
+  lastWriteAt = 0;
+  private offset = 0;
+  private remainder = '';
+  private lastAssistantMsgId: string | null = null;
+  /** Claude re-logs `pr-link` for the same PR; announce each PR once. */
+  private seenPrs = new Set<string>();
+  private reading: Promise<ChatMessage[]> | null = null;
+
+  constructor(sessionId: string, file: string) {
+    this.sessionId = sessionId;
+    this.file = file;
+  }
+
+  /** Read anything appended since last call. Returns messages that were added or changed. */
+  refresh(): Promise<ChatMessage[]> {
+    this.reading ??= this.readNew().finally(() => {
+      this.reading = null;
+    });
+    return this.reading;
+  }
+
+  lastAssistantText(): string | null {
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const m = this.messages[i]!;
+      if (m.role === 'assistant' && m.text.trim()) return m.text;
+    }
+    return null;
+  }
+
+  lastUserText(): string | null {
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const m = this.messages[i]!;
+      if (m.role === 'user') return m.text;
+    }
+    return null;
+  }
+
+  private async readNew(): Promise<ChatMessage[]> {
+    let stat: fs.Stats;
+    try {
+      stat = await fsp.stat(this.file);
+    } catch {
+      return [];
+    }
+    this.lastWriteAt = stat.mtimeMs;
+    if (stat.size < this.offset) {
+      // File was rewritten; start over.
+      this.offset = 0;
+      this.remainder = '';
+      this.messages = [];
+      this.seenPrs.clear();
+    }
+    if (stat.size === this.offset) return [];
+
+    const fh = await fsp.open(this.file, 'r');
+    const changed = new Map<string, ChatMessage>();
+    try {
+      const chunkSize = 1 << 20;
+      const buf = Buffer.alloc(chunkSize);
+      while (this.offset < stat.size) {
+        const { bytesRead } = await fh.read(buf, 0, Math.min(chunkSize, stat.size - this.offset), this.offset);
+        if (bytesRead <= 0) break;
+        this.offset += bytesRead;
+        const text = this.remainder + buf.subarray(0, bytesRead).toString('utf8');
+        const lines = text.split('\n');
+        this.remainder = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line) continue;
+          try {
+            for (const m of this.ingest(JSON.parse(line) as TranscriptLine)) changed.set(m.id, m);
+          } catch {
+            // Partial or foreign line; skip.
+          }
+        }
+      }
+    } finally {
+      await fh.close();
+    }
+    if (this.messages.length > config.maxMessagesPerSession) {
+      this.messages = this.messages.slice(-config.maxMessagesPerSession);
+    }
+    return [...changed.values()];
+  }
+
+  /**
+   * Tool results: mark each call ok or failed and keep a shell command's output (trimmed), so the chat can show what a
+   * command printed. Returns the messages whose calls changed. Results are matched by tool-use id, newest first.
+   */
+  private results(content: { type?: string; tool_use_id?: unknown; is_error?: unknown; content?: unknown }[]): ChatMessage[] {
+    const changed = new Map<string, ChatMessage>();
+    for (const r of content) {
+      if (typeof r.tool_use_id !== 'string') continue;
+      for (let i = this.messages.length - 1; i >= Math.max(0, this.messages.length - 40); i--) {
+        const m = this.messages[i]!;
+        const call = m.tools?.find((t) => t.id === r.tool_use_id);
+        if (!call) continue;
+        call.state = r.is_error === true ? 'error' : 'ok';
+        if (call.detail?.kind === 'shell') call.detail.output = trimOutput(resultText(r.content));
+        changed.set(m.id, m);
+        break;
+      }
+    }
+    return [...changed.values()];
+  }
+
+  private push(msg: ChatMessage): ChatMessage {
+    this.messages.push(msg);
+    return msg;
+  }
+
+  private ingest(line: TranscriptLine): ChatMessage[] {
+    if (line.isSidechain) return [];
+    const ts = line.timestamp ? Date.parse(line.timestamp) : Date.now();
+    const id = line.uuid ?? `${this.sessionId}:${this.offset}:${Math.random()}`;
+    const out: ChatMessage[] = [];
+
+    if (line.type === 'pr-link' && line.prUrl) {
+      if (this.seenPrs.has(line.prUrl)) return [];
+      this.seenPrs.add(line.prUrl);
+      out.push(this.push({ id: `pr:${line.prUrl}:${ts}`, role: 'system', text: `Opened PR #${line.prNumber ?? ''}`.trim(), prUrl: line.prUrl, ts }));
+      this.lastAssistantMsgId = null;
+      return out;
+    }
+
+    if (line.type === 'user' && !line.isMeta) {
+      const content = line.message?.content;
+      const kind = line.origin?.kind;
+      let raw = '';
+      if (typeof content === 'string') raw = content;
+      else if (Array.isArray(content)) {
+        if (content.every((c) => c?.type === 'tool_result')) return this.results(content);
+        raw = content
+          .filter((c) => c?.type === 'text')
+          .map((c) => c.text as string)
+          .join('\n');
+      }
+      if (!raw.trim()) return [];
+      if (raw.startsWith('Base directory for this skill')) return [];
+      this.lastAssistantMsgId = null;
+      if (kind === 'task-notification' || raw.startsWith('<task-notification>')) {
+        out.push(this.push({ id, role: 'system', text: taskNotificationText(raw), ts }));
+        return out;
+      }
+      if (kind === 'peer') {
+        const body = line.origin?.body ?? raw;
+        const report = body.split('The report follows:')[1] ?? body;
+        out.push(this.push({ id, role: 'system', text: `Subagent report\n\n${truncate(report.replace(/^ {2}/gm, '').trim(), 1500)}`, ts }));
+        return out;
+      }
+      const text = cleanUserText(raw);
+      if (text) out.push(this.push({ id, role: 'user', text, ts }));
+      return out;
+    }
+
+    if (line.type === 'assistant') {
+      const content = line.message?.content;
+      if (!Array.isArray(content)) return [];
+      const msgId = line.message?.id ?? id;
+      for (const part of content) {
+        if (part?.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+          const last = this.messages.at(-1);
+          if (last?.role === 'assistant' && this.lastAssistantMsgId === msgId) {
+            last.text += `\n\n${part.text}`;
+            out.push(last);
+          } else {
+            out.push(this.push({ id, role: 'assistant', text: part.text, ts }));
+          }
+          this.lastAssistantMsgId = msgId;
+        } else if (part?.type === 'tool_use') {
+          const name = String(part.name ?? 'tool');
+          const call: ToolCall = { name, hint: toolHint(part.input), state: 'pending' };
+          if (typeof part.id === 'string') call.id = part.id;
+          const detail = toolDetail(name, part.input as Record<string, unknown> | undefined);
+          if (detail) call.detail = detail;
+          const last = this.messages.at(-1);
+          if (last?.role === 'tool') {
+            last.tools = [...(last.tools ?? []), call];
+            last.ts = ts;
+            out.push(last);
+          } else {
+            out.push(this.push({ id: `tool:${id}`, role: 'tool', text: '', tools: [call], ts }));
+          }
+          this.lastAssistantMsgId = null;
+        }
+      }
+      return out;
+    }
+    return out;
+  }
+}
+
+const trackers = new Map<string, TranscriptTracker>();
+
+export function getTracker(sessionId: string, cwd?: string): TranscriptTracker | null {
+  const existing = trackers.get(sessionId);
+  if (existing) return existing;
+  const file = locateTranscript(sessionId, cwd);
+  if (!file) return null;
+  const tracker = new TranscriptTracker(sessionId, file);
+  trackers.set(sessionId, tracker);
+  return tracker;
+}
+
+export function allTrackers(): Iterable<TranscriptTracker> {
+  return trackers.values();
+}
+
+export function dropTracker(sessionId: string) {
+  trackers.delete(sessionId);
+}

@@ -1,0 +1,416 @@
+import AppKit
+import SwiftUI
+
+/// Something you can address with `@` in the composer: a Project (from the Workspace agent tab) or a todo / Worker
+/// (from a Project tab). Sending then targets `paneId` instead of the chat's own agent.
+struct Mentionable: Identifiable, Hashable {
+    var id: String
+    var label: String
+    var detail: String
+    var paneId: String
+}
+
+/// One agent's conversation, ovis-style: text turns, work blocks folding tool calls, inline cards, the blocked
+/// agent's question as a card at the end, and the composer. Never a raw terminal for Claude Code / OpenCode: before
+/// their session exists the chat shows an empty state, with the screen behind "Show terminal".
+struct ChatView: View {
+    @Environment(AppStore.self) private var store
+    /// The pane whose transcript this is, and where messages go by default.
+    var paneId: String
+    var orchestrator: Orchestrator?
+    var placeholder: String
+    var hint: String
+    var mentionables: [Mentionable] = []
+    /// Cards shown after the transcript (the Workspace agent's live "waiting on you" cards).
+    var trailingCards: [ChatCard] = []
+    var maxWidth: CGFloat = 760
+    var horizontalPadding: CGFloat = 40
+    /// Extra room on the right, outside the content, where the scroller sits (so it never overlaps cards).
+    var scrollGutter: CGFloat = 0
+    var onMic: (() -> Void)? = nil
+
+    private var agent: Agent? { orchestrator?.agents.first { $0.paneId == paneId } }
+
+    /// Set for the headless Workspace agent's pane (`agent:<workspaceId>`).
+    private var agentWorkspaceId: String? { AppStore.workspaceId(ofAgentPane: paneId) }
+
+    var body: some View {
+        let messages = store.messages(for: paneId)
+        let wsAgent = agentWorkspaceId.map(store.agentState)
+        let approval = wsAgent?.approval
+        let blocked = agent?.status == .blocked
+        let question = blocked ? store.prompts[paneId]?.parsed : nil
+        let replying = agentWorkspaceId.flatMap { store.replyTo[$0] }
+        let working = agent?.status == .working || wsAgent?.status == .working || wsAgent?.status == .starting
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        if messages.isEmpty, let ws = agentWorkspaceId {
+                            WorkspaceAgentEmptyChat(workspaceId: ws, paneId: paneId)
+                        } else if messages.isEmpty {
+                            NoTranscriptView(paneId: paneId, agent: agent)
+                        }
+                        TranscriptView(messages: messages, orchestrator: orchestrator, working: working)
+                        if let ws = agentWorkspaceId, let wsAgent {
+                            AgentActivityRow(workspaceId: ws, state: wsAgent)
+                        }
+                        if let ws = agentWorkspaceId, let approval {
+                            AgentApprovalCard(workspaceId: ws, approval: approval)
+                        }
+                        ForEach(trailingCards, id: \.self) { card in ChatCardView(card: card) }
+                        if blocked {
+                            PromptCard(paneId: paneId, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
+                        }
+                        Color.clear.frame(height: 1).id("chat-bottom")
+                    }
+                    .padding(.top, 24)
+                    .frame(maxWidth: maxWidth, alignment: .leading)
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.trailing, scrollGutter)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollIndicators(.automatic)
+                // Keep scrolled text inside the chat: without this it draws up over the header line and down behind the composer.
+                .clipped()
+                // Open at the newest message, and follow new ones and a new question.
+                .onAppear { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                .onChange(of: messages.last?.id) { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } }
+                .onChange(of: blocked) { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } }
+                .onChange(of: approval?.id) { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } }
+            }
+
+            Composer(
+                placeholder: question != nil || approval != nil ? "Answer the question above"
+                    : (replying.map { _ in "Reply…" } ?? placeholder),
+                hint: hint, mentionables: mentionables,
+                disabled: (question != nil && question?.freeText != true) || approval != nil,
+                mentionInsertsText: agentWorkspaceId != nil,
+                prefill: store.composerPrefill[paneId],
+                onPrefillUsed: { store.composerPrefill[paneId] = nil },
+                accessory: replying.map { item in AnyView(ReplyBar(item: item)) },
+                onSend: { text, target in
+                    if let ws = agentWorkspaceId, let item = store.replyTo[ws] {
+                        store.replyTo[ws] = nil
+                        // The reply hands the work off: hide the card until the server's next list confirms it.
+                        store.hideOptimistically(item.id)
+                        store.send(store.replyText(text, to: item), to: paneId, showIn: paneId)
+                    } else if question?.freeText == true && target == nil {
+                        store.answerPrompt(paneId: paneId, text: text)
+                    } else if let target {
+                        store.send(text, to: target.paneId, showIn: target.paneId)
+                        store.toast = "Sent to \(target.label)"
+                    } else {
+                        store.send(text, to: paneId, showIn: paneId)
+                    }
+                },
+                onMic: onMic
+            )
+            .frame(maxWidth: maxWidth)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.trailing, scrollGutter)
+            .padding(.bottom, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task(id: paneId) {
+            await store.loadContent(paneId: paneId)
+            // No transcript yet (terminal mode): no `messages` events arrive, so re-read until one exists.
+            while !Task.isCancelled, store.terminals[paneId] != nil, store.transcripts[paneId]?.isEmpty ?? true {
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                if Task.isCancelled { break }
+                await store.loadContent(paneId: paneId)
+            }
+        }
+    }
+}
+
+// MARK: - Workspace agent
+
+/// The empty Workspace agent chat: no start button; the first message starts it.
+struct WorkspaceAgentEmptyChat: View {
+    @Environment(AppStore.self) private var store
+    var workspaceId: String
+    var paneId: String
+
+    private static let suggestions = ["What's in flight?", "What needs me?", "Start: "]
+
+    var body: some View {
+        let name = store.workspaces.first { $0.id == workspaceId }?.displayName ?? "this Workspace"
+        VStack(spacing: 12) {
+            BotIcon(size: 24, color: Theme.text)
+                .frame(width: 48, height: 48)
+                .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
+            Text("Ask for anything in \(name)").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
+            Text("It routes each request to a session, or starts one in its own worktree.")
+                .font(Theme.font(13.5)).foregroundStyle(Theme.textFaint).multilineTextAlignment(.center)
+            HStack(spacing: 8) {
+                ForEach(Self.suggestions, id: \.self) { s in
+                    Button(s == "Start: " ? "Start: …" : s) { store.composerPrefill[paneId] = s }
+                        .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 12, vertical: 6, radius: 999))
+                }
+            }
+            .padding(.top, 6)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 120)
+    }
+}
+
+/// "Working…" with Stop while the agent runs; its error when it failed.
+struct AgentActivityRow: View {
+    @Environment(AppStore.self) private var store
+    var workspaceId: String
+    var state: WorkspaceAgentState
+
+    var body: some View {
+        switch state.status {
+        case .working, .starting:
+            HStack(spacing: 8) {
+                Spinner(size: 11, color: Theme.text)
+                Text(state.status == .starting ? "Starting…" : "Working…").font(Theme.font(13)).foregroundStyle(Theme.text)
+                if let q = state.queued, q > 0 {
+                    Text("· \(q) queued").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
+                }
+                Button { store.interruptAgent(workspaceId: workspaceId) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "stop.fill").font(.system(size: 8))
+                        Text("Stop").font(Theme.font(12, .medium))
+                    }
+                }
+                .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12, horizontal: 9, vertical: 3, radius: 999))
+                .help("Interrupt the Workspace agent")
+            }
+        case .error:
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(Theme.destructive)
+                Text(state.error ?? "The Workspace agent stopped with an error.").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+            }
+        default:
+            EmptyView()
+        }
+    }
+}
+
+/// The Workspace agent's own question (an approval): question, detail in a mono block, one button per option.
+struct AgentApprovalCard: View {
+    @Environment(AppStore.self) private var store
+    var workspaceId: String
+    var approval: AgentApproval
+
+    var body: some View {
+        let sending = store.answeringApproval.contains(approval.id)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Circle().fill(Theme.warning).frame(width: 7, height: 7)
+                Text("The Workspace agent is waiting on you").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.warning)
+                Spacer()
+                if sending { Spinner(size: 11, color: Theme.text) }
+            }
+            Text(approval.question).font(Theme.font(14.5, .medium)).foregroundStyle(Theme.textStrong)
+                .fixedSize(horizontal: false, vertical: true)
+            if let d = approval.detail, !d.isEmpty {
+                Text(d).font(Theme.mono(11.5)).foregroundStyle(Theme.text).textSelection(.enabled)
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.page))
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(approval.options, id: \.key) { opt in
+                    Button { store.answerApproval(workspaceId: workspaceId, approvalId: approval.id, key: opt.key) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(opt.label).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong)
+                            if let d = opt.description { Text(d).font(Theme.font(12)).foregroundStyle(Theme.text) }
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink2))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(RowButtonStyle())
+                    .disabled(sending)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: 620, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink1))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.warning.opacity(0.35)))
+    }
+}
+
+/// "Replying to <title>  ×" above the composer.
+struct ReplyBar: View {
+    @Environment(AppStore.self) private var store
+    var item: AttentionItem
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrowshape.turn.up.left").font(.system(size: 10.5)).foregroundStyle(Theme.accent)
+            Text("Replying to").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+            Text(item.title).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+            Spacer()
+            Button { store.replyTo[item.workspaceId] = nil } label: {
+                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.text)
+                    .frame(width: 18, height: 18).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Cancel the reply")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.accent.opacity(0.10)))
+    }
+}
+
+// MARK: - Chips and cards
+
+/// A PR link as a chip: "Fix share sheet under the Dynamic Island   #423 merged".
+struct PRChip: View {
+    @Environment(AppStore.self) private var store
+    var url: String
+    var orchestrator: Orchestrator?
+
+    private var number: Int? { url.split(separator: "/").last.flatMap { Int($0) } }
+    private var pr: PullRequest? {
+        guard let number, let o = orchestrator, let plan = store.plan(for: o) else { return nil }
+        return plan.pullRequests.first { $0.number == number } ?? (plan.finalPr?.number == number ? plan.finalPr : nil)
+    }
+    private var merged: Bool {
+        guard let pr else { return false }
+        return pr.state == .merged || pr.detail?.lowercased().hasPrefix("merged") == true
+    }
+
+    var body: some View {
+        Button { if let u = URL(string: url) { NSWorkspace.shared.open(u) } } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.triangle.pull").font(.system(size: 11)).foregroundStyle(Theme.icon)
+                Text(pr?.title ?? "Pull request").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                Spacer(minLength: 12)
+                if let number {
+                    Text("#\(number)\(merged ? " merged" : (pr.map { " \($0.state.rawValue)" } ?? ""))")
+                        .font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            .frame(maxWidth: 620)
+            .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Cards
+
+struct ChatCardView: View {
+    @Environment(AppStore.self) private var store
+    var card: ChatCard
+
+    var body: some View {
+        Group {
+            switch card {
+            case .waiting(let id):
+                if let o = store.orchestrator(id) { WaitingCard(orchestrator: o) }
+            case .prd(let title, let id, let summary, let branch, let url, let prompt):
+                HStack(spacing: 14) {
+                    Image(systemName: "doc.text").font(.system(size: 13)).foregroundStyle(Theme.icon)
+                        .frame(width: 30, height: 30)
+                        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink2))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title).font(Theme.font(14.5, .medium)).foregroundStyle(Theme.textStrong)
+                        Text("\(id) · \(summary) · \(branch)").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                    }
+                    Spacer()
+                    Button("Read PRD") { if let url, let u = URL(string: url) { NSWorkspace.shared.open(u) } }
+                        .buttonStyle(QuietButtonStyle(fill: Theme.ink3, foreground: Theme.text))
+                    Button("Start project") {
+                        if let ws = store.selectedWorkspace { store.startProject(in: ws, prompt: prompt) }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                }
+                .padding(14)
+                .cardBackground()
+            case .todo(let title, let note):
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle").font(.system(size: 12)).foregroundStyle(Theme.icon)
+                    Text(title).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
+                    Spacer()
+                    Text(note).font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
+            }
+        }
+        .frame(maxWidth: 620, alignment: .leading)
+    }
+}
+
+/// "Coinbase schema fix · waiting 18m" with the blocked agent's options as quick answers, and "Ask its agent".
+struct WaitingCard: View {
+    @Environment(AppStore.self) private var store
+    var orchestrator: Orchestrator
+
+    var body: some View {
+        let pane = orchestrator.leadPaneId
+        let prompt = store.prompts[pane]
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Circle().fill(Theme.warning).frame(width: 7, height: 7)
+                Text(orchestrator.displayName).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
+                Text("waiting \(Fmt.duration(since: orchestrator.lastActivityAt))").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+            }
+            HStack(spacing: 8) {
+                if let options = prompt?.parsed?.options {
+                    ForEach(Array(options.enumerated()), id: \.offset) { i, opt in
+                        Button(opt.label) { store.answerPrompt(paneId: pane, optionIndex: i) }
+                            .buttonStyle(QuietButtonStyle(fill: Theme.ink3))
+                            .disabled(store.answering.contains(pane))
+                            .help(opt.description ?? opt.label)
+                    }
+                    if store.answering.contains(pane) { Spinner(size: 11, color: Theme.text) }
+                } else if case .parsing = prompt {
+                    Spinner(size: 11, color: Theme.text)
+                    Text("Reading its screen…").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                }
+                Button("Ask its agent") { store.jump(to: orchestrator.id) }
+                    .buttonStyle(QuietButtonStyle(fill: .clear, foreground: Theme.text))
+            }
+        }
+        .padding(14)
+        .cardBackground()
+    }
+}
+
+extension View {
+    func cardBackground() -> some View {
+        background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.lineFaint))
+    }
+}
+
+/// Wraps children onto new lines.
+struct FlowRow: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, maxX: CGFloat = 0
+        for s in subviews {
+            let size = s.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > width { x = 0; y += rowH + spacing; rowH = 0 }
+            x += size.width + spacing
+            rowH = max(rowH, size.height)
+            maxX = max(maxX, x - spacing)
+        }
+        return CGSize(width: maxX, height: y + rowH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
+        for s in subviews {
+            let size = s.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX { x = bounds.minX; y += rowH + spacing; rowH = 0 }
+            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowH = max(rowH, size.height)
+        }
+    }
+}

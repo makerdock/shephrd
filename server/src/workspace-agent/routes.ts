@@ -1,0 +1,229 @@
+import express, { type Request, type Response } from 'express';
+import type { ChannelContent, ServerEvent } from '@shephrd/shared';
+import type { Fleet } from '../fleet.ts';
+import type { PromptParser } from '../prompts/parse.ts';
+import { getTracker } from '../transcripts/claude.ts';
+import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
+import { WorkspaceAgents } from './agent.ts';
+import { Attention } from './attention.ts';
+import { listRequests, recall, remember, requestForSession } from './ledger.ts';
+import { wireReports } from './reports.ts';
+import { listClosed, reopenSession } from './archive.ts';
+import { Activity } from './activity.ts';
+import { Routines, addRoutine, listRoutines } from './routines.ts';
+
+/**
+ * Routes for the headless Workspace agent, the ledger, local recall and the "Needs you" feed (docs/API.md), plus the
+ * Session-side MCP routes `report_to_workspace` and `recall`. Creates the one `WorkspaceAgents` manager, hooks its state
+ * into `Fleet`, wires Session reports, and polls each agent's transcript so its chat streams to the app as `messages`
+ * events under the pseudo pane id `agent:<workspaceId>`.
+ */
+
+/** The first turn of an auto-started Workspace agent: get oriented, cheaply. */
+const KICKOFF =
+  'This Workspace was just opened in herdr. Get oriented: skim README / CLAUDE.md / docs and `git log --oneline -15`, call `list_sessions`, then reply in at most 4 lines with what this repo is and what is in flight. Do not start any work.';
+
+export const agentPane = (workspaceId: string) => `agent:${workspaceId}`;
+
+export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
+  const r = express.Router();
+  const emit = (ev: ServerEvent) => fleet.emit('event', ev);
+  const agents = new WorkspaceAgents(fleet, emit);
+  fleet.workspaceAgentState = (id) => agents.state(id);
+  fleet.startWorkspaceAgent = (id) => agents.get(id).send(KICKOFF);
+  const note = wireReports(fleet, agents);
+  const activity = new Activity(fleet, note);
+  agents.activity = activity;
+  new Routines(fleet, agents, activity);
+  const attention = new Attention(fleet, agents, prompts, emit);
+  fleet.sessionPhase = (o) => attention.phase(o);
+  fleet.closedSessions = (id) => listClosed(id);
+
+  const ws = (req: Request, res: Response) => {
+    const w = fleet.state.workspaces.find((x) => x.id === req.params.id);
+    if (!w) res.status(404).json({ error: 'Workspace not found' });
+    return w;
+  };
+
+  // ---- The agent's chat, streamed --------------------------------------------------------
+  const primed = new Set<string>();
+  setInterval(async () => {
+    for (const a of agents.all()) {
+      const sessionId = a.state.sessionId;
+      const root = a.root;
+      if (!sessionId || !root) continue;
+      const tracker = getTracker(sessionId, root);
+      if (!tracker) continue;
+      const changed = await tracker.refresh().catch(() => []);
+      if (!primed.has(sessionId)) {
+        primed.add(sessionId);
+        continue;
+      }
+      if (changed.length) emit({ type: 'messages', paneIds: [agentPane(a.workspaceId)], sessionId, messages: changed });
+    }
+  }, 1500);
+
+  const content = async (workspaceId: string): Promise<ChannelContent> => {
+    const a = agents.get(workspaceId);
+    const tracker = a.state.sessionId && a.root ? getTracker(a.state.sessionId, a.root) : null;
+    if (!tracker) return { mode: 'transcript', sessionId: a.state.sessionId ?? '', messages: [] };
+    await tracker.refresh();
+    return { mode: 'transcript', sessionId: tracker.sessionId, messages: tracker.messages };
+  };
+
+  r.get('/workspaces/:id/agent', async (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    res.json({ agent: agents.state(w.id), paneId: agentPane(w.id), content: await content(w.id) });
+  });
+
+  r.post('/workspaces/:id/agent/messages', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!text) return void res.status(400).json({ error: 'text is required' });
+    try {
+      agents.get(w.id).send(text);
+      res.json({ ok: true, agent: agents.state(w.id) });
+    } catch (err) {
+      res.status(409).json({ error: (err as Error).message });
+    }
+  });
+
+  r.post('/workspaces/:id/agent/approval', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    const { approvalId, key } = req.body ?? {};
+    if (!agents.get(w.id).answer(String(approvalId), String(key))) return void res.status(409).json({ error: 'that question is no longer open' });
+    res.json({ ok: true });
+  });
+
+  r.post('/workspaces/:id/agent/interrupt', async (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    await agents.get(w.id).interrupt();
+    res.json({ ok: true });
+  });
+
+  // ---- Ledger and recall -------------------------------------------------------------------
+  r.get('/workspaces/:id/requests', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    res.json(listRequests(w.id, Number(req.query.limit ?? 50)));
+  });
+
+  r.get('/recall', (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    const workspaceId = typeof req.query.workspaceId === 'string' ? req.query.workspaceId : null;
+    res.json(recall(q, workspaceId, Number(req.query.limit ?? 10)));
+  });
+
+  // ---- Needs you -----------------------------------------------------------------------------
+  r.get('/workspaces/:id/attention', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    res.json(attention.list(w.id));
+  });
+
+  r.post('/attention/dismiss', (req, res) => {
+    if (!attention.dismiss(String(req.body?.id ?? ''))) return void res.status(404).json({ error: 'no such item' });
+    res.json({ ok: true });
+  });
+
+  r.post('/attention/merge', async (req, res) => {
+    try {
+      res.json({ ok: true, output: await attention.merge(String(req.body?.id ?? '')) });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // ---- Closed Projects and Sessions (closing is reversible) ---------------------------------
+  r.get('/workspaces/:id/closed-sessions', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    res.json(listClosed(w.id, Number(req.query.limit ?? 25)));
+  });
+
+  r.post('/closed-sessions/:id/reopen', async (req, res) => {
+    try {
+      const out = await reopenSession(fleet, String(req.params.id));
+      fleet.publishStateSoon();
+      res.json({ ok: true, ...out });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // ---- Session-side tools (shephrd MCP server in each Session's Claude Code) -----------------
+  /**
+   * The shephrd Claude Code plugin's hooks (plugins/claude-code/hooks/activity.mjs): live activity from inside a session,
+   * as it happens. See activity.ts.
+   */
+  r.post('/hooks/claude', (req, res) => {
+    const b = req.body ?? {};
+    const pane = req.headers['x-shephrd-pane'];
+    if (typeof pane !== 'string' || !pane || typeof b.event !== 'string') return void res.status(400).json({ error: 'X-Shephrd-Pane and event are required' });
+    const str = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : undefined);
+    const known = activity.record({ event: b.event, paneId: pane, tool: str(b.tool, 80), input: str(b.input, 400), output: str(b.output, 2000), prompt: str(b.prompt, 400), message: str(b.message, 400) });
+    res.json({ ok: true, known });
+  });
+
+  /** Routines in a Workspace, newest first (active and finished). */
+  r.get('/workspaces/:id/routines', (req, res) => {
+    const w = ws(req, res);
+    if (w) res.json(listRoutines(w.id));
+  });
+
+  /** `add_routine` from a Project agent (shephrd MCP): a check on its own Project; when true, the Workspace agent is pinged. */
+  r.post('/mcp/routines', (req, res) => {
+    try {
+      const pane = req.headers['x-shephrd-pane'];
+      const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
+      const { title, prUrl, question, everyMin, hours } = req.body ?? {};
+      if (typeof title !== 'string' || !title.trim()) throw new ScopeError(400, 'title is required');
+      const check = typeof prUrl === 'string' && prUrl ? { kind: 'pr-merged' as const, prUrl } : { kind: 'question' as const, question: typeof question === 'string' ? question : '' };
+      const routine = addRoutine({
+        workspaceId: caller.workspace.id,
+        orchestratorId: caller.level === 'workspace' ? null : caller.orchestrator.id,
+        title,
+        check,
+        everyMin: typeof everyMin === 'number' ? everyMin : undefined,
+        hours: typeof hours === 'number' ? hours : undefined,
+        createdBy: caller.paneId,
+      });
+      res.json({ id: routine.id, everyMin: routine.everyMs / 60_000, expiresAt: new Date(routine.expiresAt).toISOString() });
+    } catch (err) {
+      res.status(err instanceof ScopeError ? err.status : 400).json({ error: (err as Error).message });
+    }
+  });
+
+  r.post('/mcp/report', (req, res) => {
+    try {
+      const pane = req.headers['x-shephrd-pane'];
+      const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
+      const o = caller.orchestrator;
+      const { status, summary, needs } = req.body ?? {};
+      if (typeof summary !== 'string' || !summary.trim()) throw new ScopeError(400, 'summary is required');
+      const text = `"${o.name}" (${o.id}) reports [${typeof status === 'string' ? status : 'update'}]: ${summary.trim()}${typeof needs === 'string' && needs.trim() ? ` — needs: ${needs.trim()}` : ''}`;
+      remember({ kind: 'report', ref: o.id, workspaceId: o.workspaceId, text });
+      const reqRec = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
+      agents.get(o.workspaceId).report(`${text}${reqRec ? ` (request ${reqRec.id})` : ''}`);
+      res.json({ ok: true, delivered: 'workspace agent' });
+    } catch (err) {
+      res.status(err instanceof ScopeError ? err.status : 500).json({ error: (err as Error).message });
+    }
+  });
+
+  r.get('/mcp/recall', (req, res) => {
+    try {
+      const pane = req.headers['x-shephrd-pane'];
+      const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
+      res.json(recall(String(req.query.q ?? ''), caller.workspace.id, Number(req.query.limit ?? 8)));
+    } catch (err) {
+      res.status(err instanceof ScopeError ? err.status : 500).json({ error: (err as Error).message });
+    }
+  });
+
+  return r;
+}

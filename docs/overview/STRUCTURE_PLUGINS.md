@@ -1,0 +1,60 @@
+# STRUCTURE: plugins
+
+How agents and herdr talk to Shephrd. Each one is optional, and the app works on herdr alone; the plugins add the
+supervisor tools, exact OpenCode transcripts and instant status updates.
+
+```
+plugins/
+  claude-code/            Claude Code plugin "shephrd" (marketplace: /.claude-plugin/marketplace.json)
+    .claude-plugin/plugin.json
+    .mcp.json             registers the shephrd MCP server
+    mcp/shephrd-mcp.mjs   stdio MCP server, no deps; also used by OpenCode
+    hooks/hooks.json      SessionStart → hooks/session-start.mjs; UserPromptSubmit, PostToolUse, Notification, Stop,
+                          SubagentStop → hooks/activity.mjs (POST /api/hooks/claude: live activity, 1.5 s cap, silent)
+    skills/shephrd-workspace/SKILL.md   the Workspace agent's role
+    skills/shephrd-project/SKILL.md     the Project agent's reporting and message protocol
+  opencode/
+    shephrd.js            OpenCode plugin: reports the pane's session id to herdr
+    install.sh            MCP into opencode.json (backed up), skills, plugin; --uninstall
+  herdr/
+    herdr-plugin.toml     id local.shephrd: 3 actions, 4 event hooks
+    shephrd-herdr.mjs     event → POST /api/hooks/herdr; workspace-created → POST /api/hooks/workspace-created
+                          (auto-starts the Workspace agent; SHEPHRD_WORKSPACE_AGENT_KIND picks the harness);
+                          open → shephrd://orchestrator/<tab>; make-workspace-agent; start-workspace-agent
+```
+
+## shephrd MCP server (`claude-code/mcp/shephrd-mcp.mjs`)
+
+Each tool is one HTTP call to `http://127.0.0.1:$SHEPHRD_PORT/api/mcp/*` with `X-Shephrd: 1` and
+`X-Shephrd-Pane: $HERDR_PANE_ID`. The server decides the caller's level and scope from the herdr snapshot
+(`server/src/hierarchy/scope.ts`), so a tool never trusts what the agent claims about itself.
+
+| Tool | Route | Who |
+|---|---|---|
+| `hierarchy` | GET `/mcp/hierarchy` | anyone |
+| `read_agent` | GET `/mcp/agents/:paneId` | anyone, within scope |
+| `message_project` | POST `/mcp/message` | Workspace agent |
+| `start_project` | POST `/mcp/projects` | Workspace agent |
+| `report_plan` | POST `/mcp/plan` | Project agent (own), Workspace agent (any, with `orchestrator`) |
+| `ask_alignment_question` / `finish_alignment` | POST `/mcp/alignment/*` | the interviewed agent only |
+| `book_meeting` | POST `/mcp/meetings` | anyone; Workspace agent may book for a Project |
+| `add_routine` | POST `/mcp/routines` | anyone; a Project agent's routine watches its own Project |
+
+A tool failure, including "Shephrd isn't running", comes back as an `isError` result the model reads, never as a
+protocol error. Outside herdr (no `$HERDR_PANE_ID`), every tool says so.
+
+## Install
+
+| Harness | Command |
+|---|---|
+| Claude Code | `claude plugin marketplace add ~/Documents/code/shephrd` then `claude plugin install shephrd@shephrd` |
+| OpenCode | `plugins/opencode/install.sh` (`--uninstall` to remove) |
+| herdr | `herdr plugin link plugins/herdr` |
+
+## Conventions
+
+- Plugins import nothing from `server/`. They speak only the HTTP API in `docs/API.md`.
+- Plain `.mjs` with no dependencies, so any Node ≥ 18 the harness has can run them.
+- A new supervisor tool means a route in `server/src/http/mcp-routes.ts` + a tool in `shephrd-mcp.mjs` + a row above.
+- The two skills are the agents' contract. When a tool or message prefix (`[shephrd] …`, `[from the Workspace agent]`) changes,
+  change the skill in the same commit.

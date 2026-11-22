@@ -1,0 +1,92 @@
+import AppKit
+import SwiftUI
+
+/// Entry point. Connects to the live server by default; `--demo` or `SHEPHRD_DEMO=1` loads fixture data instead.
+/// `--self-check` runs the coverage check headless, prints JSON and exits (see `SelfCheckRunner`).
+/// `--render-orbs <dir>` renders the orb panel off screen to PNGs (three frames ~0.4 s apart) and exits: no window.
+/// `--render-workspace <workspaceId> <dir> [--demo]` renders the Workspace agent tab and its Needs-you cards off screen.
+/// `--render-chat <paneId> <dir>` loads that pane's live content and renders its chat off screen to PNGs, then exits.
+/// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
+/// `--orbs` opens only the voice orb gallery (`OrbStatesPanel`), for checking the Thinking Orbs mapping.
+/// Demo-only screenshot helpers: `--tab <n>` opens the n-th project tab, `--voice` enters voice mode, `--palette` opens ⌘K.
+@main
+struct ShephrdApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @State private var store: AppStore
+    private let orbsOnly = ProcessInfo.processInfo.arguments.contains("--orbs")
+
+    init() {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--self-check") { SelfCheckRunner.runAndExit() }
+        if let i = args.firstIndex(of: "--render-orbs"), i + 1 < args.count { OrbSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-chat"), i + 2 < args.count { ChatSnapshot.renderAndExit(paneId: args[i + 1], to: args[i + 2]) }
+        if let i = args.firstIndex(of: "--render-workspace"), i + 2 < args.count {
+            WorkspaceSnapshot.renderAndExit(workspaceId: args[i + 1], to: args[i + 2], demo: args.contains("--demo"))
+        }
+        let demo = args.contains("--demo") || ProcessInfo.processInfo.environment["SHEPHRD_DEMO"] == "1"
+        _store = State(initialValue: AppStore(demo: demo))
+    }
+
+    var body: some Scene {
+        WindowGroup("Shephrd") {
+            if orbsOnly {
+                OrbStatesPanel(size: 110)
+                    .padding(28)
+                    .frame(width: 900, height: 280)
+                    .background(Theme.page)
+                    .preferredColorScheme(.dark)
+            } else {
+                RootView()
+                    .environment(store)
+                    .frame(minWidth: 1180, minHeight: 720)
+                    .preferredColorScheme(.dark)
+                    .onAppear { store.start() }
+                    // shephrd:// from outside (the herdr plugin's "Open in Shephrd").
+                    .onOpenURL { store.open($0) }
+                    // Every link inside the app: file paths, @mentions, PR links, shephrd:// routes.
+                    .environment(\.openURL, OpenURLAction { url in
+                        store.open(url)
+                        return .handled
+                    })
+            }
+        }
+        .handlesExternalEvents(matching: ["*"])
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1440, height: 900)
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .toolbar) {
+                Button("Jump to Project…") { store.showPalette.toggle() }
+                    .keyboardShortcut("k", modifiers: .command)
+                Button("Book Time with an Agent…") { store.showBooking = true }
+                    .keyboardShortcut("b", modifiers: [.command, .shift])
+            }
+        }
+        Settings { SettingsView().preferredColorScheme(.dark) }
+    }
+}
+
+/// Settings (⌘,): the editor file links open in.
+struct SettingsView: View {
+    @AppStorage("editor") private var editor = Links.Editor.auto.rawValue
+
+    var body: some View {
+        Form {
+            Picker("Open file links in", selection: $editor) {
+                ForEach(Links.Editor.allCases) { e in Text(e.label).tag(e.rawValue) }
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+    }
+}
+
+/// Makes a plain `swift run` binary behave like an app: a Dock icon, a menu bar, and focus on launch.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}

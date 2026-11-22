@@ -1,0 +1,597 @@
+import fs from 'node:fs';
+import { EventEmitter } from 'node:events';
+import type {
+  Agent,
+  AgentStatus,
+  ChannelContent,
+  CloseCheck,
+  FeedPost,
+  FleetState,
+  Orchestrator,
+  PaMessage,
+  PaOrigin,
+  PaStatus,
+  ServerEvent,
+  Verdict,
+  Workspace,
+} from '@shephrd/shared';
+import { config } from './config.ts';
+import { HerdrWatcher, getSnapshot, readPane } from './herdr/client.ts';
+import { buildWorkspaces } from './herdr/model.ts';
+import type { HerdrSnapshot } from './herdr/types.ts';
+import { addPost } from './feed/store.ts';
+import { updateFor, type LastCheck, type Update } from './feed/updates.ts';
+import { StalledGate, UPDATE_TEXT_TIMEOUT_MS, stalledPrompt, updatePrompt, updateText, wakeLabel } from './pa/wake.ts';
+import { allTrackers, dropTracker, getTracker, type TranscriptTracker } from './transcripts/claude.ts';
+import { dropOpencodeTracker, getOpencodeTracker, opencodePanes, type OpencodeTracker } from './transcripts/opencode.ts';
+import { allPlans } from './store/plans.ts';
+import type { TranscriptState } from './audit.ts';
+import type { HerdrAgent } from './herdr/types.ts';
+import { LayaRunner } from './triage/laya.ts';
+import { STALL_MS, digestFacts, layaState } from './triage/digest.ts';
+import { StatusChecks, type CheckSource } from './triage/status-check.ts';
+import { closeCheck } from './tabs/close-check.ts';
+import { WorkspaceProfiler } from './workspaces/profile.ts';
+
+/**
+ * The live model of every herdr agent, plus the Group chat rules: Status check Verdicts (and opened PRs)
+ * become Updates, posted on each Orchestrator's behalf. A status flip alone posts nothing.
+ * Emits `event` with a `ServerEvent` for SSE fan-out.
+ */
+
+/** Keep the end of a long text: a blocked prompt or a question sits at the bottom. */
+const tail = (s: string, n: number) => (s.length > n ? `…${s.slice(-(n - 1))}` : s);
+
+/** What the fleet engine needs from the PA to wake it for a Verdict (`Pa.wake`, #13). */
+interface PaWaker {
+  readonly status: PaStatus;
+  wake(label: string, prompt: string, ws: Workspace | null, ifIdle: boolean, via?: PaMessage['via']): Promise<PaMessage | null> | null;
+}
+
+interface Seen {
+  status: AgentStatus;
+  sessionId: string | null;
+  channel: Agent;
+}
+
+export class Fleet extends EventEmitter implements CheckSource {
+  private laya = new LayaRunner((s) => {
+    this.state.laya = s;
+    this.publishState();
+  });
+  state: FleetState = { herdrConnected: false, herdrVersion: null, workspaces: [], laya: this.laya.status(), updatedAt: Date.now() };
+  /** The Status check loop (triage/); its latest Verdict per Orchestrator is copied onto `state`. */
+  readonly statusChecks = new StatusChecks(this, this.laya, (v) => this.applyVerdict(v));
+  /** The last herdr snapshot, raw; the audit compares the model against it. */
+  snapshot: HerdrSnapshot | null = null;
+  private seen = new Map<string, Seen>();
+  private tabLabels = new Map<string, string>();
+  private activity = new Map<string, number>();
+  /** Per Orchestrator: what its Verdict depends on, to re-check it promptly when that changes. */
+  private checkInputs = new Map<string, string>();
+  /** Each Orchestrator's previous Status check, to post Updates on Verdict transitions only. */
+  private lastChecks = new Map<string, LastCheck & { checkId: string }>();
+  /** Orchestrators in the first herdr snapshot; their first Status check is a baseline and posts nothing. */
+  private bootOrchestrators: Set<string> | null = null;
+  private primed = new WeakSet<TranscriptTracker | OpencodeTracker>();
+  private watcher = new HerdrWatcher();
+  private refreshTimer: NodeJS.Timeout | null = null;
+  private lastStateJson = '';
+  /** The PA, once it has registered itself; Verdicts wake it (#13). */
+  private pa: PaWaker | null = null;
+  /** When Shephrd last woke the PA for each Stalled Orchestrator: at most once an hour. */
+  private stalledGate = new StalledGate();
+  /** Reads each new Workspace's project (name, GitHub repo, logo) in the background. */
+  private profiler = new WorkspaceProfiler(
+    () => {
+      this.applyProfiles(this.state.workspaces);
+      this.publishState();
+    },
+    // Never fast-forward a checkout under an agent that is working in it.
+    (root) => !this.state.workspaces.some((ws) => ws.root === root && ws.orchestrators.some((o) => o.agents.some((a) => a.status === 'working'))),
+  );
+
+  /** Starts a Workspace's headless Workspace agent with an orientation turn (set by workspace-agent/routes.ts). */
+  startWorkspaceAgent: ((workspaceId: string) => void) | null = null;
+
+  /** Supplies each Project's phase (workspace-agent/phase.ts via Attention). */
+  sessionPhase: ((o: Orchestrator) => Orchestrator['phase']) | null = null;
+
+  /** Supplies each Workspace's headless Workspace agent state (workspace-agent/agent.ts). */
+  workspaceAgentState: ((workspaceId: string) => Workspace['workspaceAgent']) | null = null;
+  /** Set by the Workspace agent routes: recently closed Projects and Sessions of a Workspace (reopenable). */
+  closedSessions: ((workspaceId: string) => Workspace['closedSessions']) | null = null;
+
+  /** Called by the PA on construction, so Status check Verdicts can wake it. */
+  attachPa(pa: PaWaker) {
+    this.pa = pa;
+  }
+
+  start() {
+    this.watcher.on('connected', () => {
+      this.state.herdrConnected = true;
+      this.scheduleRefresh(0);
+    });
+    this.watcher.on('disconnected', () => {
+      this.state.herdrConnected = false;
+      this.publishState();
+    });
+    this.watcher.on('change', () => this.scheduleRefresh(config.snapshotDebounceMs));
+    this.watcher.start();
+    // Safety net: herdr does not emit an event for every agent status flip.
+    setInterval(() => this.scheduleRefresh(0), 5000);
+    this.pollTranscripts();
+    this.statusChecks.start(config.statusCheckMs, config.statusCheckFirstMs);
+  }
+
+  private emitEvent(ev: ServerEvent) {
+    this.emit('event', ev);
+  }
+
+  private scheduleRefresh(delay: number) {
+    if (this.refreshTimer) return;
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = null;
+      this.refresh().catch((err) => console.error('[fleet] snapshot failed:', err.message));
+    }, delay);
+  }
+
+  /** An unstamped agent (a Lead or Co-located agent) by pane id. */
+  channel(paneId: string): Agent | undefined {
+    return this.seen.get(paneId)?.channel;
+  }
+
+  /**
+   * The transcript reader for an agent: Claude Code JSONL by session id, OpenCode's database by session id or cwd.
+   * Any other harness (codex, devin, …) has none and is shown as its terminal.
+   */
+  private trackerFor(agent: { agent: string; sessionId: string | null; cwd: string; paneId?: string }): TranscriptTracker | OpencodeTracker | null {
+    if (agent.agent === 'claude' && agent.sessionId) return getTracker(agent.sessionId, agent.cwd);
+    if (agent.agent === 'opencode' && agent.paneId) return getOpencodeTracker(agent.paneId, agent.sessionId, agent.cwd);
+    return null;
+  }
+
+  /** Whether an agent's conversation can be read (`audit.ts` explains the states). */
+  transcriptState(paneId: string): TranscriptState {
+    const h = this.herdrAgent(paneId);
+    if (!h) return 'missing';
+    if (h.agent !== 'claude' && h.agent !== 'opencode') return 'terminal';
+    const sessionId = h.agent_session?.value ?? null;
+    // Claude Code always has a session id once herdr detects it; OpenCode may not (found by cwd instead).
+    if (h.agent === 'claude' && !sessionId) return 'missing';
+    if (this.trackerFor({ agent: h.agent, sessionId, cwd: h.cwd, paneId })) return 'ok';
+    return h.agent_status === 'working' ? 'missing' : 'pending';
+  }
+
+  /** Every herdr agent by pane, stamped (Workers) included; the last snapshot's. */
+  herdrAgent(paneId: string): HerdrAgent | undefined {
+    return this.snapshot?.agents.find((a) => a.pane_id === paneId);
+  }
+
+  /** The Orchestrator (tab) a pane's agent belongs to, following a Worker's Parent stamp to its spawner's tab. */
+  orchestratorOf(paneId: string): Orchestrator | undefined {
+    const all = this.orchestrators();
+    const direct = all.find((o) => o.agents.some((a) => a.paneId === paneId) || o.spawned.some((w) => w.paneId === paneId));
+    if (direct) return direct;
+    const parent = this.herdrAgent(paneId)?.tokens?.fleet_parent;
+    return parent ? all.find((o) => o.agents.some((a) => a.paneId === parent)) : undefined;
+  }
+
+  /** Something changed in herdr that the socket subscription doesn't stream globally (the herdr plugin's hook). */
+  refreshNow() {
+    this.scheduleRefresh(0);
+  }
+
+  /** Read a fresh herdr snapshot now and wait for the model to be rebuilt from it. */
+  async sync(): Promise<void> {
+    await this.refresh();
+  }
+
+  /** Push the current state to viewers now (a plan was reported, a meeting changed). */
+  publishStateSoon() {
+    this.lastStateJson = '';
+    this.publishState();
+  }
+
+  /** The Workspace an Orchestrator is in. */
+  workspaceOf(o: Orchestrator): Workspace | undefined {
+    return this.state.workspaces.find((ws) => ws.id === o.workspaceId);
+  }
+
+  private async refresh() {
+    const snap = await getSnapshot();
+    this.state.herdrConnected = true;
+    this.state.herdrVersion = snap.version;
+    const first = this.snapshot === null;
+    this.snapshot = snap;
+
+    const now = Date.now();
+    const workspaces = buildWorkspaces(
+      snap,
+      (a) => {
+        let t = this.activity.get(a.pane_id);
+        if (t === undefined) {
+          // Unknown for agents already running at boot; a new agent's arrival counts as activity.
+          t = first ? 0 : now;
+          this.activity.set(a.pane_id, t);
+        }
+        // A transcript's last write is real activity even before the tracker is first polled (#23).
+        const tracker = this.trackerFor({ agent: a.agent, sessionId: a.agent_session?.value ?? null, cwd: a.cwd, paneId: a.pane_id });
+        return Math.max(t, tracker ? transcriptWrittenAt(tracker) : 0);
+      },
+      (a) => !!this.trackerFor({ agent: a.agent, sessionId: a.agent_session?.value ?? null, cwd: a.cwd, paneId: a.pane_id }),
+    );
+    // Each Orchestrator carries the latest plan its Lead agent reported (report_plan).
+    const plans = allPlans();
+    for (const ws of workspaces) for (const o of ws.orchestrators) o.plan = plans.get(o.id) ?? null;
+    for (const ws of workspaces) {
+      for (const o of ws.orchestrators) {
+        const verdict = this.statusChecks.verdict(o.id);
+        if (verdict) o.verdict = verdict;
+      }
+    }
+    this.profiler.observe(workspaces.map((ws) => ws.root));
+    // The app starting: sync every checkout with its remote and re-profile what moved.
+    if (first) this.profiler.refreshAll(workspaces.map((ws) => ws.root));
+    this.applyProfiles(workspaces);
+    if (this.workspaceAgentState) for (const ws of workspaces) ws.workspaceAgent = this.workspaceAgentState(ws.id);
+    if (this.closedSessions) for (const ws of workspaces) ws.closedSessions = this.closedSessions(ws.id);
+    if (this.sessionPhase) for (const ws of workspaces) for (const o of ws.orchestrators) if (o.level === 'project') o.phase = this.sessionPhase(o);
+    this.state.workspaces = workspaces;
+    const ids = new Set(workspaces.flatMap((ws) => ws.orchestrators.map((o) => o.id)));
+    this.bootOrchestrators ??= ids;
+    for (const id of [...this.lastChecks.keys()]) if (!ids.has(id)) this.lastChecks.delete(id);
+
+    const current = new Map<string, Agent>();
+    for (const ws of workspaces) {
+      for (const o of ws.orchestrators) {
+        for (const a of o.agents) current.set(a.paneId, a);
+      }
+    }
+
+    if (!first) this.diff(current);
+    if (!first) this.diffTopology(workspaces);
+    else this.rememberTopology(workspaces);
+
+    // A status flip makes the last Verdict stale; re-check that Orchestrator now rather than at the next pass.
+    for (const ws of workspaces) {
+      for (const o of ws.orchestrators) {
+        const inputs = [
+          o.agents.map((a) => a.status).join(','),
+          o.needsYou,
+          o.spawned.map((s) => s.status).join(','),
+          o.spawnCount.planners.inProcess,
+          snap.tabs.find((t) => t.tab_id === o.id)?.label ?? '',
+        ].join('|');
+        const before = this.checkInputs.get(o.id);
+        this.checkInputs.set(o.id, inputs);
+        if (!first && before !== undefined && before !== inputs) this.statusChecks.checkSoon(o.id);
+      }
+    }
+    for (const id of [...this.checkInputs.keys()]) if (!ids.has(id)) this.checkInputs.delete(id);
+
+    for (const [paneId, channel] of current) {
+      this.seen.set(paneId, { status: channel.status, sessionId: channel.sessionId, channel });
+    }
+    for (const paneId of [...this.seen.keys()]) if (!current.has(paneId)) this.seen.delete(paneId);
+    for (const tab of snap.tabs) this.tabLabels.set(tab.tab_id, tab.label);
+
+    this.publishState();
+  }
+
+  // ---- Status checks (CheckSource) ----------------------------------------------
+
+  orchestrators(): Orchestrator[] {
+    return this.state.workspaces.flatMap((ws) => ws.orchestrators);
+  }
+
+  tabLabel(tabId: string): string {
+    return this.tabLabels.get(tabId) ?? '';
+  }
+
+  /**
+   * The Lead agent's last reply from its transcript, as the transcript poll last read it (refreshing here
+   * would swallow messages the poll has yet to push). Agents without a transcript give their pane's tail.
+   */
+  async lastMessage(paneId: string): Promise<string | null> {
+    const ch = this.channel(paneId);
+    if (!ch) return null;
+    const tracker = this.trackerFor({ agent: ch.kind, sessionId: ch.sessionId, cwd: ch.cwd, paneId: ch.paneId });
+    if (tracker) return tracker.lastAssistantText();
+    const screen = await readPane(paneId, 60).catch(() => '');
+    return screen.trimEnd().split('\n').slice(-15).join('\n') || null;
+  }
+
+  /**
+   * Latest activity of the Orchestrator's agents, or their transcript files' last write. The activity clock
+   * alone starts at 0 for agents already running when the server started, until their status changes.
+   */
+  lastMoved(o: Orchestrator): number {
+    let t = o.lastActivityAt;
+    for (const a of o.agents) {
+      const tracker = this.trackerFor({ agent: a.kind, sessionId: a.sessionId, cwd: a.cwd, paneId: a.paneId });
+      t = Math.max(t, tracker?.lastWriteAt ?? 0);
+    }
+    return t;
+  }
+
+  private applyVerdict(verdict: Verdict) {
+    const o = this.orchestrators().find((x) => x.id === verdict.orchestratorId);
+    if (!o) return;
+    o.verdict = verdict;
+    const prev = this.lastChecks.get(o.id);
+    // A correction re-sends the same check; only a new Status check can post.
+    if (prev?.checkId !== verdict.checkId) {
+      const label = this.tabLabel(o.id);
+      this.lastChecks.set(o.id, { checkId: verdict.checkId, verdict: verdict.verdict, label });
+      const baseline = !prev && !!this.bootOrchestrators?.has(o.id);
+      const update = baseline ? null : updateFor(prev ?? null, verdict, label);
+      if (update) void this.postUpdate(o, update, verdict);
+      // Stalled wakes the PA on every check, the boot baseline included, but at most once an hour per Orchestrator.
+      if (verdict.verdict === 'stalled') {
+        this.wakeForStalled(o, verdict).catch((err) => console.error('[fleet] waking the PA for a Stalled Orchestrator failed:', (err as Error).message));
+      }
+    }
+    this.publishState();
+  }
+
+  /** The app was opened: sync and re-profile every Workspace, unless that happened in the last few minutes. */
+  refreshWorkspaces() {
+    this.profiler.refreshAll(this.state.workspaces.map((ws) => ws.root));
+    this.applyProfiles(this.state.workspaces);
+    this.publishState();
+  }
+
+  /** Copy each Workspace's profile onto it. */
+  private applyProfiles(workspaces: Workspace[]) {
+    for (const ws of workspaces) {
+      const profile = this.profiler.profile(ws.id, ws.root);
+      if (profile) ws.profile = profile;
+      else delete ws.profile;
+    }
+  }
+
+  /** The Workspace's logo file, as its profile found it, or null. */
+  workspaceLogo(id: string): { file: string; type: string } | null {
+    const ws = this.workspace(id);
+    return ws ? this.profiler.logo(ws.root) : null;
+  }
+
+  private workspace(id: string): Workspace | null {
+    return this.state.workspaces.find((w) => w.id === id) ?? null;
+  }
+
+  private async postUpdate(o: Orchestrator, update: Update, verdict: Verdict) {
+    let detail: string | null = null;
+    if (update.kind === 'needs-you') {
+      // What it's asking: the blocked prompt on the Lead's pane, else its last message.
+      try {
+        const lead = o.agents[0];
+        detail =
+          lead?.status === 'blocked'
+            ? (await readPane(o.leadPaneId, 40)).trimEnd().split('\n').slice(-18).join('\n') || null
+            : await this.lastMessage(o.leadPaneId);
+      } catch (err) {
+        console.error('[fleet] reading what needs you failed:', (err as Error).message);
+      }
+    }
+    let text = update.text;
+    if (update.kind === 'needs-you' || update.kind === 'run-done') {
+      // The PA writes the text; the template stands whenever it can't, in time or at all.
+      const shown = detail ?? (await this.lastMessage(o.leadPaneId).catch(() => null));
+      text = (await this.paUpdateText(o, verdict, update.text, shown && tail(shown, 1200))) ?? text;
+    }
+    this.post(o, update.kind, text, detail && tail(detail, 1200));
+  }
+
+  /**
+   * The PA's text for a Needs-you or Run-done Update, or null for the template: when the PA can't run, is busy with
+   * another turn, fails, or takes longer than `UPDATE_TEXT_TIMEOUT_MS`. Its late reply still lands in the PA chat.
+   */
+  private async paUpdateText(o: Orchestrator, v: Verdict, template: string, detail: string | null): Promise<string | null> {
+    const reply = this.pa?.wake(wakeLabel(o, v, 'Asked it to write the Update.'), updatePrompt(o, v, template, detail), this.workspace(o.workspaceId), true);
+    if (!reply) return null;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), UPDATE_TEXT_TIMEOUT_MS);
+    });
+    const m = await Promise.race([reply, late]);
+    clearTimeout(timer);
+    if (!m || m.error) return null;
+    return updateText(m.text);
+  }
+
+  /**
+   * Stalled: wake the PA, unprompted, with the Orchestrator's digest, its Verdict and the Standing instructions. It
+   * may send one Revive request, which its tool announces in the Group chat. Shephrd wakes it at most once per
+   * Orchestrator per hour (`StalledGate`); within the hour a Stalled Verdict wakes nothing.
+   */
+  private async wakeForStalled(o: Orchestrator, v: Verdict) {
+    const pa = this.pa;
+    if (!pa || !this.stalledGate.due(o.id)) return;
+    const moved = this.lastMoved(o);
+    const lastMessage = await this.lastMessage(o.leadPaneId).catch(() => null);
+    // Unknown movement: the Verdict already says it has been quiet for at least STALL_MS.
+    const digest = layaState(digestFacts(o, this.tabLabel(o.id), lastMessage, moved ? Date.now() - moved : STALL_MS));
+    if (!this.stalledGate.due(o.id)) return;
+    const reply = pa.wake(
+      wakeLabel(o, v, 'It may send one Revive request.'),
+      stalledPrompt(o, v, digest, pa.status.standingInstructions),
+      this.workspace(o.workspaceId),
+      false,
+      // What it did about this Orchestrator shows in its Workspace's Group chat (the Update wakes don't: their reply is the Update).
+      'group-chat',
+    );
+    if (reply) this.stalledGate.record(o.id);
+  }
+
+  private publishState() {
+    const json = JSON.stringify({ ...this.state, updatedAt: 0 });
+    if (json === this.lastStateJson) return;
+    this.lastStateJson = json;
+    this.state.updatedAt = Date.now();
+    this.emitEvent({ type: 'state', state: this.state });
+  }
+
+  /** An Update in the Group chat, on the Orchestrator's behalf. The PA's `post_update` tool writes through here too. */
+  post(o: Orchestrator, kind: FeedPost['kind'], text: string, detail: string | null = null, paneId = o.leadPaneId) {
+    const post = addPost({
+      workspaceId: o.workspaceId,
+      kind,
+      paneId,
+      orchestratorId: o.id,
+      author: o.name,
+      role: 'orchestrator',
+      text,
+      detail,
+    });
+    this.emitEvent({ type: 'feed', post });
+  }
+
+  /**
+   * The PA's announcement in a Workspace's Group chat: a fallback command as it runs (`pa-command`) or a Message it
+   * sent through Shephrd's tools (`pa-action`), tagged with its turn's origin. `o` names the Orchestrator it was about.
+   */
+  postPa(workspaceId: string, kind: 'pa-command' | 'pa-action', text: string, detail: string | null, origin: PaOrigin, o?: Orchestrator) {
+    const post = addPost({
+      workspaceId,
+      kind,
+      paneId: o?.leadPaneId ?? null,
+      orchestratorId: o?.id ?? null,
+      author: 'PA',
+      role: 'pa',
+      text,
+      detail,
+      origin,
+    });
+    this.emitEvent({ type: 'feed', post });
+    return post;
+  }
+
+  /** Keep the activity clock: a new agent or a status flip counts as activity, but posts nothing. */
+  /** Previous Orchestrators (by id → name and Workspace) and Workers (by pane → status), for `diffTopology`. */
+  private lastOrchestrators = new Map<string, { name: string; workspaceId: string }>();
+  private lastWorkers = new Map<string, { status: AgentStatus; orchestratorId: string }>();
+
+  private rememberTopology(workspaces: Workspace[]) {
+    this.lastOrchestrators = new Map(workspaces.flatMap((ws) => ws.orchestrators.map((o) => [o.id, { name: o.name, workspaceId: ws.id }] as const)));
+    this.lastWorkers = new Map(workspaces.flatMap((ws) => ws.orchestrators.flatMap((o) => o.spawned.map((w) => [w.paneId, { status: w.status, orchestratorId: o.id }] as const))));
+  }
+
+  /**
+   * For Shephrd's listeners: tabs opened and closed (`orchestrator-added` / `orchestrator-removed`) and Worker status
+   * changes (`worker-status`). Member agents' changes come from `diff`.
+   */
+  private diffTopology(workspaces: Workspace[]) {
+    const prevO = this.lastOrchestrators;
+    const prevW = this.lastWorkers;
+    this.rememberTopology(workspaces);
+    for (const ws of workspaces) {
+      for (const o of ws.orchestrators) {
+        if (!prevO.has(o.id)) this.emit('orchestrator-added', { orchestrator: o });
+        for (const w of o.spawned) {
+          const before = prevW.get(w.paneId);
+          if (!before) this.emit('worker-status', { orchestrator: o, worker: w, from: null, to: w.status });
+          else if (before.status !== w.status) this.emit('worker-status', { orchestrator: o, worker: w, from: before.status, to: w.status });
+        }
+      }
+    }
+    for (const [id, o] of prevO) if (!this.lastOrchestrators.has(id)) this.emit('orchestrator-removed', { id, ...o });
+    for (const [paneId, w] of prevW) if (!this.lastWorkers.has(paneId)) this.emit('worker-gone', { paneId, ...w });
+  }
+
+  private diff(current: Map<string, Agent>) {
+    const now = Date.now();
+    for (const [paneId, channel] of current) {
+      const prev = this.seen.get(paneId);
+      if (!prev) {
+        this.activity.set(paneId, now);
+        continue;
+      }
+      if (prev.status !== channel.status) {
+        this.activity.set(paneId, now);
+        channel.lastActivityAt = now;
+        // For Shephrd's listeners (Workspace agent reports, attention feed): a member agent changed status.
+        const o = this.orchestrators().find((x) => x.agents.some((a) => a.paneId === paneId));
+        if (o) this.emit('agent-status', { orchestrator: o, agent: channel, from: prev.status, to: channel.status });
+      }
+    }
+  }
+
+  /** Poll transcripts of live claude and opencode agents and push new messages to viewers. */
+  private pollTranscripts() {
+    const tick = async () => {
+      // Claude agents are keyed by session (two panes can share one); OpenCode agents by pane.
+      const bySession = new Map<string, { paneIds: string[]; channel: Agent }>();
+      for (const { channel } of this.seen.values()) {
+        const key = channel.kind === 'claude' ? channel.sessionId : channel.kind === 'opencode' ? `pane:${channel.paneId}` : null;
+        if (!key) continue;
+        const entry = bySession.get(key);
+        if (entry) entry.paneIds.push(channel.paneId);
+        else bySession.set(key, { paneIds: [channel.paneId], channel });
+      }
+      for (const { paneIds, channel } of bySession.values()) {
+        const tracker = this.trackerFor({ agent: channel.kind, sessionId: channel.sessionId, cwd: channel.cwd, paneId: channel.paneId });
+        if (!tracker) continue;
+        const sessionId = tracker.sessionId;
+        const changed = await tracker.refresh();
+        const wasPrimed = this.primed.has(tracker);
+        this.primed.add(tracker);
+        if (!wasPrimed || changed.length === 0) continue;
+        for (const id of paneIds) this.activity.set(id, Date.now());
+        this.emitEvent({ type: 'messages', paneIds, sessionId, messages: changed });
+        const o = this.orchestrators().find((x) => x.id === channel.tabId);
+        if (o) {
+          for (const m of changed) {
+            if (!m.prUrl) continue;
+            this.post(o, 'pr', `opened ${m.prUrl}`, null, channel.paneId);
+            this.emit('pr-opened', { orchestrator: o, paneId: channel.paneId, url: m.prUrl });
+          }
+        }
+      }
+      // Drop trackers for sessions that no longer have a pane, to bound memory.
+      for (const t of [...allTrackers()]) if (!bySession.has(t.sessionId)) dropTracker(t.sessionId);
+      for (const pane of [...opencodePanes()]) if (!bySession.has(`pane:${pane}`)) dropOpencodeTracker(pane);
+    };
+    const loop = () =>
+      tick()
+        .catch((err) => console.error('[fleet] transcript poll failed:', err.message))
+        .finally(() => setTimeout(loop, config.transcriptPollMs));
+    loop();
+  }
+
+  /** The Close check (`tabs/close-check.ts`): what closing this Orchestrator's tab could lose. Laya is shared with Status checks. */
+  closeCheck(o: Orchestrator): Promise<CloseCheck> {
+    return closeCheck(o, { content: (paneId) => this.content(paneId), laya: this.laya });
+  }
+
+  /**
+   * What an agent has said: its transcript when one can be read, else its terminal. Works for Lead and Co-located
+   * agents and for Workers (stamped panes), which aren't channels but which supervisors and the app read.
+   */
+  async content(paneId: string): Promise<ChannelContent | null> {
+    let ch: { kind: string; sessionId: string | null; cwd: string; paneId: string } | undefined = this.channel(paneId);
+    if (!ch) {
+      const h = this.herdrAgent(paneId);
+      if (!h) return null;
+      ch = { kind: h.agent, sessionId: h.agent_session?.value ?? null, cwd: h.cwd, paneId };
+    }
+    const tracker = this.trackerFor({ agent: ch.kind, sessionId: ch.sessionId, cwd: ch.cwd, paneId: ch.paneId });
+    if (tracker) {
+      await tracker.refresh();
+      this.primed.add(tracker);
+      return { mode: 'transcript', sessionId: tracker.sessionId, messages: tracker.messages };
+    }
+    return { mode: 'terminal', text: await readPane(paneId, 300) };
+  }
+}
+
+/** When a transcript was last written: the tracker's reading, or the file's mtime before its first poll. */
+function transcriptWrittenAt(tracker: { lastWriteAt: number; file: string }): number {
+  if (tracker.lastWriteAt) return tracker.lastWriteAt;
+  try {
+    return fs.statSync(tracker.file).mtimeMs;
+  } catch {
+    return 0;
+  }
+}

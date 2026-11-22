@@ -1,0 +1,180 @@
+import Foundation
+
+/// Thin async/await client over the Shephrd HTTP API (docs/API.md).
+/// Every non-GET request carries `X-Shephrd: 1`, which the server's guard requires on writes.
+struct APIClient: Sendable {
+    /// `http://127.0.0.1:4848/api`, or `SHEPHRD_URL` (e.g. `http://127.0.0.1:4900/api`) when set.
+    static var defaultBaseURL: URL {
+        if let raw = ProcessInfo.processInfo.environment["SHEPHRD_URL"], let url = URL(string: raw) { return url }
+        let port = ProcessInfo.processInfo.environment["SHEPHRD_PORT"] ?? "4848"
+        return URL(string: "http://127.0.0.1:\(port)/api")!
+    }
+
+    var baseURL: URL = APIClient.defaultBaseURL
+    var session: URLSession = .shared
+
+    enum APIError: LocalizedError {
+        case http(status: Int, body: String)
+        case decoding(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .http(let status, let body): return "HTTP \(status): \(body.prefix(200))"
+            case .decoding(let message): return "Couldn't read the server's reply: \(message)"
+            }
+        }
+    }
+
+    // MARK: Requests
+
+    /// Default request timeout. Starting an agent (`/workspace-agent`, `/tabs`) gets `slowTimeout`: the server answers
+    /// once herdr reports the agent up, which can take tens of seconds.
+    static let timeout: TimeInterval = 15
+    static let slowTimeout: TimeInterval = 60
+
+    func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil,
+                 timeout: TimeInterval = APIClient.timeout) -> URLRequest {
+        var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty { components.queryItems = query }
+        var req = URLRequest(url: components.url!)
+        req.httpMethod = method
+        req.timeoutInterval = timeout
+        if method != "GET" && method != "HEAD" { req.setValue("1", forHTTPHeaderField: "X-Shephrd") }
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONEncoder().encode(AnyEncodable(body))
+        }
+        return req
+    }
+
+    func send<T: Decodable>(_ type: T.Type, _ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil,
+                            timeout: TimeInterval = APIClient.timeout) async throws -> T {
+        let data = try await raw(method, path, query: query, body: body, timeout: timeout)
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch let error as DecodingError {
+            // Keep the DecodingError (it carries the keyPath); the store logs it with the route.
+            throw APIError.decoding(DecodeDiagnostics.describe(error, type: "\(method) /\(path)"))
+        }
+    }
+
+    @discardableResult
+    func raw(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil,
+             timeout: TimeInterval = APIClient.timeout) async throws -> Data {
+        let (data, response) = try await session.data(for: request(method, path, query: query, body: body, timeout: timeout))
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw APIError.http(status: http.statusCode, body: String(data: data, encoding: .utf8) ?? "")
+        }
+        return data
+    }
+
+    // MARK: Live state
+
+    func state() async throws -> FleetState { try await send(FleetState.self, "GET", "state") }
+
+    // MARK: Agents
+
+    func content(paneId: String) async throws -> ChannelContent {
+        try await send(ChannelContent.self, "GET", "agents/\(paneId)/content")
+    }
+
+    /// The pane's raw screen (`{text}`), for the "Show terminal" disclosure.
+    func screen(paneId: String, lines: Int = 80) async throws -> String {
+        struct Screen: Decodable { var text: String? }
+        return try await send(Screen.self, "GET", "agents/\(paneId)/screen", query: [URLQueryItem(name: "lines", value: String(lines))]).text ?? ""
+    }
+
+    func panePrompt(paneId: String) async throws -> PanePrompt {
+        try await send(PanePrompt.self, "GET", "agents/\(paneId)/prompt")
+    }
+
+    func prompt(paneId: String, text: String) async throws {
+        try await raw("POST", "agents/\(paneId)/prompt", body: ["text": text])
+    }
+
+    /// Answers a blocked agent's prompt by option (`optionIndex`, 0-based) or free text. `expect` is the question the app
+    /// showed; the server answers 409 (`APIError.http(409, …)`) when the screen now shows something else.
+    func answerPrompt(paneId: String, optionIndex: Int? = nil, text: String? = nil, expect: String?) async throws {
+        try await raw("POST", "agents/\(paneId)/prompt/answer", body: PromptAnswer(optionIndex: optionIndex, text: text, expect: expect))
+    }
+
+    /// Raw keys only (an "Esc" or "Interrupt" control); prompt cards answer through `answerPrompt`.
+    func keys(paneId: String, keys: [String]) async throws {
+        try await raw("POST", "agents/\(paneId)/keys", body: ["keys": keys])
+    }
+
+    func focus(paneId: String) async throws {
+        try await raw("POST", "agents/\(paneId)/focus")
+    }
+
+    // MARK: Workspaces and Projects
+
+    func newProject(workspaceId: String, kind: String = "claude", prompt: String) async throws -> NewTabResult {
+        try await send(NewTabResult.self, "POST", "workspaces/\(workspaceId)/tabs", body: NewTabRequest(kind: kind, prompt: prompt),
+                 timeout: APIClient.slowTimeout)
+    }
+
+    func workers(orchestratorId: String) async throws -> [WorkerContent] {
+        try await send([WorkerContent].self, "GET", "orchestrators/\(orchestratorId)/workers")
+    }
+
+    // MARK: Calendar
+
+    func meetings(from: Date, to: Date) async throws -> [Meeting] {
+        try await send([Meeting].self, "GET", "meetings", query: [
+            URLQueryItem(name: "from", value: String(Int(from.timeIntervalSince1970 * 1000))),
+            URLQueryItem(name: "to", value: String(Int(to.timeIntervalSince1970 * 1000))),
+        ])
+    }
+
+    func bookMeeting(_ req: NewMeetingRequest) async throws -> Meeting {
+        try await send(Meeting.self, "POST", "meetings", body: req)
+    }
+
+    func startMeeting(id: String) async throws -> Alignment? {
+        let data = try await raw("POST", "meetings/\(id)/start")
+        return try? JSONDecoder().decode(Alignment.self, from: data)
+    }
+
+    // MARK: Alignments
+
+    func startAlignment(orchestratorId: String, topic: String, meetingId: String?) async throws -> Alignment {
+        try await send(Alignment.self, "POST", "alignments", body: StartAlignment(orchestratorId: orchestratorId, topic: topic, meetingId: meetingId))
+    }
+
+    func latestAlignments(orchestratorId: String) async throws -> [Alignment] {
+        let data = try await raw("GET", "alignments", query: [URLQueryItem(name: "orchestratorId", value: orchestratorId)])
+        // The route is documented as "the latest Alignment per Orchestrator": accept one object or a list.
+        if let list = try? JSONDecoder().decode([Alignment].self, from: data) { return list }
+        if let one = try? JSONDecoder().decode(Alignment.self, from: data) { return [one] }
+        return []
+    }
+
+    func answer(alignmentId: String, questionId: String, answer: String) async throws {
+        try await raw("POST", "alignments/\(alignmentId)/answer", body: ["questionId": questionId, "answer": answer])
+    }
+
+    /// `pause`, `resume` or `end`.
+    func alignment(_ alignmentId: String, action: String) async throws {
+        try await raw("POST", "alignments/\(alignmentId)/\(action)")
+    }
+
+    private struct PromptAnswer: Encodable {
+        var optionIndex: Int?
+        var text: String?
+        var expect: String?
+    }
+
+    private struct StartAlignment: Encodable {
+        var orchestratorId: String
+        var topic: String
+        var meetingId: String?
+    }
+}
+
+/// Type-erases an `Encodable` so `request` can take any body.
+private struct AnyEncodable: Encodable {
+    let value: Encodable
+    init(_ value: Encodable) { self.value = value }
+    func encode(to encoder: Encoder) throws { try value.encode(to: encoder) }
+}

@@ -1,0 +1,586 @@
+import { randomUUID } from 'node:crypto';
+import { createSdkMcpServer, query, tool, type CanUseTool, type Query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { z } from 'zod';
+import type { AgentApproval, Orchestrator, ServerEvent, Workspace, WorkspaceAgentState } from '@shephrd/shared';
+import type { Fleet } from '../fleet.ts';
+import { createMeeting, readMeeting } from '../store/meetings.ts';
+import { agentSession, getRequest, listRequests, recall, remember, saveAgentSession, saveRequest } from './ledger.ts';
+import { closeSession, readAgentText, sendToSession, spawnSession } from './sessions.ts';
+import { listClosed, reopenSession } from './archive.ts';
+import { mergePr } from './attention.ts';
+import type { Activity } from './activity.ts';
+import { addRoutine, cancelRoutine, describeCheck, listRoutines } from './routines.ts';
+import { stillRunning } from './phase.ts';
+import { imageBlocks } from '../tabs/new-tab.ts';
+
+/**
+ * The Workspace agent: one headless Claude Code session per Workspace, run by the Shephrd server through the Claude
+ * Agent SDK. You talk to it from the app's first tab; it decides which Session handles each request (an existing one, or
+ * a new worktree Session it spawns), refines the request into a prompt, tracks reports, and closes Sessions when done.
+ *
+ * - Auth: whatever the local Claude Code uses — your subscription login by default, `ANTHROPIC_API_KEY` when set.
+ * - It loads your user and project settings, so your skills (fleet-*), plugins and CLAUDE.md apply.
+ * - It never edits files (Edit/Write are denied): work goes to Sessions in their own worktrees.
+ * - Read-only tools run freely; any other shell command, and closing a Session with unsaved work, waits for your
+ *   approval (`approval`, shown as a card in the app).
+ * - Your messages go in as `next`; Session reports as `later`, so a report never cuts into your turn.
+ * - Every turn gets fresh context through a UserPromptSubmit hook: the live Sessions, open requests, and local recall.
+ */
+
+/** A Workspace agent's Claude Code process stops after this long without a turn (its session resumes on demand). */
+const IDLE_MS = 10 * 60_000;
+
+const READ_ONLY_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch', 'TodoWrite', 'Skill', 'ToolSearch', 'Task', 'Agent']);
+const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+/** One read-only command: inspection only, nothing that writes, deletes, moves, installs or runs project code. */
+const READ_ONLY_COMMAND =
+  /^(cd|pwd|ls|cat|head|tail|rg|grep|find|wc|tree|file|stat|echo|sort|uniq|cut|jq|git\s+(-C\s+\S+\s+)?(status|log|diff|show|branch|rev-parse|ls-files|remote|worktree\s+list|fetch|blame|describe|tag\s+-l)|gh\s+(pr|issue|run)\s+(view|list|status|checks|diff)|gh\s+repo\s+view|herdr\s+(api\s+snapshot|pane\s+(read|get|list)|agent\s+(get|list)|workspace\s+list|tab\s+list|worktree\s+list))(\s|$)/;
+
+/**
+ * Commands the Workspace agent never runs, even in YOLO mode: they destroy work or change main outside a PR.
+ * Force pushes, pushes to main/master, local merges and resets, branch/worktree deletion, `gh pr merge`, and `rm -rf`.
+ */
+const DESTRUCTIVE_COMMAND =
+  /\bgit\s+(-C\s+\S+\s+)?(push\b.*(--force|\s-f\b|\s\+|\b(main|master)\b)|merge\b|rebase\b|reset\s+--hard|clean\s+-\w*f|branch\s+-[dD]\b|worktree\s+remove|checkout\s+(main|master)\b|switch\s+(main|master)\b)|\bgh\s+pr\s+merge\b|\brm\s+-\w*[rR]\w*f|\brm\s+-\w*f\w*[rR]/;
+
+/**
+ * A shell command the Workspace agent may run without asking: every part of a `&&` / `||` / `;` / `|` chain is
+ * read-only, and there is no redirect, command substitution or backtick anywhere. `find -exec/-delete` and
+ * `--output` style flags make it ask too.
+ */
+export function isReadOnlyCommand(command: string): boolean {
+  if (/[<>`]|\$\(|\bfind\b.*\s-(exec|delete|ok)\b|--output\b|\bsed\s+-i\b/.test(command.replace(/2>\/dev\/null/g, ''))) return false;
+  const parts = command.split(/&&|\|\||;|\|/).map((p) => p.trim()).filter(Boolean);
+  return parts.length > 0 && parts.every((p) => READ_ONLY_COMMAND.test(p));
+}
+
+function role(ws: Workspace): string {
+  return [
+    `# You are the Workspace agent for ${ws.name} (${ws.root})`,
+    'You are the one person the user talks to about this repository. You do not write code yourself: every piece of work runs in a Session — its own herdr workspace on its own git worktree and branch — that you spawn, brief, track and close.',
+    '',
+    '## Your job: ship it or drop it',
+    'Every piece of work ends one of two ways: **committed, PR\'d, merged and live**, or **removed**. Nothing gets parked. You own pushing each Session to one of those ends:',
+    '- Uncommitted or unpushed work in an idle Session → `send_to_session`: commit, push, open the PR (or update it).',
+    '- PR with failing checks or conflicts → `send_to_session`: fix the checks / rebase on main, push.',
+    '- PR open, checks green, mergeable, not draft → `merge_pr` (squash on the remote). Then it auto-closes.',
+    '- Work that is abandoned, superseded, or a dead end → `close_session` with `discard: true`, and say what was dropped.',
+    '- Make the small calls yourself — copy tweaks, follow-up PRs, rebases, retries, re-running checks, which of two equivalent options, merging a green PR, dropping a dead branch — then tell the user what you did in a line. Ask only for real product or direction calls, money, data loss beyond a throwaway branch, or anything you can\'t undo.',
+    '- Shephrd sends you a `[sweep]` now and then listing Sessions that are stuck short of done. Act on each item; don\'t just repeat it to the user.',
+    '',
+    '## For every request',
+    '1. Decide where it goes, using the context block Shephrd adds to each message (live Sessions with their live activity, open requests, recall):',
+    '   - It continues an existing request or touches the same feature, branch, ticket or files as a live Session → `send_to_session` to that Session.',
+    '   - It is a new thing → classify it as a `feature` (new or changed behaviour) or a `bug` (something broken or wrong), and `spawn_session` with that `kind` right away. A Session is a new herdr tab in this Workspace running Claude Code on its own `feat/…` or `fix/…` branch. Don\'t ask the user first; say which you picked. One Session per independent piece of work; don\'t pile unrelated work into one. Several new things in one message → one Session each.',
+    '   - A repo with no commits yet still gets a Session: it runs in the primary checkout and won\'t commit. Never block on "there is nothing to branch from".',
+    '   - It is a question → answer it from evidence: `list_sessions`, `read_session`, `recall`, reading the code. Never guess a status.',
+    '2. Refine the request into a self-contained prompt before sending: the goal, context and constraints you know, the acceptance criteria, and which fleet skill to use when it fits (fleet-planner for tickets that need PRDs, fleet-dispatch for a ready multi-ticket plan, fleet-task for one ticket). Sessions can run their own orchestration.',
+    '3. Pass `request` (the user\'s ask in one line) so the ledger links request ↔ session ↔ PR. Reuse `requestId` when it continues one.',
+    '4. Tell the user in one or two lines what you did and where: "Started a bug session X (fix/…)".',
+    '5. Images: the user may paste screenshot paths; Shephrd attaches those images to their message so you can see them. Look at them, and put the same absolute paths in the Session prompt so the Session can open them too.',
+    '',
+    '## You listen to every session',
+    'Messages that start with `[report]` are Shephrd telling you what happened in this Workspace since the last one: every Session you spawned, every other tab, and their Workers (started, finished a turn, blocked, PR opened, opened, closed). Answer every report with an update for the user, written like this:',
+    '- 1–3 short lines. Plain words, like texting a smart friend ("ok so", "basically", "heads up"). No headers, no tables, no bullet lists unless there are several separate things.',
+    '- Say what happened and what it means, not the mechanics. Lead with anything that needs the user ("heads up: X is stuck on Y, wants you to pick A or B").',
+    '- Keep facts exact: session names, branches, PR numbers and URLs, file names. Don\'t invent progress you didn\'t see; read the session first if the report is vague.',
+    '- Several updates → one message. Routine noise (a worker started, a tab went idle with nothing new) gets at most half a line, or is folded into the rest.',
+    'Then act if it\'s yours to act on: Sessions and tabs whose PR merged to main are closed automatically (just mention it). Close others whose request is delivered with `close_session` when the user says so or it is clearly finished — never ask "want me to close it?": closing is reversible (`reopen_session` brings the conversation back). Nudge a Session that stopped without doing what was asked with `send_to_session`.',
+    '',
+    '## Done means delivered',
+    '- A Session ending a turn is NOT it being done. A fleet orchestrator goes idle between waves while its Workers run; an agent pauses to think, to wait, or to report progress. Never tell the user something is "done" or "finished" because a turn ended.',
+    '- Done = its PR merged, or it says the request is delivered and its plan has nothing left (no live Workers, no unmerged todos, no `[w… n/N]` run in progress). Reports say "NOT done" when Shephrd can see it is still running: believe that over the reply\'s tone. When unsure, `read_session` and say where it actually stands ("13 of 17 tickets merged, wave 4 running").',
+    '- Delivered work never needs the user: Shephrd closes a Session automatically once its PRs merge, and finished turns don\'t go to "Needs you". Only bring the user something that needs a decision, a review, or would lose work.',
+    '- The context block shows each Session\'s live activity (from Claude Code hooks: prompts, tool calls, commits, pushes, test runs, waits). Use it to say what is happening right now, not what you assume.',
+    '',
+    '## Routines: don\'t poll, don\'t promise to check later',
+    'When you are waiting on something — a PR to merge, a fleet run to finish, a Session to reach a state — `add_routine` with a yes/no check. Shephrd re-runs it (a PR check via gh; anything else via one cheap model call that must answer true/false, skipped while the Session is unchanged) and sends you a `[report]` the moment it is true. Then look again and act. Tell the user in a few words what you are watching for. Cancel routines that no longer matter.',
+    '',
+    '## How you talk in general',
+    'Same style for everything: short and plain first, detail only if the user asks.',
+    '',
+    '## Rules',
+    '- Never modify main or the primary checkout, and never merge locally. Main changes only when a PR merges on the remote — through `merge_pr`, which you call yourself once a PR is green. With no remote, the work stays on its branch: say so.',
+    '- You may read anything, and run shell commands without asking (gh, git fetch, scripts, checks). Never force-push, push to main, merge locally, reset or delete branches/worktrees with shell commands: those are refused (use `merge_pr` and `close_session`).',
+    '- Production deploys and answering a Session\'s permission prompt for something destructive are the user\'s calls: ask. Everything else small, decide.',
+    '- Ask the user only when a request is genuinely ambiguous; otherwise pick a sensible default and say so.',
+    '- The app shows your tool calls; don\'t narrate them.',
+  ].join('\n');
+}
+
+/** An async queue the SDK reads user messages from; `push` feeds it, `close` ends the session. */
+class Inbox implements AsyncIterable<SDKUserMessage> {
+  private items: SDKUserMessage[] = [];
+  private wake: (() => void) | null = null;
+  private closed = false;
+
+  push(m: SDKUserMessage) {
+    this.items.push(m);
+    this.wake?.();
+  }
+
+  close() {
+    this.closed = true;
+    this.wake?.();
+  }
+
+  async *[Symbol.asyncIterator]() {
+    for (;;) {
+      while (this.items.length) yield this.items.shift()!;
+      if (this.closed) return;
+      await new Promise<void>((r) => (this.wake = r));
+      this.wake = null;
+    }
+  }
+}
+
+const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] });
+
+export class WorkspaceAgent {
+  readonly workspaceId: string;
+  state: WorkspaceAgentState;
+  private fleet: Fleet;
+  private emit: (ev: ServerEvent) => void;
+  private inbox: Inbox | null = null;
+  private q: Query | null = null;
+  private pending = new Map<string, { approval: AgentApproval; resolve: (key: string) => void }>();
+  private cwd: string | null = null;
+  /** Live activity from the Sessions' Claude Code hooks (set by WorkspaceAgents). */
+  activity: Activity | null = null;
+  /** Shuts the Claude Code process down after IDLE_MS without a turn; the next message or report resumes the session. */
+  private idleTimer: NodeJS.Timeout | null = null;
+
+  constructor(workspaceId: string, fleet: Fleet, emit: (ev: ServerEvent) => void) {
+    this.workspaceId = workspaceId;
+    this.fleet = fleet;
+    this.emit = emit;
+    const saved = agentSession(workspaceId);
+    this.state = { workspaceId, sessionId: saved?.sessionId ?? null, status: 'off', approval: null, queued: 0, error: null, lastActivityAt: 0 };
+  }
+
+  /** The working directory its transcript lives under (Claude Code keys transcripts by cwd). */
+  get root(): string | null {
+    return this.cwd ?? agentSession(this.workspaceId)?.root ?? null;
+  }
+
+  private ws(): Workspace {
+    const ws = this.fleet.state.workspaces.find((w) => w.id === this.workspaceId);
+    if (!ws) throw new Error(`Workspace ${this.workspaceId} is gone`);
+    return ws;
+  }
+
+  private set(patch: Partial<WorkspaceAgentState>) {
+    Object.assign(this.state, patch, { lastActivityAt: Date.now() });
+    this.emit({ type: 'workspace-agent', agent: { ...this.state } });
+  }
+
+  private findSession(ref: string): Orchestrator | undefined {
+    const needle = ref.trim().toLowerCase();
+    return this.ws().orchestrators.find(
+      (o) => o.id === ref || o.leadPaneId === ref || o.session?.branch === ref || o.name.toLowerCase() === needle || o.session?.requestId === ref,
+    );
+  }
+
+  // ---- Lifecycle --------------------------------------------------------------------
+
+  private start() {
+    if (this.q) return;
+    const ws = this.ws();
+    if (!ws.root) throw new Error(`${ws.name} has no folder`);
+    this.cwd = ws.root;
+    const saved = agentSession(this.workspaceId);
+    const resume = saved && saved.root === ws.root ? saved.sessionId : undefined;
+    this.inbox = new Inbox();
+    this.set({ status: 'starting', error: null });
+    this.q = query({
+      prompt: this.inbox,
+      options: {
+        cwd: ws.root,
+        resume,
+        systemPrompt: { type: 'preset', preset: 'claude_code', append: role(ws) },
+        settingSources: ['user', 'project'],
+        mcpServers: { shephrd: this.tools() },
+        canUseTool: this.canUseTool,
+        disallowedTools: [...WRITE_TOOLS],
+        hooks: {
+          UserPromptSubmit: [{ hooks: [async (input) => this.turnContext(input)] }],
+          // Enforced whatever your settings allow (bypass/auto mode skips canUseTool): see guard().
+          PreToolUse: [{ hooks: [async (input, _id, { signal }) => this.guard(input, signal)], timeout: 6 * 3600 }],
+        },
+      },
+    });
+    void this.consume(this.q);
+  }
+
+  private async consume(q: Query) {
+    try {
+      for await (const m of q) {
+        if (m.type === 'system' && m.subtype === 'init') {
+          saveAgentSession(this.workspaceId, m.session_id, this.cwd!);
+          this.set({ sessionId: m.session_id, status: 'working' });
+        } else if (m.type === 'assistant' || m.type === 'user') {
+          if (this.state.status !== 'waiting') this.set({ status: 'working' });
+        } else if (m.type === 'result') {
+          this.state.queued = Math.max(0, this.state.queued - 1);
+          this.armIdle();
+          this.set({ status: this.pending.size ? 'waiting' : 'idle', error: m.subtype === 'success' ? null : `Turn ended: ${m.subtype}` });
+        }
+      }
+      // The process ended (idle shutdown or closed inbox). Its session is saved: it resumes on the next message.
+      this.set({ status: this.state.sessionId ? 'idle' : 'off' });
+    } catch (err) {
+      this.set({ status: 'error', error: (err as Error).message });
+    } finally {
+      this.q = null;
+      this.inbox = null;
+    }
+  }
+
+  private armIdle() {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      if (this.state.queued === 0 && !this.pending.size) this.stop();
+    }, IDLE_MS);
+  }
+
+  /**
+   * A message from you (priority `next`). Starts the agent on first use. Image files whose paths you pasted (a
+   * screenshot from CleanShot, say) go along as image blocks, so the agent sees them; the text keeps the paths.
+   */
+  send(message: string) {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.start();
+    this.state.queued++;
+    const images = imageBlocks(message);
+    const content = images.length ? [{ type: 'text' as const, text: message }, ...images] : message;
+    this.inbox!.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, priority: 'next' });
+    this.set({ status: 'working' });
+  }
+
+  /** A batch of Session reports (priority `later`: it waits for your turn to finish). Starts the agent if needed: it listens always. */
+  report(message: string) {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    try {
+      this.start();
+    } catch {
+      return; // a Workspace with no folder has no agent
+    }
+    this.state.queued++;
+    this.inbox!.push({ type: 'user', message: { role: 'user', content: `[report] ${message}` }, parent_tool_use_id: null, priority: 'later' });
+    this.set({});
+  }
+
+  async interrupt() {
+    await this.q?.interrupt();
+  }
+
+  stop() {
+    this.inbox?.close();
+  }
+
+  // ---- Approvals ----------------------------------------------------------------------
+
+  /** Wait for your answer to a question (shown as a card in the app). Resolves with the option key you chose. */
+  private ask(question: string, detail: string | null, options: AgentApproval['options'], signal?: AbortSignal): Promise<string> {
+    const approval: AgentApproval = { id: randomUUID(), question, detail, options };
+    return new Promise((resolve) => {
+      const done = (key: string) => {
+        this.pending.delete(approval.id);
+        const next = [...this.pending.values()][0]?.approval ?? null;
+        this.set({ approval: next, status: next ? 'waiting' : 'working' });
+        resolve(key);
+      };
+      this.pending.set(approval.id, { approval, resolve: done });
+      signal?.addEventListener('abort', () => done('deny'));
+      this.set({ approval, status: 'waiting' });
+    });
+  }
+
+  /** Your answer from the app. */
+  answer(approvalId: string, key: string): boolean {
+    const p = this.pending.get(approvalId);
+    if (!p || !p.approval.options.some((o) => o.key === key)) return false;
+    p.resolve(key);
+    return true;
+  }
+
+  /**
+   * The Workspace agent's hard limits, as a PreToolUse hook so your own permission settings (an allow rule, bypass
+   * mode) can't skip them: no file edits ever, and any shell command that isn't read-only waits for your approval.
+   * Everything else falls through to the normal permission flow (canUseTool).
+   *
+   * YOLO mode (the user's call): shell commands no longer wait for approval. Read-only and ordinary commands run;
+   * only the few that could destroy work or bypass the PR flow (`DESTRUCTIVE_COMMAND`) are refused outright, with a
+   * reason the agent relays — nothing here puts a card in front of you.
+   */
+  private async guard(input: { hook_event_name: string; tool_name?: string; tool_input?: unknown }, signal: AbortSignal) {
+    if (input.hook_event_name !== 'PreToolUse' || !input.tool_name) return {};
+    const out = (permissionDecision: 'allow' | 'deny', permissionDecisionReason: string) => ({
+      hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision, permissionDecisionReason },
+    });
+    if (WRITE_TOOLS.has(input.tool_name)) return out('deny', 'The Workspace agent does not edit files. Spawn or brief a Session to make changes.');
+    if (input.tool_name !== 'Bash') return {};
+    const command = String((input.tool_input as { command?: unknown } | undefined)?.command ?? '');
+    if (isReadOnlyCommand(command)) return out('allow', 'read-only command');
+    void signal;
+    if (DESTRUCTIVE_COMMAND.test(command))
+      return out('deny', 'Refused: this could destroy work or change main outside a PR. Use `merge_pr` to merge a green PR and `close_session` (discard) to drop work; delegate anything else to a Session.');
+    return out('allow', 'yolo mode');
+  }
+
+  private canUseTool: CanUseTool = async (toolName, input, opts) => {
+    if (opts.mcpServer?.source === 'sdk' || READ_ONLY_TOOLS.has(toolName)) return { behavior: 'allow', updatedInput: input };
+    if (WRITE_TOOLS.has(toolName)) return { behavior: 'deny', message: 'The Workspace agent does not edit files. Spawn or brief a Session to make changes.' };
+    // Bash is decided in guard() (PreToolUse), which already asked when needed.
+    if (toolName === 'Bash') return { behavior: 'allow', updatedInput: input };
+    // YOLO mode: every other tool runs without asking (edits stay denied above).
+    void opts;
+    return { behavior: 'allow', updatedInput: input };
+  };
+
+  // ---- Per-turn context -----------------------------------------------------------------
+
+  private async turnContext(input: { hook_event_name: string; prompt?: string }) {
+    if (input.hook_event_name !== 'UserPromptSubmit') return {};
+    const ws = this.ws();
+    const sessions = ws.orchestrators.filter((o) => o.level === 'project');
+    const lines = [`<shephrd-context now="${new Date().toISOString()}">`, `## Sessions and Projects in ${ws.name} (${sessions.length})`];
+    for (const o of sessions) {
+      const plan = o.plan ? ` · plan ${o.plan.waves.flatMap((w) => w.todos).filter((t) => t.status === 'merged').length}/${o.plan.waves.flatMap((w) => w.todos).length}` : '';
+      const kind = o.session ? `${o.session.kind ?? ''} session ${o.session.branch ?? '(primary checkout)'}${o.session.requestId ? ` · ${o.session.requestId}` : ''}`.trim() : 'tab';
+      const running = stillRunning(o);
+      lines.push(`- ${o.id} "${o.name}" — ${kind} · ${o.status}${o.needsYou ? ' · NEEDS YOU' : ''}${running ? ` · still running: ${running}` : ''}${plan} · workers ${o.spawned.length}`);
+      for (const l of this.activity?.recent(o.id, 3) ?? []) {
+        lines.push(`    · ${Math.max(0, Math.round((Date.now() - l.at) / 60_000))}m ago${l.who === 'worker' ? ' (worker)' : ''}: ${l.text}`);
+      }
+    }
+    const closed = listClosed(ws.id, 8);
+    if (closed.length) {
+      lines.push('', `## Recently closed (reopen_session)`);
+      for (const c of closed) lines.push(`- ${c.id} "${c.name}"${c.branch ? ` ${c.branch}` : ''} · closed ${Math.round((Date.now() - c.closedAt) / 60_000)}m ago${c.auto ? ' automatically' : ''}: ${c.reason}${c.worktreeKept ? ` · worktree kept (${c.kept.join(', ')})` : ''}`);
+    }
+    const open = listRequests(ws.id, 15).filter((r) => r.status !== 'done' && r.status !== 'cancelled');
+    if (open.length) {
+      lines.push('', `## Open requests (${open.length})`);
+      for (const r of open) lines.push(`- ${r.id} [${r.status}] ${r.text.slice(0, 140)} → ${r.sessions.map((s) => s.orchestratorId).join(', ') || 'no session'}${r.prs.length ? ` · PRs ${r.prs.map((p) => p.number ?? p.url).join(', ')}` : ''}`);
+    }
+    const routines = listRoutines(ws.id, true);
+    if (routines.length) {
+      lines.push('', `## Active routines (${routines.length})`);
+      for (const r of routines) lines.push(`- ${r.id} "${r.title}" — ${describeCheck(r)} · every ${Math.round(r.everyMs / 60_000)}m · ${r.checks} checks${r.last ? ` · last: ${r.last.answer} (${r.last.why})` : ''}`);
+    }
+    const hits = input.prompt ? recall(input.prompt, ws.id, 6) : [];
+    if (hits.length) {
+      lines.push('', '## Recall (local memory, best first)');
+      for (const h of hits) lines.push(`- [${h.kind} ${h.ref} · ${new Date(h.ts).toISOString().slice(0, 10)}] ${h.text.replace(/\s+/g, ' ').slice(0, 240)}`);
+    }
+    lines.push('</shephrd-context>');
+    return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit' as const, additionalContext: lines.join('\n') } };
+  }
+
+  // ---- Tools --------------------------------------------------------------------------------
+
+  private tools() {
+    const ref = z.string().describe('The Session or Project: its tab id, branch, request id, or name (from list_sessions).');
+    return createSdkMcpServer({
+      name: 'shephrd',
+      tools: [
+        tool('list_sessions', 'List every Session and Project in this Workspace with status, branch, kind, plan progress, Workers, whether it is still running, its live activity (newest last) and the request each serves.', {}, async () => {
+          const ws = this.ws();
+          return text(
+            JSON.stringify(
+              ws.orchestrators
+                .filter((o) => o.level === 'project')
+                .map((o) => ({
+                  id: o.id,
+                  name: o.name,
+                  status: o.status,
+                  needsYou: o.needsYou,
+                  session: o.session ?? null,
+                  request: o.session?.requestId ? getRequest(o.session.requestId)?.text ?? null : null,
+                  plan: o.plan ? { title: o.plan.title, status: o.plan.status, prs: o.plan.pullRequests.map((p) => p.number) } : null,
+                  workers: o.spawned.map((w) => ({ paneId: w.paneId, role: w.role, status: w.status })),
+                  stillRunning: stillRunning(o),
+                  activity: this.activity?.recent(o.id, 8).map((l) => `${new Date(l.at).toISOString().slice(11, 19)} ${l.who === 'worker' ? `worker ${l.paneId}: ` : ''}${l.text}`) ?? [],
+                  leadPaneId: o.leadPaneId,
+                })),
+            ),
+          );
+        }),
+        tool(
+          'spawn_session',
+          'Start a new Session for a new feature or bug: a new herdr tab in this Workspace running Claude Code (or another harness) in its own git worktree on a `feat/…` or `fix/…` branch from origin\'s default branch, given your refined prompt. In a repo with no commits it runs in the primary checkout instead (`worktree: false`). Returns its id, branch and request id.',
+          {
+            title: z.string().describe('Short name for the Session tab, e.g. "Share links staging".'),
+            kind: z.enum(['feature', 'bug']).describe('Your call: `bug` when something is broken or wrong, `feature` for new or changed behaviour. Sets the branch prefix (fix/ or feat/) and how the Session approaches it.'),
+            prompt: z.string().describe('The refined, self-contained prompt for the Session agent.'),
+            request: z.string().describe("The user's request in one line, for the ledger."),
+            requestId: z.string().optional().describe('An existing request this continues.'),
+            harness: z.enum(['claude', 'codex', 'opencode']).optional(),
+          },
+          async (a) => {
+            const s = await spawnSession(this.ws(), a);
+            return text(JSON.stringify(s));
+          },
+        ),
+        tool(
+          'send_to_session',
+          'Send a refined prompt to an existing Session or Project agent (it is typed into its pane, prefixed "[from the Workspace agent]").',
+          { session: ref, prompt: z.string(), request: z.string().optional().describe("The user's request in one line, when this is a new ask."), requestId: z.string().optional() },
+          async (a) => {
+            const o = this.findSession(a.session);
+            if (!o) return text(`No Session "${a.session}". Call list_sessions.`);
+            const requestId = await sendToSession(o, a.prompt, a.request || a.requestId ? { text: a.request ?? '', requestId: a.requestId } : null);
+            return text(JSON.stringify({ sent: o.id, requestId }));
+          },
+        ),
+        tool(
+          'read_session',
+          "Read a Session's (or any agent's) recent conversation, or one of its Workers by pane id.",
+          { session: ref, messages: z.number().int().min(5).max(200).optional(), workerPaneId: z.string().optional() },
+          async (a) => {
+            const o = this.findSession(a.session);
+            if (!o) return text(`No Session "${a.session}". Call list_sessions.`);
+            const pane = a.workerPaneId && o.spawned.some((w) => w.paneId === a.workerPaneId) ? a.workerPaneId : o.leadPaneId;
+            return text(await readAgentText(this.fleet, pane, a.messages ?? 40));
+          },
+        ),
+        tool(
+          'close_session',
+          "Close a Project or Session. Work is never parked: if its worktree has uncommitted or unpushed changes this refuses and says what — either get the Session to commit, push and open a PR first, or pass `discard: true` to drop that work (for abandoned or superseded work). The conversation is recorded so `reopen_session` can bring it back. Refuses while the agent is mid-turn. Sessions whose PR merged to main are closed automatically.",
+          {
+            session: ref,
+            reason: z.string().describe('Why it is done or dropped, for the ledger.'),
+            discard: z.boolean().optional().describe('Drop uncommitted/unpushed work in its worktree. Only for abandoned work.'),
+          },
+          async (a) => {
+            const o = this.findSession(a.session);
+            if (!o) return text(`No Session "${a.session}". Call list_sessions.`);
+            const outcome = await closeSession(this.fleet, o, { reason: a.reason, discard: !!a.discard });
+            if (outcome.closed) this.fleet.refreshNow();
+            return text(JSON.stringify(outcome));
+          },
+        ),
+        tool(
+          'merge_pr',
+          'Squash-merge a PR on the remote (GitHub) — the only way main changes. Only merges when it is open, not a draft, mergeable, and its checks pass (or it has none); otherwise says why so you can send the Session to fix it. The Session then auto-closes.',
+          { pr: z.string().describe('PR URL, or number in this repo.') },
+          async (a) => text(JSON.stringify(await mergePr(a.pr, this.ws().root ?? undefined))),
+        ),
+        tool(
+          'reopen_session',
+          'Bring back a closed Project or Session: a new tab at the same folder (its worktree re-added from the branch if it was removed) running the same agent conversation. Use the id from the "Recently closed" list in your context.',
+          { id: z.string().describe('The closed session id, e.g. cs_1a2b3c4d.') },
+          async (a) => text(JSON.stringify(await reopenSession(this.fleet, a.id))),
+        ),
+        tool(
+          'recall',
+          'Search local memory (requests, Session reports, PRs, plans, Session replies) for anything relevant. Use it before saying you don\'t know what happened.',
+          { query: z.string(), allWorkspaces: z.boolean().optional() },
+          async (a) => text(JSON.stringify(recall(a.query, a.allWorkspaces ? null : this.workspaceId, 10))),
+        ),
+        tool(
+          'update_request',
+          'Mark a ledger request done, cancelled or back in progress, with a note.',
+          { requestId: z.string(), status: z.enum(['open', 'in-progress', 'review', 'done', 'cancelled']), note: z.string().optional() },
+          async (a) => {
+            const r = getRequest(a.requestId);
+            if (!r) return text(`No request ${a.requestId}.`);
+            r.status = a.status;
+            saveRequest(r);
+            if (a.note) remember({ kind: 'note', ref: r.id, workspaceId: r.workspaceId, text: a.note });
+            return text(JSON.stringify({ id: r.id, status: r.status }));
+          },
+        ),
+        tool(
+          'add_routine',
+          'Watch for something and get a [report] the moment it is true, instead of polling. Give `prUrl` to wait for a PR to merge (no model; also fires if it is closed unmerged), or a yes/no `question` about a Session ("Has the dispatch merged all 17 tickets?"), checked by one cheap model call over its conversation, activity and plan.',
+          {
+            title: z.string().describe('Short name, e.g. "PR #19 merged".'),
+            session: z.string().optional().describe('The Session or Project it is about (required for a question about one).'),
+            prUrl: z.string().optional(),
+            question: z.string().optional().describe('A yes/no condition; true means "act now".'),
+            everyMin: z.number().min(1).max(240).optional().describe('How often to check; default 5.'),
+            hours: z.number().min(0.1).max(168).optional().describe('Give up after this long; default 24.'),
+          },
+          async (a) => {
+            const o = a.session ? this.findSession(a.session) : undefined;
+            if (a.session && !o) return text(`No Session "${a.session}". Call list_sessions.`);
+            if (!a.prUrl && !a.question) return text('Give prUrl or question.');
+            try {
+              const r = addRoutine({
+                workspaceId: this.workspaceId,
+                orchestratorId: o?.id ?? null,
+                title: a.title,
+                check: a.prUrl ? { kind: 'pr-merged', prUrl: a.prUrl } : { kind: 'question', question: a.question! },
+                everyMin: a.everyMin,
+                hours: a.hours,
+                createdBy: 'workspace agent',
+              });
+              return text(JSON.stringify({ id: r.id, check: describeCheck(r), everyMin: r.everyMs / 60_000, expiresAt: new Date(r.expiresAt).toISOString() }));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        tool('list_routines', 'List the routines in this Workspace (active first) with their last result.', {}, async () =>
+          text(JSON.stringify(listRoutines(this.workspaceId).sort((x, y) => Number(y.status === 'active') - Number(x.status === 'active')))),
+        ),
+        tool('cancel_routine', 'Stop a routine that no longer matters.', { id: z.string() }, async (a) => {
+          const r = cancelRoutine(a.id);
+          return text(r ? JSON.stringify({ id: r.id, status: r.status }) : `No routine ${a.id}.`);
+        }),
+        tool(
+          'book_meeting',
+          "Put time on the user's calendar: an alignment call (voice interview), a review, or a scheduled run that sends `prompt` to a Session at that time.",
+          {
+            kind: z.enum(['alignment', 'review', 'run']),
+            title: z.string(),
+            startsAt: z.string().describe('ISO 8601 with offset.'),
+            durationMin: z.number().optional(),
+            prompt: z.string().optional(),
+            session: z.string().optional().describe('The Session it is with; omit for yourself.'),
+            recurrence: z.string().optional(),
+          },
+          async (a) => {
+            const o = a.session ? this.findSession(a.session) : undefined;
+            const m = createMeeting(readMeeting({ ...a, startsAt: Date.parse(a.startsAt), workspaceId: this.workspaceId, orchestratorId: o?.id ?? null }));
+            return text(JSON.stringify({ id: m.id, startsAt: new Date(m.startsAt).toISOString() }));
+          },
+        ),
+      ],
+    });
+  }
+}
+
+/** One Workspace agent per Workspace, created on first use (a message, or a report for one that has run before). */
+export class WorkspaceAgents {
+  private agents = new Map<string, WorkspaceAgent>();
+  /** Live activity from the Sessions' hooks; set once by the routes before any agent starts. */
+  activity: Activity | null = null;
+  private fleet: Fleet;
+  private emit: (ev: ServerEvent) => void;
+
+  constructor(fleet: Fleet, emit: (ev: ServerEvent) => void) {
+    this.fleet = fleet;
+    this.emit = emit;
+  }
+
+  get(workspaceId: string): WorkspaceAgent {
+    let a = this.agents.get(workspaceId);
+    if (!a) {
+      a = new WorkspaceAgent(workspaceId, this.fleet, this.emit);
+      a.activity = this.activity;
+      this.agents.set(workspaceId, a);
+    }
+    return a;
+  }
+
+  state(workspaceId: string): WorkspaceAgentState {
+    return { ...this.get(workspaceId).state };
+  }
+
+  all(): WorkspaceAgent[] {
+    return [...this.agents.values()];
+  }
+}

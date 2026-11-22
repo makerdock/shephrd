@@ -1,0 +1,736 @@
+import Foundation
+
+// Swift mirrors of the wire types in packages/shared/src (index.ts, shephrd.ts).
+// Decoding is lenient on purpose: the server is written in parallel and may add or drop fields.
+// - Nullable / optional TS fields are Swift optionals, so an absent key decodes as nil.
+// - Arrays wrapped in @DefaultEmpty decode as [] when the key is absent.
+// - String unions decode through `LenientEnum`, so an unknown value becomes `.unknown` instead of failing.
+// - Unknown `ServerEvent` types decode as `.unknown(type)` and are ignored by the store.
+// Every timestamp is ms epoch, kept as `Double`.
+
+// MARK: - Lenient decoding helpers
+
+/// A String-backed enum that decodes unknown raw values as `unknownCase`.
+protocol LenientEnum: RawRepresentable, Codable, Hashable, Sendable where RawValue == String {
+    static var unknownCase: Self { get }
+}
+
+extension LenientEnum {
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? Self.unknownCase
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// An array that decodes as `[]` when its key is absent or null, and decodes element by element: an element that
+/// fails is skipped (and recorded in `DecodeIssues` with its keyPath) instead of failing the whole payload. One odd
+/// Orchestrator mid-startup must not drop an entire `state`.
+@propertyWrapper
+struct DefaultEmpty<T: Decodable & Hashable & Sendable>: Decodable, Hashable, Sendable {
+    var wrappedValue: [T]
+    init(wrappedValue: [T] = []) { self.wrappedValue = wrappedValue }
+    init(from decoder: Decoder) throws {
+        if (try? decoder.singleValueContainer().decodeNil()) == true { wrappedValue = []; return }
+        var c = try decoder.unkeyedContainer()
+        var out: [T] = []
+        while !c.isAtEnd {
+            do {
+                out.append(try c.decode(T.self))
+            } catch {
+                DecodeIssues.record(error)
+                _ = try? c.decode(SkipElement.self)
+            }
+        }
+        wrappedValue = out
+    }
+}
+
+extension DefaultEmpty: Encodable where T: Encodable {
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(wrappedValue)
+    }
+}
+
+/// Consumes one array element without reading it.
+private struct SkipElement: Decodable { init(from decoder: Decoder) throws {} }
+
+/// Elements skipped by `DefaultEmpty` since the last `drain()`, as "keyPath: reason" lines. Decoding can run off the
+/// main actor (the self-check), so it is locked.
+enum DecodeIssues {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var issues: [Error] = []
+
+    static func record(_ e: Error) { lock.lock(); issues.append(e); lock.unlock() }
+
+    static func drain() -> [Error] {
+        lock.lock(); defer { lock.unlock() }
+        let out = issues
+        issues = []
+        return out
+    }
+
+    /// Decodes a list leniently from a keyed container (for hand-written `init(from:)`s).
+    static func list<T: Decodable & Hashable & Sendable, K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) -> [T] {
+        ((try? c.decodeIfPresent(DefaultEmpty<T>.self, forKey: key)) ?? nil)?.wrappedValue ?? []
+    }
+}
+
+extension KeyedDecodingContainer {
+    func decode<T>(_ type: DefaultEmpty<T>.Type, forKey key: Key) throws -> DefaultEmpty<T> {
+        try decodeIfPresent(type, forKey: key) ?? DefaultEmpty()
+    }
+}
+
+// MARK: - Fleet (index.ts)
+
+enum AgentStatus: String, LenientEnum {
+    case idle, working, blocked, done, unknown
+    static let unknownCase = AgentStatus.unknown
+}
+
+struct Agent: Codable, Hashable, Identifiable, Sendable {
+    var paneId: String
+    var tabId: String?
+    var workspaceId: String?
+    var kind: String
+    var name: String
+    var topic: String?
+    var status: AgentStatus
+    var cwd: String?
+    var sessionId: String?
+    var hasTranscript: Bool?
+    var lastActivityAt: Double?
+    var handle: String?
+    var id: String { paneId }
+}
+
+struct SpawnedAgent: Codable, Hashable, Identifiable, Sendable {
+    var paneId: String
+    var workspaceId: String?
+    var kind: String
+    var role: String?
+    var status: AgentStatus
+    var topic: String?
+    var id: String { paneId }
+}
+
+struct SpawnTally: Codable, Hashable, Sendable {
+    var total: Int
+    var working: Int
+    var blocked: Int
+    var inProcess: Int?
+}
+
+struct SpawnCount: Codable, Hashable, Sendable {
+    var planners: SpawnTally
+    var tasks: SpawnTally
+}
+
+enum VerdictName: String, LenientEnum {
+    case progressing, needsYou = "needs-you", stalled, runDone = "run-done", resting, unknown
+    static let unknownCase = VerdictName.unknown
+}
+
+/// The subset of `Verdict` the app reads.
+struct Verdict: Codable, Hashable, Sendable {
+    var checkId: String?
+    var orchestratorId: String?
+    var verdict: VerdictName
+    var confidence: Double?
+    var fact: String?
+    var checkedAt: Double?
+}
+
+enum AgentLevel: String, LenientEnum {
+    case workspace, project, worker, unknown
+    static let unknownCase = AgentLevel.unknown
+}
+
+struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var workspaceId: String
+    var name: String
+    var leadPaneId: String
+    @DefaultEmpty var agents: [Agent] = []
+    var status: AgentStatus
+    var lastActivityAt: Double?
+    var spawnCount: SpawnCount?
+    @DefaultEmpty var spawned: [SpawnedAgent] = []
+    var needsYou: Bool
+    var verdict: Verdict?
+    /// Absent on servers older than Shephrd; treated as `project`.
+    var level: AgentLevel?
+    var plan: ProjectPlan?
+    /// Set when this Project is a Session the Workspace agent spawned in its own worktree workspace.
+    var session: SessionInfo?
+    /// Whose turn it is (server `workspace-agent/phase.ts`). Absent on older servers.
+    var phase: SessionPhase?
+
+    var isWorkspaceAgent: Bool { level == .workspace }
+    var lead: Agent? { agents.first }
+
+    /// The tab label without a leading fleet tag: "[blocked] compute plan on Stripe" → "compute plan on Stripe".
+    var displayName: String {
+        guard let tag = labelTag else { return name }
+        let rest = name.dropFirst(tag.count + 2).trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? name : rest
+    }
+
+    /// The leading `[…]` tag of the tab label ("blocked", "done 1/1"), if any.
+    var labelTag: String? {
+        guard name.hasPrefix("["), let end = name.firstIndex(of: "]") else { return nil }
+        return String(name[name.index(after: name.startIndex)..<end])
+    }
+}
+
+struct WorkspaceProfile: Codable, Hashable, Sendable {
+    var state: String?
+    var name: String?
+    var description: String?
+    var github: String?
+    var logoUrl: String?
+}
+
+struct Workspace: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var name: String
+    var root: String?
+    @DefaultEmpty var orchestrators: [Orchestrator] = []
+    /// Legacy: a Workspace agent run as a Claude Code tab. Shown as an ordinary Project tab now.
+    var workspaceAgentId: String?
+    /// The headless Workspace agent the server runs for this Workspace (absent on older servers).
+    var workspaceAgent: WorkspaceAgentState?
+    /// Recently closed Projects and Sessions, newest first. Reopenable: same folder, same agent conversation.
+    @DefaultEmpty var closedSessions: [ClosedSession] = []
+    var profile: WorkspaceProfile?
+
+    var displayName: String { profile?.name ?? name }
+}
+
+struct FleetState: Codable, Hashable, Sendable {
+    var herdrConnected: Bool
+    var herdrVersion: String?
+    @DefaultEmpty var workspaces: [Workspace] = []
+    var updatedAt: Double?
+}
+
+enum ChatRole: String, LenientEnum {
+    case user, assistant, tool, system, unknown
+    static let unknownCase = ChatRole.unknown
+}
+
+enum ToolState: String, LenientEnum {
+    case pending, ok, error, unknown
+    static let unknownCase = ToolState.unknown
+}
+
+struct TodoItem: Codable, Hashable, Sendable {
+    var content: String
+    /// `pending`, `in_progress`, `completed`.
+    var status: String
+}
+
+/// Structured detail of one tool call (ovis-style), discriminated by `kind`. Unknown kinds decode as `.unknown`.
+enum ToolDetail: Decodable, Hashable, Sendable {
+    case shell(command: String, description: String?, output: String?)
+    case edit(file: String, before: String, after: String)
+    case write(file: String, lines: Int?)
+    case read(file: String, line: Int?)
+    case search(pattern: String, path: String?)
+    case todos([TodoItem])
+    case agent(description: String, prompt: String?, subagent: String?)
+    case web(url: String?, query: String?)
+    case mcp(server: String, tool: String, input: String?)
+    case unknown(String)
+
+    private enum Keys: String, CodingKey {
+        case kind, command, description, output, file, before, after, lines, line, pattern, path, todos, prompt, subagent, url, query, server, tool, input
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        func s(_ k: Keys) -> String? { (try? c.decodeIfPresent(String.self, forKey: k)) ?? nil }
+        func i(_ k: Keys) -> Int? { (try? c.decodeIfPresent(Int.self, forKey: k)) ?? nil }
+        let kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
+        switch kind {
+        case "shell": self = .shell(command: s(.command) ?? "", description: s(.description), output: s(.output))
+        case "edit": self = .edit(file: s(.file) ?? "", before: s(.before) ?? "", after: s(.after) ?? "")
+        case "write": self = .write(file: s(.file) ?? "", lines: i(.lines))
+        case "read": self = .read(file: s(.file) ?? "", line: i(.line))
+        case "search": self = .search(pattern: s(.pattern) ?? "", path: s(.path))
+        case "todos": self = .todos(((try? c.decodeIfPresent([TodoItem].self, forKey: .todos)) ?? nil) ?? [])
+        case "agent": self = .agent(description: s(.description) ?? "", prompt: s(.prompt), subagent: s(.subagent))
+        case "web": self = .web(url: s(.url), query: s(.query))
+        case "mcp": self = .mcp(server: s(.server) ?? "", tool: s(.tool) ?? "", input: s(.input))
+        default: self = .unknown(kind)
+        }
+    }
+}
+
+/// One tool call. Decoded field by field so a malformed `detail` never drops the message holding it.
+struct ToolCall: Decodable, Hashable, Sendable {
+    var name: String
+    var hint: String?
+    var id: String?
+    var state: ToolState?
+    var detail: ToolDetail?
+
+    init(name: String, hint: String?, id: String? = nil, state: ToolState? = nil, detail: ToolDetail? = nil) {
+        self.name = name; self.hint = hint; self.id = id; self.state = state; self.detail = detail
+    }
+
+    private enum Keys: String, CodingKey { case name, hint, id, state, detail }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        name = ((try? c.decodeIfPresent(String.self, forKey: .name)) ?? nil) ?? "tool"
+        hint = (try? c.decodeIfPresent(String.self, forKey: .hint)) ?? nil
+        id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? nil
+        state = (try? c.decodeIfPresent(ToolState.self, forKey: .state)) ?? nil
+        detail = (try? c.decodeIfPresent(ToolDetail.self, forKey: .detail)) ?? nil
+    }
+}
+
+struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
+    var id: String
+    var role: ChatRole
+    var text: String
+    var ts: Double
+    var tools: [ToolCall]?
+    var prUrl: String?
+}
+
+enum ChannelContent: Decodable, Hashable, Sendable {
+    case transcript(sessionId: String, messages: [ChatMessage])
+    case terminal(text: String)
+
+    private enum Keys: String, CodingKey { case mode, sessionId, messages, text }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        switch try c.decode(String.self, forKey: .mode) {
+        case "transcript":
+            self = .transcript(
+                sessionId: try c.decodeIfPresent(String.self, forKey: .sessionId) ?? "",
+                messages: DecodeIssues.list(c, .messages)
+            )
+        default:
+            self = .terminal(text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")
+        }
+    }
+}
+
+struct NewTabRequest: Encodable, Sendable {
+    var kind: String
+    var prompt: String
+}
+
+// MARK: - Workspace agent (headless, one per Workspace), Sessions, ledger, Needs you
+
+/// `needs-you` (blocked), `working`, `handed-off` (you or the Workspace agent sent it something and it hasn't finished a
+/// turn since), `ready-for-review` (finished with an open PR) or `idle`.
+enum SessionPhase: String, LenientEnum {
+    case needsYou = "needs-you", working, handedOff = "handed-off", readyForReview = "ready-for-review", idle, unknown
+    static let unknownCase = SessionPhase.unknown
+}
+
+struct AgentApproval: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var question: String
+    var detail: String?
+    @DefaultEmpty var options: [PromptOption] = []
+}
+
+enum WorkspaceAgentStatus: String, LenientEnum {
+    case off, starting, idle, working, waiting, error, unknown
+    static let unknownCase = WorkspaceAgentStatus.unknown
+}
+
+struct WorkspaceAgentState: Codable, Hashable, Sendable {
+    var workspaceId: String
+    var sessionId: String?
+    var status: WorkspaceAgentStatus
+    var approval: AgentApproval?
+    var queued: Int?
+    var error: String?
+    var lastActivityAt: Double?
+
+    static func off(_ workspaceId: String) -> WorkspaceAgentState {
+        WorkspaceAgentState(workspaceId: workspaceId, sessionId: nil, status: .off, approval: nil, queued: 0, error: nil, lastActivityAt: nil)
+    }
+}
+
+/// `GET /workspaces/:id/agent`.
+struct WorkspaceAgentContent: Decodable, Sendable {
+    var agent: WorkspaceAgentState
+    var paneId: String?
+    var content: ChannelContent?
+}
+
+/// Feature or bug, as the Workspace agent classified a request.
+enum WorkKind: String, LenientEnum {
+    case feature, bug, unknown
+    static let unknownCase = WorkKind.unknown
+}
+
+struct SessionInfo: Codable, Hashable, Sendable {
+    var herdrWorkspaceId: String?
+    var branch: String?
+    var path: String?
+    var requestId: String?
+    /// A tab in its Workspace's own herdr workspace (the default for new Sessions).
+    var inTab: Bool?
+    var kind: WorkKind?
+}
+
+enum RequestStatus: String, LenientEnum {
+    case open, inProgress = "in-progress", review, done, cancelled, unknown
+    static let unknownCase = RequestStatus.unknown
+}
+
+struct RequestSession: Codable, Hashable, Sendable {
+    var orchestratorId: String
+    var paneId: String?
+    var label: String
+}
+
+struct RequestPR: Codable, Hashable, Sendable {
+    var url: String
+    var number: Int?
+    var title: String?
+}
+
+struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var workspaceId: String
+    var text: String
+    var prompt: String?
+    var kind: WorkKind?
+    var status: RequestStatus
+    @DefaultEmpty var sessions: [RequestSession] = []
+    @DefaultEmpty var prs: [RequestPR] = []
+    var createdAt: Double?
+    var updatedAt: Double?
+}
+
+enum AttentionKind: String, LenientEnum {
+    case approval, blocked, pr, done, unknown
+    static let unknownCase = AttentionKind.unknown
+}
+
+struct AttentionPr: Codable, Hashable, Sendable {
+    var url: String
+    var number: Int?
+    var repo: String?
+    var title: String
+    var additions: Int?
+    var deletions: Int?
+    var author: String?
+    /// `open`, `draft`, `merged`, `closed`.
+    var state: String?
+    /// `passing`, `failing`, `pending`, or nil when there are no checks.
+    var checks: String?
+    var reviewDecision: String?
+    var mergeable: Bool?
+    /// The branch it merges into.
+    var base: String?
+}
+
+/// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.
+struct ClosedSession: Codable, Hashable, Identifiable, Sendable {
+    struct PR: Codable, Hashable, Sendable { var url: String; var number: Int?; var state: String? }
+    var id: String
+    var workspaceId: String
+    var name: String
+    var orchestratorId: String
+    var agentKind: String
+    var agentSessionId: String?
+    var cwd: String
+    var branch: String?
+    var isWorktree: Bool
+    /// The worktree stayed on disk (it had unsaved work).
+    var worktreeKept: Bool
+    @DefaultEmpty var kept: [String] = []
+    var requestId: String?
+    var kind: String?
+    @DefaultEmpty var prs: [PR] = []
+    var reason: String
+    /// Closed automatically, because its PR merged to main.
+    var auto: Bool
+    var closedAt: Double
+}
+
+struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var workspaceId: String
+    var kind: AttentionKind
+    var title: String
+    var summary: String
+    var at: Double
+    var orchestratorId: String?
+    var paneId: String?
+    var requestId: String?
+    var pr: AttentionPr?
+    @DefaultEmpty var options: [PromptOption] = []
+    /// `answer`, `merge`, `open`, `close`, `dismiss`.
+    @DefaultEmpty var actions: [String] = []
+}
+
+struct NewTabResult: Codable, Hashable, Sendable {
+    var tabId: String
+    var paneId: String
+}
+
+struct PromptOption: Codable, Hashable, Sendable {
+    var key: String
+    var label: String
+    var description: String?
+}
+
+struct ParsedPrompt: Codable, Hashable, Sendable {
+    var question: String?
+    @DefaultEmpty var options: [PromptOption] = []
+    var freeText: Bool?
+}
+
+enum PanePrompt: Decodable, Hashable, Sendable {
+    case parsing
+    case failed(error: String)
+    /// `nil` when the screen isn't waiting on a choice.
+    case ready(ParsedPrompt?)
+
+    private enum Keys: String, CodingKey { case status, error, prompt }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        switch try c.decode(String.self, forKey: .status) {
+        case "parsing": self = .parsing
+        case "ready": self = .ready(try c.decodeIfPresent(ParsedPrompt.self, forKey: .prompt))
+        default: self = .failed(error: try c.decodeIfPresent(String.self, forKey: .error) ?? "unknown")
+        }
+    }
+
+    var parsed: ParsedPrompt? { if case .ready(let p) = self { return p } else { return nil } }
+}
+
+/// The subset of `FeedPost` the app reads (the Group chat is not shown yet).
+struct FeedPost: Codable, Hashable, Sendable {
+    var id: Int
+    var workspaceId: String
+    var kind: String
+    var paneId: String?
+    var orchestratorId: String?
+    var author: String
+    var text: String
+    var ts: Double
+}
+
+// MARK: - Shephrd (shephrd.ts)
+
+enum TodoStatus: String, LenientEnum {
+    case queued, running, review, merged, blocked, failed, unknown
+    static let unknownCase = TodoStatus.unknown
+}
+
+struct Todo: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var title: String
+    var detail: String?
+    var status: TodoStatus
+    var tag: String?
+    var assignee: String?
+    var paneId: String?
+    var pr: Int?
+    var meta: String?
+}
+
+enum WaveStatus: String, LenientEnum {
+    case queued, running, merged, failed, unknown
+    static let unknownCase = WaveStatus.unknown
+}
+
+struct Wave: Codable, Hashable, Identifiable, Sendable {
+    var n: Int
+    var summary: String
+    var status: WaveStatus
+    var note: String?
+    @DefaultEmpty var todos: [Todo] = []
+    var id: Int { n }
+}
+
+enum PRState: String, LenientEnum {
+    case draft, review, approved, merged, closed, unknown
+    static let unknownCase = PRState.unknown
+}
+
+struct PullRequest: Codable, Hashable, Identifiable, Sendable {
+    var number: Int
+    var title: String
+    var url: String?
+    var detail: String?
+    var state: PRState
+    var additions: Int?
+    var deletions: Int?
+    var id: Int { number }
+}
+
+enum PlanStatus: String, LenientEnum {
+    case draft, planning, running, review, done, failed, unknown
+    static let unknownCase = PlanStatus.unknown
+}
+
+struct ProjectPlan: Codable, Hashable, Sendable {
+    var orchestratorId: String
+    var workspaceId: String
+    var title: String
+    var status: PlanStatus
+    var branch: String?
+    var prd: String?
+    var prdUrl: String?
+    @DefaultEmpty var waves: [Wave] = []
+    @DefaultEmpty var pullRequests: [PullRequest] = []
+    var finalPr: PullRequest?
+    var startedAt: Double?
+    var updatedAt: Double?
+
+    var allTodos: [Todo] { waves.flatMap(\.todos) }
+    var doneCount: Int { allTodos.filter { $0.status == .merged }.count }
+    var totalCount: Int { allTodos.count }
+    var runningCount: Int { allTodos.filter { $0.status == .running || $0.status == .review }.count }
+    var queuedCount: Int { totalCount - doneCount - runningCount }
+    /// The wave in flight: the first that isn't merged.
+    var currentWave: Wave? { waves.first { $0.status != .merged } }
+}
+
+enum MeetingKind: String, LenientEnum, CaseIterable {
+    case alignment, run, review, unknown
+    static let unknownCase = MeetingKind.unknown
+    static var allCases: [MeetingKind] { [.alignment, .run, .review] }
+}
+
+enum MeetingStatus: String, LenientEnum {
+    case scheduled, live, done, missed, cancelled, unknown
+    static let unknownCase = MeetingStatus.unknown
+}
+
+struct Meeting: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var workspaceId: String
+    var orchestratorId: String?
+    var kind: MeetingKind
+    var title: String
+    var subtitle: String?
+    var startsAt: Double
+    var durationMin: Int
+    var prompt: String?
+    var recurrence: String?
+    var status: MeetingStatus
+    @DefaultEmpty var chips: [String] = []
+    var createdAt: Double?
+}
+
+struct NewMeetingRequest: Encodable, Sendable {
+    var workspaceId: String
+    var orchestratorId: String?
+    var kind: String
+    var title: String
+    var startsAt: Double
+    var durationMin: Int
+    var prompt: String?
+    var recurrence: String?
+}
+
+struct AlignmentQuestion: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var text: String
+    @DefaultEmpty var options: [String] = []
+    var answer: String?
+    var answeredAt: Double?
+}
+
+enum AlignmentStatus: String, LenientEnum {
+    case live, paused, done, cancelled, unknown
+    static let unknownCase = AlignmentStatus.unknown
+}
+
+struct Alignment: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var workspaceId: String
+    var orchestratorId: String
+    var paneId: String?
+    var topic: String
+    var meetingId: String?
+    var expected: Int?
+    @DefaultEmpty var questions: [AlignmentQuestion] = []
+    var outcome: String?
+    var status: AlignmentStatus
+    var startedAt: Double
+    var endedAt: Double?
+
+    /// The question being asked: the first one without an answer.
+    var current: AlignmentQuestion? { questions.first { $0.answer == nil } }
+    var answeredCount: Int { questions.filter { $0.answer != nil }.count }
+    /// The total to show: what the agent said it expects, never less than what it has asked.
+    var total: Int { max(expected ?? 0, questions.count) }
+}
+
+/// The orb's five states (design: "Voice orb states").
+enum OrbState: String, CaseIterable, Sendable {
+    case listening, composing, searching, connecting, breathing
+}
+
+struct WorkerContent: Decodable, Hashable, Identifiable, Sendable {
+    var paneId: String
+    var kind: String
+    var status: AgentStatus
+    var messages: [ChatMessage]?
+    var terminal: String?
+    var id: String { paneId }
+}
+
+// MARK: - Server-Sent Events
+
+enum ServerEvent: Decodable, Sendable {
+    case state(FleetState)
+    case messages(paneIds: [String], sessionId: String, messages: [ChatMessage])
+    case feed(FeedPost)
+    case plan(ProjectPlan)
+    case meetings([Meeting])
+    case alignment(Alignment)
+    case workspaceAgent(WorkspaceAgentState)
+    case attention(workspaceId: String, items: [AttentionItem])
+    case request(RequestRecord)
+    /// Any type this build doesn't know (the PA's events, future ones). Ignored.
+    case unknown(String)
+
+    private enum Keys: String, CodingKey { case type, state, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let type = try c.decode(String.self, forKey: .type)
+        switch type {
+        case "state": self = .state(try c.decode(FleetState.self, forKey: .state))
+        case "messages":
+            self = .messages(
+                paneIds: try c.decodeIfPresent([String].self, forKey: .paneIds) ?? [],
+                sessionId: try c.decodeIfPresent(String.self, forKey: .sessionId) ?? "",
+                messages: DecodeIssues.list(c, .messages)
+            )
+        case "feed": self = .feed(try c.decode(FeedPost.self, forKey: .post))
+        case "plan": self = .plan(try c.decode(ProjectPlan.self, forKey: .plan))
+        case "meetings": self = .meetings(DecodeIssues.list(c, .meetings))
+        case "alignment": self = .alignment(try c.decode(Alignment.self, forKey: .alignment))
+        case "workspace-agent": self = .workspaceAgent(try c.decode(WorkspaceAgentState.self, forKey: .agent))
+        case "attention":
+            self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items))
+        case "request": self = .request(try c.decode(RequestRecord.self, forKey: .request))
+        default: self = .unknown(type)
+        }
+    }
+}

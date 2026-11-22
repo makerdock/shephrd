@@ -1,0 +1,11 @@
+{
+  "name": "shephrd",
+  "owner": { "name": "shephrd" },
+  "plugins": [
+    {
+      "name": "shephrd",
+      "source": "./plugins/claude-code",
+      "description": "Supervisor tools and skills for the Shephrd dashboard: hierarchy, read_agent, message_project, report_plan, alignment interviews, book_meeting."
+    }
+  ]
+}

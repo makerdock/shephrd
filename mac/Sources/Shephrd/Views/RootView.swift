@@ -1,0 +1,133 @@
+import AppKit
+import SwiftUI
+
+/// The window: sidebar on the left; tab strip, offline banner and the selected tab on the right.
+/// Overlays the ⌘K palette and toasts; presents the booking and Subagents sheets.
+struct RootView: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        @Bindable var store = store
+        HStack(spacing: 0) {
+            SidebarView()
+                .frame(width: Theme.sidebarWidth)
+            Rectangle().fill(Theme.line).frame(width: 1)
+            VStack(spacing: 0) {
+                TabStripView()
+                if case .offline(let reason) = store.connection { OfflineBanner(reason: reason) }
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(minWidth: 0, maxWidth: .infinity)
+            .background(Theme.surface)
+        }
+        .background(Theme.surface)
+        .ignoresSafeArea()
+        .overlay {
+            if store.showPalette {
+                CommandPalette().transition(.opacity)
+            }
+        }
+        .overlay(alignment: .bottom) { ToastView() }
+        .sheet(isPresented: $store.showBooking) { BookMeetingSheet() }
+        .sheet(isPresented: $store.showCoverage) { CoverageSheet() }
+        .sheet(item: Binding(
+            get: { store.subagentsFor.map { IdentifiedString(id: $0) } },
+            set: { store.subagentsFor = $0?.id }
+        )) { item in SubagentsSheet(orchestratorId: item.id) }
+        .animation(.easeOut(duration: 0.12), value: store.showPalette)
+    }
+
+    @ViewBuilder private var content: some View {
+        if let ws = store.selectedWorkspace {
+            switch store.selectedTab {
+            case .workspaceAgent:
+                WorkspaceAgentView(workspace: ws)
+            case .project(let id):
+                if let o = ws.orchestrators.first(where: { $0.id == id }) {
+                    ProjectView(workspace: ws, orchestrator: o)
+                } else {
+                    WorkspaceAgentView(workspace: ws)
+                }
+            }
+        } else {
+            EmptyFleetView()
+        }
+    }
+}
+
+struct IdentifiedString: Identifiable { var id: String }
+
+/// Shown when there is no state yet (connecting) or herdr has no Workspaces.
+struct EmptyFleetView: View {
+    @Environment(AppStore.self) private var store
+    var body: some View {
+        VStack(spacing: 10) {
+            if store.connection == .connecting {
+                Spinner(size: 18)
+                Text("Connecting to Shephrd…").font(Theme.font(14)).foregroundStyle(Theme.text)
+            } else if store.state == nil {
+                Text("No fleet yet").font(Theme.font(16, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Start the server to see your herdr workspaces.").font(Theme.font(13)).foregroundStyle(Theme.text)
+            } else {
+                Text("No workspaces").font(Theme.font(16, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Open a repo in herdr and it shows up here.").font(Theme.font(13)).foregroundStyle(Theme.text)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// "Server offline" with the command that starts it.
+struct OfflineBanner: View {
+    var reason: String
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle().fill(Theme.warning).frame(width: 7, height: 7)
+            Text("Server offline").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+            Text("Start it with").font(Theme.font(13)).foregroundStyle(Theme.text)
+            Text("npm run dev").font(Theme.mono(12, .medium)).foregroundStyle(Theme.textStrong)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Theme.ink3))
+                .textSelection(.enabled)
+            Text("in the repo root. Retrying…").font(Theme.font(13)).foregroundStyle(Theme.text)
+            Spacer()
+            Text(reason).font(Theme.font(11)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: 280, alignment: .trailing)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .background(Theme.warning.opacity(0.08))
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+}
+
+struct ToastView: View {
+    @Environment(AppStore.self) private var store
+    var body: some View {
+        if let toast = store.toast {
+            Text(toast)
+                .font(Theme.font(13))
+                .foregroundStyle(Theme.textStrong)
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.raised))
+                .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+                .padding(.bottom, 24)
+                .task(id: toast) {
+                    try? await Task.sleep(nanoseconds: 3_500_000_000)
+                    if store.toast == toast { store.toast = nil }
+                }
+                .onTapGesture { store.toast = nil }
+        }
+    }
+}
+
+/// Drag the window from an empty part of the chrome (the title bar is hidden).
+struct WindowDragArea: NSViewRepresentable {
+    final class DragView: NSView {
+        override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+        override var mouseDownCanMoveWindow: Bool { true }
+    }
+    func makeNSView(context: Context) -> NSView { DragView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}

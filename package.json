@@ -1,0 +1,29 @@
+{
+  "name": "shephrd",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Native macOS dashboard over herdr agent fleets: workspace supervisors, project agents, workers, and a calendar of agent meetings",
+  "type": "module",
+  "workspaces": [
+    "server",
+    "packages/*",
+    "plugins/claude-code",
+    "plugins/opencode"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "npm run dev -w @shephrd/server",
+    "start": "npm run start -w @shephrd/server",
+    "lint": "npm run typecheck --workspaces --if-present",
+    "mac": "make -C mac run",
+    "install:app": "./scripts/install-launchd.sh",
+    "uninstall:app": "./scripts/uninstall-launchd.sh",
+    "watch": "node scripts/watch-coverage.mjs",
+    "verify": "node scripts/watch-coverage.mjs --once"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2"
+  }
+}

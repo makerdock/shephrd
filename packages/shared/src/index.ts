@@ -1,0 +1,523 @@
+// Types shared between the Express server and the React PWA.
+// Everything here is type-only so both sides can `import type` it with no runtime cost.
+// The one exception is `REVIVE_REQUEST`, the Revive request's verbatim text, which the web's Revive panel and
+// the PA's Revive request tool both send.
+
+export { REVIVE_REQUEST } from './revive.ts';
+export type * from './shephrd.ts';
+import type { AgentLevel, ClosedSession, ProjectPlan, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
+
+export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
+
+/** One coding agent living in a herdr pane, with no Parent stamp. */
+export interface Agent {
+  /** herdr pane id, e.g. `wH:pWW`. Stable for the life of the pane. */
+  paneId: string;
+  tabId: string;
+  workspaceId: string;
+  /** Agent kind reported by herdr: claude, codex, opencode, ... */
+  kind: string;
+  /** Display name (the Orchestrator's name, suffixed with the topic when the tab has several agents). */
+  name: string;
+  /** Live terminal title with spinner glyphs stripped; usually the agent's own session title. */
+  topic: string;
+  status: AgentStatus;
+  cwd: string;
+  /** Agent session id reported by herdr (Claude session UUID for claude agents). */
+  sessionId: string | null;
+  /** True when the server can read a structured transcript for this agent. */
+  hasTranscript: boolean;
+  /** ms epoch of the last observed activity (status change or transcript write). */
+  lastActivityAt: number;
+  /**
+   * What you type after `@` to address this agent in its Orchestrator's channel, unique within the tab:
+   * the herdr agent name when set, otherwise `<kind>` or `<kind>-<n>` in leftmost order.
+   */
+  handle: string;
+}
+
+/**
+ * A tab in a Workspace that holds at least one agent without a Parent stamp; one chat channel.
+ * Tabs with no such agent are not Orchestrators.
+ */
+/** A live Spawned agent: a pane whose Parent stamp names this Orchestrator's tab. */
+export interface SpawnedAgent {
+  paneId: string;
+  workspaceId: string;
+  kind: string;
+  role: 'planner' | 'task';
+  status: AgentStatus;
+  topic: string;
+}
+
+export interface Orchestrator {
+  /** herdr tab id, e.g. `wH:t85`. The channel id. */
+  id: string;
+  workspaceId: string;
+  /** Channel name: the tab label, falling back to the Lead agent's topic or kind. */
+  name: string;
+  /** Pane of the Lead agent: the leftmost unstamped agent in the tab. Messages go here. */
+  leadPaneId: string;
+  /**
+   * Every unstamped agent in the tab, leftmost first by pane layout. `agents[0]` is the Lead agent;
+   * the rest are Co-located agents.
+   */
+  agents: Agent[];
+  /** The Lead agent's status. */
+  status: AgentStatus;
+  /** Latest activity across `agents`. */
+  lastActivityAt: number;
+  /** Live Spawned agents stamped with a pane in this tab (docs/adr/0001). */
+  spawnCount: SpawnCount;
+  /** The live Spawned agents behind `spawnCount`, one per stamped pane (in-process planners have no pane). */
+  spawned: SpawnedAgent[];
+  /**
+   * The Lead agent is blocked, or any Spawned agent is. The one field the sidebar, the rail badge
+   * and Status checks read for "needs you".
+   */
+  needsYou: boolean;
+  /** The latest Status check's Verdict; absent until the first check of this Orchestrator has run. */
+  verdict?: Verdict;
+  /**
+   * `workspace` for the Workspace agent's tab (its Lead pane carries `tokens.shephrd_level=workspace`),
+   * `project` for every other tab.
+   */
+  level: Exclude<AgentLevel, 'worker'>;
+  /** The latest plan its Lead agent reported through `report_plan`; null before the first report. */
+  plan: ProjectPlan | null;
+  /** Set when this Project is a Session the Workspace agent spawned in its own worktree workspace. */
+  session?: SessionInfo;
+  /**
+   * Whose turn it is (workspace-agent/phase.ts): `needs-you` (blocked), `working`, `handed-off` (you or the Workspace
+   * agent sent it something and it hasn't finished since), `ready-for-review` (finished with an open PR) or `idle`.
+   * "Needs you" shows a Project's finished/PR cards only in `ready-for-review` and `idle`.
+   */
+  phase?: SessionPhase;
+}
+
+// ---- Status checks ------------------------------------------------------------
+
+/** The five Verdicts of a Status check (CONTEXT.md). */
+export type VerdictName = 'progressing' | 'needs-you' | 'stalled' | 'run-done' | 'resting';
+
+/** What decided a Verdict: Laya's answer, or a hard fact from herdr that overrules it. */
+export type VerdictSource = 'laya' | 'fact';
+
+/** Laya's raw answers for one Status check, before any fact is applied. */
+export interface LayaAnswer {
+  verdict: VerdictName;
+  /** Probability per Verdict, summing to 1. */
+  probabilities: Record<VerdictName, number>;
+  /** P(the Lead agent's last message asks the user a question or for a decision). */
+  asksYou: number;
+}
+
+/** The result of one Status check of one Orchestrator. */
+export interface Verdict {
+  /** Id of the logged check; a correction refers to it. */
+  checkId: string;
+  orchestratorId: string;
+  verdict: VerdictName;
+  /** 0..1. A fact is 1; a Laya Verdict is its (renormalised) probability. */
+  confidence: number;
+  source: VerdictSource;
+  /** The fact, in plain words, when `source` is `fact` or when a fact ruled some Verdicts out. */
+  fact: string | null;
+  /** Laya's raw answer; null when Laya is unavailable or was skipped because a fact decided. */
+  laya: LayaAnswer | null;
+  checkedAt: number;
+  /** Your correction from the chip's "wrong" control, if any. */
+  correction: VerdictName | null;
+}
+
+/** Whether Status checks can use Laya right now. */
+export interface LayaStatus {
+  state: 'loading' | 'ready' | 'unavailable' | 'idle';
+  /** Why Laya can't run, and where to put the weights, in plain words; null when it can. */
+  problem: string | null;
+  /** The ONNX bundle directory Laya loads from. */
+  modelDir: string;
+}
+
+/** Live Spawned agents of one role. `idle`, `done` (idle on an unseen tab) and `unknown` count in `total` only. */
+export interface SpawnTally {
+  total: number;
+  working: number;
+  blocked: number;
+}
+
+/** Planner agents: stamped panes plus the Lead agent's Planner declaration. */
+export interface PlannerTally extends SpawnTally {
+  /**
+   * Planner agents running in-process, from the Planner declaration (`tokens.fleet_planners`) on the
+   * Lead agent's pane. Included in `total`; they have no status, so never in `working` or `blocked`.
+   */
+  inProcess: number;
+}
+
+/** An Orchestrator's Spawn count, split by the `fleet_role` in each Parent stamp. */
+export interface SpawnCount {
+  planners: PlannerTally;
+  tasks: SpawnTally;
+}
+
+/**
+ * Unattributed agents: agents whose Orchestrator is unknown, kept apart by why. Never part of any
+ * Orchestrator's Spawn count. Each kind is a tally like a Spawn count's.
+ */
+export interface UnattributedCount {
+  /** Agents in a Worktree workspace with no Parent stamp. */
+  unstamped: SpawnTally;
+  /** Stamped agents whose `fleet_parent` pane no longer exists. */
+  parentGone: SpawnTally;
+}
+
+/** A Slack-style workspace: exactly one herdr workspace on a primary checkout. */
+export interface Workspace {
+  /** herdr workspace id, e.g. `wH`. */
+  id: string;
+  name: string;
+  /** Checkout path, or the first pane's cwd when herdr has no repo info. */
+  root: string | null;
+  /** One per tab that holds an unstamped agent, in herdr tab order. */
+  orchestrators: Orchestrator[];
+  /**
+   * Legacy: the Orchestrator id of a Workspace agent run as a Claude Code tab (`shephrd_level=workspace`). The Workspace
+   * agent now runs headless in the server (`workspaceAgent`); this stays for tabs started before that.
+   */
+  workspaceAgentId: string | null;
+  /** The headless Workspace agent (Claude Agent SDK) for this Workspace. */
+  workspaceAgent: WorkspaceAgentState;
+  /** Recently closed Projects and Sessions you can reopen, newest first. */
+  closedSessions: ClosedSession[];
+  /**
+   * Unattributed agents of this Workspace's repo (`worktree.repo_key`). Worktree workspaces are matched
+   * by repo, so every Workspace on the same repo shows the same count.
+   */
+  unattributed: UnattributedCount;
+  /**
+   * What an agent found out about the project at `root` in the background: its display name, GitHub repo and logo.
+   * Absent for a Workspace that is never profiled (no root, or the home directory).
+   */
+  profile?: WorkspaceProfile;
+}
+
+/**
+ * A Workspace's project, as the Workspace profiler read it from the code (`workspaces/profile.ts`). Profiling runs in
+ * the background after a Workspace first appears and never delays anything; until it's `ready` the web shows the
+ * herdr label and initials.
+ */
+export interface WorkspaceProfile {
+  /** `syncing` while the checkout is fetched and maybe pulled; `profiling` while the agent reads it. */
+  state: 'syncing' | 'profiling' | 'ready' | 'failed';
+  /** The project's name as people write it ("Shephrd", not "shephrd"); null keeps the herdr label. */
+  name: string | null;
+  /** One line on what the project is. */
+  description: string | null;
+  /** `owner/repo` of the GitHub remote. */
+  github: string | null;
+  /** Same-origin URL of the logo (`GET /api/workspaces/:id/logo`), or null for initials. */
+  logoUrl: string | null;
+  /** The commit the profile was read at; a new HEAD after a sync means it is read again. */
+  sha: string | null;
+  /** The latest sync with the remote, or null before the first (or when the root isn't a git checkout). */
+  sync: WorkspaceSync | null;
+}
+
+/**
+ * One sync of a Workspace's checkout with its remote (`workspaces/sync.ts`): fetched, and fast-forwarded when that is
+ * safe. Runs when the app starts.
+ */
+export interface WorkspaceSync {
+  /** HEAD after the sync. */
+  head: string;
+  branch: string | null;
+  /** e.g. `origin/main`; null when the branch tracks nothing. */
+  upstream: string | null;
+  /** Commits on the branch that its upstream doesn't have, and the reverse (after any pull). */
+  ahead: number;
+  behind: number;
+  /** Commits this sync fast-forwarded. */
+  pulled: number;
+  /** Why it wasn't fetched or pulled, in plain words; null when nothing got in the way. */
+  note: string | null;
+  syncedAt: number;
+}
+
+export interface FleetState {
+  herdrConnected: boolean;
+  herdrVersion: string | null;
+  workspaces: Workspace[];
+  /** Status checks fall back to facts only while this is not `ready`. */
+  laya: LayaStatus;
+  updatedAt: number;
+}
+
+export type ChatRole = 'user' | 'assistant' | 'tool' | 'system';
+
+export interface ToolCall {
+  name: string;
+  /** Short human-readable hint: a command description, file path, or pattern. */
+  hint: string;
+  /** The harness's tool-call id; its result is matched to it. */
+  id?: string;
+  /** `pending` until its result is in the transcript; `error` when the tool failed. */
+  state?: 'pending' | 'ok' | 'error';
+  /** What the chat renders for this call beyond the hint: a command, a diff, a todo list, a file link (ovis-style). */
+  detail?: ToolDetail;
+}
+
+/** Structured detail of one tool call, by kind. Large text is trimmed on the server. */
+export type ToolDetail =
+  | { kind: 'shell'; command: string; description: string | null; output: string | null }
+  | { kind: 'edit'; file: string; before: string; after: string }
+  | { kind: 'write'; file: string; lines: number }
+  | { kind: 'read'; file: string; line: number | null }
+  | { kind: 'search'; pattern: string; path: string | null }
+  | { kind: 'todos'; todos: { content: string; status: 'pending' | 'in_progress' | 'completed' }[] }
+  | { kind: 'agent'; description: string; prompt: string | null; subagent: string | null }
+  | { kind: 'web'; url: string | null; query: string | null }
+  | { kind: 'mcp'; server: string; tool: string; input: string | null };
+
+export interface ChatMessage {
+  id: string;
+  role: ChatRole;
+  text: string;
+  ts: number;
+  tools?: ToolCall[];
+  prUrl?: string;
+}
+
+export type ChannelContent =
+  | { mode: 'transcript'; sessionId: string; messages: ChatMessage[] }
+  | { mode: 'terminal'; text: string };
+
+// ---- Tabs: new and closed from the app ------------------------------------------
+
+/** The harnesses a new tab can start. */
+export type TabAgentKind = 'claude' | 'codex' | 'opencode';
+
+/** An image attached to a new tab's first Message, base64 in the JSON body. */
+export interface NewTabImage {
+  /** `image/png`, `image/jpeg`, `image/gif` or `image/webp`. */
+  mime: string;
+  /** The file's bytes, base64 (no `data:` prefix). */
+  data: string;
+}
+
+/**
+ * `POST /api/workspaces/:id/tabs`: a new herdr tab in the Workspace's root, with an agent started in it. The tab is
+ * labelled from `prompt`, so herdr and the app show the same name.
+ */
+export interface NewTabRequest {
+  kind: TabAgentKind;
+  /** What needs to be done: sent to the agent as its first Message once it is ready. */
+  prompt: string;
+  /** Saved on the server; their paths are appended to `prompt` for the agent to read. */
+  images?: NewTabImage[];
+}
+
+/** The new tab: its herdr tab id (the Orchestrator id, once the agent is detected) and the agent's pane. */
+export interface NewTabResult {
+  tabId: string;
+  paneId: string;
+}
+
+/**
+ * One thing the Close check found that closing the tab could lose. `warn` pauses the close until you close anyway;
+ * `info` is shown with it but never pauses on its own.
+ */
+export interface CloseFinding {
+  kind: 'uncommitted' | 'unpushed' | 'open-pr' | 'working' | 'blocked' | 'spawned' | 'laya';
+  severity: 'warn' | 'info';
+  /** One line, in plain words. */
+  text: string;
+  /** Optional preformatted detail: file list, commit list, the log line Laya read. */
+  detail: string | null;
+  /** A PR or other link to look into. */
+  url: string | null;
+}
+
+/** The Close check of one Orchestrator: what its recent logs, checkouts and PRs say would be lost. */
+export interface CloseCheck {
+  orchestratorId: string;
+  findings: CloseFinding[];
+  /**
+   * Laya's read of the recent log: P(unsaved work) and P(unfinished or waiting on you), null when it didn't run
+   * (`problem` says why). The git and PR checks run either way.
+   */
+  laya: { ran: boolean; problem: string | null; unsaved: number | null; pending: number | null };
+  checkedAt: number;
+}
+
+/**
+ * `POST /api/orchestrators/:id/close` `{force?}`: `closed` when the tab was closed; otherwise the Close check paused it
+ * on a `warn` finding and nothing was closed. `force` skips the check (you looked, and close anyway).
+ */
+export interface CloseResult {
+  closed: boolean;
+  check: CloseCheck | null;
+}
+
+/** One choice on a blocked agent's prompt. `key` is the keystroke that picks it. */
+export interface PromptOption {
+  key: string;
+  label: string;
+  description: string | null;
+}
+
+/**
+ * `GET /api/agents/:paneId/prompt`: the choice a blocked agent's screen is waiting on, parsed by a one-off acpx
+ * model call. `parsing` while that call runs; `failed` (with `error`) when acpx can't run or the reply isn't JSON,
+ * so the UI falls back to the raw screen. `prompt` is null when the screen isn't waiting on a choice.
+ */
+export type PanePrompt =
+  | { status: 'parsing' }
+  | { status: 'failed'; error: string }
+  | { status: 'ready'; prompt: { question: string | null; options: PromptOption[]; freeText: boolean } | null };
+
+/**
+ * What an Update in the Group chat reports. A Status check posts `needs-you`, `run-done` and `progress`
+ * (Progressing with a changed tab label); `pr` is posted when a PR is opened in a Fleet run.
+ * `finished`, `blocked`, `started`, `joined`, `left`, `broadcast` and `note` are no longer posted:
+ * they stay only so older rows still render. * `message` is a Message you sent one Orchestrator from the Group chat with `@name`.
+ */
+export type FeedKind =
+  | 'needs-you'
+  | 'run-done'
+  | 'finished'
+  | 'blocked'
+  | 'started'
+  | 'progress'
+  | 'pr'
+  | 'joined'
+  | 'left'
+  | 'broadcast'
+  | 'note'
+  | 'pa-command'
+  | 'pa-action'
+  | 'message';
+
+/**
+ * A post in a Workspace's Group chat (#fleet-updates): an Update made on an Orchestrator's behalf, or the PA's
+ * announcement of what it did (`pa-command`: a raw-CLI fallback command as it runs; `pa-action`: a Message or
+ * Revive request it sent through Shephrd's tools).
+ */
+export interface FeedPost {
+  id: number;
+  workspaceId: string;
+  kind: FeedKind;
+  /** Pane the post is about; null for posts written by the user. */
+  paneId: string | null;
+  /** The Orchestrator (tab id) the Update is from; null on posts written before Updates came from Verdicts. */
+  orchestratorId?: string | null;
+  author: string;
+  /** `orchestrator` for posts about an agent, `you` for posts the user wrote, `pa` for the PA's announcements. */
+  role: 'orchestrator' | 'you' | 'pa';
+  /** On `pa` posts: whether the PA turn that did it was prompted by you or not. */
+  origin?: PaOrigin;
+  text: string;
+  /** Optional preformatted block (terminal excerpt for blocked agents). */
+  detail: string | null;
+  ts: number;
+}
+
+/** Events pushed over `/api/events` (Server-Sent Events). */
+export type ServerEvent =
+  | { type: 'state'; state: FleetState }
+  | { type: 'messages'; paneIds: string[]; sessionId: string; messages: ChatMessage[] }
+  | { type: 'feed'; post: FeedPost }
+  | { type: 'pa-status'; status: PaStatus }
+  /** A whole PA message, new or replaced (a user turn, a finished reply, an error). */
+  | { type: 'pa-message'; message: PaMessage }
+  /** Streamed text appended to the PA message `id` while its reply is in flight. */
+  | { type: 'pa-delta'; id: string; text: string }
+  | ShephrdEvent;
+
+// ---- PA -----------------------------------------------------------------------
+
+/** The harness the PA runs on, driven through acpx. */
+export type PaAgent = 'claude' | 'codex';
+
+/**
+ * Why a PA turn runs: `prompted` when you asked it something, `unprompted` when Shephrd woke it (a Verdict, #13).
+ * Every Group chat announcement of what the PA did carries its turn's origin.
+ */
+export type PaOrigin = 'prompted' | 'unprompted';
+
+/** One tool call the PA made during a reply, as shown in the PA chat. */
+export interface PaToolUse {
+  /** The ACP tool call id. */
+  id: string;
+  /** Shephrd tools by their own name (`read_pane`); other tools by the harness's title. */
+  name: string;
+  /** Short human-readable hint: the command, pane or Orchestrator it acted on. */
+  hint: string;
+  /** True for a raw shell / herdr CLI command: the fallback, announced in the Group chat. */
+  fallback: boolean;
+  status: 'running' | 'done' | 'failed';
+}
+
+/** One turn in the PA chat. There is one PA chat for all of Shephrd. */
+export interface PaMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  text: string;
+  ts: number;
+  /** Workspace the user was in when this turn was sent; null when sent from nowhere in particular. */
+  workspaceId: string | null;
+  /**
+   * Where the turn was sent: `group-chat` when you wrote it in `workspaceId`'s Group chat, whose view then shows it and
+   * its reply beside the Updates; absent for the PA chat. Every turn is in the PA chat either way: one PA, one memory.
+   */
+  via?: 'group-chat';
+  /** True while the reply is still streaming in. */
+  streaming?: boolean;
+  /**
+   * On an assistant reply: ms epoch it finished. A Group chat places the reply there, after the actions it announced
+   * while it ran. Absent while streaming and on replies before #12.
+   */
+  endedAt?: number;
+  /** True when the turn failed; `text` then explains why in plain words. */
+  error?: boolean;
+  /** On an assistant reply: the tool calls it made, in order. */
+  tools?: PaToolUse[];
+  /** On an assistant reply: whether that turn was prompted or unprompted. Absent on replies before #11. */
+  origin?: PaOrigin;
+}
+
+export interface PaStatus {
+  /** The harness in use, or null when neither Claude Code nor Codex was found. */
+  agent: PaAgent | null;
+  /** True while a turn is in flight or queued. */
+  busy: boolean;
+  /** Why the PA can't run right now (acpx or the harness is missing), in plain words; null when it can. */
+  problem: string | null;
+  /** Harnesses found where the server can run them, Claude Code first. */
+  installed: PaAgent[];
+  /** Model the PA runs on, or null for the harness's own default. */
+  model: string | null;
+  /** What the user chose in the PA settings. */
+  settings: PaSettings;
+  /** True while the PA's acpx session is being set up; the first start can download the adapter for minutes. */
+  starting: boolean;
+  /** The PA's Standing instructions, verbatim as it is told them. Instructions, not enforcement (docs/adr/0003). */
+  standingInstructions: string;
+}
+
+/**
+ * The PA settings, kept in `<dataDir>/pa/settings.json` and set with `PUT /api/pa/settings`.
+ * A repo's `.fleet` recipe never changes these.
+ */
+export interface PaSettings {
+  /** The chosen harness; null means automatic: Claude Code when it is installed, otherwise Codex. */
+  agent: PaAgent | null;
+  /** Model passed to acpx as `--model`; null means the harness's own default. */
+  model: string | null;
+}
+
+/** `GET /api/pa`: the PA's status and its chat, oldest first. */
+export interface PaChat {
+  status: PaStatus;
+  messages: PaMessage[];
+}

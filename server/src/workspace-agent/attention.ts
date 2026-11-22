@@ -1,0 +1,570 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import type { Agent, AgentStatus, AttentionItem, AttentionPr, Orchestrator, ServerEvent } from '@shephrd/shared';
+import type { Fleet } from '../fleet.ts';
+import { db } from '../store/db.ts';
+import type { PromptParser } from '../prompts/parse.ts';
+import type { WorkspaceAgents } from './agent.ts';
+import { query } from '@anthropic-ai/claude-agent-sdk';
+import { getRequest, listRequests, requestForSession } from './ledger.ts';
+import { asksUser, markDone, phaseOf, showsCards, stillRunning } from './phase.ts';
+import { closeSession, unsaved } from './sessions.ts';
+import { wasReopened } from './archive.ts';
+
+/**
+ * "Needs you": the right column of the Workspace agent tab. Rebuilt whenever the fleet changes (debounced) and every
+ * minute for PR state, and pushed as an `attention` event per Workspace when it changed.
+ *
+ * - `approval`: the Workspace agent is waiting on your answer.
+ * - `blocked`: a Project, Session or Worker is blocked (with the parsed question and its options when available).
+ * - `pr`: an open PR from a request in the ledger or a Project's plan: title, +/−, checks, author (`gh pr view`).
+ * - `done` (shown as "X is asking you"): a Project ended a turn with a question for you. A turn ending is not the work
+ *   being finished, so a plain turn end, or one while `stillRunning`, makes no card: the Workspace agent hears it as a
+ *   report. Delivered work shows as its PR card, and a Session whose PRs all merged is closed automatically.
+ *
+ * Dismissals are stored with a fingerprint (the PR's head state, the reply's text), so the same thing stays dismissed
+ * but a new turn or a new PR state shows again.
+ */
+
+const run = promisify(execFile);
+const PATH = `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin`;
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS attention_done (
+    id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, json TEXT NOT NULL, at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS attention_dismissed (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, at INTEGER NOT NULL);
+`);
+
+const prCache = new Map<string, { at: number; pr: AttentionPr | null }>();
+
+// ---- Situation summaries ------------------------------------------------------------------
+
+/** Two plain sentences per card, written once by a small model; kept in SQLite so a restart doesn't rewrite them. */
+const situations = new Map<string, string | 'pending'>();
+db.exec(`CREATE TABLE IF NOT EXISTS attention_situations (key TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL)`);
+for (const r of db.prepare(`SELECT key, text FROM attention_situations ORDER BY at DESC LIMIT 500`).all() as { key: string; text: string }[]) situations.set(r.key, r.text);
+
+/**
+ * Write the "situation" paragraph for a card: what the session is working on and why it needs you, from its request and
+ * its recent conversation. One tool-less Haiku turn through the Agent SDK (your Claude Code login), not persisted as a
+ * session. Returns the cached text, or null while it is being written (`onReady` fires when it is).
+ */
+const ASK: Record<'blocked' | 'pr' | 'done', string> = {
+  blocked: '(1) what the agent is working on, (2) why it is stuck and what the choice is about.',
+  pr: '(1) what this pull request does, in user terms, (2) where it stands (checks, review, draft) and what the user needs to do: review, test something, or merge.',
+  done: '(1) where the agent stands right now (never call it finished or done unless the context says its PR merged), (2) the exact question it is asking the user.',
+};
+
+function situation(kind: keyof typeof ASK, key: string, context: string, onReady: () => void): string | null {
+  const hit = situations.get(key);
+  if (hit && hit !== 'pending') return hit;
+  if (hit === 'pending') return null;
+  situations.set(key, 'pending');
+  void (async () => {
+    let out = '';
+    try {
+      const q = query({
+        prompt:
+          `Write the situation for a "Needs you" card about a coding agent. Exactly two short sentences in plain words, like texting a smart friend: ${ASK[kind]} Keep names, files and PR numbers exact. Use only what the context says. No preamble, no markdown, no lists.\n\n` +
+          context,
+        options: { model: 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [] },
+      });
+      for await (const m of q) {
+        if (m.type === 'result' && m.subtype === 'success') out = m.result.trim();
+      }
+    } catch (err) {
+      console.error('[attention] situation summary failed:', (err as Error).message);
+    }
+    if (out) {
+      situations.set(key, out);
+      db.prepare(`INSERT OR REPLACE INTO attention_situations (key, text, at) VALUES (?, ?, ?)`).run(key, out, Date.now());
+    } else situations.delete(key);
+    if (situations.size > 500) situations.delete(situations.keys().next().value!);
+    onReady();
+  })();
+  return null;
+}
+const PR_TTL_MS = 90_000;
+/** A Project is auto-closed only after its lead has been quiet this long (so a just-merged PR isn't mid-conversation). */
+const AUTO_CLOSE_QUIET_MS = 60_000;
+/** How often the Workspace agent gets a `[sweep]` of Sessions stuck short of done. */
+const SWEEP_MS = 5 * 60_000;
+/** A Session counts as stuck once its lead has been quiet this long. */
+const STUCK_QUIET_MS = 10 * 60_000;
+/** The same stuck fact is repeated at most this often. */
+const SWEEP_REPEAT_MS = 2 * 3600_000;
+
+const defaultBranches = new Map<string, string>();
+/** The repo's default branch (`origin/HEAD`), else `main`. */
+async function defaultBranch(root: string | null): Promise<string> {
+  if (!root) return 'main';
+  const hit = defaultBranches.get(root);
+  if (hit) return hit;
+  const b = await run('git', ['-C', root, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { timeout: 5000 }).then(
+    (r) => r.stdout.trim().replace(/^origin\//, '') || 'main',
+    () => 'main',
+  );
+  defaultBranches.set(root, b);
+  return b;
+}
+
+export async function prInfo(url: string): Promise<AttentionPr | null> {
+  const hit = prCache.get(url);
+  if (hit && Date.now() - hit.at < PR_TTL_MS) return hit.pr;
+  let pr: AttentionPr | null = null;
+  try {
+    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRepository,headRepositoryOwner,baseRefName'], {
+      timeout: 15_000,
+      env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' },
+    });
+    const j = JSON.parse(stdout);
+    const checks: { conclusion?: string; state?: string; status?: string }[] = j.statusCheckRollup ?? [];
+    const failing = checks.some((c) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED'].includes(c.conclusion ?? c.state ?? ''));
+    const pending = checks.some((c) => (c.status && c.status !== 'COMPLETED') || c.state === 'PENDING');
+    pr = {
+      url,
+      number: j.number ?? null,
+      repo: url.match(/github\.com\/([^/]+\/[^/]+)\/pull/)?.[1] ?? null,
+      title: j.title ?? url,
+      additions: j.additions ?? null,
+      deletions: j.deletions ?? null,
+      author: j.author?.login ?? null,
+      state: j.state === 'MERGED' ? 'merged' : j.state === 'CLOSED' ? 'closed' : j.isDraft ? 'draft' : 'open',
+      checks: checks.length ? (failing ? 'failing' : pending ? 'pending' : 'passing') : null,
+      reviewDecision: j.reviewDecision || null,
+      mergeable: j.mergeable === 'MERGEABLE' ? true : j.mergeable === 'CONFLICTING' ? false : null,
+      base: j.baseRefName ?? null,
+    };
+  } catch {
+    pr = null;
+  }
+  prCache.set(url, { at: Date.now(), pr });
+  return pr;
+}
+
+/**
+ * Squash-merge a PR on the remote — the Workspace agent's `merge_pr`. Merges only an open, non-draft, mergeable PR
+ * whose checks pass (or has none); otherwise returns why, so the agent sends its Session to fix it.
+ */
+export async function mergePr(ref: string, cwd?: string): Promise<{ merged: boolean; url?: string; reason?: string; output?: string }> {
+  let url = ref.trim();
+  if (!/^https?:\/\//.test(url)) {
+    const n = url.replace(/^#/, '');
+    try {
+      url = (await run('gh', ['pr', 'view', n, '--json', 'url', '--jq', '.url'], { cwd, timeout: 15_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } })).stdout.trim();
+    } catch (err) {
+      return { merged: false, reason: `Couldn't find PR ${ref}: ${(err as Error).message.slice(0, 200)}` };
+    }
+  }
+  prCache.delete(url);
+  const pr = await prInfo(url);
+  if (!pr) return { merged: false, url, reason: 'gh could not read that PR.' };
+  if (pr.state === 'merged') return { merged: true, url, output: 'already merged' };
+  if (pr.state !== 'open') return { merged: false, url, reason: `It is ${pr.state}.` };
+  if (pr.checks === 'failing') return { merged: false, url, reason: 'Checks are failing: send the Session to fix them.' };
+  if (pr.checks === 'pending') return { merged: false, url, reason: 'Checks are still running: add a routine and merge when green.' };
+  if (pr.mergeable === false) return { merged: false, url, reason: 'It has conflicts with its base: send the Session to rebase and push.' };
+  const method = process.env.SHEPHRD_MERGE_METHOD ?? 'squash';
+  try {
+    const { stdout, stderr } = await run('gh', ['pr', 'merge', url, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
+    prCache.delete(url);
+    return { merged: true, url, output: (stdout || stderr).trim() };
+  } catch (err) {
+    return { merged: false, url, reason: (err as Error).message.slice(0, 400) };
+  }
+}
+
+const ago = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** The end of a reply (where its question is), without markdown noise. */
+function tail(text: string, n = 420): string {
+  const t = text.replace(/```[\s\S]*?```/g, '').replace(/[#*_`>]/g, '').replace(/\n{2,}/g, '\n').trim();
+  return t.length > n ? `…${t.slice(-(n - 1))}` : t;
+}
+/** First paragraph-ish of a reply, without markdown noise: the card's summary. */
+function summarise(text: string, n = 420): string {
+  return ago(text.replace(/```[\s\S]*?```/g, '').replace(/[#*_`>]/g, '').replace(/\n{2,}/g, '\n').trim(), n);
+}
+
+export class Attention {
+  private fleet: Fleet;
+  private agents: WorkspaceAgents;
+  private prompts: PromptParser;
+  private emit: (ev: ServerEvent) => void;
+  private last = new Map<string, string>();
+  private timer: NodeJS.Timeout | null = null;
+  private items = new Map<string, AttentionItem[]>();
+  /** Whether each Orchestrator had an open PR at the last rebuild (for `phase`, which the fleet engine reads synchronously). */
+  private openPr = new Map<string, boolean>();
+
+  /** A Project's phase for `/state` (Fleet calls this on every snapshot). */
+  phase(o: Orchestrator) {
+    return phaseOf(o, this.openPr.get(o.id) ?? false);
+  }
+
+  constructor(fleet: Fleet, agents: WorkspaceAgents, prompts: PromptParser, emit: (ev: ServerEvent) => void) {
+    this.fleet = fleet;
+    this.agents = agents;
+    this.prompts = prompts;
+    this.emit = emit;
+    fleet.on('event', (ev: ServerEvent) => {
+      if (ev.type === 'state' || ev.type === 'workspace-agent' || ev.type === 'request' || ev.type === 'plan') this.soon();
+    });
+    fleet.on('agent-status', (e: { orchestrator: Orchestrator; agent: Agent; from: AgentStatus; to: AgentStatus }) => this.onStatus(e));
+    setInterval(() => this.soon(), 60_000);
+    const sweep = () => void this.sweep().catch((err) => console.error('[attention] sweep failed:', (err as Error).message));
+    setInterval(sweep, SWEEP_MS);
+    setTimeout(sweep, 30_000);
+    this.soon();
+  }
+
+  list(workspaceId: string): AttentionItem[] {
+    return this.items.get(workspaceId) ?? [];
+  }
+
+  soon() {
+    if (this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.rebuild().catch((err) => console.error('[attention] rebuild failed:', (err as Error).message));
+    }, 1000);
+  }
+
+  /**
+   * A Project or Session that ended a turn with a question for you leaves a card with that question. A plain turn end
+   * makes none: it isn't "done", and the Workspace agent already hears about it as a report.
+   */
+  private async onStatus(e: { orchestrator: Orchestrator; agent: Agent; from: AgentStatus; to: AgentStatus }) {
+    const o = e.orchestrator;
+    if (o.level !== 'project' || e.agent.paneId !== o.leadPaneId) return;
+    if (!(e.from === 'working' && (e.to === 'idle' || e.to === 'done'))) return;
+    markDone(o.id);
+    const reply = await this.fleet.lastMessage(o.leadPaneId).catch(() => null);
+    if (!reply || stillRunning(o) || !asksUser(reply)) {
+      // An older question card from this Project is answered or stale now.
+      db.prepare(`DELETE FROM attention_done WHERE id = ?`).run(`done:${o.id}`);
+      this.soon();
+      return;
+    }
+    const item: AttentionItem = {
+      id: `done:${o.id}`,
+      workspaceId: o.workspaceId,
+      kind: 'done',
+      title: `${o.name} is asking you`,
+      // The question sits at the end of the reply: keep the tail.
+      summary: tail(reply),
+      at: Date.now(),
+      orchestratorId: o.id,
+      paneId: o.leadPaneId,
+      requestId: o.session?.requestId ?? null,
+      pr: null,
+      options: [],
+      actions: ['open', 'dismiss'],
+    };
+    db.prepare(`INSERT OR REPLACE INTO attention_done (id, workspace_id, json, at) VALUES (?, ?, ?, ?)`).run(item.id, item.workspaceId, JSON.stringify(item), item.at);
+    // A new turn shows again even if the last one was dismissed.
+    db.prepare(`DELETE FROM attention_dismissed WHERE id = ?`).run(item.id);
+    this.soon();
+  }
+
+  /**
+   * Close a spawned Session whose work is delivered: idle, nothing running, and every PR it has is merged (at least
+   * one). Only when the Close check finds nothing that could be lost; otherwise the Workspace agent is told once and
+   * nothing reaches "Needs you". Plain Project tabs you opened are never closed for you.
+   *
+   * Now (your auto-close rule): any Project or Session is closed without asking once its work is done and its PR is
+   * merged to main — idle for a minute, nothing running, at least one PR, none still open, and every merged one went
+   * into the default branch. Closing is reversible (`reopenSession`, the Closed list in the app), and a worktree with
+   * anything unsaved stays on disk, so there is nothing to confirm. A tab you reopened is left alone.
+   */
+  private autoCloseTried = new Set<string>();
+  private async autoClose(o: Orchestrator) {
+    if (o.needsYou || o.status === 'working' || stillRunning(o) || this.autoCloseTried.has(o.id) || wasReopened(o.id)) return;
+    const lead = o.agents.find((a) => a.paneId === o.leadPaneId);
+    if (lead && Date.now() - lead.lastActivityAt < AUTO_CLOSE_QUIET_MS) return;
+    const prs = (await Promise.all((await this.prUrls(o)).map((u) => prInfo(u)))).filter((p): p is AttentionPr => !!p);
+    if (!prs.length || prs.some((p) => p.state === 'open' || p.state === 'draft')) return;
+    const merged = prs.filter((p) => p.state === 'merged');
+    const main = await defaultBranch(this.fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null);
+    if (!merged.length || merged.some((p) => p.base && p.base !== main)) return;
+    this.autoCloseTried.add(o.id);
+    const list = merged.map((p) => `#${p.number ?? p.url}`).join(', ');
+    try {
+      const out = await closeSession(this.fleet, o, {
+        reason: `PR ${list} merged to ${main}`,
+        auto: true,
+        prs: prs.map((p) => ({ url: p.url, number: p.number, state: p.state })),
+      });
+      if (!out.closed) {
+        this.autoCloseTried.delete(o.id);
+        return;
+      }
+      this.agents.get(o.workspaceId).report(
+        `"${o.name}" [${o.id}] was closed automatically: PR ${list} merged to ${main}.${out.kept.length ? ` Its worktree stays on disk (${out.kept.join(', ')}).` : ''} Reopenable as ${out.closedId}.`,
+      );
+      this.fleet.refreshNow?.();
+    } catch (err) {
+      console.error(`[attention] auto-close ${o.id} failed:`, (err as Error).message);
+    }
+  }
+
+  /**
+   * Ship it or drop it: every few minutes, tell each Workspace agent which Projects and Sessions are stuck short of
+   * done — quiet, nothing running, and either work that isn't in a PR, a PR with failing checks or conflicts, a draft,
+   * or a green PR waiting to merge. The agent acts on each (its role says how). A fact is sent once, again only after
+   * `SWEEP_REPEAT_MS` or when it changes.
+   */
+  private swept = new Map<string, { fact: string; at: number }>();
+  private async sweep() {
+    for (const ws of this.fleet.state.workspaces) {
+      const facts: string[] = [];
+      for (const o of ws.orchestrators) {
+        if (o.level !== 'project' || o.needsYou || o.status === 'working' || stillRunning(o)) continue;
+        const lead = o.agents.find((a) => a.paneId === o.leadPaneId);
+        if (lead && Date.now() - lead.lastActivityAt < STUCK_QUIET_MS) continue;
+        const prs = (await Promise.all((await this.prUrls(o)).map((u) => prInfo(u)))).filter((p): p is AttentionPr => !!p);
+        const open = prs.filter((p) => p.state === 'open' || p.state === 'draft');
+        const name = `"${o.name}" [${o.id}]`;
+        let fact: string | null = null;
+        if (open.length) {
+          const p = open[0]!;
+          const pr = `PR #${p.number ?? p.url}`;
+          if (p.state === 'draft') fact = `${name}: ${pr} is a draft — have it finish and mark it ready.`;
+          else if (p.checks === 'failing') fact = `${name}: ${pr} has failing checks — send it to fix them.`;
+          else if (p.mergeable === false) fact = `${name}: ${pr} conflicts with ${p.base ?? 'main'} — send it to rebase and push.`;
+          else if (p.checks !== 'pending' && p.mergeable === true) fact = `${name}: ${pr} is green and mergeable — merge_pr it unless something in the session says to wait.`;
+        } else {
+          const root = ws.root;
+          const wt = o.session?.path && root && o.session.path !== root ? o.session.path : null;
+          const dirty = wt ? await unsaved(wt) : [];
+          const work = dirty.filter((d) => d !== 'branch not pushed' || prs.length === 0);
+          if (work.length) fact = `${name}: ${work.join(', ')} and no open PR — get it committed, pushed and PR'd, or close_session with discard if it's abandoned.`;
+          else if (!prs.length && lead && Date.now() - lead.lastActivityAt > 6 * STUCK_QUIET_MS)
+            fact = `${name}: idle for over an hour with nothing to ship — nudge it to finish, or close it.`;
+        }
+        if (!fact) {
+          this.swept.delete(o.id);
+          continue;
+        }
+        const last = this.swept.get(o.id);
+        if (last && last.fact === fact && Date.now() - last.at < SWEEP_REPEAT_MS) continue;
+        this.swept.set(o.id, { fact, at: Date.now() });
+        facts.push(fact);
+      }
+      if (facts.length) this.agents.get(ws.id).report(`[sweep] Stuck short of done — act on each:\n${facts.map((f) => `- ${f}`).join('\n')}`);
+    }
+  }
+
+  dismiss(id: string): boolean {
+    for (const list of this.items.values()) {
+      const item = list.find((i) => i.id === id);
+      if (!item) continue;
+      db.prepare(`INSERT OR REPLACE INTO attention_dismissed (id, fingerprint, at) VALUES (?, ?, ?)`).run(id, this.fingerprint(item), Date.now());
+      if (item.kind === 'done') db.prepare(`DELETE FROM attention_done WHERE id = ?`).run(id);
+      this.soon();
+      return true;
+    }
+    return false;
+  }
+
+  /** Merge a PR item's PR with `gh pr merge` (method from SHEPHRD_MERGE_METHOD: squash by default). You clicked Merge. */
+  async merge(id: string): Promise<string> {
+    const item = [...this.items.values()].flat().find((i) => i.id === id);
+    if (!item?.pr) throw new Error('not a PR item');
+    const method = process.env.SHEPHRD_MERGE_METHOD ?? 'squash';
+    const { stdout, stderr } = await run('gh', ['pr', 'merge', item.pr.url, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
+    prCache.delete(item.pr.url);
+    this.soon();
+    return (stdout || stderr).trim();
+  }
+
+  /** Every PR linked to a Project or Session: its ledger request, its reported plan, or a PR its transcript opened or mentions. */
+  private async prUrls(o: Orchestrator): Promise<string[]> {
+    const urls: string[] = [];
+    const req = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
+    for (const p of req?.prs ?? []) urls.push(p.url);
+    for (const p of o.plan?.pullRequests ?? []) if (p.url) urls.push(p.url);
+    const content = await this.fleet.content(o.leadPaneId).catch(() => null);
+    if (content?.mode === 'transcript') {
+      for (const m of content.messages) if (m.prUrl) urls.push(m.prUrl);
+      // A PR an agent only mentions in its text (a fleet run's task PR, a link in a summary) counts too.
+      for (const m of content.messages.slice(-40)) {
+        if (m.role !== 'assistant' && m.role !== 'system') continue;
+        for (const u of m.text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g) ?? []) urls.push(u);
+      }
+    }
+    return [...new Set(urls)];
+  }
+
+  /** The open PR behind a Project or Session, if any: its ledger request, its reported plan, or a PR its transcript opened. */
+  private async prFor(o: Orchestrator): Promise<AttentionPr | null> {
+    for (const url of (await this.prUrls(o)).reverse()) {
+      const pr = await prInfo(url);
+      if (pr && (pr.state === 'open' || pr.state === 'draft')) return pr;
+    }
+    return null;
+  }
+
+  /** What a blocked agent's card needs to explain it: its request and its last few turns. */
+  private async contextFor(o: Orchestrator, pane: string, question: string): Promise<string> {
+    const req = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
+    const content = await this.fleet.content(pane).catch(() => null);
+    const recent =
+      content?.mode === 'transcript'
+        ? content.messages.slice(-8).map((m) => `${m.role}: ${m.text.slice(0, 600)}${m.tools?.length ? ` [${m.tools.map((t) => t.hint || t.name).join('; ').slice(0, 200)}]` : ''}`).join('\n')
+        : (content?.mode === 'terminal' ? content.text.slice(-1500) : '');
+    return `Agent: ${o.name}${o.session ? ` (branch ${o.session.branch})` : ''}\n${req ? `Request: ${req.text}\n` : ''}Question it is asking: ${question}\n\nRecent conversation:\n${recent}`;
+  }
+
+  private fingerprint(i: AttentionItem): string {
+    return i.pr ? `${i.pr.state}:${i.pr.checks}:${i.pr.additions}:${i.pr.deletions}` : `${i.summary.length}:${i.summary.slice(0, 60)}`;
+  }
+
+  private dismissed(i: AttentionItem): boolean {
+    const row = db.prepare(`SELECT fingerprint FROM attention_dismissed WHERE id = ?`).get(i.id) as { fingerprint: string } | undefined;
+    return !!row && row.fingerprint === this.fingerprint(i);
+  }
+
+  private async rebuild() {
+    let phasesChanged = false;
+    for (const ws of this.fleet.state.workspaces) {
+      const items: AttentionItem[] = [];
+      // Phase first: it decides which of a Project's cards belong here at all.
+      const phase = new Map<string, ReturnType<typeof phaseOf>>();
+      for (const o of ws.orchestrators) {
+        if (o.level !== 'project') continue;
+        this.openPr.set(o.id, !!(await this.prFor(o)));
+        const p = phaseOf(o, this.openPr.get(o.id)!);
+        if (o.phase !== p) phasesChanged = true;
+        o.phase = p;
+        phase.set(o.id, p);
+        if (p === 'idle' || p === 'ready-for-review') void this.autoClose(o);
+      }
+      const shows = (orchestratorId: string | null) => !orchestratorId || !phase.has(orchestratorId) || showsCards(phase.get(orchestratorId)!);
+
+      const agent = this.agents.state(ws.id);
+      if (agent.approval) {
+        items.push({
+          id: `approval:${agent.approval.id}`,
+          workspaceId: ws.id,
+          kind: 'approval',
+          title: agent.approval.question,
+          summary: agent.approval.detail ?? '',
+          at: agent.lastActivityAt,
+          orchestratorId: null,
+          paneId: null,
+          requestId: null,
+          pr: null,
+          options: agent.approval.options,
+          actions: ['answer'],
+        });
+      }
+
+      for (const o of ws.orchestrators) {
+        if (!o.needsYou) continue;
+        const lead = o.agents[0];
+        const blockedPane = lead?.status === 'blocked' ? lead.paneId : (o.spawned.find((w) => w.status === 'blocked')?.paneId ?? null);
+        if (!blockedPane) continue;
+        const parsed = this.fleet.channel(blockedPane) ? await this.prompts.prompt(blockedPane).catch(() => null) : null;
+        const prompt = parsed?.status === 'ready' ? parsed.prompt : null;
+        const who = blockedPane === lead?.paneId ? o.name : `A Worker of ${o.name}`;
+        const question = prompt?.question ?? 'waiting on you';
+        const fallback = summarise((await this.fleet.lastMessage(blockedPane).catch(() => null)) ?? '', 300);
+        const written = situation('blocked', `${blockedPane}|${question}`, await this.contextFor(o, blockedPane, question), () => this.soon());
+        items.push({
+          id: `blocked:${blockedPane}`,
+          workspaceId: ws.id,
+          kind: 'blocked',
+          title: prompt?.question ? `${who}: ${prompt.question}` : `${who} is waiting on you`,
+          summary: written ?? fallback,
+          at: lead?.lastActivityAt ?? Date.now(),
+          orchestratorId: o.id,
+          paneId: blockedPane,
+          requestId: o.session?.requestId ?? null,
+          pr: await this.prFor(o),
+          options: prompt?.options ?? [],
+          actions: prompt?.options.length ? ['answer', 'open'] : ['open'],
+        });
+      }
+
+      // PRs: from the ledger and from Projects' reported plans; open ones only.
+      const urls = new Map<string, { title: string; requestId: string | null; orchestratorId: string | null; at: number }>();
+      for (const r of listRequests(ws.id, 40)) {
+        for (const p of r.prs) urls.set(p.url, { title: r.text, requestId: r.id, orchestratorId: r.sessions.at(-1)?.orchestratorId ?? null, at: r.updatedAt });
+      }
+      for (const o of ws.orchestrators) {
+        if (o.level !== 'project') continue;
+        const pr = await this.prFor(o);
+        if (pr && !urls.has(pr.url)) urls.set(pr.url, { title: pr.title, requestId: o.session?.requestId ?? null, orchestratorId: o.id, at: o.lastActivityAt || Date.now() });
+        for (const p of o.plan?.pullRequests ?? []) {
+          if (p.url && (p.state === 'review' || p.state === 'approved')) urls.set(p.url, urls.get(p.url) ?? { title: p.title, requestId: o.session?.requestId ?? null, orchestratorId: o.id, at: o.plan!.updatedAt });
+        }
+      }
+      for (const [url, src] of urls) {
+        // Its session is working or was just handed something: the PR card waits for its next finished turn.
+        if (!shows(src.orchestratorId)) continue;
+        // Already shown on that session's blocked card.
+        if (items.some((i) => i.pr?.url === url)) continue;
+        const pr = await prInfo(url);
+        if (!pr || pr.state === 'merged' || pr.state === 'closed') continue;
+        const o = src.orchestratorId ? ws.orchestrators.find((x) => x.id === src.orchestratorId) : undefined;
+        const req = src.requestId ? getRequest(src.requestId) : null;
+        const prContext = `Pull request: ${pr.repo}#${pr.number} "${pr.title}" by ${pr.author ?? 'unknown'}, ${pr.state}, +${pr.additions ?? '?'} −${pr.deletions ?? '?'}, checks ${pr.checks ?? 'none'}, review ${pr.reviewDecision ?? 'none'}.${req ? `\nRequest: ${req.text}` : ''}${o ? `\n\n${await this.contextFor(o, o.leadPaneId, 'none')}` : ''}`;
+        const reply = situation('pr', `pr|${url}|${pr.state}|${pr.checks}|${pr.reviewDecision}`, prContext, () => this.soon());
+        items.push({
+          id: `pr:${url}`,
+          workspaceId: ws.id,
+          kind: 'pr',
+          title: `Review ${req ? req.text : pr.title}`,
+          summary: reply ?? `${pr.state === 'draft' ? 'Draft' : 'Open'} · checks ${pr.checks ?? 'none'} · ${pr.reviewDecision ? pr.reviewDecision.toLowerCase().replace(/_/g, ' ') : 'not reviewed yet'}.`,
+          at: src.at,
+          orchestratorId: o?.id ?? null,
+          paneId: o?.leadPaneId ?? null,
+          requestId: src.requestId,
+          pr,
+          options: [],
+          actions: pr.state === 'open' ? ['merge', 'open', 'dismiss'] : ['open', 'dismiss'],
+        });
+      }
+
+      const done = db.prepare(`SELECT json FROM attention_done WHERE workspace_id = ?`).all(ws.id) as { json: string }[];
+      for (const row of done) {
+        let item = JSON.parse(row.json) as AttentionItem;
+        // Cards from before "done" meant delivered: "<name> finished" for any turn end. Drop them.
+        if (item.title.endsWith(' finished')) {
+          db.prepare(`DELETE FROM attention_done WHERE id = ?`).run(item.id);
+          continue;
+        }
+        // A finished Session that has since got blocked is covered by its blocked card; a PR card it opened is merged into this one below.
+        if (items.some((i) => i.orchestratorId === item.orchestratorId && (i.kind === 'blocked' || i.kind === 'approval'))) continue;
+        const o = item.orchestratorId ? ws.orchestrators.find((x) => x.id === item.orchestratorId) : undefined;
+        if (item.orchestratorId && !o) continue;
+        if (!shows(item.orchestratorId)) continue;
+        const pr = o ? await this.prFor(o) : null;
+        if (o) {
+          const raw = item.summary;
+          const written = situation('done', `done|${item.id}|${raw.length}|${raw.slice(0, 40)}`, `${await this.contextFor(o, o.leadPaneId, 'none')}\n\nIts closing reply: ${raw}${pr ? `\nOpen PR: ${pr.repo}#${pr.number} "${pr.title}", checks ${pr.checks ?? 'none'}` : ''}`, () => this.soon());
+          item = { ...item, summary: written ?? summarise(raw, 300) };
+        }
+        if (pr) {
+          item.pr = pr;
+          item.actions = ['merge', 'open', ...(o?.session ? (['close'] as const) : []), 'dismiss'];
+          // The finished session's card carries its PR; drop the separate PR card.
+          const dup = items.findIndex((i) => i.kind === 'pr' && i.pr?.url === pr.url);
+          if (dup >= 0) items.splice(dup, 1);
+        }
+        items.push(item);
+      }
+
+      const order = { approval: 0, blocked: 1, pr: 2, done: 3 } as const;
+      if (phasesChanged) this.fleet.publishStateSoon();
+      const visible = items.filter((i) => !this.dismissed(i)).sort((a, b) => order[a.kind] - order[b.kind] || b.at - a.at);
+      const json = JSON.stringify(visible);
+      this.items.set(ws.id, visible);
+      if (this.last.get(ws.id) !== json) {
+        this.last.set(ws.id, json);
+        this.emit({ type: 'attention', workspaceId: ws.id, items: visible });
+      }
+    }
+  }
+}

@@ -1,0 +1,39 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import { config } from './config.ts';
+import { Fleet } from './fleet.ts';
+import { localOnly } from './http/guard.ts';
+import { apiRouter } from './http/routes.ts';
+
+const fleet = new Fleet();
+fleet.setMaxListeners(100);
+fleet.start();
+
+const app = express();
+app.disable('x-powered-by');
+app.use(localOnly);
+app.use('/api', apiRouter(fleet));
+
+// Serve the built PWA when it exists (production / installed mode).
+if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
+  app.use(
+    express.static(config.webDist, {
+      setHeaders(res, file) {
+        // The service worker and manifest must revalidate so updates land.
+        if (/(sw\.js|workbox-.*\.js|manifest\.webmanifest|index\.html)$/.test(file)) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    }),
+  );
+  app.get(/^(?!\/api\/).*/, (_req, res) => res.sendFile(path.join(config.webDist, 'index.html')));
+} else {
+  app.get('/', (_req, res) =>
+    res.type('text').send('shephrd API is running. Build the web app (npm run build) or use the Vite dev server.'),
+  );
+}
+
+app.listen(config.port, config.host, () => {
+  console.log(`[shephrd] listening on http://localhost:${config.port}  (herdr socket: ${config.herdrSocket})`);
+});

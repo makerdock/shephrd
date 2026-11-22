@@ -1,0 +1,788 @@
+import Foundation
+import Observation
+import SwiftUI
+
+/// Which tab of a Workspace is showing: its Workspace agent (always first) or one Project.
+enum TabSelection: Hashable {
+    case workspaceAgent
+    case project(String)
+}
+
+/// A voice interview in progress. `alignmentId` is nil while `POST /alignments` is in flight.
+struct VoiceSession: Equatable {
+    var orchestratorId: String
+    var alignmentId: String?
+    var topic: String
+}
+
+enum Connection: Equatable {
+    case connecting
+    case online
+    case offline(reason: String)
+    case demo
+}
+
+/// The one app-wide store. Holds the live `FleetState` from SSE, transcripts per pane, meetings, alignments
+/// and UI selection, and performs every API call. In demo mode (`--demo` / `SHEPHRD_DEMO=1`) it is filled
+/// from `DemoData` and actions mutate local state instead of calling the server.
+@Observable
+@MainActor
+final class AppStore {
+    let demo: Bool
+    let api = APIClient()
+    @ObservationIgnored private var stream: EventStream?
+
+    // MARK: Server state
+    var state: FleetState?
+    var connection: Connection = .connecting
+    /// Transcript messages by pane id, oldest first. Filled by `GET /agents/:id/content` and `messages` events.
+    var transcripts: [String: [ChatMessage]] = [:]
+    /// Raw terminal text for panes without a structured transcript.
+    var terminals: [String: String] = [:]
+    /// Latest plan per Orchestrator from `plan` events; overrides `Orchestrator.plan` until the next `state`.
+    var plans: [String: ProjectPlan] = [:]
+    var meetings: [Meeting] = []
+    var alignments: [String: Alignment] = [:]
+    /// Parsed approval prompts of blocked panes.
+    var prompts: [String: PanePrompt] = [:]
+    /// Panes whose prompt answer is in flight (the card shows a spinner).
+    var answering: Set<String> = []
+    @ObservationIgnored var answeredAt: [String: Date] = [:]
+    var workers: [String: [WorkerContent]] = [:]
+    // MARK: Coverage
+    /// The JSON of the latest `state` event, for the self-check's raw counts.
+    @ObservationIgnored var lastStateJSON: Data?
+    var decodeFailures: [String] = []
+    var decodeFailureCount = 0
+    var selfCheck: SelfCheck?
+    var audit: AuditReport?
+    /// Why the audit couldn't be read (404 until the server has it), nil when it could.
+    var auditProblem: String?
+    var showCoverage = false
+    @ObservationIgnored private var auditDebounce: Task<Void, Never>?
+    @ObservationIgnored private var auditPoll: Task<Void, Never>?
+    @ObservationIgnored private var launchArgsApplied = false
+
+    // MARK: Headless Workspace agent, Needs you, ledger
+    /// Per Workspace: the headless agent's state (from `state`, then `workspace-agent` events).
+    var workspaceAgents: [String: WorkspaceAgentState] = [:]
+    /// Per Workspace: the Needs-you items, server-sorted (`GET /attention`, then `attention` events).
+    var attention: [String: [AttentionItem]] = [:]
+    /// Per Workspace: the id of the Needs-you item on top of the stack (kept by id when the list changes).
+    var attentionCurrent: [String: String] = [:]
+    /// Items dismissed here, hidden until the server's next list drops them.
+    var dismissedAttention: Set<String> = []
+    /// Items answered or replied to here, hidden at once; an `attention` list arriving 2 s or more later decides
+    /// (still listed → back, gone → confirmed).
+    var optimisticHidden: [String: Date] = [:]
+    /// Per Workspace: the request ledger (`GET /requests`).
+    var requests: [String: [RequestRecord]] = [:]
+    /// Per Workspace: the Needs-you item the composer is replying to.
+    var replyTo: [String: AttentionItem] = [:]
+    /// The Workspace agent's approval answer in flight.
+    var answeringApproval: Set<String> = []
+    /// Text a suggestion chip puts in a pane's composer.
+    var composerPrefill: [String: String] = [:]
+    /// Bumped to scroll the Needs-you column into view (the header's "K need you").
+    var focusNeedsYou = 0
+
+    /// Inline cards under chat messages, by message id. Demo mode only (the wire has no cards yet).
+    var demoCards: [String: [ChatCard]] = [:]
+
+    // MARK: UI state
+    var selectedWorkspaceId: String? {
+        // Leaving a Workspace and opening one both count as reading it.
+        didSet {
+            if oldValue != selectedWorkspaceId { markViewed(oldValue); markViewed(selectedWorkspaceId) }
+        }
+    }
+    var tabByWorkspace: [String: TabSelection] = [:]
+    var voice: VoiceSession?
+    /// Which agent's chat a Project tab shows, when its tab has several (Lead by default).
+    var chatPaneByOrchestrator: [String: String] = [:]
+    var showPalette = false
+    var showBooking = false
+    var subagentsFor: String?
+    /// The Worker the Subagents sheet opens on (a todo or `shephrd://agent/<paneId>` link).
+    var subagentSelection: String?
+    /// A `shephrd://` URL that arrived before the first state.
+    @ObservationIgnored var pendingURL: URL?
+    var toast: String?
+    /// Messages you sent that the transcript hasn't echoed yet, by pane.
+    var pending: [String: [ChatMessage]] = [:]
+    /// Workspaces archived from the sidebar, by `archiveKey` (the root path, which outlives herdr's ids). Kept in
+    /// UserDefaults; sending a message to an archived Workspace's agent unarchives it.
+    var archivedWorkspaceKeys: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "archivedWorkspaces") ?? [])
+    /// When you last had each Workspace open (ms, by `archiveKey`). Activity after it is unread.
+    var lastViewedAt: [String: Double] = (UserDefaults.standard.dictionary(forKey: "workspaceLastViewedAt") as? [String: Double]) ?? [:]
+    /// When you last unarchived a Workspace (ms, by `archiveKey`). It is not auto-archived again until it has new activity.
+    var keptAt: [String: Double] = (UserDefaults.standard.dictionary(forKey: "workspaceKeptAt") as? [String: Double]) ?? [:]
+
+    init(demo: Bool) {
+        self.demo = demo
+    }
+
+    // MARK: - Lifecycle
+
+    func start() {
+        if demo {
+            connection = .demo
+            DemoData.load(into: self)
+            selfCheck = Coverage.check(raw: nil, decoded: state, decodeFailures: [])
+            applyLaunchArgumentsOnce()
+            return
+        }
+        Task { await loadState() }
+        auditPoll = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.loadAudit()
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+            }
+        }
+        let stream = EventStream(api: api)
+        self.stream = stream
+        stream.start(
+            onPayload: { [weak self] data in self?.receive(data) },
+            onStatus: { [weak self] status in self?.streamStatus(status) }
+        )
+    }
+
+    private func streamStatus(_ status: EventStream.Status) {
+        switch status {
+        case .connecting:
+            if case .offline = connection { return } // keep the banner up while retrying
+            connection = .connecting
+        case .open:
+            connection = .online
+            Task { await reloadMeetings() }
+        case .offline(let reason, _):
+            connection = .offline(reason: reason)
+        }
+    }
+
+    /// Screenshot helpers: `--workspace <name>` selects a Workspace, `--tab <n>` opens its n-th project tab, `--voice`
+    /// enters voice mode on a live interview, `--palette` opens ⌘K. Applied once, after the first state.
+    private func applyLaunchArgumentsOnce() {
+        guard !launchArgsApplied, state != nil else { return }
+        launchArgsApplied = true
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "--workspace"), i + 1 < args.count,
+           let ws = workspaces.first(where: { $0.name == args[i + 1] || $0.id == args[i + 1] || $0.displayName == args[i + 1] }) {
+            selectedWorkspaceId = ws.id
+        }
+        if let i = args.firstIndex(of: "--tab"), i + 1 < args.count, let n = Int(args[i + 1]),
+           let ws = selectedWorkspace {
+            let projects = self.projects(in: ws)
+            if n >= 1 && n <= projects.count { select(tab: .project(projects[n - 1].id)) }
+        }
+        if args.contains("--voice") {
+            let orchId: String? = {
+                switch selectedTab {
+                case .workspaceAgent: return selectedWorkspace.map { AppStore.agentPane($0.id) }
+                case .project(let id): return id
+                }
+            }()
+            if let orchId {
+                if let a = alignments.values.first(where: { $0.orchestratorId == orchId && $0.status == .live }) {
+                    voice = VoiceSession(orchestratorId: orchId, alignmentId: a.id, topic: a.topic)
+                }
+            }
+        }
+        if args.contains("--palette") { showPalette = true }
+    }
+
+    // MARK: - Events
+
+    /// Decodes one SSE payload. A failure is logged to stderr with its event type and keyPath, and counted.
+    func receive(_ data: Data) {
+        let type = DecodeDiagnostics.eventType(data)
+        do {
+            let event = try JSONDecoder().decode(ServerEvent.self, from: data)
+            recordSkipped(type: type)
+            if case .state = event { lastStateJSON = data }
+            apply(event)
+        } catch {
+            _ = DecodeIssues.drain()
+            recordDecodeFailure(error, type: type)
+        }
+    }
+
+    /// Elements a lenient decode skipped: logged and counted like failures, though the rest of the payload applied.
+    func recordSkipped(type: String) {
+        for line in DecodeDiagnostics.drainSkipped(type: type) {
+            DecodeDiagnostics.log(line)
+            decodeFailures.append(line)
+            decodeFailureCount += 1
+        }
+    }
+
+    func recordDecodeFailure(_ error: Error, type: String) {
+        let line = DecodeDiagnostics.describe(error, type: type)
+        DecodeDiagnostics.log(line)
+        decodeFailures.append(line)
+        if decodeFailures.count > 200 { decodeFailures.removeFirst(decodeFailures.count - 200) }
+        decodeFailureCount += 1
+    }
+
+    func apply(_ event: ServerEvent) {
+        switch event {
+        case .state(let s):
+            state = s
+            seedLastViewed()
+            markViewed(selectedWorkspaceId)
+            for ws in s.workspaces {
+                if let a = ws.workspaceAgent { workspaceAgents[ws.id] = a }
+                if attention[ws.id] == nil && !demo { Task { await loadAttention(workspaceId: ws.id) } }
+            }
+            // A fresh state carries each Orchestrator's plan; drop overrides it has caught up with.
+            for ws in s.workspaces {
+                for o in ws.orchestrators {
+                    if let p = o.plan, let override = plans[o.id], (p.updatedAt ?? 0) >= (override.updatedAt ?? 0) {
+                        plans[o.id] = nil
+                    }
+                }
+            }
+            if selectedWorkspaceId == nil || !s.workspaces.contains(where: { $0.id == selectedWorkspaceId }) {
+                selectedWorkspaceId = (s.workspaces.first { !isArchived($0) } ?? s.workspaces.first)?.id
+            }
+            refreshBlockedPrompts()
+            selfCheck = Coverage.check(raw: lastStateJSON, decoded: s, decodeFailures: decodeFailures)
+            scheduleAudit()
+            applyLaunchArgumentsOnce()
+            if let u = pendingURL { pendingURL = nil; open(u) }
+        case .messages(let paneIds, _, let messages):
+            for pane in paneIds { merge(messages, into: pane) }
+        case .feed:
+            break // The Group chat isn't part of this app yet.
+        case .plan(let plan):
+            plans[plan.orchestratorId] = plan
+        case .meetings(let list):
+            meetings = list.sorted { $0.startsAt < $1.startsAt }
+        case .alignment(let a):
+            alignments[a.id] = a
+            if voice?.alignmentId == nil, voice?.orchestratorId == a.orchestratorId { voice?.alignmentId = a.id }
+        case .workspaceAgent(let a):
+            workspaceAgents[a.workspaceId] = a
+            if a.status == .idle || a.status == .waiting { scheduleRequests(workspaceId: a.workspaceId) }
+        case .attention(let wsId, let items):
+            setAttention(items, for: wsId)
+        case .request(let r):
+            var list = requests[r.workspaceId] ?? []
+            if let i = list.firstIndex(where: { $0.id == r.id }) { list[i] = r } else { list.insert(r, at: 0) }
+            requests[r.workspaceId] = list
+        case .unknown:
+            break
+        }
+    }
+
+    /// Upserts by message id, so both incremental and whole-transcript `messages` events work.
+    func merge(_ messages: [ChatMessage], into paneId: String) {
+        var byId = Dictionary(uniqueKeysWithValues: (transcripts[paneId] ?? []).map { ($0.id, $0) })
+        for m in messages { byId[m.id] = m }
+        transcripts[paneId] = byId.values.sorted { $0.ts < $1.ts }
+        // Drop optimistic user messages the transcript now shows.
+        if var p = pending[paneId] {
+            let echoed = Set(messages.filter { $0.role == .user }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) })
+            p.removeAll { echoed.contains($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            pending[paneId] = p
+        }
+    }
+
+    // MARK: - Derived
+
+    var workspaces: [Workspace] { state?.workspaces ?? [] }
+    var selectedWorkspace: Workspace? { workspaces.first { $0.id == selectedWorkspaceId } ?? workspaces.first }
+    var selectedTab: TabSelection { selectedWorkspace.flatMap { tabByWorkspace[$0.id] } ?? .workspaceAgent }
+
+    var selectedTabOrchestratorId: String? {
+        switch selectedTab {
+        case .project(let id): return id
+        case .workspaceAgent: return nil
+        }
+    }
+
+    func workspaceAgent(in ws: Workspace) -> Orchestrator? { Coverage.workspaceAgent(in: ws) }
+
+    func projects(in ws: Workspace) -> [Orchestrator] { Coverage.projects(in: ws) }
+
+    func orchestrator(_ id: String) -> Orchestrator? {
+        for ws in workspaces { if let o = ws.orchestrators.first(where: { $0.id == id }) { return o } }
+        return nil
+    }
+
+    /// The sidebar's Workspaces list: everything not archived, in server order.
+    var activeWorkspaces: [Workspace] { workspaces.filter { !isArchived($0) } }
+    var archivedWorkspaces: [Workspace] { workspaces.filter { isArchived($0) } }
+
+    /// Archived by hand, or automatically: idle, nothing needs you, nothing unread, and not the open Workspace.
+    func isArchived(_ ws: Workspace) -> Bool { isManuallyArchived(ws) || isAutoArchived(ws) }
+
+    func isManuallyArchived(_ ws: Workspace) -> Bool { archivedWorkspaceKeys.contains(Self.archiveKey(ws)) }
+
+    func isAutoArchived(_ ws: Workspace) -> Bool {
+        let key = Self.archiveKey(ws)
+        guard ws.id != selectedWorkspaceId,
+              runningAgents(in: ws) == 0,
+              !ws.orchestrators.contains(where: \.needsYou),
+              attentionCount(ws.id) == 0,
+              !hasUnread(ws) else { return false }
+        // Unarchived by hand: stays out until something new happens there.
+        if let kept = keptAt[key], latestActivity(ws) <= kept { return false }
+        return true
+    }
+
+    /// Newest activity of any agent in the Workspace (ms).
+    func latestActivity(_ ws: Workspace) -> Double {
+        ws.orchestrators.map { o in max(o.lastActivityAt ?? 0, o.agents.map { $0.lastActivityAt ?? 0 }.max() ?? 0) }.max() ?? 0
+    }
+
+    /// Activity since you last had the Workspace open.
+    func hasUnread(_ ws: Workspace) -> Bool {
+        guard let seen = lastViewedAt[Self.archiveKey(ws)] else { return false }
+        return latestActivity(ws) > seen
+    }
+
+    private func markViewed(_ workspaceId: String?) {
+        guard let id = workspaceId, let ws = workspaces.first(where: { $0.id == id }) else { return }
+        let key = Self.archiveKey(ws)
+        let now = max(Date().timeIntervalSince1970 * 1000, latestActivity(ws))
+        if let seen = lastViewedAt[key], seen >= latestActivity(ws), now - seen < 60_000 { return } // Skip no-op writes.
+        lastViewedAt[key] = now
+        UserDefaults.standard.set(lastViewedAt, forKey: "workspaceLastViewedAt")
+    }
+
+    /// A Workspace seen for the first time counts as read up to its current activity.
+    private func seedLastViewed() {
+        var changed = false
+        for ws in workspaces where lastViewedAt[Self.archiveKey(ws)] == nil {
+            lastViewedAt[Self.archiveKey(ws)] = latestActivity(ws)
+            changed = true
+        }
+        if changed { UserDefaults.standard.set(lastViewedAt, forKey: "workspaceLastViewedAt") }
+    }
+
+    static func archiveKey(_ ws: Workspace) -> String { ws.root ?? ws.id }
+
+    func workspace(of orchestratorId: String) -> Workspace? {
+        workspaces.first { $0.orchestrators.contains { $0.id == orchestratorId } }
+    }
+
+    func plan(for o: Orchestrator) -> ProjectPlan? { plans[o.id] ?? o.plan }
+
+    func chatPane(for o: Orchestrator) -> String {
+        if let p = chatPaneByOrchestrator[o.id], o.agents.contains(where: { $0.paneId == p }) { return p }
+        return o.leadPaneId
+    }
+
+    /// Lead plus Workers that are working right now.
+    func runningAgents(in o: Orchestrator) -> Int {
+        (o.status == .working ? 1 : 0) + o.spawned.filter { $0.status == .working }.count
+    }
+
+    func runningAgents(in ws: Workspace) -> Int { ws.orchestrators.reduce(0) { $0 + runningAgents(in: $1) } }
+    var totalRunning: Int { workspaces.reduce(0) { $0 + runningAgents(in: $1) } }
+    var projectsNeedingYou: Int { workspaces.reduce(0) { $0 + projects(in: $1).filter(\.needsYou).count } }
+
+    func messages(for paneId: String) -> [ChatMessage] {
+        (transcripts[paneId] ?? []) + (pending[paneId] ?? [])
+    }
+
+    var todayMeetings: [Meeting] {
+        let cal = Calendar.current
+        return meetings.filter {
+            cal.isDateInToday(Date(timeIntervalSince1970: $0.startsAt / 1000)) && $0.status != .cancelled
+        }
+    }
+
+    func alignment(forMeeting id: String) -> Alignment? {
+        let base = id.split(separator: "@").first.map(String.init) ?? id
+        return alignments.values
+            .filter { $0.meetingId == id || $0.meetingId == base }
+            .max { $0.startedAt < $1.startedAt }
+    }
+
+    var voiceAlignment: Alignment? { voice?.alignmentId.flatMap { alignments[$0] } }
+
+    // MARK: - Selection
+
+    func select(workspace id: String) {
+        selectedWorkspaceId = id
+        voice = nil
+    }
+
+    // MARK: - Archive
+
+    func archive(_ ws: Workspace) {
+        setArchived(ws, true)
+        // Move off it, so the selection stays in the visible list.
+        if selectedWorkspace?.id == ws.id, let next = activeWorkspaces.first(where: { $0.id != ws.id }) {
+            select(workspace: next.id)
+        }
+    }
+
+    func unarchive(_ ws: Workspace) {
+        setArchived(ws, false)
+        keptAt[Self.archiveKey(ws)] = Date().timeIntervalSince1970 * 1000
+        UserDefaults.standard.set(keptAt, forKey: "workspaceKeptAt")
+    }
+
+    private func setArchived(_ ws: Workspace, _ archived: Bool) {
+        let key = Self.archiveKey(ws)
+        if archived { archivedWorkspaceKeys.insert(key) } else { archivedWorkspaceKeys.remove(key) }
+        UserDefaults.standard.set(Array(archivedWorkspaceKeys).sorted(), forKey: "archivedWorkspaces")
+    }
+
+    func select(tab: TabSelection) {
+        guard let ws = selectedWorkspace else { return }
+        if tabByWorkspace[ws.id] != tab { voice = nil }
+        tabByWorkspace[ws.id] = tab
+    }
+
+    func jump(to orchestratorId: String) {
+        guard let ws = workspace(of: orchestratorId) else { return }
+        selectedWorkspaceId = ws.id
+        voice = nil
+        tabByWorkspace[ws.id] = .project(orchestratorId)
+    }
+
+    // MARK: - State and coverage
+
+    /// `GET /state` once at launch, so the UI fills before the first SSE event (and so the self-check sees raw JSON).
+    func loadState() async {
+        do {
+            let data = try await api.raw("GET", "state")
+            do {
+                let s = try JSONDecoder().decode(FleetState.self, from: data)
+                recordSkipped(type: "GET /state")
+                lastStateJSON = data
+                apply(.state(s))
+            } catch {
+                recordDecodeFailure(error, type: "GET /state")
+            }
+        } catch {
+            // Offline: the event stream's banner reports it.
+        }
+    }
+
+    /// Re-reads the audit 2 s after a `state` event (bursts of events trigger one read).
+    private func scheduleAudit() {
+        guard !demo else { return }
+        auditDebounce?.cancel()
+        auditDebounce = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.loadAudit()
+        }
+    }
+
+    func loadAudit() async {
+        guard !demo else { return }
+        do {
+            let data = try await api.raw("GET", "audit")
+            do {
+                audit = try JSONDecoder().decode(AuditReport.self, from: data)
+                auditProblem = nil
+            } catch {
+                recordDecodeFailure(error, type: "GET /audit")
+                auditProblem = "The audit reply didn't decode"
+            }
+        } catch APIClient.APIError.http(let status, _) where status == 404 {
+            audit = nil
+            auditProblem = "The server has no /api/audit yet"
+        } catch {
+            audit = nil
+            auditProblem = error.localizedDescription
+        }
+    }
+
+    /// Agents herdr has that the app can't show: the server audit's `missing`, plus app-side drops from the self-check.
+    var agentsNotShown: Int {
+        let serverMissing = audit?.missing.count ?? 0
+        guard let c = selfCheck else { return serverMissing }
+        return serverMissing + max(0, c.raw.agents - c.shown.agents) + max(0, c.raw.workers - c.shown.workers)
+    }
+
+    /// Total herdr agents: the audit's count when known, otherwise what the state carries.
+    var agentsTotal: Int {
+        if let n = audit?.herdr?.agents { return n }
+        guard let c = selfCheck else { return 0 }
+        return max(c.raw.agents + c.raw.workers, c.decoded.agents + c.decoded.workers)
+    }
+
+    // MARK: - Agents
+
+    func loadContent(paneId: String) async {
+        guard !demo else { return }
+        if let ws = AppStore.workspaceId(ofAgentPane: paneId) { await loadAgent(workspaceId: ws); return }
+        do {
+            let content = try await api.content(paneId: paneId)
+            recordSkipped(type: "GET /agents/\(paneId)/content")
+            switch content {
+            case .transcript(_, let messages):
+                transcripts[paneId] = []
+                terminals[paneId] = nil
+                merge(messages, into: paneId)
+            case .terminal(let text):
+                terminals[paneId] = text
+            }
+        } catch {
+            report(error)
+        }
+    }
+
+    func screen(paneId: String) async -> String {
+        if demo { return "(demo) no terminal" }
+        do { return try await api.screen(paneId: paneId) } catch { return "Couldn't read the screen: \(error.localizedDescription)" }
+    }
+
+    /// Sends `text` to `paneId` as a prompt (typed + Enter). Shows it right away as a pending bubble in `showIn`.
+    func send(_ text: String, to paneId: String, showIn chatPane: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let msg = ChatMessage(id: "local-\(UUID().uuidString)", role: .user, text: trimmed, ts: Date().timeIntervalSince1970 * 1000)
+        pending[chatPane, default: []].append(msg)
+        // Talking to an archived Workspace's agent brings the Workspace back.
+        if let ws = workspaces.first(where: { isArchived($0) && AppStore.agentPane($0.id) == paneId }) {
+            unarchive(ws)
+        }
+        // The headless Workspace agent has its own route.
+        if let wsId = AppStore.workspaceId(ofAgentPane: paneId) {
+            sendToAgent(workspaceId: wsId, text: trimmed, pendingId: msg.id)
+            return
+        }
+        if demo {
+            DemoData.reply(to: trimmed, in: chatPane, store: self)
+            return
+        }
+        Task {
+            do { try await api.prompt(paneId: paneId, text: trimmed) } catch {
+                pending[chatPane]?.removeAll { $0.id == msg.id }
+                report(error)
+            }
+        }
+    }
+
+    func sendKeys(_ keys: [String], to paneId: String) {
+        if demo {
+            prompts[paneId] = nil
+            toast = "Sent \(keys.joined(separator: " ")) (demo)"
+            return
+        }
+        Task {
+            do {
+                try await api.keys(paneId: paneId, keys: keys)
+                prompts[paneId] = nil
+            } catch { report(error) }
+        }
+    }
+
+    /// Answers a blocked agent's prompt card through `POST /agents/:paneId/prompt/answer` (option index or free text).
+    /// Shows a spinner while it runs, then removes the card at once (the agent's status catches up a moment later).
+    /// On 409 the screen changed: re-read the prompt so the card shows what is there now.
+    func answerPrompt(paneId: String, optionIndex: Int? = nil, text: String? = nil) {
+        let expect = prompts[paneId]?.parsed?.question
+        if demo {
+            prompts[paneId] = nil
+            toast = "Answered (demo)"
+            return
+        }
+        answering.insert(paneId)
+        Task {
+            defer { answering.remove(paneId) }
+            do {
+                try await api.answerPrompt(paneId: paneId, optionIndex: optionIndex, text: text, expect: expect)
+                prompts[paneId] = nil
+                answeredAt[paneId] = Date()
+            } catch APIClient.APIError.http(let status, _) where status == 409 {
+                toast = "The question changed. Here is the new one."
+                await loadPrompt(paneId: paneId)
+            } catch {
+                report(error)
+            }
+        }
+    }
+
+    func focus(paneId: String) {
+        if demo { toast = "Open in herdr (demo)"; return }
+        Task { do { try await api.focus(paneId: paneId) } catch { report(error) } }
+    }
+
+    /// Fetches the parsed prompt of every blocked Lead or Worker pane we don't have yet; drops stale ones.
+    func refreshBlockedPrompts() {
+        guard !demo else { return }
+        var blocked = Set<String>()
+        for ws in workspaces {
+            for o in ws.orchestrators {
+                if o.status == .blocked { blocked.insert(o.leadPaneId) }
+                for a in o.agents where a.status == .blocked { blocked.insert(a.paneId) }
+                for s in o.spawned where s.status == .blocked { blocked.insert(s.paneId) }
+            }
+        }
+        for pane in prompts.keys where !blocked.contains(pane) { prompts[pane] = nil }
+        for pane in answeredAt.keys where !blocked.contains(pane) { answeredAt[pane] = nil }
+        for pane in blocked where prompts[pane] == nil && !answering.contains(pane) {
+            // Just answered: give herdr a few seconds to report the new status before asking again.
+            if let t = answeredAt[pane], Date().timeIntervalSince(t) < 4 { continue }
+            Task { await loadPrompt(paneId: pane) }
+        }
+    }
+
+    /// `GET /agents/:paneId/prompt`, polled while the server is still `parsing` (up to ~20 s).
+    func loadPrompt(paneId: String) async {
+        prompts[paneId] = .parsing
+        for _ in 0..<14 {
+            do {
+                let p = try await api.panePrompt(paneId: paneId)
+                prompts[paneId] = p
+                if case .parsing = p {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    continue
+                }
+                return
+            } catch {
+                prompts[paneId] = .failed(error: error.localizedDescription)
+                return
+            }
+        }
+    }
+
+
+    /// Starts a Project: a new tab whose agent gets `prompt` as its first Message.
+    func startProject(in ws: Workspace, prompt: String) {
+        if demo { toast = "Starting a new project tab (demo)"; return }
+        Task {
+            do { _ = try await api.newProject(workspaceId: ws.id, prompt: prompt) } catch { report(error) }
+        }
+    }
+
+    func loadWorkers(orchestratorId: String) async {
+        guard !demo else { return }
+        do {
+            workers[orchestratorId] = try await api.workers(orchestratorId: orchestratorId)
+            recordSkipped(type: "GET /orchestrators/\(orchestratorId)/workers")
+        } catch { report(error) }
+    }
+
+    // MARK: - Calendar
+
+    func reloadMeetings() async {
+        guard !demo else { return }
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: Date())
+        let end = cal.date(byAdding: .day, value: 1, to: start)!
+        do {
+            meetings = try await api.meetings(from: start, to: end).sorted { $0.startsAt < $1.startsAt }
+            // Live alignment meetings: fetch their interviews so the sidebar can show progress.
+            for m in meetings where m.kind == .alignment {
+                let orchId = m.orchestratorId ?? AppStore.agentPane(m.workspaceId)
+                if let list = try? await api.latestAlignments(orchestratorId: orchId) {
+                    for a in list { alignments[a.id] = a }
+                }
+            }
+        } catch {
+            // Offline is already shown by the banner.
+        }
+    }
+
+    func book(_ req: NewMeetingRequest) {
+        if demo {
+            let m = Meeting(id: UUID().uuidString, workspaceId: req.workspaceId, orchestratorId: req.orchestratorId,
+                            kind: MeetingKind(rawValue: req.kind) ?? .run, title: req.title, subtitle: "\(req.durationMin) min",
+                            startsAt: req.startsAt, durationMin: req.durationMin, prompt: req.prompt, recurrence: req.recurrence,
+                            status: .scheduled, chips: [], createdAt: Date().timeIntervalSince1970 * 1000)
+            meetings = (meetings + [m]).sorted { $0.startsAt < $1.startsAt }
+            return
+        }
+        Task {
+            do {
+                let m = try await api.bookMeeting(req)
+                if !meetings.contains(where: { $0.id == m.id }) {
+                    meetings = (meetings + [m]).sorted { $0.startsAt < $1.startsAt }
+                }
+            } catch { report(error) }
+        }
+    }
+
+    /// "Join" on a live alignment meeting: opens its tab and enters voice mode on its interview.
+    func join(_ meeting: Meeting) {
+        let orchId = meeting.orchestratorId ?? AppStore.agentPane(meeting.workspaceId)
+        if meeting.orchestratorId == nil { openWorkspaceAgent(meeting.workspaceId) } else { jump(to: orchId) }
+        if let a = alignment(forMeeting: meeting.id), a.status == .live || a.status == .paused {
+            voice = VoiceSession(orchestratorId: orchId, alignmentId: a.id, topic: a.topic)
+            return
+        }
+        voice = VoiceSession(orchestratorId: orchId, alignmentId: nil, topic: meeting.title)
+        if demo { return }
+        Task {
+            do {
+                if let a = try await api.startMeeting(id: meeting.id) {
+                    alignments[a.id] = a
+                    voice?.alignmentId = a.id
+                }
+            } catch { report(error); voice = nil }
+        }
+    }
+
+    // MARK: - Voice
+
+    /// The composer's mic: asks the agent to interview you on `topic`.
+    func startVoice(orchestratorId: String, topic: String) {
+        if let a = alignments.values.first(where: { $0.orchestratorId == orchestratorId && $0.status == .live }) {
+            voice = VoiceSession(orchestratorId: orchestratorId, alignmentId: a.id, topic: a.topic)
+            return
+        }
+        voice = VoiceSession(orchestratorId: orchestratorId, alignmentId: nil, topic: topic)
+        if demo { DemoData.startAlignment(orchestratorId: orchestratorId, topic: topic, store: self); return }
+        Task {
+            do {
+                let a = try await api.startAlignment(orchestratorId: orchestratorId, topic: topic, meetingId: nil)
+                alignments[a.id] = a
+                voice?.alignmentId = a.id
+            } catch { report(error); voice = nil }
+        }
+    }
+
+    func answer(_ text: String) {
+        guard var a = voiceAlignment, let q = a.current else { return }
+        // Optimistic: mark it answered so the UI moves on; the server's `alignment` event confirms.
+        if let i = a.questions.firstIndex(where: { $0.id == q.id }) {
+            a.questions[i].answer = text
+            a.questions[i].answeredAt = Date().timeIntervalSince1970 * 1000
+            alignments[a.id] = a
+        }
+        if demo { return }
+        Task { do { try await api.answer(alignmentId: a.id, questionId: q.id, answer: text) } catch { report(error) } }
+    }
+
+    func setPaused(_ paused: Bool) {
+        guard var a = voiceAlignment else { return }
+        a.status = paused ? .paused : .live
+        alignments[a.id] = a
+        if demo { return }
+        Task { do { try await api.alignment(a.id, action: paused ? "pause" : "resume") } catch { report(error) } }
+    }
+
+    func endVoice() {
+        guard let a = voiceAlignment else { voice = nil; return }
+        var done = a
+        done.status = .done
+        alignments[a.id] = done
+        voice = nil
+        if demo { toast = "Saved. \(a.outcome ?? "")"; return }
+        Task { do { try await api.alignment(a.id, action: "end") } catch { report(error) } }
+    }
+
+    // MARK: - Errors
+
+    func report(_ error: Error) {
+        if case APIClient.APIError.decoding(let line) = error {
+            DecodeDiagnostics.log(line)
+            decodeFailures.append(line)
+            decodeFailureCount += 1
+            selfCheck?.decodeFailures = decodeFailures
+            selfCheck?.ok = false
+        }
+        if case .offline = connection { return }
+        toast = error.localizedDescription
+    }
+}

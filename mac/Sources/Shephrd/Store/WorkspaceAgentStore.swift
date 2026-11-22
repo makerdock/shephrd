@@ -1,0 +1,306 @@
+import Foundation
+
+// The headless Workspace agent (one per Workspace, run by the server with the Claude Agent SDK), its Needs-you feed
+// and its request ledger. Its chat is an ordinary pane in `transcripts` under the id `agent:<workspaceId>`, so
+// `ChatView`, `messages` events and the self-check treat it like any agent.
+
+extension APIClient {
+    func workspaceAgent(_ workspaceId: String) async throws -> WorkspaceAgentContent {
+        try await send(WorkspaceAgentContent.self, "GET", "workspaces/\(workspaceId)/agent")
+    }
+
+    /// The first message starts the agent; there is no separate start.
+    func sendToWorkspaceAgent(_ workspaceId: String, text: String) async throws {
+        try await raw("POST", "workspaces/\(workspaceId)/agent/messages", body: ["text": text], timeout: APIClient.slowTimeout)
+    }
+
+    func interruptWorkspaceAgent(_ workspaceId: String) async throws {
+        try await raw("POST", "workspaces/\(workspaceId)/agent/interrupt")
+    }
+
+    /// 409 when the question was already answered (here or elsewhere).
+    func answerWorkspaceAgent(_ workspaceId: String, approvalId: String, key: String) async throws {
+        try await raw("POST", "workspaces/\(workspaceId)/agent/approval", body: ["approvalId": approvalId, "key": key])
+    }
+
+    func attention(_ workspaceId: String) async throws -> [AttentionItem] {
+        try await send(DefaultEmpty<AttentionItem>.self, "GET", "workspaces/\(workspaceId)/attention").wrappedValue
+    }
+
+    func dismissAttention(id: String) async throws {
+        try await raw("POST", "attention/dismiss", body: ["id": id])
+    }
+
+    /// Squash-merges the item's PR. Returns the server's `output`.
+    func mergeAttention(id: String) async throws -> String {
+        struct Out: Decodable { var output: String?; var error: String? }
+        let out = try await send(Out.self, "POST", "attention/merge", body: ["id": id], timeout: APIClient.slowTimeout)
+        return out.output ?? out.error ?? "Merged"
+    }
+
+    /// Reopen a closed Project or Session: a new tab, same folder, same agent conversation.
+    func reopenClosed(id: String) async throws {
+        try await raw("POST", "closed-sessions/\(id)/reopen", timeout: APIClient.slowTimeout)
+    }
+
+    func requests(_ workspaceId: String) async throws -> [RequestRecord] {
+        try await send(DefaultEmpty<RequestRecord>.self, "GET", "workspaces/\(workspaceId)/requests").wrappedValue
+    }
+}
+
+extension AppStore {
+    // MARK: Identity
+
+    static func agentPane(_ workspaceId: String) -> String { "agent:\(workspaceId)" }
+
+    static func workspaceId(ofAgentPane paneId: String) -> String? {
+        paneId.hasPrefix("agent:") ? String(paneId.dropFirst("agent:".count)) : nil
+    }
+
+    func agentState(_ workspaceId: String) -> WorkspaceAgentState {
+        workspaceAgents[workspaceId] ?? workspaces.first { $0.id == workspaceId }?.workspaceAgent ?? .off(workspaceId)
+    }
+
+    func openWorkspaceAgent(_ workspaceId: String) {
+        selectedWorkspaceId = workspaceId
+        voice = nil
+        tabByWorkspace[workspaceId] = .workspaceAgent
+    }
+
+    /// The PR a `ready-for-review` Project is waiting on: an open PR in its plan (or its final PR), else the newest PR
+    /// the ledger links to its request.
+    func reviewPR(for o: Orchestrator) -> Int? {
+        if let plan = plan(for: o) {
+            if let pr = plan.pullRequests.first(where: { [.draft, .review, .approved].contains($0.state) }) { return pr.number }
+            if let f = plan.finalPr, f.state != .merged, f.state != .closed { return f.number }
+        }
+        if let rid = o.session?.requestId,
+           let r = requests[o.workspaceId]?.first(where: { $0.id == rid }), let n = r.prs.last?.number { return n }
+        return nil
+    }
+
+    /// Sessions the agent spawned (Projects with `session`), and how many are working.
+    func sessions(in ws: Workspace) -> [Orchestrator] { ws.orchestrators.filter { $0.session != nil } }
+
+    // MARK: Chat
+
+    func loadAgent(workspaceId: String) async {
+        guard !demo else { return }
+        do {
+            let r = try await api.workspaceAgent(workspaceId)
+            recordSkipped(type: "GET /workspaces/\(workspaceId)/agent")
+            workspaceAgents[workspaceId] = r.agent
+            let pane = r.paneId ?? AppStore.agentPane(workspaceId)
+            if case .transcript(_, let messages)? = r.content {
+                transcripts[pane] = []
+                merge(messages, into: pane)
+            }
+        } catch { report(error) }
+    }
+
+    /// Called by `send` for `agent:` panes: the pending bubble is already shown.
+    func sendToAgent(workspaceId: String, text: String, pendingId: String) {
+        let pane = AppStore.agentPane(workspaceId)
+        var a = agentState(workspaceId)
+        if a.status == .off || a.status == .idle { a.status = .starting }
+        workspaceAgents[workspaceId] = a
+        if demo {
+            DemoData.reply(to: text, in: pane, store: self)
+            return
+        }
+        Task {
+            do { try await api.sendToWorkspaceAgent(workspaceId, text: text) } catch {
+                pending[pane]?.removeAll { $0.id == pendingId }
+                report(error)
+            }
+        }
+    }
+
+    func interruptAgent(workspaceId: String) {
+        if demo { toast = "Stopped (demo)"; return }
+        Task { do { try await api.interruptWorkspaceAgent(workspaceId) } catch { report(error) } }
+    }
+
+    /// Answers the agent's own approval (closing a Session with unsaved work, a shell command…).
+    func answerApproval(workspaceId: String, approvalId: String, key: String) {
+        let cardId = "approval:\(approvalId)"
+        hideOptimistically(cardId)
+        if demo {
+            workspaceAgents[workspaceId]?.approval = nil
+            attention[workspaceId]?.removeAll { $0.id == "approval:\(approvalId)" }
+            toast = "Answered (demo)"
+            return
+        }
+        answeringApproval.insert(approvalId)
+        Task {
+            defer { answeringApproval.remove(approvalId) }
+            do {
+                try await api.answerWorkspaceAgent(workspaceId, approvalId: approvalId, key: key)
+                if workspaceAgents[workspaceId]?.approval?.id == approvalId { workspaceAgents[workspaceId]?.approval = nil }
+            } catch APIClient.APIError.http(let status, _) where status == 409 {
+                // Answered elsewhere: the card stays hidden.
+                toast = "That question was already answered."
+                if workspaceAgents[workspaceId]?.approval?.id == approvalId { workspaceAgents[workspaceId]?.approval = nil }
+                await loadAgent(workspaceId: workspaceId)
+            } catch { unhide(cardId); report(error) }
+        }
+    }
+
+    // MARK: Needs you
+
+    /// What the column shows: the server's list minus what was just dismissed here.
+    func attentionItems(_ workspaceId: String) -> [AttentionItem] {
+        (attention[workspaceId] ?? []).filter { !dismissedAttention.contains($0.id) && optimisticHidden[$0.id] == nil }
+    }
+
+    func attentionCount(_ workspaceId: String) -> Int { attentionItems(workspaceId).count }
+
+    /// Replaces the list, keeping the item on top the same (by id) when it is still there.
+    func setAttention(_ items: [AttentionItem], for workspaceId: String) {
+        let ids = Set(items.map(\.id))
+        dismissedAttention = dismissedAttention.filter { ids.contains($0) }
+        // An answered/replied card: gone from the list → confirmed; still listed after 2 s → show it again.
+        let now = Date()
+        optimisticHidden = optimisticHidden.filter { id, at in ids.contains(id) && now.timeIntervalSince(at) < 2 }
+        attention[workspaceId] = items
+        if let cur = attentionCurrent[workspaceId], !ids.contains(cur) {
+            // The current one went away (answered, merged): keep the position, show what is now there.
+            attentionCurrent[workspaceId] = nil
+        }
+        if let r = replyTo[workspaceId], !ids.contains(r.id) { replyTo[workspaceId] = nil }
+    }
+
+    func loadAttention(workspaceId: String) async {
+        guard !demo else { return }
+        do {
+            let items = try await api.attention(workspaceId)
+            recordSkipped(type: "GET /workspaces/\(workspaceId)/attention")
+            setAttention(items, for: workspaceId)
+        } catch {
+            if attention[workspaceId] == nil { attention[workspaceId] = [] }
+        }
+    }
+
+    func currentAttentionIndex(_ workspaceId: String) -> Int {
+        let items = attentionItems(workspaceId)
+        guard let id = attentionCurrent[workspaceId], let i = items.firstIndex(where: { $0.id == id }) else { return 0 }
+        return i
+    }
+
+    func pageAttention(_ workspaceId: String, by delta: Int) {
+        let items = attentionItems(workspaceId)
+        guard !items.isEmpty else { return }
+        let i = (currentAttentionIndex(workspaceId) + delta + items.count) % items.count
+        attentionCurrent[workspaceId] = items[i].id
+    }
+
+    func dismiss(_ item: AttentionItem) {
+        // Show the next one in place.
+        let items = attentionItems(item.workspaceId)
+        if let i = items.firstIndex(of: item), items.count > 1 {
+            attentionCurrent[item.workspaceId] = items[(i + 1) % items.count].id
+        }
+        dismissedAttention.insert(item.id)
+        if demo { return }
+        Task {
+            do { try await api.dismissAttention(id: item.id) } catch {
+                dismissedAttention.remove(item.id)
+                report(error)
+            }
+        }
+    }
+
+    /// Hides a card the user just acted on (answer, reply) until the server's next list confirms it.
+    func hideOptimistically(_ id: String) {
+        optimisticHidden[id] = Date()
+    }
+
+    func unhide(_ id: String) { optimisticHidden[id] = nil }
+
+    func merge(_ item: AttentionItem) {
+        let name = item.pr.map { "\($0.repo ?? "")#\($0.number.map(String.init) ?? "")" } ?? item.title
+        if demo { toast = "Merged \(name) (demo)"; dismissedAttention.insert(item.id); return }
+        Task {
+            do {
+                let out = try await api.mergeAttention(id: item.id)
+                toast = "Merged \(name). \(out.split(separator: "\n").first.map(String.init) ?? "")"
+                await loadAttention(workspaceId: item.workspaceId)
+            } catch APIClient.APIError.http(_, let body) {
+                struct E: Decodable { var error: String? }
+                toast = "Couldn't merge \(name): \((try? JSONDecoder().decode(E.self, from: Data(body.utf8)))?.error ?? body)"
+            } catch { report(error) }
+        }
+    }
+
+    /// An option on an `approval` (the Workspace agent's question) or `blocked` (a Session's prompt) item.
+    func answer(_ item: AttentionItem, optionIndex: Int) {
+        guard optionIndex < item.options.count else { return }
+        let option = item.options[optionIndex]
+        switch item.kind {
+        case .approval:
+            let approvalId = item.id.hasPrefix("approval:") ? String(item.id.dropFirst("approval:".count)) : item.id
+            answerApproval(workspaceId: item.workspaceId, approvalId: approvalId, key: option.key)
+        case .blocked:
+            guard let pane = item.paneId else { return }
+            hideOptimistically(item.id)
+            if demo { toast = "Answered \(option.label) (demo)"; return }
+            answering.insert(pane)
+            let expect = question(of: item)
+            Task {
+                defer { answering.remove(pane) }
+                do {
+                    try await api.answerPrompt(paneId: pane, optionIndex: optionIndex, expect: expect)
+                    prompts[pane] = nil
+                    answeredAt[pane] = Date()
+                } catch APIClient.APIError.http(let status, _) where status == 409 {
+                    unhide(item.id)
+                    toast = "The question changed. Here is the new one."
+                    await loadAttention(workspaceId: item.workspaceId)
+                } catch { unhide(item.id); report(error) }
+            }
+        default:
+            break
+        }
+    }
+
+    /// A `blocked` item's title is "<name>: <question>"; the question is what the server matches as `expect`.
+    func question(of item: AttentionItem) -> String {
+        if let o = item.orchestratorId.flatMap(orchestrator), item.title.hasPrefix(o.name + ": ") {
+            return String(item.title.dropFirst(o.name.count + 2))
+        }
+        if let r = item.title.range(of: ": ") { return String(item.title[r.upperBound...]) }
+        return item.title
+    }
+
+    func openAttention(_ item: AttentionItem) {
+        if let o = item.orchestratorId, orchestrator(o) != nil { jump(to: o) }
+        else if let url = item.pr?.url, let u = URL(string: url) { open(u) }
+    }
+
+    /// Goes through the agent (its Close check asks before anything could be lost).
+    func closeSession(_ item: AttentionItem) {
+        let name = item.orchestratorId.flatMap(orchestrator).map(\.displayName) ?? item.title
+        send("Close the session \(name); its request is done.", to: AppStore.agentPane(item.workspaceId), showIn: AppStore.agentPane(item.workspaceId))
+    }
+
+    /// The composer's reply mode: "Re: <title> (<kind> <id>) — <text>".
+    func replyText(_ text: String, to item: AttentionItem) -> String {
+        "Re: \(item.title) (\(item.kind.rawValue) \(item.id)) — \(text)"
+    }
+
+    // MARK: Ledger
+
+    func loadRequests(workspaceId: String) async {
+        guard !demo else { return }
+        do {
+            requests[workspaceId] = try await api.requests(workspaceId)
+            recordSkipped(type: "GET /workspaces/\(workspaceId)/requests")
+        } catch { report(error) }
+    }
+
+    /// Re-reads the ledger after the agent's turn (debounced; only for a Workspace whose ledger was opened).
+    func scheduleRequests(workspaceId: String) {
+        guard requests[workspaceId] != nil, !demo else { return }
+        Task { await loadRequests(workspaceId: workspaceId) }
+    }
+}

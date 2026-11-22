@@ -1,0 +1,159 @@
+import SwiftUI
+
+/// The top strip: the Workspace agent tab (always first), one tab per Project with its progress, and "Jump to project ⌘K".
+struct TabStripView: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            if let ws = store.selectedWorkspace {
+                WorkspaceAgentTab(selected: store.selectedTab == .workspaceAgent, count: store.attentionCount(ws.id),
+                                  working: store.agentState(ws.id).status == .working) { store.select(tab: .workspaceAgent) }
+                Rectangle().fill(Theme.line).frame(width: 1, height: 18).padding(.bottom, 9).padding(.horizontal, 4)
+                // Real Workspaces can have many tabs: they scroll rather than push the window wider.
+                ScrollView(.horizontal) {
+                    HStack(alignment: .bottom, spacing: 2) {
+                        ForEach(store.projects(in: ws)) { o in
+                            ProjectTab(orchestrator: o, plan: store.plan(for: o), selected: store.selectedTab == .project(o.id)) {
+                                store.select(tab: .project(o.id))
+                            }
+                        }
+                        WindowDragArea().frame(minWidth: 8, maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+                .scrollIndicators(.never)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .background(WindowDragArea())
+            } else {
+                WindowDragArea().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            Button { store.showPalette = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.icon)
+                    Text("Jump to project").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                    Text("⌘K").font(Theme.font(10.5, .medium)).foregroundStyle(Theme.textFaint)
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.ink3))
+                }
+                .padding(.horizontal, 9).padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink2))
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .fixedSize()
+            .padding(.bottom, 7)
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 12)
+        .frame(height: Theme.tabStripHeight)
+        .background(Theme.canvas)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+}
+
+private struct TabShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(roundedRect: rect, cornerRadii: RectangleCornerRadii(topLeading: Theme.radiusMd, topTrailing: Theme.radiusMd))
+    }
+}
+
+struct WorkspaceAgentTab: View {
+    var selected: Bool
+    /// Needs-you items: an orange dot and the number.
+    var count: Int = 0
+    var working = false
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    BotIcon(size: 14, color: selected ? Theme.textStrong : Theme.text)
+                    Text("Workspace agent").font(Theme.font(12, .medium))
+                        .foregroundStyle(selected ? Theme.textStrong : Theme.text).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if working { Spinner(size: 10) }
+                    if count > 0 { AttentionBadge(count: count) }
+                }
+                .padding(.horizontal, 12)
+                .frame(maxHeight: .infinity)
+                Color.clear.frame(height: 2)
+            }
+            .frame(width: count > 0 || working ? 176 : 150, height: 36)
+            .background(TabShape().fill(selected ? Theme.surface : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .offset(y: selected ? 1 : 0)
+    }
+}
+
+struct ProjectTab: View {
+    var orchestrator: Orchestrator
+    var plan: ProjectPlan?
+    var selected: Bool
+    var action: () -> Void
+
+    private var progressText: String {
+        guard let plan else { return "" }
+        if plan.status == .draft || plan.totalCount == 0 { return "Draft" }
+        return "\(plan.doneCount)/\(plan.totalCount)"
+    }
+
+    private var progress: Double? {
+        guard let plan, plan.totalCount > 0 else { return nil }
+        return Double(plan.doneCount) / Double(plan.totalCount)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    ProjectMarkIcon(mark: .of(orchestrator, plan: plan))
+                    Text(plan?.title ?? orchestrator.displayName).font(Theme.font(12, .medium))
+                        .foregroundStyle(selected ? Theme.textStrong : Theme.text)
+                        .lineLimit(1).truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let branch = orchestrator.session?.branch {
+                        BranchBadge(branch: branch, size: 10).frame(maxWidth: 84, alignment: .trailing).help(branch)
+                    }
+                    Text(progressText).font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize()
+                }
+                .padding(.horizontal, 12)
+                .frame(maxHeight: .infinity)
+                GeometryReader { geo in
+                    if let progress {
+                        ZStack(alignment: .leading) {
+                            Rectangle().fill(Theme.ink2)
+                            Rectangle().fill(Theme.text).frame(width: geo.size.width * progress)
+                        }
+                    }
+                }
+                .frame(height: 2)
+            }
+            .frame(width: orchestrator.session != nil ? 216 : 168)
+            .frame(height: 36)
+            .background(TabShape().fill(selected ? Theme.surface : .clear))
+            .clipShape(TabShape())
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .layoutPriority(1)
+        .help(orchestrator.name)
+    }
+}
+
+/// Orange dot + number: Needs-you items.
+struct AttentionBadge: View {
+    var count: Int
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(Theme.warning).frame(width: 6, height: 6)
+            Text("\(count)").font(Theme.font(11, .semibold)).foregroundStyle(Theme.warning).monospacedDigit()
+        }
+        .fixedSize()
+    }
+}

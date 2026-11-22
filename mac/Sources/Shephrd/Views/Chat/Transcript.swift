@@ -1,0 +1,261 @@
+import ImageIO
+import SwiftUI
+
+// The chat thread as ovis draws it: text turns, with every run of tool calls between two texts folded into one
+// "Worked for 2m 14s · 9 steps" block.
+
+/// A run of tool calls between two text turns.
+struct WorkBlock: Hashable, Identifiable {
+    var id: String
+    var steps: [ToolCall]
+    /// ms epoch of the first and last message in the run.
+    var start: Double
+    var end: Double
+
+    var pending: Bool { steps.contains { $0.state == .pending } }
+    var errors: Int { steps.filter { $0.state == .error }.count }
+}
+
+enum ChatItem: Hashable, Identifiable {
+    case text(ChatMessage)
+    case work(WorkBlock)
+    /// A `[report]` user turn: Shephrd's automatic Session report to the Workspace agent.
+    case report(ChatMessage)
+    /// One of the Workspace agent's own Session tools (`mcp__shephrd__spawn_session`, …), shown as a chip.
+    case session(id: String, call: ToolCall, ts: Double)
+
+    var id: String {
+        switch self {
+        case .text(let m), .report(let m): return m.id
+        case .work(let b): return b.id
+        case .session(let id, _, _): return id
+        }
+    }
+
+    /// The Workspace agent's Session tools that become chips; `list_sessions` / `recall` stay as muted rows in blocks.
+    static let sessionTools: Set<String> = ["spawn_session", "send_to_session", "read_session", "close_session"]
+
+    static func shephrdTool(_ t: ToolCall) -> String? {
+        t.name.hasPrefix("mcp__shephrd__") ? String(t.name.dropFirst("mcp__shephrd__".count)) : nil
+    }
+
+    /// Splits messages into text turns and work blocks. Tools on an assistant message follow its text (Claude writes,
+    /// then calls tools); `tool` messages join the open block; a user, system or text turn closes it.
+    static func build(_ messages: [ChatMessage]) -> [ChatItem] {
+        var items: [ChatItem] = []
+        var block: WorkBlock?
+
+        /// Closes the open block. `next` is the turn that follows it: tool results land before it, so the work ran
+        /// until then (a block is often a single tool message whose own ts is when the call was made).
+        func flush(next: ChatMessage? = nil) {
+            if var b = block, !b.steps.isEmpty {
+                if let next, next.ts > b.end, next.ts - b.start < 6 * 3600 * 1000 { b.end = next.ts }
+                items.append(.work(b))
+            }
+            block = nil
+        }
+        func add(_ tools: [ToolCall], from m: ChatMessage) {
+            for (i, t) in tools.enumerated() {
+                if let name = shephrdTool(t), sessionTools.contains(name) {
+                    // A Session chip stands on its own line, between the blocks around it.
+                    flush(next: m)
+                    items.append(.session(id: "session-\(m.id)-\(i)", call: t, ts: m.ts))
+                    continue
+                }
+                if block == nil { block = WorkBlock(id: "work-\(m.id)-\(i)", steps: [], start: m.ts, end: m.ts) }
+                block!.steps.append(t)
+                block!.end = max(block!.end, m.ts)
+            }
+        }
+
+        for m in messages {
+            let tools = m.tools ?? []
+            switch m.role {
+            case .tool:
+                add(tools, from: m)
+            case .assistant, .unknown:
+                let hasText = !m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if hasText || m.prUrl != nil {
+                    flush(next: m)
+                    var textOnly = m
+                    textOnly.tools = nil
+                    items.append(.text(textOnly))
+                }
+                add(tools, from: m)
+            case .user where m.text.hasPrefix("[report]"):
+                flush(next: m)
+                items.append(.report(m))
+            case .user, .system:
+                flush(next: m)
+                items.append(.text(m))
+            }
+        }
+        flush()
+        return items
+    }
+}
+
+/// The thread, without scrolling (ChatView wraps it in a ScrollView; `--render-chat` renders it straight to PNG).
+struct TranscriptView: View {
+    @Environment(AppStore.self) private var store
+    var messages: [ChatMessage]
+    var orchestrator: Orchestrator?
+    /// The agent is working: the newest work block opens and shows a live spinner.
+    var working = false
+    var spacing: CGFloat = 22
+
+    var body: some View {
+        let items = ChatItem.build(messages)
+        let lastWork = items.last { if case .work = $0 { return true } else { return false } }?.id
+        VStack(alignment: .leading, spacing: spacing) {
+            ForEach(items) { item in
+                switch item {
+                case .text(let m):
+                    MessageView(message: m, orchestrator: orchestrator).id(m.id)
+                case .work(let b):
+                    WorkBlockView(block: b, live: working && b.id == lastWork && items.last?.id == b.id,
+                                  defaultOpen: working && b.id == lastWork)
+                        .id(b.id)
+                case .report(let m):
+                    ReportRow(message: m).id(m.id)
+                case .session(let id, let call, _):
+                    SessionChip(call: call).id(id)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Messages
+
+struct MessageView: View {
+    @Environment(AppStore.self) private var store
+    var message: ChatMessage
+    var orchestrator: Orchestrator?
+
+    var body: some View {
+        switch message.role {
+        case .user:
+            // Pasted image paths show as previews, not as long paths.
+            let images = Links.imagePaths(in: message.text)
+            let text = images.isEmpty ? message.text : Links.removingImagePaths(message.text, images)
+            VStack(alignment: .trailing, spacing: 6) {
+                if !text.isEmpty {
+                    MarkdownText(text: text)
+                        .padding(.horizontal, 14).padding(.vertical, 11)
+                        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
+                        .frame(maxWidth: 460, alignment: .trailing)
+                }
+                if !images.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(images.map(\.path), id: \.self) { ImagePreview(path: $0) }
+                    }
+                    .frame(maxWidth: 460, alignment: .trailing)
+                }
+                Text("You · \(Fmt.ago(message.ts))").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        case .tool:
+            WorkBlockView(block: WorkBlock(id: "work-\(message.id)", steps: message.tools ?? [], start: message.ts, end: message.ts),
+                          live: false, defaultOpen: false)
+        case .system:
+            Text(message.text).font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                .frame(maxWidth: .infinity, alignment: .center)
+        case .assistant, .unknown:
+            VStack(alignment: .leading, spacing: 12) {
+                if !message.text.isEmpty {
+                    MarkdownText(text: message.text).frame(maxWidth: 620, alignment: .leading)
+                }
+                ForEach(prLinks, id: \.self) { url in PRChip(url: url, orchestrator: orchestrator) }
+                ForEach(store.demoCards[message.id] ?? [], id: \.self) { card in ChatCardView(card: card) }
+            }
+        }
+    }
+
+    /// `prUrl` plus any other GitHub PR links in the text, each once.
+    private var prLinks: [String] {
+        var out = message.prUrl.map { [$0] } ?? []
+        for u in Links.prURLs(in: message.text) where !out.contains(u) { out.append(u) }
+        return Array(out.prefix(4))
+    }
+}
+
+/// A pasted image in a message: a thumbnail of the file on disk that opens it in its default app (Preview) on click.
+/// Loaded off the main thread and downsampled, since screenshots are often 5k pixels wide.
+struct ImagePreview: View {
+    var path: String
+    var maxHeight: CGFloat = 200
+    @State private var image: NSImage?
+
+    var body: some View {
+        Button { NSWorkspace.shared.open(URL(fileURLWithPath: path)) } label: {
+            Group {
+                if let image {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                } else {
+                    RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2).frame(width: 160, height: 100)
+                }
+            }
+            .frame(maxWidth: 440, maxHeight: maxHeight)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).stroke(Theme.line, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .help((path as NSString).lastPathComponent)
+        .task(id: path) { image = await Self.thumbnail(path, maxPixel: 900) }
+    }
+
+    static func thumbnail(_ path: String, maxPixel: Int) async -> NSImage? {
+        await Task.detached(priority: .utility) { () -> NSImage? in
+            let url = URL(fileURLWithPath: path) as CFURL
+            guard let src = CGImageSourceCreateWithURL(url, nil),
+                  let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+                      kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+                      kCGImageSourceCreateThumbnailWithTransform: true,
+                  ] as CFDictionary)
+            else { return nil }
+            return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        }.value
+    }
+}
+
+/// Text with inline markdown, plus inner links: file paths (open in the editor), bare URLs, `@project` mentions.
+struct MarkdownText: View {
+    @Environment(AppStore.self) private var store
+    var text: String
+    var size: CGFloat = 14.5
+    var color: Color = Theme.textStrong
+
+    var body: some View {
+        Text(store.linkified(text))
+            .font(Theme.font(size))
+            .foregroundStyle(color)
+            .lineSpacing(5)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .tint(Theme.accent)
+    }
+}
+
+/// A file path as a link: `~/code/x/routes.ts:132`, opening in the chosen editor.
+struct FileLink: View {
+    var path: String
+    var line: Int? = nil
+    var size: CGFloat = 12
+
+    var body: some View {
+        Text(AttributedString(label, attributes: AttributeContainer().link(Links.file(path, line: line))))
+            .font(Theme.mono(size))
+            .tint(Theme.accent)
+            .lineLimit(1)
+            .truncationMode(.head)
+            .help(path)
+    }
+
+    private var label: String {
+        let home = NSHomeDirectory()
+        let p = path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+        return p + (line.map { ":\($0)" } ?? "")
+    }
+}

@@ -1,0 +1,170 @@
+import express, { type Request, type Response } from 'express';
+import type { TabAgentKind } from '@shephrd/shared';
+import type { Fleet } from '../fleet.ts';
+import { promptAgent, readPane } from '../herdr/client.ts';
+import type { Interviews } from '../alignment/interview.ts';
+import type { Scheduler } from '../calendar/scheduler.ts';
+import { ScopeError, canRead, describeScope, findInScope, resolveCaller, type Caller } from '../hierarchy/scope.ts';
+import { startProject } from '../hierarchy/projects.ts';
+import { AlignmentError } from '../store/alignments.ts';
+import { MeetingError, createMeeting, readMeeting } from '../store/meetings.ts';
+import { PlanError, getPlan, readPlan, savePlan } from '../store/plans.ts';
+
+/**
+ * The supervisor tools, called by the `shephrd` MCP server (plugins/claude-code/mcp/server.ts, also loaded by OpenCode)
+ * from inside a herdr pane. Mounted at `/api/mcp`. Every call names its pane in `X-Shephrd-Pane`; scope comes from
+ * `hierarchy/scope.ts`. The guard's `X-Shephrd: 1` rule applies here too.
+ */
+
+function caller(fleet: Fleet, req: Request): Caller {
+  const pane = req.headers['x-shephrd-pane'];
+  return resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
+}
+
+function fail(res: Response, err: unknown) {
+  if (err instanceof ScopeError) return void res.status(err.status).json({ error: err.message });
+  if (err instanceof PlanError || err instanceof MeetingError || err instanceof AlignmentError) return void res.status(400).json({ error: err.message });
+  res.status(500).json({ error: (err as Error).message });
+}
+
+const truncate = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Scheduler) {
+  const r = express.Router();
+
+  r.get('/hierarchy', (req, res) => {
+    try {
+      res.json(describeScope(caller(fleet, req)));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** An agent's recent transcript (or terminal) as plain text, newest last. */
+  r.get('/agents/:paneId', async (req, res) => {
+    try {
+      const c = caller(fleet, req);
+      const paneId = req.params.paneId;
+      if (!canRead(fleet, c, paneId)) throw new ScopeError(403, `${paneId} is outside your scope (${c.level} agent of ${c.orchestrator.name})`);
+      const lines = Math.min(Math.max(Number(req.query.lines ?? 60), 10), 400);
+      const content = await fleet.content(paneId);
+      if (content?.mode === 'transcript') {
+        const text = content.messages
+          .slice(-lines)
+          .map((m) => {
+            const tools = m.tools?.length ? ` [tools: ${m.tools.map((t) => `${t.name}${t.hint ? ` ${t.hint}` : ''}`).join('; ')}]` : '';
+            return `${m.role.toUpperCase()}: ${truncate(m.text, 1500)}${tools}`;
+          })
+          .join('\n\n');
+        return void res.json({ paneId, mode: 'transcript', text });
+      }
+      res.json({ paneId, mode: 'terminal', text: content?.mode === 'terminal' ? content.text : await readPane(paneId, lines) });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** A Message from the Workspace agent to one Project agent, announced in the Group chat. */
+  r.post('/message', async (req, res) => {
+    try {
+      const c = caller(fleet, req);
+      if (c.level !== 'workspace') throw new ScopeError(403, 'only the Workspace agent can message other Projects');
+      const { orchestrator, text } = req.body ?? {};
+      if (typeof orchestrator !== 'string' || typeof text !== 'string' || !text.trim()) throw new PlanError('orchestrator and text are required');
+      const o = findInScope(c, orchestrator);
+      if (!o) throw new ScopeError(404, `no Project “${orchestrator}” in ${c.workspace.name}`);
+      if (o.id === c.orchestrator.id) throw new PlanError('that is you');
+      await promptAgent(o.leadPaneId, `[from the Workspace agent] ${text.trim()}`);
+      fleet.post(o, 'message', `Workspace agent → ${o.name}: ${truncate(text.trim(), 300)}`, null, c.paneId);
+      res.json({ ok: true, delivered: o.leadPaneId });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** The Workspace agent starts a Project (a new tab with its own agent). */
+  r.post('/projects', async (req, res) => {
+    try {
+      const c = caller(fleet, req);
+      if (c.level !== 'workspace') throw new ScopeError(403, 'only the Workspace agent can start Projects');
+      const { prompt, kind = 'claude', label } = req.body ?? {};
+      if (typeof prompt !== 'string' || !prompt.trim()) throw new PlanError('prompt is required');
+      if (!['claude', 'codex', 'opencode'].includes(kind)) throw new PlanError('kind must be claude, codex or opencode');
+      const result = await startProject(c.workspace, kind as TabAgentKind, prompt.trim(), [], typeof label === 'string' ? label : undefined);
+      res.json(result);
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** A Project agent reports its plan (or the Workspace agent reports one on a Project's behalf). */
+  r.post('/plan', (req, res) => {
+    try {
+      const c = caller(fleet, req);
+      const body = req.body ?? {};
+      let target = c.orchestrator;
+      if (typeof body.orchestrator === 'string') {
+        const o = findInScope(c, body.orchestrator);
+        if (!o) throw new ScopeError(404, `no Project “${body.orchestrator}” in your scope`);
+        target = o;
+      }
+      const plan = savePlan(readPlan(body, { orchestratorId: target.id, workspaceId: target.workspaceId }, getPlan(target.id)));
+      target.plan = plan;
+      fleet.emit('event', { type: 'plan', plan });
+      fleet.publishStateSoon();
+      res.json({ ok: true, todos: plan.waves.flatMap((w) => w.todos).length });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.post('/alignment/question', (req, res) => {
+    try {
+      const c = caller(fleet, req);
+      const { alignmentId, text, options, expected } = req.body ?? {};
+      if (typeof alignmentId !== 'string' || typeof text !== 'string' || !text.trim()) throw new AlignmentError('alignmentId and text are required');
+      const opts = Array.isArray(options) ? options.filter((o): o is string => typeof o === 'string' && !!o.trim()) : [];
+      const a = interviews.ask(alignmentId, c.paneId, text.trim(), opts, typeof expected === 'number' ? expected : null);
+      res.json({ ok: true, question: a.questions.length, status: a.status, note: 'Now stop and wait for the answer message.' });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.post('/alignment/finish', (req, res) => {
+    try {
+      const c = caller(fleet, req);
+      const { alignmentId, outcome } = req.body ?? {};
+      if (typeof alignmentId !== 'string') throw new AlignmentError('alignmentId is required');
+      interviews.finish(alignmentId, c.paneId, typeof outcome === 'string' ? outcome : '');
+      res.json({ ok: true });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** An agent books time with you (an alignment call, a scheduled run, a review). */
+  r.post('/meetings', (req, res) => {
+    try {
+      const c = caller(fleet, req);
+      const body = req.body ?? {};
+      let orchestratorId = c.orchestrator.id;
+      if (typeof body.orchestrator === 'string') {
+        const o = findInScope(c, body.orchestrator);
+        if (!o) throw new ScopeError(404, `no Project “${body.orchestrator}” in your scope`);
+        orchestratorId = o.id;
+      }
+      const startsAt = typeof body.startsAt === 'string' ? Date.parse(body.startsAt) : body.startsAt;
+      const m = createMeeting(readMeeting({ ...body, startsAt, workspaceId: c.workspace.id, orchestratorId }), {
+        subtitle: typeof body.subtitle === 'string' ? body.subtitle : null,
+        chips: Array.isArray(body.chips) ? body.chips.filter((x: unknown) => typeof x === 'string').slice(0, 4) : [],
+      });
+      scheduler.publish();
+      res.json({ ok: true, id: m.id, startsAt: new Date(m.startsAt).toISOString() });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  return r;
+}

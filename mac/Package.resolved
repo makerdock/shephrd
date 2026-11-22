@@ -1,0 +1,15 @@
+{
+  "originHash" : "7ba9b50e2a0226b97f6dbd7bdd03bf3150b6555a906891f5da5674415e9d0226",
+  "pins" : [
+    {
+      "identity" : "thinking-orbs",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/yogesharc/thinking-orbs",
+      "state" : {
+        "revision" : "78760661f652ffb1fa1955cd7ea41657fb7beae7",
+        "version" : "0.1.2"
+      }
+    }
+  ],
+  "version" : 3
+}

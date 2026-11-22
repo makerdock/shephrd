@@ -1,0 +1,356 @@
+// Shephrd's own wire types, layered on the fleet model forked from fleet-hq (index.ts).
+// Terms follow CONTEXT.md: Workspace agent (namespace level), Project agent (feature/bug level), Worker.
+// Type-only, like the rest of this package.
+
+import type { AgentStatus, ChatMessage } from './index.ts';
+
+/**
+ * Where an agent sits in the hierarchy.
+ * - `workspace`: the Workspace agent, one per Workspace (repo folder). Supervises every Project in it.
+ * - `project`: a Project agent, the Lead agent of a tab working on one feature or bug.
+ * - `worker`: a Spawned agent (planner or task) that a Project agent launched.
+ */
+export type AgentLevel = 'workspace' | 'project' | 'worker';
+
+// ---- Project plan ---------------------------------------------------------------
+
+export type TodoStatus = 'queued' | 'running' | 'review' | 'merged' | 'blocked' | 'failed';
+
+/** One slice of a Project's plan: a ticket a Worker implements and delivers as one PR. */
+export interface Todo {
+  /** Stable within the plan, e.g. the tracker id `CAP-331` or `t3`. */
+  id: string;
+  title: string;
+  /** One line under the title: "Running tests · 14 of 22 passing". */
+  detail: string | null;
+  status: TodoStatus;
+  /** Short badge, e.g. "Island fix" or "PR review". */
+  tag: string | null;
+  /** Harness doing it: "Claude Code", "Devin cloud", "OpenCode"; null when unassigned. */
+  assignee: string | null;
+  /** The Worker's herdr pane, when it has one; lets the app open its transcript. */
+  paneId: string | null;
+  /** PR number once opened. */
+  pr: number | null;
+  /** Right-aligned meta: "12m", "Queued", "3m". */
+  meta: string | null;
+}
+
+export interface Wave {
+  /** 1-based. */
+  n: number;
+  /** "Share token table, public preview route, OG image renderer". */
+  summary: string;
+  status: 'queued' | 'running' | 'merged' | 'failed';
+  /** "Starts when wave 3 merges". */
+  note: string | null;
+  todos: Todo[];
+}
+
+export interface PullRequest {
+  number: number;
+  title: string;
+  url: string | null;
+  /** "Draft · 14 of 22 checks passing". */
+  detail: string | null;
+  state: 'draft' | 'review' | 'approved' | 'merged' | 'closed';
+  additions: number | null;
+  deletions: number | null;
+}
+
+/**
+ * What a Project agent reports about its run, through the shephrd MCP tool `report_plan`. The server keeps the
+ * latest one per Orchestrator in SQLite; the herdr tab label stays the source of truth for the progress tag.
+ */
+export interface ProjectPlan {
+  orchestratorId: string;
+  workspaceId: string;
+  title: string;
+  status: 'draft' | 'planning' | 'running' | 'review' | 'done' | 'failed';
+  /** The run's root branch, e.g. `fleet/share-links`. */
+  branch: string | null;
+  /** Tracker id of the PRD, e.g. `CAP-212`. */
+  prd: string | null;
+  prdUrl: string | null;
+  waves: Wave[];
+  pullRequests: PullRequest[];
+  /** The final PR from `branch` to main, when opened. */
+  finalPr: PullRequest | null;
+  startedAt: number | null;
+  updatedAt: number;
+}
+
+// ---- Calendar: meetings with agents --------------------------------------------
+
+/**
+ * A slot on the "Today with agents" calendar.
+ * - `alignment`: a voice interview in which the agent asks one alignment question at a time.
+ * - `run`: a scheduled prompt; at `startsAt` the server sends `prompt` to the agent (a fleet run, a sweep, …).
+ * - `review`: a scheduled read-out of a Project's state by its agent.
+ */
+export type MeetingKind = 'alignment' | 'run' | 'review';
+
+export interface Meeting {
+  id: string;
+  workspaceId: string;
+  /** The Orchestrator the meeting is with; null means the Workspace agent. */
+  orchestratorId: string | null;
+  kind: MeetingKind;
+  title: string;
+  /** Second line: "Coinbase · 10 min". */
+  subtitle: string | null;
+  startsAt: number;
+  durationMin: number;
+  /** For `run`: the text sent to the agent when due. For `alignment`: what to align on. */
+  prompt: string | null;
+  /** RFC 5545 RRULE subset: `FREQ=DAILY` / `FREQ=WEEKLY;BYDAY=MO,WE` / null for once. */
+  recurrence: string | null;
+  status: 'scheduled' | 'live' | 'done' | 'missed' | 'cancelled';
+  /** Small chips under the slot: "PRD", "Plan", "Todos". */
+  chips: string[];
+  createdAt: number;
+}
+
+export interface NewMeetingRequest {
+  workspaceId: string;
+  orchestratorId: string | null;
+  kind: MeetingKind;
+  title: string;
+  startsAt: number;
+  durationMin: number;
+  prompt?: string | null;
+  recurrence?: string | null;
+}
+
+// ---- Alignment interviews (voice mode) -----------------------------------------
+
+export interface AlignmentQuestion {
+  id: string;
+  /** "If a signal crosses its alert price twice in an hour, do we notify again or stay quiet?" */
+  text: string;
+  /** Quick answers shown as chips; empty for free answers. */
+  options: string[];
+  answer: string | null;
+  answeredAt: number | null;
+}
+
+/**
+ * One voice interview with an agent. The agent drives it through the MCP tools `ask_alignment_question` and
+ * `finish_alignment`; the app speaks each question, records the spoken answer and posts it back.
+ */
+export interface Alignment {
+  id: string;
+  workspaceId: string;
+  orchestratorId: string;
+  /** The pane the interview talks to. */
+  paneId: string;
+  topic: string;
+  meetingId: string | null;
+  /** Total questions the agent expects to ask, when it said. */
+  expected: number | null;
+  questions: AlignmentQuestion[];
+  /** What the agent will do with the answers: "Answers go into the CAP-219 PRD when you end the call." */
+  outcome: string | null;
+  status: 'live' | 'paused' | 'done' | 'cancelled';
+  startedAt: number;
+  endedAt: number | null;
+}
+
+/** The orb's five states (design: "Voice orb states"). */
+export type OrbState = 'listening' | 'composing' | 'searching' | 'connecting' | 'breathing';
+
+// ---- Hierarchy view -------------------------------------------------------------
+
+/** A Worker's transcript, for reading a Project's subagents from the app or from a supervisor. */
+export interface WorkerContent {
+  paneId: string;
+  kind: string;
+  status: AgentStatus;
+  messages: ChatMessage[] | null;
+  /** Terminal text when no structured transcript can be read. */
+  terminal: string | null;
+}
+
+/** Events Shephrd adds to `/api/events`. */
+export type ShephrdEvent =
+  | { type: 'workspace-agent'; agent: WorkspaceAgentState }
+  | { type: 'attention'; workspaceId: string; items: AttentionItem[] }
+  | { type: 'request'; request: RequestRecord }
+  | { type: 'plan'; plan: ProjectPlan }
+  | { type: 'meetings'; meetings: Meeting[] }
+  | { type: 'alignment'; alignment: Alignment };
+
+// ---- Workspace agent (Claude Agent SDK, one per Workspace) ---------------------------
+
+/** A question the Workspace agent is waiting on you for: a tool approval (closing a session with unsaved work, a shell command). */
+export interface AgentApproval {
+  id: string;
+  question: string;
+  /** Extra context: the Close check's findings, the command. */
+  detail: string | null;
+  options: { key: string; label: string; description: string | null }[];
+}
+
+/** The Workspace agent of one Workspace: a headless Claude Code session the Shephrd server runs. */
+export interface WorkspaceAgentState {
+  workspaceId: string;
+  /** Claude Code session id once it has started; its transcript is read like any Claude agent's. */
+  sessionId: string | null;
+  status: 'off' | 'starting' | 'idle' | 'working' | 'waiting' | 'error';
+  approval: AgentApproval | null;
+  /** Reports from sessions queued for its next turn. */
+  queued: number;
+  error: string | null;
+  lastActivityAt: number;
+}
+
+/** Whose turn it is in a Project or Session. See `Orchestrator.phase`. */
+export type SessionPhase = 'needs-you' | 'working' | 'handed-off' | 'ready-for-review' | 'idle';
+
+/** Whether a piece of work is a feature or a bug fix. The Workspace agent classifies every new request. */
+export type WorkKind = 'feature' | 'bug';
+
+/**
+ * What makes a Project a spawned Session, stamped `shephrd_parent` on its pane: either a tab in its Workspace's own herdr
+ * workspace (`inTab`, the default now; its Claude Code runs in a git worktree, or in the primary checkout when the repo
+ * has no commits yet), or an older Session opened as its own herdr worktree workspace.
+ */
+export interface SessionInfo {
+  /** The herdr workspace holding the Session's tab: the parent Workspace itself when `inTab`. */
+  herdrWorkspaceId: string;
+  branch: string | null;
+  path: string;
+  requestId: string | null;
+  /** A tab in the parent Workspace (closing it closes only the tab and removes its worktree). */
+  inTab?: boolean;
+  /** Feature or bug, as the Workspace agent classified it; null for Sessions from before classification. */
+  kind?: WorkKind | null;
+}
+
+// ---- Ledger: request ↔ session ↔ PR ---------------------------------------------------
+
+export interface RequestRecord {
+  id: string;
+  workspaceId: string;
+  /** What you asked, in your words (as the Workspace agent summarised it). */
+  text: string;
+  /** The refined prompt it sent. */
+  prompt: string | null;
+  /** Feature or bug, when the Workspace agent classified it (every request that spawned a Session). */
+  kind?: WorkKind | null;
+  status: 'open' | 'in-progress' | 'review' | 'done' | 'cancelled';
+  sessions: { orchestratorId: string; paneId: string; label: string }[];
+  prs: { url: string; number: number | null; title: string | null }[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** One hit from local recall (SQLite FTS5 BM25 over requests, reports, PRs, plans and session replies). */
+export interface MemoryHit {
+  kind: 'request' | 'report' | 'pr' | 'plan' | 'reply' | 'note';
+  ref: string;
+  workspaceId: string;
+  text: string;
+  ts: number;
+  score: number;
+}
+
+// ---- Needs you (attention feed, the right column of the Workspace agent tab) -----------
+
+export interface AttentionPr {
+  url: string;
+  number: number | null;
+  /** `owner/repo`. */
+  repo: string | null;
+  title: string;
+  additions: number | null;
+  deletions: number | null;
+  author: string | null;
+  state: 'open' | 'draft' | 'merged' | 'closed';
+  /** `passing` | `failing` | `pending` | null when there are no checks. */
+  checks: 'passing' | 'failing' | 'pending' | null;
+  reviewDecision: string | null;
+  mergeable: boolean | null;
+  /** The branch it merges into (`main`). */
+  base?: string | null;
+}
+
+// ---- Closed Sessions: closing is reversible ----------------------------------------------
+
+/**
+ * A Project or Session that was closed (by you, the Workspace agent, or automatically once its PR merged to main).
+ * Closing never loses work: a worktree with uncommitted or unpushed changes stays on disk, and reopening starts the
+ * same agent conversation again (`claude --resume`) in a new tab at the same folder.
+ */
+export interface ClosedSession {
+  id: string;
+  workspaceId: string;
+  name: string;
+  /** The tab it had (gone now). */
+  orchestratorId: string;
+  /** claude, opencode, ... */
+  agentKind: string;
+  /** The agent's own session id, resumed on reopen. */
+  agentSessionId: string | null;
+  cwd: string;
+  branch: string | null;
+  /** A git worktree (not the primary checkout). */
+  isWorktree: boolean;
+  /** The worktree stayed on disk because it had uncommitted or unpushed work. When false and `isWorktree`, reopening re-adds it from the branch. */
+  worktreeKept: boolean;
+  /** Why it stayed, e.g. "3 uncommitted files". */
+  kept: string[];
+  requestId: string | null;
+  kind: WorkKind | null;
+  prs: { url: string; number: number | null; state: AttentionPr['state'] }[];
+  reason: string;
+  /** Closed automatically (its PRs merged to main). */
+  auto: boolean;
+  closedAt: number;
+}
+
+/**
+ * One thing that needs you, newest first. `blocked` and `approval` items come from live state and go away by themselves;
+ * `pr` and `done` items stay until you act or dismiss them.
+ */
+export interface AttentionItem {
+  /** Stable while the underlying thing is the same (dismissals key on it). */
+  id: string;
+  workspaceId: string;
+  kind: 'approval' | 'blocked' | 'pr' | 'done';
+  title: string;
+  summary: string;
+  at: number;
+  orchestratorId: string | null;
+  paneId: string | null;
+  requestId: string | null;
+  pr: AttentionPr | null;
+  /** For `blocked`/`approval`: the choices, answered via `/agents/:paneId/prompt/answer` or `/workspaces/:id/agent/approval`. */
+  options: { key: string; label: string; description: string | null }[];
+  actions: ('answer' | 'merge' | 'open' | 'close' | 'dismiss')[];
+}
+
+// ---- Routines: yes/no checks re-run until true ------------------------------------------
+
+/**
+ * A check an orchestrator registers while it waits on something; Shephrd re-runs it every `everyMs` and pings the
+ * Workspace agent once it is true (server/src/workspace-agent/routines.ts).
+ */
+export interface Routine {
+  id: string;
+  workspaceId: string;
+  /** The Project it watches; null for a Workspace-wide question. */
+  orchestratorId: string | null;
+  title: string;
+  /** `pr-merged` needs no model; `question` is one cheap model call that must answer true or false. */
+  check: { kind: 'pr-merged'; prUrl: string } | { kind: 'question'; question: string };
+  everyMs: number;
+  expiresAt: number;
+  status: 'active' | 'fired' | 'expired' | 'cancelled';
+  nextAt: number;
+  createdAt: number;
+  /** `workspace agent`, or the pane id of the Project agent that added it. */
+  createdBy: string;
+  checks: number;
+  last: { at: number; answer: boolean; why: string; fingerprint: string | null } | null;
+}

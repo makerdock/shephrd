@@ -1,0 +1,38 @@
+id = "local.shephrd"
+name = "Shephrd"
+version = "0.1.0"
+min_herdr_version = "0.9.0"
+description = "Push herdr agent status to the Shephrd Mac app instantly, open Shephrd, and mark a tab as its Workspace agent."
+platforms = ["macos"]
+
+[[actions]]
+id = "open"
+title = "Shephrd: open the app"
+command = ["node", "shephrd-herdr.mjs", "open"]
+
+[[actions]]
+id = "make-workspace-agent"
+title = "Shephrd: make the focused agent this workspace's Workspace agent"
+command = ["node", "shephrd-herdr.mjs", "make-workspace-agent"]
+
+[[actions]]
+id = "start-workspace-agent"
+title = "Shephrd: start a Workspace agent in this workspace"
+command = ["node", "shephrd-herdr.mjs", "start-workspace-agent"]
+
+[[events]]
+on = "pane.agent_status_changed"
+command = ["node", "shephrd-herdr.mjs", "event"]
+
+[[events]]
+on = "tab.renamed"
+command = ["node", "shephrd-herdr.mjs", "event"]
+
+[[events]]
+on = "pane.agent_detected"
+command = ["node", "shephrd-herdr.mjs", "event"]
+
+# A new primary-checkout workspace gets its Workspace agent straight away (worktrees are skipped server-side).
+[[events]]
+on = "workspace.created"
+command = ["node", "shephrd-herdr.mjs", "workspace-created"]

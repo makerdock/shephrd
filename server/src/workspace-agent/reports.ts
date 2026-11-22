@@ -1,0 +1,103 @@
+import type { Agent, AgentStatus, Orchestrator, SpawnedAgent } from '@shephrd/shared';
+import type { Fleet } from '../fleet.ts';
+import type { WorkspaceAgents } from './agent.ts';
+import { linkPr, remember, requestForSession } from './ledger.ts';
+import { asksUser, stillRunning } from './phase.ts';
+
+/**
+ * The Workspace agent listens to every session in its Workspace — Sessions it spawned, every other Project tab, and their
+ * Workers — without anyone having to report. Shephrd turns herdr's changes into short facts:
+ *
+ * - a lead goes idle after working (with its closing reply, and whether it is still running — a turn end is never "done")
+ *   or gets blocked (not every "started working": too noisy);
+ * - a Worker gets blocked, finishes, or is gone;
+ * - a tab (Project) opens or closes;
+ * - a PR is opened (also linked in the ledger).
+ *
+ * Facts are batched per Workspace for `BATCH_MS` and delivered as ONE `[report]` message (priority `later`, so it waits
+ * for your turn), which keeps it to one short turn per batch. Each fact also goes into local memory. The agent answers
+ * every batch with a short, plain update for you (its role says how).
+ */
+
+const BATCH_MS = 45_000;
+
+/** A fact for the Workspace agent's next batched `[report]`, also kept in memory. */
+export type Note = (workspaceId: string, ref: string, fact: string) => void;
+
+export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
+  const batches = new Map<string, { facts: string[]; timer: NodeJS.Timeout }>();
+
+  const note: Note = (workspaceId, ref, fact) => {
+    remember({ kind: 'report', ref, workspaceId, text: fact });
+    let b = batches.get(workspaceId);
+    if (!b) {
+      b = {
+        facts: [],
+        timer: setTimeout(() => {
+          batches.delete(workspaceId);
+          const facts = b!.facts;
+          if (!facts.length) return;
+          agents.get(workspaceId).report(facts.length === 1 ? facts[0]! : `${facts.length} updates:\n${facts.map((f) => `- ${f}`).join('\n')}`);
+        }, BATCH_MS),
+      };
+      batches.set(workspaceId, b);
+    }
+    // The same thing twice in one batch (a flapping status) is said once.
+    if (!b.facts.includes(fact)) b.facts.push(fact);
+  };
+
+  const label = (o: Orchestrator) => (o.session ? `Session "${o.name}" (${o.session.branch})` : `"${o.name}"`);
+
+  fleet.on('agent-status', async (e: { orchestrator: Orchestrator; agent: Agent; from: AgentStatus; to: AgentStatus }) => {
+    const o = e.orchestrator;
+    if (o.level !== 'project' || e.agent.paneId !== o.leadPaneId) return;
+    if (e.to === 'blocked') {
+      const tail = await fleet.lastMessage(o.leadPaneId).catch(() => null);
+      note(o.workspaceId, o.id, `${label(o)} [${o.id}] is blocked, waiting on a decision.${tail ? ` Last message: ${tail.slice(-400)}` : ''}`);
+    } else if (e.from === 'working' && (e.to === 'idle' || e.to === 'done')) {
+      const reply = await fleet.lastMessage(o.leadPaneId).catch(() => null);
+      if (reply) remember({ kind: 'reply', ref: o.id, workspaceId: o.workspaceId, text: `${o.name}: ${reply}` });
+      // A turn ending is not the work being done. Say which it is, so nobody calls a mid-run pause "finished".
+      const running = stillRunning(o);
+      const state = running
+        ? `ended a turn but is NOT done: ${running}`
+        : reply && asksUser(reply)
+          ? 'ended a turn with a question for the user'
+          : 'ended a turn (not necessarily done: done means its PR merged or it says the request is delivered)';
+      note(o.workspaceId, o.id, `${label(o)} [${o.id}] ${state}.${reply ? ` It said: ${reply.slice(0, 700)}` : ''}`);
+    }
+    // "Started working" is not reported: it fires on every turn of every agent and would cost a Workspace agent turn each time.
+  });
+
+  fleet.on('worker-status', (e: { orchestrator: Orchestrator; worker: SpawnedAgent; from: AgentStatus | null; to: AgentStatus }) => {
+    const o = e.orchestrator;
+    const w = `${e.worker.role} worker ${e.worker.paneId} (${e.worker.kind}${e.worker.topic ? `: ${e.worker.topic.slice(0, 60)}` : ''}) of ${label(o)}`;
+    if (e.from === null) note(o.workspaceId, e.worker.paneId, `A ${w} started.`);
+    else if (e.to === 'blocked') note(o.workspaceId, e.worker.paneId, `The ${w} is blocked.`);
+    else if (e.from === 'working' && (e.to === 'idle' || e.to === 'done')) note(o.workspaceId, e.worker.paneId, `The ${w} ended a turn.`);
+  });
+
+  fleet.on('worker-gone', (e: { paneId: string; orchestratorId: string }) => {
+    const o = fleet.orchestrators().find((x) => x.id === e.orchestratorId);
+    if (o) note(o.workspaceId, e.paneId, `Worker ${e.paneId} of ${label(o)} is gone (its pane closed).`);
+  });
+
+  fleet.on('orchestrator-added', (e: { orchestrator: Orchestrator }) => {
+    const o = e.orchestrator;
+    if (o.level !== 'project') return;
+    note(o.workspaceId, o.id, `New ${o.session ? 'Session' : 'tab'} opened: ${label(o)} [${o.id}], ${o.agents[0]?.kind ?? 'agent'}.`);
+  });
+
+  fleet.on('orchestrator-removed', (e: { id: string; name: string; workspaceId: string }) => {
+    note(e.workspaceId, e.id, `"${e.name}" [${e.id}] was closed.`);
+  });
+
+  fleet.on('pr-opened', (e: { orchestrator: Orchestrator; paneId: string; url: string }) => {
+    const o = e.orchestrator;
+    const req = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
+    if (req) linkPr(req, e.url, null);
+    note(o.workspaceId, e.url, `${label(o)} opened ${e.url}${req ? ` (request ${req.id})` : ''}.`);
+  });
+
+  return note;
+}

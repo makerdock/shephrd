@@ -1,0 +1,281 @@
+#!/usr/bin/env node
+import readline from 'node:readline';
+
+/**
+ * The `shephrd` MCP server: supervisor tools for agents running in herdr panes (Claude Code, OpenCode, any MCP host).
+ * Every tool is one call to the local Shephrd server (`http://127.0.0.1:$SHEPHRD_PORT/api/mcp`), naming the caller's
+ * pane in `X-Shephrd-Pane` (from `$HERDR_PANE_ID`, which herdr sets in every pane). Shephrd works out from the live
+ * herdr snapshot whether the caller is a Workspace agent, a Project agent or a Worker, and what it may reach.
+ *
+ * Plain .mjs with no dependencies, so any Node ≥ 18 runs it. MCP over stdio is newline-delimited JSON-RPC 2.0; only
+ * `initialize`, `ping`, `tools/list` and `tools/call` matter.
+ */
+
+const PORT = Number(process.env.SHEPHRD_PORT ?? 4848);
+const BASE = `http://127.0.0.1:${PORT}/api/mcp`;
+const PANE = process.env.HERDR_PANE_ID ?? '';
+const PROTOCOL = '2025-06-18';
+
+async function api(method, path, body) {
+  if (!PANE) throw new Error('Not running inside a herdr pane ($HERDR_PANE_ID is unset), so Shephrd cannot tell who you are.');
+  let res;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-Shephrd': '1', 'X-Shephrd-Pane': PANE },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error(`Shephrd isn't running on 127.0.0.1:${PORT}. Start it with \`npm run dev\` in the shephrd repo, or open the Shephrd app.`);
+  }
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error ?? `Shephrd answered HTTP ${res.status}`);
+  return json;
+}
+
+const PROJECT = { type: 'string', description: 'A Project: its tab id (e.g. `wH:t85`), its Lead pane id, or its name, from `hierarchy`.' };
+
+const TODO = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', description: 'Tracker id (CAP-331) or t1, t2…' },
+    title: { type: 'string' },
+    detail: { type: 'string', description: 'One line: "Running tests · 14 of 22 passing".' },
+    status: { type: 'string', enum: ['queued', 'running', 'review', 'merged', 'blocked', 'failed'] },
+    tag: { type: 'string', description: 'Short badge, e.g. "PR review".' },
+    assignee: { type: 'string', description: 'Harness: "Claude Code", "OpenCode", "Devin cloud".' },
+    paneId: { type: 'string', description: "The Worker's herdr pane id, if it has one." },
+    pr: { type: 'number' },
+    meta: { type: 'string', description: 'Right-aligned: "12m", "Queued".' },
+  },
+  required: ['title'],
+};
+const PR = {
+  type: 'object',
+  properties: {
+    number: { type: 'number' },
+    title: { type: 'string' },
+    url: { type: 'string' },
+    detail: { type: 'string', description: '"Draft · 14 of 22 checks passing".' },
+    state: { type: 'string', enum: ['draft', 'review', 'approved', 'merged', 'closed'] },
+    additions: { type: 'number' },
+    deletions: { type: 'number' },
+  },
+  required: ['number', 'title'],
+};
+
+const TOOLS = [
+  {
+    name: 'hierarchy',
+    description:
+      'Who you are in Shephrd (Workspace agent, Project agent or Worker) and everything in your scope: each Project (herdr tab) with its status, reported plan, agents and Workers (pane ids). Start here.',
+    inputSchema: { type: 'object', properties: {} },
+    call: () => api('GET', '/hierarchy'),
+  },
+  {
+    name: 'read_agent',
+    description:
+      "Read an agent's recent conversation (its transcript for Claude Code and OpenCode, else its terminal). Any Project agent or Worker in your scope, by pane id.",
+    inputSchema: {
+      type: 'object',
+      properties: { paneId: { type: 'string', description: 'herdr pane id, e.g. `wH:p12`.' }, lines: { type: 'number', description: 'Messages (or terminal lines) from the end, 10–400. Default 60.' } },
+      required: ['paneId'],
+    },
+    call: (a) => api('GET', `/agents/${encodeURIComponent(a.paneId)}${a.lines ? `?lines=${Number(a.lines)}` : ''}`),
+  },
+  {
+    name: 'message_project',
+    description:
+      "Workspace agent only: send a request to a Project agent. It is typed into that agent's pane as a prompt and announced in the Workspace's Group chat. To reach a Worker, ask its Project agent.",
+    inputSchema: { type: 'object', properties: { orchestrator: PROJECT, text: { type: 'string' } }, required: ['orchestrator', 'text'] },
+    call: (a) => api('POST', '/message', { orchestrator: a.orchestrator, text: a.text }),
+  },
+  {
+    name: 'start_project',
+    description:
+      'Workspace agent only: start a new Project — a herdr tab with its own agent — for one feature or bug. `prompt` is its first message (include the PRD or ticket and say which fleet skill to use).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string' },
+        label: { type: 'string', description: 'Tab label, e.g. "Share links staging". Defaults to the prompt’s first line.' },
+        kind: { type: 'string', enum: ['claude', 'codex', 'opencode'], description: 'Harness. Default claude.' },
+      },
+      required: ['prompt'],
+    },
+    call: (a) => api('POST', '/projects', a),
+  },
+  {
+    name: 'report_plan',
+    description:
+      "Report your Project's plan to the Shephrd dashboard: waves of todos (one per ticket/Worker), pull requests, the root branch and PRD. Call it when the plan is made and whenever a todo or PR changes state. Send the whole current picture each time; omitted lists keep their last value.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        orchestrator: { ...PROJECT, description: 'Workspace agent only: report for this Project. Omit to report your own.' },
+        title: { type: 'string' },
+        status: { type: 'string', enum: ['draft', 'planning', 'running', 'review', 'done', 'failed'] },
+        branch: { type: 'string', description: 'Root branch, e.g. fleet/share-links.' },
+        prd: { type: 'string', description: 'PRD tracker id, e.g. CAP-212.' },
+        prdUrl: { type: 'string' },
+        waves: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              n: { type: 'number' },
+              summary: { type: 'string' },
+              status: { type: 'string', enum: ['queued', 'running', 'merged', 'failed'] },
+              note: { type: 'string', description: '"Starts when wave 3 merges".' },
+              todos: { type: 'array', items: TODO },
+            },
+          },
+        },
+        pullRequests: { type: 'array', items: PR },
+        finalPr: PR,
+      },
+      required: ['title'],
+    },
+    call: (a) => api('POST', '/plan', a),
+  },
+  {
+    name: 'report_to_workspace',
+    description:
+      'Report to your Workspace agent (the supervisor the user talks to): when you start, when you are blocked on a decision, when you open a PR, and when you are done. It queues behind whatever the user is saying, so report freely but briefly.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['started', 'progress', 'blocked', 'pr-opened', 'done'] },
+        summary: { type: 'string', description: 'One to three sentences: what happened, where (branch, PR).' },
+        needs: { type: 'string', description: 'What you need from the user, if anything.' },
+      },
+      required: ['status', 'summary'],
+    },
+    call: (a) => api('POST', '/report', a),
+  },
+  {
+    name: 'add_routine',
+    description:
+      'Wait for something without polling: Shephrd re-checks it on a timer and pings your Workspace agent the moment it is true. Give `prUrl` to wait for a PR to merge, or a yes/no `question` about your own work ("Have all wave 4 PRs merged?"), checked by one cheap model call over your conversation, activity and plan.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Short name, e.g. "PR #19 merged".' },
+        prUrl: { type: 'string' },
+        question: { type: 'string', description: 'A yes/no condition; true means the Workspace agent should look again.' },
+        everyMin: { type: 'number', description: 'How often to check; default 5, at least 1.' },
+        hours: { type: 'number', description: 'Give up after this long; default 24.' },
+      },
+      required: ['title'],
+    },
+    call: (a) => api('POST', '/routines', a),
+  },
+  {
+    name: 'recall',
+    description: "Search the Workspace's local memory (requests, Session reports, PRs, plans, closing replies) for context about earlier work.",
+    inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } }, required: ['query'] },
+    call: (a) => api('GET', `/recall?q=${encodeURIComponent(a.query)}${a.limit ? `&limit=${Number(a.limit)}` : ''}`),
+  },
+  {
+    name: 'ask_alignment_question',
+    description:
+      'During a Shephrd alignment interview (voice call): ask the user your next question. It is read aloud with the options as tappable answers. Ask one at a time, then stop and wait for the "[shephrd] Answer" message.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        alignmentId: { type: 'string' },
+        text: { type: 'string', description: 'One short question that reads well aloud.' },
+        options: { type: 'array', items: { type: 'string' }, description: '2–4 short answers when it is a choice.' },
+        expected: { type: 'number', description: 'How many questions you expect in total.' },
+      },
+      required: ['alignmentId', 'text'],
+    },
+    call: (a) => api('POST', '/alignment/question', a),
+  },
+  {
+    name: 'finish_alignment',
+    description: 'Close a Shephrd alignment interview after saving the answers, with one line saying where they went.',
+    inputSchema: { type: 'object', properties: { alignmentId: { type: 'string' }, outcome: { type: 'string' } }, required: ['alignmentId', 'outcome'] },
+    call: (a) => api('POST', '/alignment/finish', a),
+  },
+  {
+    name: 'book_meeting',
+    description:
+      'Put time on the user’s "Today with agents" calendar: `alignment` (a voice interview where you ask the questions), `review` (you give a status read-out), or `run` (Shephrd sends `prompt` to the agent at that time, e.g. a nightly fleet-sweep).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['alignment', 'review', 'run'] },
+        title: { type: 'string' },
+        subtitle: { type: 'string' },
+        startsAt: { type: 'string', description: 'ISO 8601 with offset, e.g. 2026-11-22T14:00:00-08:00.' },
+        durationMin: { type: 'number' },
+        prompt: { type: 'string', description: 'For run: the prompt to send. For alignment: what to align on.' },
+        recurrence: { type: 'string', description: 'FREQ=DAILY or FREQ=WEEKLY;BYDAY=MO,WE. Omit for once.' },
+        orchestrator: { ...PROJECT, description: 'Workspace agent only: book it with this Project agent. Omit for yourself.' },
+        chips: { type: 'array', items: { type: 'string' }, description: 'Up to 4 chips, e.g. ["PRD","Plan"].' },
+      },
+      required: ['kind', 'title', 'startsAt'],
+    },
+    call: (a) => api('POST', '/meetings', a),
+  },
+];
+
+function send(msg) {
+  process.stdout.write(`${JSON.stringify(msg)}\n`);
+}
+
+async function handle(req) {
+  switch (req.method) {
+    case 'initialize':
+      return {
+        protocolVersion: req.params?.protocolVersion ?? PROTOCOL,
+        capabilities: { tools: {} },
+        serverInfo: { name: 'shephrd', version: '0.1.0' },
+        instructions:
+          'Shephrd is the user’s dashboard over herdr. Call `hierarchy` to learn your level. Project agents: call `report_plan` whenever your plan, todos or PRs change. Workspace agents: supervise Projects with `read_agent` and `message_project`.',
+      };
+    case 'ping':
+      return {};
+    case 'tools/list':
+      return { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) };
+    case 'tools/call': {
+      const tool = TOOLS.find((t) => t.name === req.params?.name);
+      if (!tool) throw Object.assign(new Error(`Unknown tool ${req.params?.name}`), { code: -32602 });
+      try {
+        const out = await tool.call(req.params?.arguments ?? {});
+        // An agent's conversation reads best as itself; everything else as compact JSON.
+        const text = typeof out.text === 'string' && out.paneId ? `${out.paneId} (${out.mode}):\n${out.text}` : JSON.stringify(out);
+        return { content: [{ type: 'text', text }] };
+      } catch (err) {
+        // A tool failure is a result the model reads, not a protocol error.
+        return { content: [{ type: 'text', text: err.message }], isError: true };
+      }
+    }
+    default:
+      throw Object.assign(new Error(`Method not found: ${req.method}`), { code: -32601 });
+  }
+}
+
+/** Calls still answering; stdin closing must not cut them off. */
+const inflight = new Set();
+
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  let req;
+  try {
+    req = JSON.parse(line);
+  } catch {
+    return send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+  }
+  // Notifications (no id) need no answer.
+  if (req.id === undefined || req.id === null) return;
+  const done = handle(req).then(
+    (result) => send({ jsonrpc: '2.0', id: req.id, result }),
+    (err) => send({ jsonrpc: '2.0', id: req.id, error: { code: err.code ?? -32603, message: err.message } }),
+  );
+  inflight.add(done);
+  void done.finally(() => inflight.delete(done));
+});
+rl.on('close', () => void Promise.allSettled([...inflight]).then(() => process.exit(0)));
