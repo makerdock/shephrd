@@ -5,7 +5,7 @@ import type { PromptParser } from '../prompts/parse.ts';
 import { getTracker } from '../transcripts/claude.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
-import { Attention } from './attention.ts';
+import { Attention, prInfo } from './attention.ts';
 import { listRequests, recall, remember, requestForSession } from './ledger.ts';
 import { wireReports } from './reports.ts';
 import { listClosed, reopenSession } from './archive.ts';
@@ -136,6 +136,15 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
+  });
+
+  // PR status for the app's chat PR cards and chips. The same cached `gh pr view` the Needs-you feed reads (90 s TTL,
+  // refreshed by its minute rebuild), so this never adds a poll of its own. Only GitHub PR URLs reach `gh`.
+  r.get('/prs', async (req, res) => {
+    const raw = ([] as unknown[]).concat(req.query.url ?? []).map(String);
+    const urls = [...new Set(raw)].filter((u) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(u)).slice(0, 20);
+    const prs = await Promise.all(urls.map((u) => prInfo(u)));
+    res.json(prs.filter((p) => p !== null));
   });
 
   // ---- Closed Projects and Sessions (closing is reversible) ---------------------------------

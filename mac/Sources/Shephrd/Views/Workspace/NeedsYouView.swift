@@ -193,17 +193,7 @@ struct NeedsYouCard: View {
             Spacer()
             DismissSplitButton(item: item)
             if item.kind == .pr, item.actions.contains("merge") {
-                Button { onMerge(item) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "lock.fill").font(.system(size: 10))
-                        Text("Merge").font(Theme.font(13, .semibold))
-                    }
-                    .foregroundStyle(Theme.page)
-                    .padding(.horizontal, 14).padding(.vertical, 7)
-                    .background(Capsule().fill(Theme.textStrong))
-                }
-                .buttonStyle(.plain)
-                .help("Squash-merge after a confirmation")
+                MergeButton { onMerge(item) }
             } else if item.kind == .done || (item.kind == .pr && item.actions.contains("open")) {
                 Button { store.openAttention(item) } label: {
                     Text("Open").font(Theme.font(13, .semibold)).foregroundStyle(Theme.page)
@@ -275,7 +265,7 @@ struct PRMiniCard: View {
                 HStack(spacing: 6) {
                     if let checks = pr.checks { ChecksBadge(checks: checks) }
                     if pr.state == "draft" { Pill(text: "Draft", fill: .clear, color: Theme.text, size: 10.5, dashed: true) }
-                    if pr.state == "merged" { Pill(text: "Merged", fill: Theme.accent.opacity(0.15), color: Theme.accent, size: 10.5) }
+                    if pr.state == "merged" { Pill(text: "Merged", fill: Theme.merged.opacity(0.15), color: Theme.merged, size: 10.5) }
                     if pr.mergeable == false { Pill(text: "Conflicts", fill: Theme.destructive.opacity(0.14), color: Theme.destructive, size: 10.5) }
                 }
             }
@@ -297,12 +287,14 @@ struct PRMiniCard: View {
 
 struct ChecksBadge: View {
     var checks: String
+    /// With counts: "3 of 5 checks passing", "1 check failing", "2 checks pending".
+    var counts: AttentionPr.CheckCounts? = nil
     var body: some View {
         let (icon, color, label): (String, Color, String) = {
             switch checks {
-            case "passing": return ("checkmark.circle.fill", Theme.ok, "Checks passing")
-            case "failing": return ("xmark.circle.fill", Theme.destructive, "Checks failing")
-            default: return ("clock.fill", Theme.warning, "Checks pending")
+            case "passing": return ("checkmark.circle.fill", Theme.ok, counts.map { "\($0.passing) \($0.passing == 1 ? "check" : "checks") passing" } ?? "Checks passing")
+            case "failing": return ("xmark.circle.fill", Theme.destructive, counts.map { "\($0.failing) of \($0.passing + $0.failing + $0.pending) checks failing" } ?? "Checks failing")
+            default: return ("clock.fill", Theme.warning, counts.map { "\($0.pending) of \($0.passing + $0.failing + $0.pending) checks pending" } ?? "Checks pending")
             }
         }()
         HStack(spacing: 4) {

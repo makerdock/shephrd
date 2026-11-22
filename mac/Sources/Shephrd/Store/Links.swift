@@ -77,8 +77,6 @@ enum Links {
     /// `/a/b.ts:12`, `~/x/y.swift`, `/Users/me/code/repo`.
     static let pathPattern = try! NSRegularExpression(pattern: #"(?<![\w/.:~])(~?/(?:[\w.@+\-]+/)+[\w.@+\-]*[\w])(?::(\d+))?(?::\d+)?"#)
     static let urlPattern = try! NSRegularExpression(pattern: #"https?://[^\s<>()\[\]`"']+[^\s<>()\[\]`"'.,;:!?]"#)
-    /// A herdr tab or pane id the Workspace agent cites, `wH:tCC` / `w12Y:p15T`: shown as a chip with its name.
-    static let herdrIdPattern = try! NSRegularExpression(pattern: #"(?<![\w:/@])(w[A-Za-z0-9]{1,8}:[tp][A-Za-z0-9]{1,8})(?![\w:])"#)
     static let mentionPattern = try! NSRegularExpression(pattern: #"(?<![\w@])@([A-Za-z0-9][\w\-.]*[\w])"#)
     static let prPattern = try! NSRegularExpression(pattern: #"https://github\.com/[\w.\-]+/[\w.\-]+/pull/\d+"#)
 
@@ -171,6 +169,8 @@ extension AppStore {
             if let path = q.first(where: { $0.name == "path" })?.value {
                 Links.openFile(path, line: q.first(where: { $0.name == "line" })?.value.flatMap(Int.init))
             }
+        case "pr":
+            openPR(url)
         case "mention":
             if let o = mentionTarget(id) { jump(to: o.id) } else { toast = "No project @\(id)" }
         default:
@@ -214,15 +214,30 @@ extension AppStore {
 
     func title(of o: Orchestrator) -> String { plan(for: o)?.title ?? o.displayName }
 
-    /// Turns plain text into an AttributedString with markdown, then links file paths, bare URLs and `@project` mentions.
+    /// Turns plain text into an AttributedString with markdown, links file paths, bare URLs and `@project` mentions,
+    /// and draws Session and PR references as tinted runs. Chat messages use `chatSegments` + `ChipText` instead, which
+    /// draw those references as real chips.
     func linkified(_ text: String) -> AttributedString {
-        let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        var attr = (try? AttributedString(markdown: text, options: opts)) ?? AttributedString(text)
-        let plain = String(attr.characters)
+        var out = AttributedString()
+        for s in chatSegments(text) {
+            switch s {
+            case .text(let a): out += a
+            case .chip(let c):
+                var a = ChipText.chipString(c, size: 14.5)
+                a.backgroundColor = Theme.ink4
+                out += a
+            }
+        }
+        return out
+    }
+
+    /// Links file paths, bare URLs and `@project` mentions in markdown-parsed text, outside `excluding` (chips).
+    func applyLinks(_ attr: inout AttributedString, plain: String, excluding: [NSRange]) {
         let ns = plain as NSString
         let full = NSRange(location: 0, length: ns.length)
 
         func apply(_ range: NSRange, _ url: URL) {
+            if excluding.contains(where: { NSIntersectionRange($0, range).length > 0 }) { return }
             guard let r = Range(range, in: plain),
                   let lower = AttributedString.Index(r.lowerBound, within: attr),
                   let upper = AttributedString.Index(r.upperBound, within: attr) else { return }
@@ -245,24 +260,7 @@ extension AppStore {
             let token = ns.substring(with: m.range(at: 1))
             if let o = mentionTarget(token) { apply(m.range, Links.orchestrator(o.id)) }
         }
-        // Tab and pane ids → a chip with the name that opens it. Last, and back to front: it changes the text's length.
-        for m in Links.herdrIdPattern.matches(in: plain, range: full).reversed() {
-            let id = ns.substring(with: m.range(at: 1))
-            guard let (name, url) = herdrTarget(id), let r = Range(m.range, in: plain) else { continue }
-            let start = plain.distance(from: plain.startIndex, to: r.lowerBound)
-            let count = plain.distance(from: r.lowerBound, to: r.upperBound)
-            let lower = attr.characters.index(attr.startIndex, offsetBy: start)
-            let upper = attr.characters.index(lower, offsetBy: count)
-            if attr[lower..<upper].runs.contains(where: { $0.link != nil }) { continue }
-            let label = name.count > 36 ? String(name.prefix(35)) + "…" : name
-            var chip = AttributedString("\u{2009}\(label)\u{2009}")
-            chip.link = url
-            chip.backgroundColor = Theme.ink4
-            chip.foregroundColor = Theme.textStrong
-            chip.font = Theme.font(13, .medium)
-            attr.replaceSubrange(lower..<upper, with: chip)
-        }
-        return attr
+        // Tab and pane ids become chips (`chatSegments`, `ChatRefs.sessionIdPattern`), not links.
     }
 
     /// The name and link for a herdr tab id (its Project) or pane id (its agent, or a Worker), if it is in the fleet.

@@ -440,6 +440,18 @@ struct AttentionPr: Codable, Hashable, Sendable {
     var mergeable: Bool?
     /// The branch it merges into.
     var base: String?
+    /// The branch it merges from.
+    var head: String? = nil
+    /// Checks by outcome; nil when there are no checks (`checks` summarises these).
+    var checkCounts: CheckCounts? = nil
+    /// Last update on GitHub, ms epoch.
+    var updatedAt: Double? = nil
+
+    struct CheckCounts: Codable, Hashable, Sendable {
+        var passing: Int
+        var failing: Int
+        var pending: Int
+    }
 }
 
 /// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.

@@ -34,6 +34,7 @@ enum DemoData {
         // Open on the PR card, the one shaped like the design reference.
         store.attentionCurrent["wA"] = "pr:Capacitr-Inc/capacitr-app#2477"
         store.requests["wA"] = requestRecords()
+        store.prStatus = prStatus()
         store.demoCards = cards()
     }
 
@@ -234,6 +235,10 @@ enum DemoData {
                 msg("w6", .assistant, "Started **Price alerts for signals** in its own worktree, and asked Share links staging to add the revoke button to wave 4.", 6.8),
                 msg("w7", .user, "[report] Session \"Share links staging\" (wA:share, fleet/share-links) finished its turn. Its last message: Wave 3 merged; revoke button queued for wave 4.", 3),
                 msg("w8", .user, "[report] Session \"Feed ranking v2\" (wA:feed, fleet/feed-ranking-v2) opened PR #2477.", 2),
+                // Chips: a parenthesised Session id, PR numbers (one with a thousands separator), and code that stays code.
+                msg("w9", .assistant, "I sent those changes to the Feed ranking session (Feed ranking v2): it opened PR #2,477 and it's green. The Island fix from [Share links staging] landed as #423; **#424** is next. Text in code stays text: `gh pr view #424`, and `#fff` is a colour.", 1.5,
+                    prUrl: "https://github.com/Capacitr-Inc/capacitr-app/pull/2477"),
+                msg("w10", .assistant, "Merged: (PR #423) is in main.", 1, prUrl: "\(repo)/pull/423"),
             ],
             "wA:share.lead": [
                 msg("s1", .assistant, "Wave 3 is running. Island fix merged as **#423**, Scan details is at 14 of 22 checks, and Devin is reading #424.", 9, prUrl: "\(repo)/pull/423"),
@@ -245,6 +250,21 @@ enum DemoData {
                 msg("c1", .assistant, "The schema fix is in. Before I run the migration: do you want me to backfill the 41,208 old rows, or only fix new writes?", 18),
             ],
         ]
+    }
+
+    /// Live PR status as `GET /prs` returns it: one open and green (Merge shows), one merged.
+    private static func prStatus() -> [String: AttentionPr] {
+        let open = AttentionPr(url: "https://github.com/Capacitr-Inc/capacitr-app/pull/2477", number: 2477, repo: "Capacitr-Inc/capacitr-app",
+                               title: "fix(mobile): calm Identity layout while keyboard is open", additions: 104, deletions: 18,
+                               author: "Utkarshbhimte", state: "open", checks: "passing", reviewDecision: "APPROVED", mergeable: true,
+                               base: "main", head: "fleet/feed-ranking-v2", checkCounts: .init(passing: 9, failing: 0, pending: 0),
+                               updatedAt: ago(minutes: 4))
+        let merged = AttentionPr(url: "\(repo)/pull/423", number: 423, repo: "capacitr/capacitr-app",
+                                 title: "Fix share sheet under the Dynamic Island", additions: 86, deletions: 21,
+                                 author: "Utkarshbhimte", state: "merged", checks: "passing", reviewDecision: "APPROVED", mergeable: nil,
+                                 base: "main", head: "fleet/share-links-island", checkCounts: .init(passing: 22, failing: 0, pending: 0),
+                                 updatedAt: ago(minutes: 6))
+        return [open.url: open, merged.url: merged]
     }
 
     private static func cards() -> [String: [ChatCard]] {

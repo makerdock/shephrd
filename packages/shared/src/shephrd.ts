@@ -273,6 +273,12 @@ export interface AttentionPr {
   mergeable: boolean | null;
   /** The branch it merges into (`main`). */
   base?: string | null;
+  /** The branch it merges from. */
+  head?: string | null;
+  /** Checks by outcome, or null when there are no checks. `checks` is the summary of these. */
+  checkCounts?: { passing: number; failing: number; pending: number } | null;
+  /** Last update on GitHub, ms epoch. */
+  updatedAt?: number | null;
 }
 
 // ---- Closed Sessions: closing is reversible ----------------------------------------------

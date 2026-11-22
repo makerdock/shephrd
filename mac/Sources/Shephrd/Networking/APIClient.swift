@@ -47,6 +47,11 @@ struct APIClient: Sendable {
         return req
     }
 
+    /// `GET /prs?url=…`: PR status from the server's cached `gh pr view` (the Needs-you feed's own source).
+    func prs(_ urls: [String]) async throws -> [AttentionPr] {
+        try await send(DefaultEmpty<AttentionPr>.self, "GET", "prs", query: urls.map { URLQueryItem(name: "url", value: $0) }).wrappedValue
+    }
+
     func send<T: Decodable>(_ type: T.Type, _ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil,
                             timeout: TimeInterval = APIClient.timeout) async throws -> T {
         let data = try await raw(method, path, query: query, body: body, timeout: timeout)

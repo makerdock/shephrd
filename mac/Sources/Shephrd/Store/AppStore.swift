@@ -49,6 +49,10 @@ final class AppStore {
     var answering: Set<String> = []
     @ObservationIgnored var answeredAt: [String: Date] = [:]
     var workers: [String: [WorkerContent]] = [:]
+    /// Live PR status by URL (`GET /prs`, and every `attention` list's PRs): the chat's PR cards and chip popovers.
+    var prStatus: [String: AttentionPr] = [:]
+    /// When each `prStatus` entry was last read, so a card re-reads it at most once a minute.
+    var prStatusAt: [String: Date] = [:]
     // MARK: Coverage
     /// The JSON of the latest `state` event, for the self-check's raw counts.
     @ObservationIgnored var lastStateJSON: Data?

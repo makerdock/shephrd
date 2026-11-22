@@ -19,5 +19,12 @@ let package = Package(
             // and strict Sendable checking adds noise without catching anything real here.
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        // `swift test`: pure parsers (ChatRefs) tested through `@testable import Shephrd`.
+        .testTarget(
+            name: "ShephrdTests",
+            dependencies: ["Shephrd"],
+            path: "Tests/ShephrdTests",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
     ]
 )

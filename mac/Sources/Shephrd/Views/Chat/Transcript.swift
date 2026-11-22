@@ -164,9 +164,9 @@ struct MessageView: View {
         case .assistant, .unknown:
             VStack(alignment: .leading, spacing: 12) {
                 if !message.text.isEmpty {
-                    MarkdownText(text: message.text).frame(maxWidth: 620, alignment: .leading)
+                    MarkdownText(text: message.text, workspaceId: orchestrator?.workspaceId).frame(maxWidth: 620, alignment: .leading)
                 }
-                ForEach(prLinks, id: \.self) { url in PRChip(url: url, orchestrator: orchestrator) }
+                ForEach(prLinks, id: \.self) { url in PRCard(url: url, orchestrator: orchestrator) }
                 ForEach(store.demoCards[message.id] ?? [], id: \.self) { card in ChatCardView(card: card) }
             }
         }
@@ -226,13 +226,16 @@ struct MarkdownText: View {
     var text: String
     var size: CGFloat = 14.5
     var color: Color = Theme.textStrong
+    /// The Workspace PR numbers resolve in (`#32` → that Workspace's PR); the selected one when nil.
+    var workspaceId: String? = nil
 
     var body: some View {
-        Text(store.linkified(text))
+        // Session and PR references become chips (ChatChips.swift); the rest is one selectable Text.
+        ChipText(segments: store.chatSegments(text, workspaceId: workspaceId), size: size, color: color)
             .font(Theme.font(size))
             .foregroundStyle(color)
             .lineSpacing(5)
-            .textSelection(.enabled)
+            // Selection lives on ChipText's top layer (see ChipText).
             .fixedSize(horizontal: false, vertical: true)
             .tint(Theme.accent)
     }

@@ -263,40 +263,7 @@ struct ReplyBar: View {
 
 // MARK: - Chips and cards
 
-/// A PR link as a chip: "Fix share sheet under the Dynamic Island   #423 merged".
-struct PRChip: View {
-    @Environment(AppStore.self) private var store
-    var url: String
-    var orchestrator: Orchestrator?
-
-    private var number: Int? { url.split(separator: "/").last.flatMap { Int($0) } }
-    private var pr: PullRequest? {
-        guard let number, let o = orchestrator, let plan = store.plan(for: o) else { return nil }
-        return plan.pullRequests.first { $0.number == number } ?? (plan.finalPr?.number == number ? plan.finalPr : nil)
-    }
-    private var merged: Bool {
-        guard let pr else { return false }
-        return pr.state == .merged || pr.detail?.lowercased().hasPrefix("merged") == true
-    }
-
-    var body: some View {
-        Button { if let u = URL(string: url) { NSWorkspace.shared.open(u) } } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "arrow.triangle.pull").font(.system(size: 11)).foregroundStyle(Theme.icon)
-                Text(pr?.title ?? "Pull request").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
-                Spacer(minLength: 12)
-                if let number {
-                    Text("#\(number)\(merged ? " merged" : (pr.map { " \($0.state.rawValue)" } ?? ""))")
-                        .font(Theme.font(12.5)).foregroundStyle(Theme.text)
-                }
-            }
-            .padding(.horizontal, 14).padding(.vertical, 11)
-            .frame(maxWidth: 620)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
-        }
-        .buttonStyle(.plain)
-    }
-}
+// The PR under a message is `PRCard` (PRCard.swift).
 
 // MARK: - Cards
 
