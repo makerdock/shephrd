@@ -304,6 +304,8 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     var ts: Double
     var tools: [ToolCall]?
     var prUrl: String?
+    /// `text` split into markdown and validated rich UI blocks (RichUI.swift); nil when the text has none.
+    var rich: [RichSegment]?
 }
 
 enum ChannelContent: Decodable, Hashable, Sendable {
