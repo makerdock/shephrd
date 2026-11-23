@@ -24,6 +24,7 @@ import { updateFor, type LastCheck, type Update } from './feed/updates.ts';
 import { StalledGate, UPDATE_TEXT_TIMEOUT_MS, stalledPrompt, updatePrompt, updateText, wakeLabel } from './pa/wake.ts';
 import { allTrackers, dropTracker, getTracker, type TranscriptTracker } from './transcripts/claude.ts';
 import { dropOpencodeTracker, getOpencodeTracker, opencodePanes, type OpencodeTracker } from './transcripts/opencode.ts';
+import { syncProjectItem } from './store/list-items.ts';
 import { allPlans } from './store/plans.ts';
 import type { TranscriptState } from './audit.ts';
 import type { HerdrAgent } from './herdr/types.ts';
@@ -237,6 +238,8 @@ export class Fleet extends EventEmitter implements CheckSource {
     if (this.workspaceAgentState) for (const ws of workspaces) ws.workspaceAgent = this.workspaceAgentState(ws.id);
     if (this.closedSessions) for (const ws of workspaces) ws.closedSessions = this.closedSessions(ws.id);
     if (this.sessionPhase) for (const ws of workspaces) for (const o of ws.orchestrators) if (o.level === 'project') o.phase = this.sessionPhase(o);
+    // Each Project as a todo-list item: completion recorded once, archive state, progress from its children.
+    for (const ws of workspaces) for (const o of ws.orchestrators) if (o.level === 'project') Object.assign(o, syncProjectItem(o));
     this.state.workspaces = workspaces;
     const ids = new Set(workspaces.flatMap((ws) => ws.orchestrators.map((o) => o.id)));
     this.bootOrchestrators ??= ids;

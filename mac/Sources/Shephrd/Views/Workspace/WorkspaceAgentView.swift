@@ -124,8 +124,8 @@ struct WorkspaceRightColumn: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     NeedsYouView(workspace: workspace).id("needs-you")
-                    ProjectsList(workspace: workspace, collapsed: $projectsCollapsed)
-                    ClosedSessionsList(workspace: workspace)
+                    // Projects, Sessions and closed ones as one nested todo list, Archived below (TodoListView.swift).
+                    TodoList(workspace: workspace, collapsed: $projectsCollapsed)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 24)
@@ -215,6 +215,7 @@ enum ProjectSummary {
     }
 }
 
+// Superseded by `TodoList` (TodoListView.swift); no longer shown. Kept until the old rows are removed on purpose.
 /// "Projects · Each has its own agent", collapsible. Sessions carry their branch.
 struct ProjectsList: View {
     @Environment(AppStore.self) private var store
@@ -282,6 +283,7 @@ struct ProjectRow: View {
     }
 }
 
+// Superseded by `TodoList`: closed ones are done items of the list, archived ones sit in its Archived section.
 /// "Closed · Reopen any": Projects and Sessions that were closed (by you, the Workspace agent, or automatically once
 /// their PR merged to main). Reopen starts the same conversation again in a new tab at the same folder. Collapsed by
 /// default; hidden when there are none.

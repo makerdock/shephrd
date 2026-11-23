@@ -112,7 +112,7 @@ enum DemoData {
         let ws = waves.enumerated().map { i, w -> Wave in
             let todos = (0..<w.2).map { k -> Todo in
                 n += 1
-                return todo("\(id)-\(n)", "Todo \(n)", k < w.1 ? .merged : (w.0 == .running && k == w.1 ? .running : .queued))
+                return todo("t\(n)", "Todo \(n)", k < w.1 ? .merged : (w.0 == .running && k == w.1 ? .running : .queued))
             }
             return Wave(n: i + 1, summary: "Wave \(i + 1)", status: w.0, note: nil, todos: todos)
         }
@@ -120,29 +120,76 @@ enum DemoData {
                            waves: ws, pullRequests: [], finalPr: nil, startedAt: ago(minutes: 90), updatedAt: now)
     }
 
+    /// Completion times on merged todos and waves (what the server stamps), spaced `step` minutes apart ending `endAgo` minutes ago.
+    private static func stamped(_ plan: ProjectPlan, endAgo: Double, step: Double = 7) -> ProjectPlan {
+        var p = plan
+        let merged = p.waves.flatMap(\.todos).filter { $0.status == .merged }.count
+        var k = 0
+        for wi in p.waves.indices {
+            for ti in p.waves[wi].todos.indices where p.waves[wi].todos[ti].status == .merged {
+                p.waves[wi].todos[ti].completedAt = ago(minutes: endAgo + Double(merged - 1 - k) * step)
+                k += 1
+            }
+            if p.waves[wi].status == .merged { p.waves[wi].completedAt = p.waves[wi].todos.compactMap(\.completedAt).max() }
+        }
+        return p
+    }
+
+    /// The todo list's children counts, as the server builds them (`itemProgress`).
+    private static func withItem(_ o: Orchestrator, completedAt: Double? = nil, archivedAt: Double? = nil) -> Orchestrator {
+        var o = o
+        o.completedAt = completedAt
+        o.archivedAt = archivedAt
+        if let plan = o.plan, plan.totalCount > 0 { o.progress = ItemProgress(done: plan.doneCount, total: plan.totalCount) }
+        else if !o.spawned.isEmpty { o.progress = ItemProgress(done: o.spawned.filter { $0.status == .done }.count, total: o.spawned.count) }
+        return o
+    }
+
+    /// Closed tabs as list items: one done yesterday (still in the list), two archived.
+    private static func closedSessions() -> [ClosedSession] {
+        func closed(_ id: String, _ name: String, branch: String?, closedAgo: Double, archivedAgo: Double?, auto: Bool, plan: ProjectPlan?) -> ClosedSession {
+            let closedAt = ago(minutes: closedAgo)
+            return ClosedSession(id: "cs_\(id)", workspaceId: "wA", name: name, orchestratorId: "wA:\(id)", agentKind: "claude", agentSessionId: nil,
+                                 cwd: "~/code/capacitr-app", branch: branch, isWorktree: branch != nil, worktreeKept: false, kept: [], requestId: nil,
+                                 kind: "feature", prs: [], reason: auto ? "PR merged to main" : "Closed by you", auto: auto, closedAt: closedAt,
+                                 completedAt: closedAt, archivedAt: archivedAgo.map { ago(minutes: $0) },
+                                 progress: plan.map { ItemProgress(done: $0.doneCount, total: $0.totalCount) }, plan: plan)
+        }
+        let walletPlan = stamped(simplePlan("wA:wallet", "Wallet connect retry", status: .done, waves: [(.merged, 3, 3)]), endAgo: 26 * 60)
+        return [
+            closed("wallet", "Wallet connect retry", branch: "fix/wallet-connect-retry", closedAgo: 26 * 60, archivedAgo: nil, auto: true, plan: walletPlan),
+            closed("onboard", "Onboarding copy pass", branch: "feat/onboarding-copy", closedAgo: 3 * 24 * 60, archivedAgo: 2 * 24 * 60, auto: true, plan: nil),
+            closed("pricing", "Pricing page A/B", branch: "feat/pricing-ab", closedAgo: 9 * 24 * 60, archivedAgo: 40, auto: false, plan: nil),
+        ]
+    }
+
     private static func workspaces() -> [Workspace] {
-        var levantoPlan = simplePlan("wA:levanto", "Levanto gate verdicts", status: .done, waves: [(.merged, 2, 2), (.merged, 2, 2)])
+        var levantoPlan = stamped(simplePlan("wA:levanto", "Levanto gate verdicts", status: .done, waves: [(.merged, 2, 2), (.merged, 2, 2)]), endAgo: 35)
+        levantoPlan.completedAt = ago(minutes: 35)
         levantoPlan.finalPr = PullRequest(number: 401, title: "Levanto gate verdicts", url: "\(repo)/pull/401", detail: nil, state: .merged, additions: nil, deletions: nil)
         let capacitr = Workspace(
             id: "wA", name: "capacitr-app", root: "~/code/capacitr-app",
-            orchestrators: [
+            orchestrators: ([
                 orch("wA:share", "wA", "Share links staging", .working,
                      spawned: [worker("wA:share.w2", "Show scan details on the shared signal", .working),
                                worker("wA:share.w3", "Review the wave 3 pull requests", .idle, kind: "devin")],
-                     plan: sharePlan(), branch: "fleet/share-links"),
+                     plan: stamped(sharePlan(), endAgo: 6), branch: "fleet/share-links"),
                 orch("wA:coinbase", "wA", "Coinbase schema fix", .blocked, needsYou: true,
                      plan: simplePlan("wA:coinbase", "Coinbase schema fix", status: .running, waves: [(.running, 1, 3)]),
                      lastActivity: 18, verdictFact: "backfill question"),
                 orch("wA:feed", "wA", "Feed ranking v2", .working,
                      spawned: [worker("wA:feed.w1", "Rank by freshness", .working)],
-                     plan: simplePlan("wA:feed", "Feed ranking v2", status: .running, waves: [(.merged, 6, 6), (.running, 3, 5), (.queued, 0, 3)]),
+                     plan: stamped(simplePlan("wA:feed", "Feed ranking v2", status: .running, waves: [(.merged, 6, 6), (.running, 3, 5), (.queued, 0, 3)]), endAgo: 12, step: 11),
                      branch: "fleet/feed-ranking-v2"),
                 orch("wA:levanto", "wA", "Levanto gate verdicts", .done, plan: levantoPlan),
                 orch("wA:candle", "wA", "Candle chart polish", .idle,
                      plan: ProjectPlan(orchestratorId: "wA:candle", workspaceId: "wA", title: "Candle chart polish", status: .draft,
                                        branch: nil, prd: nil, prdUrl: nil, waves: [], pullRequests: [], finalPr: nil, startedAt: nil, updatedAt: now)),
-            ],
-            workspaceAgentId: nil, workspaceAgent: agentState(), profile: nil
+            ] as [Orchestrator]).map { o in
+                // Levanto finished 35 minutes ago and is still in the list, checked, until archived.
+                o.id == "wA:levanto" ? withItem(o, completedAt: ago(minutes: 35)) : withItem(o)
+            },
+            workspaceAgentId: nil, workspaceAgent: agentState(), closedSessions: closedSessions(), profile: nil
         )
         let contracts = Workspace(id: "wB", name: "capacitr-contracts", root: nil, orchestrators: [
             orch("wB:vault", "wB", "Vault upgrade", .working),

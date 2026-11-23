@@ -9,6 +9,7 @@ import { Attention } from './attention.ts';
 import { listRequests, recall, remember, requestForSession } from './ledger.ts';
 import { wireReports } from './reports.ts';
 import { listClosed, reopenSession } from './archive.ts';
+import { archiveItem, unarchiveItem } from '../store/list-items.ts';
 import { Activity } from './activity.ts';
 import { Routines, addRoutine, listRoutines } from './routines.ts';
 
@@ -153,6 +154,46 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
+  });
+
+  // ---- The todo list: archive done Projects and Sessions (list-items.ts) -----------------------
+  /** The Workspace a list item (a live tab or a closed one, by tab id) belongs to. */
+  const itemWorkspace = (orchestratorId: string): string | null => {
+    const live = fleet.orchestrators().find((o) => o.id === orchestratorId);
+    if (live) return live.workspaceId;
+    for (const w of fleet.state.workspaces) if (w.closedSessions.some((c) => c.orchestratorId === orchestratorId)) return w.id;
+    return null;
+  };
+  const republish = async () => {
+    await fleet.sync().catch(() => {});
+    fleet.publishStateSoon();
+  };
+
+  r.post('/projects/:id/archive', async (req, res) => {
+    const id = String(req.params.id);
+    const workspaceId = itemWorkspace(id);
+    if (!workspaceId) return void res.status(404).json({ error: 'No such Project or Session' });
+    const times = archiveItem(id, workspaceId);
+    await republish();
+    res.json({ ok: true, ...times });
+  });
+
+  r.post('/projects/:id/unarchive', async (req, res) => {
+    const id = String(req.params.id);
+    if (!itemWorkspace(id)) return void res.status(404).json({ error: 'No such Project or Session' });
+    const times = unarchiveItem(id);
+    await republish();
+    res.json({ ok: true, ...times });
+  });
+
+  r.post('/workspaces/:id/archive-done', async (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    const done = [...w.orchestrators.filter((o) => o.level === 'project'), ...w.closedSessions].filter((i) => i.completedAt && !i.archivedAt);
+    const ids = [...new Set(done.map((i) => ('orchestratorId' in i ? i.orchestratorId : i.id)))];
+    for (const id of ids) archiveItem(id, w.id);
+    await republish();
+    res.json({ ok: true, archived: ids.length });
   });
 
   // ---- Session-side tools (shephrd MCP server in each Session's Claude Code) -----------------

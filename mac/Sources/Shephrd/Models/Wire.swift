@@ -171,6 +171,11 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     var session: SessionInfo?
     /// Whose turn it is (server `workspace-agent/phase.ts`). Absent on older servers.
     var phase: SessionPhase?
+    /// Its todo-list item (`ListItemFields`, server `store/list-items.ts`): when it became done, when you archived it,
+    /// and done/total of its children. Absent on older servers.
+    var completedAt: Double?
+    var archivedAt: Double?
+    var progress: ItemProgress?
 
     var isWorkspaceAgent: Bool { level == .workspace }
     var lead: Agent? { agents.first }
@@ -464,6 +469,17 @@ struct ClosedSession: Codable, Hashable, Identifiable, Sendable {
     /// Closed automatically, because its PR merged to main.
     var auto: Bool
     var closedAt: Double
+    /// Its todo-list item: closing counts as done. `plan` is the last one it reported, so its sub-todos still show.
+    var completedAt: Double?
+    var archivedAt: Double?
+    var progress: ItemProgress?
+    var plan: ProjectPlan?
+}
+
+/// Done / total of a list item's children (plan todos, else live Workers).
+struct ItemProgress: Codable, Hashable, Sendable {
+    var done: Int
+    var total: Int
 }
 
 struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
@@ -548,6 +564,8 @@ struct Todo: Codable, Hashable, Identifiable, Sendable {
     var paneId: String?
     var pr: Int?
     var meta: String?
+    /// When a report first marked it merged (server-stamped).
+    var completedAt: Double?
 }
 
 enum WaveStatus: String, LenientEnum {
@@ -561,6 +579,7 @@ struct Wave: Codable, Hashable, Identifiable, Sendable {
     var status: WaveStatus
     var note: String?
     @DefaultEmpty var todos: [Todo] = []
+    var completedAt: Double?
     var id: Int { n }
 }
 
@@ -598,6 +617,7 @@ struct ProjectPlan: Codable, Hashable, Sendable {
     var finalPr: PullRequest?
     var startedAt: Double?
     var updatedAt: Double?
+    var completedAt: Double?
 
     var allTodos: [Todo] { waves.flatMap(\.todos) }
     var doneCount: Int { allTodos.filter { $0.status == .merged }.count }

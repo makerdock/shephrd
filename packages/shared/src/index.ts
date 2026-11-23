@@ -5,7 +5,7 @@
 
 export { REVIVE_REQUEST } from './revive.ts';
 export type * from './shephrd.ts';
-import type { AgentLevel, ClosedSession, ProjectPlan, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
+import type { AgentLevel, ClosedSession, ListItemFields, ProjectPlan, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 
@@ -50,7 +50,7 @@ export interface SpawnedAgent {
   topic: string;
 }
 
-export interface Orchestrator {
+export interface Orchestrator extends ListItemFields {
   /** herdr tab id, e.g. `wH:t85`. The channel id. */
   id: string;
   workspaceId: string;

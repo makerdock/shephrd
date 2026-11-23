@@ -354,7 +354,7 @@ export class WorkspaceAgent {
         lines.push(`    · ${Math.max(0, Math.round((Date.now() - l.at) / 60_000))}m ago${l.who === 'worker' ? ' (worker)' : ''}: ${l.text}`);
       }
     }
-    const closed = listClosed(ws.id, 8);
+    const closed = listClosed(ws.id, 8).slice(0, 8);
     if (closed.length) {
       lines.push('', `## Recently closed (reopen_session)`);
       for (const c of closed) lines.push(`- ${c.id} "${c.name}"${c.branch ? ` ${c.branch}` : ''} · closed ${Math.round((Date.now() - c.closedAt) / 60_000)}m ago${c.auto ? ' automatically' : ''}: ${c.reason}${c.worktreeKept ? ` · worktree kept (${c.kept.join(', ')})` : ''}`);

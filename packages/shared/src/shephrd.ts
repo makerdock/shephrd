@@ -34,6 +34,11 @@ export interface Todo {
   pr: number | null;
   /** Right-aligned meta: "12m", "Queued", "3m". */
   meta: string | null;
+  /**
+   * When a `report_plan` first marked it `merged` (server-stamped, kept across repeat reports, cleared if it leaves
+   * `merged`). Absent on plans stored before completion times.
+   */
+  completedAt?: number | null;
 }
 
 export interface Wave {
@@ -45,6 +50,8 @@ export interface Wave {
   /** "Starts when wave 3 merges". */
   note: string | null;
   todos: Todo[];
+  /** When a report first marked the wave `merged` (same rules as `Todo.completedAt`). */
+  completedAt?: number | null;
 }
 
 export interface PullRequest {
@@ -78,6 +85,22 @@ export interface ProjectPlan {
   finalPr: PullRequest | null;
   startedAt: number | null;
   updatedAt: number;
+  /** When a report first set `status: done` (same rules as `Todo.completedAt`). */
+  completedAt?: number | null;
+}
+
+/**
+ * A Project or Session as an item of the Workspace's todo list (the right column of the Workspace agent tab). Kept in
+ * `shephrd.db` by tab id (`server/src/store/list-items.ts`), so it outlives the tab: a done item stays in the list,
+ * checked, until you archive it, even after its tab was closed automatically.
+ */
+export interface ListItemFields {
+  /** When it became done (its plan reported `done`, its run was judged done, or it was closed). Recorded once; cleared if it starts working again. */
+  completedAt?: number | null;
+  /** When you archived it (it moves to the Archived section); null while it is in the list. */
+  archivedAt?: number | null;
+  /** Done / total of its children: plan todos (merged = done), else its live Workers. */
+  progress?: { done: number; total: number };
 }
 
 // ---- Calendar: meetings with agents --------------------------------------------
@@ -307,6 +330,11 @@ export interface ClosedSession {
   /** Closed automatically (its PRs merged to main). */
   auto: boolean;
   closedAt: number;
+  /** Its list item (closing counts as done), and the last plan it reported so its sub-todos still show. */
+  completedAt?: number | null;
+  archivedAt?: number | null;
+  progress?: { done: number; total: number };
+  plan?: ProjectPlan | null;
 }
 
 /**

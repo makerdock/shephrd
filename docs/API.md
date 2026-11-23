@@ -119,6 +119,28 @@ Closing never asks and never loses work. Before anything is closed, `closeSessio
 
 The Workspace agent's tools are `close_session` (no approval) and `reopen_session`. Its context lists "Recently closed".
 
+## The todo list: done and archived Projects and Sessions
+
+The right column lists every Project and Session as a todo item (`server/src/store/list-items.ts`, table `list_items`, keyed
+by tab id so it outlives the tab). `Orchestrator` and `ClosedSession` carry `completedAt`, `archivedAt` and `progress`
+(`{ done, total }` of its plan todos, merged = done; with no todos, its live Workers). A closed one also carries its last
+`plan`, and closing counts as done (`completedAt` = `closedAt` unless it was done earlier).
+
+- **Done** (`completedAt`) is recorded once, the first time a live Project is not working or waiting on you and its plan says
+  `done`, its final PR merged, or its Status check judged the run done. A turn ending is not done. Repeats keep the first
+  time; it is cleared only if the Project starts working again or needs you again (which also un-archives it).
+- **Plan items**: `report_plan` stamps `completedAt` on each todo the first time it is `merged`, on each wave the first time it
+  is `merged`, and on the plan the first time it is `done`. Repeat reports keep the time; leaving done clears it.
+- **Archive**: done items stay in the list, checked, until you archive them. Closing a tab (by hand or automatically once
+  its work is delivered) never archives its item. Each Workspace in `/state` lists every closed one not archived (up to 100)
+  and the newest 25 archived ones in `closedSessions`. Projects closed before the list existed start archived.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| POST | `/api/projects/:tabId/archive` | | `{ ok, completedAt, archivedAt }`. Works for a live tab or a closed one (by its `orchestratorId`); archiving twice keeps the first time. 404 if unknown. |
+| POST | `/api/projects/:tabId/unarchive` | | `{ ok, completedAt, archivedAt: null }`. Restores it to the list; `completedAt` stays. |
+| POST | `/api/workspaces/:id/archive-done` | | `{ ok, archived }`: archives every done item of the Workspace that isn't archived yet. |
+
 ### Ship it or drop it (Workspace agent mode)
 
 Work is never parked. `close_session` refuses when a worktree has uncommitted or unpushed work. The Workspace agent then either gets the work committed, pushed and PR'd, or closes the session with `discard: true` (force-removes the worktree; committed work stays on its local branch). `merge_pr` squash-merges on the remote, and only when the PR is open, not a draft, mergeable, and its checks are green or absent. Every 5 minutes, and 30 s after start, `Attention.sweep()` sends each Workspace agent one `[sweep]` report. It lists Projects that have been quiet for 10 min or more and are stuck short of done: a draft PR, failing checks, conflicts, a green PR ready to merge, uncommitted or unpushed work with no PR, or idle for over an hour with nothing to ship. The same fact is repeated at most every 2 h.
