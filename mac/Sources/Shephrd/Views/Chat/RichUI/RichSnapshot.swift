@@ -6,6 +6,7 @@ import SwiftUI
 /// - `rich-example.png`: the prod DB change reply, as `MessageView` draws it in the thread.
 /// - `rich-gallery.png`: one of each catalog component, plus an invalid block, a pending block and an unknown node.
 /// - `rich-<n>-<type>.png`: each gallery block on its own.
+/// With `--messages <file.json>` it instead decodes that `ChatMessage[]` (server output) and renders `<file>.png`.
 @MainActor
 enum RichSnapshot {
     static func renderAndExit(to dir: String) -> Never {
@@ -17,6 +18,24 @@ enum RichSnapshot {
 
         let now = Date().timeIntervalSince1970 * 1000
         var ok = true
+
+        // `--messages <file.json>`: a `ChatMessage[]` the server produced (e.g. `withRich` output), decoded with the
+        // app's own Codable mirrors and drawn as the thread: the end-to-end check of the wire format.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "--messages"), i + 1 < args.count {
+            do {
+                let data = try Data(contentsOf: URL(fileURLWithPath: args[i + 1]))
+                let messages = try JSONDecoder().decode([ChatMessage].self, from: data)
+                let name = ((args[i + 1] as NSString).lastPathComponent as NSString).deletingPathExtension
+                ok = write(RichSnapshotColumn { TranscriptView(messages: messages) }, store: store,
+                           to: url.appendingPathComponent("\(name).png"))
+            } catch {
+                FileHandle.standardError.write(Data("render-rich: \(error)\n".utf8))
+                ok = false
+            }
+            exit(ok ? 0 : 1)
+        }
+
         let example = RichDemo.messages(at: now)
         ok = write(RichSnapshotColumn { TranscriptView(messages: example) }, store: store, to: url.appendingPathComponent("rich-example.png")) && ok
 
