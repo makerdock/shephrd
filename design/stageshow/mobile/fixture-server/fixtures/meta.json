@@ -1,0 +1,4 @@
+{
+  "anchor": 1795000000000,
+  "note": "Every timestamp is ms epoch relative to `anchor`; server.mjs shifts them so `anchor` = server start."
+}

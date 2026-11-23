@@ -1,0 +1,20 @@
+{
+  "home": "/Users/demo",
+  "known": [
+    {
+      "root": "~/code/lumen",
+      "name": "lumen",
+      "lastSeenAt": 1794892000000
+    },
+    {
+      "root": "~/code/harbor",
+      "name": "harbor",
+      "lastSeenAt": 1794740800000
+    },
+    {
+      "root": "~/code/dotfiles",
+      "name": "dotfiles",
+      "lastSeenAt": 1794136000000
+    }
+  ]
+}

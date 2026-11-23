@@ -1,0 +1,11 @@
+# Fake Shephrd LAN server (fixtures for screenshots)
+
+- Start: `node design/stageshow/mobile/fixture-server/server.mjs` (Node 24, no deps). Listens on `http://127.0.0.1:4877` only.
+- Pair the simulator app with `shephrd-mobile://pair?url=http://127.0.0.1:4877&code=DEMO` (any code works, any Bearer token is accepted).
+- Serves the LAN allowlist from `docs/API.md` "Phone access (LAN)": pair, `/api/lan/me`, `/api/state`, `/api/events` (SSE), Workspace agent chat + send, plans, known/open Workspaces.
+- Data lives in `fixtures/*.json`. Timestamps are relative to `meta.json`'s `anchor` and are shifted to "now" at start, so "6m ago" stays fresh.
+- Workspaces: `ws-shephrd` (busy: 2 needs-you, 3 working, 1 review, 1 idle, 1 done, 1 closed, rich-UI chat), `ws-capacitr` (1 needs-you), `ws-sidequest`, `ws-moneta`, `ws-atlas`.
+- Sending a chat message echoes it over SSE, flips the agent to working, and posts a canned reply after 2.5 s.
+- `POST /api/workspaces` opens any `~/code/<name>` (try `~/code/lumen`); anything else gets a 403 refusal text.
+- State is in memory: restart the server to reset it.
+- Never point this at ports 3000, 4848 or 4849 (the real server); `PORT=` overrides 4877 and refuses those.
