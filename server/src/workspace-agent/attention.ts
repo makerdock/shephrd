@@ -10,6 +10,7 @@ import { getRequest, listRequests, requestForSession } from './ledger.ts';
 import { asksUser, markDone, phaseOf, showsCards, stillRunning } from './phase.ts';
 import { closeSession, unsaved } from './sessions.ts';
 import { wasReopened } from './archive.ts';
+import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
 
 /**
  * "Needs you": the right column of the Workspace agent tab. Rebuilt whenever the fleet changes (debounced) and every
@@ -68,7 +69,7 @@ function situation(kind: keyof typeof ASK, key: string, context: string, onReady
         prompt:
           `Write the situation for a "Needs you" card about a coding agent. Exactly two short sentences in plain words, like texting a smart friend: ${ASK[kind]} Keep names, files and PR numbers exact. Use only what the context says. No preamble, no markdown, no lists.\n\n` +
           context,
-        options: { model: 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [] },
+        options: { model: 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [], env: headlessEnv() },
       });
       for await (const m of q) {
         if (m.type === 'result' && m.subtype === 'success') out = m.result.trim();
@@ -147,9 +148,16 @@ export async function prInfo(url: string): Promise<AttentionPr | null> {
 /**
  * Squash-merge a PR on the remote — the Workspace agent's `merge_pr`. Merges only an open, non-draft, mergeable PR
  * whose checks pass (or has none); otherwise returns why, so the agent sends its Session to fix it.
+ *
+ * `cwd` is the Workspace root: a PR outside the Workspace's own repo (`scope.ts` `workspaceRepos`) is refused before
+ * `gh` is asked anything, and so is every PR URL when the repo is unknown (no GitHub remote). Without a `cwd` there is
+ * no Workspace to check against, so nothing is merged.
  */
 export async function mergePr(ref: string, cwd?: string): Promise<{ merged: boolean; url?: string; reason?: string; output?: string }> {
   let url = ref.trim();
+  if (!cwd) return { merged: false, reason: 'No Workspace repo to check this PR against; refusing to merge.' };
+  const scope = await workspaceRepos(cwd);
+  if (/^https?:\/\//.test(url) && !prInScope(url, scope)) return { merged: false, url, reason: foreignReason(url, scope) };
   if (!/^https?:\/\//.test(url)) {
     const n = url.replace(/^#/, '');
     try {
@@ -158,6 +166,8 @@ export async function mergePr(ref: string, cwd?: string): Promise<{ merged: bool
       return { merged: false, reason: `Couldn't find PR ${ref}: ${(err as Error).message.slice(0, 200)}` };
     }
   }
+  // A number resolves in the Workspace's checkout, but check the URL gh gave back too.
+  if (!prInScope(url, scope)) return { merged: false, url, reason: foreignReason(url, scope) };
   prCache.delete(url);
   const pr = await prInfo(url);
   if (!pr) return { merged: false, url, reason: 'gh could not read that PR.' };
@@ -174,6 +184,11 @@ export async function mergePr(ref: string, cwd?: string): Promise<{ merged: bool
   } catch (err) {
     return { merged: false, url, reason: (err as Error).message.slice(0, 400) };
   }
+}
+
+function foreignReason(url: string, scope: ReadonlySet<string>): string {
+  const mine = scope.size ? [...scope].join(' or ') : 'unknown (no GitHub remote)';
+  return `Refused: ${url} is in ${prRepo(url) ?? 'another repo'}, not this Workspace's repo (${mine}). Merge it from its own Workspace.`;
 }
 
 const ago = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -348,6 +363,10 @@ export class Attention {
   async merge(id: string): Promise<string> {
     const item = [...this.items.values()].flat().find((i) => i.id === id);
     if (!item?.pr) throw new Error('not a PR item');
+    const ws = [...this.items.entries()].find(([, list]) => list.includes(item))?.[0];
+    const root = this.fleet.state.workspaces.find((w) => w.id === ws)?.root ?? null;
+    const scope = await workspaceRepos(root);
+    if (!prInScope(item.pr.url, scope)) throw new Error(foreignReason(item.pr.url, scope));
     const method = process.env.SHEPHRD_MERGE_METHOD ?? 'squash';
     const { stdout, stderr } = await run('gh', ['pr', 'merge', item.pr.url, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
     prCache.delete(item.pr.url);
@@ -355,8 +374,19 @@ export class Attention {
     return (stdout || stderr).trim();
   }
 
-  /** Every PR linked to a Project or Session: its ledger request, its reported plan, or a PR its transcript opened or mentions. */
+  /**
+   * Every PR linked to a Project or Session: its ledger request, its reported plan, or a PR its transcript opened or
+   * mentions — and only those in its Workspace's own repo (`scope.ts`). A transcript or plan can name any PR (a tab
+   * relaying another Workspace's Sessions), so every source is filtered, and a repo with no GitHub remote has none.
+   */
   private async prUrls(o: Orchestrator): Promise<string[]> {
+    const root = this.fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null;
+    const scope = await workspaceRepos(root);
+    return (await this.linkedPrUrls(o)).filter((u) => prInScope(u, scope));
+  }
+
+  /** Every PR URL a Project or Session mentions, from any source, before scoping. */
+  private async linkedPrUrls(o: Orchestrator): Promise<string[]> {
     const urls: string[] = [];
     const req = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
     for (const p of req?.prs ?? []) urls.push(p.url);

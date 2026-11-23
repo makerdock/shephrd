@@ -297,11 +297,45 @@ export class TranscriptTracker {
 
 const trackers = new Map<string, TranscriptTracker>();
 
-export function getTracker(sessionId: string, cwd?: string): TranscriptTracker | null {
+/**
+ * Whether a transcript was written by a headless Agent SDK / print-mode run (`entrypoint` `sdk-ts`, `sdk-cli`, …) and
+ * never by interactive Claude Code (`cli`). Reads the first 256 KB, where every line carries the entrypoint. Cached.
+ */
+const headlessCache = new Map<string, boolean>();
+export function isHeadlessTranscript(file: string): boolean {
+  const hit = headlessCache.get(file);
+  if (hit !== undefined) return hit;
+  let head = '';
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(256 * 1024);
+      head = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, 0)).toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+  const entries = new Set([...head.matchAll(/"entrypoint":"([^"]+)"/g)].map((m) => m[1]!));
+  const headless = entries.size > 0 && !entries.has('cli') && [...entries].every((e) => e.startsWith('sdk'));
+  // Only a verdict from a file with entries is final; an empty new file is checked again next time.
+  if (entries.size) headlessCache.set(file, headless);
+  return headless;
+}
+
+/**
+ * The tracker for a Claude Code session. `opts.pane`: the session is the one herdr reports for a terminal pane, which
+ * always runs interactive Claude Code, so a headless transcript (the server's own Agent SDK Workspace agent, a
+ * `claude -p` run) is refused: herdr bound it to the pane by mistake (a pane identity leaked into a headless run's
+ * environment), and reading it would give the pane another Workspace's conversation, PRs and reports.
+ */
+export function getTracker(sessionId: string, cwd?: string, opts: { pane?: boolean } = {}): TranscriptTracker | null {
   const existing = trackers.get(sessionId);
-  if (existing) return existing;
+  if (existing) return opts.pane && isHeadlessTranscript(existing.file) ? null : existing;
   const file = locateTranscript(sessionId, cwd);
   if (!file) return null;
+  if (opts.pane && isHeadlessTranscript(file)) return null;
   const tracker = new TranscriptTracker(sessionId, file);
   trackers.set(sessionId, tracker);
   return tracker;
