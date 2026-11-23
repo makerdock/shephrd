@@ -112,6 +112,11 @@ one `UiNode` or an array of them, from the fixed catalog in `packages/shared/src
 text split in order. `text` keeps the original full text. `rich` is absent when the text has nothing rich; clients render
 `rich` when present, else `text`.
 
+`rich` also appears without any ```` ```ui ```` block: the server auto-upgrades GFM pipe tables in assistant markdown to
+`Table` nodes, and a `Before` table followed by an `After` table to one `BeforeAfter`, as `ui` segments with
+`source: 'auto'` (see `docs/rich-ui.md`). Only `assistant` messages carry `rich`. It is recomputed whenever a message's
+text changes and re-sent with the message in `messages` events; the same text always gives the same `rich`.
+
 | `kind` | Fields | Meaning |
 |---|---|---|
 | `markdown` | `text` | Plain text between blocks. |

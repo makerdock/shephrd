@@ -2,6 +2,7 @@
 // trailing spaces). Each block's JSON is parsed and validated (validate.ts); the text between blocks stays markdown.
 // Fences inside other fenced code blocks (``` or ~~~) are left alone, so a message can show a ```ui example.
 import type { RichSegment } from '@shephrd/shared';
+import { upgradeSegments } from './upgrade.ts';
 import { LIMITS, validateBlock } from './validate.ts';
 
 /** An opening ```ui fence: up to 3 spaces, 3+ backticks, `ui`, optional trailing whitespace. */
@@ -37,10 +38,10 @@ function block(body: string): RichSegment {
 /**
  * The seam for markdown auto-upgrade (RUI-3): turns recognizable markdown (tables, status lists) inside `markdown`
  * segments into `ui` segments with `source: 'auto'`. Runs on every message, including ones with no ```ui block.
- * Today it returns its input unchanged.
+ * GFM tables and Before/After table pairs are upgraded (upgrade.ts); everything else stays markdown.
  */
 export function upgradeMarkdown(segments: RichSegment[]): RichSegment[] {
-  return segments;
+  return upgradeSegments(segments);
 }
 
 /**

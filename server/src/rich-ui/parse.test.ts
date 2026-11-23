@@ -7,9 +7,10 @@ import { parseRich } from './parse.ts';
 const FENCE = '```';
 
 describe('parseRich', () => {
-  it('returns undefined for text with no ui block', () => {
+  it('returns undefined for text with nothing rich', () => {
     assert.equal(parseRich('just **markdown**\n\n```ts\nconst a = 1;\n```'), undefined);
-    assert.equal(parseRich(PROD_DB_CHANGE_MARKDOWN), undefined);
+    // Plain markdown with a table is auto-upgraded (upgrade.test.ts); without one it stays undefined.
+    assert.notEqual(parseRich(PROD_DB_CHANGE_MARKDOWN), undefined);
     assert.equal(parseRich(''), undefined);
   });
 
