@@ -3,7 +3,7 @@ import SwiftUI
 
 /// `--render-workspace <workspaceId> <dir>` (add `--demo` for the fixtures): renders the Workspace agent tab off screen
 /// with `ImageRenderer` and exits. No window, no screen capture.
-/// - `workspace-<id>.png`: header, the agent's chat (latest turns), composer, and the right column (Needs you + Projects).
+/// - `workspace-<id>.png`: header, the agent's chat (latest turns), composer, and the right column (Needs you + Projects + Scheduled + Closed).
 /// - `needs-you-<id>.png`: every Needs-you card of the Workspace, one under the other.
 @MainActor
 enum WorkspaceSnapshot {
@@ -120,6 +120,7 @@ private struct WorkspaceTabSnapshot: View {
                     VStack(alignment: .leading, spacing: 22) {
                         NeedsYouView(workspace: workspace)
                         ProjectsList(workspace: workspace, collapsed: .constant(false))
+                        ScheduledList(workspace: workspace)
                         ClosedSessionsList(workspace: workspace)
                     }
                     .padding(.horizontal, 16).padding(.top, 24)

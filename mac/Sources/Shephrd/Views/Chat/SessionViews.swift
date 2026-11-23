@@ -1,7 +1,7 @@
 import SwiftUI
 
 // What the Workspace agent's thread shows beyond text and work blocks: its own Session tools as chips, and
-// Shephrd's automatic `[report]` turns as compact system rows.
+// Shephrd's automatic `[report]` turns as compact system rows, and fired `[reminder]` turns as tinted rows.
 
 /// `mcp__shephrd__spawn_session` → "Started session <title> · <branch>" (linked to the tab once it exists),
 /// `send_to_session` → "Sent to …", `read_session` → "Read …", `close_session` → "Closed …".
@@ -170,6 +170,78 @@ struct ReportRow: View {
         let line = s.split(separator: "\n").first.map(String.init) ?? s
         if let r = line.range(of: ". ") { return String(line[..<r.lowerBound]) }
         return line.hasSuffix(".") ? String(line.dropLast()) : line
+    }
+}
+
+/// `[reminder] Coinbase backfill: Ask whether… (about "Coinbase schema fix" [wA:coinbase])` → a tinted row: bell,
+/// "Reminder", the title in bold, the task's first line, the time; click to read the whole text (the Session health
+/// check's summary runs over several lines). The Session it is about links to its tab.
+struct ReminderRow: View {
+    @Environment(AppStore.self) private var store
+    var message: ChatMessage
+    @State private var open = false
+
+    var body: some View {
+        let parsed = Self.parse(message.text)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Image(systemName: "bell.fill").font(.system(size: 10.5)).foregroundStyle(Theme.accent)
+                Text("Reminder").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.accent)
+                Text(parsed.title).font(Theme.font(12.5, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1).layoutPriority(1)
+                if !parsed.summary.isEmpty {
+                    Text(parsed.summary).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(open ? nil : 1)
+                }
+                Spacer(minLength: 4)
+                Text(Fmt.ago(message.ts)).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
+            }
+            if open {
+                if !parsed.rest.isEmpty {
+                    MarkdownText(text: parsed.rest, size: 12.5, color: Theme.text).padding(.leading, 18)
+                }
+                if let name = parsed.sessionName {
+                    Button { if let id = parsed.sessionId { store.open(Links.orchestrator(id)) } } label: {
+                        Text("About \(name)").font(Theme.font(12, .medium)).foregroundStyle(Theme.text)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 18)
+                    .help("Open its tab")
+                }
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.accent.opacity(0.07)))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).stroke(Theme.accent.opacity(0.22), lineWidth: 1))
+        .contentShape(Rectangle())
+        .onTapGesture { open.toggle() }
+        .frame(maxWidth: 680, alignment: .leading)
+    }
+
+    struct Parsed { var title: String; var summary: String; var rest: String; var sessionName: String?; var sessionId: String? }
+
+    static let about = try! NSRegularExpression(pattern: #"\s*\(about\s+"([^"]+)"\s*\[([^\]]+)\]\)"#)
+
+    /// `[reminder] <title>: <task>` with an optional ` (about "<Session>" [<id>])`. The first line of the task is the
+    /// summary; any lines after it are `rest`.
+    static func parse(_ text: String) -> Parsed {
+        var body = text.hasPrefix("[reminder]") ? String(text.dropFirst("[reminder]".count)) : text
+        var name: String?, id: String?
+        let ns = body as NSString
+        if let m = about.firstMatch(in: body, range: NSRange(location: 0, length: ns.length)) {
+            name = ns.substring(with: m.range(at: 1))
+            id = ns.substring(with: m.range(at: 2)).trimmingCharacters(in: .whitespaces)
+            body = ns.replacingCharacters(in: m.range, with: "")
+        }
+        body = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        var title = "Reminder", task = body
+        let firstLine = body.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? body
+        if let r = firstLine.range(of: ": ") ?? (firstLine.hasSuffix(":") ? firstLine.range(of: ":", options: .backwards) : nil) {
+            title = String(firstLine[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+            task = String(body[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let lines = task.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        let summary = lines.first?.trimmingCharacters(in: .whitespaces) ?? ""
+        let rest = lines.count > 1 ? lines[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        return Parsed(title: title.isEmpty ? "Reminder" : title, summary: summary, rest: rest, sessionName: name, sessionId: id)
     }
 }
 

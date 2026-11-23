@@ -259,6 +259,8 @@ enum DemoData {
                 msg("w6", .assistant, "Started **Price alerts for signals** in its own worktree, and asked Share links staging to add the revoke button to wave 4.", 6.8),
                 msg("w7", .user, "[report] Session \"Share links staging\" (wA:share, fleet/share-links) finished its turn. Its last message: Wave 3 merged; revoke button queued for wave 4.", 3),
                 msg("w8", .user, "[report] Session \"Feed ranking v2\" (wA:feed, fleet/feed-ranking-v2) opened PR #2477.", 2),
+                msg("w9", .user, "[reminder] Coinbase backfill: Ask whether the backfill question got an answer; nudge the user if not. (about \"Coinbase schema fix\" [wA:coinbase])", 1.5),
+                msg("w10", .user, "[reminder] Session health check: 1 stuck · 1 waiting on you · 1 done\n- Feed ranking v2 is stuck: the same failing test for 40 minutes.\n- Coinbase schema fix is still waiting on you: backfill or only new writes?\n- Levanto gate verdicts is done: final PR merged.", 1),
             ],
             "wA:share.lead": [
                 msg("s1", .assistant, "Wave 3 is running. Island fix merged as **#423**, Scan details is at 14 of 22 checks, and Devin is reading #424.", 9, prUrl: "\(repo)/pull/423"),
