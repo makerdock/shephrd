@@ -3,6 +3,7 @@ import type { AttentionPr, Orchestrator } from '@shephrd/shared';
 import { db } from '../store/db.ts';
 import type { ActivityLine } from './activity.ts';
 import { asksUser, stillRunning } from './phase.ts';
+import { askHaiku } from './cheap-model.ts';
 
 /**
  * The Session health check: the built-in `health` reminder (`reminders.ts`, `every 2h` per Workspace by default). When
@@ -266,13 +267,11 @@ export function readClassification(text: string): Classification | null {
   }
 }
 
-/** One tool-less Haiku turn, like routines.ts. Null on any failure (the heuristic takes over). */
+/** One tool-less Haiku turn (`cheap-model.ts`), like routines.ts. Null on any failure (the heuristic takes over). */
 export const classifyWithHaiku: Classifier = async (facts, prev) => {
   let out = '';
   try {
-    const { query } = await import('@anthropic-ai/claude-agent-sdk');
-    const q = query({
-      prompt:
+    out = await askHaiku(
         `You check on one coding agent for its supervisor. Classify it and answer ONLY with JSON: ` +
         `{"state": "moving"|"stuck"|"waiting"|"done", "reason": "<one short sentence citing the evidence>", "question": "<the exact question it asks the user, or null>", "sameAsBefore": true|false, "action": "<what the supervisor should do, one line>"}.\n` +
         `- moving: making real progress (commits, pushes, passing work, a plan advancing, a Worker running).\n` +
@@ -282,9 +281,7 @@ export const classifyWithHaiku: Classifier = async (facts, prev) => {
         `A turn ending is not the work being done. "sameAsBefore": true when the state and blocker are the same as the previous classification below (same question, same failure), even if worded differently.\n\n` +
         `Previous classification: ${prev ? JSON.stringify({ state: prev.state, reason: prev.reason, question: prev.question }) : 'none (first check)'}\n\n` +
         describeFacts(facts),
-      options: { model: 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [] },
-    });
-    for await (const m of q) if (m.type === 'result' && m.subtype === 'success') out = m.result;
+    );
   } catch (err) {
     console.error('[health] model check failed:', (err as Error).message);
     return null;

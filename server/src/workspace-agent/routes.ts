@@ -9,7 +9,7 @@ import { Attention, prInfo } from './attention.ts';
 import { listRequests, recall, remember, requestForSession } from './ledger.ts';
 import { wireReports } from './reports.ts';
 import { listClosed, reopenSession } from './archive.ts';
-import { Activity } from './activity.ts';
+import { closeFromApp, closePreview } from './sessions.ts';
 import { Activity, isTestCommand } from './activity.ts';
 import { Routines, addRoutine, cancelRoutine, listRoutines } from './routines.ts';
 import { addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
