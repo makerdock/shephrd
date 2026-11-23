@@ -1,0 +1,246 @@
+/**
+ * The Instabox provider, over the `instabox` CLI (signed in on this Mac) plus one REST call the CLI lacks (activity
+ * leases). Flags and JSON shapes verified against CLI 0.8.338 `--help` and https://instabox.sh/llms-full.txt
+ * (2026-11-23); see docs/plans/cloud-agents.md "Best practices".
+ *
+ * Secret hygiene: argv carries ids, names and flags only. Plain env goes in on stdin (`--env-file -`), scripts go in on
+ * stdin (`exec --stdin -- bash -s`), Secrets are attached by name (`--secrets`), and `--no-vault` keeps personal Vault
+ * items out. The lease call's credential (an `INSTABOX_API_KEY`, else the CLI's own sign-in) is read at call time and
+ * never logged. Error text is redacted before it leaves this file.
+ */
+import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { config } from '../config.ts';
+import type { Box, BoxProvider, BoxState, CreateBoxOptions, ExecResult } from './provider.ts';
+import { redact } from './secrets.ts';
+
+const BIN = process.env.SHEPHRD_INSTABOX_BIN || 'instabox';
+const API = process.env.INSTABOX_API_URL || 'https://api.instabox.sh';
+
+interface CliResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Run the CLI with argv (no shell) and optional stdin. Times out by killing it. */
+export function runCli(args: string[], opts: { stdin?: string; timeoutMs?: number } = {}): Promise<CliResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(BIN, args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, PATH: `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin:${path.join(os.homedir(), '.local/bin')}` },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
+    child.stderr.setEncoding('utf8').on('data', (d) => (stderr += d));
+    const timer = setTimeout(() => child.kill('SIGTERM'), opts.timeoutMs ?? 120_000);
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(new Error(`couldn't run ${BIN}: ${err.message}`));
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code: code ?? 1, stdout, stderr });
+    });
+    child.stdin.end(opts.stdin ?? '');
+  });
+}
+
+async function cliJson<T>(args: string[], opts: { stdin?: string; timeoutMs?: number } = {}): Promise<T> {
+  const r = await runCli([...args, '--json'], opts);
+  if (r.code !== 0) throw new Error(redact(`instabox ${args[0]} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 500)}`));
+  try {
+    return JSON.parse(r.stdout) as T;
+  } catch {
+    throw new Error(`instabox ${args[0]} printed no JSON`);
+  }
+}
+
+/** Instabox's machine states → ours. Unknown values stay `unknown` rather than guessed. */
+export function boxState(s: unknown): BoxState {
+  switch (s) {
+    case 'running':
+      return 'running';
+    case 'suspended':
+    case 'paused':
+    case 'suspending':
+      return 'paused';
+    case 'stopped':
+    case 'stopping':
+      return 'stopped';
+    case 'creating':
+    case 'starting':
+    case 'pending':
+    case 'resuming':
+      return 'creating';
+    case 'deleted':
+    case 'deleting':
+      return 'gone';
+    default:
+      return 'unknown';
+  }
+}
+
+interface MachineJson {
+  id: string;
+  name: string;
+  state?: string;
+  desiredState?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export function toBox(m: MachineJson): Box {
+  const meta: Record<string, string> = {};
+  for (const [k, v] of Object.entries(m.metadata ?? {})) if (typeof v === 'string') meta[k] = v;
+  return { id: m.id, name: m.name, state: boxState(m.state), meta };
+}
+
+/** `create` argv for these options; exported so the test can check nothing secret lands in it. */
+export function createArgs(o: CreateBoxOptions): string[] {
+  const args = ['create', '--name', o.name];
+  if (o.snapshot) args.push('--snapshot', o.snapshot);
+  else if (o.template) args.push('--template', o.template);
+  args.push('--vcpus', String(o.vcpus), '--mem-mib', String(o.memMib));
+  args.push('--auto-suspend', o.autoSuspendMin > 0 ? `${o.autoSuspendMin}m` : '0');
+  // Instabox caps the backstop at 24h and fixes it at create; the reaper covers longer Sessions.
+  args.push('--delete-after', `${Math.min(24, Math.max(1, o.deleteAfterHours))}h`);
+  for (const [k, v] of Object.entries(o.meta)) args.push('--meta', `${k}=${v}`);
+  args.push('--no-vault', '--secrets', o.secrets.length ? o.secrets.join(',') : 'none');
+  if (Object.keys(o.env).length) args.push('--env-file', '-');
+  args.push('--ready-timeout', '5m');
+  return args;
+}
+
+export const envFile = (env: Record<string, string>) =>
+  Object.entries(env)
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n') + '\n';
+
+/** The REST credential for leases: an API key, else the CLI's sign-in. Never logged, never cached past the call. */
+async function apiAuth(): Promise<Record<string, string> | null> {
+  if (process.env.INSTABOX_API_KEY) return { 'X-API-Key': process.env.INSTABOX_API_KEY };
+  const dir = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  try {
+    const j = JSON.parse(await readFile(path.join(dir, 'instabox', 'credentials.json'), 'utf8')) as { accessToken?: unknown };
+    return typeof j.accessToken === 'string' && j.accessToken ? { Authorization: `Bearer ${j.accessToken}` } : null;
+  } catch {
+    return null;
+  }
+}
+
+const ID_RE = /^[A-Za-z0-9_.-]{1,80}$/;
+const checkId = (id: string) => {
+  if (!ID_RE.test(id)) throw new Error(`bad box id ${JSON.stringify(id)}`);
+  return id;
+};
+
+export class InstaboxProvider implements BoxProvider {
+  readonly name = 'instabox';
+
+  async create(o: CreateBoxOptions): Promise<Box> {
+    const env = Object.keys(o.env).length ? envFile(o.env) : undefined;
+    const m = await cliJson<MachineJson>(createArgs(o), { stdin: env, timeoutMs: 6 * 60_000 });
+    return toBox(m);
+  }
+
+  async list(meta: Record<string, string>): Promise<Box[]> {
+    const args = ['ls'];
+    for (const [k, v] of Object.entries(meta)) args.push('--meta', `${k}=${v}`);
+    const all = await cliJson<MachineJson[]>(args, { timeoutMs: 30_000 });
+    return (Array.isArray(all) ? all : []).map(toBox);
+  }
+
+  async exec(boxId: string, script: string, opts: { timeoutMs?: number } = {}): Promise<ExecResult> {
+    const secs = Math.min(600, Math.max(5, Math.ceil((opts.timeoutMs ?? 60_000) / 1000)));
+    const r = await runCli(['exec', checkId(boxId), '--stdin', '--json', '--timeout', String(secs), '--', 'bash', '-s'], { stdin: script, timeoutMs: secs * 1000 + 30_000 });
+    try {
+      const j = JSON.parse(r.stdout) as { stdout?: string; stderr?: string; exitCode?: number };
+      return { code: typeof j.exitCode === 'number' ? j.exitCode : r.code, stdout: j.stdout ?? '', stderr: redact(j.stderr ?? '') };
+    } catch {
+      return { code: r.code || 1, stdout: '', stderr: redact(r.stderr.trim().slice(0, 2000)) };
+    }
+  }
+
+  async remove(boxId: string): Promise<void> {
+    await cliJson(['rm', checkId(boxId), '--yes'], { timeoutMs: 120_000 });
+  }
+
+  /** Today's spend isn't reported per day; `usage` gives the billing period's `cost.costUSD`. See `SpendTracker`. */
+  async spentToday(): Promise<number | null> {
+    return spend.today(async () => {
+      const u = await cliJson<{ cost?: { costUSD?: unknown } }>(['usage'], { timeoutMs: 30_000 });
+      return typeof u.cost?.costUSD === 'number' ? u.cost.costUSD : null;
+    });
+  }
+
+  async lease(boxId: string, task: string, ttlSec: number): Promise<void> {
+    await this.leaseCall('PUT', boxId, task, { ttlSeconds: Math.min(3600, Math.max(30, Math.round(ttlSec))) });
+  }
+
+  async releaseLease(boxId: string, task: string): Promise<void> {
+    await this.leaseCall('DELETE', boxId, task);
+  }
+
+  private async leaseCall(method: 'PUT' | 'DELETE', boxId: string, task: string, body?: unknown) {
+    const auth = await apiAuth();
+    if (!auth) throw new Error('no Instabox credential for activity leases (set INSTABOX_API_KEY or sign in with `instabox login`)');
+    const res = await fetch(`${API}/v1/machines/${encodeURIComponent(checkId(boxId))}/activity-leases/${encodeURIComponent(task)}`, {
+      method,
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok && !(method === 'DELETE' && res.status === 404)) throw new Error(`activity lease ${method} → HTTP ${res.status}`);
+  }
+
+  attachArgv(boxId: string, command: string[]): string[] {
+    // The gateway pins host keys by certificate authority and refuses agent/remote forwarding; say no to them anyway.
+    return [BIN, 'ssh', checkId(boxId), '--', '-t', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', ...command];
+  }
+}
+
+/**
+ * Instabox reports cost for the billing period, not per day. Today's spend = period cost now − period cost at the
+ * first reading of the UTC day (persisted, so a restart keeps the baseline). Before the first reading of a day it's 0.
+ */
+export class SpendTracker {
+  private day = '';
+  private base = 0;
+  private readonly file: string | null;
+  private loaded = false;
+
+  constructor(file: string | null) {
+    this.file = file;
+  }
+
+  async today(read: () => Promise<number | null>, now = new Date()): Promise<number | null> {
+    const cost = await read().catch(() => null);
+    if (cost === null) return null;
+    const day = now.toISOString().slice(0, 10);
+    if (!this.loaded && this.file) {
+      this.loaded = true;
+      try {
+        const j = JSON.parse(await readFile(this.file, 'utf8')) as { day?: string; base?: number };
+        if (j.day && typeof j.base === 'number') Object.assign(this, { day: j.day, base: j.base });
+      } catch {
+        // First run.
+      }
+    }
+    // A new day, or the billing period rolled over (cost went down): start a new baseline.
+    if (day !== this.day || cost < this.base) {
+      this.day = day;
+      this.base = cost;
+      if (this.file) {
+        const { mkdir, writeFile } = await import('node:fs/promises');
+        await mkdir(path.dirname(this.file), { recursive: true }).catch(() => {});
+        await writeFile(this.file, JSON.stringify({ day, base: cost })).catch(() => {});
+      }
+    }
+    return Math.max(0, cost - this.base);
+  }
+}
+
+const spend = new SpendTracker(path.join(config.dataDir, 'cloud', 'spend.json'));

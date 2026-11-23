@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import readline from 'node:readline';
 
 /**
@@ -16,7 +18,28 @@ const BASE = `http://127.0.0.1:${PORT}/api/mcp`;
 const PANE = process.env.HERDR_PANE_ID ?? '';
 const PROTOCOL = '2025-06-18';
 
+/**
+ * Cloud mode (`SHEPHRD_CLOUD=1`, set in a cloud Session's box): there is no Shephrd to call. `report_to_workspace` and
+ * `report_plan` append to the outbox, which the Mac's bridge reads over exec (server/src/cloud/bridge.ts); every other
+ * tool says it isn't available in a box. Each line is `{id, ts, kind, body}`; the kind alone decides the route.
+ */
+const CLOUD = process.env.SHEPHRD_CLOUD === '1';
+const OUTBOX_ROUTES = { '/report': 'report', '/plan': 'plan' };
+
+export function appendOutbox(kind, body) {
+  const dir = `${homedir()}/.shephrd`;
+  mkdirSync(dir, { recursive: true });
+  const entry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`, ts: Date.now(), kind, body };
+  appendFileSync(`${dir}/outbox.jsonl`, `${JSON.stringify(entry)}\n`);
+}
+
 async function api(method, path, body) {
+  if (CLOUD) {
+    const kind = method === 'POST' ? OUTBOX_ROUTES[path] : undefined;
+    if (!kind) throw new Error('Not available in a cloud Session: only report_to_workspace and report_plan work from a box. Ask through report_to_workspace (needs) instead.');
+    appendOutbox(kind, body ?? {});
+    return { ok: true, queued: true, note: 'Queued in the box outbox; Shephrd picks it up while you work.' };
+  }
   if (!PANE) throw new Error('Not running inside a herdr pane ($HERDR_PANE_ID is unset), so Shephrd cannot tell who you are.');
   let res;
   try {

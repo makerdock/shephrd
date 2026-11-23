@@ -1,0 +1,141 @@
+/**
+ * A cloud Session's box, from create to delete. No herdr here (that is `session.ts`), so the whole lifecycle runs
+ * against `FakeProvider` in tests.
+ *
+ * start: caps (alive boxes, today's spend) → create from the snapshot with plain env + Secret names → prework over exec
+ *        (branch, brief, Claude Code in tmux). Any failure after create deletes the box: nothing half-made is billed.
+ * close: unless discarding, read uncommitted / unpushed work over exec and refuse if there is any (or if the box can't
+ *        be read). Then delete the box.
+ */
+import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from './caps.ts';
+import { type PreworkInput, describeUnpushed, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
+import type { Box, BoxProvider } from './provider.ts';
+import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.ts';
+
+/** The label every Shephrd box carries, so caps and the reaper find them in the provider's own list. */
+export const SESSION_META = 'shephrd_session';
+export const APP_META = 'shephrd';
+
+export interface CloudSettings {
+  snapshot: string | null;
+  template: string | null;
+  vcpus: number;
+  memMib: number;
+  autoSuspendMin: number;
+  deleteAfterHours: number;
+}
+
+export function readSettings(env: NodeJS.ProcessEnv = process.env): CloudSettings {
+  const int = (v: string | undefined, d: number) => (v && /^\d+$/.test(v) ? Number(v) : d);
+  return {
+    snapshot: env.SHEPHRD_CLOUD_SNAPSHOT || null,
+    template: env.SHEPHRD_CLOUD_TEMPLATE || 'agent-browser',
+    vcpus: int(env.SHEPHRD_CLOUD_VCPUS, 2),
+    memMib: int(env.SHEPHRD_CLOUD_MEM_MIB, 4096),
+    autoSuspendMin: int(env.SHEPHRD_CLOUD_AUTO_SUSPEND_MIN, 10),
+    deleteAfterHours: int(env.SHEPHRD_CLOUD_DELETE_AFTER_H, 48),
+  };
+}
+
+export class CloudError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(redact(message));
+    this.status = status;
+  }
+}
+
+export interface StartInput extends PreworkInput {
+  /** A short id for this Session (the request id), used for the box name and its label. */
+  sessionId: string;
+  workspaceId: string;
+}
+
+export interface Started {
+  box: Box;
+  warning: string | null;
+}
+
+export type CloseBoxOutcome = { closed: true; deleted: boolean } | { closed: false; reason: string };
+
+export class CloudBoxes {
+  readonly provider: BoxProvider;
+  private readonly caps: () => CloudCaps;
+  private readonly settings: () => CloudSettings;
+  private readonly secrets: () => CloudSecretNames;
+  private readonly gate = new CapGate();
+
+  constructor(provider: BoxProvider, opts: { caps?: () => CloudCaps; settings?: () => CloudSettings; secrets?: () => CloudSecretNames } = {}) {
+    this.provider = provider;
+    this.caps = opts.caps ?? (() => readCaps());
+    this.settings = opts.settings ?? (() => readSettings());
+    this.secrets = opts.secrets ?? (() => secretNames());
+  }
+
+  /** Shephrd's boxes that exist now (any state). */
+  alive(): Promise<Box[]> {
+    return this.provider.list({ [APP_META]: '1' }).then((all) => all.filter((b) => b.state !== 'gone'));
+  }
+
+  /** The cap decision for one more box, without starting it. */
+  async check(): Promise<CapDecision> {
+    const [alive, spent] = await Promise.all([this.alive(), this.provider.spentToday().catch(() => null)]);
+    return checkCaps(this.caps(), alive.length, spent);
+  }
+
+  async start(input: StartInput): Promise<Started> {
+    // The check and the create share one slot, so concurrent spawns can't overshoot the cap.
+    const { box, warning } = await this.gate.run(async () => {
+      const decision = await this.check();
+      if (!decision.ok) throw new CloudError(429, decision.reason);
+      const s = this.settings();
+      const names = this.secrets();
+      const env = plainEnv({
+        SHEPHRD_CLOUD: '1',
+        SHEPHRD_SESSION: input.sessionId,
+        SHEPHRD_WORKSPACE: input.workspaceId,
+        SHEPHRD_BRANCH: input.branch,
+        SHEPHRD_REPO: input.repo,
+      });
+      const created = await this.provider.create({
+        name: `shephrd-${input.sessionId}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40),
+        snapshot: s.snapshot,
+        template: s.snapshot ? null : s.template,
+        vcpus: s.vcpus,
+        memMib: s.memMib,
+        env,
+        secrets: [names.claude, names.github],
+        meta: { [APP_META]: '1', [SESSION_META]: input.sessionId, shephrd_workspace: input.workspaceId },
+        autoSuspendMin: s.autoSuspendMin,
+        deleteAfterHours: s.deleteAfterHours,
+      });
+      return { box: created, warning: decision.warning };
+    });
+    try {
+      const out = await this.provider.exec(box.id, preworkScript(input), { timeoutMs: 10 * 60_000 });
+      if (out.code !== 0 || !out.stdout.includes('SHEPHRD_PREWORK_OK')) {
+        throw new CloudError(502, `Setting up the box failed (exit ${out.code}): ${(out.stderr || out.stdout).trim().split('\n').slice(-6).join(' | ')}`);
+      }
+    } catch (err) {
+      await this.provider.remove(box.id).catch((e) => console.error(`[cloud] couldn't delete ${box.id} after a failed setup:`, redact((e as Error).message)));
+      throw err instanceof CloudError ? err : new CloudError(502, (err as Error).message);
+    }
+    return { box, warning };
+  }
+
+  /**
+   * Close a Session's box. Without `discard`, refuses while the checkout has uncommitted or unpushed work, or can't be
+   * read (a box that's gone has nothing to lose). With `discard`, deletes regardless.
+   */
+  async close(boxId: string, repo: string, opts: { discard: boolean }): Promise<CloseBoxOutcome> {
+    const exists = (await this.alive().catch(() => null))?.some((b) => b.id === boxId);
+    if (exists === false) return { closed: true, deleted: false };
+    if (!opts.discard) {
+      const out = await this.provider.exec(boxId, unpushedScript(repo), { timeoutMs: 60_000 }).catch(() => null);
+      const lost = describeUnpushed(parseUnpushed(out?.code === 0 ? out.stdout : ''));
+      if (lost.length) return { closed: false, reason: `the cloud box has ${lost.join(', ')}. Have it commit, push and open a PR, or close with discard: true to drop it.` };
+    }
+    await this.provider.remove(boxId);
+    return { closed: true, deleted: true };
+  }
+}

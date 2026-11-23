@@ -240,6 +240,15 @@ export async function stampPane(paneId: string, tokens: Record<string, string>):
   await request('pane.report_metadata', { pane_id: paneId, source: 'shephrd', tokens });
 }
 
+/**
+ * `pane.report_agent`: tell herdr what agent a pane is running and its state, from outside the pane. A cloud Session's
+ * pane runs `instabox ssh … tmux attach`, so herdr can't see Claude Code in it; the cloud bridge reports it instead
+ * (`source: 'shephrd-cloud'`), and status, Needs-you and close use today's code paths.
+ */
+export async function reportAgent(paneId: string, agent: string, state: 'idle' | 'working' | 'blocked' | 'unknown', message: string | null = null): Promise<void> {
+  await request('pane.report_agent', { pane_id: paneId, source: 'shephrd-cloud', agent, state, message });
+}
+
 /** `pane.send_text`: literal text into a pane, no Enter. Works while the agent is blocked (free-text answers). */
 export async function sendText(paneId: string, text: string): Promise<void> {
   await request('pane.send_text', { pane_id: paneId, text });

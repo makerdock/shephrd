@@ -419,6 +419,14 @@ struct SessionInfo: Codable, Hashable, Sendable {
     /// A tab in its Workspace's own herdr workspace (the default for new Sessions).
     var inTab: Bool?
     var kind: WorkKind?
+    /// Set when the Session runs in a cloud box (☁︎) instead of a local worktree.
+    var cloud: CloudSessionInfo?
+}
+
+/// A cloud Session's box (`SessionInfo.cloud`): the tab's pane runs `instabox ssh <box> -- tmux attach`.
+struct CloudSessionInfo: Codable, Hashable, Sendable {
+    var box: String
+    var provider: String?
 }
 
 enum RequestStatus: String, LenientEnum {

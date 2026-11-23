@@ -250,6 +250,18 @@ export interface SessionInfo {
   inTab?: boolean;
   /** Feature or bug, as the Workspace agent classified it; null for Sessions from before classification. */
   kind?: WorkKind | null;
+  /** Set when the Session runs in a cloud box instead of a local worktree (☁︎ in the app). Absent for local Sessions. */
+  cloud?: CloudSessionInfo;
+}
+
+/** Where a Session runs: `local` (a git worktree on this Mac, the default) or `cloud` (its own sandbox box). */
+export type SessionRunner = 'local' | 'cloud';
+
+/** A cloud Session's box, from its pane stamps (`shephrd_runner=cloud`, `shephrd_box`). */
+export interface CloudSessionInfo {
+  /** The provider's box id; the tab's pane runs `instabox ssh <box> -- tmux attach`. */
+  box: string;
+  provider: 'instabox';
 }
 
 // ---- Ledger: request ↔ session ↔ PR ---------------------------------------------------

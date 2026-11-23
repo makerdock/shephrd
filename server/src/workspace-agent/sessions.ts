@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import type { ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, TabAgentKind, WorkKind, Workspace } from '@shephrd/shared';
+import type { ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionRunner, TabAgentKind, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
 import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, promptAgent, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
@@ -16,6 +16,8 @@ import { markActed, stillRunning } from './phase.ts';
 import { recordClosed, setWorktreeKept } from './archive.ts';
 import type { Activity } from './activity.ts';
 import { askHaiku } from './cheap-model.ts';
+import { CLOUD_FOOTER, closeCloud, cloudActed, spawnCloud } from '../cloud/session.ts';
+import { originDefault, originRepo } from '../cloud/repo.ts';
 
 /**
  * Sessions: the herdr work the Workspace agent spawns, routes to and closes. A Session is a new tab in its Workspace's own
@@ -121,6 +123,11 @@ export interface Spawned {
   kind: WorkKind;
   /** False when the repo has no commits yet: the Session shares the primary checkout and won't commit. */
   worktree: boolean;
+  /** `cloud`: the Session runs in its own sandbox box (`box`), not on this Mac. */
+  runner: SessionRunner;
+  box?: string;
+  /** A cost note from the cloud caps (spend near the daily cap). */
+  warning?: string | null;
 }
 
 /** Whether the repo has a commit to branch from. */
@@ -138,9 +145,10 @@ const worktreeDir = (ws: Workspace, branch: string) => path.join(config.dataDir,
 
 export async function spawnSession(
   ws: Workspace,
-  opts: { title: string; prompt: string; request: string; kind: WorkKind; requestId?: string; harness?: TabAgentKind },
+  opts: { title: string; prompt: string; request: string; kind: WorkKind; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner },
 ): Promise<Spawned> {
   if (!ws.root) throw new Error(`${ws.name} has no folder`);
+  if (opts.runner === 'cloud') return spawnCloudSession(ws, opts);
   const root = ws.root;
   const existing = opts.requestId ? getRequest(opts.requestId) : null;
   // The ledger entry is written only once the Session is up; until then the branch carries a random suffix.
@@ -187,13 +195,54 @@ export async function spawnSession(
     workspaceId: ws.id,
     text: `${opts.kind === 'bug' ? 'Bug' : 'Feature'} Session "${opts.title}" (${branch ?? 'primary checkout, no commits yet'}, ${tab.tabId}) started for request ${req.id}: ${opts.request}`,
   });
-  return { orchestratorId: tab.tabId, paneId: tab.paneId, herdrWorkspaceId: ws.id, branch, path: cwd, requestId: req.id, kind: opts.kind, worktree: !!branch };
+  return { orchestratorId: tab.tabId, paneId: tab.paneId, herdrWorkspaceId: ws.id, branch, path: cwd, requestId: req.id, kind: opts.kind, worktree: !!branch, runner: 'local' };
+}
+
+/**
+ * A cloud Session (`server/src/cloud/`): the same branch name, ledger request and stamps as a local one, but the checkout
+ * and Claude Code live in a sandbox box and the tab mirrors it over SSH. Needs a GitHub `origin` (the box clones it) and
+ * Claude Code (no other harness runs in the box yet). Caps refuse with a 429 `CloudError`; nothing is left behind.
+ */
+async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: string; request: string; kind: WorkKind; requestId?: string; harness?: TabAgentKind }): Promise<Spawned> {
+  const root = ws.root!;
+  if (opts.harness && opts.harness !== 'claude') throw new Error('A cloud Session runs Claude Code only; drop `harness` or use runner: local.');
+  const repo = await originRepo(root);
+  if (!repo) throw new Error(`${ws.name} has no GitHub origin remote, so a cloud box has nothing to clone. Use runner: local.`);
+  if (!(await hasCommits(root))) throw new Error(`${ws.name} has no commits yet, so there is no branch to push from a box. Use runner: local.`);
+  await run('git', ['-C', root, 'fetch', '--quiet', 'origin'], { timeout: 30_000 }).catch(() => {});
+  const base = await originDefault(root);
+  const existing = opts.requestId ? getRequest(opts.requestId) : null;
+  const req = existing ?? newRequest(ws.id, opts.request, opts.prompt);
+  const branch = `${opts.kind === 'bug' ? 'fix' : 'feat'}/${slugify(opts.title)}-${req.id.slice(-4).toLowerCase().replace(/[^a-z0-9]/g, '0')}`;
+  let out: Awaited<ReturnType<typeof spawnCloud>>;
+  try {
+    out = await spawnCloud({ ws, title: opts.title, kind: opts.kind, branch, base, repo, requestId: req.id, brief: `${KIND_BRIEF[opts.kind]}\n\n${opts.prompt}${CLOUD_FOOTER}` });
+  } catch (err) {
+    if (!existing) {
+      req.status = 'cancelled';
+      saveRequest(req);
+    }
+    throw err;
+  }
+  req.prompt ??= opts.prompt;
+  req.kind = opts.kind;
+  req.status = 'in-progress';
+  req.sessions.push({ orchestratorId: out.tabId, paneId: out.paneId, label: opts.title });
+  saveRequest(req);
+  remember({
+    kind: 'note',
+    ref: req.id,
+    workspaceId: ws.id,
+    text: `${opts.kind === 'bug' ? 'Bug' : 'Feature'} cloud Session "${opts.title}" (${branch}, box ${out.box}, ${out.tabId}) started for request ${req.id}: ${opts.request}`,
+  });
+  return { orchestratorId: out.tabId, paneId: out.paneId, herdrWorkspaceId: ws.id, branch, path: '', requestId: req.id, kind: opts.kind, worktree: false, runner: 'cloud', box: out.box, warning: out.warning };
 }
 
 /** Route a refined prompt to an existing Session (or any Project of the Workspace) and log it on the request. */
 export async function sendToSession(o: Orchestrator, prompt: string, request: { text: string; requestId?: string } | null): Promise<string | null> {
   await promptAgent(o.leadPaneId, `[from the Workspace agent] ${prompt}`);
   markActed(o.id);
+  cloudActed(o.leadPaneId);
   if (!request) return null;
   const req = (request.requestId && getRequest(request.requestId)) || newRequest(o.workspaceId, request.text, prompt);
   if (!req.sessions.some((s) => s.orchestratorId === o.id)) req.sessions.push({ orchestratorId: o.id, paneId: o.leadPaneId, label: o.name });
@@ -266,6 +315,11 @@ export async function closeSession(
   // Work is never parked: unsaved work gets committed and PR'd first, or dropped on purpose (`discard`).
   if (unsavedWork.length && !opts.discard) {
     return { closed: false, reason: `"${o.name}" has ${unsavedWork.join(', ')}. Have it commit, push and open a PR, or close with discard: true to drop it.` };
+  }
+  // A cloud Session's work is in its box: check it there (unless discarding), then delete the box before the tab goes.
+  if (o.session?.cloud) {
+    const box = await closeCloud(o, { discard: !!opts.discard });
+    if (!box.closed) return { closed: false, reason: `"${o.name}": ${box.reason}` };
   }
   const kept: string[] = [];
   const closedId = recordClosed({

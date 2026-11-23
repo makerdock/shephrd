@@ -123,7 +123,10 @@ struct ProjectHeader: View {
                         .lineLimit(1).truncationMode(.tail)
                         .help(orchestrator.name)
                     statusPill
-                    if let branch = orchestrator.session?.branch { BranchBadge(branch: branch, size: 12).fixedSize().help("Session worktree: \(orchestrator.session?.path ?? "")") }
+                    if let box = orchestrator.session?.cloud?.box {
+                        Pill(text: "☁︎ cloud", fill: .clear, color: Theme.text, size: 11.5).fixedSize().help("Runs in cloud box \(box); its work is delivered as a pushed branch and PR")
+                    }
+                    if let branch = orchestrator.session?.branch { BranchBadge(branch: branch, size: 12).fixedSize().help(orchestrator.session?.cloud != nil ? "Session branch (in its cloud box)" : "Session worktree: \(orchestrator.session?.path ?? "")") }
                     if let tag = orchestrator.labelTag, tag.lowercased() != statusWord { Pill(text: tag, fill: .clear, color: Theme.text, size: 11.5, dashed: true).fixedSize() }
                 }
                 HStack(spacing: 18) {

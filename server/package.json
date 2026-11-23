@@ -9,7 +9,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "SHEPHRD_DATA_DIR=$(mktemp -d) node --test --disable-warning=ExperimentalWarning 'src/**/*.test.ts'",
     "e2e:reminders": "node --disable-warning=ExperimentalWarning scripts/e2e-reminders.ts",
-    "purge:secrets": "node --disable-warning=ExperimentalWarning scripts/purge-secrets.ts"
+    "purge:secrets": "node --disable-warning=ExperimentalWarning scripts/purge-secrets.ts",
+    "cloud:snapshot": "node --disable-warning=ExperimentalWarning scripts/cloud-snapshot.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.330",
