@@ -42,6 +42,19 @@ xcrun simctl launch <udid> app.shephrd.mobile
 xcrun simctl openurl <udid> '<the pairing link from the Mac>'   # the simulator has no camera: this stands in for the QR scan
 ```
 
+### On a connected iPhone, from the command line
+
+```bash
+cd mobile && xcodegen generate
+xcrun devicectl list devices                                   # the phone's identifier; Developer Mode must be on
+xcodebuild -project ShephrdMobile.xcodeproj -scheme ShephrdMobile -destination id=<hardware udid> \
+  -derivedDataPath build/dd -allowProvisioningUpdates DEVELOPMENT_TEAM=<your team id> build
+xcrun devicectl device install app --device <identifier> build/dd/Build/Products/Debug-iphoneos/Shephrd.app
+# Pair without scanning: hand the Mac's pairing link to the app (then tap Pair on the phone)
+xcrun devicectl device process launch --device <identifier> --terminate-existing \
+  --payload-url "$(curl -s -X POST -H 'X-Shephrd: 1' http://127.0.0.1:4848/api/lan/pairing | jq -r .pairing.link)" app.shephrd.mobile
+```
+
 ## Try it on your phone
 
 1. Run the server from this branch (`npm start`, or restart the launchd service once this is merged).
