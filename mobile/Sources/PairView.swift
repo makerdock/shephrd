@@ -16,22 +16,40 @@ struct PairView: View {
     var body: some View {
         NavigationStack {
             Form {
+                // The mark leads: the app icon, one title, one line on what pairing means.
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Image(systemName: "iphone.and.arrow.forward").font(.largeTitle).foregroundStyle(Palette.accent)
-                        Text("Connect to your Mac").font(.title2.bold())
-                        Text("On the Mac: Shephrd → Settings → Phone → turn it on → Pair a phone. Then scan the QR code with the Camera app, or paste the link below.")
-                            .font(.callout).foregroundStyle(.secondary)
+                    VStack(spacing: 8) {
+                        AppMarkTile(size: 84).padding(.bottom, 12)
+                        Text("Pair with your Mac").font(.title.weight(.bold)).foregroundStyle(Theme.text)
+                        Text(store.pendingLink == nil
+                             ? "On the Mac: Shephrd → Settings → Phone → turn it on → Pair a phone. Then scan the QR code with the Camera app, or paste the link below."
+                             : "Your phone follows this Mac's Workspaces and talks to their Workspace agents.")
+                            .font(.callout).foregroundStyle(Theme.text2)
+                            .multilineTextAlignment(.center)
                     }
-                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 20)
+                    .listRowBackground(Color.clear)
                 }
 
                 if let link = store.pendingLink {
-                    Section("From the QR code") {
-                        LabeledContent("Mac", value: link.url.absoluteString)
-                        LabeledContent("Code", value: link.code)
-                        LabeledContent("Certificate", value: link.fingerprint.map { String($0.prefix(16)) + "…" } ?? "none (plain HTTP)")
+                    Section {
+                        LabeledContent("Mac") { Text(link.url.absoluteString).font(.subheadline.monospaced()).foregroundStyle(Theme.text2) }
+                        LabeledContent("Code") { Text(link.code).font(.subheadline.monospaced()).tracking(0.6).foregroundStyle(Theme.text) }
+                        LabeledContent("Certificate") {
+                            if let fp = link.fingerprint {
+                                Label(String(fp.prefix(12)) + "…", systemImage: "lock.fill")
+                                    .font(.subheadline.monospaced()).foregroundStyle(Theme.text2)
+                                    .labelStyle(PinnedLabelStyle())
+                            } else {
+                                Text("none (plain HTTP)").font(.subheadline).foregroundStyle(Theme.text3)
+                            }
+                        }
+                    } header: {
+                        Label("Pairing link read from the QR code", systemImage: "checkmark")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(Theme.done).textCase(nil)
                     }
+                    .listRowBackground(Theme.surface1)
                 } else {
                     Section("Pairing link") {
                         TextField("shephrd-mobile://pair?…", text: $linkText, axis: .vertical)
@@ -51,28 +69,43 @@ struct PairView: View {
                     }
                 }
 
-                Section("This phone") {
-                    TextField("Name shown on the Mac", text: $deviceName)
-                }
-
                 Section {
+                    TextField("Name shown on the Mac", text: $deviceName)
+                        .listRowBackground(Theme.surface1)
+                } header: {
+                    Text("This phone")
+                } footer: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let failure { Text(failure).foregroundStyle(Theme.destructive) }
+                        Text("The connection is pinned to your Mac's certificate. The phone reads your Workspaces and messages the Workspace agent; closing, merging and spawning stay on the Mac.")
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.bg)
+            .toolbar(.hidden, for: .navigationBar)
+            // One primary action, pinned to the bottom within thumb reach.
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 4) {
                     Button {
                         Task { await pair() }
                     } label: {
-                        HStack {
+                        HStack(spacing: 8) {
                             Text("Pair")
-                            if busy { Spacer(); ProgressView() }
+                            if busy { ProgressView().tint(Theme.onAccent) }
                         }
                     }
+                    .buttonStyle(PrimaryButtonStyle())
                     .disabled(busy || resolvedLink == nil)
                     if store.pendingLink != nil {
-                        Button("Cancel", role: .cancel) { store.pendingLink = nil }
+                        Button("Use a different link") { store.pendingLink = nil }
+                            .font(.callout.weight(.medium)).tint(Theme.accent)
+                            .frame(minHeight: 44)
                     }
-                } footer: {
-                    if let failure { Text(failure).foregroundStyle(Palette.destructive) }
                 }
+                .padding(.horizontal, Theme.Space.margin).padding(.top, 8).padding(.bottom, 4)
+                .background(Theme.bg)
             }
-            .navigationTitle("Shephrd")
         }
     }
 
@@ -96,5 +129,15 @@ struct PairView: View {
             failure = error.localizedDescription
         }
         busy = false
+    }
+}
+
+/// The pinned certificate's lock in the ok colour, then the fingerprint.
+private struct PinnedLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon.font(.system(size: 12)).foregroundStyle(Theme.done)
+            configuration.title
+        }
     }
 }

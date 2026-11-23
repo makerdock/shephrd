@@ -20,8 +20,11 @@ struct WorkspacesView: View {
                     }
                 }
                 .tint(.primary)
+                .listRowBackground(Theme.surface1)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Theme.sheet)
         .navigationTitle("All projects")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -53,13 +56,13 @@ private struct WorkspaceRow: View {
         let working = active.filter { $0.status == .working }.count
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(workspace.displayName).font(.headline)
+                Text(workspace.displayName).font(.callout.weight(.semibold)).foregroundStyle(Theme.text)
                 Spacer()
                 if needs > 0 { Pill(text: "\(needs) need you", color: Palette.warning) }
             }
             HStack(spacing: 10) {
                 if let a = workspace.workspaceAgent { AgentStatusLabel(status: a.status) }
-                Text(summary(active: active.count, working: working)).foregroundStyle(.secondary)
+                Text(summary(active: active.count, working: working)).foregroundStyle(Theme.text2)
             }
             .font(.caption)
         }
@@ -75,23 +78,31 @@ private struct WorkspaceRow: View {
 struct LiveBadge: View {
     let live: Bool
     var body: some View {
-        HStack(spacing: 5) {
-            Circle().fill(live ? Palette.ok : Color.gray).frame(width: 7, height: 7)
-            Text(live ? "Live" : "Offline").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        HStack(spacing: 4) {
+            Circle().fill(live ? Theme.done : Theme.idle).frame(width: 6, height: 6)
+            Text(live ? "Live" : "Offline").font(.caption).foregroundStyle(Theme.text2)
         }
         .fixedSize()
-        .padding(.horizontal, 4)
     }
 }
 
+/// A 22pt capsule: the status colour at 16% with the status colour as text, optionally with a 12pt leading glyph.
+/// `.secondary` gives the neutral pill: `surface2` with `text2`.
 struct Pill: View {
     let text: String
     let color: Color
+    var systemImage: String?
     var body: some View {
-        Text(text).font(.caption2.weight(.semibold))
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(color.opacity(0.18), in: Capsule())
-            .foregroundStyle(color)
+        let neutral = color == .secondary
+        HStack(spacing: 4) {
+            if let systemImage { Image(systemName: systemImage).font(.system(size: 11, weight: .semibold)) }
+            Text(text).font(.caption.weight(.semibold)).lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 22)
+        .background(neutral ? Theme.surface2 : color.opacity(0.16), in: Capsule())
+        .foregroundStyle(neutral ? Theme.text2 : color)
+        .fixedSize()
     }
 }
 
@@ -99,13 +110,35 @@ struct AgentStatusLabel: View {
     let status: WorkspaceAgentStatus
     var body: some View {
         let (text, color): (String, Color) = switch status {
-        case .working: ("Agent working", Palette.accent)
+        case .working: ("Agent working", Theme.working)
         case .waiting: ("Agent waiting on you", Palette.warning)
-        case .starting: ("Agent starting", Palette.accent)
+        case .starting: ("Agent starting", Theme.working)
         case .error: ("Agent error", Palette.destructive)
         case .idle: ("Agent idle", .secondary)
         default: ("Agent off", .secondary)
         }
-        Label(text, systemImage: "sparkles").foregroundStyle(color)
+        // A dot rather than a sparkle: the status is the colour, not decoration.
+        Label {
+            Text(text)
+        } icon: {
+            Circle().fill(color).frame(width: 6, height: 6)
+        }
+        .foregroundStyle(color)
+    }
+}
+
+/// The agent's status as words for the project header: secondary ink while it works, amber only when it waits on you.
+struct AgentStatusText: View {
+    let status: WorkspaceAgentStatus
+    var body: some View {
+        let (text, color): (String, Color) = switch status {
+        case .working: ("Agent working", Theme.text2)
+        case .waiting: ("Agent waiting on you", Theme.needs)
+        case .starting: ("Agent starting", Theme.text2)
+        case .error: ("Agent error", Theme.destructive)
+        case .idle: ("Agent idle", Theme.text3)
+        default: ("Agent off", Theme.text3)
+        }
+        Text(text).foregroundStyle(color).lineLimit(1)
     }
 }

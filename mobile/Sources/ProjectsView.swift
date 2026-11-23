@@ -139,39 +139,98 @@ struct ProjectPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.bg)
         .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 6) {
-                Picker("View", selection: $mode) {
-                    Text("Chat").tag(ProjectMode.chat)
-                    Text(todoLabel).tag(ProjectMode.todo)
-                }
-                .pickerStyle(.segmented)
+            VStack(spacing: 8) {
+                ModeSwitch(mode: $mode, badge: todoBadge)
                 if let error = store.error {
-                    Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Palette.warning).font(.caption)
+                    Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Theme.needs).font(.caption)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(.horizontal, 14).padding(.bottom, 8)
-            .background(.bar)
+            .padding(.horizontal, Theme.Space.margin).padding(.top, 2).padding(.bottom, 10)
+            .background(Theme.bg)
         }
         .navigationTitle(store.workspace(workspaceId)?.displayName ?? "")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Theme.bg, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) { LiveBadge(live: store.live) }
-            ToolbarItem(placement: .topBarTrailing) { ConnectionMenu(showAll: $showAll) }
-            if mode == .chat {
-                ToolbarItem(placement: .topBarTrailing) {
-                    AgentStatusLabel(status: (store.agents[workspaceId] ?? store.workspace(workspaceId)?.workspaceAgent)?.status ?? .off)
-                        .labelStyle(.iconOnly)
+            // One centred block: the project's name over "● Live · Agent working" (amber only when it waits on you).
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(store.workspace(workspaceId)?.displayName ?? "").font(.headline).foregroundStyle(Theme.text).lineLimit(1)
+                    HStack(spacing: 4) {
+                        LiveBadge(live: store.live)
+                        Text("·").foregroundStyle(Theme.text3)
+                        AgentStatusText(status: (store.agents[workspaceId] ?? store.workspace(workspaceId)?.workspaceAgent)?.status ?? .off)
+                    }
+                    .font(.caption)
                 }
+                .accessibilityElement(children: .combine)
             }
+            ToolbarItem(placement: .topBarTrailing) { ConnectionMenu(showAll: $showAll) }
         }
     }
 
-    private var todoLabel: String {
-        guard let ws = store.workspace(workspaceId) else { return "Todo" }
-        let open = WorkspacesView.active(ws).count
-        return open > 0 ? "Todo · \(open)" : "Todo"
+    /// The Todo badge: how many Sessions need you (amber), else how many are open (neutral), else none.
+    private var todoBadge: ModeSwitch.Badge? {
+        guard let ws = store.workspace(workspaceId) else { return nil }
+        let active = WorkspacesView.active(ws)
+        let needs = active.filter { $0.needsYou || $0.phase == .needsYou }.count
+        if needs > 0 { return .init(count: needs, urgent: true) }
+        return active.isEmpty ? nil : .init(count: active.count, urgent: false)
+    }
+}
+
+/// Chat / Todo: a segmented control drawn by hand, because a stock `Picker(.segmented)` can't carry a coloured badge.
+struct ModeSwitch: View {
+    struct Badge: Equatable { var count: Int; var urgent: Bool }
+    @Binding var mode: ProjectMode
+    var badge: Badge?
+    @Namespace private var thumb
+
+    var body: some View {
+        HStack(spacing: 0) {
+            segment(.chat, "Chat", badge: nil)
+            segment(.todo, "Todo", badge: badge)
+        }
+        .padding(2)
+        .frame(height: 34)
+        .background(Theme.surface1, in: RoundedRectangle(cornerRadius: Theme.Radius.segmentTrack, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.segmentTrack, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
+    }
+
+    private func segment(_ m: ProjectMode, _ title: String, badge: Badge?) -> some View {
+        let selected = mode == m
+        return Button {
+            withAnimation(.snappy) { mode = m }
+        } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.subheadline.weight(selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Theme.text : Theme.text2)
+                if let badge {
+                    Text("\(badge.count)")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 20, minHeight: 18)
+                        .foregroundStyle(badge.urgent ? Theme.onNeeds : Theme.text2)
+                        .background(badge.urgent ? Theme.needs : Theme.surface3, in: Capsule())
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: Theme.Radius.segmentThumb, style: .continuous)
+                        .fill(Theme.surface3)
+                        .matchedGeometryEffect(id: "thumb", in: thumb)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title + (badge.map { $0.urgent ? ", \($0.count) need you" : ", \($0.count) open" } ?? ""))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -190,7 +249,14 @@ struct ConnectionMenu: View {
                 }
             }
             Button("Unpair this phone", role: .destructive) { store.unpair() }
-        } label: { Image(systemName: "ellipsis.circle") }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(Theme.text)
+                .frame(width: 36, height: 36)
+                .background(Theme.surface2, in: Circle())
+                .accessibilityLabel("More")
+        }
     }
 }
 
@@ -213,31 +279,31 @@ struct ProjectBar: View {
                         Button {
                             withAnimation(.snappy) { selection = ws.id }
                         } label: {
-                            VStack(spacing: 4) {
-                                ProjectIcon(name: ws.displayName, imageURL: nil, size: 40)
+                            VStack(spacing: 6) {
+                                ProjectIcon(name: ws.displayName, imageURL: nil, size: 44)
                                     .overlay {
-                                        RoundedRectangle(cornerRadius: 40 * 0.26 + 3)
-                                            .strokeBorder(selected ? Palette.accent : .clear, lineWidth: 2)
-                                            .padding(-3)
+                                        // A 2pt accent ring, 2pt clear of the icon (outer radius 12 + 4).
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .strokeBorder(selected ? Theme.accent : .clear, lineWidth: 2)
+                                            .padding(-4)
                                     }
                                     .overlay(alignment: .topTrailing) {
                                         if Self.needsYou(ws, agent: store.agents[ws.id]) {
-                                            Circle().fill(Palette.warning)
-                                                .frame(width: 11, height: 11)
-                                                .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
-                                                .offset(x: 5, y: -5)
+                                            Circle().fill(Theme.needs)
+                                                .frame(width: 12, height: 12)
+                                                .overlay(Circle().stroke(Theme.chrome, lineWidth: 2))
+                                                .offset(x: 4, y: -4)
                                         }
                                     }
                                 Text(ws.displayName)
-                                    .font(.caption2.weight(selected ? .semibold : .regular))
-                                    .foregroundStyle(selected ? .primary : .secondary)
+                                    .font(.caption.weight(selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? Theme.text : Theme.text2)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
-                                    .padding(.horizontal, 8)
+                                    .frame(maxWidth: 110)
                             }
-                            .padding(.vertical, 4)
+                            .padding(.top, 4)
                             .frame(maxWidth: .infinity)
-                            .opacity(selected ? 1 : 0.75)
                             .contentShape(Rectangle())
                         }
                         .containerRelativeFrame(.horizontal, count: 3, spacing: 0)
@@ -247,15 +313,15 @@ struct ProjectBar: View {
                         .id(ws.id)
                     }
                     Button(action: onAdd) {
-                        VStack(spacing: 4) {
+                        VStack(spacing: 6) {
                             Image(systemName: "plus")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 40, height: 40)
-                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 40 * 0.26, style: .continuous))
-                            Text("Add").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(Theme.text2)
+                                .frame(width: 44, height: 44)
+                                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            Text("Add").font(.caption).foregroundStyle(Theme.text2).lineLimit(1)
                         }
-                        .padding(.vertical, 4)
+                        .padding(.top, 4)
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
                     }
@@ -265,8 +331,8 @@ struct ProjectBar: View {
                     .accessibilityLabel("Add a project")
                 }
                 .scrollTargetLayout()
-                .padding(.top, 8)
-                .padding(.bottom, 2)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
             }
             .scrollTargetBehavior(ThirdsSnap())
             .scrollIndicators(.hidden)
@@ -275,8 +341,8 @@ struct ProjectBar: View {
                 withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
             }
         }
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .background(Theme.chrome)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
     }
 
     /// Something is waiting on the user: a Session needs them, or the Workspace agent is waiting on them.
@@ -315,13 +381,13 @@ struct ProjectIcon: View {
             } else {
                 Self.color(for: name)
                 Text(Self.initials(name))
-                    .font(.system(size: size * 0.4, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.ivory)
                     .minimumScaleFactor(0.5)
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
         .task(id: imageURL) {
             guard let imageURL else { image = nil; return }
             image = await store.imageData(imageURL).flatMap(UIImage.init(data:))
@@ -335,10 +401,13 @@ struct ProjectIcon: View {
         return String(letters).uppercased()
     }
 
-    /// A hue from the name's FNV-1a hash (`hashValue` is seeded per launch, so it can't be used).
+    /// One of six muted hues (evergreen, umber, slate blue, plum, olive, teal), picked by the name's FNV-1a hash
+    /// (`hashValue` is seeded per launch, so it can't be used): a row of projects reads as one family.
     static func color(for name: String) -> Color {
         var hash: UInt32 = 2_166_136_261
         for byte in name.lowercased().utf8 { hash = (hash ^ UInt32(byte)) &* 16_777_619 }
-        return Color(hue: Double(hash % 360) / 360, saturation: 0.55, brightness: 0.72)
+        return hues[Int(hash % UInt32(hues.count))]
     }
+
+    static let hues: [Color] = [0x2F6B5E, 0x7A5A3C, 0x4A6488, 0x7A4C6E, 0x66703A, 0x2E6E78].map { Color(rgb: $0) }
 }

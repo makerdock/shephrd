@@ -20,25 +20,37 @@ struct AddProjectSheet: View {
                 Section {
                     if let known {
                         if known.known.isEmpty {
-                            Text("Nothing to bring back: every project Shephrd has had open is open.").foregroundStyle(.secondary)
+                            Text("Nothing to bring back: every project Shephrd has had open is open.").foregroundStyle(Theme.text2)
                         }
                         ForEach(known.known) { k in
                             Button { open(k.root) } label: {
                                 HStack(spacing: 12) {
-                                    ProjectIcon(name: k.name, imageURL: nil, size: 34)
+                                    ProjectIcon(name: k.name, imageURL: nil, size: 36)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(k.name).foregroundStyle(.primary)
-                                        Text(Self.tilde(k.root, home: known.home)).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                                        Text(k.name).font(.callout.weight(.medium)).foregroundStyle(Theme.text)
+                                        Text(Self.tilde(k.root, home: known.home)).font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(1)
                                     }
                                     Spacer()
-                                    if busy == k.root { ProgressView() } else { Image(systemName: "arrow.uturn.backward.circle").foregroundStyle(Palette.accent) }
+                                    if busy == k.root {
+                                        ProgressView()
+                                    } else {
+                                        // An explicit "Reopen" capsule, so the row says what tapping it does.
+                                        Label("Reopen", systemImage: "arrow.counterclockwise")
+                                            .font(.subheadline.weight(.semibold))
+                                            .padding(.horizontal, 12)
+                                            .frame(minHeight: 30)
+                                            .foregroundStyle(Theme.accent)
+                                            .background(Theme.accentSoft, in: Capsule())
+                                    }
                                 }
+                                .frame(minHeight: 44)
                             }
                             .tint(.primary)
                             .disabled(busy != nil)
+                            .listRowBackground(Theme.surface1)
                         }
                     } else if let loadError {
-                        Label(loadError, systemImage: "wifi.exclamationmark").foregroundStyle(Palette.warning).font(.footnote)
+                        Label(loadError, systemImage: "wifi.exclamationmark").foregroundStyle(Theme.needs).font(.footnote)
                     } else {
                         ProgressView().frame(maxWidth: .infinity)
                     }
@@ -49,38 +61,53 @@ struct AddProjectSheet: View {
                 }
 
                 Section {
-                    TextField("~/code/my-repo", text: $path)
-                        .font(.body.monospaced())
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.go)
-                        .onSubmit { open(path) }
-                    Button {
-                        open(path)
-                    } label: {
-                        HStack {
-                            Text("Open on my Mac")
-                            Spacer()
-                            if busy != nil && busy == path.trimmingCharacters(in: .whitespaces) { ProgressView() }
-                        }
+                    HStack(spacing: 10) {
+                        Image(systemName: "folder").font(.system(size: 17)).foregroundStyle(Theme.text3)
+                        TextField("~/code/my-repo", text: $path)
+                            .font(.callout.monospaced())
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.go)
+                            .onSubmit { open(path) }
                     }
-                    .disabled(path.trimmingCharacters(in: .whitespaces).isEmpty || busy != nil)
+                    .frame(minHeight: 50)
+                    .listRowBackground(Theme.surface1)
                 } header: {
                     Text("New project")
                 } footer: {
-                    Text("The path of a git repo that already exists on your Mac, inside your home folder. Shephrd doesn't clone or create repos from your phone.")
+                    VStack(alignment: .leading, spacing: 18) {
+                        Text("The path of a git repo that already exists on your Mac, inside your home folder. Shephrd doesn't clone or create repos from your phone.")
+                        // The primary action, full width under its field (it used to sit in the field's card and look disabled).
+                        Button {
+                            open(path)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("Open on my Mac")
+                                if busy != nil && busy == path.trimmingCharacters(in: .whitespaces) { ProgressView().tint(Theme.onAccent) }
+                            }
+                        }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(path.trimmingCharacters(in: .whitespaces).isEmpty || busy != nil)
+                    }
+                    .padding(.top, 4)
                 }
 
                 if let error {
-                    Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Palette.warning) }
+                    Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.needs).listRowBackground(Theme.surface1) }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.sheet)
             .navigationTitle("Add a project")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.fontWeight(.semibold).tint(Theme.accent) } }
             .task { await load() }
             .refreshable { await load() }
         }
+        // Content height rather than a full-height sheet with half of it empty; drag up for the rest.
+        .presentationDetents([.height(560), .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.sheet)
     }
 
     private func load() async {
