@@ -159,6 +159,29 @@ struct APIClient: Sendable {
         try await raw("POST", "alignments/\(alignmentId)/\(action)")
     }
 
+    // MARK: Workspace agent playbook
+
+    /// `GET /playbook?workspaceId=`: the global playbook, this Workspace's override, the effective text and history.
+    /// nil asks for the global playbook alone.
+    func playbook(workspaceId: String?) async throws -> PlaybookView {
+        try await send(PlaybookView.self, "GET", "playbook", query: workspaceId.map { [URLQueryItem(name: "workspaceId", value: $0)] } ?? [])
+    }
+
+    /// `PUT /playbook`: one edit. 400/404 come back as `APIError.http` with the server's `{error}` body.
+    func editPlaybook(_ edit: PlaybookEdit) async throws -> PlaybookEditResult {
+        try await send(PlaybookEditResult.self, "PUT", "playbook", body: edit)
+    }
+
+    /// `POST /playbook/undo`: reverts one change; the returned view is for `workspaceId`. 409 when it's stale.
+    func undoPlaybook(changeId: String, workspaceId: String?) async throws -> PlaybookEditResult {
+        try await send(PlaybookEditResult.self, "POST", "playbook/undo", body: PlaybookUndo(changeId: changeId, workspaceId: workspaceId))
+    }
+
+    private struct PlaybookUndo: Encodable {
+        var changeId: String
+        var workspaceId: String?
+    }
+
     private struct PromptAnswer: Encodable {
         var optionIndex: Int?
         var text: String?
