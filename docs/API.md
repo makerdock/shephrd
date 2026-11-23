@@ -203,10 +203,32 @@ from one tool-less Haiku turn over the Session's state, plan, hook activity and 
 `failed`; both carry the facts only. The run continues and is cached for 10 min by the Session's fingerprint, and a
 facts-only call on an active tab starts it early. An idle tab never asks the model.
 
-The close is `close_session`'s path: it is recorded, can be reopened from "Closed", and the worktree is removed when
+The close is `close_session`'s path: it is recorded, stays in the Projects todo list as a done item (reopen it from there), and the worktree is removed when
 clean. It also stops the agent (it doesn't refuse mid-turn) and closes its Workers' panes. Without `confirmed`, an
 active tab is not closed: `closed: false` comes back with a fresh `preview`. Lossy work needs `discard`, which
 force-removes the worktree; commits stay on the local branch. The pinned Workspace agent tab answers 400.
+
+## The todo list: done and archived Projects and Sessions
+
+The right column lists every Project and Session as a todo item (`server/src/store/list-items.ts`, table `list_items`, keyed
+by tab id so it outlives the tab). `Orchestrator` and `ClosedSession` carry `completedAt`, `archivedAt` and `progress`
+(`{ done, total }` of its plan todos, merged = done; with no todos, its live Workers). A closed one also carries its last
+`plan`, and closing counts as done (`completedAt` = `closedAt` unless it was done earlier).
+
+- **Done** (`completedAt`) is recorded once, the first time a live Project is not working or waiting on you and its plan says
+  `done`, its final PR merged, or its Status check judged the run done. A turn ending is not done. Repeats keep the first
+  time; it is cleared only if the Project starts working again or needs you again (which also un-archives it).
+- **Plan items**: `report_plan` stamps `completedAt` on each todo the first time it is `merged`, on each wave the first time it
+  is `merged`, and on the plan the first time it is `done`. Repeat reports keep the time; leaving done clears it.
+- **Archive**: done items stay in the list, checked, until you archive them. Closing a tab (by hand or automatically once
+  its work is delivered) never archives its item. Each Workspace in `/state` lists every closed one not archived (up to 100)
+  and the newest 25 archived ones in `closedSessions`. Projects closed before the list existed start archived.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| POST | `/api/projects/:tabId/archive` | | `{ ok, completedAt, archivedAt }`. Works for a live tab or a closed one (by its `orchestratorId`); archiving twice keeps the first time. 404 if unknown. |
+| POST | `/api/projects/:tabId/unarchive` | | `{ ok, completedAt, archivedAt: null }`. Restores it to the list; `completedAt` stays. |
+| POST | `/api/workspaces/:id/archive-done` | | `{ ok, archived }`: archives every done item of the Workspace that isn't archived yet. |
 
 ### Ship it or drop it (Workspace agent mode)
 

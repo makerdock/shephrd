@@ -3,7 +3,7 @@ import Foundation
 // The tab close button (× on a Session or Project tab, and ⌘W): an idle tab closes straight away; an active one opens
 // `CloseTabSheet` with the facts at once and an AI summary of what's left when it arrives (≤ ~3 s, else facts only).
 // Both paths close through `POST /sessions/:id/close`, the server's `close_session` path (recorded, reopenable from
-// "Closed", worktree removed when clean), which also stops the agent and its live Workers.
+// its item in the Projects todo list, worktree removed when clean), which also stops the agent and its live Workers.
 
 extension APIClient {
     /// Facts only (`summary: false`) answers at once; with the summary the server waits on the model for ≤ 3 s.
@@ -127,7 +127,7 @@ extension AppStore {
             tabByWorkspace[ws.id] = next.map { .project($0) } ?? .workspaceAgent
         }
         let workers = stoppedWorkers > 0 ? " and stopped \(Fmt.plural(stoppedWorkers, "Worker"))" : ""
-        toast = "Closed \(name)\(workers). Reopen it from Closed."
+        toast = "Closed \(name)\(workers). Reopen it from the Projects list."
     }
 
     // MARK: Demo

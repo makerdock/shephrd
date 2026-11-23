@@ -8,6 +8,8 @@ import { createTab, getSnapshot, stampPane } from '../herdr/client.ts';
 import { BRANCH_TOKEN, KIND_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { db, parseJson } from '../store/db.ts';
+import { getPlan } from '../store/plans.ts';
+import { closedItem, listItemsIsNew } from '../store/list-items.ts';
 import { getRequest, remember, saveRequest } from './ledger.ts';
 import { acceptOwnWorktreeTrust, startWhenShellReady } from './sessions.ts';
 
@@ -37,13 +39,24 @@ try {
   // Already there.
 }
 
+// Projects closed before the todo list existed were already out of sight ("Closed", collapsed): they start archived
+// (archived when closed) rather than flooding the list as done items.
+if (listItemsIsNew) {
+  db.exec(`
+    INSERT OR IGNORE INTO list_items (orchestrator_id, workspace_id, completed_at, archived_at)
+    SELECT json_extract(json, '$.orchestratorId'), workspace_id, closed_at, closed_at FROM closed_sessions
+    WHERE reopened_at IS NULL AND json_extract(json, '$.orchestratorId') IS NOT NULL
+  `);
+}
+
 /** Whether this tab is a reopened Project or Session (auto-close leaves those to you). */
 export function wasReopened(tabId: string): boolean {
   return !!db.prepare(`SELECT 1 FROM closed_sessions WHERE reopened_as = ?`).get(tabId);
 }
 
-/** How many closed ones each Workspace lists. */
+/** How many archived closed ones each Workspace lists (done ones not yet archived are always listed, up to `OPEN_LIMIT`). */
 const LIST_LIMIT = 25;
+const OPEN_LIMIT = 100;
 
 export function recordClosed(c: Omit<ClosedSession, 'id' | 'closedAt'>): string {
   const cs: ClosedSession = { ...c, id: `cs_${randomUUID().slice(0, 8)}`, closedAt: Date.now() };
@@ -66,12 +79,24 @@ export function getClosed(id: string): ClosedSession | null {
   return row ? parseJson<ClosedSession>(row.json) : null;
 }
 
-/** Closed and not reopened, newest first. */
+/**
+ * Closed and not reopened, newest first, as list items (`completedAt`, `archivedAt`, their last plan and progress):
+ * every one still in the list (not archived, up to `OPEN_LIMIT`), then the newest `limit` archived ones.
+ */
 export function listClosed(workspaceId: string, limit = LIST_LIMIT): ClosedSession[] {
   const rows = db
-    .prepare(`SELECT json FROM closed_sessions WHERE workspace_id = ? AND reopened_at IS NULL ORDER BY closed_at DESC LIMIT ?`)
-    .all(workspaceId, limit) as { json: string }[];
-  return rows.map((r) => parseJson<ClosedSession>(r.json));
+    .prepare(
+      `SELECT c.json, l.archived_at FROM closed_sessions c
+       LEFT JOIN list_items l ON l.orchestrator_id = json_extract(c.json, '$.orchestratorId')
+       WHERE c.workspace_id = ? AND c.reopened_at IS NULL ORDER BY c.closed_at DESC`,
+    )
+    .all(workspaceId) as { json: string; archived_at: number | null }[];
+  const open = rows.filter((r) => r.archived_at === null).slice(0, OPEN_LIMIT);
+  const archived = rows.filter((r) => r.archived_at !== null).slice(0, limit);
+  return [...open, ...archived].map((r) => {
+    const c = parseJson<ClosedSession>(r.json);
+    return closedItem(c, getPlan(c.orchestratorId));
+  });
 }
 
 /** The flags that resume an agent's own conversation. */

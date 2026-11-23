@@ -110,7 +110,7 @@ export function readPlan(body: unknown, ids: { orchestratorId: string; workspace
     };
   });
   const status = pick(o.status, PLAN_STATUSES, prev?.status ?? 'running');
-  return {
+  const plan: ProjectPlan = {
     orchestratorId: ids.orchestratorId,
     workspaceId: ids.workspaceId,
     title,
@@ -126,6 +126,24 @@ export function readPlan(body: unknown, ids: { orchestratorId: string; workspace
     startedAt: prev?.startedAt ?? (status === 'draft' ? null : Date.now()),
     updatedAt: Date.now(),
   };
+  return stampCompletion(plan, prev);
+}
+
+/**
+ * Completion times the server owns: a todo, wave or the plan gets `completedAt` the first report that marks it done
+ * (`merged`, or `done` for the plan) and keeps that time on every repeat report; it is cleared if a later report
+ * takes it out of done. Todos are matched to the previous report by id, waves by `n`.
+ */
+export function stampCompletion(plan: ProjectPlan, prev: ProjectPlan | null, now = Date.now()): ProjectPlan {
+  const keep = (done: boolean, before: number | null | undefined) => (done ? (before ?? now) : null);
+  const prevWaves = new Map((prev?.waves ?? []).map((w) => [w.n, w]));
+  const prevTodos = new Map((prev?.waves ?? []).flatMap((w) => w.todos).map((t) => [t.id, t]));
+  const waves = plan.waves.map((w) => ({
+    ...w,
+    todos: w.todos.map((t) => ({ ...t, completedAt: keep(t.status === 'merged', prevTodos.get(t.id)?.completedAt) })),
+    completedAt: keep(w.status === 'merged', prevWaves.get(w.n)?.completedAt),
+  }));
+  return { ...plan, waves, completedAt: keep(plan.status === 'done', prev?.completedAt) };
 }
 
 /** Todos done / total, as the tab strip shows it (`6/11`). Merged counts as done. */

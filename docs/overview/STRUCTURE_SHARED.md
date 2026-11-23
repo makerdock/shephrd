@@ -62,6 +62,10 @@ history entry: full `before`/`after` text, null = no file; `undoneBy`), `Playboo
 (`{view, change, removed?}`). `ShephrdEvent` gained `playbook` `{workspaceId}`. Swift mirrors in `Wire.swift` (the app
 decodes the `playbook` event as `.unknown` until it handles it).
 
+Since the todo list: `ListItemFields` (`completedAt`, `archivedAt`, `progress`) on `Orchestrator` (it `extends` it) and on
+`ClosedSession` (which also carries its last `plan`); optional `completedAt` on `Todo`, `Wave` and `ProjectPlan`, stamped by
+the server. Mirrored in `Wire.swift` (`ItemProgress`, the same optional fields).
+
 Since the feature/bug Sessions change: `WorkKind` (`feature` | `bug`) on `SessionInfo.kind` and `RequestRecord.kind`; `SessionInfo.inTab` for Sessions that are a tab in their Workspace; `Routine` (routines.ts). Mirrored in `mac/…/Models/Wire.swift` (`WorkKind`, `SessionInfo`, `RequestRecord`); `Routine` has no Swift mirror yet since the app doesn't read it.
 
 `AttentionPr` is also the PR status the app's chat PR cards and chips read (`GET /prs`). Optional fields added for them:
