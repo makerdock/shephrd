@@ -8,7 +8,7 @@ loopback are refused. Wire types live in `packages/shared/src` (`index.ts`, `she
 
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/state` | `FleetState`. `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. |
+| GET | `/state` | `FleetState`. `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. Each Workspace carries `scheduled: ScheduledItems` (its active reminders and routines, see "Scheduled" below; always present, empty by default), so the app gets it live with every `state` event. |
 | GET | `/audit` | Coverage: `{ok, herdr, shown, missing[{paneId, reason}], notes[], transcripts{paneId: ok\|pending\|missing\|terminal}}`; every herdr agent placed or explained. |
 | GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `messages`, `feed`, `plan`, `meetings`, `alignment`. |
 
@@ -56,6 +56,26 @@ loopback are refused. Wire types live in `packages/shared/src` (`index.ts`, `she
 | GET | `/workspaces/:id/routines` | `Routine[]`, newest first (active and finished). |
 | POST | `/hooks/claude` `{event, tool?, input?, output?, prompt?, message?}` | The shephrd Claude Code plugin's activity hook (`X-Shephrd-Pane`). `{ok, known}`. |
 | GET | `/mcp/recall?q=` | Session-side: recall within the caller's Workspace. |
+
+## Scheduled: reminders and routines
+
+A **Reminder** is a time-triggered check-in: when due, the Workspace agent gets `[reminder] <title>: <task>` (plus
+` (about "<Session name>" [<orchestratorId>])` when it targets a Session). A **Routine** is its condition-triggered
+sibling (a yes/no check, see above). Both share one 30 s scheduler. Each Workspace has one built-in reminder, the
+**Session health check** (`builtin: 'health'`, default `every 2h`): it classifies every active Session and wakes the
+Workspace agent only with what changed. Types: `Reminder`, `ReminderSchedule`, `ScheduledItems`, `Routine` in
+`shephrd.ts`. `when` is the schedule as written ("3d", "tomorrow 9am", "every weekday at 10am", "0 10 * * 1-5"), read in
+`timezone` (IANA). A reminder that came due while the server was down fires once, then reschedules from now.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/workspaces/:id/scheduled` | `ScheduledItems`: active reminders (the paused built-in included), soonest first, paused last; active routines, soonest first. |
+| GET | `/workspaces/:id/reminders` | `Reminder[]`: all, newest first (active, done, cancelled). |
+| POST | `/workspaces/:id/reminders` `{title, task, when, timezone?, session?}` | Adds a reminder (`createdBy: 'user'`). `{reminder, deduped}`; `deduped: true` returns the identical active one (same Workspace, target, normalized task and `when`) instead of a copy. 400 with `{error}` on an unreadable `when`, the recurring cap (10 active recurring per Workspace, built-in excluded), or an interval under the floor (15 min). |
+| POST | `/reminders/:id/cancel` | Cancels it (`status: 'cancelled'`); the built-in is paused instead (`enabled: false`). Returns `Reminder`. |
+| POST | `/reminders/:id/snooze` `{for}` | Pushes the next run: `for` is a duration ("1h", "3d") or a moment ("tomorrow 9am"). A recurring one resumes its schedule after that run. Returns `Reminder`. |
+| PATCH | `/reminders/:id` `{enabled?, when?}` | Pause/resume, or reschedule ("every 4h"). Used for the health check's interval and on/off. Returns `Reminder`. |
+| POST | `/routines/:id/cancel` | Cancels a routine. Returns `Routine`. |
 
 ## Calendar ("Today with agents")
 

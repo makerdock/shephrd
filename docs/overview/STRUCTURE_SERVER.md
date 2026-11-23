@@ -104,6 +104,7 @@ Fleet changes ──▶ attention.ts (1 s debounce, 60 s PR refresh) ──▶ S
 | `workspace-agent/attention.ts` | `Attention`: the "Needs you" items per Workspace (`approval`, `blocked` with the parsed prompt, open `pr`s from the ledger and plans via `gh pr view`, and `done` = "X is asking you": only a turn end whose reply asks the user something (`asksUser`) and isn't `stillRunning`; a plain turn end makes no card, and old "X finished" cards are dropped), dismissals with a fingerprint, `merge()` (`gh pr merge --squash`, `SHEPHRD_MERGE_METHOD`). `autoClose`: a spawned Session that is idle, not still running, with every linked PR merged is closed through the Close check (never forced) and the Workspace agent is told; if the check warns, the agent is told once instead. `prUrls`/`prFor` collect a Project's PRs. |
 | `workspace-agent/phase.ts` | Whose turn it is per Project/Session (`Orchestrator.phase`): `needs-you` · `working` · `handed-off` (you or the Workspace agent sent it something — `markActed` from `send_to_session`, app prompts, answers, keys — and it hasn't finished a turn since; lapses after 15 min) · `ready-for-review` (finished with an open PR) · `idle`. `stillRunning(o)` (a non-terminal fleet tag like `[w4/6 dispatch 13/17]`, a live Worker, or a planning/running plan) counts as `working`. `asksUser(reply)`. `markDone` on each finished turn. "Needs you" shows a Project's finished/PR cards only in `ready-for-review` / `idle` (`showsCards`), so a card disappears the moment you hand the session something and returns with its next finished turn. |
 | `workspace-agent/routes.ts` | `/workspaces/:id/agent` (+ `messages`, `approval`, `interrupt`), `/workspaces/:id/requests`, `/recall`, `/workspaces/:id/attention`, `/attention/dismiss`, `/attention/merge`, `/workspaces/:id/routines`, the hook route `/hooks/claude`, and the Session-side `/mcp/report`, `/mcp/recall`, `/mcp/routines`. Creates `Activity` and `Routines`. Streams the agent's transcript as `messages` under pane id `agent:<workspaceId>`. Sets `fleet.workspaceAgentState` and `fleet.startWorkspaceAgent`. |
+| `workspace-agent/smoke.test.ts` | Proves the test runner: `npm test` (root) → `node --test 'src/**/*.test.ts'` with `SHEPHRD_DATA_DIR` set to a fresh `mktemp -d`, and asserts `config.dataDir` is that temp dir, never `~/.shephrd`. |
 
 `herdr/model.ts` marks a tab whose Lead pane is stamped `shephrd_parent` with its own Workspace as a tab Session
 (`tabSession`: `session.inTab`, branch and kind from `shephrd_branch` / `shephrd_kind`), and still folds an older
@@ -280,5 +281,8 @@ Terms follow `CONTEXT.md`; the decision is recorded in `docs/adr/0002`.
 
 - Put new herdr calls in `herdr/client.ts` as typed helpers. Don't call `request()` from routes.
 - Types that cross the wire belong in `packages/shared`.
+- Tests are `*.test.ts` next to the code, on `node:test` + `node:assert` (no test dependency). Run `npm test`. The script sets
+  `SHEPHRD_DATA_DIR` to a temp dir because `store/db.ts` opens `<dataDir>/shephrd.db` at import time; never run a test
+  file without it. `Fleet.scheduled` (set by the reminders routes) fills `Workspace.scheduled` on every snapshot.
 - Support for another agent's transcripts (codex, opencode) goes in `src/transcripts/<kind>.ts`
   behind the same `refresh()` / `messages` shape, wired into `Fleet.trackerFor`.

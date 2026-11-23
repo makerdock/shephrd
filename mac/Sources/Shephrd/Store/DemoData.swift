@@ -142,7 +142,7 @@ enum DemoData {
                      plan: ProjectPlan(orchestratorId: "wA:candle", workspaceId: "wA", title: "Candle chart polish", status: .draft,
                                        branch: nil, prd: nil, prdUrl: nil, waves: [], pullRequests: [], finalPr: nil, startedAt: nil, updatedAt: now)),
             ],
-            workspaceAgentId: nil, workspaceAgent: agentState(), profile: nil
+            workspaceAgentId: nil, workspaceAgent: agentState(), scheduled: scheduled(), profile: nil
         )
         let contracts = Workspace(id: "wB", name: "capacitr-contracts", root: nil, orchestrators: [
             orch("wB:vault", "wB", "Vault upgrade", .working),
@@ -155,6 +155,31 @@ enum DemoData {
             orch("wD:slim", "wD", "Slim boot", .idle), orch("wD:lanes", "wD", "Metro lanes", .idle), orch("wD:cache", "wD", "Build cache", .idle),
         ], workspaceAgentId: nil, profile: nil)
         return [capacitr, contracts, levanto, simfleet]
+    }
+
+    // MARK: Scheduled: reminders and routines
+
+    /// The capacitr Workspace's Scheduled section: the built-in health check, one user reminder, one routine.
+    static func scheduled() -> ScheduledItems {
+        let hour = 3_600_000.0
+        let health = Reminder(
+            id: "rm-health0a", workspaceId: "wA", orchestratorId: nil, title: "Session health check",
+            task: "Check every active Session and report what changed.", when: "every 2h",
+            schedule: .every(everyMs: 2 * hour), timezone: TimeZone.current.identifier, builtin: .health,
+            enabled: true, status: .active, nextAt: now + 0.75 * hour, lastAt: ago(minutes: 75), runs: 14,
+            lastResult: "3 moving · 1 stuck · 1 waiting on you", createdAt: ago(minutes: 60 * 48), createdBy: "shephrd")
+        let followUp = Reminder(
+            id: "rm-coinb01", workspaceId: "wA", orchestratorId: "wA:coinbase", title: "Coinbase backfill",
+            task: "Ask whether the backfill question got an answer; nudge the user if not.", when: "tomorrow 9am",
+            schedule: .once(at: today(9, 0) + 24 * hour), timezone: TimeZone.current.identifier, builtin: nil,
+            enabled: true, status: .active, nextAt: today(9, 0) + 24 * hour, lastAt: nil, runs: 0,
+            lastResult: nil, createdAt: ago(minutes: 40), createdBy: "user")
+        let merged = Routine(
+            id: "rt-share03", workspaceId: "wA", orchestratorId: "wA:share", title: "Share links wave 3 PR merged",
+            check: .prMerged(prUrl: "\(repo)/pull/412"), everyMs: 10 * 60_000, expiresAt: now + 24 * hour,
+            status: .active, nextAt: now + 6 * 60_000, createdAt: ago(minutes: 50), createdBy: "wA:share", checks: 5,
+            last: Routine.LastCheck(at: ago(minutes: 4), answer: false, why: "PR #412 is still open", fingerprint: nil))
+        return ScheduledItems(reminders: [health, followUp], routines: [merged])
     }
 
     // MARK: Workspace agent, Needs you, ledger

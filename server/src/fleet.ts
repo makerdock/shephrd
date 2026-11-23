@@ -101,6 +101,8 @@ export class Fleet extends EventEmitter implements CheckSource {
   workspaceAgentState: ((workspaceId: string) => Workspace['workspaceAgent']) | null = null;
   /** Set by the Workspace agent routes: recently closed Projects and Sessions of a Workspace (reopenable). */
   closedSessions: ((workspaceId: string) => Workspace['closedSessions']) | null = null;
+  /** Set by the reminders routes: a Workspace's active reminders and routines (the app's Scheduled section). */
+  scheduled: ((workspaceId: string) => Workspace['scheduled']) | null = null;
 
   /** Called by the PA on construction, so Status check Verdicts can wake it. */
   attachPa(pa: PaWaker) {
@@ -236,6 +238,7 @@ export class Fleet extends EventEmitter implements CheckSource {
     this.applyProfiles(workspaces);
     if (this.workspaceAgentState) for (const ws of workspaces) ws.workspaceAgent = this.workspaceAgentState(ws.id);
     if (this.closedSessions) for (const ws of workspaces) ws.closedSessions = this.closedSessions(ws.id);
+    if (this.scheduled) for (const ws of workspaces) ws.scheduled = this.scheduled(ws.id);
     if (this.sessionPhase) for (const ws of workspaces) for (const o of ws.orchestrators) if (o.level === 'project') o.phase = this.sessionPhase(o);
     this.state.workspaces = workspaces;
     const ids = new Set(workspaces.flatMap((ws) => ws.orchestrators.map((o) => o.id)));

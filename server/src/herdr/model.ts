@@ -344,6 +344,8 @@ export function buildWorkspaces(
         // Filled by Fleet from the server-run Workspace agent.
         workspaceAgent: { workspaceId: ws.workspace_id, sessionId: null, status: 'off', approval: null, queued: 0, error: null, lastActivityAt: 0 },
         closedSessions: [],
+        // Filled by Fleet's `scheduled` hook (reminders and routines).
+        scheduled: { reminders: [], routines: [] },
       };
     });
 

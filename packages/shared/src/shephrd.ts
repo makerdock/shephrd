@@ -354,3 +354,53 @@ export interface Routine {
   checks: number;
   last: { at: number; answer: boolean; why: string; fingerprint: string | null } | null;
 }
+
+// ---- Reminders: time-triggered check-ins (the Routine's time-based sibling) ----------------
+
+/** When a reminder fires. `once` at an instant; `every` a fixed interval; `cron` five fields in the reminder's timezone. */
+export type ReminderSchedule =
+  | { kind: 'once'; at: number }
+  | { kind: 'every'; everyMs: number }
+  | { kind: 'cron'; expr: string };
+
+/**
+ * A time-triggered check-in. When due, the Workspace agent gets `[reminder] <title>: <task>` through the same path as
+ * `[report]`. `builtin: 'health'` is the Session health check, one per Workspace.
+ */
+export interface Reminder {
+  /** "rm-xxxxxxxx" */
+  id: string;
+  workspaceId: string;
+  /** The Session/Project it is about; null for the Workspace. Delivery always goes to the Workspace agent. */
+  orchestratorId: string | null;
+  title: string;
+  /** What the Workspace agent should do when it fires. */
+  task: string;
+  /** The schedule as written: "3d", "tomorrow 9am", "every weekday at 10am", "0 10 * * 1-5". */
+  when: string;
+  schedule: ReminderSchedule;
+  /** IANA timezone the schedule is read in. */
+  timezone: string;
+  /** `health`: the built-in Session health check (one per Workspace). null for agent/user reminders. */
+  builtin: 'health' | null;
+  /** false = paused (only the built-in can be paused; cancelling it pauses it). */
+  enabled: boolean;
+  status: 'active' | 'done' | 'cancelled';
+  /** Next fire time; null when done, cancelled or paused. */
+  nextAt: number | null;
+  lastAt: number | null;
+  runs: number;
+  /** One line about the last run ("3 moving · 1 stuck · 1 waiting on you"), or null. */
+  lastResult: string | null;
+  createdAt: number;
+  /** `workspace agent`, `user` (the app), `shephrd` (built-in), or a pane id. */
+  createdBy: string;
+}
+
+/** `GET /workspaces/:id/scheduled`: what the app's "Scheduled" section shows. */
+export interface ScheduledItems {
+  /** Active reminders (the paused built-in included), soonest first; paused/null nextAt last. */
+  reminders: Reminder[];
+  /** Active routines, soonest first. */
+  routines: Routine[];
+}
