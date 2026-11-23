@@ -9,10 +9,11 @@ import { Attention } from './attention.ts';
 import { listRequests, recall, remember, requestForSession } from './ledger.ts';
 import { wireReports } from './reports.ts';
 import { listClosed, reopenSession } from './archive.ts';
-import { Activity } from './activity.ts';
+import { Activity, isTestCommand } from './activity.ts';
 import { Routines, addRoutine, cancelRoutine, listRoutines } from './routines.ts';
 import { addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
-import { addReminder, cancelReminder, getReminder, isBadRequest, listReminders, scheduledItems, snoozeReminder, updateReminder } from './reminders.ts';
+import { addReminder, cancelReminder, getReminder, isBadRequest, listReminders, scheduledItems, setBuiltinHandler, snoozeReminder, updateReminder } from './reminders.ts';
+import { classifyWithHaiku, gatherFacts, runHealthCheck } from './health.ts';
 
 /**
  * Routes for the headless Workspace agent, the ledger, local recall and the "Needs you" feed (docs/API.md), plus the
@@ -41,6 +42,24 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   fleet.sessionPhase = (o) => attention.phase(o);
   fleet.closedSessions = (id) => listClosed(id);
   fleet.scheduled = (id) => scheduledItems(id);
+  // The built-in Session health check (health.ts): classify every active Session, wake the agent only with changes.
+  setBuiltinHandler('health', async (rm) => {
+    const out = await runHealthCheck(rm.workspaceId, {
+      collect: async (since) => {
+        const sessions = fleet.state.workspaces.find((w) => w.id === rm.workspaceId)?.orchestrators.filter((o) => o.level === 'project') ?? [];
+        const sources = {
+          ship: (o: Parameters<typeof attention.shipFacts>[0]) => attention.shipFacts(o),
+          activity: (id: string, ms: number) => activity.recent(id, 40, ms),
+          failedTests: (id: string, ms: number) => activity.failedTests(id, ms),
+          lastMessage: (pane: string) => fleet.lastMessage(pane),
+          isTestCommand,
+        };
+        return Promise.all(sessions.map((o) => gatherFacts(o, since(o.id), sources)));
+      },
+      classify: classifyWithHaiku,
+    });
+    return { message: out.message, summary: out.summary };
+  });
 
   const ws = (req: Request, res: Response) => {
     const w = fleet.state.workspaces.find((x) => x.id === req.params.id);

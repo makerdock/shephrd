@@ -88,12 +88,6 @@ function situation(kind: keyof typeof ASK, key: string, context: string, onReady
 const PR_TTL_MS = 90_000;
 /** A Project is auto-closed only after its lead has been quiet this long (so a just-merged PR isn't mid-conversation). */
 const AUTO_CLOSE_QUIET_MS = 60_000;
-/** How often the Workspace agent gets a `[sweep]` of Sessions stuck short of done. */
-const SWEEP_MS = 5 * 60_000;
-/** A Session counts as stuck once its lead has been quiet this long. */
-const STUCK_QUIET_MS = 10 * 60_000;
-/** The same stuck fact is repeated at most this often. */
-const SWEEP_REPEAT_MS = 2 * 3600_000;
 
 const defaultBranches = new Map<string, string>();
 /** The repo's default branch (`origin/HEAD`), else `main`. */
@@ -212,9 +206,7 @@ export class Attention {
     });
     fleet.on('agent-status', (e: { orchestrator: Orchestrator; agent: Agent; from: AgentStatus; to: AgentStatus }) => this.onStatus(e));
     setInterval(() => this.soon(), 60_000);
-    const sweep = () => void this.sweep().catch((err) => console.error('[attention] sweep failed:', (err as Error).message));
-    setInterval(sweep, SWEEP_MS);
-    setTimeout(sweep, 30_000);
+    // The old `[sweep]` of stuck Sessions is gone: the Session health check (health.ts, a built-in reminder) replaced it.
     this.soon();
   }
 
@@ -282,7 +274,7 @@ export class Attention {
     if (o.needsYou || o.status === 'working' || stillRunning(o) || this.autoCloseTried.has(o.id) || wasReopened(o.id)) return;
     const lead = o.agents.find((a) => a.paneId === o.leadPaneId);
     if (lead && Date.now() - lead.lastActivityAt < AUTO_CLOSE_QUIET_MS) return;
-    const prs = (await Promise.all((await this.prUrls(o)).map((u) => prInfo(u)))).filter((p): p is AttentionPr => !!p);
+    const prs = await this.prsOf(o);
     if (!prs.length || prs.some((p) => p.state === 'open' || p.state === 'draft')) return;
     const merged = prs.filter((p) => p.state === 'merged');
     const main = await defaultBranch(this.fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null);
@@ -309,50 +301,28 @@ export class Attention {
   }
 
   /**
-   * Ship it or drop it: every few minutes, tell each Workspace agent which Projects and Sessions are stuck short of
-   * done — quiet, nothing running, and either work that isn't in a PR, a PR with failing checks or conflicts, a draft,
-   * or a green PR waiting to merge. The agent acts on each (its role says how). A fact is sent once, again only after
-   * `SWEEP_REPEAT_MS` or when it changes.
+   * Ship it or drop it: what the Session health check (health.ts) reads about a Project or Session's delivery — its
+   * linked PRs (`gh pr view`), the unsaved work in its own worktree (`unsaved()`; the primary checkout is never counted),
+   * and the question a blocked lead or Worker is asking (the parsed prompt), when there is one.
    */
-  private swept = new Map<string, { fact: string; at: number }>();
-  private async sweep() {
-    for (const ws of this.fleet.state.workspaces) {
-      const facts: string[] = [];
-      for (const o of ws.orchestrators) {
-        if (o.level !== 'project' || o.needsYou || o.status === 'working' || stillRunning(o)) continue;
-        const lead = o.agents.find((a) => a.paneId === o.leadPaneId);
-        if (lead && Date.now() - lead.lastActivityAt < STUCK_QUIET_MS) continue;
-        const prs = (await Promise.all((await this.prUrls(o)).map((u) => prInfo(u)))).filter((p): p is AttentionPr => !!p);
-        const open = prs.filter((p) => p.state === 'open' || p.state === 'draft');
-        const name = `"${o.name}" [${o.id}]`;
-        let fact: string | null = null;
-        if (open.length) {
-          const p = open[0]!;
-          const pr = `PR #${p.number ?? p.url}`;
-          if (p.state === 'draft') fact = `${name}: ${pr} is a draft — have it finish and mark it ready.`;
-          else if (p.checks === 'failing') fact = `${name}: ${pr} has failing checks — send it to fix them.`;
-          else if (p.mergeable === false) fact = `${name}: ${pr} conflicts with ${p.base ?? 'main'} — send it to rebase and push.`;
-          else if (p.checks !== 'pending' && p.mergeable === true) fact = `${name}: ${pr} is green and mergeable — merge_pr it unless something in the session says to wait.`;
-        } else {
-          const root = ws.root;
-          const wt = o.session?.path && root && o.session.path !== root ? o.session.path : null;
-          const dirty = wt ? await unsaved(wt) : [];
-          const work = dirty.filter((d) => d !== 'branch not pushed' || prs.length === 0);
-          if (work.length) fact = `${name}: ${work.join(', ')} and no open PR — get it committed, pushed and PR'd, or close_session with discard if it's abandoned.`;
-          else if (!prs.length && lead && Date.now() - lead.lastActivityAt > 6 * STUCK_QUIET_MS)
-            fact = `${name}: idle for over an hour with nothing to ship — nudge it to finish, or close it.`;
-        }
-        if (!fact) {
-          this.swept.delete(o.id);
-          continue;
-        }
-        const last = this.swept.get(o.id);
-        if (last && last.fact === fact && Date.now() - last.at < SWEEP_REPEAT_MS) continue;
-        this.swept.set(o.id, { fact, at: Date.now() });
-        facts.push(fact);
-      }
-      if (facts.length) this.agents.get(ws.id).report(`[sweep] Stuck short of done — act on each:\n${facts.map((f) => `- ${f}`).join('\n')}`);
+  async shipFacts(o: Orchestrator): Promise<{ prs: AttentionPr[]; unsaved: string[]; prompt: string | null }> {
+    const prs = await this.prsOf(o);
+    const root = this.fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null;
+    const wt = o.session?.path && root && o.session.path !== root ? o.session.path : null;
+    const dirty = wt ? await unsaved(wt) : [];
+    let prompt: string | null = null;
+    if (o.needsYou) {
+      const lead = o.agents[0];
+      const blockedPane = lead?.status === 'blocked' ? lead.paneId : (o.spawned.find((w) => w.status === 'blocked')?.paneId ?? null);
+      const parsed = blockedPane && this.fleet.channel(blockedPane) ? await this.prompts.prompt(blockedPane).catch(() => null) : null;
+      prompt = parsed?.status === 'ready' ? (parsed.prompt?.question ?? null) : null;
     }
+    return { prs, unsaved: dirty, prompt };
+  }
+
+  /** Every PR linked to a Project or Session that `gh` could read. */
+  private async prsOf(o: Orchestrator): Promise<AttentionPr[]> {
+    return (await Promise.all((await this.prUrls(o)).map((u) => prInfo(u)))).filter((p): p is AttentionPr => !!p);
   }
 
   dismiss(id: string): boolean {
