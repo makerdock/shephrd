@@ -171,6 +171,49 @@ const TOOLS = [
     call: (a) => api('POST', '/routines', a),
   },
   {
+    name: 'add_reminder',
+    description:
+      'Workspace agent only: check back on something later at a set time, or on a recurring schedule. When it comes due Shephrd sends you `[reminder] <title>: <task>`. Use it when the outcome only shows later (prod metrics after a merge, tracking data after a release). Identical active reminders are deduped. Returns its id, schedule and next run.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Short name, e.g. "Share links: prod errors".' },
+        task: { type: 'string', description: 'What you should do when it fires, self-contained: what to check, where, and what to tell the user.' },
+        when: {
+          type: 'string',
+          description:
+            'When it fires, read in `timezone`: a delay ("3d", "in 2h"), a moment ("tomorrow 9am", "friday 4pm"), a recurring schedule ("every weekday at 10am", "every 6h", "every monday 9am"), or a 5-field cron ("0 10 * * 1-5"). Recurring ones run at most every 15 minutes, 10 per Workspace.',
+        },
+        timezone: { type: 'string', description: "IANA timezone `when` is read in, e.g. America/Los_Angeles. Default: the user's machine." },
+        session: { ...PROJECT, description: 'The Project it is about (tab id, Lead pane id, branch or name). Omit for the Workspace.' },
+      },
+      required: ['title', 'task', 'when'],
+    },
+    call: (a) => api('POST', '/reminders', a),
+  },
+  {
+    name: 'list_reminders',
+    description: 'Workspace agent only: the reminders in your Workspace (active first, soonest first, then done and cancelled) with their next run.',
+    inputSchema: { type: 'object', properties: {} },
+    call: () => api('GET', '/reminders'),
+  },
+  {
+    name: 'cancel_reminder',
+    description: 'Workspace agent only: stop a reminder that no longer matters. The built-in Session health check is paused instead.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'The reminder id, e.g. rm-1a2b3c4d.' } }, required: ['id'] },
+    call: (a) => api('POST', `/reminders/${encodeURIComponent(a.id)}/cancel`),
+  },
+  {
+    name: 'snooze_reminder',
+    description: "Workspace agent only: push a reminder's next run later. A recurring one resumes its schedule after that run.",
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'The reminder id, e.g. rm-1a2b3c4d.' }, for: { type: 'string', description: 'A duration ("1h", "3d") or a moment ("tomorrow 9am").' } },
+      required: ['id', 'for'],
+    },
+    call: (a) => api('POST', `/reminders/${encodeURIComponent(a.id)}/snooze`, { for: a.for }),
+  },
+  {
     name: 'recall',
     description: "Search the Workspace's local memory (requests, Session reports, PRs, plans, closing replies) for context about earlier work.",
     inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } }, required: ['query'] },

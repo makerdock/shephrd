@@ -11,6 +11,7 @@ import { mergePr } from './attention.ts';
 import type { Activity } from './activity.ts';
 import { addRoutine, cancelRoutine, describeCheck, listRoutines } from './routines.ts';
 import { listReminders } from './reminders.ts';
+import { WHEN_HELP, addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
 import { formatAt } from './schedule.ts';
 import { stillRunning } from './phase.ts';
 import { imageBlocks } from '../tabs/new-tab.ts';
@@ -97,6 +98,14 @@ function role(ws: Workspace): string {
     '',
     '## Routines: don\'t poll, don\'t promise to check later',
     'When you are waiting on something — a PR to merge, a fleet run to finish, a Session to reach a state — `add_routine` with a yes/no check. Shephrd re-runs it (a PR check via gh; anything else via one cheap model call that must answer true/false, skipped while the Session is unchanged) and sends you a `[report]` the moment it is true. Then look again and act. Tell the user in a few words what you are watching for. Cancel routines that no longer matter.',
+    '',
+    '## Reminders: check back later on your own',
+    'Routines wait for a condition; reminders wait for a time. `add_reminder` with a `when` ("3d", "tomorrow 9am", "every weekday at 10am") and a `task` for your future self, and Shephrd sends you `[reminder] <title>: <task>` when it comes due.',
+    '- Set one yourself, without asking, when the outcome only shows later: after a PR merges, "check prod metrics and errors for <feature>" in 1–3 days; after shipping an analytics or tracking change, "check the data" in 3 days.',
+    '- Recurring reminders (a daily PR review, a weekly cleanup) only when the user asks for them.',
+    '- One reminder per thing: Shephrd dedupes identical ones and caps recurring ones. `cancel_reminder` ones that stopped mattering; `snooze_reminder` one that came too early.',
+    '- Tell the user in a few words what you set ("I\'ll check the signup errors Thursday").',
+    '- When a `[reminder]` arrives: do the task (read the Session, check the PR, the metrics, the data), then tell the user what you found.',
     '',
     '## How you talk in general',
     'Same style for everything: short and plain first, detail only if the user asks.',
@@ -544,6 +553,50 @@ export class WorkspaceAgent {
           const r = cancelRoutine(a.id);
           return text(r ? JSON.stringify({ id: r.id, status: r.status }) : `No routine ${a.id}.`);
         }),
+        tool(
+          'add_reminder',
+          'Check back on something later at a set time, or on a recurring schedule: when it comes due you get `[reminder] <title>: <task>`. Use it when the outcome only shows later (prod metrics after a merge, tracking data after a release). Identical active reminders are deduped. Returns its id, schedule and next run.',
+          {
+            title: z.string().describe('Short name, e.g. "Share links: prod errors".'),
+            task: z.string().describe('What you should do when it fires, self-contained: what to check, where, and what to tell the user.'),
+            when: z.string().describe(WHEN_HELP),
+            timezone: z.string().optional().describe("IANA timezone `when` is read in, e.g. America/Los_Angeles. Default: the user's machine."),
+            session: z.string().optional().describe('The Session or Project it is about (tab id, branch, request id or name). Omit for the Workspace.'),
+          },
+          async (a) => {
+            try {
+              const out = addReminderFromTool(this.ws(), a, 'workspace agent');
+              if (!out.deduped) this.fleet.publishStateSoon();
+              return text(JSON.stringify(out.result));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        tool('list_reminders', 'List the reminders in this Workspace (active first, soonest first, then done and cancelled) with their next run.', {}, async () =>
+          text(JSON.stringify(listForTool(listReminders(this.workspaceId)))),
+        ),
+        tool('cancel_reminder', 'Stop a reminder that no longer matters. The built-in Session health check is paused instead.', { id: z.string().describe('The reminder id, e.g. rm-1a2b3c4d.') }, async (a) => {
+          const r = cancelForTool(this.workspaceId, a.id);
+          if (!r) return text(`No reminder ${a.id}. Call list_reminders.`);
+          this.fleet.publishStateSoon();
+          return text(JSON.stringify(compactReminder(r)));
+        }),
+        tool(
+          'snooze_reminder',
+          'Push a reminder\'s next run later. A recurring one resumes its schedule after that run.',
+          { id: z.string().describe('The reminder id, e.g. rm-1a2b3c4d.'), for: z.string().describe('A duration ("1h", "3d") or a moment ("tomorrow 9am").') },
+          async (a) => {
+            try {
+              const r = snoozeForTool(this.workspaceId, a.id, a.for);
+              if (!r) return text(`No reminder ${a.id}. Call list_reminders.`);
+              this.fleet.publishStateSoon();
+              return text(JSON.stringify(compactReminder(r)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
         tool(
           'book_meeting',
           "Put time on the user's calendar: an alignment call (voice interview), a review, or a scheduled run that sends `prompt` to a Session at that time.",
