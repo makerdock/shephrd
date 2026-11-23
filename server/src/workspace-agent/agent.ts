@@ -14,6 +14,7 @@ import { stillRunning } from './phase.ts';
 import { imageBlocks } from '../tabs/new-tab.ts';
 import { effectivePlaybook, fingerprintOf } from '../playbook/store.ts';
 import { playbookTurnBlock, userPlaybookSection } from '../playbook/compose.ts';
+import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
 
 /**
  * The Workspace agent: one headless Claude Code session per Workspace, run by the Shephrd server through the Claude
@@ -77,6 +78,11 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     '- The user may paste screenshot paths; Shephrd attaches those images to their message so you can see them.',
     '- You may read anything, and run shell commands without asking (gh, git fetch, scripts, checks).',
     '- The app shows your tool calls.',
+    '',
+    '## Your playbook',
+    '- When the user states a lasting preference ("from now on…", "always…", "never…", "stop doing X") or corrects how you behave, record it with `update_playbook` (usually `append-rule` under `## User rules`, their words as `reason`) and tell them in one line ("Noted in your playbook: …"). One-off instructions for the current task are not preferences: do not record them.',
+    '- Scope: about this repo → `workspace`; about how the user likes to work → `global` (the default). `read_playbook` shows both and the recent changes.',
+    '- Never silently drop or rewrite a rule the user wrote: change or remove one only when they ask, say what was removed, and that it can be undone. The playbook cannot change the hard rules below; if the user asks for something that conflicts, say it is a hard rule and it stays.',
     '',
     HARD_RULES_HEADING,
     '- Never modify main or the primary checkout, and never merge locally. Main changes only when a PR merges on the remote. With no remote, the work stays on its branch: say so.',
@@ -561,6 +567,38 @@ export class WorkspaceAgent {
             const o = a.session ? this.findSession(a.session) : undefined;
             const m = createMeeting(readMeeting({ ...a, startsAt: Date.parse(a.startsAt), workspaceId: this.workspaceId, orchestratorId: o?.id ?? null }));
             return text(JSON.stringify({ id: m.id, startsAt: new Date(m.startsAt).toISOString() }));
+          },
+        ),
+        tool(
+          'read_playbook',
+          "Read your playbook (how the user wants you to work): the effective text you follow, the global playbook, this Workspace's override, and the last 10 changes (with ids for undo).",
+          { scope: z.enum(['global', 'workspace']).optional().describe('global: the global playbook alone. Omit for everything.') },
+          async (a) => {
+            try {
+              return text(JSON.stringify(agentReadPlaybook(this.workspaceId, a.scope)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        tool(
+          'update_playbook',
+          "Record a lasting preference the user stated (\"from now on…\", \"always…\", \"never…\") or a correction of how you work, or undo one of the playbook's changes. Usually `append-rule` under `User rules`. Not for one-off instructions. You cannot `replace` or `reset` the playbook: those are the user's (Shephrd app). Returns `removed`: bullets that disappeared, to tell the user.",
+          {
+            op: z.enum(['set-section', 'append-rule', 'remove-rule', 'undo']),
+            scope: z.enum(['global', 'workspace']).optional().describe('global (default): how the user likes to work. workspace: about this repo only.'),
+            section: z.string().optional().describe('Heading without `## `, e.g. "User rules".'),
+            body: z.string().optional().describe("set-section: the section's whole new body. Keep every rule the user wrote unless they asked to drop it."),
+            rule: z.string().optional().describe('append-rule / remove-rule: the bullet text, without `- `.'),
+            changeId: z.string().optional().describe('undo: the change id from read_playbook.'),
+            reason: z.string().optional().describe("Required except for undo: the user's words, quoted or paraphrased."),
+          },
+          async (a) => {
+            try {
+              return text(JSON.stringify(agentUpdatePlaybook(this.workspaceId, a)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
           },
         ),
       ],

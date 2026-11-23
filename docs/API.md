@@ -109,6 +109,8 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | POST | `/mcp/alignment/question` `{alignmentId, text, options[], expected?}` | The caller asks its next alignment question. |
 | POST | `/mcp/alignment/finish` `{alignmentId, outcome}` | The caller closes the interview. |
 | POST | `/mcp/meetings` `NewMeetingRequest` | The caller books time with you. |
+| GET | `/mcp/playbook?scope=` | `read_playbook`: the playbook as the caller's Workspace agent sees it (any level may read): `{scope, effective, global, workspace, recentChanges}`, `recentChanges` = the last 10 changes `{id, at (ISO), op, scope, section, rule, reason, by, undone}`. `scope=global` returns the global text alone. |
+| POST | `/mcp/playbook` `{op, scope?, section?, body?, rule?, changeId?, reason?}` | `update_playbook` (Workspace agent only; 403 otherwise): `op` is `set-section`, `append-rule`, `remove-rule` or `undo` (`changeId`; only a change visible to this Workspace). `replace`/`reset` → 400 (the user's, in the app). `scope` defaults to `global`; `workspace` = the caller's Workspace. `reason` (the user's words) is required except for undo. Recorded with `by: 'agent'` through the same store as `PUT /playbook` (history, undo, SSE `playbook`). Returns `{changeId, op, scope, section, rule, removed[], note}`: `changeId` null when nothing changed; `removed` = the bullets that disappeared. Playbook errors keep their status (400/404/409). |
 
 ## Transcripts
 

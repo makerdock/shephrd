@@ -219,6 +219,35 @@ const TOOLS = [
     },
     call: (a) => api('POST', '/meetings', a),
   },
+  {
+    name: 'read_playbook',
+    description:
+      "Workspace agent: read your playbook (how the user wants you to work): the effective text you follow, the global playbook, this Workspace's override, and the last 10 changes (with ids for undo).",
+    inputSchema: {
+      type: 'object',
+      properties: { scope: { type: 'string', enum: ['global', 'workspace'], description: 'global: the global playbook alone. Omit for everything.' } },
+    },
+    call: (a) => api('GET', `/playbook${a.scope ? `?scope=${encodeURIComponent(a.scope)}` : ''}`),
+  },
+  {
+    name: 'update_playbook',
+    description:
+      'Workspace agent only: record a lasting preference the user stated ("from now on…", "always…", "never…") or a correction of how you work, or undo one of the playbook\'s changes. Usually `append-rule` under `User rules`. Not for one-off instructions. You cannot `replace` or `reset` the playbook: those are the user\'s (Shephrd app). Returns `removed`: bullets that disappeared, to tell the user.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: { type: 'string', enum: ['set-section', 'append-rule', 'remove-rule', 'undo'] },
+        scope: { type: 'string', enum: ['global', 'workspace'], description: 'global (default): how the user likes to work. workspace: about this repo only.' },
+        section: { type: 'string', description: 'Heading without `## `, e.g. "User rules".' },
+        body: { type: 'string', description: "set-section: the section's whole new body. Keep every rule the user wrote unless they asked to drop it." },
+        rule: { type: 'string', description: 'append-rule / remove-rule: the bullet text, without `- `.' },
+        changeId: { type: 'string', description: 'undo: the change id from read_playbook.' },
+        reason: { type: 'string', description: "Required except for undo: the user's words, quoted or paraphrased." },
+      },
+      required: ['op'],
+    },
+    call: (a) => api('POST', '/playbook', a),
+  },
 ];
 
 function send(msg) {

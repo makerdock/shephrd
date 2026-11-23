@@ -9,6 +9,8 @@ import { startProject } from '../hierarchy/projects.ts';
 import { AlignmentError } from '../store/alignments.ts';
 import { MeetingError, createMeeting, readMeeting } from '../store/meetings.ts';
 import { PlanError, getPlan, readPlan, savePlan } from '../store/plans.ts';
+import { PlaybookError } from '../playbook/store.ts';
+import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
 
 /**
  * The supervisor tools, called by the `shephrd` MCP server (plugins/claude-code/mcp/server.ts, also loaded by OpenCode)
@@ -23,6 +25,7 @@ function caller(fleet: Fleet, req: Request): Caller {
 
 function fail(res: Response, err: unknown) {
   if (err instanceof ScopeError) return void res.status(err.status).json({ error: err.message });
+  if (err instanceof PlaybookError) return void res.status(err.status).json({ error: err.message });
   if (err instanceof PlanError || err instanceof MeetingError || err instanceof AlignmentError) return void res.status(400).json({ error: err.message });
   res.status(500).json({ error: (err as Error).message });
 }
@@ -161,6 +164,28 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       });
       scheduler.publish();
       res.json({ ok: true, id: m.id, startsAt: new Date(m.startsAt).toISOString() });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** The playbook as the caller's Workspace agent sees it (any level may read). `?scope=global` for the global text alone. */
+  r.get('/playbook', (req, res) => {
+    try {
+      const c = caller(fleet, req);
+      const scope = req.query.scope;
+      res.json(agentReadPlaybook(c.workspace.id, scope === 'global' || scope === 'workspace' ? scope : undefined));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** The Workspace agent records a lasting preference (or undoes a change) in its playbook, as `by: 'agent'`. */
+  r.post('/playbook', (req, res) => {
+    try {
+      const c = caller(fleet, req);
+      if (c.level !== 'workspace') throw new ScopeError(403, 'only the Workspace agent can edit the playbook');
+      res.json(agentUpdatePlaybook(c.workspace.id, req.body ?? {}));
     } catch (err) {
       fail(res, err);
     }
