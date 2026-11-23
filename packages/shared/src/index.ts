@@ -359,6 +359,74 @@ export interface CloseResult {
   check: CloseCheck | null;
 }
 
+/**
+ * The facts behind a tab's close button (`GET /api/sessions/:id/close-preview`). They come from real state (herdr,
+ * git, the reported plan) and never from a model. Git counts describe what closing would drop: they are only read
+ * for a Session in its own worktree, since closing a tab in the primary checkout never touches its files.
+ */
+export interface ClosePreviewFacts {
+  /** The Session's branch, or the checkout's current branch; null when unknown. */
+  branch: string | null;
+  /** Uncommitted files in the worktree. */
+  uncommitted: number;
+  /** Commits not on the branch's upstream (or, with no upstream, on no remote). */
+  unpushed: number;
+  /** Live Workers (Spawned agents working or waiting on you); closing the tab stops them. */
+  workers: number;
+  /** "its plan is running (3/8 merged)" or a fleet-run tag, when work is still under way; else null. */
+  plan: string | null;
+  /** The Lead agent is mid-turn. */
+  working: boolean;
+  /** The Lead agent or a Worker is waiting on your answer. */
+  waiting: boolean;
+  /** Whether the git facts were read (a Session worktree that git could read). */
+  gitRead: boolean;
+}
+
+/** How the AI summary turned out: `skipped` for an idle tab or when not asked for. */
+export type ClosePreviewSummaryStatus = 'ready' | 'timeout' | 'failed' | 'skipped';
+
+/**
+ * `GET /api/sessions/:id/close-preview?summary=1`. `active` means closing needs a confirmation; otherwise the tab can
+ * close straight away. `summary` is 2–4 plain lines from the cheap model (what it was doing, what's unfinished, what
+ * would be lost), present only when `summaryStatus` is `ready`; the facts never depend on it.
+ */
+export interface ClosePreview {
+  orchestratorId: string;
+  active: boolean;
+  /** Why it is active, in words ("working right now", "2 uncommitted files"); empty when idle. */
+  reasons: string[];
+  facts: ClosePreviewFacts;
+  /** Closing would drop uncommitted or unpushed work: only "Close & discard" is offered. */
+  lossy: boolean;
+  summary: string | null;
+  summaryStatus: ClosePreviewSummaryStatus;
+  checkedAt: number;
+}
+
+/**
+ * `POST /api/sessions/:id/close` `{discard?, confirmed?}`. The same close path as the Workspace agent's `close_session`
+ * (recorded, reopenable from "Closed", worktree removed when clean), and it stops the agent and its live Workers.
+ * Without `confirmed`, an active tab is not closed (`preview` says why); with lossy work, only `discard` closes it.
+ */
+export interface CloseSessionRequest {
+  discard?: boolean;
+  confirmed?: boolean;
+}
+
+export interface CloseSessionResult {
+  closed: boolean;
+  /** Why it was not closed. */
+  reason: string | null;
+  /** The `ClosedSession` id it can be reopened from. */
+  closedId: string | null;
+  removedWorktree: boolean;
+  /** Workers whose panes were closed. */
+  stoppedWorkers: number;
+  /** Set when it refused because the tab became active since the preview. */
+  preview: ClosePreview | null;
+}
+
 /** One choice on a blocked agent's prompt. `key` is the keystroke that picks it. */
 export interface PromptOption {
   key: string;

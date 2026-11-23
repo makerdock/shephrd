@@ -110,6 +110,11 @@ export async function closeTab(tabId: string): Promise<void> {
   await request('tab.close', { tab_id: tabId });
 }
 
+/** `pane.close`: closes one pane and ends the agent in it (a Worker, when its tab closes). */
+export async function closePane(paneId: string): Promise<void> {
+  await request('pane.close', { pane_id: paneId });
+}
+
 /**
  * `agent.start` in a pane sitting at its shell prompt, then poll `agent.get` until herdr has detected that agent and
  * reports it ready for input. Over the socket `agent.start` returns as soon as it launches the agent (the CLI does the

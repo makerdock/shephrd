@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// The top strip: the Workspace agent tab (always first), one tab per Project with its progress, and "Jump to project ⌘K".
+/// Project and Session tabs have a × (on hover and on the selected tab) that closes them through `AppStore.requestClose`.
 struct TabStripView: View {
     @Environment(AppStore.self) private var store
 
@@ -14,7 +15,8 @@ struct TabStripView: View {
                 ScrollView(.horizontal) {
                     HStack(alignment: .bottom, spacing: 2) {
                         ForEach(store.projects(in: ws)) { o in
-                            ProjectTab(orchestrator: o, plan: store.plan(for: o), selected: store.selectedTab == .project(o.id)) {
+                            ProjectTab(orchestrator: o, plan: store.plan(for: o), selected: store.selectedTab == .project(o.id),
+                                       onClose: { store.requestClose(o.id) }) {
                                 store.select(tab: .project(o.id))
                             }
                         }
@@ -49,6 +51,10 @@ struct TabStripView: View {
         .frame(height: Theme.tabStripHeight)
         .background(Theme.canvas)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+        // The close confirmation for an active tab (× or ⌘W; `TabClose.swift`).
+        .sheet(item: Binding(get: { store.tabClose }, set: { if $0 == nil { store.cancelClose() } })) { req in
+            CloseTabSheet(request: req).environment(store).preferredColorScheme(.dark)
+        }
     }
 }
 
@@ -94,7 +100,14 @@ struct ProjectTab: View {
     var orchestrator: Orchestrator
     var plan: ProjectPlan?
     var selected: Bool
+    /// The × (on hover, and always on the selected tab); nil hides it.
+    var onClose: (() -> Void)? = nil
+    /// Off-screen renders show the hover state.
+    var forceHover = false
     var action: () -> Void
+    @State private var hovering = false
+
+    private var showsClose: Bool { onClose != nil && (selected || hovering || forceHover) }
 
     private var progressText: String {
         guard let plan else { return "" }
@@ -120,6 +133,8 @@ struct ProjectTab: View {
                         BranchBadge(branch: branch, size: 10).frame(maxWidth: 84, alignment: .trailing).help(branch)
                     }
                     Text(progressText).font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize()
+                    // Room for the × overlaid on top, so the title doesn't jump when it appears.
+                    if onClose != nil { Color.clear.frame(width: 16, height: 16) }
                 }
                 .padding(.horizontal, 12)
                 .frame(maxHeight: .infinity)
@@ -141,8 +156,36 @@ struct ProjectTab: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
+        // Outside the tab's own Button, so clicking × doesn't select the tab first.
+        .overlay(alignment: .trailing) {
+            if showsClose, let onClose {
+                TabCloseButton(action: onClose).padding(.trailing, 10).padding(.bottom, 2)
+            }
+        }
+        .onHover { hovering = $0 }
         .layoutPriority(1)
         .help(orchestrator.name)
+    }
+}
+
+/// The × on a tab: a quiet glyph that gets a round highlight under the pointer, like a browser tab's.
+struct TabCloseButton: View {
+    var action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
+                .foregroundStyle(hovering ? Theme.textStrong : Theme.icon)
+                .frame(width: 16, height: 16)
+                .background(Circle().fill(hovering ? Theme.ink4 : .clear))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .onHover { hovering = $0 }
+        .help("Close tab (⌘W)")
+        .accessibilityLabel("Close tab")
     }
 }
 
