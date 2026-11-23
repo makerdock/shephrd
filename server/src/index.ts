@@ -8,6 +8,7 @@ import { apiRouter } from './http/routes.ts';
 import { LanListener } from './lan/listener.ts';
 import { lanRouter } from './lan/routes.ts';
 import { db } from './store/db.ts';
+import { describePurge, runPurgeOnce } from './store/purge-secrets.ts';
 
 const fleet = new Fleet();
 fleet.setMaxListeners(100);
@@ -19,6 +20,13 @@ app.use(localOnly);
 // One API router instance, shared with the opt-in LAN listener (phone access), which reaches it only through its own
 // token check and route allowlist (lan/app.ts). Its management routes live on this listener only.
 const api = apiRouter(fleet);
+// Every store has created its tables by now (on import). Redact secrets written before redaction existed, once.
+try {
+  const purged = runPurgeOnce(db, config.dataDir);
+  if (purged) console.log(`[shephrd] secret purge: ${describePurge(purged)}`);
+} catch (err) {
+  console.error('[shephrd] secret purge failed:', (err as Error).message);
+}
 const lan = new LanListener({ api, db, dir: path.join(config.dataDir, 'lan'), localPort: config.port });
 app.use('/api/lan', lanRouter(lan));
 app.use('/api', api);

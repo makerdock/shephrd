@@ -4,6 +4,7 @@ import { db } from '../store/db.ts';
 import type { ActivityLine } from './activity.ts';
 import { asksUser, stillRunning } from './phase.ts';
 import { askHaiku } from './cheap-model.ts';
+import { redact } from '../redact.ts';
 import { prInScope, refWorkspace, scopePrs } from './scope.ts';
 
 /**
@@ -198,6 +199,10 @@ export function fingerprint(f: SessionFacts): string {
 
 /** The facts as the model reads them. */
 export function describeFacts(f: SessionFacts): string {
+  return redact(describeFactsRaw(f));
+}
+
+function describeFactsRaw(f: SessionFacts): string {
   const prs = f.prs.map((p) => `#${p.number ?? p.url} ${p.state}, checks ${p.checks ?? 'none'}${p.mergeable === false ? ', conflicts' : p.mergeable ? ', mergeable' : ''}`);
   return [
     `${f.isSession ? 'Session' : 'Project'} "${f.name}" [${f.id}]: lead ${f.leadAlive ? f.status : 'pane is gone'}${f.needsYou ? ', blocked on the user' : ''}`,

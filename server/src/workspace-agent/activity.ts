@@ -1,5 +1,6 @@
 import type { Orchestrator } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
+import { redact } from '../redact.ts';
 import type { Note } from './reports.ts';
 
 /**
@@ -93,7 +94,9 @@ export class Activity {
   }
 
   /** One hook call. Returns false when the pane isn't a known agent (outside Shephrd's Workspaces). */
-  record(e: HookEvent): boolean {
+  record(raw: HookEvent): boolean {
+    // Commands and prompts can carry credentials; nothing below (the log, report facts) may see them raw.
+    const e: HookEvent = { ...raw, input: redact(raw.input), output: redact(raw.output), prompt: redact(raw.prompt), message: redact(raw.message) };
     this.fleet.refreshNow();
     const o = this.fleet.orchestratorOf(e.paneId);
     if (!o) return false;

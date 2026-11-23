@@ -20,6 +20,7 @@ import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { markActed } from '../workspace-agent/phase.ts';
 import { CorrectionError, VERDICTS } from '../triage/status-check.ts';
+import { redactJsonBodies, sseFrame } from './redact-out.ts';
 
 /** Keys the UI may send to a blocked agent (approval menus, interrupts). */
 /** Harnesses a tab opened from the app can start. */
@@ -42,6 +43,9 @@ export function apiRouter(fleet: Fleet) {
   // A new tab's first Message can carry images (base64, up to 8 × 10 MB); every other body stays small.
   r.use('/workspaces/:id/tabs', express.json({ limit: '110mb' }));
   r.use(express.json({ limit: '256kb' }));
+  // Render-side redaction: every JSON body this router sends (to the Mac app, and to paired phones through lan/app.ts)
+  // is redacted again, whatever store or transcript it came from.
+  r.use(redactJsonBodies);
   const pa = new Pa((ev) => fleet.emit('event', ev), fleet);
   const prompts = new PromptParser();
 
@@ -57,7 +61,7 @@ export function apiRouter(fleet: Fleet) {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
-    const send = (ev: ServerEvent) => res.write(`data: ${JSON.stringify(ev)}\n\n`);
+    const send = (ev: ServerEvent) => res.write(sseFrame(ev));
     send({ type: 'state', state: fleet.state });
     const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
     fleet.on('event', send);

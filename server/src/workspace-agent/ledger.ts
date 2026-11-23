@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { MemoryHit, RequestRecord } from '@shephrd/shared';
+import { redact } from '../redact.ts';
 import { db, parseJson } from '../store/db.ts';
 
 /**
@@ -90,7 +91,7 @@ export function linkPr(r: RequestRecord, url: string, title: string | null): boo
 // ---- Memory (FTS5) ----------------------------------------------------------------------
 
 export function remember(e: { kind: MemoryHit['kind']; ref: string; workspaceId: string; text: string; ts?: number }) {
-  const text = e.text.trim().slice(0, 8000);
+  const text = redact(e.text.trim().slice(0, 8000));
   if (!text) return;
   db.prepare(`INSERT INTO memory (text, kind, ref, workspace_id, ts) VALUES (?, ?, ?, ?, ?)`).run(text, e.kind, e.ref, e.workspaceId, e.ts ?? Date.now());
 }
