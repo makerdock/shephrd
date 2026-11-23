@@ -8,20 +8,33 @@ struct ProjectView: View {
     var workspace: Workspace
     var orchestrator: Orchestrator
 
+    /// The detail column's width and visibility (`layout.project.*`); the chat takes the rest.
+    private var detailPrefs = DetailColumnPrefs("project")
+
+    init(workspace: Workspace, orchestrator: Orchestrator) {
+        self.workspace = workspace
+        self.orchestrator = orchestrator
+    }
+
     var body: some View {
         let plan = store.plan(for: orchestrator)
         let inVoice = store.voice?.orchestratorId == orchestrator.id
         let chatPane = store.chatPane(for: orchestrator)
+        let column = detailPrefs.column
+        GeometryReader { geo in
         VStack(alignment: .leading, spacing: 0) {
-            ProjectHeader(orchestrator: orchestrator, plan: plan)
+            ProjectHeader(orchestrator: orchestrator, plan: plan, detail: column, total: geo.size.width)
             if let plan, plan.totalCount > 0 {
                 WaveProgress(plan: plan)
                     .padding(.horizontal, 32)
                     .padding(.top, 22)
             }
-            HStack(alignment: .top, spacing: 0) {
+            // Chat first: it takes what the detail column (default ~28% of the width, 360–420 pt, draggable) leaves.
+            ChatDetailSplit(column: column, total: geo.size.width, dividerTopInset: 4) {
                 VStack(spacing: 0) {
                     AgentHeader(orchestrator: orchestrator, plan: plan, inVoice: inVoice, chatPane: chatPane)
+                        // Without the detail column beside it, keep the window's 32 pt margin on the right too.
+                        .padding(.trailing, column.isShown(total: geo.size.width) && !ChatDetailLayout.isNarrow(total: geo.size.width) ? 0 : 32)
                     if inVoice {
                         ProjectVoiceColumn()
                     } else {
@@ -42,11 +55,8 @@ struct ProjectView: View {
                         )
                     }
                 }
-                .frame(width: 408 + 32)
                 .padding(.leading, 32)
-
-                Rectangle().fill(Theme.line).frame(width: 1).padding(.top, 4)
-
+            } detail: {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if let plan {
@@ -58,10 +68,10 @@ struct ProjectView: View {
                         // Real tabs often have no plan, several agents, or Workers: always list who is in the tab.
                         if plan == nil || orchestrator.agents.count > 1 || !orchestrator.spawned.isEmpty {
                             AgentsWorkersPanel(orchestrator: orchestrator, chatPane: chatPane)
-                                .padding(.top, plan == nil ? 32 : 52)
+                                .padding(.top, plan == nil ? 32 : 44)
                         }
                     }
-                    .padding(.horizontal, 32)
+                    .padding(.horizontal, 24)
                     .padding(.bottom, 24)
                 }
                 .scrollIndicators(.never)
@@ -69,6 +79,7 @@ struct ProjectView: View {
             .padding(.top, 22)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
     }
 
     private var agentName: String { AgentHeader.agentTitle(orchestrator, plan: store.plan(for: orchestrator)) }
@@ -99,6 +110,9 @@ struct ProjectHeader: View {
     @Environment(AppStore.self) private var store
     var orchestrator: Orchestrator
     var plan: ProjectPlan?
+    /// The detail column's show/hide toggle (nil: no toggle).
+    var detail: DetailColumn? = nil
+    var total: CGFloat = 0
 
     var body: some View {
         let running = store.runningAgents(in: orchestrator)
@@ -119,7 +133,7 @@ struct ProjectHeader: View {
                     if let branch = plan?.branch {
                         HStack(spacing: 6) {
                             Image(systemName: "arrow.triangle.branch").font(.system(size: 11)).foregroundStyle(Theme.icon)
-                            Text(branch)
+                            Text(branch).lineLimit(1).truncationMode(.middle)
                         }
                     }
                     if let plan, let wave = plan.currentWave { Text("Wave \(wave.n) of \(plan.waves.count)") }
@@ -141,6 +155,7 @@ struct ProjectHeader: View {
                     Label("Open in herdr", systemImage: "arrow.up.forward.square")
                 }
                 .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.textStrong))
+                if let detail { DetailToggleButton(column: detail, total: total) }
             }
         }
         .padding(.horizontal, 32)
@@ -417,11 +432,12 @@ struct AgentsWorkersPanel: View {
         HStack(spacing: 12) {
             AgentStatusMark(status: status).frame(width: 14)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                Text(title).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1).help(title)
                 Text(detail).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(meta).font(Theme.font(12.5)).foregroundStyle(Theme.text)
+            .layoutPriority(1)
+            Text(meta).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1).fixedSize()
         }
         .padding(.vertical, 10)
         .contentShape(Rectangle())

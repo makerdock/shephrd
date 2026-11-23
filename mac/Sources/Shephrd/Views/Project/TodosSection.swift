@@ -15,7 +15,7 @@ struct TodosSection: View {
                 Text("\(plan.totalCount)").font(Theme.font(13)).foregroundStyle(Theme.text)
                 Spacer()
                 if let started = plan.startedAt {
-                    Text("Sliced from the PRD \(Fmt.ago(started))").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                    Text("Sliced from the PRD \(Fmt.ago(started))").font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1)
                 }
             }
             .padding(.bottom, 14)
@@ -30,7 +30,7 @@ struct TodosSection: View {
                 if open {
                     ForEach(wave.todos) { todo in
                         TodoRow(todo: todo)
-                        Rectangle().fill(Theme.lineFaint).frame(height: 1).padding(.leading, 26)
+                        Rectangle().fill(Theme.lineFaint).frame(height: 1).padding(.leading, 20)
                     }
                 }
             }
@@ -52,23 +52,25 @@ struct WaveRow: View {
         let done = wave.todos.filter { $0.status == .merged }.count
         let total = wave.todos.count
         Button(action: toggle) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Image(systemName: open ? "chevron.down" : "chevron.right")
                     .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint).frame(width: 12)
-                Text("Wave \(wave.n)").font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong)
+                Text("Wave \(wave.n)").font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).fixedSize()
                 switch wave.status {
                 case .running:
-                    Pill(text: "Running", fill: Theme.ink3, size: 11.5) { Spinner(size: 9) }
-                    Spacer()
+                    Pill(text: "Running", fill: Theme.ink3, size: 11.5) { Spinner(size: 9) }.fixedSize()
+                    Spacer(minLength: 8)
                 case .merged:
-                    Text(wave.summary).font(Theme.font(13.5)).foregroundStyle(Theme.text).lineLimit(1)
-                    Spacer()
-                    Text("Merged").font(Theme.font(12.5)).foregroundStyle(Theme.text).padding(.trailing, 12)
+                    // "Merged" leads the summary (it used to be its own column), so the summary truncates, not it.
+                    Text("Merged · \(wave.summary)").font(Theme.font(13.5)).foregroundStyle(Theme.text).lineLimit(1)
+                        .help(wave.summary)
+                    Spacer(minLength: 8)
                 default:
                     Text(wave.note ?? wave.summary).font(Theme.font(13.5)).foregroundStyle(Theme.text).lineLimit(1)
-                    Spacer()
+                        .help(wave.note ?? wave.summary)
+                    Spacer(minLength: 8)
                 }
-                Text("\(done) of \(total)").font(Theme.font(12.5)).foregroundStyle(Theme.textStrong)
+                Text("\(done) of \(total)").font(Theme.font(12.5)).foregroundStyle(Theme.textStrong).fixedSize()
                 ThinProgress(value: total == 0 ? 0 : progress, fill: wave.status == .running ? Theme.accent : Theme.text)
                     .overlay(alignment: .leading) {
                         if wave.status == .running && total > 0 {
@@ -99,30 +101,29 @@ struct TodoRow: View {
     var todo: Todo
 
     var body: some View {
-        HStack(spacing: 12) {
-            TodoStatusIcon(status: todo.status).frame(width: 14).padding(.leading, 26)
+        // Sized for a ~360–420 pt column: title and a secondary line ("detail · assignee", or "Unassigned") on the
+        // left, the Worker tag and the meta/PR number trailing. Long labels truncate.
+        HStack(spacing: 10) {
+            TodoStatusIcon(status: todo.status).frame(width: 14).padding(.leading, 20)
             VStack(alignment: .leading, spacing: 3) {
                 Text(todo.title).font(Theme.font(13.5, todo.status == .merged ? .regular : .medium))
-                    .foregroundStyle(todo.status == .merged ? Theme.text : Theme.textStrong).lineLimit(1)
-                if let detail = todo.detail {
-                    Text(detail).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1)
+                    .foregroundStyle(todo.status == .merged ? Theme.text : Theme.textStrong).lineLimit(1).truncationMode(.tail)
+                    .help(todo.title)
+                if let secondary {
+                    Text(secondary).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(1)
 
-            Group {
-                if let tag = todo.tag {
-                    Pill(text: tag, fill: Theme.ink2, color: Theme.textStrong, size: 12) {
-                        Image(systemName: isCloud ? "cloud" : "chevron.right").font(.system(size: 8.5, weight: .semibold)).foregroundStyle(Theme.text)
-                    }
-                } else if todo.assignee == nil || todo.status == .queued {
-                    Text("Unassigned").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+            if let tag = todo.tag {
+                Pill(text: tag, fill: Theme.ink2, color: Theme.textStrong, size: 12) {
+                    Image(systemName: isCloud ? "cloud" : "chevron.right").font(.system(size: 8.5, weight: .semibold)).foregroundStyle(Theme.text)
                 }
+                // Ahead of the title for space (up to 110 pt), so the tag keeps its words and the title truncates.
+                .frame(maxWidth: 110, alignment: .trailing)
+                .layoutPriority(2)
             }
-            .frame(width: 140, alignment: .leading)
-
-            Text(todo.assignee ?? "").font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1)
-                .frame(width: 100, alignment: .leading)
 
             Group {
                 if let pr = todo.pr, todo.status == .merged {
@@ -130,20 +131,27 @@ struct TodoRow: View {
                         Image(systemName: "arrow.triangle.pull").font(.system(size: 10)).foregroundStyle(Theme.icon)
                         Text("#\(pr)")
                     }
-                } else {
-                    Text(todo.meta ?? "")
+                } else if let meta = todo.meta {
+                    Text(meta)
                 }
             }
-            .font(Theme.font(12.5)).foregroundStyle(Theme.textStrong)
-            .frame(width: 54, alignment: .trailing)
+            .font(Theme.font(12.5)).foregroundStyle(Theme.textStrong).lineLimit(1)
+            .fixedSize()
         }
-        .padding(.vertical, todo.detail == nil ? 14 : 10)
+        .padding(.vertical, 10)
         .contentShape(Rectangle())
         .onTapGesture {
             // A todo with a Worker links to that Worker's transcript.
             if let pane = todo.paneId { store.open(Links.agent(pane)) }
         }
         .help(todo.paneId == nil ? todo.id : "Open its Worker's transcript")
+    }
+
+    /// "Running tests · Claude Code"; an unassigned todo says so here instead of in its own column.
+    private var secondary: String? {
+        let who: String? = todo.assignee == nil || (todo.status == .queued && todo.tag == nil) ? (todo.assignee.map { "Unassigned · \($0)" } ?? "Unassigned") : todo.assignee
+        let parts = [todo.detail, who].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private var isCloud: Bool {
@@ -187,6 +195,7 @@ struct PullRequestsSection: View {
                 Spacer()
                 if let branch = plan.branch {
                     Text("\(mergedTotal) merged into \(branch)").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                        .lineLimit(1).truncationMode(.middle)
                 }
             }
             .padding(.top, 52)
@@ -204,8 +213,9 @@ struct PullRequestsSection: View {
                             .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint).frame(width: 14)
                         Text("\(merged.count) merged\(wavesText(merged))").font(Theme.font(13.5)).foregroundStyle(Theme.textStrong)
                         Text(merged.map { "#\($0.number)" }.joined(separator: ", ")).font(Theme.font(13.5)).foregroundStyle(Theme.text).lineLimit(1)
-                        Spacer()
+                        Spacer(minLength: 8)
                         DiffText(additions: merged.compactMap(\.additions).reduce(0, +), deletions: merged.compactMap(\.deletions).reduce(0, +))
+                            .lineLimit(1).fixedSize()
                     }
                     .padding(.vertical, 13)
                     .contentShape(Rectangle())
@@ -240,12 +250,18 @@ struct PRRow: View {
                     .frame(width: 14)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(pr.title).font(Theme.font(13.5, pr.state == .review || pr.state == .draft ? .medium : .regular))
-                        .foregroundStyle(Theme.textStrong).lineLimit(1)
+                        .foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.tail).help(pr.title)
                     Text(["#\(pr.number)", pr.detail].compactMap { $0 }.joined(separator: " · ")).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text(stateText).font(Theme.font(12.5)).foregroundStyle(Theme.textStrong).frame(width: 90, alignment: .leading)
-                DiffText(additions: pr.additions, deletions: pr.deletions).frame(width: 90, alignment: .trailing)
+                .layoutPriority(1)
+                // State over the diff stat, trailing: two narrow lines instead of two 90 pt columns.
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(stateText).font(Theme.font(12.5)).foregroundStyle(Theme.textStrong)
+                    DiffText(additions: pr.additions, deletions: pr.deletions)
+                }
+                .lineLimit(1)
+                .fixedSize()
             }
             .padding(.vertical, 12)
             .contentShape(Rectangle())
@@ -282,17 +298,21 @@ struct FinalPRFooter: View {
     var plan: ProjectPlan
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "arrow.triangle.branch").font(.system(size: 12)).foregroundStyle(Theme.icon)
-            Text(plan.branch ?? "root branch").font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong)
-            Image(systemName: "arrow.right").font(.system(size: 10)).foregroundStyle(Theme.text)
-            Text("main").font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong)
-            Text(note).font(Theme.font(13)).foregroundStyle(Theme.text).lineLimit(1).padding(.leading, 6)
-            Spacer()
-            Text(stateText).font(Theme.font(12.5)).foregroundStyle(Theme.text)
+        // Two lines, so it fits a narrow column: "branch → main      state", then the note.
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.triangle.branch").font(.system(size: 12)).foregroundStyle(Theme.icon)
+                Text(plan.branch ?? "root branch").font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong)
+                    .lineLimit(1).truncationMode(.middle)
+                Image(systemName: "arrow.right").font(.system(size: 10)).foregroundStyle(Theme.text)
+                Text("main").font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).fixedSize()
+                Spacer(minLength: 8)
+                Text(stateText).font(Theme.font(12.5)).foregroundStyle(Theme.text).fixedSize()
+            }
+            Text(note).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(2).padding(.leading, 20)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 15)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
         .onTapGesture { if let u = plan.finalPr?.url.flatMap(URL.init(string:)) { NSWorkspace.shared.open(u) } }
     }
