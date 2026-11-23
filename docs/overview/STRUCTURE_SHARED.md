@@ -7,7 +7,7 @@ PA's `send_revive_request` tool both send it, so it lives here once. Keep its te
 | Type | Meaning |
 |---|---|
 | `AgentStatus` | herdr lifecycle: `idle`, `working`, `blocked`, `done`, `unknown`. |
-| `Agent` | One unstamped agent pane (a Lead or Co-located agent). `paneId` addresses it for content, prompts and keys. `handle` is what you type after `@` to message it in its channel. |
+| `Agent` | One unstamped agent pane (a Lead or Co-located agent). `paneId` addresses it for content, prompts and keys. `handle` is what you type after `@` to message it in its channel. `kind` is always set: `unknown` while herdr has not detected the agent (a tab that is starting). |
 | `Orchestrator` | One tab = one channel. `id` is the herdr tab id. `agents[]` is leftmost-first, so `agents[0]` is the Lead agent and `leadPaneId` is its pane. `spawnCount` counts its Spawned agents and `spawned[]` lists them (`SpawnedAgent`: pane, kind, role, status); `needsYou` is true when the Lead or any Spawned agent is blocked. `verdict` is the latest Status check's, absent until the first check. |
 | `Verdict` / `VerdictName` / `VerdictSource` / `LayaAnswer` | A Status check's result: the Verdict (`progressing`, `needs-you`, `stalled`, `run-done`, `resting`), its `confidence`, its `source` (`laya` or `fact`) with the `fact` in words, Laya's raw `LayaAnswer` (per-Verdict probabilities and `asksYou`), and your `correction`. `checkId` names the logged check. |
 | `LayaStatus` | `FleetState.laya`: `idle`, `loading`, `ready` or `unavailable`, the `problem` in words, and the `modelDir`. |

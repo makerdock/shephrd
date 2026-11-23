@@ -12,7 +12,7 @@ to try it on a phone: `mobile/README.md`.
 ## Why native SwiftUI, sharing files rather than a package
 
 The wire models already exist as Swift: the Mac app's `Models/Wire.swift`, `RichUI.swift` and `Lan.swift` are Foundation-only (and the logo, `Views/Components/ShephrdMark.swift`, a pure SwiftUI `Shape`, is shared the same way)
-and lenient (`LenientEnum`, `@DefaultEmpty`). The iOS target compiles those three files directly (`project.yml` →
+and lenient (`LenientEnum`, `@DefaultEmpty`, `@AgentKind`). The iOS target compiles those three files directly (`project.yml` →
 `sources`), so the phone decodes exactly what the Mac decodes and a wire change is made once. A shared Swift package would
 have meant marking ~1,400 lines of `internal` types and memberwise initializers `public`, a large diff to the Mac app for
 no runtime benefit. Keep those three files free of AppKit/SwiftUI imports.

@@ -61,6 +61,10 @@ export interface HerdrLayout {
 }
 
 export interface HerdrAgent {
+  /**
+   * The agent kind (claude, codex, ...). herdr sends it as `string | null` and leaves it out while a tab is still
+   * starting; `normalizeSnapshot` fills that in as `UNKNOWN_AGENT_KIND`, so past the client it is always a string.
+   */
   agent: string;
   agent_session?: { agent: string; kind: 'id' | 'path'; source: string; value: string } | null;
   agent_status: AgentStatus;
@@ -73,6 +77,12 @@ export interface HerdrAgent {
   /** Name set with `herdr agent rename`; null or absent when unnamed. */
   name?: string | null;
 }
+
+/** An agent as herdr sends it, before `normalizeSnapshot`: `agent` may be absent or null. */
+export type RawHerdrAgent = Omit<HerdrAgent, 'agent'> & { agent?: string | null };
+
+/** A snapshot as herdr sends it, before `normalizeSnapshot`. */
+export type RawHerdrSnapshot = Omit<HerdrSnapshot, 'agents'> & { agents: RawHerdrAgent[] };
 
 export interface HerdrSnapshot {
   version: string;
