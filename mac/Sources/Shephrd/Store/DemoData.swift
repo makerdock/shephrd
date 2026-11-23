@@ -36,6 +36,7 @@ enum DemoData {
         store.requests["wA"] = requestRecords()
         store.prStatus = prStatus()
         store.demoCards = cards()
+        store.demoPlaybook = playbook()
     }
 
     // MARK: Fleet
@@ -374,4 +375,148 @@ enum ChatCard: Hashable {
     case waiting(orchestratorId: String)
     case prd(title: String, id: String, summary: String, branch: String, url: String?, prompt: String)
     case todo(title: String, note: String)
+}
+
+// MARK: - Playbook (demo)
+
+/// `--demo` playbook: the global file, per-Workspace overrides and the shared history, edited the way the server's
+/// `server/src/playbook/store.ts` does it (replace, reset, undo with the same staleness rule), so the sheet can be
+/// clicked through without a server.
+struct DemoPlaybook {
+    var defaultText: String
+    var global: String
+    var overrides: [String: String]
+    /// Newest first, like `PlaybookView.history`.
+    var history: [PlaybookChange]
+
+    /// Global, then the override under the server's fixed heading (`layerPlaybook`).
+    static func layer(global: String, override: String?) -> String {
+        let g = global.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let o = override?.trimmingCharacters(in: .whitespacesAndNewlines), !o.isEmpty else { return g }
+        return "\(g)\n\n## This workspace (overrides the global playbook where they conflict)\n\n\(o)"
+    }
+
+    func view(_ workspaceId: String?) -> PlaybookView {
+        let override = workspaceId.flatMap { overrides[$0] }
+        let mine = history.filter { $0.scope == .global || ($0.workspaceId != nil && $0.workspaceId == workspaceId) }
+        return PlaybookView(workspaceId: workspaceId, global: global, workspace: override,
+                            effective: Self.layer(global: global, override: override), defaultText: defaultText,
+                            history: Array(mine.prefix(50)))
+    }
+
+    private func current(_ scope: PlaybookScope, _ workspaceId: String?) -> String? {
+        scope == .global ? global : workspaceId.flatMap { overrides[$0] }
+    }
+
+    private mutating func write(_ scope: PlaybookScope, _ workspaceId: String?, _ text: String?) {
+        if scope == .global { global = text ?? defaultText } else if let id = workspaceId { overrides[id] = text }
+    }
+
+    /// `replace` and `reset` (the ops the app sends). Nothing is recorded when the text doesn't change.
+    mutating func edit(_ e: PlaybookEdit) {
+        let before = current(e.scope, e.workspaceId)
+        let after: String?
+        switch e.op {
+        case .replace: after = e.text ?? ""
+        case .reset: after = e.scope == .global ? defaultText : nil
+        default: return
+        }
+        guard after != before else { return }
+        write(e.scope, e.workspaceId, after)
+        history.insert(PlaybookChange(id: "demo-\(UUID().uuidString.prefix(8))", at: Date().timeIntervalSince1970 * 1000, scope: e.scope,
+                                      workspaceId: e.scope == .global ? nil : e.workspaceId, op: e.op, section: nil, rule: nil,
+                                      reason: e.reason, by: e.by ?? .user, before: before, after: after, undoneBy: nil), at: 0)
+    }
+
+    /// Reverts one change, or returns why it can't (the server's 409 wording).
+    mutating func undo(_ changeId: String) -> String? {
+        guard let i = history.firstIndex(where: { $0.id == changeId }) else { return "No playbook change \(changeId)." }
+        let target = history[i]
+        if let by = target.undoneBy { return "Change \(changeId) was already undone by \(by)." }
+        guard current(target.scope, target.workspaceId) == target.after else {
+            let later = history[..<i].filter { $0.scope == target.scope && $0.workspaceId == target.workspaceId && $0.undoneBy == nil }
+            let where_ = target.scope == .global ? "the global playbook" : "the \(target.workspaceId ?? "") override"
+            let why = later.isEmpty ? "\(where_) was edited by hand since"
+                : "\(where_) was changed again since (\(later.reversed().map { "\($0.id) \($0.op.rawValue)" }.joined(separator: ", "))); undo those first"
+            return "Can't undo \(changeId): \(why)."
+        }
+        write(target.scope, target.workspaceId, target.before)
+        let undo = PlaybookChange(id: "demo-\(UUID().uuidString.prefix(8))", at: Date().timeIntervalSince1970 * 1000, scope: target.scope,
+                                  workspaceId: target.workspaceId, op: .undo, section: target.section, rule: target.rule,
+                                  reason: "Undo \(changeId) (\(target.op.rawValue): \(target.reason))", by: .user, before: target.after, after: target.before, undoneBy: nil)
+        history[i].undoneBy = undo.id
+        history.insert(undo, at: 0)
+        return nil
+    }
+}
+
+extension DemoData {
+    /// A shortened copy of the server's `DEFAULT_PLAYBOOK`.
+    static let playbookDefault = """
+    # Workspace agent playbook
+
+    How the Workspace agent manages this workspace. Edit freely: changes apply on the agent's next turn. The hard safety
+    rules (never touch main, merges/deploys/repo creation are the user's call) live in Shephrd itself and can't be changed here.
+
+    ## User rules
+    - Done or delivered work never needs the user: close it automatically, and keep it out of "Needs you".
+    - When warning that something could be lost, name exactly what, where, and whether closing actually deletes it.
+    - Every new ask gets classified as a feature or a bug and gets its own Session (a new herdr tab running Claude Code).
+    - Big multi-part features: break them into tasks and give each task its own worker agent (fleet-dispatch). Don't build them in one pane.
+    - Updates are short and plain, and only report changes. Don't re-send the same blocker over and over.
+
+    ## Ship it or drop it
+    - Every piece of work ends one of two ways: committed, PR'd, merged and live — or removed. Nothing gets parked.
+    - Uncommitted or unpushed work in an idle Session → `send_to_session`: commit, push, open the PR (or update it).
+    - PR open, checks green, mergeable, not draft → tell the user it's ready to merge; `merge_pr` once they say go.
+
+    ## Reports and updates
+    - 1–3 short lines, plain words, like texting a smart friend. No headers or tables; bullets only for several separate things.
+    - Say what happened and what it means, not the mechanics. Lead with anything that needs the user.
+
+    ## Style
+    - Short and plain first, detail only if asked. Ask only when a request is genuinely ambiguous; otherwise pick a sensible default and say so.
+
+    """
+
+    /// The demo history: the agent rewrote a section yesterday and added a rule today; you created capacitr-app's
+    /// override, the agent removed one of its rules and you undid that.
+    static func playbook() -> DemoPlaybook {
+        let now = Date().timeIntervalSince1970 * 1000
+        let min = 60_000.0
+        let g0 = playbookDefault
+        let g1 = g0.replacingOccurrences(
+            of: "- 1–3 short lines, plain words, like texting a smart friend. No headers or tables; bullets only for several separate things.",
+            with: "- One or two short lines, plain words. No headers or tables; bullets only for several separate things.\n- Put PR links first when there are any.")
+        let rule = "Batch overnight updates into one morning message."
+        let g2 = g1.replacingOccurrences(
+            of: "- Updates are short and plain, and only report changes. Don't re-send the same blocker over and over.",
+            with: "- Updates are short and plain, and only report changes. Don't re-send the same blocker over and over.\n- \(rule)")
+        let migrations = "Ask before running anything in `supabase/migrations`."
+        let o1 = """
+        ## Ship it or drop it
+        - This repo deploys from `staging`: point PRs at staging, never straight at main.
+        - \(migrations)
+
+        ## Reports and updates
+        - Mention the Vercel preview URL with every PR.
+        """
+        let o0 = o1.replacingOccurrences(of: "- \(migrations)\n", with: "")
+        func change(_ id: String, _ minutesAgo: Double, _ scope: PlaybookScope, _ op: PlaybookOp, section: String? = nil, rule: String? = nil,
+                    _ reason: String, _ by: PlaybookAuthor, _ before: String?, _ after: String?, undoneBy: String? = nil) -> PlaybookChange {
+            PlaybookChange(id: id, at: now - minutesAgo * min, scope: scope, workspaceId: scope == .global ? nil : "wA", op: op,
+                           section: section, rule: rule, reason: reason, by: by, before: before, after: after, undoneBy: undoneBy)
+        }
+        let history = [
+            change("pc-5", 12, .global, .appendRule, section: "User rules", rule: rule,
+                   "You said: \"don't ping me at night, just give me one summary in the morning\".", .agent, g1, g2),
+            change("pc-4", 48, .workspace, .undo, section: "Ship it or drop it", rule: migrations, "Undo pc-3 (remove-rule: You said migrations are fine to run without asking.)", .user, o0, o1),
+            change("pc-3", 55, .workspace, .removeRule, section: "Ship it or drop it", rule: migrations,
+                   "You said migrations are fine to run without asking.", .agent, o1, o0, undoneBy: "pc-4"),
+            change("pc-2", 190, .workspace, .replace, "Edited in the app", .user, nil, o1),
+            change("pc-1", 26 * 60, .global, .setSection, section: "Reports and updates",
+                   "You asked for shorter updates with the PR links up front.", .agent, g0, g1),
+        ]
+        return DemoPlaybook(defaultText: playbookDefault, global: g2, overrides: ["wA": o1], history: history)
+    }
 }

@@ -10,6 +10,7 @@ import SwiftUI
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--orbs` opens only the voice orb gallery (`OrbStatesPanel`), for checking the Thinking Orbs mapping.
 /// Demo-only screenshot helpers: `--tab <n>` opens the n-th project tab, `--voice` enters voice mode, `--palette` opens ⌘K.
+/// `--playbook [workspace]` opens the Playbook sheet (on its Global tab, or on the selected Workspace's override).
 @main
 struct ShephrdApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -39,6 +40,8 @@ struct ShephrdApp: App {
                     .preferredColorScheme(.dark)
             } else {
                 RootView()
+                    // The Playbook sheet: from the Workspace header, the menu (⇧⌘P) or `--playbook`.
+                    .modifier(PlaybookSheetPresenter())
                     .environment(store)
                     .frame(minWidth: 1180, minHeight: 720)
                     .preferredColorScheme(.dark)
@@ -68,6 +71,8 @@ struct ShephrdApp: App {
                     .keyboardShortcut("k", modifiers: .command)
                 Button("Book Time with an Agent…") { store.showBooking = true }
                     .keyboardShortcut("b", modifiers: [.command, .shift])
+                Button("Playbook…") { store.showPlaybook = true }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
             }
             // ⌘-arrows navigate when the composer is empty or no text field has focus; with text in the composer they
             // keep their text meaning (start/end of line or text) and ⌥⌘-arrows navigate instead. An item at the end

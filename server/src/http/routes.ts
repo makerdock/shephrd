@@ -15,6 +15,7 @@ import { Scheduler } from '../calendar/scheduler.ts';
 import { shephrdRouter } from './shephrd-routes.ts';
 import { mcpRouter } from './mcp-routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
+import { playbookRouter } from '../playbook/routes.ts';
 import { markActed } from '../workspace-agent/phase.ts';
 import { CorrectionError, VERDICTS } from '../triage/status-check.ts';
 
@@ -311,6 +312,7 @@ export function apiRouter(fleet: Fleet) {
   scheduler.start();
   // The headless Workspace agent, ledger, recall and the "Needs you" feed (workspace-agent/).
   r.use(workspaceAgentRouter(fleet, prompts));
+  r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));
   r.use('/mcp', mcpRouter(fleet, interviews, scheduler));
 

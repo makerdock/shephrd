@@ -750,6 +750,72 @@ struct WorkerContent: Decodable, Hashable, Identifiable, Sendable {
     var id: String { paneId }
 }
 
+// MARK: - Workspace agent playbook (playbook.ts)
+
+/// `global` playbook, or one Workspace's override layered on top of it.
+enum PlaybookScope: String, LenientEnum {
+    case global, workspace, unknown
+    static let unknownCase = PlaybookScope.unknown
+}
+
+/// What one playbook change did. `undo` is only recorded by `POST /playbook/undo`, never sent in a `PlaybookEdit`.
+enum PlaybookOp: String, LenientEnum {
+    case replace, setSection = "set-section", appendRule = "append-rule", removeRule = "remove-rule", reset, undo, unknown
+    static let unknownCase = PlaybookOp.unknown
+}
+
+/// Who made a playbook change.
+enum PlaybookAuthor: String, LenientEnum {
+    case user, agent, unknown
+    static let unknownCase = PlaybookAuthor.unknown
+}
+
+/// One recorded edit of a playbook file. `before`/`after` are the full file text; nil means the file didn't exist.
+struct PlaybookChange: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var at: Double
+    var scope: PlaybookScope
+    var workspaceId: String?
+    var op: PlaybookOp
+    var section: String?
+    var rule: String?
+    var reason: String
+    var by: PlaybookAuthor
+    var before: String?
+    var after: String?
+    var undoneBy: String?
+}
+
+/// `GET /playbook?workspaceId=`: the playbook as one Workspace's agent sees it. `history` is newest first (max 50).
+struct PlaybookView: Codable, Hashable, Sendable {
+    var workspaceId: String?
+    var global: String
+    var workspace: String?
+    var effective: String
+    var defaultText: String
+    @DefaultEmpty var history: [PlaybookChange] = []
+}
+
+/// `PUT /playbook`: one edit (any op except `undo`). `workspaceId` is required when `scope` is `workspace`.
+struct PlaybookEdit: Encodable, Sendable {
+    var scope: PlaybookScope
+    var workspaceId: String?
+    var op: PlaybookOp
+    var text: String?
+    var section: String?
+    var body: String?
+    var rule: String?
+    var reason: String
+    var by: PlaybookAuthor?
+}
+
+/// What `PUT /playbook` and `POST /playbook/undo` return. `change` is nil when the edit changed nothing.
+struct PlaybookEditResult: Decodable, Sendable {
+    var view: PlaybookView
+    var change: PlaybookChange?
+    var removed: [String]?
+}
+
 // MARK: - Server-Sent Events
 
 enum ServerEvent: Decodable, Sendable {
@@ -762,7 +828,9 @@ enum ServerEvent: Decodable, Sendable {
     case workspaceAgent(WorkspaceAgentState)
     case attention(workspaceId: String, items: [AttentionItem])
     case request(RequestRecord)
-    /// Any type this build doesn't know (the PA's events, future ones). Ignored.
+    /// A playbook change was recorded (`workspaceId` nil for the global playbook): the open Playbook sheet re-reads it.
+    case playbook(workspaceId: String?)
+    /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
     private enum Keys: String, CodingKey { case type, state, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request }
@@ -786,6 +854,7 @@ enum ServerEvent: Decodable, Sendable {
         case "attention":
             self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items))
         case "request": self = .request(try c.decode(RequestRecord.self, forKey: .request))
+        case "playbook": self = .playbook(workspaceId: try c.decodeIfPresent(String.self, forKey: .workspaceId))
         default: self = .unknown(type)
         }
     }

@@ -39,6 +39,8 @@ Each tool is one HTTP call to `http://127.0.0.1:$SHEPHRD_PORT/api/mcp/*` with `X
 | `ask_alignment_question` / `finish_alignment` | POST `/mcp/alignment/*` | the interviewed agent only |
 | `book_meeting` | POST `/mcp/meetings` | anyone; Workspace agent may book for a Project |
 | `add_routine` | POST `/mcp/routines` | anyone; a Project agent's routine watches its own Project |
+| `read_playbook` | GET `/mcp/playbook` | anyone (the caller's Workspace's playbook) |
+| `update_playbook` | POST `/mcp/playbook` | Workspace agent (no `replace`/`reset`: those are the user's) |
 
 A tool failure, including "Shephrd isn't running", comes back as an `isError` result the model reads, never as a
 protocol error. Outside herdr (no `$HERDR_PANE_ID`), every tool says so.

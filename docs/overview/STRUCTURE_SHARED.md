@@ -44,6 +44,15 @@ and `ShephrdEvent` (`plan`, `meetings`, `alignment`), which is part of `ServerEv
 `Workspace` gained `workspaceAgentId`; `TabAgentKind` gained `opencode`. The Mac app mirrors these as Codable structs
 (`mac/`, see STRUCTURE_MAC.md), so change both sides together. The routes are in `docs/API.md`.
 
+## playbook.ts
+
+The Workspace agent playbook (`/api/playbook`, docs/API.md), re-exported from `index.ts`: `PlaybookScope` (`global` |
+`workspace`), `PlaybookOp` (`replace`, `set-section`, `append-rule`, `remove-rule`, `reset`, `undo`), `PlaybookChange` (one
+history entry: full `before`/`after` text, null = no file; `undoneBy`), `PlaybookView` (`global`, `workspace` override,
+`effective`, `defaultText`, `history`), `PlaybookEdit` (the `PUT` body; any op but `undo`) and `PlaybookEditResult`
+(`{view, change, removed?}`). `ShephrdEvent` gained `playbook` `{workspaceId}`. Swift mirrors in `Wire.swift` (the app
+decodes the `playbook` event as `.unknown` until it handles it).
+
 Since the feature/bug Sessions change: `WorkKind` (`feature` | `bug`) on `SessionInfo.kind` and `RequestRecord.kind`; `SessionInfo.inTab` for Sessions that are a tab in their Workspace; `Routine` (routines.ts). Mirrored in `mac/…/Models/Wire.swift` (`WorkKind`, `SessionInfo`, `RequestRecord`); `Routine` has no Swift mirror yet since the app doesn't read it.
 
 `AttentionPr` is also the PR status the app's chat PR cards and chips read (`GET /prs`). Optional fields added for them:

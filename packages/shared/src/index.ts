@@ -5,6 +5,7 @@
 
 export { REVIVE_REQUEST } from './revive.ts';
 export type * from './shephrd.ts';
+export type * from './playbook.ts';
 import type { AgentLevel, ClosedSession, ProjectPlan, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
