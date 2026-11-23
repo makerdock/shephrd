@@ -15,6 +15,11 @@ final class MobileStore {
     private(set) var agents: [String: WorkspaceAgentState] = [:]
     /// Messages sent from this phone that haven't come back in the transcript yet.
     private(set) var sending: [String: [String]] = [:]
+    /// Plan artifacts by Workspace id (`GET /workspaces/:id/artifacts`, then `artifact` events), and their text by id.
+    private(set) var artifacts: [String: [Artifact]] = [:]
+    private(set) var artifactContent: [String: ArtifactContent] = [:]
+    /// The artifact whose approve / request-changes is in flight.
+    private(set) var reviewing: String?
     /// A pairing link the app was opened with (camera → QR code), waiting for the user to confirm.
     var pendingLink: PairLink?
 
@@ -58,6 +63,8 @@ final class MobileStore {
         state = nil
         chats = [:]
         agents = [:]
+        artifacts = [:]
+        artifactContent = [:]
         live = false
     }
 
@@ -116,6 +123,12 @@ final class MobileStore {
             for pane in paneIds where pane.hasPrefix("agent:") {
                 upsert(String(pane.dropFirst("agent:".count)), messages)
             }
+        case .artifact(let a):
+            upsert(a)
+            // The reader is open on an older version: read the new text.
+            if let c = artifactContent[a.id], c.artifact.commit != a.commit || c.artifact.updatedAt < a.updatedAt {
+                Task { await loadArtifact(a.id) }
+            }
         default:
             break
         }
@@ -133,6 +146,67 @@ final class MobileStore {
         }
         list.sort { $0.ts < $1.ts }
         chats[workspaceId] = list
+    }
+
+    // MARK: Plan artifacts
+
+    /// Open ones first (awaiting approval, changes requested, draft), then the rest; newest first within each. No archived ones.
+    func artifactList(_ workspaceId: String) -> [Artifact] {
+        let order: [ArtifactStatus] = [.awaitingApproval, .changesRequested, .draft, .approved, .rejected, .superseded, .unknown]
+        return (artifacts[workspaceId] ?? []).filter { $0.archivedAt == nil }.sorted {
+            let a = order.firstIndex(of: $0.status) ?? 9, b = order.firstIndex(of: $1.status) ?? 9
+            return a != b ? a < b : $0.updatedAt > $1.updatedAt
+        }
+    }
+
+    func artifact(_ id: String) -> Artifact? {
+        artifactContent[id]?.artifact ?? artifacts.values.lazy.flatMap { $0 }.first { $0.id == id }
+    }
+
+    func loadArtifacts(_ workspaceId: String) async {
+        guard let client else { return }
+        do { artifacts[workspaceId] = try await client.artifacts(workspaceId) } catch { self.error = error.localizedDescription }
+    }
+
+    func loadArtifact(_ id: String) async {
+        guard let client else { return }
+        do {
+            let c = try await client.artifact(id)
+            artifactContent[id] = c
+            upsert(c.artifact)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Approve (comment optional) or request changes (comment required). Both are sent to the owning Session by the Mac.
+    /// Returns who was told, for the confirmation line; nil on failure.
+    func review(_ id: String, approve: Bool, comment: String) async -> String? {
+        guard let client else { return nil }
+        let text = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        reviewing = id
+        defer { reviewing = nil }
+        do {
+            let r = approve
+                ? try await client.approveArtifact(id, comment: text.isEmpty ? nil : text)
+                : try await client.requestArtifactChanges(id, comment: text)
+            upsert(r.artifact)
+            artifactContent[id]?.artifact = r.artifact
+            switch r.delivered {
+            case "session"?: return "Sent to \(r.artifact.ownerName ?? "its session")"
+            case "workspace-agent"?: return "Its session is closed, so the Workspace agent was told"
+            default: return "Done"
+            }
+        } catch {
+            self.error = error.localizedDescription
+            return nil
+        }
+    }
+
+    private func upsert(_ a: Artifact) {
+        var list = artifacts[a.workspaceId] ?? []
+        if let i = list.firstIndex(where: { $0.id == a.id }) { list[i] = a } else { list.insert(a, at: 0) }
+        artifacts[a.workspaceId] = list
     }
 
     // MARK: Workspace agent chat

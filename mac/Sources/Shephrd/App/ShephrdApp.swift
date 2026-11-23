@@ -46,6 +46,7 @@ struct ShephrdApp: App {
                 RootView()
                     // The Playbook sheet: from the Workspace header, the menu (⇧⌘P) or `--playbook`.
                     .modifier(PlaybookSheetPresenter())
+                    .modifier(ArtifactSheetPresenter())
                     .environment(store)
                     .frame(minWidth: 1180, minHeight: 720)
                     .preferredColorScheme(.dark)

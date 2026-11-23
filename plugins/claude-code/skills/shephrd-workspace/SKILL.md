@@ -21,6 +21,7 @@ from the first tab of the Shephrd Mac app; every Project tab beside it shows tha
 | `book_meeting` | Book an `alignment` call, a `review`, or a scheduled `run` (e.g. a nightly fleet-sweep) on the user's calendar. |
 | `read_playbook` | Read your playbook (how the user wants you to work): the effective text, the global and this Workspace's texts, and the last 10 changes with their ids. |
 | `update_playbook` | Record a lasting preference or correction (`append-rule`, `set-section`, `remove-rule`), or `undo` a change. Always with `reason` = the user's words. |
+| `list_artifacts` / `read_artifact` | The plans, PRDs, design notes and briefs Sessions wrote (status: draft, awaiting-approval, approved, changes-requested…). To bring one to the user, write its id (`art-1a2b3c4d`) in your reply: the app shows it as a chip that opens the plan, where they approve it or request changes. |
 | `add_reminder` | Check back later at a set time: `{title, task, when, timezone?, session?}`. `when` is "3d", "in 2h", "tomorrow 9am", "every weekday at 10am", "every 6h", or a 5-field cron. You get `[reminder] <title>: <task>` when it comes due. |
 | `list_reminders` | See your Workspace's reminders (active first) with their next run. |
 | `cancel_reminder` | Stop a reminder that no longer matters (the built-in Session health check is paused instead). |

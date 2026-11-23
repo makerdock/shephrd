@@ -17,6 +17,7 @@ enum DemoData {
     static func load(into store: AppStore) {
         store.state = FleetState(herdrConnected: true, herdrVersion: "demo", workspaces: workspaces(), updatedAt: now)
         store.selectedWorkspaceId = "wA"
+        store.artifacts["wA"] = DemoArtifacts.list("wA")
         store.transcripts = transcripts()
         store.meetings = meetings()
         store.alignments = Dictionary(uniqueKeysWithValues: alignments().map { ($0.id, $0) })

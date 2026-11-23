@@ -83,6 +83,7 @@ app POST /workspaces/:id/agent/messages ──▶ WorkspaceAgent.send (priority 
      PreToolUse hook (guard) ──▶ no Edit/Write ever · Bash runs without asking (YOLO), destructive commands refused
      MCP shephrd (in-process) ──▶ list_sessions · spawn_session · send_to_session · read_session · close_session
                                    · recall · update_request · book_meeting · add_routine · list_routines · cancel_routine
+                                   · list_artifacts · read_artifact (artifacts/)
                                    · add_reminder · list_reminders · cancel_reminder · snooze_reminder (reminder-tools.ts;
                                      the same four as /api/mcp/reminders* for a Workspace agent in a Claude Code tab)
 spawn_session {kind: feature|bug} ──▶ git worktree add -b feat|fix/<slug> <dataDir>/worktrees/… (no commits: primary
@@ -152,6 +153,27 @@ PreToolUse     ──▶ guardDecision(tool, input): never reads the playbook
 | `playbook/agent-tools.test.ts` | The agent tool handlers: history with the reason, workspace scope, `removed` on remove-rule/set-section/undo, cross-Workspace undo refused, replace/reset rejected, the prompt guidance. |
 | `playbook/playbook.test.ts` | `npm test -w @shephrd/server` (`node --test`): seed, prompt injection, layering, next-turn pickup (tool and hand edits), history/undo, remove-rule, hard rules over a hostile playbook. Sets `SHEPHRD_DATA_DIR` to a temp dir before importing server modules. |
 
+## Plan artifacts (artifacts/)
+
+Plans, PRDs, design notes and briefs Sessions write, registered so the user can approve them or request changes (docs/API.md
+"Plan artifacts", CONTEXT.md "Plan artifact"). Mounted by `workspace-agent/routes.ts` (it owns `WorkspaceAgents`).
+
+```
+publish_artifact (plugin) ──POST /mcp/artifacts {path, cwd}──▶ same repo as the Workspace? ──▶ recordVersion (published)
+every 20 s: each Session's worktree ──scanCheckout: git ls-files docs/plans/**/*.md──▶ recordVersion (detected)
+recordVersion ──Workspace + branch + path──▶ new / applyVersion ──▶ artifacts table (+ snapshot) ──▶ SSE `artifact`
+app / phone ──approve · request-changes · action──▶ review() ──▶ reviewMessage ──▶ live owner? sendToSession : WorkspaceAgent.report
+GET /artifacts/:id ──readContent──▶ git show commit:path (Workspace root) │ working copy │ branch tip │ snapshot ──▶ + parseRich
+```
+
+| File | Purpose |
+|---|---|
+| `src/artifacts/store.ts` | SQLite `artifacts` (`id`, `workspace_id`, unique `key` = branch + path, `status`, `content_hash`, `snapshot` ≤ 512 KB, `json`). Pure rules: `nextStatus` (allowed moves, `ArtifactError` 409 otherwise), `applyAction` (request-changes needs a comment; archive/unarchive flag), `applyVersion` (new text of an approved one → awaiting-approval; `ready` submits; detect never overwrites a publisher's title/kind), `newArtifact`. Store: `getArtifact(ws, id)` (always by Workspace), `artifactWorkspace`, `findByKey`, `saveArtifact`, `listArtifacts` + `readFilter`, `titleOf`, `summaryOf`, `hashText`. |
+| `src/artifacts/git.ts` | `git()` (execFile, 5 s), `repoInfo` (top, common dir, branch), `sameRepo`, `readWorkingFile` (refuses paths and symlinks out of the checkout; `commit` = last commit touching the file when it is clean), `showAt(repo, ref, path)`, `listPlanFiles` (tracked + untracked, not ignored), `safeRelPath`, `PUBLISHABLE`. |
+| `src/artifacts/registry.ts` | No Fleet: `recordVersion` (shared by publish and detect; a new owner tab takes it over), `scanCheckout`, `readContent` (commit → working copy while uncommitted → branch tip → snapshot; `rich` always set), `reviewMessage` (what the Session is told), `review` (action + message; another Workspace's id → 404), `relativeToTop`. |
+| `src/artifacts/routes.ts` | `artifactRouter(fleet, agents)`: app/phone routes, the plugin's `/mcp/artifacts*` (scope: Workspace agent = Workspace, else the caller's Project), delivery (`sendToSession` to a live owner, else `WorkspaceAgent.report` + a ledger note), the 20 s auto-detect timer. `compactArtifact` and `readForAgent` are shared with the Workspace agent's in-process `list_artifacts` / `read_artifact` (`agent.ts`). |
+| `src/artifacts/artifacts.test.ts` | Transitions, registry and auto-detect against real git repos (a commit, a change after approval, a removed worktree, an uncommitted file), Workspace scoping, review messages, and the HTTP routes with a stand-in Fleet (publish from another repo → 403, path escape → 400, agents' scope, archive, a closed owner → Workspace agent). |
+
 ## Phone access (lan/)
 
 Opt-in second listener for the iPhone app (`mobile/`), on the Mac's LAN IP, default port 4849, TLS with a pinned self-signed
@@ -170,7 +192,7 @@ index.ts ── apiRouter(fleet) ─┬── localhost app: localOnly (guard.ts
 | `src/lan/pairing.ts` | `Pairing`: one open 10-character Crockford base32 code at a time (5 min, single use, burnt after 10 wrong guesses, hash compared in constant time). `normalizeCode`, `formatCode`. `RateLimiter` (fixed window). |
 | `src/lan/listener.ts` | `LanListener`: the lifecycle. `init()` (starts if `<dataDir>/lan/settings.json` says enabled or `SHEPHRD_LAN=1`), `setEnabled(on)` (persisted; serialized so on/off/on can't leave two servers; off closes every connection), `startPairing()`, `revoke(id)`, `status()` → `LanStatus`. `detectLanHost()` (`SHEPHRD_LAN_HOST` if it is one of this Mac's non-internal IPv4 addresses, else en0's private IPv4, else the first private one; never a wildcard or loopback), `lanPort()`. Certificate: `/usr/bin/openssl req -x509 -newkey rsa:2048` once into `<dataDir>/lan/` (RSA because LibreSSL writes EC keys with explicit curve parameters, which Apple's TLS refuses); falls back to HTTP if that fails. |
 | `src/lan/routes.ts` | `lanRouter(lan)`: `/api/lan` management (status, on/off, pairing, revoke), mounted on the localhost app only. |
-| `src/lan/lan.test.ts` | 401 on every route without a token (GETs too), allowlist (every non-listed route of the real API → 404 and never reaches it, case and trailing tricks included), Host/Origin/preflight, pairing (once, wrong code, expiry, burn after 10, rate limit 429), token hash-only storage, revoke (ends the SSE stream), expiry, bind address detection, and the localhost guard unchanged (LAN Host refused, `X-Shephrd` still required, a Bearer token is no substitute). |
+| `src/lan/lan.test.ts` | Plan artifacts: read, approve and request-changes allowed; `/artifacts/:id/action` and the MCP routes refused. 401 on every route without a token (GETs too), allowlist (every non-listed route of the real API → 404 and never reaches it, case and trailing tricks included), Host/Origin/preflight, pairing (once, wrong code, expiry, burn after 10, rate limit 429), token hash-only storage, revoke (ends the SSE stream), expiry, bind address detection, and the localhost guard unchanged (LAN Host refused, `X-Shephrd` still required, a Bearer token is no substitute). |
 
 ## Files (fleet engine, from Fleet HQ)
 

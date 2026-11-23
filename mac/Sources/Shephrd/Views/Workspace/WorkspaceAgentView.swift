@@ -129,6 +129,8 @@ struct WorkspaceRightColumn: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     NeedsYouView(workspace: workspace).id("needs-you")
+                    // Plan artifacts: plans, PRDs and notes the Sessions wrote, to read and approve (ArtifactViews.swift).
+                    ArtifactsSection(workspace: workspace)
                     // Projects, Sessions and closed ones as one nested todo list, Archived below (TodoListView.swift).
                     TodoList(workspace: workspace, collapsed: $projectsCollapsed)
                     ScheduledList(workspace: workspace)

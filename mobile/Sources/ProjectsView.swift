@@ -78,6 +78,8 @@ struct ProjectsHome: View {
                                         } else {
                                             ContentUnavailableView("Session gone", systemImage: "questionmark.circle")
                                         }
+                                    case .artifact(let id):
+                                        ArtifactReaderView(id: id)
                                     }
                                 }
                         }
@@ -103,11 +105,14 @@ struct ProjectsHome: View {
 
 enum ProjectRoute: Hashable {
     case session(String)
+    case artifact(String)
 }
 
-/// What a project page shows. Remembered per project; Chat by default.
+/// What a project page shows. Remembered per project; Chat by default. Plans is the Workspace's plan artifacts
+/// (`PlansView.swift`): a third segment rather than a section of Todo, because a plan is read and decided on, while
+/// Todo is a glance at who is working.
 enum ProjectMode: String {
-    case chat, todo
+    case chat, todo, plans
 }
 
 /// One project: a Chat / Todo switch at the top, then the Workspace agent chat (with its composer) or the Sessions todo
@@ -129,6 +134,7 @@ struct ProjectPage: View {
             switch mode {
             case .chat: ChatView(workspaceId: workspaceId)
             case .todo: WorkspaceView(workspaceId: workspaceId)
+            case .plans: PlansView(workspaceId: workspaceId)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -137,6 +143,7 @@ struct ProjectPage: View {
                 Picker("View", selection: $mode) {
                     Text("Chat").tag(ProjectMode.chat)
                     Text(todoLabel).tag(ProjectMode.todo)
+                    Text(plansLabel).tag(ProjectMode.plans)
                 }
                 .pickerStyle(.segmented)
                 if let error = store.error {
@@ -149,6 +156,8 @@ struct ProjectPage: View {
         }
         .navigationTitle(store.workspace(workspaceId)?.displayName ?? "")
         .navigationBarTitleDisplayMode(.inline)
+        // The Plans count shows on the segment before it is opened.
+        .task(id: workspaceId) { if store.artifacts[workspaceId] == nil { await store.loadArtifacts(workspaceId) } }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { LiveBadge(live: store.live) }
             ToolbarItem(placement: .topBarTrailing) { ConnectionMenu(showAll: $showAll) }
@@ -159,6 +168,12 @@ struct ProjectPage: View {
                 }
             }
         }
+    }
+
+    /// "Plans · 2" when two wait for approval.
+    private var plansLabel: String {
+        let waiting = store.artifactList(workspaceId).filter { $0.status == .awaitingApproval }.count
+        return waiting > 0 ? "Plans · \(waiting)" : "Plans"
     }
 
     private var todoLabel: String {

@@ -83,6 +83,14 @@ final class ChipCell: NSTextAttachmentCell {
                 let s = img.size
                 img.draw(in: NSRect(x: x + 3 - s.width / 2, y: mid - s.height / 2, width: s.width, height: s.height))
             }
+        case .artifact(let status):
+            // A plan artifact: a document glyph in its status colour.
+            let config = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
+                .applying(.init(paletteColors: [NSColor(ArtifactStatusBadge.color(status))]))
+            if let img = NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+                let s = img.size
+                img.draw(in: NSRect(x: x + 3 - s.width / 2, y: mid - s.height / 2, width: s.width, height: s.height))
+            }
         }
         let label = labelString
         let h = label.size().height

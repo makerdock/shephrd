@@ -8,7 +8,8 @@ final class ChatRefsTests: XCTestCase {
     let context = ChatRefContext(
         isSession: { $0 == "wH:tCC" },
         sessionNames: ["Watcher Guru hourly feed source", "Feed"],
-        isPR: { n, explicit in [123, 2532, 2508].contains(n) || (explicit && n == 32) }
+        isPR: { n, explicit in [123, 2532, 2508].contains(n) || (explicit && n == 32) },
+        isArtifact: { $0 == "art-1a2b3c4d" }
     )
 
     /// Parses like `MarkdownText` does (inline markdown), then finds references outside code and links.
@@ -24,6 +25,19 @@ final class ChatRefsTests: XCTestCase {
         let got = refs(markdown)
         XCTAssertEqual(got.map(\.0), expected.map(\.0), "refs in \(markdown)", file: file, line: line)
         XCTAssertEqual(got.map(\.1), expected.map(\.1), "ranges in \(markdown)", file: file, line: line)
+    }
+
+    // MARK: Plan artifacts
+
+    func testArtifactIdBecomesAChip() {
+        assertRefs("Here's the plan: art-1a2b3c4d.", [(.artifact(id: "art-1a2b3c4d"), "art-1a2b3c4d")])
+        assertRefs("the plan (art-1a2b3c4d) is ready", [(.artifact(id: "art-1a2b3c4d"), "(art-1a2b3c4d)")])
+    }
+
+    func testUnknownOrMalformedArtifactIdsStayText() {
+        assertRefs("art-deadbeef is not ours", [])
+        assertRefs("part-1a2b3c4d and art-1a2b3c4d9", [])
+        assertRefs("`art-1a2b3c4d` in code", [])
     }
 
     // MARK: Sessions

@@ -28,6 +28,13 @@ _Avoid_: subagent (in code), child
 What a Project agent reports through `report_plan`: waves of **Todos** (one per ticket/Worker), pull requests, the root branch
 and the PRD. Shephrd stores it (SQLite), since nothing in herdr holds it. The tab label's progress tag stays herdr's.
 
+**Plan artifact**:
+A document a Session wrote while planning (a plan, PRD, design note or brief) that the user reads and approves or sends
+back, from the Mac or the iPhone. It lives in git on the Session's branch (published with `publish_artifact`, or any
+`docs/plans/**/*.md` Shephrd finds in its worktree); Shephrd keeps its status (draft → awaiting approval → approved /
+changes requested / rejected / superseded) and history. Not the **Plan** (the todos a Project reports).
+_Avoid_: artifact alone when it could mean a build artifact; doc
+
 **Meeting**:
 A slot on the "Today with agents" calendar with one agent: an `alignment` call, a `review` read-out, or a scheduled `run`
 whose prompt Shephrd sends at its time. The user books it, or an agent does (`book_meeting`).

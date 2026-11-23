@@ -171,6 +171,8 @@ extension AppStore {
             }
         case "pr":
             openPR(url)
+        case "artifact":
+            openArtifact(id)
         case "mention":
             if let o = mentionTarget(id) { jump(to: o.id) } else { toast = "No project @\(id)" }
         default:

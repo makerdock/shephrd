@@ -36,6 +36,9 @@ Each tool is one HTTP call to `http://127.0.0.1:$SHEPHRD_PORT/api/mcp/*` with `X
 | `message_project` | POST `/mcp/message` | Workspace agent |
 | `start_project` | POST `/mcp/projects` | Workspace agent |
 | `report_plan` | POST `/mcp/plan` | Project agent (own), Workspace agent (any, with `orchestrator`) |
+| `publish_artifact` | POST `/mcp/artifacts` (adds `cwd: process.cwd()`) | Any level; owned by the caller's Project. A file in a checkout of the Workspace's repo |
+| `list_artifacts` | GET `/mcp/artifacts` | Workspace agent: its Workspace; others: their Project's own |
+| `read_artifact` | GET `/mcp/artifacts/:id` (the reply's `text` is shown as written) | Same scope as `list_artifacts` |
 | `ask_alignment_question` / `finish_alignment` | POST `/mcp/alignment/*` | the interviewed agent only |
 | `book_meeting` | POST `/mcp/meetings` | anyone; Workspace agent may book for a Project |
 | `add_routine` | POST `/mcp/routines` | anyone; a Project agent's routine watches its own Project |

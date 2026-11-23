@@ -11,6 +11,8 @@ enum ChatRef: Hashable {
     case sessionName(String)
     /// A PR number: `#2532`, `PR #32`, `#2,508`. `explicit` when "PR" or "pull request" came before it.
     case pr(number: Int, explicit: Bool)
+    /// A plan artifact id, `art-1a2b3c4d`.
+    case artifact(id: String)
 }
 
 struct ChatRefMatch: Hashable {
@@ -29,11 +31,16 @@ struct ChatRefContext {
     var sessionNames: [String] = []
     /// A PR number that resolves (`explicit`: written as "PR #n", so a repo from context is enough).
     var isPR: (_ number: Int, _ explicit: Bool) -> Bool = { _, _ in false }
+    /// A plan artifact id the app knows.
+    var isArtifact: (String) -> Bool = { _ in false }
 }
 
 enum ChatRefs {
     /// A herdr tab or pane id, `wH:tCC` / `w12Y:p15T`.
     static let sessionIdPattern = try! NSRegularExpression(pattern: #"(?<![\w:/@])(w[A-Za-z0-9]{1,8}:[tp][A-Za-z0-9]{1,8})(?![\w:])"#)
+
+    /// A plan artifact id, `art-` and 8 hex digits.
+    static let artifactPattern = try! NSRegularExpression(pattern: #"(?<![\w-])(art-[0-9a-f]{8})(?![\w-])"#)
 
     /// `#2532`, `PR #32`, `PR#32`, `pull request #7`, `#2,508`. Not `##2`, `&#123;`, `/#12` (URL anchors), `#0…`, or
     /// `#12ab` / `#fff` (hex colors). Group 1 is the "PR" prefix, group 2 the number.
@@ -70,6 +77,12 @@ enum ChatRefs {
             let explicit = m.range(at: 1).location != NSNotFound
             guard context.isPR(n, explicit) else { continue }
             found.append(absorbingBrackets(.pr(number: n, explicit: explicit), m.range, in: ns))
+        }
+
+        for m in artifactPattern.matches(in: text, range: full) {
+            let id = ns.substring(with: m.range(at: 1))
+            guard context.isArtifact(id) else { continue }
+            found.append(absorbingBrackets(.artifact(id: id), m.range(at: 1), in: ns))
         }
 
         // Left to right, longest first at a position; drop overlaps and anything in a skipped range.

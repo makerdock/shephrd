@@ -16,6 +16,7 @@ import { Routines, addRoutine, cancelRoutine, listRoutines } from './routines.ts
 import { addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
 import { addReminder, cancelReminder, getReminder, isBadRequest, listReminders, scheduledItems, setBuiltinHandler, snoozeReminder, updateReminder } from './reminders.ts';
 import { classifyWithHaiku, gatherFacts, runHealthCheck } from './health.ts';
+import { artifactRouter } from '../artifacts/routes.ts';
 
 /**
  * Routes for the headless Workspace agent, the ledger, local recall and the "Needs you" feed (docs/API.md), plus the
@@ -62,6 +63,9 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     });
     return { message: out.message, summary: out.summary };
   });
+
+  // Plan artifacts: the registry, its app/phone/agent routes and auto-detect (artifacts/routes.ts).
+  r.use(artifactRouter(fleet, agents));
 
   const ws = (req: Request, res: Response) => {
     const w = fleet.state.workspaces.find((x) => x.id === req.params.id);

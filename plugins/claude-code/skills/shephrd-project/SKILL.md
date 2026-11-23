@@ -41,6 +41,16 @@ doubt, report.
 When decisions only the user can make are blocking you, `book_meeting` an `alignment` call (10–15 minutes, the next free
 slot today) with the questions as its `prompt`, and tell the user in one line that you did. Don't book more than one per hour.
 
+## Plan artifacts: plans the user approves
+
+When you write a plan, PRD, design note or brief for the user to approve, put it in a file on your branch (plans go in
+`docs/plans/<topic>.md`, which Shephrd also picks up on its own as a draft), commit it, then call `publish_artifact`
+with its `path`, `kind` (`plan`, `prd`, `design-note`, `brief`) and `ready: true` when it should be approved. The user
+reads it in the Shephrd app (Mac or iPhone) and approves it or requests changes; you then get
+`[from the Workspace agent] The user approved …` (build it) or `… requested changes …` (revise, commit, publish again with
+`ready: true`). Don't build a plan that is waiting for approval. `list_artifacts` / `read_artifact` show yours and the
+last review comment.
+
 ## Waiting, and what "done" means
 
 - When you are waiting on something (a PR to merge, a wave to land, CI), call `add_routine` with a `prUrl` or a yes/no

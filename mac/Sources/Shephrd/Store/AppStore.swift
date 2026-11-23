@@ -93,6 +93,17 @@ final class AppStore {
     /// The tab close sheet (× / ⌘W on an active tab; `TabClose.swift`).
     var tabClose: TabCloseRequest?
 
+    // MARK: Plan artifacts (`ArtifactStore.swift`)
+    /// Per Workspace: its plan artifacts, archived ones included (`GET /workspaces/:id/artifacts`, then `artifact` events).
+    var artifacts: [String: [Artifact]] = [:]
+    /// Text of the artifacts opened in the reader, by id.
+    var artifactContent: [String: ArtifactContent] = [:]
+    /// The artifact the reader sheet shows.
+    var openArtifactId: String?
+    var artifactError: String?
+    /// The artifact whose review action is in flight.
+    var reviewingArtifact: String?
+
     /// Inline cards under chat messages, by message id. Demo mode only (the wire has no cards yet).
     var demoCards: [String: [ChatCard]] = [:]
 
@@ -266,6 +277,7 @@ final class AppStore {
             for ws in s.workspaces {
                 if let a = ws.workspaceAgent { workspaceAgents[ws.id] = a }
                 if attention[ws.id] == nil && !demo { Task { await loadAttention(workspaceId: ws.id) } }
+                if artifacts[ws.id] == nil { Task { await loadArtifacts(workspaceId: ws.id) } }
             }
             // A fresh state carries each Orchestrator's plan; drop overrides it has caught up with.
             for ws in s.workspaces {
@@ -305,6 +317,8 @@ final class AppStore {
             requests[r.workspaceId] = list
         case .playbook(let wsId):
             playbookChanged(workspaceId: wsId)
+        case .artifact(let a):
+            applyArtifact(a)
         case .unknown:
             break
         }

@@ -12,7 +12,7 @@ Your Workspaces, their Sessions and the Workspace agent's chat on your phone, ov
 | ![](../docs/mobile/5-project-bar-chat.png) | ![](../docs/mobile/6-switch-by-tap.png) | ![](../docs/mobile/7-switch-by-swipe.png) | ![](../docs/mobile/8-todo.png) |
 
 Every Workspace ("project") is a page: swipe sideways, or tap its icon in the bottom bar, to move between them. Each page
-has **Chat** (the Workspace agent) and **Todo** (its Sessions and their plans) at the top; the app remembers the project
+has **Chat** (the Workspace agent), **Todo** (its Sessions and their plans) and **Plans** (plan artifacts to read and approve or send back; screenshots in `docs/artifacts/`) at the top; the app remembers the project
 and, per project, which of the two you last looked at. A dot on an icon means something is waiting on you.
 
 ## Build

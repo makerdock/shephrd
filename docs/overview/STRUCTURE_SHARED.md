@@ -85,3 +85,13 @@ Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{
 `Workspace.scheduled: ScheduledItems` (index.ts) is always present (`{reminders: [], routines: []}` from `herdr/model.ts`)
 and filled by `Fleet`'s `scheduled` hook, like `closedSessions`. All four, `Routine` included, now have Swift mirrors in
 `Wire.swift`.
+
+## artifacts.ts
+
+Plan artifacts (docs/API.md "Plan artifacts"), re-exported from `index.ts`: `ArtifactKind` (`plan`, `prd`, `design-note`,
+`brief`), `ArtifactStatus` (`draft`, `awaiting-approval`, `approved`, `changes-requested`, `rejected`, `superseded`),
+`ArtifactSource` (`published` | `detected`), `ArtifactAction`, `ArtifactEvent` (one history entry), `Artifact` (registry row:
+Workspace, owner tab and name, request, title, kind, status, branch, path, commit, `supersededBy`, `archivedAt`, times,
+history), `ArtifactContent` (`{artifact, markdown, from, rich}`), `ArtifactReviewRequest`, `ArtifactReviewResult`
+(`delivered`: `session` | `workspace-agent` | null). `ShephrdEvent` gained `artifact` `{artifact}`. Swift mirrors in
+`mac/…/Models/Wire.swift` (compiled into the iOS app too).

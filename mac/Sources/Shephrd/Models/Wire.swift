@@ -1003,6 +1003,107 @@ struct PlaybookEditResult: Decodable, Sendable {
     var removed: [String]?
 }
 
+// MARK: - Plan artifacts (packages/shared/src/artifacts.ts)
+
+enum ArtifactKind: String, LenientEnum, CaseIterable {
+    case plan, prd, designNote = "design-note", brief, unknown
+    static let unknownCase = ArtifactKind.unknown
+    static var allCases: [ArtifactKind] { [.plan, .prd, .designNote, .brief] }
+
+    var label: String {
+        switch self {
+        case .plan: "Plan"
+        case .prd: "PRD"
+        case .designNote: "Design note"
+        case .brief: "Brief"
+        case .unknown: "Document"
+        }
+    }
+}
+
+enum ArtifactStatus: String, LenientEnum, CaseIterable {
+    case draft, awaitingApproval = "awaiting-approval", approved, changesRequested = "changes-requested", rejected, superseded, unknown
+    static let unknownCase = ArtifactStatus.unknown
+    static var allCases: [ArtifactStatus] { [.awaitingApproval, .changesRequested, .draft, .approved, .rejected, .superseded] }
+
+    var label: String {
+        switch self {
+        case .draft: "Draft"
+        case .awaitingApproval: "Awaiting approval"
+        case .approved: "Approved"
+        case .changesRequested: "Changes requested"
+        case .rejected: "Rejected"
+        case .superseded: "Superseded"
+        case .unknown: "Unknown"
+        }
+    }
+
+    /// Still in front of you: something to read and decide on.
+    var isOpen: Bool { self == .awaitingApproval || self == .draft || self == .changesRequested }
+    /// Approve / Request changes make sense.
+    var isReviewable: Bool { isOpen || self == .approved }
+}
+
+enum ArtifactAction: String, LenientEnum {
+    case approve, requestChanges = "request-changes", reject, supersede, reopen, submit, archive, unarchive
+    case published, updated, detected, unknown
+    static let unknownCase = ArtifactAction.unknown
+}
+
+struct ArtifactEvent: Codable, Hashable, Sendable {
+    var at: Double
+    var action: ArtifactAction
+    var by: String
+    var status: ArtifactStatus
+    var comment: String?
+    var commit: String?
+}
+
+struct Artifact: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var workspaceId: String
+    var orchestratorId: String?
+    var ownerName: String?
+    var requestId: String?
+    var title: String
+    var kind: ArtifactKind
+    var status: ArtifactStatus
+    var source: String?
+    var summary: String?
+    var branch: String?
+    var path: String
+    var commit: String?
+    var supersededBy: String?
+    var archivedAt: Double?
+    var createdAt: Double
+    var updatedAt: Double
+    @DefaultEmpty var history: [ArtifactEvent] = []
+
+    var shortCommit: String? { commit.map { String($0.prefix(7)) } }
+    /// The newest review comment, for the reader's header.
+    var lastComment: ArtifactEvent? { history.last { ($0.comment ?? "").isEmpty == false } }
+}
+
+struct ArtifactContent: Decodable, Sendable {
+    var artifact: Artifact
+    var markdown: String
+    /// `commit`, `branch`, `worktree` or `snapshot`.
+    var from: String
+    var rich: [RichSegment]?
+}
+
+struct ArtifactReviewRequest: Encodable, Sendable {
+    var comment: String?
+    var action: String?
+    var supersededBy: String?
+}
+
+struct ArtifactReviewResult: Decodable, Sendable {
+    var artifact: Artifact
+    /// `session`, `workspace-agent` or nil.
+    var delivered: String?
+}
+
 // MARK: - Server-Sent Events
 
 enum ServerEvent: Decodable, Sendable {
@@ -1017,10 +1118,12 @@ enum ServerEvent: Decodable, Sendable {
     case request(RequestRecord)
     /// A playbook change was recorded (`workspaceId` nil for the global playbook): the open Playbook sheet re-reads it.
     case playbook(workspaceId: String?)
+    /// A plan artifact was published, updated or reviewed (no content).
+    case artifact(Artifact)
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request }
+    private enum Keys: String, CodingKey { case type, state, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request, artifact }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -1042,6 +1145,7 @@ enum ServerEvent: Decodable, Sendable {
             self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items))
         case "request": self = .request(try c.decode(RequestRecord.self, forKey: .request))
         case "playbook": self = .playbook(workspaceId: try c.decodeIfPresent(String.self, forKey: .workspaceId))
+        case "artifact": self = .artifact(try c.decode(Artifact.self, forKey: .artifact))
         default: self = .unknown(type)
         }
     }

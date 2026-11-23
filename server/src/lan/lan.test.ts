@@ -95,6 +95,14 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/mcp/message'],
   ['GET', '/api/audit'],
   ['GET', '/api/recall?q=x'],
+  // Plan artifacts: the phone reads, approves and requests changes; everything else stays on the Mac.
+  ['POST', '/api/artifacts/a1/action'],
+  ['POST', '/api/artifacts/a1/reject'],
+  ['POST', '/api/artifacts/a1/approve/../action'],
+  ['POST', '/api/Artifacts/a1/approve'],
+  ['GET', '/api/artifacts'],
+  ['POST', '/api/mcp/artifacts'],
+  ['GET', '/api/mcp/artifacts/a1'],
   // Management routes are localhost-only.
   ['GET', '/api/lan'],
   ['PUT', '/api/lan'],
@@ -113,6 +121,10 @@ const ALLOWED: [string, string][] = [
   ['GET', '/api/workspaces/w1/agent'],
   ['POST', '/api/workspaces/w1/agent/messages'],
   ['GET', '/api/orchestrators/t1/plan'],
+  ['GET', '/api/workspaces/w1/artifacts?status=awaiting-approval'],
+  ['GET', '/api/artifacts/art-1a2b3c4d'],
+  ['POST', '/api/artifacts/art-1a2b3c4d/approve'],
+  ['POST', '/api/artifacts/art-1a2b3c4d/request-changes'],
   ['GET', '/api/lan/me'],
 ];
 
@@ -192,7 +204,16 @@ describe('LAN listener', () => {
       const r = await request(port, method, path, { ...auth(token), ...(method === 'POST' ? { body: { text: 'hi' } } : {}) });
       assert.equal(r.status, 200, `${method} ${path}`);
     }
-    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'GET /api/orchestrators/t1/plan']);
+    assert.deepEqual(hits, [
+      'GET /api/state',
+      'GET /api/workspaces/w1/agent',
+      'POST /api/workspaces/w1/agent/messages',
+      'GET /api/orchestrators/t1/plan',
+      'GET /api/workspaces/w1/artifacts?status=awaiting-approval',
+      'GET /api/artifacts/art-1a2b3c4d',
+      'POST /api/artifacts/art-1a2b3c4d/approve',
+      'POST /api/artifacts/art-1a2b3c4d/request-changes',
+    ]);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
     assert.deepEqual(me.body, { deviceId, name: 'Utkarsh iPhone', expiresAt: clock + 60 * 60_000 });
 
@@ -209,7 +230,15 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('POST', '/api/state'));
     assert.ok(!isAllowed('GET', '/api/workspaces/a/b/agent'));
     assert.ok(!isAllowed('GET', '/api/statex'));
-    assert.equal(LAN_ALLOWLIST.filter((r) => r.method === 'POST').length, 1, 'one write: a message to the Workspace agent');
+    assert.deepEqual(
+      LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
+      ['/api/workspaces/:id/agent/messages', '/api/artifacts/:id/approve', '/api/artifacts/:id/request-changes'],
+      'three writes: a message to the Workspace agent, and approving or requesting changes on a plan artifact',
+    );
+    assert.ok(isAllowed('POST', '/api/artifacts/art-1/approve'));
+    assert.ok(!isAllowed('POST', '/api/artifacts/art-1/action'));
+    assert.ok(!isAllowed('GET', '/api/artifacts/art-1/approve'));
+    assert.ok(!isAllowed('POST', '/api/artifacts/a/b/approve'));
   });
 
   it('revoking a device turns its token away and ends its live stream', async () => {

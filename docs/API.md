@@ -11,7 +11,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 |---|---|---|
 | GET | `/state` | `FleetState`. `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. Each Workspace carries `scheduled: ScheduledItems` (its active reminders and routines, see "Scheduled" below; always present, empty by default), so the app gets it live with every `state` event. |
 | GET | `/audit` | Coverage: `{ok, herdr, shown, missing[{paneId, reason}], notes[], transcripts{paneId: ok\|pending\|missing\|terminal}}`; every herdr agent placed or explained. |
-| GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). |
+| GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). `artifact` `{artifact}` follows every plan-artifact change. |
 
 ## Agents (any level: Workspace agent, Project agent, Worker)
 
@@ -133,6 +133,7 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | POST | `/mcp/meetings` `NewMeetingRequest` | The caller books time with you. |
 | GET | `/mcp/playbook?scope=` | `read_playbook`: the playbook as the caller's Workspace agent sees it (any level may read): `{scope, effective, global, workspace, recentChanges}`, `recentChanges` = the last 10 changes `{id, at (ISO), op, scope, section, rule, reason, by, undone}`. `scope=global` returns the global text alone. |
 | POST | `/mcp/playbook` `{op, scope?, section?, body?, rule?, changeId?, reason?}` | `update_playbook` (Workspace agent only; 403 otherwise): `op` is `set-section`, `append-rule`, `remove-rule` or `undo` (`changeId`; only a change visible to this Workspace). `replace`/`reset` → 400 (the user's, in the app). `scope` defaults to `global`; `workspace` = the caller's Workspace. `reason` (the user's words) is required except for undo. Recorded with `by: 'agent'` through the same store as `PUT /playbook` (history, undo, SSE `playbook`). Returns `{changeId, op, scope, section, rule, removed[], note}`: `changeId` null when nothing changed; `removed` = the bullets that disappeared. Playbook errors keep their status (400/404/409). |
+| POST / GET | `/mcp/artifacts`, `/mcp/artifacts/:id` | `publish_artifact`, `list_artifacts`, `read_artifact`: see "Plan artifacts". |
 | GET | `/mcp/reminders` | Workspace agent only (403 otherwise): its Workspace's reminders, compact (`{id, title, task, when, schedule, timezone, about, nextAt (ISO), status, enabled}`), active first soonest first, then done/cancelled; at most 50. |
 | POST | `/mcp/reminders` `{title, task, when, timezone?, session?}` | Workspace agent only: `add_reminder` (`createdBy: 'workspace agent'`). The compact reminder plus `deduped`. 400 on an unreadable `when`, the cap, the floor, or an unknown `session` (tab id, Lead pane id, branch, request id or name). |
 | POST | `/mcp/reminders/:id/cancel` | Workspace agent only: cancels it (the built-in is paused). The compact reminder; 404 when it isn't one of its Workspace's. |
@@ -235,6 +236,42 @@ by tab id so it outlives the tab). `Orchestrator` and `ClosedSession` carry `com
 
 Work is never parked. `close_session` refuses when a worktree has uncommitted or unpushed work. The Workspace agent then either gets the work committed, pushed and PR'd, or closes the session with `discard: true` (force-removes the worktree; committed work stays on its local branch). `merge_pr` squash-merges on the remote, and only when the PR is open, not a draft, mergeable, and its checks are green or absent. The Session health check (a built-in reminder, every 2 h by default; `health.ts`) replaced the old 5-minute `[sweep]`. It classifies every active Project as moving, stuck (a draft PR, failing checks, conflicts, a green PR ready to merge, unsaved work with no PR, looping on a failing test, idle, a crashed pane), waiting on the user (with the exact question) or done, and sends the Workspace agent one `[reminder] Session health check: …` with only what changed. An unchanged blocker is re-surfaced at most once a day.
 
+## Plan artifacts
+
+The documents Sessions write while planning (plans, PRDs, design notes, briefs), so you can read them and approve them or
+request changes from the Mac or the iPhone. Wire types: `packages/shared/src/artifacts.ts` (`Artifact`, `ArtifactContent`,
+`ArtifactReviewRequest`, `ArtifactReviewResult`). Code: `server/src/artifacts/`.
+
+**What counts as one.** A file a Session registers with `publish_artifact` (any `.md` / `.markdown` / `.txt` in a checkout of
+the Workspace's own repository), and every `docs/plans/**/*.md` Shephrd finds in a Session's worktree (auto-detect, every
+20 s, `SHEPHRD_ARTIFACT_SCAN_MS`; `source: 'detected'`). One artifact per Workspace + branch + path: a re-publish or a new
+commit updates it. The structured plan from `report_plan` stays the Plan (todos and waves), not an artifact.
+
+**Status.** `draft` → `awaiting-approval` (`publish_artifact {ready: true}`) → `approved` | `changes-requested` | `rejected`;
+`superseded` once replaced; `reopen` puts a rejected or superseded one back to `draft`. New text of an `approved` artifact
+goes back to `awaiting-approval`. Archive is a flag (`archivedAt`), not a status. Every change is in `history`.
+
+**Content** is read from git, so it outlives the worktree: `git show <commit>:<path>` in the Workspace root (`from:
+'commit'`); for text that was uncommitted when last seen, the Session's working copy while it exists (`worktree`); else the
+branch tip (`branch`); else the copy Shephrd kept (`snapshot`, ≤ 512 KB). `rich` is the text as the chat renders it
+(`parseRich`, tables upgraded); the apps reuse their chat renderer, and a mermaid block shows as code.
+
+**Scope.** Every lookup is by Workspace: another Workspace's artifact is 404. Agents: the Workspace agent sees its whole
+Workspace; a Project agent and its Workers only the Project's own.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/workspaces/:id/artifacts?status=a,b&orchestrator=&kind=&archived=1\|only` | `Artifact[]`, newest first, no content. Archived ones only with `archived`. 404 for an unknown Workspace. |
+| GET | `/artifacts/:id` | `ArtifactContent` `{artifact, markdown, from, rich}`. 410 when the text is gone from git and no copy was kept. |
+| POST | `/artifacts/:id/approve` `{comment?}` | `ArtifactReviewResult` `{artifact, delivered}`. Tells the owning Session (`send_to_session`'s path: typed in as `[from the Workspace agent] The user approved your plan … Go ahead and build it …`); a plan or PRD's approval is the go-ahead, as a message, never an automatic spawn. When its tab is gone, the Workspace agent gets it as a `[report]` (`delivered: 'workspace-agent'`). |
+| POST | `/artifacts/:id/request-changes` `{comment}` | Same, with the comment (required, 400 without); the Session is told to revise, commit and `publish_artifact … ready: true` again. |
+| POST | `/artifacts/:id/action` `{action, comment?, supersededBy?}` | `reject` (the Session is told), `supersede` (with `supersededBy`, an artifact of the same Workspace), `reopen`, `submit`, `archive`, `unarchive`. 409 for a move the status doesn't allow. Localhost only. |
+| POST | `/mcp/artifacts` `{path, cwd, kind?, title?, summary?, ready?}` | `publish_artifact` (any level; owner = the caller's Project). `cwd` is the agent's folder (the plugin sends it); it must be a checkout of the Workspace's repo (403 otherwise) and `path` must stay inside it. Returns the compact artifact plus `created` (and a `note` when the file isn't committed yet). |
+| GET | `/mcp/artifacts?status=&archived=1` | `list_artifacts`: compact artifacts in the caller's scope. |
+| GET | `/mcp/artifacts/:id` | `read_artifact`: the compact artifact plus `text` (a header line, the last review comment, then the markdown). 404 outside the caller's scope. |
+
+SSE: `{type: 'artifact', artifact}` after every publish, detected change and review action (no content).
+
 ## Phone access (LAN)
 
 Off by default. When the user turns it on (Mac app → Settings → Phone, or `SHEPHRD_LAN=1`), the server opens a **second
@@ -262,9 +299,15 @@ and reports `tls: false`.
 | GET | `/api/state` | `FleetState` |
 | GET | `/api/events` | SSE (all event types, read-only) |
 | GET | `/api/workspaces/:id/agent` | Workspace agent state + chat |
-| POST | `/api/workspaces/:id/agent/messages` `{text}` | Message to the Workspace agent (the only write) |
+| POST | `/api/workspaces/:id/agent/messages` `{text}` | Message to the Workspace agent |
 | GET | `/api/orchestrators/:id/plan` | `ProjectPlan` |
+| GET | `/api/workspaces/:id/artifacts` | `Artifact[]` (plan artifacts) |
+| GET | `/api/artifacts/:id` | `ArtifactContent` |
+| POST | `/api/artifacts/:id/approve` `{comment?}` | Approve a plan artifact (messages its Session) |
+| POST | `/api/artifacts/:id/request-changes` `{comment}` | Send a plan artifact back with a comment (messages its Session) |
 | GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt}` for the calling token |
+
+The three writes all end as a message: to the Workspace agent, or a fixed approve / request-changes message to the Session that owns the artifact (the comment is quoted inside it). Rejecting, superseding and archiving artifacts stay on the Mac (`/artifacts/:id/action` is not listed).
 
 Not on the LAN: closing, merging, discarding, spawning, typing into agents, keys, approvals, the playbook, the PA, MCP
 routes, and every `/api/lan` management route below.

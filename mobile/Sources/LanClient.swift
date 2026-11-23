@@ -84,6 +84,24 @@ final class LanClient: @unchecked Sendable {
         try await send(ProjectPlan.self, "GET", "api/orchestrators/\(orchestratorId)/plan")
     }
 
+    // Plan artifacts: read, approve, request changes. The other review actions are Mac-only (not in the LAN allowlist).
+
+    func artifacts(_ workspaceId: String) async throws -> [Artifact] {
+        try await send(DefaultEmpty<Artifact>.self, "GET", "api/workspaces/\(workspaceId)/artifacts").wrappedValue
+    }
+
+    func artifact(_ id: String) async throws -> ArtifactContent {
+        try await send(ArtifactContent.self, "GET", "api/artifacts/\(id)")
+    }
+
+    func approveArtifact(_ id: String, comment: String?) async throws -> ArtifactReviewResult {
+        try await send(ArtifactReviewResult.self, "POST", "api/artifacts/\(id)/approve", body: ArtifactReviewRequest(comment: comment))
+    }
+
+    func requestArtifactChanges(_ id: String, comment: String) async throws -> ArtifactReviewResult {
+        try await send(ArtifactReviewResult.self, "POST", "api/artifacts/\(id)/request-changes", body: ArtifactReviewRequest(comment: comment))
+    }
+
     /// Raw bytes from the Mac (an image, e.g. a project logo): `url` is absolute or a path on `base`. The token is only
     /// sent to the Mac's own address; anything else is refused rather than fetched without the pin.
     func data(_ url: URL) async throws -> Data {

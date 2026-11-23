@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { compactArtifact, readForAgent } from '../artifacts/routes.ts';
+import { getArtifact, listArtifacts } from '../artifacts/store.ts';
 import { createSdkMcpServer, query, tool, type CanUseTool, type Query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import type { AgentApproval, Orchestrator, ServerEvent, Workspace, WorkspaceAgentState } from '@shephrd/shared';
@@ -77,7 +79,7 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     '## How you work',
     '- Each message comes with a `<shephrd-context>` block from Shephrd: the live Sessions and Projects with their live activity, recently closed ones, open requests, active routines and recall hits.',
     '- Messages that start with `[report]` are Shephrd telling you what happened in this Workspace since the last one: every Session you spawned, every other tab, and their Workers. `[reminder]` is a reminder that came due, including the 2-hourly `[reminder] Session health check`.',
-    '- Tools: `list_sessions`, `read_session` and `recall` for evidence; `spawn_session` (a new feature or bug, with its `kind`) and `send_to_session` (anything for an existing Session) with your refined prompt, passing `request` / `requestId` so the ledger links request ↔ session ↔ PR; `close_session` (reversible with `reopen_session`; `discard: true` drops unsaved work); `merge_pr`; `update_request`; `add_routine` / `list_routines` / `cancel_routine` to wait for something without polling; `book_meeting` for the user\'s calendar.',
+    '- Tools: `list_sessions`, `read_session` and `recall` for evidence; `spawn_session` (a new feature or bug, with its `kind`) and `send_to_session` (anything for an existing Session) with your refined prompt, passing `request` / `requestId` so the ledger links request ↔ session ↔ PR; `close_session` (reversible with `reopen_session`; `discard: true` drops unsaved work); `merge_pr`; `update_request`; `add_routine` / `list_routines` / `cancel_routine` to wait for something without polling; `book_meeting` for the user\'s calendar; `list_artifacts` / `read_artifact` for the plans, PRDs and design notes Sessions wrote (the user approves or sends them back in the app; write an artifact id like `art-1a2b3c4d` in your reply and it shows as a chip that opens the plan).',
     '- The user may paste screenshot paths; Shephrd attaches those images to their message so you can see them.',
     '- You may read anything, and run shell commands without asking (gh, git fetch, scripts, checks).',
     '- The app shows your tool calls.',
@@ -482,6 +484,34 @@ export class WorkspaceAgent {
             if (!o) return text(`No Session "${a.session}". Call list_sessions.`);
             const requestId = await sendToSession(o, a.prompt, a.request || a.requestId ? { text: a.request ?? '', requestId: a.requestId } : null);
             return text(JSON.stringify({ sent: o.id, requestId }));
+          },
+        ),
+        tool(
+          'list_artifacts',
+          'List the plan artifacts in this Workspace (plans, PRDs, design notes, briefs that Sessions published or wrote under docs/plans/), newest first, with status (draft, awaiting-approval, approved, changes-requested, rejected, superseded). Mention one to the user by its id (art-…): the app shows it as a chip that opens the reader.',
+          {
+            status: z.array(z.enum(['draft', 'awaiting-approval', 'approved', 'changes-requested', 'rejected', 'superseded'])).optional(),
+            session: z.string().optional().describe('Only this Session\'s artifacts (tab id, branch, request id or name).'),
+            archived: z.boolean().optional().describe('Include archived ones.'),
+          },
+          async (a) => {
+            const o = a.session ? this.findSession(a.session) : undefined;
+            if (a.session && !o) return text(`No Session "${a.session}". Call list_sessions.`);
+            return text(JSON.stringify(listArtifacts(this.workspaceId, { status: a.status, orchestratorId: o?.id, archived: !!a.archived }).map(compactArtifact)));
+          },
+        ),
+        tool(
+          'read_artifact',
+          'Read one plan artifact (from list_artifacts): its status, where it lives, the last review comment, and the full markdown, read from git.',
+          { id: z.string().describe('The artifact id, e.g. art-1a2b3c4d.') },
+          async (a) => {
+            const art = getArtifact(this.workspaceId, a.id.trim());
+            if (!art) return text(`No artifact ${a.id} in this Workspace. Call list_artifacts.`);
+            try {
+              return text(await readForAgent(this.fleet, art));
+            } catch (err) {
+              return text((err as Error).message);
+            }
           },
         ),
         tool(

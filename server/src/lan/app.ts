@@ -28,13 +28,21 @@ const route = (method: 'GET' | 'POST', path: string): AllowedRoute => ({
   pattern: new RegExp(`^${path.replace(/:[a-zA-Z]+/g, seg)}/?$`),
 });
 
-/** The routes a paired phone can use: read Workspaces, Sessions and plans, read and write the Workspace agent chat. */
+/**
+ * The routes a paired phone can use: read Workspaces, Sessions and plans, read and write the Workspace agent chat, and
+ * read plan artifacts and approve them or request changes (both only message the owning Session). The other artifact
+ * actions (`/artifacts/:id/action`: reject, supersede, archive…) stay on the Mac.
+ */
 export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/state'),
   route('GET', '/api/events'),
   route('GET', '/api/workspaces/:id/agent'),
   route('POST', '/api/workspaces/:id/agent/messages'),
   route('GET', '/api/orchestrators/:id/plan'),
+  route('GET', '/api/workspaces/:id/artifacts'),
+  route('GET', '/api/artifacts/:id'),
+  route('POST', '/api/artifacts/:id/approve'),
+  route('POST', '/api/artifacts/:id/request-changes'),
   route('GET', '/api/lan/me'),
 ];
 

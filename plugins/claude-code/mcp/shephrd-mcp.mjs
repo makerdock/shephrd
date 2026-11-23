@@ -154,6 +154,42 @@ const TOOLS = [
     call: (a) => api('POST', '/report', a),
   },
   {
+    name: 'publish_artifact',
+    description:
+      'Register a plan, PRD, design note or brief you wrote so the user can read it and approve it or request changes from the Shephrd app (Mac and iPhone). Write it to a file in your checkout (plans go in `docs/plans/<topic>.md`, which Shephrd also picks up on its own), commit it, then publish. Publish again after every revision; `ready: true` asks for approval. You will get "[from the Workspace agent] The user approved / requested changes …" back: don\'t build a plan until it is approved. Returns its id (art-…).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'The file, relative to your working directory or absolute, e.g. docs/plans/share-links.md.' },
+        kind: { type: 'string', enum: ['plan', 'prd', 'design-note', 'brief'], description: 'Default plan.' },
+        title: { type: 'string', description: "Default: the document's first # heading." },
+        summary: { type: 'string', description: 'One line. Default: its first paragraph.' },
+        ready: { type: 'boolean', description: 'Ready for the user to approve (moves it to awaiting-approval).' },
+      },
+      required: ['path'],
+    },
+    call: (a) => api('POST', '/artifacts', { ...a, cwd: process.cwd() }),
+  },
+  {
+    name: 'list_artifacts',
+    description:
+      'List plan artifacts with their status. The Workspace agent sees every Session\'s; a Project agent its own. Mention one to the user by id (art-…): the app turns it into a chip that opens the plan.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', description: 'Comma-separated: draft, awaiting-approval, approved, changes-requested, rejected, superseded.' },
+        archived: { type: 'boolean', description: 'Include archived ones.' },
+      },
+    },
+    call: (a) => api('GET', `/artifacts?${new URLSearchParams({ ...(a.status ? { status: String(a.status) } : {}), ...(a.archived ? { archived: '1' } : {}) })}`),
+  },
+  {
+    name: 'read_artifact',
+    description: "Read one plan artifact: its status, where it lives, the user's last review comment, and the full markdown (read from git).",
+    inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'e.g. art-1a2b3c4d' } }, required: ['id'] },
+    call: (a) => api('GET', `/artifacts/${encodeURIComponent(a.id)}`),
+  },
+  {
     name: 'add_routine',
     description:
       'Wait for something without polling: Shephrd re-checks it on a timer and pings your Workspace agent the moment it is true. Give `prUrl` to wait for a PR to merge, or a yes/no `question` about your own work ("Have all wave 4 PRs merged?"), checked by one cheap model call over your conversation, activity and plan.',
@@ -317,7 +353,12 @@ async function handle(req) {
       try {
         const out = await tool.call(req.params?.arguments ?? {});
         // An agent's conversation reads best as itself; everything else as compact JSON.
-        const text = typeof out.text === 'string' && out.paneId ? `${out.paneId} (${out.mode}):\n${out.text}` : JSON.stringify(out);
+        const text =
+          typeof out.text === 'string' && out.paneId
+            ? `${out.paneId} (${out.mode}):\n${out.text}`
+            : typeof out.text === 'string' && typeof out.id === 'string' && out.id.startsWith('art-')
+              ? out.text // read_artifact: the header and markdown as written
+              : JSON.stringify(out);
         return { content: [{ type: 'text', text }] };
       } catch (err) {
         // A tool failure is a result the model reads, not a protocol error.

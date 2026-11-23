@@ -7,6 +7,8 @@ import SwiftUI
 /// - `needs-you-<id>.png`: every Needs-you card of the Workspace, one under the other.
 /// - `scheduled-<id>.png`: the Scheduled section alone (reminders, the Session health check, routines), at full height.
 /// - `todos-<id>.png`: the Projects todo list with every row and the Archived section expanded.
+/// - `plans-<id>.png`: the Plans section (plan artifacts), and `artifact-<artifact id>.png`: the reader on each of the
+///   newest four, its text read from git by the server (in full: no scroll view off screen).
 @MainActor
 enum WorkspaceSnapshot {
     static func renderAndExit(workspaceId: String, to dir: String, demo: Bool) -> Never {
@@ -28,6 +30,8 @@ enum WorkspaceSnapshot {
             }
             store.attention[workspaceId] = loaded.attention
             store.requests[workspaceId] = loaded.requests
+            store.artifacts[workspaceId] = loaded.artifacts
+            for c in loaded.artifactContent { store.artifactContent[c.artifact.id] = c }
         }
         store.selectedWorkspaceId = workspaceId
         for line in DecodeDiagnostics.drainSkipped(type: "render-workspace") { DecodeDiagnostics.log(line) }
@@ -48,6 +52,16 @@ enum WorkspaceSnapshot {
         ok = write(cards, size: ProposedViewSize(width: 380, height: nil), store: store, to: url.appendingPathComponent("needs-you-\(safe).png")) && ok
         let scheduled = ScheduledList(workspace: ws).padding(16).frame(width: 380).background(Theme.canvas)
         ok = write(scheduled, size: ProposedViewSize(width: 380, height: nil), store: store, to: url.appendingPathComponent("scheduled-\(safe).png")) && ok
+        let plans = ArtifactsSection(workspace: ws).padding(16).frame(width: Theme.rightPanelWidth + 40).background(Theme.surface)
+        ok = write(plans, size: ProposedViewSize(width: Theme.rightPanelWidth + 40, height: nil), store: store, to: url.appendingPathComponent("plans-\(safe).png")) && ok
+        if demo, let first = store.artifactList(workspaceId).first {
+            store.artifacts[workspaceId] = store.artifactList(workspaceId)
+            store.artifactContent[first.id] = DemoArtifacts.content(first.id, list: store.artifactList(workspaceId))
+        }
+        for c in store.artifactList(workspaceId).compactMap({ store.artifactContent[$0.id] }) {
+            let reader = ArtifactReader(id: c.artifact.id).frame(width: 900)
+            ok = write(reader, size: ProposedViewSize(width: 900, height: nil), store: store, to: url.appendingPathComponent("artifact-\(c.artifact.id).png")) && ok
+        }
         exit(ok ? 0 : 1)
     }
 
@@ -70,6 +84,8 @@ enum WorkspaceSnapshot {
         var agent: WorkspaceAgentContent?
         var attention: [AttentionItem] = []
         var requests: [RequestRecord] = []
+        var artifacts: [Artifact] = []
+        var artifactContent: [ArtifactContent] = []
         var error: String?
     }
 
@@ -81,6 +97,12 @@ enum WorkspaceSnapshot {
             do {
                 out.state = try await api.state()
                 out.agent = try await api.workspaceAgent(workspaceId)
+                out.artifacts = (try? await api.artifacts(workspaceId, archived: true)) ?? []
+                for a in out.artifacts.prefix(4) {
+                    do { out.artifactContent.append(try await api.artifact(a.id)) } catch {
+                        FileHandle.standardError.write(Data("render-workspace: artifact \(a.id): \(error.localizedDescription)\n".utf8))
+                    }
+                }
                 out.attention = try await api.attention(workspaceId)
                 out.requests = (try? await api.requests(workspaceId)) ?? []
             } catch { out.error = error.localizedDescription }
@@ -127,6 +149,7 @@ private struct WorkspaceTabSnapshot: View {
                 .overlay(alignment: .top) {
                     VStack(alignment: .leading, spacing: 22) {
                         NeedsYouView(workspace: workspace)
+                        ArtifactsSection(workspace: workspace)
                         TodoList(workspace: workspace, collapsed: .constant(false))
                         ScheduledList(workspace: workspace)
                     }
