@@ -34,7 +34,9 @@ enum DemoData {
         // Open on the PR card, the one shaped like the design reference.
         store.attentionCurrent["wA"] = "pr:Capacitr-Inc/capacitr-app#2477"
         store.requests["wA"] = requestRecords()
+        store.prStatus = prStatus()
         store.demoCards = cards()
+        store.demoPlaybook = playbook()
     }
 
     // MARK: Fleet
@@ -112,7 +114,7 @@ enum DemoData {
         let ws = waves.enumerated().map { i, w -> Wave in
             let todos = (0..<w.2).map { k -> Todo in
                 n += 1
-                return todo("\(id)-\(n)", "Todo \(n)", k < w.1 ? .merged : (w.0 == .running && k == w.1 ? .running : .queued))
+                return todo("t\(n)", "Todo \(n)", k < w.1 ? .merged : (w.0 == .running && k == w.1 ? .running : .queued))
             }
             return Wave(n: i + 1, summary: "Wave \(i + 1)", status: w.0, note: nil, todos: todos)
         }
@@ -120,29 +122,76 @@ enum DemoData {
                            waves: ws, pullRequests: [], finalPr: nil, startedAt: ago(minutes: 90), updatedAt: now)
     }
 
+    /// Completion times on merged todos and waves (what the server stamps), spaced `step` minutes apart ending `endAgo` minutes ago.
+    private static func stamped(_ plan: ProjectPlan, endAgo: Double, step: Double = 7) -> ProjectPlan {
+        var p = plan
+        let merged = p.waves.flatMap(\.todos).filter { $0.status == .merged }.count
+        var k = 0
+        for wi in p.waves.indices {
+            for ti in p.waves[wi].todos.indices where p.waves[wi].todos[ti].status == .merged {
+                p.waves[wi].todos[ti].completedAt = ago(minutes: endAgo + Double(merged - 1 - k) * step)
+                k += 1
+            }
+            if p.waves[wi].status == .merged { p.waves[wi].completedAt = p.waves[wi].todos.compactMap(\.completedAt).max() }
+        }
+        return p
+    }
+
+    /// The todo list's children counts, as the server builds them (`itemProgress`).
+    private static func withItem(_ o: Orchestrator, completedAt: Double? = nil, archivedAt: Double? = nil) -> Orchestrator {
+        var o = o
+        o.completedAt = completedAt
+        o.archivedAt = archivedAt
+        if let plan = o.plan, plan.totalCount > 0 { o.progress = ItemProgress(done: plan.doneCount, total: plan.totalCount) }
+        else if !o.spawned.isEmpty { o.progress = ItemProgress(done: o.spawned.filter { $0.status == .done }.count, total: o.spawned.count) }
+        return o
+    }
+
+    /// Closed tabs as list items: one done yesterday (still in the list), two archived.
+    private static func closedSessions() -> [ClosedSession] {
+        func closed(_ id: String, _ name: String, branch: String?, closedAgo: Double, archivedAgo: Double?, auto: Bool, plan: ProjectPlan?) -> ClosedSession {
+            let closedAt = ago(minutes: closedAgo)
+            return ClosedSession(id: "cs_\(id)", workspaceId: "wA", name: name, orchestratorId: "wA:\(id)", agentKind: "claude", agentSessionId: nil,
+                                 cwd: "~/code/capacitr-app", branch: branch, isWorktree: branch != nil, worktreeKept: false, kept: [], requestId: nil,
+                                 kind: "feature", prs: [], reason: auto ? "PR merged to main" : "Closed by you", auto: auto, closedAt: closedAt,
+                                 completedAt: closedAt, archivedAt: archivedAgo.map { ago(minutes: $0) },
+                                 progress: plan.map { ItemProgress(done: $0.doneCount, total: $0.totalCount) }, plan: plan)
+        }
+        let walletPlan = stamped(simplePlan("wA:wallet", "Wallet connect retry", status: .done, waves: [(.merged, 3, 3)]), endAgo: 26 * 60)
+        return [
+            closed("wallet", "Wallet connect retry", branch: "fix/wallet-connect-retry", closedAgo: 26 * 60, archivedAgo: nil, auto: true, plan: walletPlan),
+            closed("onboard", "Onboarding copy pass", branch: "feat/onboarding-copy", closedAgo: 3 * 24 * 60, archivedAgo: 2 * 24 * 60, auto: true, plan: nil),
+            closed("pricing", "Pricing page A/B", branch: "feat/pricing-ab", closedAgo: 9 * 24 * 60, archivedAgo: 40, auto: false, plan: nil),
+        ]
+    }
+
     private static func workspaces() -> [Workspace] {
-        var levantoPlan = simplePlan("wA:levanto", "Levanto gate verdicts", status: .done, waves: [(.merged, 2, 2), (.merged, 2, 2)])
+        var levantoPlan = stamped(simplePlan("wA:levanto", "Levanto gate verdicts", status: .done, waves: [(.merged, 2, 2), (.merged, 2, 2)]), endAgo: 35)
+        levantoPlan.completedAt = ago(minutes: 35)
         levantoPlan.finalPr = PullRequest(number: 401, title: "Levanto gate verdicts", url: "\(repo)/pull/401", detail: nil, state: .merged, additions: nil, deletions: nil)
         let capacitr = Workspace(
             id: "wA", name: "capacitr-app", root: "~/code/capacitr-app",
-            orchestrators: [
+            orchestrators: ([
                 orch("wA:share", "wA", "Share links staging", .working,
                      spawned: [worker("wA:share.w2", "Show scan details on the shared signal", .working),
                                worker("wA:share.w3", "Review the wave 3 pull requests", .idle, kind: "devin")],
-                     plan: sharePlan(), branch: "fleet/share-links"),
+                     plan: stamped(sharePlan(), endAgo: 6), branch: "fleet/share-links"),
                 orch("wA:coinbase", "wA", "Coinbase schema fix", .blocked, needsYou: true,
                      plan: simplePlan("wA:coinbase", "Coinbase schema fix", status: .running, waves: [(.running, 1, 3)]),
                      lastActivity: 18, verdictFact: "backfill question"),
                 orch("wA:feed", "wA", "Feed ranking v2", .working,
                      spawned: [worker("wA:feed.w1", "Rank by freshness", .working)],
-                     plan: simplePlan("wA:feed", "Feed ranking v2", status: .running, waves: [(.merged, 6, 6), (.running, 3, 5), (.queued, 0, 3)]),
+                     plan: stamped(simplePlan("wA:feed", "Feed ranking v2", status: .running, waves: [(.merged, 6, 6), (.running, 3, 5), (.queued, 0, 3)]), endAgo: 12, step: 11),
                      branch: "fleet/feed-ranking-v2"),
                 orch("wA:levanto", "wA", "Levanto gate verdicts", .done, plan: levantoPlan),
                 orch("wA:candle", "wA", "Candle chart polish", .idle,
                      plan: ProjectPlan(orchestratorId: "wA:candle", workspaceId: "wA", title: "Candle chart polish", status: .draft,
                                        branch: nil, prd: nil, prdUrl: nil, waves: [], pullRequests: [], finalPr: nil, startedAt: nil, updatedAt: now)),
-            ],
-            workspaceAgentId: nil, workspaceAgent: agentState(), profile: nil
+            ] as [Orchestrator]).map { o in
+                // Levanto finished 35 minutes ago and is still in the list, checked, until archived.
+                o.id == "wA:levanto" ? withItem(o, completedAt: ago(minutes: 35)) : withItem(o)
+            },
+            workspaceAgentId: nil, workspaceAgent: agentState(), closedSessions: closedSessions(), scheduled: scheduled(), profile: nil
         )
         let contracts = Workspace(id: "wB", name: "capacitr-contracts", root: nil, orchestrators: [
             orch("wB:vault", "wB", "Vault upgrade", .working),
@@ -155,6 +204,31 @@ enum DemoData {
             orch("wD:slim", "wD", "Slim boot", .idle), orch("wD:lanes", "wD", "Metro lanes", .idle), orch("wD:cache", "wD", "Build cache", .idle),
         ], workspaceAgentId: nil, profile: nil)
         return [capacitr, contracts, levanto, simfleet]
+    }
+
+    // MARK: Scheduled: reminders and routines
+
+    /// The capacitr Workspace's Scheduled section: the built-in health check, one user reminder, one routine.
+    static func scheduled() -> ScheduledItems {
+        let hour = 3_600_000.0
+        let health = Reminder(
+            id: "rm-health0a", workspaceId: "wA", orchestratorId: nil, title: "Session health check",
+            task: "Check every active Session and report what changed.", when: "every 2h",
+            schedule: .every(everyMs: 2 * hour), timezone: TimeZone.current.identifier, builtin: .health,
+            enabled: true, status: .active, nextAt: now + 0.75 * hour, lastAt: ago(minutes: 75), runs: 14,
+            lastResult: "3 moving · 1 stuck · 1 waiting on you", createdAt: ago(minutes: 60 * 48), createdBy: "shephrd")
+        let followUp = Reminder(
+            id: "rm-coinb01", workspaceId: "wA", orchestratorId: "wA:coinbase", title: "Coinbase backfill",
+            task: "Ask whether the backfill question got an answer; nudge the user if not.", when: "tomorrow 9am",
+            schedule: .once(at: today(9, 0) + 24 * hour), timezone: TimeZone.current.identifier, builtin: nil,
+            enabled: true, status: .active, nextAt: today(9, 0) + 24 * hour, lastAt: nil, runs: 0,
+            lastResult: nil, createdAt: ago(minutes: 40), createdBy: "user")
+        let merged = Routine(
+            id: "rt-share03", workspaceId: "wA", orchestratorId: "wA:share", title: "Share links wave 3 PR merged",
+            check: .prMerged(prUrl: "\(repo)/pull/412"), everyMs: 10 * 60_000, expiresAt: now + 24 * hour,
+            status: .active, nextAt: now + 6 * 60_000, createdAt: ago(minutes: 50), createdBy: "wA:share", checks: 5,
+            last: Routine.LastCheck(at: ago(minutes: 4), answer: false, why: "PR #412 is still open", fingerprint: nil))
+        return ScheduledItems(reminders: [health, followUp], routines: [merged])
     }
 
     // MARK: Workspace agent, Needs you, ledger
@@ -234,7 +308,13 @@ enum DemoData {
                 msg("w6", .assistant, "Started **Price alerts for signals** in its own worktree, and asked Share links staging to add the revoke button to wave 4.", 6.8),
                 msg("w7", .user, "[report] Session \"Share links staging\" (wA:share, fleet/share-links) finished its turn. Its last message: Wave 3 merged; revoke button queued for wave 4.", 3),
                 msg("w8", .user, "[report] Session \"Feed ranking v2\" (wA:feed, fleet/feed-ranking-v2) opened PR #2477.", 2),
-            ],
+                msg("w9", .user, "[reminder] Coinbase backfill: Ask whether the backfill question got an answer; nudge the user if not. (about \"Coinbase schema fix\" [wA:coinbase])", 1.5),
+                msg("w10", .user, "[reminder] Session health check: 1 stuck · 1 waiting on you · 1 done\n- Feed ranking v2 is stuck: the same failing test for 40 minutes.\n- Coinbase schema fix is still waiting on you: backfill or only new writes?\n- Levanto gate verdicts is done: final PR merged.", 1),
+                // Chips: a parenthesised Session id, PR numbers (one with a thousands separator), and code that stays code.
+                msg("w11", .assistant, "I sent those changes to the Feed ranking session (Feed ranking v2): it opened PR #2,477 and it's green. The Island fix from [Share links staging] landed as #423; **#424** is next. Text in code stays text: `gh pr view #424`, and `#fff` is a colour.", 1.5,
+                    prUrl: "https://github.com/Capacitr-Inc/capacitr-app/pull/2477"),
+                msg("w12", .assistant, "Merged: (PR #423) is in main.", 1, prUrl: "\(repo)/pull/423"),
+            ] + RichDemo.messages(at: ago(minutes: 1)),
             "wA:share.lead": [
                 msg("s1", .assistant, "Wave 3 is running. Island fix merged as **#423**, Scan details is at 14 of 22 checks, and Devin is reading #424.", 9, prUrl: "\(repo)/pull/423"),
                 msg("s2", .user, "Can the smoke test run on staging before wave 4 starts?", 6),
@@ -245,6 +325,21 @@ enum DemoData {
                 msg("c1", .assistant, "The schema fix is in. Before I run the migration: do you want me to backfill the 41,208 old rows, or only fix new writes?", 18),
             ],
         ]
+    }
+
+    /// Live PR status as `GET /prs` returns it: one open and green (Merge shows), one merged.
+    private static func prStatus() -> [String: AttentionPr] {
+        let open = AttentionPr(url: "https://github.com/Capacitr-Inc/capacitr-app/pull/2477", number: 2477, repo: "Capacitr-Inc/capacitr-app",
+                               title: "fix(mobile): calm Identity layout while keyboard is open", additions: 104, deletions: 18,
+                               author: "Utkarshbhimte", state: "open", checks: "passing", reviewDecision: "APPROVED", mergeable: true,
+                               base: "main", head: "fleet/feed-ranking-v2", checkCounts: .init(passing: 9, failing: 0, pending: 0),
+                               updatedAt: ago(minutes: 4))
+        let merged = AttentionPr(url: "\(repo)/pull/423", number: 423, repo: "capacitr/capacitr-app",
+                                 title: "Fix share sheet under the Dynamic Island", additions: 86, deletions: 21,
+                                 author: "Utkarshbhimte", state: "merged", checks: "passing", reviewDecision: "APPROVED", mergeable: nil,
+                                 base: "main", head: "fleet/share-links-island", checkCounts: .init(passing: 22, failing: 0, pending: 0),
+                                 updatedAt: ago(minutes: 6))
+        return [open.url: open, merged.url: merged]
     }
 
     private static func cards() -> [String: [ChatCard]] {
@@ -354,4 +449,148 @@ enum ChatCard: Hashable {
     case waiting(orchestratorId: String)
     case prd(title: String, id: String, summary: String, branch: String, url: String?, prompt: String)
     case todo(title: String, note: String)
+}
+
+// MARK: - Playbook (demo)
+
+/// `--demo` playbook: the global file, per-Workspace overrides and the shared history, edited the way the server's
+/// `server/src/playbook/store.ts` does it (replace, reset, undo with the same staleness rule), so the sheet can be
+/// clicked through without a server.
+struct DemoPlaybook {
+    var defaultText: String
+    var global: String
+    var overrides: [String: String]
+    /// Newest first, like `PlaybookView.history`.
+    var history: [PlaybookChange]
+
+    /// Global, then the override under the server's fixed heading (`layerPlaybook`).
+    static func layer(global: String, override: String?) -> String {
+        let g = global.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let o = override?.trimmingCharacters(in: .whitespacesAndNewlines), !o.isEmpty else { return g }
+        return "\(g)\n\n## This workspace (overrides the global playbook where they conflict)\n\n\(o)"
+    }
+
+    func view(_ workspaceId: String?) -> PlaybookView {
+        let override = workspaceId.flatMap { overrides[$0] }
+        let mine = history.filter { $0.scope == .global || ($0.workspaceId != nil && $0.workspaceId == workspaceId) }
+        return PlaybookView(workspaceId: workspaceId, global: global, workspace: override,
+                            effective: Self.layer(global: global, override: override), defaultText: defaultText,
+                            history: Array(mine.prefix(50)))
+    }
+
+    private func current(_ scope: PlaybookScope, _ workspaceId: String?) -> String? {
+        scope == .global ? global : workspaceId.flatMap { overrides[$0] }
+    }
+
+    private mutating func write(_ scope: PlaybookScope, _ workspaceId: String?, _ text: String?) {
+        if scope == .global { global = text ?? defaultText } else if let id = workspaceId { overrides[id] = text }
+    }
+
+    /// `replace` and `reset` (the ops the app sends). Nothing is recorded when the text doesn't change.
+    mutating func edit(_ e: PlaybookEdit) {
+        let before = current(e.scope, e.workspaceId)
+        let after: String?
+        switch e.op {
+        case .replace: after = e.text ?? ""
+        case .reset: after = e.scope == .global ? defaultText : nil
+        default: return
+        }
+        guard after != before else { return }
+        write(e.scope, e.workspaceId, after)
+        history.insert(PlaybookChange(id: "demo-\(UUID().uuidString.prefix(8))", at: Date().timeIntervalSince1970 * 1000, scope: e.scope,
+                                      workspaceId: e.scope == .global ? nil : e.workspaceId, op: e.op, section: nil, rule: nil,
+                                      reason: e.reason, by: e.by ?? .user, before: before, after: after, undoneBy: nil), at: 0)
+    }
+
+    /// Reverts one change, or returns why it can't (the server's 409 wording).
+    mutating func undo(_ changeId: String) -> String? {
+        guard let i = history.firstIndex(where: { $0.id == changeId }) else { return "No playbook change \(changeId)." }
+        let target = history[i]
+        if let by = target.undoneBy { return "Change \(changeId) was already undone by \(by)." }
+        guard current(target.scope, target.workspaceId) == target.after else {
+            let later = history[..<i].filter { $0.scope == target.scope && $0.workspaceId == target.workspaceId && $0.undoneBy == nil }
+            let where_ = target.scope == .global ? "the global playbook" : "the \(target.workspaceId ?? "") override"
+            let why = later.isEmpty ? "\(where_) was edited by hand since"
+                : "\(where_) was changed again since (\(later.reversed().map { "\($0.id) \($0.op.rawValue)" }.joined(separator: ", "))); undo those first"
+            return "Can't undo \(changeId): \(why)."
+        }
+        write(target.scope, target.workspaceId, target.before)
+        let undo = PlaybookChange(id: "demo-\(UUID().uuidString.prefix(8))", at: Date().timeIntervalSince1970 * 1000, scope: target.scope,
+                                  workspaceId: target.workspaceId, op: .undo, section: target.section, rule: target.rule,
+                                  reason: "Undo \(changeId) (\(target.op.rawValue): \(target.reason))", by: .user, before: target.after, after: target.before, undoneBy: nil)
+        history[i].undoneBy = undo.id
+        history.insert(undo, at: 0)
+        return nil
+    }
+}
+
+extension DemoData {
+    /// A shortened copy of the server's `DEFAULT_PLAYBOOK`.
+    static let playbookDefault = """
+    # Workspace agent playbook
+
+    How the Workspace agent manages this workspace. Edit freely: changes apply on the agent's next turn. The hard safety
+    rules (never touch main, merges/deploys/repo creation are the user's call) live in Shephrd itself and can't be changed here.
+
+    ## User rules
+    - Done or delivered work never needs the user: close it automatically, and keep it out of "Needs you".
+    - When warning that something could be lost, name exactly what, where, and whether closing actually deletes it.
+    - Every new ask gets classified as a feature or a bug and gets its own Session (a new herdr tab running Claude Code).
+    - Big multi-part features: break them into tasks and give each task its own worker agent (fleet-dispatch). Don't build them in one pane.
+    - Updates are short and plain, and only report changes. Don't re-send the same blocker over and over.
+
+    ## Ship it or drop it
+    - Every piece of work ends one of two ways: committed, PR'd, merged and live — or removed. Nothing gets parked.
+    - Uncommitted or unpushed work in an idle Session → `send_to_session`: commit, push, open the PR (or update it).
+    - PR open, checks green, mergeable, not draft → tell the user it's ready to merge; `merge_pr` once they say go.
+
+    ## Reports and updates
+    - 1–3 short lines, plain words, like texting a smart friend. No headers or tables; bullets only for several separate things.
+    - Say what happened and what it means, not the mechanics. Lead with anything that needs the user.
+
+    ## Style
+    - Short and plain first, detail only if asked. Ask only when a request is genuinely ambiguous; otherwise pick a sensible default and say so.
+
+    """
+
+    /// The demo history: the agent rewrote a section yesterday and added a rule today; you created capacitr-app's
+    /// override, the agent removed one of its rules and you undid that.
+    static func playbook() -> DemoPlaybook {
+        let now = Date().timeIntervalSince1970 * 1000
+        let min = 60_000.0
+        let g0 = playbookDefault
+        let g1 = g0.replacingOccurrences(
+            of: "- 1–3 short lines, plain words, like texting a smart friend. No headers or tables; bullets only for several separate things.",
+            with: "- One or two short lines, plain words. No headers or tables; bullets only for several separate things.\n- Put PR links first when there are any.")
+        let rule = "Batch overnight updates into one morning message."
+        let g2 = g1.replacingOccurrences(
+            of: "- Updates are short and plain, and only report changes. Don't re-send the same blocker over and over.",
+            with: "- Updates are short and plain, and only report changes. Don't re-send the same blocker over and over.\n- \(rule)")
+        let migrations = "Ask before running anything in `supabase/migrations`."
+        let o1 = """
+        ## Ship it or drop it
+        - This repo deploys from `staging`: point PRs at staging, never straight at main.
+        - \(migrations)
+
+        ## Reports and updates
+        - Mention the Vercel preview URL with every PR.
+        """
+        let o0 = o1.replacingOccurrences(of: "- \(migrations)\n", with: "")
+        func change(_ id: String, _ minutesAgo: Double, _ scope: PlaybookScope, _ op: PlaybookOp, section: String? = nil, rule: String? = nil,
+                    _ reason: String, _ by: PlaybookAuthor, _ before: String?, _ after: String?, undoneBy: String? = nil) -> PlaybookChange {
+            PlaybookChange(id: id, at: now - minutesAgo * min, scope: scope, workspaceId: scope == .global ? nil : "wA", op: op,
+                           section: section, rule: rule, reason: reason, by: by, before: before, after: after, undoneBy: undoneBy)
+        }
+        let history = [
+            change("pc-5", 12, .global, .appendRule, section: "User rules", rule: rule,
+                   "You said: \"don't ping me at night, just give me one summary in the morning\".", .agent, g1, g2),
+            change("pc-4", 48, .workspace, .undo, section: "Ship it or drop it", rule: migrations, "Undo pc-3 (remove-rule: You said migrations are fine to run without asking.)", .user, o0, o1),
+            change("pc-3", 55, .workspace, .removeRule, section: "Ship it or drop it", rule: migrations,
+                   "You said migrations are fine to run without asking.", .agent, o1, o0, undoneBy: "pc-4"),
+            change("pc-2", 190, .workspace, .replace, "Edited in the app", .user, nil, o1),
+            change("pc-1", 26 * 60, .global, .setSection, section: "Reports and updates",
+                   "You asked for shorter updates with the PR links up front.", .agent, g0, g1),
+        ]
+        return DemoPlaybook(defaultText: playbookDefault, global: g2, overrides: ["wA": o1], history: history)
+    }
 }

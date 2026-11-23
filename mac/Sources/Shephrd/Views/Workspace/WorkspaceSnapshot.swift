@@ -3,8 +3,10 @@ import SwiftUI
 
 /// `--render-workspace <workspaceId> <dir>` (add `--demo` for the fixtures): renders the Workspace agent tab off screen
 /// with `ImageRenderer` and exits. No window, no screen capture.
-/// - `workspace-<id>.png`: header, the agent's chat (latest turns), composer, and the right column (Needs you + Projects).
+/// - `workspace-<id>.png`: header, the agent's chat (latest turns), composer, and the right column (Needs you + Projects + Scheduled + Closed).
 /// - `needs-you-<id>.png`: every Needs-you card of the Workspace, one under the other.
+/// - `scheduled-<id>.png`: the Scheduled section alone (reminders, the Session health check, routines), at full height.
+/// - `todos-<id>.png`: the Projects todo list with every row and the Archived section expanded.
 @MainActor
 enum WorkspaceSnapshot {
     static func renderAndExit(workspaceId: String, to dir: String, demo: Bool) -> Never {
@@ -38,8 +40,14 @@ enum WorkspaceSnapshot {
         let safe = workspaceId.replacingOccurrences(of: ":", with: "-")
         let tab = WorkspaceTabSnapshot(workspace: ws).frame(width: 1208, height: 900)
         ok = write(tab, size: ProposedViewSize(width: 1208, height: 900), store: store, to: url.appendingPathComponent("workspace-\(safe).png")) && ok
+        // The todo list on its own, every row and the Archived section expanded.
+        let todos = TodoList(workspace: ws, collapsed: .constant(false), expandAll: true)
+            .padding(.horizontal, 16).padding(.vertical, 24).frame(width: Theme.rightPanelWidth).background(Theme.surface)
+        ok = write(todos, size: ProposedViewSize(width: Theme.rightPanelWidth, height: nil), store: store, to: url.appendingPathComponent("todos-\(safe).png")) && ok
         let cards = AllCardsSnapshot(workspace: ws).frame(width: 380)
         ok = write(cards, size: ProposedViewSize(width: 380, height: nil), store: store, to: url.appendingPathComponent("needs-you-\(safe).png")) && ok
+        let scheduled = ScheduledList(workspace: ws).padding(16).frame(width: 380).background(Theme.canvas)
+        ok = write(scheduled, size: ProposedViewSize(width: 380, height: nil), store: store, to: url.appendingPathComponent("scheduled-\(safe).png")) && ok
         exit(ok ? 0 : 1)
     }
 
@@ -119,8 +127,8 @@ private struct WorkspaceTabSnapshot: View {
                 .overlay(alignment: .top) {
                     VStack(alignment: .leading, spacing: 22) {
                         NeedsYouView(workspace: workspace)
-                        ProjectsList(workspace: workspace, collapsed: .constant(false))
-                        ClosedSessionsList(workspace: workspace)
+                        TodoList(workspace: workspace, collapsed: .constant(false))
+                        ScheduledList(workspace: workspace)
                     }
                     .padding(.horizontal, 16).padding(.top, 24)
                 }

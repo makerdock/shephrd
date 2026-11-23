@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { Orchestrator, Routine } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
@@ -7,8 +6,9 @@ import type { Activity } from './activity.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { prInfo } from './attention.ts';
 import { remember } from './ledger.ts';
-import { stillRunning } from './phase.ts';
-import { readAgentText } from './sessions.ts';
+import { askHaiku } from './cheap-model.ts';
+import { sessionContext } from './sessions.ts';
+import { ReminderScheduler } from './reminders.ts';
 
 /**
  * Routines: a yes/no check an orchestrator registers when it is waiting on something ("is PR #19 merged?", "has the
@@ -22,6 +22,7 @@ import { readAgentText } from './sessions.ts';
  *   Skipped while nothing changed in the Session since the last check, so an idle wait costs nothing.
  * - Each routine runs every `everyMs` (≥ 1 min) until it fires, is cancelled, or expires (default 24 h; the agent is
  *   told when one expires).
+ * - The same 30 s timer also runs reminders (`reminders.ts`, the time-triggered sibling): one scheduler for both.
  */
 
 db.exec(`CREATE TABLE IF NOT EXISTS routines (
@@ -119,15 +120,24 @@ export class Routines {
   private agents: WorkspaceAgents;
   private activity: Activity;
   private running = false;
+  readonly reminders: ReminderScheduler;
 
   constructor(fleet: Fleet, agents: WorkspaceAgents, activity: Activity) {
     this.fleet = fleet;
     this.agents = agents;
     this.activity = activity;
+    this.reminders = new ReminderScheduler({
+      deliver: (workspaceId, text) => this.agents.get(workspaceId).report(text, 'reminder'),
+      workspaceIds: () => this.fleet.state.workspaces.map((w) => w.id),
+      sessionName: (id) => this.fleet.orchestrators().find((o) => o.id === id)?.name ?? null,
+      changed: () => this.fleet.publishStateSoon(),
+    });
     setInterval(() => void this.tick(), TICK_MS);
   }
 
   private async tick() {
+    // Reminders first, on their own guard: a slow routine check (a model call) never holds a due reminder back.
+    void this.reminders.tick().catch((err) => console.error('[reminders] tick failed:', (err as Error).message));
     if (this.running) return;
     this.running = true;
     try {
@@ -177,36 +187,18 @@ export class Routines {
     return { answer: false, final: false, why: `${pr.repo}#${pr.number} is ${pr.state}, checks ${pr.checks ?? 'none'}` };
   }
 
-  /** What the model reads: the Session's state, plan, live activity and recent conversation. Also the change fingerprint. */
-  private async context(o: Orchestrator) {
-    const transcript = (await readAgentText(this.fleet, o.leadPaneId, 16)).slice(-6000);
-    const todos = o.plan?.waves.flatMap((w) => w.todos) ?? [];
-    const activity = this.activity.recent(o.id, 10, 6 * 3600_000).map((l) => `${new Date(l.at).toISOString().slice(11, 16)} ${l.who}: ${l.text}`);
-    const facts = [
-      `Agent "${o.name}" — status ${o.status}${o.needsYou ? ', blocked on the user' : ''}`,
-      `Still running: ${stillRunning(o) ?? 'no'}`,
-      o.plan ? `Plan "${o.plan.title}": ${o.plan.status}, ${todos.filter((t) => t.status === 'merged').length}/${todos.length} todos merged, PRs ${o.plan.pullRequests.map((p) => `#${p.number} ${p.state}`).join(', ') || 'none'}` : 'No plan reported',
-      `Workers: ${o.spawned.map((w) => `${w.role} ${w.status}`).join(', ') || 'none'}`,
-    ].join('\n');
-    const fingerprint = `${o.status}|${o.lastActivityAt}|${todos.filter((t) => t.status === 'merged').length}|${o.spawned.map((w) => w.status).join(',')}|${activity.at(-1) ?? ''}`;
-    return { text: `${facts}\n\nLive activity (newest last):\n${activity.join('\n') || 'none'}\n\nRecent conversation:\n${transcript}`, fingerprint };
-  }
-
   private async checkQuestion(r: Routine, question: string, o: Orchestrator | undefined): Promise<CheckResult | null> {
     if (r.orchestratorId && !o) return { answer: false, final: true, why: 'the tab it watched is gone' };
-    const ctx = o ? await this.context(o) : { text: 'No session context.', fingerprint: `${Math.floor(Date.now() / 3600_000)}` };
+    const ctx = o ? await sessionContext(this.fleet, this.activity, o) : { text: 'No session context.', fingerprint: `${Math.floor(Date.now() / 3600_000)}` };
     // Nothing moved since the last check: the answer can't have changed, so don't spend a model call.
     if (r.last && r.last.fingerprint === ctx.fingerprint) return null;
     let out = '';
     try {
-      const q = query({
-        prompt:
-          `You check one condition for a supervisor of coding agents. Answer ONLY with JSON: {"answer": true|false, "why": "<one short sentence citing the evidence>"}. ` +
+      out = await askHaiku(
+        `You check one condition for a supervisor of coding agents. Answer ONLY with JSON: {"answer": true|false, "why": "<one short sentence citing the evidence>"}. ` +
           `Answer true only if the context clearly shows the condition holds; if unsure, false. A turn ending is not the work being done.\n\n` +
           `Condition: ${question}\n\nContext:\n${ctx.text}`,
-        options: { model: 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [] },
-      });
-      for await (const m of q) if (m.type === 'result' && m.subtype === 'success') out = m.result;
+      );
     } catch (err) {
       console.error('[routines] model check failed:', (err as Error).message);
       return null;

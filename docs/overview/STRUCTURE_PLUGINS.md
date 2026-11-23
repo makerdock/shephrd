@@ -39,6 +39,12 @@ Each tool is one HTTP call to `http://127.0.0.1:$SHEPHRD_PORT/api/mcp/*` with `X
 | `ask_alignment_question` / `finish_alignment` | POST `/mcp/alignment/*` | the interviewed agent only |
 | `book_meeting` | POST `/mcp/meetings` | anyone; Workspace agent may book for a Project |
 | `add_routine` | POST `/mcp/routines` | anyone; a Project agent's routine watches its own Project |
+| `read_playbook` | GET `/mcp/playbook` | anyone (the caller's Workspace's playbook) |
+| `update_playbook` | POST `/mcp/playbook` | Workspace agent (no `replace`/`reset`: those are the user's) |
+| `add_reminder` | POST `/mcp/reminders` | Workspace agent; a time-triggered check-in, delivered back to it as `[reminder] <title>: <task>` |
+| `list_reminders` | GET `/mcp/reminders` | Workspace agent |
+| `cancel_reminder` | POST `/mcp/reminders/:id/cancel` | Workspace agent (own Workspace's reminders; the built-in health check is paused) |
+| `snooze_reminder` | POST `/mcp/reminders/:id/snooze` | Workspace agent (own Workspace's reminders) |
 
 A tool failure, including "Shephrd isn't running", comes back as an `isError` result the model reads, never as a
 protocol error. Outside herdr (no `$HERDR_PANE_ID`), every tool says so.
@@ -58,3 +64,7 @@ protocol error. Outside herdr (no `$HERDR_PANE_ID`), every tool says so.
 - A new supervisor tool means a route in `server/src/http/mcp-routes.ts` + a tool in `shephrd-mcp.mjs` + a row above.
 - The two skills are the agents' contract. When a tool or message prefix (`[shephrd] …`, `[from the Workspace agent]`) changes,
   change the skill in the same commit.
+- Both skills end with the same "Rich UI in chat" section: the ```` ```ui ```` block format, the component catalog
+  (`packages/shared/src/rich-ui.ts`), when to use it and one example. When the catalog changes, change both copies and the
+  short version in `role()` (`server/src/workspace-agent/agent.ts`) in the same commit. OpenCode gets the same skills
+  through `install.sh`, so it has no copy of its own.

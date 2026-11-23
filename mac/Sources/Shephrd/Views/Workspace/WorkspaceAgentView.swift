@@ -42,7 +42,7 @@ struct WorkspaceAgentView: View {
     }
 }
 
-/// "capacitr-app  Workspace agent   [Requests]" and "N sessions · M working · K need you · <agent status>".
+/// "capacitr-app  Workspace agent   [Playbook] [Requests]" and "N sessions · M working · K need you · <agent status>".
 struct WorkspaceHeader: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
@@ -59,9 +59,13 @@ struct WorkspaceHeader: View {
                 Text(workspace.displayName).font(Theme.font(23, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 Pill(text: "Workspace agent", fill: Theme.ink3, color: Theme.textStrong, size: 12.5)
                 Spacer()
+                Button { store.showPlaybook = true } label: { Label("Playbook", systemImage: "book.closed") }
+                    .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 10, vertical: 5))
+                    .help("How this Workspace agent works (⇧⌘P)")
                 Button { showRequests.toggle() } label: { Label("Requests", systemImage: "list.bullet.rectangle") }
                     .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 10, vertical: 5))
                     .popover(isPresented: $showRequests, arrowEdge: .bottom) { RequestsPopover(workspace: workspace) }
+                    .onChange(of: showRequests) { if !showRequests { store.requestComposerFocus(force: true) } }
             }
             HStack(spacing: 0) {
                 Text(inVoice ? "In a voice call · " : "")
@@ -113,7 +117,8 @@ struct AgentStatusLabel: View {
     }
 }
 
-/// Needs you on top, then the Projects list (collapsible). The header's "K need you" scrolls back here.
+/// Needs you on top, then the Projects list (collapsible), Scheduled, and Closed. The header's "K need you" scrolls
+/// back here.
 struct WorkspaceRightColumn: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
@@ -124,8 +129,9 @@ struct WorkspaceRightColumn: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     NeedsYouView(workspace: workspace).id("needs-you")
-                    ProjectsList(workspace: workspace, collapsed: $projectsCollapsed)
-                    ClosedSessionsList(workspace: workspace)
+                    // Projects, Sessions and closed ones as one nested todo list, Archived below (TodoListView.swift).
+                    TodoList(workspace: workspace, collapsed: $projectsCollapsed)
+                    ScheduledList(workspace: workspace)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 24)
@@ -215,6 +221,7 @@ enum ProjectSummary {
     }
 }
 
+// Superseded by `TodoList` (TodoListView.swift); no longer shown. Kept until the old rows are removed on purpose.
 /// "Projects · Each has its own agent", collapsible. Sessions carry their branch.
 struct ProjectsList: View {
     @Environment(AppStore.self) private var store
@@ -282,6 +289,7 @@ struct ProjectRow: View {
     }
 }
 
+// Superseded by `TodoList`: closed ones are done items of the list, archived ones sit in its Archived section.
 /// "Closed · Reopen any": Projects and Sessions that were closed (by you, the Workspace agent, or automatically once
 /// their PR merged to main). Reopen starts the same conversation again in a new tab at the same folder. Collapsed by
 /// default; hidden when there are none.

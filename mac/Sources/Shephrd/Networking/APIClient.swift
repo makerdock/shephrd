@@ -47,6 +47,11 @@ struct APIClient: Sendable {
         return req
     }
 
+    /// `GET /prs?url=…`: PR status from the server's cached `gh pr view` (the Needs-you feed's own source).
+    func prs(_ urls: [String]) async throws -> [AttentionPr] {
+        try await send(DefaultEmpty<AttentionPr>.self, "GET", "prs", query: urls.map { URLQueryItem(name: "url", value: $0) }).wrappedValue
+    }
+
     func send<T: Decodable>(_ type: T.Type, _ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil,
                             timeout: TimeInterval = APIClient.timeout) async throws -> T {
         let data = try await raw(method, path, query: query, body: body, timeout: timeout)
@@ -157,6 +162,53 @@ struct APIClient: Sendable {
     /// `pause`, `resume` or `end`.
     func alignment(_ alignmentId: String, action: String) async throws {
         try await raw("POST", "alignments/\(alignmentId)/\(action)")
+    }
+
+    // MARK: Workspace agent playbook
+
+    /// `GET /playbook?workspaceId=`: the global playbook, this Workspace's override, the effective text and history.
+    /// nil asks for the global playbook alone.
+    func playbook(workspaceId: String?) async throws -> PlaybookView {
+        try await send(PlaybookView.self, "GET", "playbook", query: workspaceId.map { [URLQueryItem(name: "workspaceId", value: $0)] } ?? [])
+    }
+
+    /// `PUT /playbook`: one edit. 400/404 come back as `APIError.http` with the server's `{error}` body.
+    func editPlaybook(_ edit: PlaybookEdit) async throws -> PlaybookEditResult {
+        try await send(PlaybookEditResult.self, "PUT", "playbook", body: edit)
+    }
+
+    /// `POST /playbook/undo`: reverts one change; the returned view is for `workspaceId`. 409 when it's stale.
+    func undoPlaybook(changeId: String, workspaceId: String?) async throws -> PlaybookEditResult {
+        try await send(PlaybookEditResult.self, "POST", "playbook/undo", body: PlaybookUndo(changeId: changeId, workspaceId: workspaceId))
+    }
+
+    // MARK: Phone access (LAN listener, docs/API.md "Phone access (LAN)")
+
+    func lanStatus() async throws -> LanStatus { try await send(LanStatus.self, "GET", "lan") }
+
+    /// `PUT /lan`: turns the LAN listener on or off (persisted on the server).
+    func setLan(enabled: Bool) async throws -> LanStatus {
+        try await send(LanStatus.self, "PUT", "lan", body: LanSettingsRequest(enabled: enabled), timeout: APIClient.slowTimeout)
+    }
+
+    /// `POST /lan/pairing`: a fresh pairing code (the old one stops working). 409 while the listener is off.
+    func startLanPairing() async throws -> LanStatus { try await send(LanStatus.self, "POST", "lan/pairing") }
+
+    func cancelLanPairing() async throws -> LanStatus { try await send(LanStatus.self, "DELETE", "lan/pairing") }
+
+    func revokeLanDevice(_ id: String) async throws -> LanStatus { try await send(LanStatus.self, "POST", "lan/devices/\(id)/revoke") }
+
+    /// `GET /workspaces/known`: repos that had a Workspace and could be reopened.
+    func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "workspaces/known") }
+
+    /// `POST /workspaces`: opens a Workspace on an existing git repo under home. Errors carry the server's `{error}`.
+    func openWorkspace(root: String) async throws -> OpenWorkspaceResult {
+        try await send(OpenWorkspaceResult.self, "POST", "workspaces", body: OpenWorkspaceRequest(root: root), timeout: APIClient.slowTimeout)
+    }
+
+    private struct PlaybookUndo: Encodable {
+        var changeId: String
+        var workspaceId: String?
     }
 
     private struct PromptAnswer: Encodable {

@@ -36,6 +36,17 @@ struct RootView: View {
             set: { store.subagentsFor = $0?.id }
         )) { item in SubagentsSheet(orchestratorId: item.id) }
         .animation(.easeOut(duration: 0.12), value: store.showPalette)
+        // Keyboard focus goes back to the composer after a switch, when a sheet or the palette closes, and when the
+        // app becomes active (each one skipped while another field is being typed into; see `requestComposerFocus`).
+        .onChange(of: store.selectedWorkspace?.id) { store.requestComposerFocus(force: true) }
+        .onChange(of: store.selectedTab) { store.requestComposerFocus(force: true) }
+        .onChange(of: store.showPalette) { if !store.showPalette { store.requestComposerFocus(force: true) } }
+        .onChange(of: store.showBooking) { if !store.showBooking { store.requestComposerFocus(force: true) } }
+        .onChange(of: store.showCoverage) { if !store.showCoverage { store.requestComposerFocus(force: true) } }
+        .onChange(of: store.subagentsFor) { if store.subagentsFor == nil { store.requestComposerFocus(force: true) } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            store.requestComposerFocus()
+        }
     }
 
     @ViewBuilder private var content: some View {

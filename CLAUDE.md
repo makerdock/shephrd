@@ -1,8 +1,8 @@
 # shephrd
 
-Native macOS app (SwiftUI, `mac/`) + TypeScript backend (`server/`) over herdr agent fleets. npm workspaces: `server`, `packages/shared`, `plugins/*`.
+Native macOS app (SwiftUI, `mac/`) + TypeScript backend (`server/`) over herdr agent fleets, plus an iPhone POC (`mobile/`, opt-in LAN listener). npm workspaces: `server`, `packages/shared`, `plugins/*`.
 
-- Before you edit a package, read its `docs/overview/STRUCTURE_*.md` (SERVER, SHARED, PLUGINS, MAC). Update that doc when you add files or change a pattern.
+- Before you edit a package, read its `docs/overview/STRUCTURE_*.md` (SERVER, SHARED, PLUGINS, MAC, MOBILE). Update that doc when you add files or change a pattern.
 - Terms follow `CONTEXT.md`: Workspace agent → Project (agent) → Worker.
 - The server runs raw `.ts` on Node 24 type stripping. Use erasable syntax only, and write imports with the `.ts` extension.
 - Wire types live in `packages/shared` only, and the Swift `Codable` mirrors in `mac/` change in the same commit. Routes are documented in `docs/API.md`.

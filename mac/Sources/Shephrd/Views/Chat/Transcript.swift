@@ -21,12 +21,14 @@ enum ChatItem: Hashable, Identifiable {
     case work(WorkBlock)
     /// A `[report]` user turn: Shephrd's automatic Session report to the Workspace agent.
     case report(ChatMessage)
+    /// A `[reminder]` user turn: a reminder (or the Session health check) that fired for the Workspace agent.
+    case reminder(ChatMessage)
     /// One of the Workspace agent's own Session tools (`mcp__shephrd__spawn_session`, …), shown as a chip.
     case session(id: String, call: ToolCall, ts: Double)
 
     var id: String {
         switch self {
-        case .text(let m), .report(let m): return m.id
+        case .text(let m), .report(let m), .reminder(let m): return m.id
         case .work(let b): return b.id
         case .session(let id, _, _): return id
         }
@@ -85,6 +87,9 @@ enum ChatItem: Hashable, Identifiable {
             case .user where m.text.hasPrefix("[report]"):
                 flush(next: m)
                 items.append(.report(m))
+            case .user where m.text.hasPrefix("[reminder]"):
+                flush(next: m)
+                items.append(.reminder(m))
             case .user, .system:
                 flush(next: m)
                 items.append(.text(m))
@@ -118,6 +123,8 @@ struct TranscriptView: View {
                         .id(b.id)
                 case .report(let m):
                     ReportRow(message: m).id(m.id)
+                case .reminder(let m):
+                    ReminderRow(message: m).id(m.id)
                 case .session(let id, let call, _):
                     SessionChip(call: call).id(id)
                 }
@@ -163,10 +170,12 @@ struct MessageView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
         case .assistant, .unknown:
             VStack(alignment: .leading, spacing: 12) {
-                if !message.text.isEmpty {
-                    MarkdownText(text: message.text).frame(maxWidth: 620, alignment: .leading)
+                if let rich = message.rich, !rich.isEmpty {
+                    RichMessageView(segments: rich)
+                } else if !message.text.isEmpty {
+                    MarkdownText(text: message.text, workspaceId: orchestrator?.workspaceId).frame(maxWidth: 620, alignment: .leading)
                 }
-                ForEach(prLinks, id: \.self) { url in PRChip(url: url, orchestrator: orchestrator) }
+                ForEach(prLinks, id: \.self) { url in PRCard(url: url, orchestrator: orchestrator) }
                 ForEach(store.demoCards[message.id] ?? [], id: \.self) { card in ChatCardView(card: card) }
             }
         }
@@ -226,13 +235,16 @@ struct MarkdownText: View {
     var text: String
     var size: CGFloat = 14.5
     var color: Color = Theme.textStrong
+    /// The Workspace PR numbers resolve in (`#32` → that Workspace's PR); the selected one when nil.
+    var workspaceId: String? = nil
 
     var body: some View {
-        Text(store.linkified(text))
+        // Session and PR references become chips (ChatChips.swift); the rest is one selectable Text.
+        ChipText(segments: store.chatSegments(text, workspaceId: workspaceId), size: size, color: color)
             .font(Theme.font(size))
             .foregroundStyle(color)
             .lineSpacing(5)
-            .textSelection(.enabled)
+            // Selection lives on ChipText's top layer (see ChipText).
             .fixedSize(horizontal: false, vertical: true)
             .tint(Theme.accent)
     }

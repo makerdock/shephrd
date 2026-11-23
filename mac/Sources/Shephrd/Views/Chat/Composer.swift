@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Message box with a mic and a send button. Typing `@` lists `mentionables`; picking one makes the next send go to
@@ -18,6 +19,8 @@ struct Composer: View {
     var onSend: (String, Mentionable?) -> Void
     var onMic: (() -> Void)?
 
+    @Environment(AppStore.self) private var store
+    @Environment(\.renderingSnapshot) private var renderingSnapshot
     @State private var text = ""
     @State private var target: Mentionable?
     @State private var highlighted = 0
@@ -48,8 +51,25 @@ struct Composer: View {
             }
             Text(hint).font(Theme.font(12)).foregroundStyle(Theme.textFaint).padding(.leading, 16)
         }
-        .onAppear(perform: usePrefill)
+        .onAppear {
+            usePrefill()
+            takeFocus()
+        }
         .onChange(of: prefill) { usePrefill() }
+        .onChange(of: store.composerFocusToken) { takeFocus() }
+        .onChange(of: focused) { store.composerFocused = focused }
+        .onDisappear { if focused { store.composerFocused = false } }
+    }
+
+    /// Take keyboard focus, unless something else is being typed into (`AppStore.isEditingElsewhere`). Waits for a
+    /// closing sheet, popover or palette to finish its transition (0.15 s) and give up first responder.
+    private func takeFocus() {
+        guard !renderingSnapshot else { return }
+        let forced = store.composerFocusForced
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            guard !disabled, !store.isEditingElsewhere(ignoringFirstResponder: forced) else { return }
+            focused = true
+        }
     }
 
     private func usePrefill() {
@@ -77,10 +97,17 @@ struct Composer: View {
                 .textFieldStyle(.plain)
                 .font(Theme.font(14.5))
                 .foregroundStyle(Theme.textStrong)
-                .lineLimit(1...6)
+                // Grows with its content up to 8 lines, then scrolls inside.
+                .lineLimit(1...8)
                 .focused($focused)
                 .disabled(disabled)
                 .onSubmit(submit)
+                // Return sends (`onSubmit`); ⇧Return and ⌥Return insert a newline at the cursor instead.
+                .onKeyPress(.return, phases: .down) { press in
+                    guard Composer.returnAction(press.modifiers) == .newline else { return .ignored }
+                    NSApp.sendAction(#selector(NSTextView.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
+                    return .handled
+                }
                 .onKeyPress(.upArrow) { moveHighlight(-1) }
                 .onKeyPress(.downArrow) { moveHighlight(1) }
                 .onKeyPress(.tab) { pickHighlighted() }
@@ -139,6 +166,13 @@ struct Composer: View {
         .alignmentGuide(.bottom) { d in d[.bottom] }
     }
 
+    enum ReturnAction { case send, newline }
+
+    /// What Return does with these modifiers held: ⇧ or ⌥ inserts a newline, anything else sends.
+    static func returnAction(_ modifiers: EventModifiers) -> ReturnAction {
+        modifiers.contains(.shift) || modifiers.contains(.option) ? .newline : .send
+    }
+
     private func moveHighlight(_ delta: Int) -> KeyPress.Result {
         guard !matches.isEmpty else { return .ignored }
         highlighted = (highlighted + delta + matches.count) % matches.count
@@ -177,5 +211,7 @@ struct Composer: View {
         onSend(t, target)
         text = ""
         target = nil
+        // Keep typing after a send (the send button can take focus away).
+        focused = true
     }
 }

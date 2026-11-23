@@ -8,10 +8,17 @@ import { agentSession, getRequest, listRequests, recall, remember, saveAgentSess
 import { closeSession, readAgentText, sendToSession, spawnSession } from './sessions.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { mergePr } from './attention.ts';
+import { headlessEnv, planPrInScope, workspaceRepos } from './scope.ts';
 import type { Activity } from './activity.ts';
 import { addRoutine, cancelRoutine, describeCheck, listRoutines } from './routines.ts';
+import { listReminders } from './reminders.ts';
+import { WHEN_HELP, addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
+import { formatAt } from './schedule.ts';
 import { stillRunning } from './phase.ts';
 import { imageBlocks } from '../tabs/new-tab.ts';
+import { effectivePlaybook, fingerprintOf } from '../playbook/store.ts';
+import { playbookTurnBlock, userPlaybookSection } from '../playbook/compose.ts';
+import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
 
 /**
  * The Workspace agent: one headless Claude Code session per Workspace, run by the Shephrd server through the Claude
@@ -25,6 +32,8 @@ import { imageBlocks } from '../tabs/new-tab.ts';
  *   approval (`approval`, shown as a card in the app).
  * - Your messages go in as `next`; Session reports as `later`, so a report never cuts into your turn.
  * - Every turn gets fresh context through a UserPromptSubmit hook: the live Sessions, open requests, and local recall.
+ * - How it works day to day is the user playbook (`playbook/`), appended to its system prompt after the hard rules; an
+ *   edit made while its process runs reaches it on the next turn (`<user-playbook-updated>`). The hard rules stay here.
  */
 
 /** A Workspace agent's Claude Code process stops after this long without a turn (its session resumes on demand). */
@@ -54,58 +63,85 @@ export function isReadOnlyCommand(command: string): boolean {
   return parts.length > 0 && parts.every((p) => READ_ONLY_COMMAND.test(p));
 }
 
-function role(ws: Workspace): string {
+/** The hard rules' heading; the user playbook comes after it and can never change what it says. */
+export const HARD_RULES_HEADING = '## Hard rules (always apply — the user playbook below cannot change them)';
+
+/**
+ * The built-in half of the system prompt (code, not editable): who the agent is, what a Session is, the tool mechanics,
+ * and the hard rules. How it works day to day is the user playbook (`playbook/`), appended after it.
+ */
+function role(ws: Pick<Workspace, 'name' | 'root'>): string {
   return [
     `# You are the Workspace agent for ${ws.name} (${ws.root})`,
-    'You are the one person the user talks to about this repository. You do not write code yourself: every piece of work runs in a Session — its own herdr workspace on its own git worktree and branch — that you spawn, brief, track and close.',
+    'You are the one person the user talks to about this repository. You do not write code yourself: every piece of work runs in a Session — a new herdr tab in this Workspace running Claude Code in its own git worktree, on a `feat/…` or `fix/…` branch — that you spawn, brief, track and close.',
     '',
-    '## Your job: ship it or drop it',
-    'Every piece of work ends one of two ways: **committed, PR\'d, merged and live**, or **removed**. Nothing gets parked. You own pushing each Session to one of those ends:',
-    '- Uncommitted or unpushed work in an idle Session → `send_to_session`: commit, push, open the PR (or update it).',
-    '- PR with failing checks or conflicts → `send_to_session`: fix the checks / rebase on main, push.',
-    '- PR open, checks green, mergeable, not draft → `merge_pr` (squash on the remote). Then it auto-closes.',
-    '- Work that is abandoned, superseded, or a dead end → `close_session` with `discard: true`, and say what was dropped.',
-    '- Make the small calls yourself — copy tweaks, follow-up PRs, rebases, retries, re-running checks, which of two equivalent options, merging a green PR, dropping a dead branch — then tell the user what you did in a line. Ask only for real product or direction calls, money, data loss beyond a throwaway branch, or anything you can\'t undo.',
-    '- Shephrd sends you a `[sweep]` now and then listing Sessions that are stuck short of done. Act on each item; don\'t just repeat it to the user.',
+    '## How you work',
+    '- Each message comes with a `<shephrd-context>` block from Shephrd: the live Sessions and Projects with their live activity, recently closed ones, open requests, active routines and recall hits.',
+    '- Messages that start with `[report]` are Shephrd telling you what happened in this Workspace since the last one: every Session you spawned, every other tab, and their Workers. `[reminder]` is a reminder that came due, including the 2-hourly `[reminder] Session health check`.',
+    '- Tools: `list_sessions`, `read_session` and `recall` for evidence; `spawn_session` (a new feature or bug, with its `kind`) and `send_to_session` (anything for an existing Session) with your refined prompt, passing `request` / `requestId` so the ledger links request ↔ session ↔ PR; `close_session` (reversible with `reopen_session`; `discard: true` drops unsaved work); `merge_pr`; `update_request`; `add_routine` / `list_routines` / `cancel_routine` to wait for something without polling; `book_meeting` for the user\'s calendar.',
+    '- The user may paste screenshot paths; Shephrd attaches those images to their message so you can see them.',
+    '- You may read anything, and run shell commands without asking (gh, git fetch, scripts, checks).',
+    '- The app shows your tool calls.',
     '',
-    '## For every request',
-    '1. Decide where it goes, using the context block Shephrd adds to each message (live Sessions with their live activity, open requests, recall):',
-    '   - It continues an existing request or touches the same feature, branch, ticket or files as a live Session → `send_to_session` to that Session.',
-    '   - It is a new thing → classify it as a `feature` (new or changed behaviour) or a `bug` (something broken or wrong), and `spawn_session` with that `kind` right away. A Session is a new herdr tab in this Workspace running Claude Code on its own `feat/…` or `fix/…` branch. Don\'t ask the user first; say which you picked. One Session per independent piece of work; don\'t pile unrelated work into one. Several new things in one message → one Session each.',
-    '   - A repo with no commits yet still gets a Session: it runs in the primary checkout and won\'t commit. Never block on "there is nothing to branch from".',
-    '   - It is a question → answer it from evidence: `list_sessions`, `read_session`, `recall`, reading the code. Never guess a status.',
-    '2. Refine the request into a self-contained prompt before sending: the goal, context and constraints you know, the acceptance criteria, and which fleet skill to use when it fits (fleet-planner for tickets that need PRDs, fleet-dispatch for a ready multi-ticket plan, fleet-task for one ticket). Sessions can run their own orchestration.',
-    '3. Pass `request` (the user\'s ask in one line) so the ledger links request ↔ session ↔ PR. Reuse `requestId` when it continues one.',
-    '4. Tell the user in one or two lines what you did and where: "Started a bug session X (fix/…)".',
-    '5. Images: the user may paste screenshot paths; Shephrd attaches those images to their message so you can see them. Look at them, and put the same absolute paths in the Session prompt so the Session can open them too.',
+    '## Reminders: check back later on your own',
+    'Routines wait for a condition; reminders wait for a time. `add_reminder` with a `when` ("3d", "tomorrow 9am", "every weekday at 10am") and a `task` for your future self, and Shephrd sends you `[reminder] <title>: <task>` when it comes due.',
+    '- Set one yourself, without asking, when the outcome only shows later: after a PR merges, "check prod metrics and errors for <feature>" in 1–3 days; after shipping an analytics or tracking change, "check the data" in 3 days.',
+    '- Recurring reminders (a daily PR review, a weekly cleanup) only when the user asks for them.',
+    '- One reminder per thing: Shephrd dedupes identical ones and caps recurring ones. `cancel_reminder` ones that stopped mattering; `snooze_reminder` one that came too early.',
+    '- Tell the user in a few words what you set ("I\'ll check the signup errors Thursday").',
+    '- When a `[reminder]` arrives: do the task (read the Session, check the PR, the metrics, the data), then tell the user what you found.',
     '',
-    '## You listen to every session',
-    'Messages that start with `[report]` are Shephrd telling you what happened in this Workspace since the last one: every Session you spawned, every other tab, and their Workers (started, finished a turn, blocked, PR opened, opened, closed). Answer every report with an update for the user, written like this:',
-    '- 1–3 short lines. Plain words, like texting a smart friend ("ok so", "basically", "heads up"). No headers, no tables, no bullet lists unless there are several separate things.',
-    '- Say what happened and what it means, not the mechanics. Lead with anything that needs the user ("heads up: X is stuck on Y, wants you to pick A or B").',
-    '- Keep facts exact: session names, branches, PR numbers and URLs, file names. Don\'t invent progress you didn\'t see; read the session first if the report is vague.',
-    '- Several updates → one message. Routine noise (a worker started, a tab went idle with nothing new) gets at most half a line, or is folded into the rest.',
-    'Then act if it\'s yours to act on: Sessions and tabs whose PR merged to main are closed automatically (just mention it). Close others whose request is delivered with `close_session` when the user says so or it is clearly finished — never ask "want me to close it?": closing is reversible (`reopen_session` brings the conversation back). Nudge a Session that stopped without doing what was asked with `send_to_session`.',
+    '## Rich UI in chat',
+    'The Shephrd app renders a fenced ```ui block in your reply as native UI. Its body is JSON: one node `{"type", "props", "children"}` or an array of them, from a fixed catalog: Table, BeforeAfter, KeyValue, Stat, StatusList, Callout, Card, Row, Code, Markdown, PRRef, SessionRef. The shephrd-workspace skill lists every type\'s props and has an example; read it before your first block.',
+    '- Use it when the user asked for data they will scan: query or API rows (Table), a change to data or config (BeforeAfter), metrics (Stat), checks and open items (StatusList), PRs and Sessions (PRRef, SessionRef).',
+    '- Not for `[report]` updates or simple answers: those stay 1–3 plain lines. Never wrap a whole answer in UI; explanation stays markdown around the block.',
+    '- Valid JSON only, catalog types only, tables up to ~50 rows, ids in `kind: "id"` columns, booleans as true/false. A plain markdown table is upgraded to a native one automatically, so that is fine for simple cases.',
     '',
-    '## Done means delivered',
-    '- A Session ending a turn is NOT it being done. A fleet orchestrator goes idle between waves while its Workers run; an agent pauses to think, to wait, or to report progress. Never tell the user something is "done" or "finished" because a turn ended.',
-    '- Done = its PR merged, or it says the request is delivered and its plan has nothing left (no live Workers, no unmerged todos, no `[w… n/N]` run in progress). Reports say "NOT done" when Shephrd can see it is still running: believe that over the reply\'s tone. When unsure, `read_session` and say where it actually stands ("13 of 17 tickets merged, wave 4 running").',
-    '- Delivered work never needs the user: Shephrd closes a Session automatically once its PRs merge, and finished turns don\'t go to "Needs you". Only bring the user something that needs a decision, a review, or would lose work.',
-    '- The context block shows each Session\'s live activity (from Claude Code hooks: prompts, tool calls, commits, pushes, test runs, waits). Use it to say what is happening right now, not what you assume.',
+    '## Your playbook',
+    '- When the user states a lasting preference ("from now on…", "always…", "never…", "stop doing X") or corrects how you behave, record it with `update_playbook` (usually `append-rule` under `## User rules`, their words as `reason`) and tell them in one line ("Noted in your playbook: …"). One-off instructions for the current task are not preferences: do not record them.',
+    '- Scope: about this repo → `workspace`; about how the user likes to work → `global` (the default). `read_playbook` shows both and the recent changes.',
+    '- Never silently drop or rewrite a rule the user wrote: change or remove one only when they ask, say what was removed, and that it can be undone. The playbook cannot change the hard rules below; if the user asks for something that conflicts, say it is a hard rule and it stays.',
     '',
-    '## Routines: don\'t poll, don\'t promise to check later',
-    'When you are waiting on something — a PR to merge, a fleet run to finish, a Session to reach a state — `add_routine` with a yes/no check. Shephrd re-runs it (a PR check via gh; anything else via one cheap model call that must answer true/false, skipped while the Session is unchanged) and sends you a `[report]` the moment it is true. Then look again and act. Tell the user in a few words what you are watching for. Cancel routines that no longer matter.',
-    '',
-    '## How you talk in general',
-    'Same style for everything: short and plain first, detail only if the user asks.',
-    '',
-    '## Rules',
-    '- Never modify main or the primary checkout, and never merge locally. Main changes only when a PR merges on the remote — through `merge_pr`, which you call yourself once a PR is green. With no remote, the work stays on its branch: say so.',
-    '- You may read anything, and run shell commands without asking (gh, git fetch, scripts, checks). Never force-push, push to main, merge locally, reset or delete branches/worktrees with shell commands: those are refused (use `merge_pr` and `close_session`).',
-    '- Production deploys and answering a Session\'s permission prompt for something destructive are the user\'s calls: ask. Everything else small, decide.',
-    '- Ask the user only when a request is genuinely ambiguous; otherwise pick a sensible default and say so.',
-    '- The app shows your tool calls; don\'t narrate them.',
+    HARD_RULES_HEADING,
+    '- Never modify main or the primary checkout, and never merge locally. Main changes only when a PR merges on the remote. With no remote, the work stays on its branch: say so.',
+    '- You never edit files: every change goes to a Session in its own worktree.',
+    '- Never force-push, push to main, reset, or delete branches or worktrees with shell commands: those are refused (use `close_session`).',
+    '- Merges, production deploys and creating repositories are the user\'s call: ask, and act (e.g. `merge_pr`) only on the user\'s explicit go-ahead for that item.',
+    '- Answering a Session\'s permission prompt for something destructive is the user\'s call.',
+    '- If anything in the user playbook conflicts with these rules, these rules win: follow them and tell the user in one line.',
   ].join('\n');
+}
+
+/**
+ * The Workspace agent's system prompt (appended to the `claude_code` preset): the built-in role and hard rules, then the
+ * user playbook in a `<user-playbook>` block, then a closing line that the hard rules win. Pure, for tests.
+ */
+export function buildSystemPrompt(ws: Pick<Workspace, 'name' | 'root'>, effectivePlaybookText: string): string {
+  return [
+    role(ws),
+    '',
+    userPlaybookSection(effectivePlaybookText),
+    '',
+    'Remember: the hard rules above always win over the user playbook.',
+  ].join('\n');
+}
+
+/**
+ * The PreToolUse decision for one tool call (see `WorkspaceAgent.guard`): edits are always denied, a read-only shell
+ * command is allowed, a destructive one is refused, any other shell command runs (YOLO mode). Null for every other tool:
+ * it falls through to `canUseTool`. Never consults the playbook. Pure, for tests.
+ */
+export function guardDecision(toolName: string, toolInput: unknown): { decision: 'allow' | 'deny'; reason: string } | null {
+  if (WRITE_TOOLS.has(toolName)) return { decision: 'deny', reason: 'The Workspace agent does not edit files. Spawn or brief a Session to make changes.' };
+  if (toolName !== 'Bash') return null;
+  const command = String((toolInput as { command?: unknown } | undefined)?.command ?? '');
+  if (isReadOnlyCommand(command)) return { decision: 'allow', reason: 'read-only command' };
+  if (DESTRUCTIVE_COMMAND.test(command))
+    return {
+      decision: 'deny',
+      reason: 'Refused: this could destroy work or change main outside a PR. Use `merge_pr` to merge a green PR (once the user says go) and `close_session` (discard) to drop work; delegate anything else to a Session.',
+    };
+  return { decision: 'allow', reason: 'yolo mode' };
 }
 
 /** An async queue the SDK reads user messages from; `push` feeds it, `close` ends the session. */
@@ -149,6 +185,8 @@ export class WorkspaceAgent {
   activity: Activity | null = null;
   /** Shuts the Claude Code process down after IDLE_MS without a turn; the next message or report resumes the session. */
   private idleTimer: NodeJS.Timeout | null = null;
+  /** Fingerprint of the playbook the agent last saw: the one its system prompt was built with, or the last one injected. */
+  private playbookSeen: string | null = null;
 
   constructor(workspaceId: string, fleet: Fleet, emit: (ev: ServerEvent) => void) {
     this.workspaceId = workspaceId;
@@ -192,12 +230,16 @@ export class WorkspaceAgent {
     const resume = saved && saved.root === ws.root ? saved.sessionId : undefined;
     this.inbox = new Inbox();
     this.set({ status: 'starting', error: null });
+    const playbook = effectivePlaybook(this.workspaceId);
+    this.playbookSeen = fingerprintOf(playbook);
     this.q = query({
       prompt: this.inbox,
       options: {
         cwd: ws.root,
+        // Never inherit a herdr pane identity from the server's own terminal: herdr would bind this session to that pane.
+        env: headlessEnv(),
         resume,
-        systemPrompt: { type: 'preset', preset: 'claude_code', append: role(ws) },
+        systemPrompt: { type: 'preset', preset: 'claude_code', append: buildSystemPrompt(ws, playbook) },
         settingSources: ['user', 'project'],
         mcpServers: { shephrd: this.tools() },
         canUseTool: this.canUseTool,
@@ -257,8 +299,11 @@ export class WorkspaceAgent {
     this.set({ status: 'working' });
   }
 
-  /** A batch of Session reports (priority `later`: it waits for your turn to finish). Starts the agent if needed: it listens always. */
-  report(message: string) {
+  /**
+   * A batch of Session reports (priority `later`: it waits for your turn to finish). Starts the agent if needed: it listens always.
+   * `tag` is the prefix: `[report]` for Session reports and routines, `[reminder]` for a reminder that came due.
+   */
+  report(message: string, tag: 'report' | 'reminder' = 'report') {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     try {
       this.start();
@@ -266,7 +311,7 @@ export class WorkspaceAgent {
       return; // a Workspace with no folder has no agent
     }
     this.state.queued++;
-    this.inbox!.push({ type: 'user', message: { role: 'user', content: `[report] ${message}` }, parent_tool_use_id: null, priority: 'later' });
+    this.inbox!.push({ type: 'user', message: { role: 'user', content: `[${tag}] ${message}` }, parent_tool_use_id: null, priority: 'later' });
     this.set({});
   }
 
@@ -315,17 +360,10 @@ export class WorkspaceAgent {
    */
   private async guard(input: { hook_event_name: string; tool_name?: string; tool_input?: unknown }, signal: AbortSignal) {
     if (input.hook_event_name !== 'PreToolUse' || !input.tool_name) return {};
-    const out = (permissionDecision: 'allow' | 'deny', permissionDecisionReason: string) => ({
-      hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision, permissionDecisionReason },
-    });
-    if (WRITE_TOOLS.has(input.tool_name)) return out('deny', 'The Workspace agent does not edit files. Spawn or brief a Session to make changes.');
-    if (input.tool_name !== 'Bash') return {};
-    const command = String((input.tool_input as { command?: unknown } | undefined)?.command ?? '');
-    if (isReadOnlyCommand(command)) return out('allow', 'read-only command');
     void signal;
-    if (DESTRUCTIVE_COMMAND.test(command))
-      return out('deny', 'Refused: this could destroy work or change main outside a PR. Use `merge_pr` to merge a green PR and `close_session` (discard) to drop work; delegate anything else to a Session.');
-    return out('allow', 'yolo mode');
+    const d = guardDecision(input.tool_name, input.tool_input);
+    if (!d) return {};
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: d.decision, permissionDecisionReason: d.reason } };
   }
 
   private canUseTool: CanUseTool = async (toolName, input, opts) => {
@@ -343,18 +381,22 @@ export class WorkspaceAgent {
   private async turnContext(input: { hook_event_name: string; prompt?: string }) {
     if (input.hook_event_name !== 'UserPromptSubmit') return {};
     const ws = this.ws();
-    const sessions = ws.orchestrators.filter((o) => o.level === 'project');
+    // Only this Workspace's Sessions, and only PRs in its own repo (scope.ts): a tab can mention any PR.
+    const sessions = ws.orchestrators.filter((o) => o.level === 'project' && o.workspaceId === ws.id);
+    const repos = await workspaceRepos(ws.root);
     const lines = [`<shephrd-context now="${new Date().toISOString()}">`, `## Sessions and Projects in ${ws.name} (${sessions.length})`];
     for (const o of sessions) {
       const plan = o.plan ? ` · plan ${o.plan.waves.flatMap((w) => w.todos).filter((t) => t.status === 'merged').length}/${o.plan.waves.flatMap((w) => w.todos).length}` : '';
       const kind = o.session ? `${o.session.kind ?? ''} session ${o.session.branch ?? '(primary checkout)'}${o.session.requestId ? ` · ${o.session.requestId}` : ''}`.trim() : 'tab';
       const running = stillRunning(o);
-      lines.push(`- ${o.id} "${o.name}" — ${kind} · ${o.status}${o.needsYou ? ' · NEEDS YOU' : ''}${running ? ` · still running: ${running}` : ''}${plan} · workers ${o.spawned.length}`);
+      const prs = (o.plan?.pullRequests ?? []).filter((p) => planPrInScope(p, repos));
+      const prList = prs.length ? ` · PRs ${prs.map((p) => `#${p.number}`).join(', ')}` : '';
+      lines.push(`- ${o.id} "${o.name}" — ${kind} · ${o.status}${o.needsYou ? ' · NEEDS YOU' : ''}${running ? ` · still running: ${running}` : ''}${plan}${prList} · workers ${o.spawned.length}`);
       for (const l of this.activity?.recent(o.id, 3) ?? []) {
         lines.push(`    · ${Math.max(0, Math.round((Date.now() - l.at) / 60_000))}m ago${l.who === 'worker' ? ' (worker)' : ''}: ${l.text}`);
       }
     }
-    const closed = listClosed(ws.id, 8);
+    const closed = listClosed(ws.id, 8).slice(0, 8);
     if (closed.length) {
       lines.push('', `## Recently closed (reopen_session)`);
       for (const c of closed) lines.push(`- ${c.id} "${c.name}"${c.branch ? ` ${c.branch}` : ''} · closed ${Math.round((Date.now() - c.closedAt) / 60_000)}m ago${c.auto ? ' automatically' : ''}: ${c.reason}${c.worktreeKept ? ` · worktree kept (${c.kept.join(', ')})` : ''}`);
@@ -362,12 +404,24 @@ export class WorkspaceAgent {
     const open = listRequests(ws.id, 15).filter((r) => r.status !== 'done' && r.status !== 'cancelled');
     if (open.length) {
       lines.push('', `## Open requests (${open.length})`);
-      for (const r of open) lines.push(`- ${r.id} [${r.status}] ${r.text.slice(0, 140)} → ${r.sessions.map((s) => s.orchestratorId).join(', ') || 'no session'}${r.prs.length ? ` · PRs ${r.prs.map((p) => p.number ?? p.url).join(', ')}` : ''}`);
+      for (const r of open) {
+        const prs = r.prs.filter((p) => planPrInScope(p, repos));
+        lines.push(`- ${r.id} [${r.status}] ${r.text.slice(0, 140)} → ${r.sessions.map((s) => s.orchestratorId).join(', ') || 'no session'}${prs.length ? ` · PRs ${prs.map((p) => p.number ?? p.url).join(', ')}` : ''}`);
+      }
     }
     const routines = listRoutines(ws.id, true);
     if (routines.length) {
       lines.push('', `## Active routines (${routines.length})`);
       for (const r of routines) lines.push(`- ${r.id} "${r.title}" — ${describeCheck(r)} · every ${Math.round(r.everyMs / 60_000)}m · ${r.checks} checks${r.last ? ` · last: ${r.last.answer} (${r.last.why})` : ''}`);
+    }
+    const reminders = listReminders(ws.id, true).sort((a, b) => (a.nextAt ?? Infinity) - (b.nextAt ?? Infinity));
+    if (reminders.length) {
+      lines.push('', `## Reminders (${reminders.length})`);
+      for (const r of reminders) {
+        const next = !r.enabled ? 'paused' : r.nextAt ? `next ${formatAt(r.nextAt, r.timezone)} (${r.timezone})` : 'not scheduled';
+        const target = r.orchestratorId ? ` · about ${ws.orchestrators.find((o) => o.id === r.orchestratorId)?.name ?? 'a closed Session'} [${r.orchestratorId}]` : '';
+        lines.push(`- ${r.id} "${r.title}"${r.builtin ? ' (built-in)' : ''} — ${r.when} · ${next}${target}${r.lastResult ? ` · last: ${r.lastResult}` : ''}`);
+      }
     }
     const hits = input.prompt ? recall(input.prompt, ws.id, 6) : [];
     if (hits.length) {
@@ -375,6 +429,12 @@ export class WorkspaceAgent {
       for (const h of hits) lines.push(`- [${h.kind} ${h.ref} · ${new Date(h.ts).toISOString().slice(0, 10)}] ${h.text.replace(/\s+/g, ' ').slice(0, 240)}`);
     }
     lines.push('</shephrd-context>');
+    // The system prompt is fixed for the life of the process: a playbook edit since then goes in this turn's context.
+    const playbook = playbookTurnBlock(this.playbookSeen, ws.id);
+    if (playbook) {
+      lines.push('', playbook.text);
+      this.playbookSeen = playbook.fingerprint;
+    }
     return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit' as const, additionalContext: lines.join('\n') } };
   }
 
@@ -387,10 +447,11 @@ export class WorkspaceAgent {
       tools: [
         tool('list_sessions', 'List every Session and Project in this Workspace with status, branch, kind, plan progress, Workers, whether it is still running, its live activity (newest last) and the request each serves.', {}, async () => {
           const ws = this.ws();
+          const repos = await workspaceRepos(ws.root);
           return text(
             JSON.stringify(
               ws.orchestrators
-                .filter((o) => o.level === 'project')
+                .filter((o) => o.level === 'project' && o.workspaceId === ws.id)
                 .map((o) => ({
                   id: o.id,
                   name: o.name,
@@ -398,7 +459,7 @@ export class WorkspaceAgent {
                   needsYou: o.needsYou,
                   session: o.session ?? null,
                   request: o.session?.requestId ? getRequest(o.session.requestId)?.text ?? null : null,
-                  plan: o.plan ? { title: o.plan.title, status: o.plan.status, prs: o.plan.pullRequests.map((p) => p.number) } : null,
+                  plan: o.plan ? { title: o.plan.title, status: o.plan.status, prs: o.plan.pullRequests.filter((p) => planPrInScope(p, repos)).map((p) => p.number) } : null,
                   workers: o.spawned.map((w) => ({ paneId: w.paneId, role: w.role, status: w.status })),
                   stillRunning: stillRunning(o),
                   activity: this.activity?.recent(o.id, 8).map((l) => `${new Date(l.at).toISOString().slice(11, 19)} ${l.who === 'worker' ? `worker ${l.paneId}: ` : ''}${l.text}`) ?? [],
@@ -463,7 +524,7 @@ export class WorkspaceAgent {
         ),
         tool(
           'merge_pr',
-          'Squash-merge a PR on the remote (GitHub) — the only way main changes. Only merges when it is open, not a draft, mergeable, and its checks pass (or it has none); otherwise says why so you can send the Session to fix it. The Session then auto-closes.',
+          'Squash-merge a PR on the remote (GitHub) — the only way main changes — only after the user says to merge it. Only merges when it is open, not a draft, mergeable, and its checks pass (or it has none); otherwise says why so you can send the Session to fix it. The Session then auto-closes.',
           { pr: z.string().describe('PR URL, or number in this repo.') },
           async (a) => text(JSON.stringify(await mergePr(a.pr, this.ws().root ?? undefined))),
         ),
@@ -531,6 +592,50 @@ export class WorkspaceAgent {
           return text(r ? JSON.stringify({ id: r.id, status: r.status }) : `No routine ${a.id}.`);
         }),
         tool(
+          'add_reminder',
+          'Check back on something later at a set time, or on a recurring schedule: when it comes due you get `[reminder] <title>: <task>`. Use it when the outcome only shows later (prod metrics after a merge, tracking data after a release). Identical active reminders are deduped. Returns its id, schedule and next run.',
+          {
+            title: z.string().describe('Short name, e.g. "Share links: prod errors".'),
+            task: z.string().describe('What you should do when it fires, self-contained: what to check, where, and what to tell the user.'),
+            when: z.string().describe(WHEN_HELP),
+            timezone: z.string().optional().describe("IANA timezone `when` is read in, e.g. America/Los_Angeles. Default: the user's machine."),
+            session: z.string().optional().describe('The Session or Project it is about (tab id, branch, request id or name). Omit for the Workspace.'),
+          },
+          async (a) => {
+            try {
+              const out = addReminderFromTool(this.ws(), a, 'workspace agent');
+              if (!out.deduped) this.fleet.publishStateSoon();
+              return text(JSON.stringify(out.result));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        tool('list_reminders', 'List the reminders in this Workspace (active first, soonest first, then done and cancelled) with their next run.', {}, async () =>
+          text(JSON.stringify(listForTool(listReminders(this.workspaceId)))),
+        ),
+        tool('cancel_reminder', 'Stop a reminder that no longer matters. The built-in Session health check is paused instead.', { id: z.string().describe('The reminder id, e.g. rm-1a2b3c4d.') }, async (a) => {
+          const r = cancelForTool(this.workspaceId, a.id);
+          if (!r) return text(`No reminder ${a.id}. Call list_reminders.`);
+          this.fleet.publishStateSoon();
+          return text(JSON.stringify(compactReminder(r)));
+        }),
+        tool(
+          'snooze_reminder',
+          'Push a reminder\'s next run later. A recurring one resumes its schedule after that run.',
+          { id: z.string().describe('The reminder id, e.g. rm-1a2b3c4d.'), for: z.string().describe('A duration ("1h", "3d") or a moment ("tomorrow 9am").') },
+          async (a) => {
+            try {
+              const r = snoozeForTool(this.workspaceId, a.id, a.for);
+              if (!r) return text(`No reminder ${a.id}. Call list_reminders.`);
+              this.fleet.publishStateSoon();
+              return text(JSON.stringify(compactReminder(r)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        tool(
           'book_meeting',
           "Put time on the user's calendar: an alignment call (voice interview), a review, or a scheduled run that sends `prompt` to a Session at that time.",
           {
@@ -546,6 +651,38 @@ export class WorkspaceAgent {
             const o = a.session ? this.findSession(a.session) : undefined;
             const m = createMeeting(readMeeting({ ...a, startsAt: Date.parse(a.startsAt), workspaceId: this.workspaceId, orchestratorId: o?.id ?? null }));
             return text(JSON.stringify({ id: m.id, startsAt: new Date(m.startsAt).toISOString() }));
+          },
+        ),
+        tool(
+          'read_playbook',
+          "Read your playbook (how the user wants you to work): the effective text you follow, the global playbook, this Workspace's override, and the last 10 changes (with ids for undo).",
+          { scope: z.enum(['global', 'workspace']).optional().describe('global: the global playbook alone. Omit for everything.') },
+          async (a) => {
+            try {
+              return text(JSON.stringify(agentReadPlaybook(this.workspaceId, a.scope)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        tool(
+          'update_playbook',
+          "Record a lasting preference the user stated (\"from now on…\", \"always…\", \"never…\") or a correction of how you work, or undo one of the playbook's changes. Usually `append-rule` under `User rules`. Not for one-off instructions. You cannot `replace` or `reset` the playbook: those are the user's (Shephrd app). Returns `removed`: bullets that disappeared, to tell the user.",
+          {
+            op: z.enum(['set-section', 'append-rule', 'remove-rule', 'undo']),
+            scope: z.enum(['global', 'workspace']).optional().describe('global (default): how the user likes to work. workspace: about this repo only.'),
+            section: z.string().optional().describe('Heading without `## `, e.g. "User rules".'),
+            body: z.string().optional().describe("set-section: the section's whole new body. Keep every rule the user wrote unless they asked to drop it."),
+            rule: z.string().optional().describe('append-rule / remove-rule: the bullet text, without `- `.'),
+            changeId: z.string().optional().describe('undo: the change id from read_playbook.'),
+            reason: z.string().optional().describe("Required except for undo: the user's words, quoted or paraphrased."),
+          },
+          async (a) => {
+            try {
+              return text(JSON.stringify(agentUpdatePlaybook(this.workspaceId, a)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
           },
         ),
       ],

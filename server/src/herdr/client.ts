@@ -99,6 +99,12 @@ export async function focusAgent(paneId: string): Promise<void> {
   await request('agent.focus', { target: paneId });
 }
 
+/** `workspace.create`: a new herdr workspace rooted at `cwd` (one tab, one shell pane), not focused. */
+export async function createWorkspace(cwd: string, label: string | null): Promise<{ workspaceId: string }> {
+  const res = await request<{ workspace: { workspace_id: string } }>('workspace.create', { cwd, label, focus: false });
+  return { workspaceId: res.workspace.workspace_id };
+}
+
 /** `tab.create`: a new tab in a workspace, holding one shell pane (its root pane). */
 export async function createTab(workspaceId: string, cwd: string | null, label: string | null): Promise<{ tabId: string; paneId: string }> {
   const res = await request<{ tab: { tab_id: string }; root_pane: { pane_id: string } }>('tab.create', { workspace_id: workspaceId, cwd, label, focus: false });
@@ -108,6 +114,11 @@ export async function createTab(workspaceId: string, cwd: string | null, label: 
 /** `tab.close`: closes the tab and every pane in it, agents included. */
 export async function closeTab(tabId: string): Promise<void> {
   await request('tab.close', { tab_id: tabId });
+}
+
+/** `pane.close`: closes one pane and ends the agent in it (a Worker, when its tab closes). */
+export async function closePane(paneId: string): Promise<void> {
+  await request('pane.close', { pane_id: paneId });
 }
 
 /**

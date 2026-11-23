@@ -171,6 +171,49 @@ const TOOLS = [
     call: (a) => api('POST', '/routines', a),
   },
   {
+    name: 'add_reminder',
+    description:
+      'Workspace agent only: check back on something later at a set time, or on a recurring schedule. When it comes due Shephrd sends you `[reminder] <title>: <task>`. Use it when the outcome only shows later (prod metrics after a merge, tracking data after a release). Identical active reminders are deduped. Returns its id, schedule and next run.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Short name, e.g. "Share links: prod errors".' },
+        task: { type: 'string', description: 'What you should do when it fires, self-contained: what to check, where, and what to tell the user.' },
+        when: {
+          type: 'string',
+          description:
+            'When it fires, read in `timezone`: a delay ("3d", "in 2h"), a moment ("tomorrow 9am", "friday 4pm"), a recurring schedule ("every weekday at 10am", "every 6h", "every monday 9am"), or a 5-field cron ("0 10 * * 1-5"). Recurring ones run at most every 15 minutes, 10 per Workspace.',
+        },
+        timezone: { type: 'string', description: "IANA timezone `when` is read in, e.g. America/Los_Angeles. Default: the user's machine." },
+        session: { ...PROJECT, description: 'The Project it is about (tab id, Lead pane id, branch or name). Omit for the Workspace.' },
+      },
+      required: ['title', 'task', 'when'],
+    },
+    call: (a) => api('POST', '/reminders', a),
+  },
+  {
+    name: 'list_reminders',
+    description: 'Workspace agent only: the reminders in your Workspace (active first, soonest first, then done and cancelled) with their next run.',
+    inputSchema: { type: 'object', properties: {} },
+    call: () => api('GET', '/reminders'),
+  },
+  {
+    name: 'cancel_reminder',
+    description: 'Workspace agent only: stop a reminder that no longer matters. The built-in Session health check is paused instead.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'The reminder id, e.g. rm-1a2b3c4d.' } }, required: ['id'] },
+    call: (a) => api('POST', `/reminders/${encodeURIComponent(a.id)}/cancel`),
+  },
+  {
+    name: 'snooze_reminder',
+    description: "Workspace agent only: push a reminder's next run later. A recurring one resumes its schedule after that run.",
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'The reminder id, e.g. rm-1a2b3c4d.' }, for: { type: 'string', description: 'A duration ("1h", "3d") or a moment ("tomorrow 9am").' } },
+      required: ['id', 'for'],
+    },
+    call: (a) => api('POST', `/reminders/${encodeURIComponent(a.id)}/snooze`, { for: a.for }),
+  },
+  {
     name: 'recall',
     description: "Search the Workspace's local memory (requests, Session reports, PRs, plans, closing replies) for context about earlier work.",
     inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } }, required: ['query'] },
@@ -218,6 +261,35 @@ const TOOLS = [
       required: ['kind', 'title', 'startsAt'],
     },
     call: (a) => api('POST', '/meetings', a),
+  },
+  {
+    name: 'read_playbook',
+    description:
+      "Workspace agent: read your playbook (how the user wants you to work): the effective text you follow, the global playbook, this Workspace's override, and the last 10 changes (with ids for undo).",
+    inputSchema: {
+      type: 'object',
+      properties: { scope: { type: 'string', enum: ['global', 'workspace'], description: 'global: the global playbook alone. Omit for everything.' } },
+    },
+    call: (a) => api('GET', `/playbook${a.scope ? `?scope=${encodeURIComponent(a.scope)}` : ''}`),
+  },
+  {
+    name: 'update_playbook',
+    description:
+      'Workspace agent only: record a lasting preference the user stated ("from now on…", "always…", "never…") or a correction of how you work, or undo one of the playbook\'s changes. Usually `append-rule` under `User rules`. Not for one-off instructions. You cannot `replace` or `reset` the playbook: those are the user\'s (Shephrd app). Returns `removed`: bullets that disappeared, to tell the user.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: { type: 'string', enum: ['set-section', 'append-rule', 'remove-rule', 'undo'] },
+        scope: { type: 'string', enum: ['global', 'workspace'], description: 'global (default): how the user likes to work. workspace: about this repo only.' },
+        section: { type: 'string', description: 'Heading without `## `, e.g. "User rules".' },
+        body: { type: 'string', description: "set-section: the section's whole new body. Keep every rule the user wrote unless they asked to drop it." },
+        rule: { type: 'string', description: 'append-rule / remove-rule: the bullet text, without `- `.' },
+        changeId: { type: 'string', description: 'undo: the change id from read_playbook.' },
+        reason: { type: 'string', description: "Required except for undo: the user's words, quoted or paraphrased." },
+      },
+      required: ['op'],
+    },
+    call: (a) => api('POST', '/playbook', a),
   },
 ];
 

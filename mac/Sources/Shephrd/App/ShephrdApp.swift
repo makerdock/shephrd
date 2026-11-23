@@ -6,9 +6,14 @@ import SwiftUI
 /// `--render-orbs <dir>` renders the orb panel off screen to PNGs (three frames ~0.4 s apart) and exits: no window.
 /// `--render-workspace <workspaceId> <dir> [--demo]` renders the Workspace agent tab and its Needs-you cards off screen.
 /// `--render-chat <paneId> <dir>` loads that pane's live content and renders its chat off screen to PNGs, then exits.
+/// `--render-tab-close <dir>` renders the tab close button and its confirmation sheet off screen (demo fixtures).
+/// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
+/// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
+/// `--render-rich <dir>` renders the rich agent UI fixtures (`RichDemo`) off screen to PNGs, then exits.
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--orbs` opens only the voice orb gallery (`OrbStatesPanel`), for checking the Thinking Orbs mapping.
 /// Demo-only screenshot helpers: `--tab <n>` opens the n-th project tab, `--voice` enters voice mode, `--palette` opens ⌘K.
+/// `--playbook [workspace]` opens the Playbook sheet (on its Global tab, or on the selected Workspace's override).
 @main
 struct ShephrdApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -19,10 +24,14 @@ struct ShephrdApp: App {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--self-check") { SelfCheckRunner.runAndExit() }
         if let i = args.firstIndex(of: "--render-orbs"), i + 1 < args.count { OrbSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-rich"), i + 1 < args.count { RichSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-chat"), i + 2 < args.count { ChatSnapshot.renderAndExit(paneId: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-workspace"), i + 2 < args.count {
             WorkspaceSnapshot.renderAndExit(workspaceId: args[i + 1], to: args[i + 2], demo: args.contains("--demo"))
         }
+        if let i = args.firstIndex(of: "--render-tab-close"), i + 1 < args.count { TabCloseSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-phone-access"), i + 1 < args.count { PhoneAccessSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
         let demo = args.contains("--demo") || ProcessInfo.processInfo.environment["SHEPHRD_DEMO"] == "1"
         _store = State(initialValue: AppStore(demo: demo))
     }
@@ -37,6 +46,8 @@ struct ShephrdApp: App {
                     .preferredColorScheme(.dark)
             } else {
                 RootView()
+                    // The Playbook sheet: from the Workspace header, the menu (⇧⌘P) or `--playbook`.
+                    .modifier(PlaybookSheetPresenter())
                     .environment(store)
                     .frame(minWidth: 1180, minHeight: 720)
                     .preferredColorScheme(.dark)
@@ -55,29 +66,75 @@ struct ShephrdApp: App {
         .defaultSize(width: 1440, height: 900)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            // ⌘W closes the selected Session or Project tab (the × path), not the window.
+            CommandGroup(replacing: .saveItem) {
+                Button("Close Tab") { if let id = store.closableSelectedTab { store.requestClose(id) } }
+                    .keyboardShortcut("w", modifiers: .command)
+                    .disabled(store.closableSelectedTab == nil || store.tabClose != nil)
+            }
             CommandGroup(after: .toolbar) {
                 Button("Jump to Project…") { store.showPalette.toggle() }
                     .keyboardShortcut("k", modifiers: .command)
                 Button("Book Time with an Agent…") { store.showBooking = true }
                     .keyboardShortcut("b", modifiers: [.command, .shift])
+                Button("Playbook…") { store.showPlaybook = true }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+            }
+            // ⌘-arrows navigate when the composer is empty or no text field has focus; with text in the composer they
+            // keep their text meaning (start/end of line or text) and ⌥⌘-arrows navigate instead. An item at the end
+            // of its list is disabled, so the key falls through to the text field.
+            CommandMenu("Navigate") {
+                Button("Previous Workspace") { store.navigate(.up) }
+                    .keyboardShortcut(.upArrow, modifiers: .command)
+                    .disabled(store.adjacentWorkspace(-1) == nil)
+                Button("Next Workspace") { store.navigate(.down) }
+                    .keyboardShortcut(.downArrow, modifiers: .command)
+                    .disabled(store.adjacentWorkspace(1) == nil)
+                Button("Previous Tab") { store.navigate(.left) }
+                    .keyboardShortcut(.leftArrow, modifiers: .command)
+                    .disabled(store.adjacentTab(-1) == nil)
+                Button("Next Tab") { store.navigate(.right) }
+                    .keyboardShortcut(.rightArrow, modifiers: .command)
+                    .disabled(store.adjacentTab(1) == nil)
+                Divider()
+                Section("While Typing in the Composer") {
+                    Button("Previous Workspace") { store.navigate(.up, force: true) }
+                        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                        .disabled(store.adjacentWorkspace(-1) == nil)
+                    Button("Next Workspace") { store.navigate(.down, force: true) }
+                        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                        .disabled(store.adjacentWorkspace(1) == nil)
+                    Button("Previous Tab") { store.navigate(.left, force: true) }
+                        .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                        .disabled(store.adjacentTab(-1) == nil)
+                    Button("Next Tab") { store.navigate(.right, force: true) }
+                        .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                        .disabled(store.adjacentTab(1) == nil)
+                }
             }
         }
         Settings { SettingsView().preferredColorScheme(.dark) }
     }
 }
 
-/// Settings (⌘,): the editor file links open in.
+/// Settings (⌘,): the editor file links open in, and phone access over the same Wi-Fi.
 struct SettingsView: View {
     @AppStorage("editor") private var editor = Links.Editor.auto.rawValue
 
     var body: some View {
-        Form {
-            Picker("Open file links in", selection: $editor) {
-                ForEach(Links.Editor.allCases) { e in Text(e.label).tag(e.rawValue) }
+        TabView {
+            Form {
+                Picker("Open file links in", selection: $editor) {
+                    ForEach(Links.Editor.allCases) { e in Text(e.label).tag(e.rawValue) }
+                }
             }
+            .padding(20)
+            .frame(width: 420)
+            .tabItem { Label("General", systemImage: "gearshape") }
+
+            PhoneAccessView()
+                .tabItem { Label("Phone", systemImage: "iphone") }
         }
-        .padding(20)
-        .frame(width: 420)
     }
 }
 

@@ -3,14 +3,15 @@
 The server (`server/`) listens on `http://127.0.0.1:4848` (override with `SHEPHRD_PORT`). Every route is under
 `/api`. Every write (anything that isn't GET/HEAD) must send the header `X-Shephrd: 1`. Requests whose `Host` isn't
 loopback are refused. Wire types live in `packages/shared/src` (`index.ts`, `shephrd.ts`). Every timestamp is ms epoch.
+A phone reaches a small allowlist of these routes through a separate, opt-in listener: see "Phone access (LAN)" at the end.
 
 ## Live state
 
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/state` | `FleetState`. `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. |
+| GET | `/state` | `FleetState`. `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. Each Workspace carries `scheduled: ScheduledItems` (its active reminders and routines, see "Scheduled" below; always present, empty by default), so the app gets it live with every `state` event. |
 | GET | `/audit` | Coverage: `{ok, herdr, shown, missing[{paneId, reason}], notes[], transcripts{paneId: ok\|pending\|missing\|terminal}}`; every herdr agent placed or explained. |
-| GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `messages`, `feed`, `plan`, `meetings`, `alignment`. |
+| GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). |
 
 ## Agents (any level: Workspace agent, Project agent, Worker)
 
@@ -33,6 +34,8 @@ loopback are refused. Wire types live in `packages/shared/src` (`index.ts`, `she
 | POST | `/workspaces/:id/tabs` `{kind, prompt, images?}` | Starts a Project: a new tab with an agent, `prompt` as its first Message. Returns `NewTabResult`. |
 | GET | `/workspaces/:id/feed?before=` | The Workspace's Group chat (`FeedPost[]`). |
 | GET | `/workspaces/:id/logo` | Logo image, 404 without one. |
+| GET | `/workspaces/known` | `KnownWorkspaces` `{known: KnownWorkspace[], home}`: repos a Workspace agent has run in (`workspace_agents`), newest first, that have no Workspace open now and still pass the checks below. `KnownWorkspace` = `{root, name, lastSeenAt}`. Also on the LAN. |
+| POST | `/workspaces` `{root}` | `OpenWorkspaceRequest` → `OpenWorkspaceResult` `{workspaceId, root}`: opens a herdr workspace (`workspace.create`, unfocused, labelled with the folder name) on an **existing** git repo and returns once it is in `state`. `root` is absolute or `~/…`. Refused with `{error}`: 400 not a path, relative, or containing `..` (checked before `~` is expanded); 403 outside home after resolving symlinks (home itself too); 404 no such folder; 422 not a git repo or a linked worktree (`.git` is a file); 409 already open (`workspaceId` of the open one) or being opened. Never clones or creates. The herdr plugin's `workspace.created` hook then starts its Workspace agent as for any new workspace. Code: `server/src/workspaces/open.ts`. Also on the LAN. |
 | POST | `/orchestrators/:id/message` `{text}` | Message to an Orchestrator's Lead agent. |
 | GET | `/orchestrators/:id/plan` | `ProjectPlan`, 404 before the agent first reports. |
 | GET | `/orchestrators/:id/workers` | `WorkerContent[]`: every Worker of the Project with its transcript. |
@@ -50,12 +53,47 @@ loopback are refused. Wire types live in `packages/shared/src` (`index.ts`, `she
 | GET | `/recall?q=&workspaceId=&limit=` | Local memory search: `MemoryHit[]`. |
 | GET | `/workspaces/:id/attention` | "Needs you": `AttentionItem[]`. Live: SSE `attention` `{workspaceId, items}`. |
 | POST | `/attention/dismiss` `{id}` | Dismiss an item (it returns if the thing behind it changes). |
-| POST | `/attention/merge` `{id}` | `gh pr merge --squash` the item's PR (you clicked Merge). |
+| POST | `/attention/merge` `{id}` | `gh pr merge --squash` the item's PR (you clicked Merge). Refused (error) when the PR is not in the Workspace's own repo (`scope.ts`; a Workspace with no GitHub remote owns no PR). Items only ever list PRs in that repo. |
+| GET | `/prs?url=<pr url>&url=…` | PR status for the chat's PR cards and chips: `AttentionPr[]` (title, repo, state, `checks` + `checkCounts`, `mergeable`, `reviewDecision`, `head` → `base`, +/−, author, `updatedAt`). Answered from the same cached `gh pr view` (90 s) the Needs-you feed refreshes every minute, so it never polls GitHub on its own. Only `https://github.com/<owner>/<repo>/pull/<n>` URLs are read (max 20); unknown or unreadable PRs are left out. |
 | POST | `/mcp/report` `{status, summary, needs?}` | Session-side: report to the Workspace agent (`X-Shephrd-Pane`). |
 | POST | `/mcp/routines` `{title, prUrl? \| question?, everyMin?, hours?}` | Project agent's `add_routine`: a check on its own Project; when true the Workspace agent is pinged. `{id, everyMin, expiresAt}`. |
 | GET | `/workspaces/:id/routines` | `Routine[]`, newest first (active and finished). |
 | POST | `/hooks/claude` `{event, tool?, input?, output?, prompt?, message?}` | The shephrd Claude Code plugin's activity hook (`X-Shephrd-Pane`). `{ok, known}`. |
 | GET | `/mcp/recall?q=` | Session-side: recall within the caller's Workspace. |
+
+## Workspace agent playbook
+
+How the Workspace agent works day to day, as markdown: a global playbook (`<dataDir>/playbook/global.md`, seeded with the
+built-in default on first read) plus an optional per-Workspace override (`<dataDir>/playbook/workspaces/<id>.md`) layered
+after it under `## This workspace (overrides the global playbook where they conflict)`. The agent sees the effective text
+in its system prompt after the hard rules (which stay in code and can't be changed here); an edit while it runs reaches it
+on its next turn. Every change is recorded in `<dataDir>/playbook/history.jsonl`. Wire types: `packages/shared/src/playbook.ts`.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/playbook?workspaceId=` | `PlaybookView`: `global`, this Workspace's `workspace` override (null when none), the `effective` text, `defaultText`, and `history` (newest first, max 50: global changes plus this Workspace's). Omit `workspaceId` for the global playbook alone. |
+| PUT | `/playbook` `PlaybookEdit` | One edit: `{scope: 'global' \| 'workspace', workspaceId?, op, text?, section?, body?, rule?, reason, by?}`. Ops: `replace` (`text`), `set-section` (`section`, `body`; created at the end if missing), `append-rule` (`section`, `rule`; no duplicate), `remove-rule` (`section`, `rule`: exact text, case-insensitive, else a unique substring; exactly one bullet), `reset` (global → the default; workspace → override deleted). `reason` is required. Returns `PlaybookEditResult` `{view, change, removed?}`: `change` is null when nothing changed (nothing recorded); `removed` lists the bullets an agent's `set-section`/`replace` dropped. 400 on a bad body, an unsafe `workspaceId`, or a `remove-rule` with no or several matches (the error lists the section's rules); 404 for a missing section. SSE: `playbook` `{workspaceId}` (null for global). |
+| POST | `/playbook/undo` `{changeId, workspaceId?}` | Reverts one change (restores its `before`; null deletes the file), records an `undo` change and sets the original's `undoneBy`. Returns `PlaybookEditResult` with the view for `workspaceId` (default: the change's own). 404 unknown change; 409 when already undone or the file changed since (undo the later changes first). SSE: `playbook`. |
+
+## Scheduled: reminders and routines
+
+A **Reminder** is a time-triggered check-in: when due, the Workspace agent gets `[reminder] <title>: <task>` (plus
+` (about "<Session name>" [<orchestratorId>])` when it targets a Session). A **Routine** is its condition-triggered
+sibling (a yes/no check, see above). Both share one 30 s scheduler. Each Workspace has one built-in reminder, the
+**Session health check** (`builtin: 'health'`, default `every 2h`): it classifies every active Session and wakes the
+Workspace agent only with what changed. Types: `Reminder`, `ReminderSchedule`, `ScheduledItems`, `Routine` in
+`shephrd.ts`. `when` is the schedule as written ("3d", "tomorrow 9am", "every weekday at 10am", "0 10 * * 1-5"), read in
+`timezone` (IANA). A reminder that came due while the server was down fires once, then reschedules from now.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/workspaces/:id/scheduled` | `ScheduledItems`: active reminders (the paused built-in included), soonest first, paused last; active routines, soonest first. |
+| GET | `/workspaces/:id/reminders` | `Reminder[]`: all, newest first (active, done, cancelled). |
+| POST | `/workspaces/:id/reminders` `{title, task, when, timezone?, session?}` | Adds a reminder (`createdBy: 'user'`). `{reminder, deduped}`; `deduped: true` returns the identical active one (same Workspace, target, normalized task and `when`) instead of a copy. 400 with `{error}` on an unreadable `when`, the recurring cap (10 active recurring per Workspace, built-in excluded), or an interval under the floor (15 min). `task` and `when` are required; `title` defaults to the task; `timezone` defaults to the server's; `session` is a tab id, name or branch in the Workspace (400 if none matches). |
+| POST | `/reminders/:id/cancel` | Cancels it (`status: 'cancelled'`); the built-in is paused instead (`enabled: false`). Returns `Reminder`; 404 when unknown. |
+| POST | `/reminders/:id/snooze` `{for}` | Pushes the next run: `for` is a duration ("1h", "3d") or a moment ("tomorrow 9am"). A recurring one resumes its schedule after that run. Returns `Reminder`; 400 on a paused or finished reminder or a recurring `for`; 404 when unknown. |
+| PATCH | `/reminders/:id` `{enabled?, when?}` | Pause/resume, or reschedule ("every 4h"). Used for the health check's interval and on/off. Returns `Reminder`; 400 on `enabled` for a non-built-in (cancel it instead), a bad `when`, the cap or the floor; 404 when unknown. |
+| POST | `/routines/:id/cancel` | Cancels a routine. Returns `Routine`; 404 when unknown. |
 
 ## Calendar ("Today with agents")
 
@@ -95,6 +133,12 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | POST | `/mcp/alignment/question` `{alignmentId, text, options[], expected?}` | The caller asks its next alignment question. |
 | POST | `/mcp/alignment/finish` `{alignmentId, outcome}` | The caller closes the interview. |
 | POST | `/mcp/meetings` `NewMeetingRequest` | The caller books time with you. |
+| GET | `/mcp/playbook?scope=` | `read_playbook`: the playbook as the caller's Workspace agent sees it (any level may read): `{scope, effective, global, workspace, recentChanges}`, `recentChanges` = the last 10 changes `{id, at (ISO), op, scope, section, rule, reason, by, undone}`. `scope=global` returns the global text alone. |
+| POST | `/mcp/playbook` `{op, scope?, section?, body?, rule?, changeId?, reason?}` | `update_playbook` (Workspace agent only; 403 otherwise): `op` is `set-section`, `append-rule`, `remove-rule` or `undo` (`changeId`; only a change visible to this Workspace). `replace`/`reset` → 400 (the user's, in the app). `scope` defaults to `global`; `workspace` = the caller's Workspace. `reason` (the user's words) is required except for undo. Recorded with `by: 'agent'` through the same store as `PUT /playbook` (history, undo, SSE `playbook`). Returns `{changeId, op, scope, section, rule, removed[], note}`: `changeId` null when nothing changed; `removed` = the bullets that disappeared. Playbook errors keep their status (400/404/409). |
+| GET | `/mcp/reminders` | Workspace agent only (403 otherwise): its Workspace's reminders, compact (`{id, title, task, when, schedule, timezone, about, nextAt (ISO), status, enabled}`), active first soonest first, then done/cancelled; at most 50. |
+| POST | `/mcp/reminders` `{title, task, when, timezone?, session?}` | Workspace agent only: `add_reminder` (`createdBy: 'workspace agent'`). The compact reminder plus `deduped`. 400 on an unreadable `when`, the cap, the floor, or an unknown `session` (tab id, Lead pane id, branch, request id or name). |
+| POST | `/mcp/reminders/:id/cancel` | Workspace agent only: cancels it (the built-in is paused). The compact reminder; 404 when it isn't one of its Workspace's. |
+| POST | `/mcp/reminders/:id/snooze` `{for}` | Workspace agent only: pushes the next run (a duration or a moment). The compact reminder; 400 like `/reminders/:id/snooze`; 404 when it isn't one of its Workspace's. |
 
 ## Transcripts
 
@@ -102,6 +146,32 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 shell command + trimmed output, edit before/after, write, read, search, todos, agent, web, mcp), built in
 `server/src/transcripts/tool-detail.ts` for both Claude Code and OpenCode. A `messages` event re-sends any message whose
 calls changed state.
+
+### Rich UI (`ChatMessage.rich`)
+
+An agent can put native UI in a message with a fenced ```` ```ui ```` block (info string exactly `ui`) whose body is JSON:
+one `UiNode` or an array of them, from the fixed catalog in `packages/shared/src/rich-ui.ts` (`Table`, `BeforeAfter`,
+`KeyValue`, `Stat`, `StatusList` (alias `Checklist`), `Callout`, `Card`, `Row`, `Code`, `Markdown`, `PRRef`,
+`SessionRef`). The server parses and validates it (`server/src/rich-ui/`) and sets `rich?: RichSegment[]`, the message
+text split in order. `text` keeps the original full text. `rich` is absent when the text has nothing rich; clients render
+`rich` when present, else `text`.
+
+`rich` also appears without any ```` ```ui ```` block: the server auto-upgrades GFM pipe tables in assistant markdown to
+`Table` nodes, and a `Before` table followed by an `After` table to one `BeforeAfter`, as `ui` segments with
+`source: 'auto'` (see `docs/rich-ui.md`). Only `assistant` messages carry `rich`. It is recomputed whenever a message's
+text changes and re-sent with the message in `messages` events; the same text always gives the same `rich`.
+
+| `kind` | Fields | Meaning |
+|---|---|---|
+| `markdown` | `text` | Plain text between blocks. |
+| `ui` | `nodes`, `source` | A validated block. `source` is `block` (a ```` ```ui ```` block) or `auto` (upgraded from markdown by the server). |
+| `invalid` | `text`, `error` | A ```` ```ui ```` block whose JSON did not parse, whose root is not a node or an array of nodes, or that broke a limit. Render `text` as a code block plus a faint `error` note. |
+| `pending` | `text` | An unterminated ```` ```ui ```` block at the end of a message that is still arriving. |
+
+Inside a valid block, a node with an unknown `type` or unusable props becomes a `Markdown` node (its `text` or `title`,
+else a fenced JSON dump), and the rest of the block still renders. Limits: depth ≤ 6, ≤ 200 nodes per block (more fails
+the block), ≤ 500 rows and ≤ 30 columns per table (cut, with a note), strings ≤ 4000 characters, block JSON ≤ 64 KB.
+`BeforeAfter` rows arrive with `mark` / `changed` already filled by the server.
 
 ## Deep links
 
@@ -119,6 +189,114 @@ Closing never asks and never loses work. Before anything is closed, `closeSessio
 
 The Workspace agent's tools are `close_session` (no approval) and `reopen_session`. Its context lists "Recently closed".
 
+### The tab close button (× and ⌘W in the app)
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/api/sessions/:id/close-preview?summary=1` | | `ClosePreview`: `{ active, reasons, facts: {branch, uncommitted, unpushed, workers, plan, working, waiting, gitRead}, lossy, summary, summaryStatus }`. `:id` is the tab (Orchestrator) id. |
+| POST | `/api/sessions/:id/close` | `{ discard?, confirmed? }` | `CloseSessionResult`: `{ closed, reason, closedId, removedWorktree, stoppedWorkers, preview }`. |
+
+A tab is **active** when its lead is working, it or a Worker waits on you, `stillRunning` (a fleet-run tag, live Workers,
+a plan planning/running), or its own worktree has uncommitted or unpushed work. That last case is **lossy**. Git facts
+come from the same `unsavedFacts` that `close_session` decides with, and only for a Session in its own worktree.
+With no upstream, the branch's own commits (on no remote and no other branch) count as unpushed. The facts never come
+from a model. Without `summary` the preview answers at once. With `summary=1` an active tab also gets 2–4 plain lines
+from one tool-less Haiku turn over the Session's state, plan, hook activity and recent conversation
+(`summaryStatus: ready`). If the model is still running after 3 s the reply is `timeout`, and on an error it is
+`failed`; both carry the facts only. The run continues and is cached for 10 min by the Session's fingerprint, and a
+facts-only call on an active tab starts it early. An idle tab never asks the model.
+
+The close is `close_session`'s path: it is recorded, stays in the Projects todo list as a done item (reopen it from there), and the worktree is removed when
+clean. It also stops the agent (it doesn't refuse mid-turn) and closes its Workers' panes. Without `confirmed`, an
+active tab is not closed: `closed: false` comes back with a fresh `preview`. Lossy work needs `discard`, which
+force-removes the worktree; commits stay on the local branch. The pinned Workspace agent tab answers 400.
+
+## The todo list: done and archived Projects and Sessions
+
+The right column lists every Project and Session as a todo item (`server/src/store/list-items.ts`, table `list_items`, keyed
+by tab id so it outlives the tab). `Orchestrator` and `ClosedSession` carry `completedAt`, `archivedAt` and `progress`
+(`{ done, total }` of its plan todos, merged = done; with no todos, its live Workers). A closed one also carries its last
+`plan`, and closing counts as done (`completedAt` = `closedAt` unless it was done earlier).
+
+- **Done** (`completedAt`) is recorded once, the first time a live Project is not working or waiting on you and its plan says
+  `done`, its final PR merged, or its Status check judged the run done. A turn ending is not done. Repeats keep the first
+  time; it is cleared only if the Project starts working again or needs you again (which also un-archives it).
+- **Plan items**: `report_plan` stamps `completedAt` on each todo the first time it is `merged`, on each wave the first time it
+  is `merged`, and on the plan the first time it is `done`. Repeat reports keep the time; leaving done clears it.
+- **Archive**: done items stay in the list, checked, until you archive them. Closing a tab (by hand or automatically once
+  its work is delivered) never archives its item. Each Workspace in `/state` lists every closed one not archived (up to 100)
+  and the newest 25 archived ones in `closedSessions`. Projects closed before the list existed start archived.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| POST | `/api/projects/:tabId/archive` | | `{ ok, completedAt, archivedAt }`. Works for a live tab or a closed one (by its `orchestratorId`); archiving twice keeps the first time. 404 if unknown. |
+| POST | `/api/projects/:tabId/unarchive` | | `{ ok, completedAt, archivedAt: null }`. Restores it to the list; `completedAt` stays. |
+| POST | `/api/workspaces/:id/archive-done` | | `{ ok, archived }`: archives every done item of the Workspace that isn't archived yet. |
+
 ### Ship it or drop it (Workspace agent mode)
 
-Work is never parked. `close_session` refuses when a worktree has uncommitted or unpushed work. The Workspace agent then either gets the work committed, pushed and PR'd, or closes the session with `discard: true` (force-removes the worktree; committed work stays on its local branch). `merge_pr` squash-merges on the remote, and only when the PR is open, not a draft, mergeable, and its checks are green or absent. Every 5 minutes, and 30 s after start, `Attention.sweep()` sends each Workspace agent one `[sweep]` report. It lists Projects that have been quiet for 10 min or more and are stuck short of done: a draft PR, failing checks, conflicts, a green PR ready to merge, uncommitted or unpushed work with no PR, or idle for over an hour with nothing to ship. The same fact is repeated at most every 2 h.
+Work is never parked. `close_session` refuses when a worktree has uncommitted or unpushed work. The Workspace agent then either gets the work committed, pushed and PR'd, or closes the session with `discard: true` (force-removes the worktree; committed work stays on its local branch). `merge_pr` squash-merges on the remote, and only when the PR is open, not a draft, mergeable, and its checks are green or absent. Everything the Workspace agent sees and merges is scoped to its Workspace's repo (`workspace-agent/scope.ts`): PRs from other repos never reach the health check, "Needs you", the context block or reports, and `merge_pr` refuses them (a Workspace with no GitHub remote owns no PR). The Session health check (a built-in reminder, every 2 h by default; `health.ts`) replaced the old 5-minute `[sweep]`. It classifies every active Project as moving, stuck (a draft PR, failing checks, conflicts, a green PR ready to merge, unsaved work with no PR, looping on a failing test, idle, a crashed pane), waiting on the user (with the exact question) or done, and sends the Workspace agent one `[reminder] Session health check: …` with only what changed. An unchanged blocker is re-surfaced at most once a day.
+
+## Phone access (LAN)
+
+Off by default. When the user turns it on (Mac app → Settings → Phone, or `SHEPHRD_LAN=1`), the server opens a **second
+listener** on the Mac's LAN IPv4 address (en0's private address, or `SHEPHRD_LAN_HOST`; never `0.0.0.0` or loopback), port
+`SHEPHRD_LAN_PORT` (default 4849; 3000 and the API port are refused). The localhost listener above and its guard
+(`server/src/http/guard.ts`) are unchanged: the LAN listener does not go through that guard, it has its own, stricter one
+(`server/src/lan/app.ts`). Wire types: `packages/shared/src/lan.ts`. Code: `server/src/lan/`. Client: `mobile/`.
+
+**TLS.** The listener serves HTTPS with a self-signed RSA-2048 certificate made once with the system `openssl`
+(`<dataDir>/lan/{key,cert}.pem`, key 0600). The pairing link carries its SHA-256 (`fp`), and the phone accepts that
+certificate and nothing else (pinning; no CA, no hostname check). If `openssl` fails the listener falls back to plain HTTP
+and reports `tls: false`.
+
+**Every request on the LAN listener**, in order:
+
+1. `Host` must be the bound LAN IP (else 403); any `Origin` header → 403; `OPTIONS` → 403 (no CORS, ever).
+2. `POST /lan/pair` is the only route without a token (below).
+3. Everything else, GETs included, needs `Authorization: Bearer <token>` → else **401** with `WWW-Authenticate: Bearer`,
+   before any routing.
+4. Only these reach the API (the same router instance as localhost); anything else → **404**. Matching is exact and
+   case-sensitive (Express itself routes case-insensitively, so the allowlist must not):
+
+| Method | Path | Same as on localhost |
+|---|---|---|
+| GET | `/api/state` | `FleetState` |
+| GET | `/api/events` | SSE (all event types, read-only) |
+| GET | `/api/workspaces/:id/agent` | Workspace agent state + chat |
+| POST | `/api/workspaces/:id/agent/messages` `{text}` | Message to the Workspace agent |
+| GET | `/api/orchestrators/:id/plan` | `ProjectPlan` |
+| GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt}` for the calling token |
+| GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
+| POST | `/api/workspaces` `{root}` | Opens a Workspace on an existing git repo under home (checks above; never clones or creates) |
+
+The two writes are a message to the Workspace agent and opening a Workspace on a repo that already exists under the
+Mac user's home. Not on the LAN: closing, merging, discarding, spawning Sessions, typing into agents, keys, approvals, the
+playbook, the PA, MCP routes, and every `/api/lan` management route below.
+
+**Pairing.** `POST /lan/pair` `LanPairRequest` `{code, deviceName}` → `LanPairResponse` `{token, deviceId, expiresAt}`; a
+wrong, used or expired code → 401; more than 5 attempts per minute from one address, or 20 overall → 429 with
+`Retry-After: 60`. The code is 10 Crockford base32 characters (50 bits; case, dashes and spaces ignored, O→0, I/L→1),
+single use, valid 5 minutes, one at a time, and burnt after 10 wrong guesses. It is compared by SHA-256 in constant time.
+
+**Tokens.** `<deviceId>.<secret>` (16 hex `.` 43 base64url). The server stores only SHA-256(secret) (`lan_devices` in
+`shephrd.db`) and compares in constant time. Tokens expire after 30 days (`SHEPHRD_LAN_TOKEN_DAYS`). Revoking is final and
+also ends the device's open event stream.
+
+Management, on the **localhost** listener only (behind the guard; writes need `X-Shephrd: 1`):
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/api/lan` | | `LanStatus`: `enabled`, `listening`, `url`, `host`, `port`, `tls`, `fingerprint`, `error`, `pairing` (`{code, expiresAt, link}` or null), `devices[]` (`LanDevice`, newest first, revoked/expired included), `allowlist[]` |
+| PUT | `/api/lan` | `{enabled}` | `LanStatus`. Persisted in `<dataDir>/lan/settings.json`; turning it off closes every LAN connection. |
+| POST | `/api/lan/pairing` | | `LanStatus` with a fresh `pairing` (the old code stops working). 409 while not listening. `link` = `shephrd-mobile://pair?url=<https://ip:port>&code=<code>&fp=<sha-256 hex>`, the QR code's content. |
+| DELETE | `/api/lan/pairing` | | `LanStatus`; cancels the open code. |
+| POST | `/api/lan/devices/:id/revoke` | | `LanStatus`; 404 for an unknown device. |
+
+**Risks (POC).** Anyone holding a valid token can read every Workspace's state and transcripts and message the Workspace
+agent, which can start Sessions that run with bypassed permissions. It can also open a Workspace on any git repo inside
+the Mac user's home, which starts that Workspace's agent there. So treat a paired phone like the Mac's keyboard: revoke
+a lost phone from the Mac. The token lives in the iPhone Keychain (this device only). TLS with pinning protects it on the
+Wi-Fi; on the `tls: false` fallback, anyone on the network can sniff the token, so use that only on a network you trust.
+The address is read when the listener starts, so after the Mac's IP changes, toggle phone access off and on (and pair
+again: the link holds the address). macOS asks once whether node may accept incoming connections (Application Firewall).

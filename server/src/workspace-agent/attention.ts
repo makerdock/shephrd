@@ -10,6 +10,7 @@ import { getRequest, listRequests, requestForSession } from './ledger.ts';
 import { asksUser, markDone, phaseOf, showsCards, stillRunning } from './phase.ts';
 import { closeSession, unsaved } from './sessions.ts';
 import { wasReopened } from './archive.ts';
+import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
 
 /**
  * "Needs you": the right column of the Workspace agent tab. Rebuilt whenever the fleet changes (debounced) and every
@@ -68,7 +69,7 @@ function situation(kind: keyof typeof ASK, key: string, context: string, onReady
         prompt:
           `Write the situation for a "Needs you" card about a coding agent. Exactly two short sentences in plain words, like texting a smart friend: ${ASK[kind]} Keep names, files and PR numbers exact. Use only what the context says. No preamble, no markdown, no lists.\n\n` +
           context,
-        options: { model: 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [] },
+        options: { model: 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [], env: headlessEnv() },
       });
       for await (const m of q) {
         if (m.type === 'result' && m.subtype === 'success') out = m.result.trim();
@@ -88,12 +89,6 @@ function situation(kind: keyof typeof ASK, key: string, context: string, onReady
 const PR_TTL_MS = 90_000;
 /** A Project is auto-closed only after its lead has been quiet this long (so a just-merged PR isn't mid-conversation). */
 const AUTO_CLOSE_QUIET_MS = 60_000;
-/** How often the Workspace agent gets a `[sweep]` of Sessions stuck short of done. */
-const SWEEP_MS = 5 * 60_000;
-/** A Session counts as stuck once its lead has been quiet this long. */
-const STUCK_QUIET_MS = 10 * 60_000;
-/** The same stuck fact is repeated at most this often. */
-const SWEEP_REPEAT_MS = 2 * 3600_000;
 
 const defaultBranches = new Map<string, string>();
 /** The repo's default branch (`origin/HEAD`), else `main`. */
@@ -114,14 +109,18 @@ export async function prInfo(url: string): Promise<AttentionPr | null> {
   if (hit && Date.now() - hit.at < PR_TTL_MS) return hit.pr;
   let pr: AttentionPr | null = null;
   try {
-    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRepository,headRepositoryOwner,baseRefName'], {
+    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRepository,headRepositoryOwner,baseRefName,headRefName,updatedAt'], {
       timeout: 15_000,
       env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' },
     });
     const j = JSON.parse(stdout);
     const checks: { conclusion?: string; state?: string; status?: string }[] = j.statusCheckRollup ?? [];
-    const failing = checks.some((c) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED'].includes(c.conclusion ?? c.state ?? ''));
-    const pending = checks.some((c) => (c.status && c.status !== 'COMPLETED') || c.state === 'PENDING');
+    const isFailing = (c: (typeof checks)[number]) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED'].includes(c.conclusion ?? c.state ?? '');
+    const isPending = (c: (typeof checks)[number]) => (!!c.status && c.status !== 'COMPLETED') || c.state === 'PENDING';
+    const failingCount = checks.filter(isFailing).length;
+    const pendingCount = checks.filter((c) => !isFailing(c) && isPending(c)).length;
+    const failing = failingCount > 0;
+    const pending = pendingCount > 0;
     pr = {
       url,
       number: j.number ?? null,
@@ -135,6 +134,9 @@ export async function prInfo(url: string): Promise<AttentionPr | null> {
       reviewDecision: j.reviewDecision || null,
       mergeable: j.mergeable === 'MERGEABLE' ? true : j.mergeable === 'CONFLICTING' ? false : null,
       base: j.baseRefName ?? null,
+      head: j.headRefName ?? null,
+      checkCounts: checks.length ? { passing: checks.length - failingCount - pendingCount, failing: failingCount, pending: pendingCount } : null,
+      updatedAt: j.updatedAt ? Date.parse(j.updatedAt) || null : null,
     };
   } catch {
     pr = null;
@@ -146,9 +148,16 @@ export async function prInfo(url: string): Promise<AttentionPr | null> {
 /**
  * Squash-merge a PR on the remote — the Workspace agent's `merge_pr`. Merges only an open, non-draft, mergeable PR
  * whose checks pass (or has none); otherwise returns why, so the agent sends its Session to fix it.
+ *
+ * `cwd` is the Workspace root: a PR outside the Workspace's own repo (`scope.ts` `workspaceRepos`) is refused before
+ * `gh` is asked anything, and so is every PR URL when the repo is unknown (no GitHub remote). Without a `cwd` there is
+ * no Workspace to check against, so nothing is merged.
  */
 export async function mergePr(ref: string, cwd?: string): Promise<{ merged: boolean; url?: string; reason?: string; output?: string }> {
   let url = ref.trim();
+  if (!cwd) return { merged: false, reason: 'No Workspace repo to check this PR against; refusing to merge.' };
+  const scope = await workspaceRepos(cwd);
+  if (/^https?:\/\//.test(url) && !prInScope(url, scope)) return { merged: false, url, reason: foreignReason(url, scope) };
   if (!/^https?:\/\//.test(url)) {
     const n = url.replace(/^#/, '');
     try {
@@ -157,6 +166,8 @@ export async function mergePr(ref: string, cwd?: string): Promise<{ merged: bool
       return { merged: false, reason: `Couldn't find PR ${ref}: ${(err as Error).message.slice(0, 200)}` };
     }
   }
+  // A number resolves in the Workspace's checkout, but check the URL gh gave back too.
+  if (!prInScope(url, scope)) return { merged: false, url, reason: foreignReason(url, scope) };
   prCache.delete(url);
   const pr = await prInfo(url);
   if (!pr) return { merged: false, url, reason: 'gh could not read that PR.' };
@@ -173,6 +184,11 @@ export async function mergePr(ref: string, cwd?: string): Promise<{ merged: bool
   } catch (err) {
     return { merged: false, url, reason: (err as Error).message.slice(0, 400) };
   }
+}
+
+function foreignReason(url: string, scope: ReadonlySet<string>): string {
+  const mine = scope.size ? [...scope].join(' or ') : 'unknown (no GitHub remote)';
+  return `Refused: ${url} is in ${prRepo(url) ?? 'another repo'}, not this Workspace's repo (${mine}). Merge it from its own Workspace.`;
 }
 
 const ago = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -212,9 +228,7 @@ export class Attention {
     });
     fleet.on('agent-status', (e: { orchestrator: Orchestrator; agent: Agent; from: AgentStatus; to: AgentStatus }) => this.onStatus(e));
     setInterval(() => this.soon(), 60_000);
-    const sweep = () => void this.sweep().catch((err) => console.error('[attention] sweep failed:', (err as Error).message));
-    setInterval(sweep, SWEEP_MS);
-    setTimeout(sweep, 30_000);
+    // The old `[sweep]` of stuck Sessions is gone: the Session health check (health.ts, a built-in reminder) replaced it.
     this.soon();
   }
 
@@ -282,7 +296,7 @@ export class Attention {
     if (o.needsYou || o.status === 'working' || stillRunning(o) || this.autoCloseTried.has(o.id) || wasReopened(o.id)) return;
     const lead = o.agents.find((a) => a.paneId === o.leadPaneId);
     if (lead && Date.now() - lead.lastActivityAt < AUTO_CLOSE_QUIET_MS) return;
-    const prs = (await Promise.all((await this.prUrls(o)).map((u) => prInfo(u)))).filter((p): p is AttentionPr => !!p);
+    const prs = await this.prsOf(o);
     if (!prs.length || prs.some((p) => p.state === 'open' || p.state === 'draft')) return;
     const merged = prs.filter((p) => p.state === 'merged');
     const main = await defaultBranch(this.fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null);
@@ -309,50 +323,28 @@ export class Attention {
   }
 
   /**
-   * Ship it or drop it: every few minutes, tell each Workspace agent which Projects and Sessions are stuck short of
-   * done — quiet, nothing running, and either work that isn't in a PR, a PR with failing checks or conflicts, a draft,
-   * or a green PR waiting to merge. The agent acts on each (its role says how). A fact is sent once, again only after
-   * `SWEEP_REPEAT_MS` or when it changes.
+   * Ship it or drop it: what the Session health check (health.ts) reads about a Project or Session's delivery — its
+   * linked PRs (`gh pr view`), the unsaved work in its own worktree (`unsaved()`; the primary checkout is never counted),
+   * and the question a blocked lead or Worker is asking (the parsed prompt), when there is one.
    */
-  private swept = new Map<string, { fact: string; at: number }>();
-  private async sweep() {
-    for (const ws of this.fleet.state.workspaces) {
-      const facts: string[] = [];
-      for (const o of ws.orchestrators) {
-        if (o.level !== 'project' || o.needsYou || o.status === 'working' || stillRunning(o)) continue;
-        const lead = o.agents.find((a) => a.paneId === o.leadPaneId);
-        if (lead && Date.now() - lead.lastActivityAt < STUCK_QUIET_MS) continue;
-        const prs = (await Promise.all((await this.prUrls(o)).map((u) => prInfo(u)))).filter((p): p is AttentionPr => !!p);
-        const open = prs.filter((p) => p.state === 'open' || p.state === 'draft');
-        const name = `"${o.name}" [${o.id}]`;
-        let fact: string | null = null;
-        if (open.length) {
-          const p = open[0]!;
-          const pr = `PR #${p.number ?? p.url}`;
-          if (p.state === 'draft') fact = `${name}: ${pr} is a draft — have it finish and mark it ready.`;
-          else if (p.checks === 'failing') fact = `${name}: ${pr} has failing checks — send it to fix them.`;
-          else if (p.mergeable === false) fact = `${name}: ${pr} conflicts with ${p.base ?? 'main'} — send it to rebase and push.`;
-          else if (p.checks !== 'pending' && p.mergeable === true) fact = `${name}: ${pr} is green and mergeable — merge_pr it unless something in the session says to wait.`;
-        } else {
-          const root = ws.root;
-          const wt = o.session?.path && root && o.session.path !== root ? o.session.path : null;
-          const dirty = wt ? await unsaved(wt) : [];
-          const work = dirty.filter((d) => d !== 'branch not pushed' || prs.length === 0);
-          if (work.length) fact = `${name}: ${work.join(', ')} and no open PR — get it committed, pushed and PR'd, or close_session with discard if it's abandoned.`;
-          else if (!prs.length && lead && Date.now() - lead.lastActivityAt > 6 * STUCK_QUIET_MS)
-            fact = `${name}: idle for over an hour with nothing to ship — nudge it to finish, or close it.`;
-        }
-        if (!fact) {
-          this.swept.delete(o.id);
-          continue;
-        }
-        const last = this.swept.get(o.id);
-        if (last && last.fact === fact && Date.now() - last.at < SWEEP_REPEAT_MS) continue;
-        this.swept.set(o.id, { fact, at: Date.now() });
-        facts.push(fact);
-      }
-      if (facts.length) this.agents.get(ws.id).report(`[sweep] Stuck short of done — act on each:\n${facts.map((f) => `- ${f}`).join('\n')}`);
+  async shipFacts(o: Orchestrator): Promise<{ prs: AttentionPr[]; unsaved: string[]; prompt: string | null }> {
+    const prs = await this.prsOf(o);
+    const root = this.fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null;
+    const wt = o.session?.path && root && o.session.path !== root ? o.session.path : null;
+    const dirty = wt ? await unsaved(wt) : [];
+    let prompt: string | null = null;
+    if (o.needsYou) {
+      const lead = o.agents[0];
+      const blockedPane = lead?.status === 'blocked' ? lead.paneId : (o.spawned.find((w) => w.status === 'blocked')?.paneId ?? null);
+      const parsed = blockedPane && this.fleet.channel(blockedPane) ? await this.prompts.prompt(blockedPane).catch(() => null) : null;
+      prompt = parsed?.status === 'ready' ? (parsed.prompt?.question ?? null) : null;
     }
+    return { prs, unsaved: dirty, prompt };
+  }
+
+  /** Every PR linked to a Project or Session that `gh` could read. */
+  private async prsOf(o: Orchestrator): Promise<AttentionPr[]> {
+    return (await Promise.all((await this.prUrls(o)).map((u) => prInfo(u)))).filter((p): p is AttentionPr => !!p);
   }
 
   dismiss(id: string): boolean {
@@ -371,6 +363,10 @@ export class Attention {
   async merge(id: string): Promise<string> {
     const item = [...this.items.values()].flat().find((i) => i.id === id);
     if (!item?.pr) throw new Error('not a PR item');
+    const ws = [...this.items.entries()].find(([, list]) => list.includes(item))?.[0];
+    const root = this.fleet.state.workspaces.find((w) => w.id === ws)?.root ?? null;
+    const scope = await workspaceRepos(root);
+    if (!prInScope(item.pr.url, scope)) throw new Error(foreignReason(item.pr.url, scope));
     const method = process.env.SHEPHRD_MERGE_METHOD ?? 'squash';
     const { stdout, stderr } = await run('gh', ['pr', 'merge', item.pr.url, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
     prCache.delete(item.pr.url);
@@ -378,8 +374,19 @@ export class Attention {
     return (stdout || stderr).trim();
   }
 
-  /** Every PR linked to a Project or Session: its ledger request, its reported plan, or a PR its transcript opened or mentions. */
+  /**
+   * Every PR linked to a Project or Session: its ledger request, its reported plan, or a PR its transcript opened or
+   * mentions — and only those in its Workspace's own repo (`scope.ts`). A transcript or plan can name any PR (a tab
+   * relaying another Workspace's Sessions), so every source is filtered, and a repo with no GitHub remote has none.
+   */
   private async prUrls(o: Orchestrator): Promise<string[]> {
+    const root = this.fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null;
+    const scope = await workspaceRepos(root);
+    return (await this.linkedPrUrls(o)).filter((u) => prInScope(u, scope));
+  }
+
+  /** Every PR URL a Project or Session mentions, from any source, before scoping. */
+  private async linkedPrUrls(o: Orchestrator): Promise<string[]> {
     const urls: string[] = [];
     const req = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
     for (const p of req?.prs ?? []) urls.push(p.url);

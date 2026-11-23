@@ -34,6 +34,11 @@ export interface Todo {
   pr: number | null;
   /** Right-aligned meta: "12m", "Queued", "3m". */
   meta: string | null;
+  /**
+   * When a `report_plan` first marked it `merged` (server-stamped, kept across repeat reports, cleared if it leaves
+   * `merged`). Absent on plans stored before completion times.
+   */
+  completedAt?: number | null;
 }
 
 export interface Wave {
@@ -45,6 +50,8 @@ export interface Wave {
   /** "Starts when wave 3 merges". */
   note: string | null;
   todos: Todo[];
+  /** When a report first marked the wave `merged` (same rules as `Todo.completedAt`). */
+  completedAt?: number | null;
 }
 
 export interface PullRequest {
@@ -78,6 +85,22 @@ export interface ProjectPlan {
   finalPr: PullRequest | null;
   startedAt: number | null;
   updatedAt: number;
+  /** When a report first set `status: done` (same rules as `Todo.completedAt`). */
+  completedAt?: number | null;
+}
+
+/**
+ * A Project or Session as an item of the Workspace's todo list (the right column of the Workspace agent tab). Kept in
+ * `shephrd.db` by tab id (`server/src/store/list-items.ts`), so it outlives the tab: a done item stays in the list,
+ * checked, until you archive it, even after its tab was closed automatically.
+ */
+export interface ListItemFields {
+  /** When it became done (its plan reported `done`, its run was judged done, or it was closed). Recorded once; cleared if it starts working again. */
+  completedAt?: number | null;
+  /** When you archived it (it moves to the Archived section); null while it is in the list. */
+  archivedAt?: number | null;
+  /** Done / total of its children: plan todos (merged = done), else its live Workers. */
+  progress?: { done: number; total: number };
 }
 
 // ---- Calendar: meetings with agents --------------------------------------------
@@ -178,7 +201,9 @@ export type ShephrdEvent =
   | { type: 'request'; request: RequestRecord }
   | { type: 'plan'; plan: ProjectPlan }
   | { type: 'meetings'; meetings: Meeting[] }
-  | { type: 'alignment'; alignment: Alignment };
+  | { type: 'alignment'; alignment: Alignment }
+  /** A playbook changed (global when `workspaceId` is null): re-fetch `GET /api/playbook`. */
+  | { type: 'playbook'; workspaceId: string | null };
 
 // ---- Workspace agent (Claude Agent SDK, one per Workspace) ---------------------------
 
@@ -273,6 +298,12 @@ export interface AttentionPr {
   mergeable: boolean | null;
   /** The branch it merges into (`main`). */
   base?: string | null;
+  /** The branch it merges from. */
+  head?: string | null;
+  /** Checks by outcome, or null when there are no checks. `checks` is the summary of these. */
+  checkCounts?: { passing: number; failing: number; pending: number } | null;
+  /** Last update on GitHub, ms epoch. */
+  updatedAt?: number | null;
 }
 
 // ---- Closed Sessions: closing is reversible ----------------------------------------------
@@ -307,6 +338,11 @@ export interface ClosedSession {
   /** Closed automatically (its PRs merged to main). */
   auto: boolean;
   closedAt: number;
+  /** Its list item (closing counts as done), and the last plan it reported so its sub-todos still show. */
+  completedAt?: number | null;
+  archivedAt?: number | null;
+  progress?: { done: number; total: number };
+  plan?: ProjectPlan | null;
 }
 
 /**
@@ -353,4 +389,54 @@ export interface Routine {
   createdBy: string;
   checks: number;
   last: { at: number; answer: boolean; why: string; fingerprint: string | null } | null;
+}
+
+// ---- Reminders: time-triggered check-ins (the Routine's time-based sibling) ----------------
+
+/** When a reminder fires. `once` at an instant; `every` a fixed interval; `cron` five fields in the reminder's timezone. */
+export type ReminderSchedule =
+  | { kind: 'once'; at: number }
+  | { kind: 'every'; everyMs: number }
+  | { kind: 'cron'; expr: string };
+
+/**
+ * A time-triggered check-in. When due, the Workspace agent gets `[reminder] <title>: <task>` through the same path as
+ * `[report]`. `builtin: 'health'` is the Session health check, one per Workspace.
+ */
+export interface Reminder {
+  /** "rm-xxxxxxxx" */
+  id: string;
+  workspaceId: string;
+  /** The Session/Project it is about; null for the Workspace. Delivery always goes to the Workspace agent. */
+  orchestratorId: string | null;
+  title: string;
+  /** What the Workspace agent should do when it fires. */
+  task: string;
+  /** The schedule as written: "3d", "tomorrow 9am", "every weekday at 10am", "0 10 * * 1-5". */
+  when: string;
+  schedule: ReminderSchedule;
+  /** IANA timezone the schedule is read in. */
+  timezone: string;
+  /** `health`: the built-in Session health check (one per Workspace). null for agent/user reminders. */
+  builtin: 'health' | null;
+  /** false = paused (only the built-in can be paused; cancelling it pauses it). */
+  enabled: boolean;
+  status: 'active' | 'done' | 'cancelled';
+  /** Next fire time; null when done, cancelled or paused. */
+  nextAt: number | null;
+  lastAt: number | null;
+  runs: number;
+  /** One line about the last run ("3 moving · 1 stuck · 1 waiting on you"), or null. */
+  lastResult: string | null;
+  createdAt: number;
+  /** `workspace agent`, `user` (the app), `shephrd` (built-in), or a pane id. */
+  createdBy: string;
+}
+
+/** `GET /workspaces/:id/scheduled`: what the app's "Scheduled" section shows. */
+export interface ScheduledItems {
+  /** Active reminders (the paused built-in included), soonest first; paused/null nextAt last. */
+  reminders: Reminder[];
+  /** Active routines, soonest first. */
+  routines: Routine[];
 }

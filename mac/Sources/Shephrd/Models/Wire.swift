@@ -171,6 +171,11 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     var session: SessionInfo?
     /// Whose turn it is (server `workspace-agent/phase.ts`). Absent on older servers.
     var phase: SessionPhase?
+    /// Its todo-list item (`ListItemFields`, server `store/list-items.ts`): when it became done, when you archived it,
+    /// and done/total of its children. Absent on older servers.
+    var completedAt: Double?
+    var archivedAt: Double?
+    var progress: ItemProgress?
 
     var isWorkspaceAgent: Bool { level == .workspace }
     var lead: Agent? { agents.first }
@@ -208,6 +213,8 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     var workspaceAgent: WorkspaceAgentState?
     /// Recently closed Projects and Sessions, newest first. Reopenable: same folder, same agent conversation.
     @DefaultEmpty var closedSessions: [ClosedSession] = []
+    /// Reminders and routines for the "Scheduled" section (absent on older servers).
+    var scheduled: ScheduledItems?
     var profile: WorkspaceProfile?
 
     var displayName: String { profile?.name ?? name }
@@ -218,6 +225,29 @@ struct FleetState: Codable, Hashable, Sendable {
     var herdrVersion: String?
     @DefaultEmpty var workspaces: [Workspace] = []
     var updatedAt: Double?
+}
+
+/// `GET /workspaces/known` (packages/shared `workspaces.ts`): repos that had a Workspace and aren't open now.
+struct KnownWorkspace: Codable, Hashable, Identifiable, Sendable {
+    var root: String
+    var name: String
+    var lastSeenAt: Double
+    var id: String { root }
+}
+
+struct KnownWorkspaces: Codable, Hashable, Sendable {
+    @DefaultEmpty var known: [KnownWorkspace] = []
+    var home: String
+}
+
+/// `POST /workspaces`: opens a Workspace on an existing git repo under home (`~/…` or absolute). Nothing is cloned.
+struct OpenWorkspaceRequest: Codable, Hashable, Sendable {
+    var root: String
+}
+
+struct OpenWorkspaceResult: Codable, Hashable, Sendable {
+    var workspaceId: String
+    var root: String
 }
 
 enum ChatRole: String, LenientEnum {
@@ -304,6 +334,8 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     var ts: Double
     var tools: [ToolCall]?
     var prUrl: String?
+    /// `text` split into markdown and validated rich UI blocks (RichUI.swift); nil when the text has none.
+    var rich: [RichSegment]?
 }
 
 enum ChannelContent: Decodable, Hashable, Sendable {
@@ -440,6 +472,18 @@ struct AttentionPr: Codable, Hashable, Sendable {
     var mergeable: Bool?
     /// The branch it merges into.
     var base: String?
+    /// The branch it merges from.
+    var head: String? = nil
+    /// Checks by outcome; nil when there are no checks (`checks` summarises these).
+    var checkCounts: CheckCounts? = nil
+    /// Last update on GitHub, ms epoch.
+    var updatedAt: Double? = nil
+
+    struct CheckCounts: Codable, Hashable, Sendable {
+        var passing: Int
+        var failing: Int
+        var pending: Int
+    }
 }
 
 /// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.
@@ -464,6 +508,224 @@ struct ClosedSession: Codable, Hashable, Identifiable, Sendable {
     /// Closed automatically, because its PR merged to main.
     var auto: Bool
     var closedAt: Double
+    /// Its todo-list item: closing counts as done. `plan` is the last one it reported, so its sub-todos still show.
+    var completedAt: Double?
+    var archivedAt: Double?
+    var progress: ItemProgress?
+    var plan: ProjectPlan?
+}
+
+/// Done / total of a list item's children (plan todos, else live Workers).
+struct ItemProgress: Codable, Hashable, Sendable {
+    var done: Int
+    var total: Int
+}
+
+/// `ClosePreviewFacts` (packages/shared): what closing a tab would stop or drop, from real state, never the model.
+struct ClosePreviewFacts: Codable, Hashable, Sendable {
+    var branch: String?
+    /// Uncommitted files in the Session's worktree (0 outside a worktree).
+    var uncommitted: Int
+    /// Commits not on the upstream, or on no remote when there is none.
+    var unpushed: Int
+    /// Live Workers (working or waiting); closing stops them.
+    var workers: Int
+    /// The reported plan while under way ("Share links: running, 3/8 merged").
+    var plan: String?
+    var working: Bool
+    var waiting: Bool
+    var gitRead: Bool
+}
+
+enum ClosePreviewSummaryStatus: String, LenientEnum {
+    case ready, timeout, failed, skipped, unknown
+    static let unknownCase = ClosePreviewSummaryStatus.unknown
+}
+
+/// `GET /sessions/:id/close-preview`: `active` → confirm first; `lossy` → only "Close & discard" is offered.
+struct ClosePreview: Codable, Hashable, Sendable {
+    var orchestratorId: String
+    var active: Bool
+    @DefaultEmpty var reasons: [String] = []
+    var facts: ClosePreviewFacts
+    var lossy: Bool
+    /// 2–4 plain lines from the cheap model, when `summaryStatus == .ready`.
+    var summary: String?
+    var summaryStatus: ClosePreviewSummaryStatus
+    var checkedAt: Double
+}
+
+/// `POST /sessions/:id/close` → `CloseSessionResult`. `preview` is set when the tab became active since you looked.
+struct CloseSessionResult: Codable, Hashable, Sendable {
+    var closed: Bool
+    var reason: String?
+    var closedId: String?
+    var removedWorktree: Bool
+    var stoppedWorkers: Int
+    var preview: ClosePreview?
+}
+
+// MARK: - Scheduled: reminders and routines (shephrd.ts)
+
+/// When a reminder fires (`ReminderSchedule`), discriminated by `kind`. Unknown kinds decode as `.unknown`.
+enum ReminderSchedule: Codable, Hashable, Sendable {
+    /// Fires once at this instant (ms epoch).
+    case once(at: Double)
+    /// Fires every `everyMs` milliseconds.
+    case every(everyMs: Double)
+    /// Five cron fields, read in the reminder's timezone.
+    case cron(expr: String)
+    case unknown(String)
+
+    private enum Keys: String, CodingKey { case kind, at, everyMs, expr }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        func d(_ k: Keys) -> Double? { (try? c.decodeIfPresent(Double.self, forKey: k)) ?? nil }
+        let kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
+        switch kind {
+        case "once": self = .once(at: d(.at) ?? 0)
+        case "every": self = .every(everyMs: d(.everyMs) ?? 0)
+        case "cron": self = .cron(expr: ((try? c.decodeIfPresent(String.self, forKey: .expr)) ?? nil) ?? "")
+        default: self = .unknown(kind)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .once(let at): try c.encode("once", forKey: .kind); try c.encode(at, forKey: .at)
+        case .every(let ms): try c.encode("every", forKey: .kind); try c.encode(ms, forKey: .everyMs)
+        case .cron(let expr): try c.encode("cron", forKey: .kind); try c.encode(expr, forKey: .expr)
+        case .unknown(let kind): try c.encode(kind, forKey: .kind)
+        }
+    }
+
+    /// `every` and `cron` repeat; `once` (and an unknown kind) does not.
+    var isRecurring: Bool {
+        switch self {
+        case .every, .cron: true
+        case .once, .unknown: false
+        }
+    }
+}
+
+enum ReminderStatus: String, LenientEnum {
+    case active, done, cancelled, unknown
+    static let unknownCase = ReminderStatus.unknown
+}
+
+/// Which built-in a reminder is (`Reminder.builtin`); nil for agent/user reminders.
+enum ReminderBuiltin: String, LenientEnum {
+    /// The Session health check, one per Workspace.
+    case health, unknown
+    static let unknownCase = ReminderBuiltin.unknown
+}
+
+/// A time-triggered check-in (`Reminder` in packages/shared). When due, the Workspace agent gets `[reminder] …`.
+struct Reminder: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var workspaceId: String
+    /// The Session/Project it is about; nil for the Workspace.
+    var orchestratorId: String?
+    var title: String
+    /// What the Workspace agent should do when it fires.
+    var task: String
+    /// The schedule as written ("3d", "every weekday at 10am").
+    var when: String
+    var schedule: ReminderSchedule
+    /// IANA timezone the schedule is read in.
+    var timezone: String
+    var builtin: ReminderBuiltin?
+    /// false = paused (only the built-in can be paused).
+    var enabled: Bool
+    var status: ReminderStatus
+    /// Next fire time; nil when done, cancelled or paused.
+    var nextAt: Double?
+    var lastAt: Double?
+    var runs: Int
+    /// One line about the last run, or nil.
+    var lastResult: String?
+    var createdAt: Double
+    /// `workspace agent`, `user`, `shephrd` (built-in), or a pane id.
+    var createdBy: String
+
+    var isRecurring: Bool { schedule.isRecurring }
+    var isHealthCheck: Bool { builtin == .health }
+    var nextDate: Date? { nextAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
+    var lastDate: Date? { lastAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
+}
+
+/// What a routine checks (`Routine.check`), discriminated by `kind`. Unknown kinds decode as `.unknown`.
+enum RoutineCheck: Codable, Hashable, Sendable {
+    /// Needs no model: true once the PR merged.
+    case prMerged(prUrl: String)
+    /// One cheap model call that answers true or false.
+    case question(String)
+    case unknown(String)
+
+    private enum Keys: String, CodingKey { case kind, prUrl, question }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        func s(_ k: Keys) -> String { ((try? c.decodeIfPresent(String.self, forKey: k)) ?? nil) ?? "" }
+        let kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
+        switch kind {
+        case "pr-merged": self = .prMerged(prUrl: s(.prUrl))
+        case "question": self = .question(s(.question))
+        default: self = .unknown(kind)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .prMerged(let url): try c.encode("pr-merged", forKey: .kind); try c.encode(url, forKey: .prUrl)
+        case .question(let q): try c.encode("question", forKey: .kind); try c.encode(q, forKey: .question)
+        case .unknown(let kind): try c.encode(kind, forKey: .kind)
+        }
+    }
+}
+
+enum RoutineStatus: String, LenientEnum {
+    case active, fired, expired, cancelled, unknown
+    static let unknownCase = RoutineStatus.unknown
+}
+
+/// A yes/no check re-run until true (`Routine` in packages/shared; server/src/workspace-agent/routines.ts).
+struct Routine: Codable, Hashable, Identifiable, Sendable {
+    /// The last time the check ran.
+    struct LastCheck: Codable, Hashable, Sendable {
+        var at: Double
+        var answer: Bool
+        var why: String
+        var fingerprint: String?
+    }
+    var id: String
+    var workspaceId: String
+    /// The Project it watches; nil for a Workspace-wide question.
+    var orchestratorId: String?
+    var title: String
+    var check: RoutineCheck
+    var everyMs: Double
+    var expiresAt: Double
+    var status: RoutineStatus
+    var nextAt: Double
+    var createdAt: Double
+    /// `workspace agent`, or the pane id of the Project agent that added it.
+    var createdBy: String
+    var checks: Int
+    var last: LastCheck?
+
+    var nextDate: Date { Date(timeIntervalSince1970: nextAt / 1000) }
+}
+
+/// `GET /workspaces/:id/scheduled`, and `Workspace.scheduled`: what the "Scheduled" section shows.
+struct ScheduledItems: Codable, Hashable, Sendable {
+    /// Active reminders (the paused built-in included), soonest first; paused last.
+    @DefaultEmpty var reminders: [Reminder] = []
+    /// Active routines, soonest first.
+    @DefaultEmpty var routines: [Routine] = []
 }
 
 struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
@@ -548,6 +810,8 @@ struct Todo: Codable, Hashable, Identifiable, Sendable {
     var paneId: String?
     var pr: Int?
     var meta: String?
+    /// When a report first marked it merged (server-stamped).
+    var completedAt: Double?
 }
 
 enum WaveStatus: String, LenientEnum {
@@ -561,6 +825,7 @@ struct Wave: Codable, Hashable, Identifiable, Sendable {
     var status: WaveStatus
     var note: String?
     @DefaultEmpty var todos: [Todo] = []
+    var completedAt: Double?
     var id: Int { n }
 }
 
@@ -598,6 +863,7 @@ struct ProjectPlan: Codable, Hashable, Sendable {
     var finalPr: PullRequest?
     var startedAt: Double?
     var updatedAt: Double?
+    var completedAt: Double?
 
     var allTodos: [Todo] { waves.flatMap(\.todos) }
     var doneCount: Int { allTodos.filter { $0.status == .merged }.count }
@@ -694,6 +960,72 @@ struct WorkerContent: Decodable, Hashable, Identifiable, Sendable {
     var id: String { paneId }
 }
 
+// MARK: - Workspace agent playbook (playbook.ts)
+
+/// `global` playbook, or one Workspace's override layered on top of it.
+enum PlaybookScope: String, LenientEnum {
+    case global, workspace, unknown
+    static let unknownCase = PlaybookScope.unknown
+}
+
+/// What one playbook change did. `undo` is only recorded by `POST /playbook/undo`, never sent in a `PlaybookEdit`.
+enum PlaybookOp: String, LenientEnum {
+    case replace, setSection = "set-section", appendRule = "append-rule", removeRule = "remove-rule", reset, undo, unknown
+    static let unknownCase = PlaybookOp.unknown
+}
+
+/// Who made a playbook change.
+enum PlaybookAuthor: String, LenientEnum {
+    case user, agent, unknown
+    static let unknownCase = PlaybookAuthor.unknown
+}
+
+/// One recorded edit of a playbook file. `before`/`after` are the full file text; nil means the file didn't exist.
+struct PlaybookChange: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var at: Double
+    var scope: PlaybookScope
+    var workspaceId: String?
+    var op: PlaybookOp
+    var section: String?
+    var rule: String?
+    var reason: String
+    var by: PlaybookAuthor
+    var before: String?
+    var after: String?
+    var undoneBy: String?
+}
+
+/// `GET /playbook?workspaceId=`: the playbook as one Workspace's agent sees it. `history` is newest first (max 50).
+struct PlaybookView: Codable, Hashable, Sendable {
+    var workspaceId: String?
+    var global: String
+    var workspace: String?
+    var effective: String
+    var defaultText: String
+    @DefaultEmpty var history: [PlaybookChange] = []
+}
+
+/// `PUT /playbook`: one edit (any op except `undo`). `workspaceId` is required when `scope` is `workspace`.
+struct PlaybookEdit: Encodable, Sendable {
+    var scope: PlaybookScope
+    var workspaceId: String?
+    var op: PlaybookOp
+    var text: String?
+    var section: String?
+    var body: String?
+    var rule: String?
+    var reason: String
+    var by: PlaybookAuthor?
+}
+
+/// What `PUT /playbook` and `POST /playbook/undo` return. `change` is nil when the edit changed nothing.
+struct PlaybookEditResult: Decodable, Sendable {
+    var view: PlaybookView
+    var change: PlaybookChange?
+    var removed: [String]?
+}
+
 // MARK: - Server-Sent Events
 
 enum ServerEvent: Decodable, Sendable {
@@ -706,7 +1038,9 @@ enum ServerEvent: Decodable, Sendable {
     case workspaceAgent(WorkspaceAgentState)
     case attention(workspaceId: String, items: [AttentionItem])
     case request(RequestRecord)
-    /// Any type this build doesn't know (the PA's events, future ones). Ignored.
+    /// A playbook change was recorded (`workspaceId` nil for the global playbook): the open Playbook sheet re-reads it.
+    case playbook(workspaceId: String?)
+    /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
     private enum Keys: String, CodingKey { case type, state, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request }
@@ -730,6 +1064,7 @@ enum ServerEvent: Decodable, Sendable {
         case "attention":
             self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items))
         case "request": self = .request(try c.decode(RequestRecord.self, forKey: .request))
+        case "playbook": self = .playbook(workspaceId: try c.decodeIfPresent(String.self, forKey: .workspaceId))
         default: self = .unknown(type)
         }
     }

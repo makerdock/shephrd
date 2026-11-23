@@ -5,6 +5,9 @@ import { config } from './config.ts';
 import { Fleet } from './fleet.ts';
 import { localOnly } from './http/guard.ts';
 import { apiRouter } from './http/routes.ts';
+import { LanListener } from './lan/listener.ts';
+import { lanRouter } from './lan/routes.ts';
+import { db } from './store/db.ts';
 
 const fleet = new Fleet();
 fleet.setMaxListeners(100);
@@ -13,7 +16,12 @@ fleet.start();
 const app = express();
 app.disable('x-powered-by');
 app.use(localOnly);
-app.use('/api', apiRouter(fleet));
+// One API router instance, shared with the opt-in LAN listener (phone access), which reaches it only through its own
+// token check and route allowlist (lan/app.ts). Its management routes live on this listener only.
+const api = apiRouter(fleet);
+const lan = new LanListener({ api, db, dir: path.join(config.dataDir, 'lan'), localPort: config.port });
+app.use('/api/lan', lanRouter(lan));
+app.use('/api', api);
 
 // Serve the built PWA when it exists (production / installed mode).
 if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
@@ -36,4 +44,5 @@ if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
 
 app.listen(config.port, config.host, () => {
   console.log(`[shephrd] listening on http://localhost:${config.port}  (herdr socket: ${config.herdrSocket})`);
+  void lan.init();
 });

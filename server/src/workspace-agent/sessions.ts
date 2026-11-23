@@ -3,16 +3,19 @@ import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import type { ClosedSession, Orchestrator, RequestRecord, TabAgentKind, WorkKind, Workspace } from '@shephrd/shared';
+import type { ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, TabAgentKind, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
-import { closeTab, createTab, deliverWhenReady, getSnapshot, promptAgent, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
+import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, promptAgent, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
 import { locateOptions } from '../prompts/answer.ts';
 import { BRANCH_TOKEN, KIND_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
+import { type UnsavedFacts, describeUnsaved, previewFacts, summaryPrompt, withSummary } from '../tabs/close-preview.ts';
 import { getRequest, newRequest, remember, saveRequest } from './ledger.ts';
-import { markActed } from './phase.ts';
+import { markActed, stillRunning } from './phase.ts';
 import { recordClosed, setWorktreeKept } from './archive.ts';
+import type { Activity } from './activity.ts';
+import { askHaiku } from './cheap-model.ts';
 
 /**
  * Sessions: the herdr work the Workspace agent spawns, routes to and closes. A Session is a new tab in its Workspace's own
@@ -204,18 +207,36 @@ export type CloseOutcome =
   | { closed: false; reason: string };
 
 /**
- * Why a worktree can't be removed without losing something: uncommitted files, or commits not on its upstream (no
- * upstream at all counts). Empty means it is safe to remove — everything is on the remote.
+ * Why a worktree can't be removed without losing something: uncommitted files, or commits not on its upstream. With no
+ * upstream, the commits on no remote and no other branch count (a fresh branch with nothing of its own is safe). Empty
+ * means it is safe to remove — everything is on the remote.
  */
 export async function unsaved(checkout: string): Promise<string[]> {
-  const out: string[] = [];
-  const status = await run('git', ['-C', checkout, 'status', '--porcelain'], { timeout: 15_000 }).then((r) => r.stdout.trim(), () => null);
-  if (status === null) return ['not a readable git checkout'];
-  if (status) out.push(`${status.split('\n').length} uncommitted file${status.split('\n').length === 1 ? '' : 's'}`);
-  const ahead = await run('git', ['-C', checkout, 'rev-list', '--count', '@{u}..HEAD'], { timeout: 15_000 }).then((r) => Number(r.stdout.trim()), () => null);
-  if (ahead === null) out.push('branch not pushed');
-  else if (ahead > 0) out.push(`${ahead} unpushed commit${ahead === 1 ? '' : 's'}`);
-  return out;
+  return describeUnsaved(await unsavedFacts(checkout));
+}
+
+/** `unsaved` as numbers, for the close button's facts (`tabs/close-preview.ts`). */
+export async function unsavedFacts(checkout: string): Promise<UnsavedFacts> {
+  const git = (...args: string[]) => run('git', ['-C', checkout, ...args], { timeout: 15_000 }).then((r) => r.stdout.trim(), () => null);
+  const status = await git('status', '--porcelain');
+  if (status === null) return { readable: false, uncommitted: 0, unpushed: 0, noUpstream: false };
+  const uncommitted = status ? status.split('\n').length : 0;
+  const ahead = await git('rev-list', '--count', '@{u}..HEAD');
+  if (ahead !== null) return { readable: true, uncommitted, unpushed: Number(ahead) || 0, noUpstream: false };
+  const branch = await git('rev-parse', '--abbrev-ref', 'HEAD');
+  // `--exclude` before `--branches` takes the short branch name (not `refs/heads/…`).
+  const own = await git('rev-list', '--count', 'HEAD', '--not', ...(branch && branch !== 'HEAD' ? [`--exclude=${branch}`] : []), '--branches', '--remotes');
+  // Unreadable count: assume something is unpushed rather than call it safe.
+  return { readable: true, uncommitted, unpushed: own === null ? 1 : Number(own) || 0, noUpstream: true };
+}
+
+/** Where a Project or Session lives, as closing sees it: its lead, its checkout, and whether that is its own worktree. */
+function closeTarget(fleet: Fleet, o: Orchestrator) {
+  const lead = o.agents.find((a) => a.paneId === o.leadPaneId) ?? o.agents[0];
+  const root = fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null;
+  const cwd = o.session?.path || lead?.cwd || root || '';
+  const isWorktree = !!(o.session?.branch && o.session.path && root && path.resolve(o.session.path) !== path.resolve(root));
+  return { lead, root, cwd, isWorktree };
 }
 
 /**
@@ -227,7 +248,8 @@ export async function unsaved(checkout: string): Promise<string[]> {
  *   (`kept` says why) and reopening picks it up as it was. The primary checkout is never touched.
  * - Now: work is never parked. With uncommitted or unpushed work it refuses (the Workspace agent gets it committed
  *   and PR'd first) unless `discard`, which force-removes the worktree; committed work stays on its local branch.
- * - It refuses only while the agent is mid-turn (closing would cut it off).
+ * - It refuses only while the agent is mid-turn (closing would cut it off), unless `stop`: you chose to stop it from the
+ *   app's close button (`closeFromApp`).
  *
  * Before closing became reversible: "Close a Session (or Project) tab once its request is done. The Close check runs
  * first; any `warn` finding (uncommitted or unpushed work, an open PR, a working agent) stops it unless `force`. A
@@ -236,13 +258,10 @@ export async function unsaved(checkout: string): Promise<string[]> {
 export async function closeSession(
   fleet: Fleet,
   o: Orchestrator,
-  opts: { reason: string; auto?: boolean; prs?: ClosedSession['prs']; discard?: boolean },
+  opts: { reason: string; auto?: boolean; prs?: ClosedSession['prs']; discard?: boolean; stop?: boolean },
 ): Promise<CloseOutcome> {
-  const lead = o.agents.find((a) => a.paneId === o.leadPaneId) ?? o.agents[0];
-  if (lead?.status === 'working') return { closed: false, reason: `"${o.name}" is working right now; closing would cut it off.` };
-  const root = fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null;
-  const cwd = o.session?.path || lead?.cwd || root || '';
-  const isWorktree = !!(o.session?.branch && o.session.path && root && path.resolve(o.session.path) !== path.resolve(root));
+  const { lead, root, cwd, isWorktree } = closeTarget(fleet, o);
+  if (lead?.status === 'working' && !opts.stop) return { closed: false, reason: `"${o.name}" is working right now; closing would cut it off.` };
   const unsavedWork = isWorktree ? await unsaved(cwd) : [];
   // Work is never parked: unsaved work gets committed and PR'd first, or dropped on purpose (`discard`).
   if (unsavedWork.length && !opts.discard) {
@@ -293,6 +312,85 @@ export async function closeSession(
     remember({ kind: 'note', ref: req.id, workspaceId: req.workspaceId, text: `Session "${o.name}" closed${opts.auto ? ' automatically' : ''} (${opts.reason}); request ${req.id} is ${req.status}.` });
   }
   return { closed: true, closedId, removedWorktree, kept };
+}
+
+/**
+ * What a model reads about a Session: its state, plan, live activity and recent conversation. Also the change
+ * fingerprint. Routines' `question` checks and the close button's summary both read this.
+ */
+export async function sessionContext(fleet: Fleet, activity: Activity, o: Orchestrator) {
+  const transcript = (await readAgentText(fleet, o.leadPaneId, 16)).slice(-6000);
+  const todos = o.plan?.waves.flatMap((w) => w.todos) ?? [];
+  const recent = activity.recent(o.id, 10, 6 * 3600_000).map((l) => `${new Date(l.at).toISOString().slice(11, 16)} ${l.who}: ${l.text}`);
+  const facts = [
+    `Agent "${o.name}" — status ${o.status}${o.needsYou ? ', blocked on the user' : ''}`,
+    `Still running: ${stillRunning(o) ?? 'no'}`,
+    o.plan ? `Plan "${o.plan.title}": ${o.plan.status}, ${todos.filter((t) => t.status === 'merged').length}/${todos.length} todos merged, PRs ${o.plan.pullRequests.map((p) => `#${p.number} ${p.state}`).join(', ') || 'none'}` : 'No plan reported',
+    `Workers: ${o.spawned.map((w) => `${w.role} ${w.status}`).join(', ') || 'none'}`,
+  ].join('\n');
+  const fingerprint = `${o.status}|${o.lastActivityAt}|${todos.filter((t) => t.status === 'merged').length}|${o.spawned.map((w) => w.status).join(',')}|${recent.at(-1) ?? ''}`;
+  return { text: `${facts}\n\nLive activity (newest last):\n${recent.join('\n') || 'none'}\n\nRecent conversation:\n${transcript}`, fingerprint };
+}
+
+/** Summaries by Session fingerprint: a model run that outlives the sheet's budget still lands here for the next open. */
+const summaries = new Map<string, { at: number; text: Promise<string> }>();
+const SUMMARY_TTL_MS = 10 * 60_000;
+
+/**
+ * The close button's preview (`GET /sessions/:id/close-preview`): facts from herdr, git and the plan via the same
+ * `closeTarget` / `unsavedFacts` that `closeSession` decides with, and with `summary` an AI summary of what's left
+ * (`tabs/close-preview.ts`). Only an active tab asks the model.
+ */
+export async function closePreview(fleet: Fleet, activity: Activity, o: Orchestrator, opts: { summary: boolean }): Promise<ClosePreview> {
+  const { cwd, isWorktree } = closeTarget(fleet, o);
+  const git = isWorktree ? await unsavedFacts(cwd) : null;
+  const branch = o.session?.branch ?? (cwd ? await run('git', ['-C', cwd, 'rev-parse', '--abbrev-ref', 'HEAD'], { timeout: 5_000 }).then((r) => r.stdout.trim() || null, () => null) : null);
+  const base = previewFacts({ o, branch, git, running: stillRunning(o) });
+  if (!base.active) return base;
+  const summary = summaryFor(fleet, activity, o, base);
+  // Facts only: answer now, but start the summary so the sheet's follow-up `?summary=1` joins a run already going.
+  if (!opts.summary) {
+    summary.catch(() => {});
+    return base;
+  }
+  return withSummary(base, () => summary);
+}
+
+/** The cached (or new) model run for this Session's current state. */
+async function summaryFor(fleet: Fleet, activity: Activity, o: Orchestrator, base: ClosePreview): Promise<string> {
+  const ctx = await sessionContext(fleet, activity, o);
+  const key = `${o.id}|${ctx.fingerprint}|${base.reasons.join(';')}`;
+  for (const [k, v] of summaries) if (Date.now() - v.at > SUMMARY_TTL_MS) summaries.delete(k);
+  let hit = summaries.get(key);
+  if (!hit) {
+    hit = { at: Date.now(), text: askHaiku(summaryPrompt(o.name, base, ctx.text)) };
+    summaries.set(key, hit);
+    // A failed run is not cached: the next open tries again.
+    hit.text.catch((err) => {
+      summaries.delete(key);
+      console.error('[sessions] close summary failed:', (err as Error).message);
+    });
+  }
+  return hit.text;
+}
+
+/**
+ * Close from the app's tab close button or ⌘W: `closeSession` (recorded, reopenable, worktree removed when clean) with
+ * the agent stopped and its Workers' panes closed. Without `confirmed` an active tab stays open and the fresh preview
+ * says why; lossy work needs `discard`, which `closeSession` enforces.
+ */
+export async function closeFromApp(fleet: Fleet, activity: Activity, o: Orchestrator, opts: { discard: boolean; confirmed: boolean }): Promise<CloseSessionResult> {
+  const refused = (reason: string, preview: ClosePreview | null = null): CloseSessionResult => ({ closed: false, reason, closedId: null, removedWorktree: false, stoppedWorkers: 0, preview });
+  if (!opts.confirmed) {
+    const preview = await closePreview(fleet, activity, o, { summary: false });
+    if (preview.active) return refused(`"${o.name}" is active (${preview.reasons.join(', ')}); confirm to close it.`, preview);
+  }
+  const outcome = await closeSession(fleet, o, { reason: opts.discard ? 'closed from the app, work discarded' : 'closed from the app', discard: opts.discard, stop: true });
+  if (!outcome.closed) return refused(outcome.reason);
+  // Workers often live outside the tab (their own worktree workspaces); closing the tab alone leaves them running.
+  const stopped = await Promise.all(o.spawned.map((w) => closePane(w.paneId).then(() => 1, (err) => (console.error(`[sessions] stop worker ${w.paneId}:`, (err as Error).message), 0))));
+  fleet.refreshNow();
+  return { closed: true, reason: null, closedId: outcome.closedId, removedWorktree: outcome.removedWorktree, stoppedWorkers: stopped.reduce<number>((a, b) => a + b, 0), preview: null };
 }
 
 /** An agent's recent conversation as plain text for a model to read (transcript when readable, else its terminal). */

@@ -5,7 +5,12 @@
 
 export { REVIVE_REQUEST } from './revive.ts';
 export type * from './shephrd.ts';
-import type { AgentLevel, ClosedSession, ProjectPlan, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
+export type * from './playbook.ts';
+export type * from './rich-ui.ts';
+export type * from './lan.ts';
+export type * from './workspaces.ts';
+import type { RichSegment } from './rich-ui.ts';
+import type { AgentLevel, ClosedSession, ListItemFields, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 
@@ -50,7 +55,7 @@ export interface SpawnedAgent {
   topic: string;
 }
 
-export interface Orchestrator {
+export interface Orchestrator extends ListItemFields {
   /** herdr tab id, e.g. `wH:t85`. The channel id. */
   id: string;
   workspaceId: string;
@@ -191,6 +196,11 @@ export interface Workspace {
   /** Recently closed Projects and Sessions you can reopen, newest first. */
   closedSessions: ClosedSession[];
   /**
+   * Reminders and routines of this Workspace, for the app's "Scheduled" section. Always present (empty by default);
+   * filled by Fleet through its `scheduled` hook, so it arrives live with every `state` event.
+   */
+  scheduled: ScheduledItems;
+  /**
    * Unattributed agents of this Workspace's repo (`worktree.repo_key`). Worktree workspaces are matched
    * by repo, so every Workspace on the same repo shows the same count.
    */
@@ -286,6 +296,8 @@ export interface ChatMessage {
   ts: number;
   tools?: ToolCall[];
   prUrl?: string;
+  /** `text` split into markdown and validated ```ui blocks (rich-ui.ts). Absent when the text has no rich UI. */
+  rich?: RichSegment[];
 }
 
 export type ChannelContent =
@@ -357,6 +369,74 @@ export interface CloseCheck {
 export interface CloseResult {
   closed: boolean;
   check: CloseCheck | null;
+}
+
+/**
+ * The facts behind a tab's close button (`GET /api/sessions/:id/close-preview`). They come from real state (herdr,
+ * git, the reported plan) and never from a model. Git counts describe what closing would drop: they are only read
+ * for a Session in its own worktree, since closing a tab in the primary checkout never touches its files.
+ */
+export interface ClosePreviewFacts {
+  /** The Session's branch, or the checkout's current branch; null when unknown. */
+  branch: string | null;
+  /** Uncommitted files in the worktree. */
+  uncommitted: number;
+  /** Commits not on the branch's upstream (or, with no upstream, on no remote). */
+  unpushed: number;
+  /** Live Workers (Spawned agents working or waiting on you); closing the tab stops them. */
+  workers: number;
+  /** "its plan is running (3/8 merged)" or a fleet-run tag, when work is still under way; else null. */
+  plan: string | null;
+  /** The Lead agent is mid-turn. */
+  working: boolean;
+  /** The Lead agent or a Worker is waiting on your answer. */
+  waiting: boolean;
+  /** Whether the git facts were read (a Session worktree that git could read). */
+  gitRead: boolean;
+}
+
+/** How the AI summary turned out: `skipped` for an idle tab or when not asked for. */
+export type ClosePreviewSummaryStatus = 'ready' | 'timeout' | 'failed' | 'skipped';
+
+/**
+ * `GET /api/sessions/:id/close-preview?summary=1`. `active` means closing needs a confirmation; otherwise the tab can
+ * close straight away. `summary` is 2–4 plain lines from the cheap model (what it was doing, what's unfinished, what
+ * would be lost), present only when `summaryStatus` is `ready`; the facts never depend on it.
+ */
+export interface ClosePreview {
+  orchestratorId: string;
+  active: boolean;
+  /** Why it is active, in words ("working right now", "2 uncommitted files"); empty when idle. */
+  reasons: string[];
+  facts: ClosePreviewFacts;
+  /** Closing would drop uncommitted or unpushed work: only "Close & discard" is offered. */
+  lossy: boolean;
+  summary: string | null;
+  summaryStatus: ClosePreviewSummaryStatus;
+  checkedAt: number;
+}
+
+/**
+ * `POST /api/sessions/:id/close` `{discard?, confirmed?}`. The same close path as the Workspace agent's `close_session`
+ * (recorded, reopenable from "Closed", worktree removed when clean), and it stops the agent and its live Workers.
+ * Without `confirmed`, an active tab is not closed (`preview` says why); with lossy work, only `discard` closes it.
+ */
+export interface CloseSessionRequest {
+  discard?: boolean;
+  confirmed?: boolean;
+}
+
+export interface CloseSessionResult {
+  closed: boolean;
+  /** Why it was not closed. */
+  reason: string | null;
+  /** The `ClosedSession` id it can be reopened from. */
+  closedId: string | null;
+  removedWorktree: boolean;
+  /** Workers whose panes were closed. */
+  stoppedWorkers: number;
+  /** Set when it refused because the tab became active since the preview. */
+  preview: ClosePreview | null;
 }
 
 /** One choice on a blocked agent's prompt. `key` is the keystroke that picks it. */

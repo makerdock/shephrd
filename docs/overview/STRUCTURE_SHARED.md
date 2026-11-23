@@ -21,6 +21,7 @@ PA's `send_revive_request` tool both send it, so it lives here once. Keep its te
 | `ChannelContent` | Either `transcript` (structured) or `terminal` (raw pane text). |
 | `TabAgentKind` / `NewTabImage` / `NewTabRequest` / `NewTabResult` | `POST /api/workspaces/:id/tabs`: the harness (`claude`, `codex`), the first Message (required; the tab is labelled from it) and optional base64 images; back come the herdr tab id and the agent's pane. |
 | `CloseCheck` / `CloseFinding` / `CloseResult` | The Close check before a tab is closed from the app. Each finding has a `kind` (`uncommitted`, `unpushed`, `open-pr`, `working`, `blocked`, `spawned`, `laya`), a `severity` (`warn` pauses the close, `info` never does), a line of text, and optional `detail` and `url`. `laya` carries Laya's P(unsaved) and P(pending), or the `problem` when it didn't run. `CloseResult.closed` is false when a warning paused the close. |
+| `ClosePreview` / `ClosePreviewFacts` / `ClosePreviewSummaryStatus` / `CloseSessionRequest` / `CloseSessionResult` | The tab close button (`/api/sessions/:id/close-preview`, `/close`). It covers whether the tab is `active` and why (`reasons`), the facts from herdr, git and the plan (`branch`, `uncommitted`, `unpushed`, `workers`, `plan`, `working`, `waiting`, `gitRead`), whether closing is `lossy`, and the optional AI `summary` with its `summaryStatus` (`ready`, `timeout`, `failed`, `skipped`). The close result carries the `closedId`, `removedWorktree`, `stoppedWorkers`, and a fresh `preview` when an unconfirmed close met an active tab. Mirrored in `mac/…/Models/Wire.swift`. |
 | `PanePrompt` / `PromptOption` | `GET /api/agents/:paneId/prompt`: `parsing`, `failed` (with `error`), or `ready` with the parsed `prompt` (`question`, `options[]` of `{key, label, description}`, `freeText`), or `prompt: null` when the screen isn't waiting on a choice. `key` is the keystroke that picks the option. |
 | `FeedPost` / `FeedKind` | Group chat (#fleet-updates) Updates, keyed by `workspaceId`, naming their Orchestrator in `orchestratorId` (null on older rows). Posted kinds: `needs-you`, `run-done`, `progress`, `pr`, and the PA's announcements (`role: 'pa'`, with `origin`): `pa-command` (a fallback shell / herdr CLI command, in `detail`) and `pa-action` (a Message or Revive request it sent), and `message` (`role: 'you'`: your `@name` Message to one Orchestrator from the Group chat, #12). The rest only render older rows. |
 | `ServerEvent` | The SSE union: `state`, `messages`, `feed`, and the PA's `pa-status`, `pa-message` (whole message, new or replaced) and `pa-delta` (text appended to a streaming reply). |
@@ -35,6 +36,22 @@ Add later per-channel fields on `Orchestrator`, as `verdict` was, rather than on
 
 When you change a type, run `npm run lint` from the root. It typechecks all three packages.
 
+## rich-ui.ts
+
+The rich agent UI catalog, re-exported from `index.ts` (`export type *`) and carried on `ChatMessage.rich`
+(`RichSegment[]`: `markdown`, `ui`, `invalid`, `pending`). `UiNode` is a union discriminated by `type`: `Table`,
+`BeforeAfter`, `KeyValue`, `Stat`, `StatusList`, `Callout`, `Card` and `Row` (the two with `children`), `Code`, `Markdown`,
+`PRRef`, `SessionRef`, each with its props interface (`TableProps`, `BeforeAfterProps`, `Side`, …). The shared unions are
+`Tone`, `Cell`, `ColumnKind`, `RowMark` and `Status`. The validator lives in `server/src/rich-ui/`, since this package has no
+runtime code. The Swift mirror is `mac/…/Models/RichUI.swift`, with `Ui`-prefixed names. The wire format is in `docs/API.md`.
+
+## lan.ts
+
+Phone access over the same Wi-Fi (docs/API.md "Phone access (LAN)"), re-exported from `index.ts`: `LanStatus` (`GET /api/lan`,
+localhost only), `LanDevice`, `LanPairing` (`code`, `expiresAt`, `link`: the QR code's `shephrd-mobile://pair?url&code&fp`),
+`LanSettingsRequest`, `LanPairRequest` / `LanPairResponse` (`POST /lan/pair` on the LAN listener), `LanMe`. The Swift mirror is
+`mac/…/Models/Lan.swift`, compiled into both the Mac app and the iOS app.
+
 ## shephrd.ts
 
 Shephrd's own wire types, re-exported from `index.ts` (`export type *`): `AgentLevel`, `ProjectPlan` / `Wave` / `Todo` /
@@ -43,4 +60,34 @@ and `ShephrdEvent` (`plan`, `meetings`, `alignment`), which is part of `ServerEv
 `Workspace` gained `workspaceAgentId`; `TabAgentKind` gained `opencode`. The Mac app mirrors these as Codable structs
 (`mac/`, see STRUCTURE_MAC.md), so change both sides together. The routes are in `docs/API.md`.
 
+## playbook.ts
+
+The Workspace agent playbook (`/api/playbook`, docs/API.md), re-exported from `index.ts`: `PlaybookScope` (`global` |
+`workspace`), `PlaybookOp` (`replace`, `set-section`, `append-rule`, `remove-rule`, `reset`, `undo`), `PlaybookChange` (one
+history entry: full `before`/`after` text, null = no file; `undoneBy`), `PlaybookView` (`global`, `workspace` override,
+`effective`, `defaultText`, `history`), `PlaybookEdit` (the `PUT` body; any op but `undo`) and `PlaybookEditResult`
+(`{view, change, removed?}`). `ShephrdEvent` gained `playbook` `{workspaceId}`. Swift mirrors in `Wire.swift` (the app
+decodes the `playbook` event as `.unknown` until it handles it).
+
+Since the todo list: `ListItemFields` (`completedAt`, `archivedAt`, `progress`) on `Orchestrator` (it `extends` it) and on
+`ClosedSession` (which also carries its last `plan`); optional `completedAt` on `Todo`, `Wave` and `ProjectPlan`, stamped by
+the server. Mirrored in `Wire.swift` (`ItemProgress`, the same optional fields).
+
 Since the feature/bug Sessions change: `WorkKind` (`feature` | `bug`) on `SessionInfo.kind` and `RequestRecord.kind`; `SessionInfo.inTab` for Sessions that are a tab in their Workspace; `Routine` (routines.ts). Mirrored in `mac/…/Models/Wire.swift` (`WorkKind`, `SessionInfo`, `RequestRecord`); `Routine` has no Swift mirror yet since the app doesn't read it.
+
+`AttentionPr` is also the PR status the app's chat PR cards and chips read (`GET /prs`). Optional fields added for them:
+`head` (the branch it merges from), `checkCounts` (`{passing, failing, pending}`, null without checks; `checks` summarises
+it), and `updatedAt` (ms epoch). Mirrored in `mac/Sources/Shephrd/Models/Wire.swift`.
+
+Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{everyMs}` | `cron` `{expr}`, discriminated by
+`kind`), `Reminder` (a time-triggered check-in; `builtin: 'health'` is the per-Workspace Session health check), and
+`ScheduledItems` (`{reminders, routines}`, what `GET /workspaces/:id/scheduled` returns), in `shephrd.ts` next to `Routine`.
+`Workspace.scheduled: ScheduledItems` (index.ts) is always present (`{reminders: [], routines: []}` from `herdr/model.ts`)
+and filled by `Fleet`'s `scheduled` hook, like `closedSessions`. All four, `Routine` included, now have Swift mirrors in
+`Wire.swift`.
+
+## workspaces.ts
+
+`KnownWorkspace` `{root, name, lastSeenAt}`, `KnownWorkspaces` `{known, home}`, `OpenWorkspaceRequest` `{root}`,
+`OpenWorkspaceResult` `{workspaceId, root}`: opening a Workspace on an existing repo (`GET /workspaces/known`,
+`POST /workspaces`; docs/API.md). Swift mirrors are in `mac/Sources/Shephrd/Models/Wire.swift`, also used by `mobile/`.
