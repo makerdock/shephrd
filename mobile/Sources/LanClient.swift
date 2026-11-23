@@ -84,6 +84,11 @@ final class LanClient: @unchecked Sendable {
         try await send(ProjectPlan.self, "GET", "api/orchestrators/\(orchestratorId)/plan")
     }
 
+    /// `GET /api/workspaces/:id/attention`: that Workspace's "Needs you" feed (the Mac's card). Live via the SSE `attention` event.
+    func attention(_ workspaceId: String) async throws -> [AttentionItem] {
+        try await send([AttentionItem].self, "GET", "api/workspaces/\(workspaceId)/attention")
+    }
+
     /// `GET /api/workspaces/known`: repos that had a Workspace and aren't open now.
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "api/workspaces/known") }
 

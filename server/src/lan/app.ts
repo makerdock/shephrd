@@ -31,7 +31,8 @@ const route = (method: 'GET' | 'POST', path: string): AllowedRoute => ({
 /**
  * The routes a paired phone can use: read Workspaces, Sessions and plans, read and write the Workspace agent chat, and
  * open a Workspace on an existing repo under home (list the reopenable ones, open one; workspaces/open.ts checks the
- * path). Nothing here closes, merges, discards or spawns.
+ * path), and read one Workspace's "Needs you" feed (the Mac's card; scoped to that Workspace's id, 404 for an unknown one).
+ * Nothing here closes, merges, discards or spawns: the feed's Merge, Dismiss and Answer stay on the Mac.
  */
 export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/state'),
@@ -43,6 +44,7 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/lan/me'),
   route('GET', '/api/workspaces/known'),
   route('POST', '/api/workspaces'),
+  route('GET', '/api/workspaces/:id/attention'),
 ];
 
 export function isAllowed(method: string, path: string): boolean {

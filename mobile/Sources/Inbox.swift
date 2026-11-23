@@ -1,0 +1,227 @@
+import SwiftUI
+
+/// "Needs you" on the phone: the Mac's attention feed (`AttentionItem`, `GET /api/workspaces/:id/attention` plus the
+/// `attention` event) across every project. The bar's first tile (`InboxTile`) opens `InboxView` for all of them; a
+/// project page's `NeedsYouStrip` opens it filtered to that project. Read-only: Merge, Dismiss and answering a prompt
+/// stay on the Mac (not on the LAN allowlist). Open jumps to the item; Reply opens the project's Chat with the Session
+/// mentioned, and the Workspace agent passes the answer on.
+
+/// Where the inbox sends a project page: which view, and (in Todo) which Session to scroll to.
+struct InboxFocus: Equatable {
+    var workspaceId: String
+    var orchestratorId: String?
+    var mode: ProjectMode
+    /// A fresh value per tap, so tapping the same item twice still moves.
+    var token = UUID()
+
+    init(workspaceId: String, orchestratorId: String?, mode: ProjectMode) {
+        self.workspaceId = workspaceId
+        self.orchestratorId = orchestratorId
+        self.mode = mode
+    }
+
+    /// A Session's item opens Todo on that Session; the Workspace agent's own approval (no Session) opens Chat.
+    init(_ item: AttentionItem) {
+        self.init(workspaceId: item.workspaceId, orchestratorId: item.orchestratorId, mode: item.orchestratorId == nil ? .chat : .todo)
+    }
+}
+
+/// Everything waiting on the user, grouped by project (the project with the newest item first), newest first within
+/// each. `workspaceId` narrows it to one project (the project page's strip).
+struct InboxView: View {
+    @Environment(MobileStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    var workspaceId: String?
+    /// Called with the project to show after Open or Reply (the sheet's owner selects it and closes the sheet).
+    var onGo: (String) -> Void
+
+    var body: some View {
+        let groups = Self.groups(store, only: workspaceId)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 22) {
+                if groups.isEmpty {
+                    ContentUnavailableView("Nothing needs you", systemImage: "checkmark.circle",
+                                           description: Text("Questions, PRs to review and blocked Sessions show up here."))
+                        .padding(.top, 40)
+                }
+                ForEach(groups, id: \.workspace.id) { g in
+                    VStack(alignment: .leading, spacing: 8) {
+                        if workspaceId == nil {
+                            HStack(spacing: 8) {
+                                ProjectIcon(name: g.workspace.displayName, imageURL: g.workspace.logoURL, ground: g.workspace.logo?.ground, size: 22)
+                                SectionHeader(title: g.workspace.displayName, count: g.items.count)
+                            }
+                        }
+                        VStack(spacing: 0) {
+                            ForEach(Array(g.items.enumerated()), id: \.element.id) { i, item in
+                                if i > 0 { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
+                                InboxRow(item: item, session: store.sessionName(item)) {
+                                    store.jump(to: item)
+                                    onGo(item.workspaceId)
+                                } onReply: {
+                                    store.reply(to: item)
+                                    onGo(item.workspaceId)
+                                }
+                            }
+                        }
+                        .card(radius: Theme.Radius.group)
+                    }
+                }
+                if !groups.isEmpty {
+                    Text("Merge, dismiss and answering a prompt stay on your Mac.")
+                        .font(.footnote).foregroundStyle(Theme.text3)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.horizontal, Theme.Space.margin)
+            .padding(.vertical, 12)
+        }
+        .background(Theme.sheet)
+        .navigationTitle(workspaceId.flatMap { store.workspace($0)?.displayName }.map { "Needs you · \($0)" } ?? "Needs you")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.tint(Theme.accent) }
+        }
+    }
+
+    struct Group { var workspace: Workspace; var items: [AttentionItem] }
+
+    static func groups(_ store: MobileStore, only: String?) -> [Group] {
+        store.workspaces
+            .filter { only == nil || $0.id == only }
+            .map { Group(workspace: $0, items: store.needsYou($0.id)) }
+            .filter { !$0.items.isEmpty }
+            .sorted { ($0.items.first?.at ?? 0) > ($1.items.first?.at ?? 0) }
+    }
+}
+
+/// One item: kind icon, the Session chip (or "Workspace agent"), how long ago, a one-line reason, and Open / Reply.
+struct InboxRow: View {
+    let item: AttentionItem
+    let session: String?
+    var onOpen: () -> Void
+    var onReply: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: Self.icon(item.kind))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Self.color(item.kind))
+                    .frame(width: 18)
+                Pill(text: session ?? "Workspace agent", color: Self.color(item.kind))
+                if let pr = item.pr, let n = pr.number { Pill(text: "#\(n)", color: .secondary, systemImage: "arrow.triangle.pull") }
+                Spacer(minLength: 8)
+                Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
+                    .font(.caption).foregroundStyle(Theme.text3)
+            }
+            Text(Self.reason(item, session: session))
+                .font(.subheadline).foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .padding(.leading, 26)
+            HStack(spacing: 8) {
+                Button("Open", action: onOpen).buttonStyle(CapsuleButtonStyle(filled: true, height: 32))
+                Button("Reply", action: onReply).buttonStyle(CapsuleButtonStyle(filled: false, height: 32))
+            }
+            .padding(.leading, 26)
+        }
+        .padding(.vertical, 12).padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onOpen)
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Reply", onReply)
+    }
+
+    /// One line on why it waits: the question (without the "<Session>: " prefix the chip already shows), the PR to review,
+    /// or, for a Session that ended its turn asking something, the start of its question.
+    static func reason(_ item: AttentionItem, session: String?) -> String {
+        var title = item.title
+        if let session, title.hasPrefix("\(session): ") { title.removeFirst(session.count + 2) }
+        let summary = item.summary.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        switch item.kind {
+        case .done: return summary.isEmpty ? title : summary
+        case .pr: return title
+        default: return title.isEmpty ? summary : title
+        }
+    }
+
+    static func icon(_ kind: AttentionKind) -> String {
+        switch kind {
+        case .approval: return "hand.raised.fill"
+        case .blocked: return "exclamationmark.bubble.fill"
+        case .pr: return "arrow.triangle.pull"
+        case .done: return "questionmark.bubble.fill"
+        case .unknown: return "circle.fill"
+        }
+    }
+
+    static func color(_ kind: AttentionKind) -> Color {
+        kind == .pr ? Theme.review : Theme.needs
+    }
+}
+
+/// The bar's first tile, pinned left of the projects: an inbox with the total count.
+struct InboxTile: View {
+    let count: Int
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: count > 0 ? "tray.full.fill" : "tray")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(count > 0 ? Theme.needs : Theme.text2)
+                    .frame(width: 44, height: 44)
+                    .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(alignment: .topTrailing) { if count > 0 { CountBadge(count: count).offset(x: 8, y: -6) } }
+                Text("Needs you").font(.caption).foregroundStyle(count > 0 ? Theme.text : Theme.text2).lineLimit(1)
+            }
+            .padding(.top, 4)
+            .frame(width: 76)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(count > 0 ? "Needs you, \(count)" : "Needs you, nothing waiting")
+    }
+}
+
+/// An amber count on a project tile or the inbox tile, ringed in the bar's colour so it reads over the icon.
+struct CountBadge: View {
+    let count: Int
+    var body: some View {
+        Text(count > 99 ? "99+" : "\(count)")
+            .font(.system(size: 11, weight: .bold).monospacedDigit())
+            .foregroundStyle(Theme.onNeeds)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(Theme.needs, in: Capsule())
+            .overlay(Capsule().stroke(Theme.chrome, lineWidth: 2))
+    }
+}
+
+/// A project page's compact "Needs you · N" strip; tap it for this project's items.
+struct NeedsYouStrip: View {
+    let count: Int
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Circle().fill(Theme.needs).frame(width: 8, height: 8)
+                Text("Needs you").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                Text("·").foregroundStyle(Theme.text3)
+                Text("\(count)").font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(Theme.needs)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text3)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 36)
+            .background(Theme.needs.opacity(0.10), in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.needs.opacity(0.28), lineWidth: Theme.hairline))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Needs you, \(count). Show them")
+    }
+}

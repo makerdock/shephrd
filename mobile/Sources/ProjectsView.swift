@@ -13,6 +13,8 @@ struct ProjectsHome: View {
     @State private var keyboard = false
     @State private var showAll = false
     @State private var showAdd = false
+    /// The "Needs you" inbox: every project, or one (the project page's strip).
+    @State private var inbox: InboxScope?
 
     var body: some View {
         let list = store.workspaces
@@ -39,7 +41,7 @@ struct ProjectsHome: View {
                 pager(list)
                 // The keyboard belongs to the composer: the bar steps aside rather than stacking on top of it.
                 if !keyboard {
-                    ProjectBar(workspaces: list, selection: $selection) { showAdd = true }
+                    ProjectBar(workspaces: list, selection: $selection, onInbox: { inbox = InboxScope(workspaceId: nil) }) { showAdd = true }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -53,6 +55,18 @@ struct ProjectsHome: View {
             selection = ids.contains(saved) ? saved : ids.first
         }
         .onChange(of: selection) { _, id in if let id { saved = id } }
+        // The inbox's Open / Reply: show that project, back at its root (its page switches view and scrolls itself).
+        .onChange(of: store.focus?.token) { _, token in
+            guard token != nil, let f = store.focus, list.contains(where: { $0.id == f.workspaceId }) else { return }
+            paths[f.workspaceId] = []
+            withAnimation(.snappy) { selection = f.workspaceId }
+        }
+        .sheet(item: $inbox) { scope in
+            NavigationStack {
+                InboxView(workspaceId: scope.workspaceId) { _ in inbox = nil }
+            }
+            .presentationBackground(Theme.sheet)
+        }
         .sheet(isPresented: $showAdd) {
             AddProjectSheet { id in
                 selection = id
@@ -88,7 +102,7 @@ struct ProjectsHome: View {
                 LazyHStack(spacing: 0) {
                     ForEach(list) { ws in
                         NavigationStack(path: path(ws.id)) {
-                            ProjectPage(workspaceId: ws.id, showAll: $showAll)
+                            ProjectPage(workspaceId: ws.id, showAll: $showAll) { inbox = InboxScope(workspaceId: ws.id) }
                                 .navigationDestination(for: ProjectRoute.self) { route in
                                     switch route {
                                     case .session(let id):
@@ -125,6 +139,12 @@ enum ProjectRoute: Hashable {
     case session(String)
 }
 
+/// Which "Needs you" list is open: every project (nil) or one.
+struct InboxScope: Identifiable {
+    var workspaceId: String?
+    var id: String { workspaceId ?? "*" }
+}
+
 /// What a project page shows. Remembered per project; Chat by default.
 enum ProjectMode: String {
     case chat, todo
@@ -136,11 +156,14 @@ struct ProjectPage: View {
     @Environment(MobileStore.self) private var store
     let workspaceId: String
     @Binding var showAll: Bool
+    /// Opens the inbox filtered to this project (the "Needs you · N" strip).
+    var showInbox: () -> Void = {}
     @AppStorage private var mode: ProjectMode
 
-    init(workspaceId: String, showAll: Binding<Bool>) {
+    init(workspaceId: String, showAll: Binding<Bool>, showInbox: @escaping () -> Void = {}) {
         self.workspaceId = workspaceId
         _showAll = showAll
+        self.showInbox = showInbox
         _mode = AppStorage(wrappedValue: .chat, "projectMode.\(workspaceId)")
     }
 
@@ -155,6 +178,8 @@ struct ProjectPage: View {
         .background(Theme.bg)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
+                let needs = store.needsYou(workspaceId).count
+                if needs > 0 { NeedsYouStrip(count: needs, action: showInbox) }
                 ModeSwitch(mode: $mode, badge: todoBadge)
                 if let error = store.error {
                     Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Theme.needs).font(.caption)
@@ -167,6 +192,13 @@ struct ProjectPage: View {
         .navigationTitle(store.workspace(workspaceId)?.displayName ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Theme.bg, for: .navigationBar)
+        // The inbox sent us here: show the view the item lives in. Todo clears `focus` once it has scrolled to the
+        // Session (`WorkspaceView`); Chat has nothing to scroll to, so it's cleared here.
+        .onChange(of: store.focus?.token, initial: true) { _, _ in
+            guard let f = store.focus, f.workspaceId == workspaceId else { return }
+            withAnimation(.snappy) { mode = f.mode }
+            if f.mode == .chat { store.focus = nil }
+        }
         .toolbar {
             // One centred block: the project's name over "● Live · Agent working" (amber only when it waits on you).
             ToolbarItem(placement: .principal) {
@@ -280,10 +312,23 @@ struct ConnectionMenu: View {
 struct ProjectBar: View {
     let workspaces: [Workspace]
     @Binding var selection: String?
+    var onInbox: () -> Void = {}
     var onAdd: () -> Void = {}
     @Environment(MobileStore.self) private var store
 
     var body: some View {
+        HStack(spacing: 0) {
+            // "Needs you" is pinned left, outside the slider, so it's always one tap away.
+            InboxTile(count: store.needsYouCount, action: onInbox)
+                .padding(.top, 10).padding(.bottom, 4)
+            Rectangle().fill(Theme.line).frame(width: Theme.hairline).padding(.vertical, 14)
+            projects
+        }
+        .background(Theme.chrome)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
+    }
+
+    private var projects: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
@@ -301,7 +346,11 @@ struct ProjectBar: View {
                                             .padding(-4)
                                     }
                                     .overlay(alignment: .topTrailing) {
-                                        if Self.needsYou(ws, agent: store.agents[ws.id]) {
+                                        let count = store.needsYou(ws.id).count
+                                        if count > 0 {
+                                            CountBadge(count: count).offset(x: 6, y: -6)
+                                        } else if Self.needsYou(ws, agent: store.agents[ws.id]) {
+                                            // Not in the feed yet (or the feed couldn't be read): the old dot.
                                             Circle().fill(Theme.needs)
                                                 .frame(width: 12, height: 12)
                                                 .overlay(Circle().stroke(Theme.chrome, lineWidth: 2))
@@ -321,7 +370,7 @@ struct ProjectBar: View {
                         }
                         .containerRelativeFrame(.horizontal, count: 3, spacing: 0)
                         .buttonStyle(.plain)
-                        .accessibilityLabel(ws.displayName + (Self.needsYou(ws, agent: store.agents[ws.id]) ? ", needs you" : ""))
+                        .accessibilityLabel(ws.displayName + Self.needsLabel(store.needsYou(ws.id).count, fallback: Self.needsYou(ws, agent: store.agents[ws.id])))
                         .accessibilityAddTraits(selected ? .isSelected : [])
                         .id(ws.id)
                     }
@@ -354,8 +403,10 @@ struct ProjectBar: View {
                 withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
             }
         }
-        .background(Theme.chrome)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
+    }
+
+    static func needsLabel(_ count: Int, fallback: Bool) -> String {
+        count > 0 ? ", \(count) need you" : fallback ? ", needs you" : ""
     }
 
     /// Something is waiting on the user: a Session needs them, or the Workspace agent is waiting on them.

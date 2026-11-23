@@ -114,6 +114,12 @@ const FORBIDDEN: [string, string][] = [
   ['GET', '/api/workspaces/known/x'],
   // `GET /api/workspaces/:id/logo` is allowlisted (the phone's project icons); its refetch is not.
   ['POST', '/api/workspaces/w1/logo/refetch'],
+  // "Needs you" is read-only on the LAN: its writes (dismiss, merge) stay on the Mac, and only one Workspace at a time.
+  ['POST', '/api/attention/dismiss'],
+  ['POST', '/api/workspaces/w1/attention'],
+  ['GET', '/api/workspaces/w1/attention/x'],
+  ['GET', '/api/workspaces/attention'],
+  ['GET', '/api/Workspaces/w1/Attention'],
 ];
 
 const ALLOWED: [string, string][] = [
@@ -124,6 +130,7 @@ const ALLOWED: [string, string][] = [
   ['GET', '/api/lan/me'],
   ['GET', '/api/workspaces/known'],
   ['POST', '/api/workspaces'],
+  ['GET', '/api/workspaces/w1/attention'],
 ];
 
 // ---- the LAN listener's app ---------------------------------------------------------------------------------
@@ -202,7 +209,7 @@ describe('LAN listener', () => {
       const r = await request(port, method, path, { ...auth(token), ...(method === 'POST' ? { body: { text: 'hi' } } : {}) });
       assert.equal(r.status, 200, `${method} ${path}`);
     }
-    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'GET /api/orchestrators/t1/plan', 'GET /api/workspaces/known', 'POST /api/workspaces']);
+    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'GET /api/orchestrators/t1/plan', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention']);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
     assert.deepEqual(me.body, { deviceId, name: 'Utkarsh iPhone', expiresAt: clock + 60 * 60_000 });
 
@@ -227,6 +234,9 @@ describe('LAN listener', () => {
     assert.ok(isAllowed('POST', '/api/workspaces'));
     assert.ok(!isAllowed('POST', '/api/workspaces/w1'));
     assert.ok(!isAllowed('POST', '/api/Workspaces'));
+    assert.ok(isAllowed('GET', '/api/workspaces/w1/attention'));
+    assert.ok(!isAllowed('POST', '/api/attention/merge'), 'Merge stays on the Mac');
+    assert.ok(!isAllowed('GET', '/api/workspaces/w1/w2/attention'));
   });
 
   it('revoking a device turns its token away and ends its live stream', async () => {

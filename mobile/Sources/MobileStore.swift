@@ -17,6 +17,14 @@ final class MobileStore {
     private(set) var sending: [String: [String]] = [:]
     /// A pairing link the app was opened with (camera → QR code), waiting for the user to confirm.
     var pendingLink: PairLink?
+    /// "Needs you" by Workspace id, as the Mac's card has it (`GET …/attention` once per Workspace, then `attention` events).
+    private(set) var attention: [String: [AttentionItem]] = [:]
+    @ObservationIgnored private var loadingAttention = Set<String>()
+    /// Where the inbox asked to go: the project page switches to `mode` and the Todo list scrolls to the Session. Cleared
+    /// by whichever view acts on it.
+    var focus: InboxFocus?
+    /// Text the inbox's Reply wants in a project's composer ("@Session "), taken (and cleared) by `ChatView`.
+    var replySeed: [String: String] = [:]
 
     private var client: LanClient?
     private var stream: Task<Void, Never>?
@@ -58,6 +66,9 @@ final class MobileStore {
         state = nil
         chats = [:]
         agents = [:]
+        attention = [:]
+        focus = nil
+        replySeed = [:]
         live = false
     }
 
@@ -75,6 +86,8 @@ final class MobileStore {
                     let s = try await client.state()
                     self?.state = s
                     self?.error = nil
+                    // Every (re)connect re-reads "Needs you": `attention` events only say what changed while the stream was up.
+                    self?.loadAttention(s.workspaces.map(\.id))
                     for try await ev in client.events() {
                         self?.live = true
                         delay = 1
@@ -110,6 +123,10 @@ final class MobileStore {
         switch ev {
         case .state(let s):
             state = s
+            // A Workspace that appeared since the last read has no feed yet.
+            loadAttention(s.workspaces.map(\.id).filter { attention[$0] == nil })
+        case .attention(let workspaceId, let items):
+            attention[workspaceId] = items
         case .workspaceAgent(let a):
             agents[a.workspaceId] = a
         case .messages(let paneIds, _, let messages):
@@ -133,6 +150,51 @@ final class MobileStore {
         }
         list.sort { $0.ts < $1.ts }
         chats[workspaceId] = list
+    }
+
+    // MARK: Needs you
+
+    /// "Needs you" for open Workspaces only (a closed one's last feed is ignored), newest first.
+    func needsYou(_ workspaceId: String) -> [AttentionItem] {
+        guard workspace(workspaceId) != nil else { return [] }
+        return (attention[workspaceId] ?? []).sorted { $0.at > $1.at }
+    }
+
+    /// Everything waiting on the user, across every open Workspace.
+    var needsYouCount: Int { workspaces.reduce(0) { $0 + needsYou($1.id).count } }
+
+    private func loadAttention(_ ids: [String]) {
+        guard let client else { return }
+        for id in ids where !loadingAttention.contains(id) {
+            loadingAttention.insert(id)
+            Task { [weak self] in
+                // A failed read leaves the feed unknown (nil), not empty, so the next `state` event tries again.
+                let items = try? await client.attention(id)
+                self?.loadingAttention.remove(id)
+                if let items { self?.attention[id] = items }
+            }
+        }
+    }
+
+    /// Open: go to the item's project, in the view that shows it (Chat for the Workspace agent, Todo for a Session).
+    func jump(to item: AttentionItem) {
+        focus = InboxFocus(item)
+    }
+
+    /// Reply: go to the project's Chat with the Session mentioned in the composer; the Workspace agent passes it on.
+    func reply(to item: AttentionItem) {
+        if let name = sessionName(item) { replySeed[item.workspaceId] = "@\(name) " }
+        focus = InboxFocus(workspaceId: item.workspaceId, orchestratorId: nil, mode: .chat)
+    }
+
+    func takeReplySeed(_ workspaceId: String) -> String? {
+        replySeed.removeValue(forKey: workspaceId)
+    }
+
+    /// The Session an item is about, by name; nil for the Workspace agent's own approval.
+    func sessionName(_ item: AttentionItem) -> String? {
+        guard let id = item.orchestratorId else { return nil }
+        return workspace(item.workspaceId)?.orchestrators.first { $0.id == id }?.displayName
     }
 
     // MARK: Workspace agent chat

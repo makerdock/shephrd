@@ -56,6 +56,12 @@ struct ChatView: View {
             }
         }
         .safeAreaInset(edge: .bottom) { composer }
+        // The inbox's Reply: the Session's mention goes in front of whatever is already typed, ready to finish.
+        .onChange(of: store.replySeed[workspaceId], initial: true) { _, seed in
+            guard seed != nil, let seed = store.takeReplySeed(workspaceId) else { return }
+            if !draft.hasPrefix(seed) { draft = seed + draft }
+            focused = true
+        }
         // Title, live badge and the agent's status live on the project page (`ProjectPage`), which embeds this view.
     }
 

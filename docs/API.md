@@ -52,7 +52,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | POST | `/workspaces/:id/agent/interrupt` | Stops the current turn. |
 | GET | `/workspaces/:id/requests?limit=` | Ledger: `RequestRecord[]` (request ↔ sessions ↔ PRs), newest first. |
 | GET | `/recall?q=&workspaceId=&limit=` | Local memory search: `MemoryHit[]`. |
-| GET | `/workspaces/:id/attention` | "Needs you": `AttentionItem[]`. Live: SSE `attention` `{workspaceId, items}`. |
+| GET | `/workspaces/:id/attention` | "Needs you": `AttentionItem[]` for that one Workspace (404 for an unknown id). Live: SSE `attention` `{workspaceId, items}`. Also on the LAN (read-only). |
 | POST | `/attention/dismiss` `{id}` | Dismiss an item (it returns if the thing behind it changes). |
 | POST | `/attention/merge` `{id}` | `gh pr merge --squash` the item's PR (you clicked Merge). Refused (error) when the PR is not in the Workspace's own repo (`scope.ts`; a Workspace with no GitHub remote owns no PR). Items only ever list PRs in that repo. |
 | GET | `/prs?url=<pr url>&url=…` | PR status for the chat's PR cards and chips: `AttentionPr[]` (title, repo, state, `checks` + `checkCounts`, `mergeable`, `reviewDecision`, `head` → `base`, +/−, author, `updatedAt`). Answered from the same cached `gh pr view` (90 s) the Needs-you feed refreshes every minute, so it never polls GitHub on its own. Only `https://github.com/<owner>/<repo>/pull/<n>` URLs are read (max 20); unknown or unreadable PRs are left out. |
@@ -318,6 +318,7 @@ and reports `tls: false`.
 | GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt}` for the calling token |
 | GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
 | POST | `/api/workspaces` `{root}` | Opens a Workspace on an existing git repo under home (checks above; never clones or creates) |
+| GET | `/api/workspaces/:id/attention` | "Needs you" for one Workspace: `AttentionItem[]` (404 for an unknown id). Live through the SSE `attention` event. Its writes (`/api/attention/dismiss`, `/api/attention/merge`, answering a prompt) are not on the LAN. |
 
 The two writes are a message to the Workspace agent and opening a Workspace on a repo that already exists under the
 Mac user's home. Not on the LAN: closing, merging, discarding, spawning Sessions, typing into agents, keys, approvals, the
