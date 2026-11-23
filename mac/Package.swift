@@ -19,7 +19,7 @@ let package = Package(
             // and strict Sendable checking adds noise without catching anything real here.
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
-        // Unit tests for pure app logic (`swift test`): keyboard navigation for now.
+        // Unit tests for pure app logic (`swift test`): keyboard navigation, and the pure parsers (ChatRefs) through `@testable import Shephrd`.
         .testTarget(
             name: "ShephrdTests",
             dependencies: ["Shephrd"],

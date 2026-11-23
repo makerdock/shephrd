@@ -114,14 +114,18 @@ export async function prInfo(url: string): Promise<AttentionPr | null> {
   if (hit && Date.now() - hit.at < PR_TTL_MS) return hit.pr;
   let pr: AttentionPr | null = null;
   try {
-    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRepository,headRepositoryOwner,baseRefName'], {
+    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRepository,headRepositoryOwner,baseRefName,headRefName,updatedAt'], {
       timeout: 15_000,
       env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' },
     });
     const j = JSON.parse(stdout);
     const checks: { conclusion?: string; state?: string; status?: string }[] = j.statusCheckRollup ?? [];
-    const failing = checks.some((c) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED'].includes(c.conclusion ?? c.state ?? ''));
-    const pending = checks.some((c) => (c.status && c.status !== 'COMPLETED') || c.state === 'PENDING');
+    const isFailing = (c: (typeof checks)[number]) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED'].includes(c.conclusion ?? c.state ?? '');
+    const isPending = (c: (typeof checks)[number]) => (!!c.status && c.status !== 'COMPLETED') || c.state === 'PENDING';
+    const failingCount = checks.filter(isFailing).length;
+    const pendingCount = checks.filter((c) => !isFailing(c) && isPending(c)).length;
+    const failing = failingCount > 0;
+    const pending = pendingCount > 0;
     pr = {
       url,
       number: j.number ?? null,
@@ -135,6 +139,9 @@ export async function prInfo(url: string): Promise<AttentionPr | null> {
       reviewDecision: j.reviewDecision || null,
       mergeable: j.mergeable === 'MERGEABLE' ? true : j.mergeable === 'CONFLICTING' ? false : null,
       base: j.baseRefName ?? null,
+      head: j.headRefName ?? null,
+      checkCounts: checks.length ? { passing: checks.length - failingCount - pendingCount, failing: failingCount, pending: pendingCount } : null,
+      updatedAt: j.updatedAt ? Date.parse(j.updatedAt) || null : null,
     };
   } catch {
     pr = null;

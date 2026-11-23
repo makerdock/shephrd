@@ -163,6 +163,11 @@ extension AppStore {
         let now = Date()
         optimisticHidden = optimisticHidden.filter { id, at in ids.contains(id) && now.timeIntervalSince(at) < 2 }
         attention[workspaceId] = items
+        // The feed re-reads its PRs every minute: the freshest status the chat's PR cards can get.
+        for pr in items.compactMap(\.pr) {
+            prStatus[pr.url] = pr
+            prStatusAt[pr.url] = now
+        }
         if let cur = attentionCurrent[workspaceId], !ids.contains(cur) {
             // The current one went away (answered, merged): keep the position, show what is now there.
             attentionCurrent[workspaceId] = nil
@@ -219,12 +224,18 @@ extension AppStore {
 
     func merge(_ item: AttentionItem) {
         let name = item.pr.map { "\($0.repo ?? "")#\($0.number.map(String.init) ?? "")" } ?? item.title
-        if demo { toast = "Merged \(name) (demo)"; dismissedAttention.insert(item.id); return }
+        if demo {
+            toast = "Merged \(name) (demo)"
+            dismissedAttention.insert(item.id)
+            if let url = item.pr?.url { prStatus[url]?.state = "merged" }
+            return
+        }
         Task {
             do {
                 let out = try await api.mergeAttention(id: item.id)
                 toast = "Merged \(name). \(out.split(separator: "\n").first.map(String.init) ?? "")"
                 await loadAttention(workspaceId: item.workspaceId)
+                if let url = item.pr?.url { await refreshPRs([url], force: true) }
             } catch APIClient.APIError.http(_, let body) {
                 struct E: Decodable { var error: String? }
                 toast = "Couldn't merge \(name): \((try? JSONDecoder().decode(E.self, from: Data(body.utf8)))?.error ?? body)"

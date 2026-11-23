@@ -35,6 +35,8 @@ enum Theme {
     static let ok = Color(hex: 0x34D399)
     /// oklch(0.704 0.191 22.216): the "End and save" red.
     static let destructive = Color(hex: 0xFF6467)
+    /// A merged PR (GitHub's merged purple).
+    static let merged = Color(hex: 0xA371F7)
 
     // MARK: Radii
     static let radiusSm: CGFloat = 6
