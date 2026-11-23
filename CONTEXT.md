@@ -59,6 +59,11 @@ Shephrd re-runs it on a timer (a PR check via gh, anything else via one cheap mo
 and pings the Workspace agent to look again the moment it is true.
 _Avoid_: poll, cron, watcher
 
+**Session health check**:
+A built-in reminder per Workspace (every 2 h, pausable) that classifies each active Session as moving, stuck, waiting on
+you or done, and wakes the Workspace agent only with what changed. A known blocker is re-surfaced at most once a day.
+_Avoid_: sweep
+
 **Live activity**:
 What each Claude Code session is doing right now, pushed by the shephrd plugin's hooks (prompts, tool calls, commits,
 pushes, test runs, waits), not inferred from status polls.
