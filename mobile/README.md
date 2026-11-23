@@ -11,7 +11,12 @@ Your Workspaces, their Sessions and the Workspace agent's chat on your phone, ov
 |---|---|---|---|
 | ![](../docs/mobile/5-project-bar-chat.png) | ![](../docs/mobile/6-switch-by-tap.png) | ![](../docs/mobile/7-switch-by-swipe.png) | ![](../docs/mobile/8-todo.png) |
 
-Every Workspace ("project") is a page: swipe sideways, or tap its icon in the bottom bar, to move between them. Each page
+| Bar: three at a time | After a scroll | The end, with "+" |
+|---|---|---|
+| ![](../docs/mobile/14-bar-three.png) | ![](../docs/mobile/15-bar-scrolled.png) | ![](../docs/mobile/16-bar-end.png) |
+
+Every Workspace ("project") is a page: swipe sideways, or tap its icon in the bottom bar, to move between them. The bar
+shows three projects at a time and scrolls sideways (snapping to whole tiles) to the rest; "+" is last. Each page
 has **Chat** (the Workspace agent) and **Todo** (its Sessions and their plans) at the top; the app remembers the project
 and, per project, which of the two you last looked at. A dot on an icon means something is waiting on you.
 
