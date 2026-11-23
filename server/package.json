@@ -7,7 +7,8 @@
     "dev": "node --watch --disable-warning=ExperimentalWarning src/index.ts",
     "start": "NODE_ENV=production node --disable-warning=ExperimentalWarning src/index.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --test --disable-warning=ExperimentalWarning 'src/**/*.test.ts'"
+    "test": "SHEPHRD_DATA_DIR=$(mktemp -d) node --test --disable-warning=ExperimentalWarning 'src/**/*.test.ts'",
+    "e2e:reminders": "node --disable-warning=ExperimentalWarning scripts/e2e-reminders.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.330",

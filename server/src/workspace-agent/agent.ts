@@ -10,6 +10,9 @@ import { listClosed, reopenSession } from './archive.ts';
 import { mergePr } from './attention.ts';
 import type { Activity } from './activity.ts';
 import { addRoutine, cancelRoutine, describeCheck, listRoutines } from './routines.ts';
+import { listReminders } from './reminders.ts';
+import { WHEN_HELP, addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
+import { formatAt } from './schedule.ts';
 import { stillRunning } from './phase.ts';
 import { imageBlocks } from '../tabs/new-tab.ts';
 import { effectivePlaybook, fingerprintOf } from '../playbook/store.ts';
@@ -73,11 +76,19 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     '',
     '## How you work',
     '- Each message comes with a `<shephrd-context>` block from Shephrd: the live Sessions and Projects with their live activity, recently closed ones, open requests, active routines and recall hits.',
-    '- Messages that start with `[report]` are Shephrd telling you what happened in this Workspace since the last one: every Session you spawned, every other tab, and their Workers. `[sweep]` lists Sessions stuck short of done.',
+    '- Messages that start with `[report]` are Shephrd telling you what happened in this Workspace since the last one: every Session you spawned, every other tab, and their Workers. `[reminder]` is a reminder that came due, including the 2-hourly `[reminder] Session health check`.',
     '- Tools: `list_sessions`, `read_session` and `recall` for evidence; `spawn_session` (a new feature or bug, with its `kind`) and `send_to_session` (anything for an existing Session) with your refined prompt, passing `request` / `requestId` so the ledger links request ↔ session ↔ PR; `close_session` (reversible with `reopen_session`; `discard: true` drops unsaved work); `merge_pr`; `update_request`; `add_routine` / `list_routines` / `cancel_routine` to wait for something without polling; `book_meeting` for the user\'s calendar.',
     '- The user may paste screenshot paths; Shephrd attaches those images to their message so you can see them.',
     '- You may read anything, and run shell commands without asking (gh, git fetch, scripts, checks).',
     '- The app shows your tool calls.',
+    '',
+    '## Reminders: check back later on your own',
+    'Routines wait for a condition; reminders wait for a time. `add_reminder` with a `when` ("3d", "tomorrow 9am", "every weekday at 10am") and a `task` for your future self, and Shephrd sends you `[reminder] <title>: <task>` when it comes due.',
+    '- Set one yourself, without asking, when the outcome only shows later: after a PR merges, "check prod metrics and errors for <feature>" in 1–3 days; after shipping an analytics or tracking change, "check the data" in 3 days.',
+    '- Recurring reminders (a daily PR review, a weekly cleanup) only when the user asks for them.',
+    '- One reminder per thing: Shephrd dedupes identical ones and caps recurring ones. `cancel_reminder` ones that stopped mattering; `snooze_reminder` one that came too early.',
+    '- Tell the user in a few words what you set ("I\'ll check the signup errors Thursday").',
+    '- When a `[reminder]` arrives: do the task (read the Session, check the PR, the metrics, the data), then tell the user what you found.',
     '',
     '## Your playbook',
     '- When the user states a lasting preference ("from now on…", "always…", "never…", "stop doing X") or corrects how you behave, record it with `update_playbook` (usually `append-rule` under `## User rules`, their words as `reason`) and tell them in one line ("Noted in your playbook: …"). One-off instructions for the current task are not preferences: do not record them.',
@@ -279,8 +290,11 @@ export class WorkspaceAgent {
     this.set({ status: 'working' });
   }
 
-  /** A batch of Session reports (priority `later`: it waits for your turn to finish). Starts the agent if needed: it listens always. */
-  report(message: string) {
+  /**
+   * A batch of Session reports (priority `later`: it waits for your turn to finish). Starts the agent if needed: it listens always.
+   * `tag` is the prefix: `[report]` for Session reports and routines, `[reminder]` for a reminder that came due.
+   */
+  report(message: string, tag: 'report' | 'reminder' = 'report') {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     try {
       this.start();
@@ -288,7 +302,7 @@ export class WorkspaceAgent {
       return; // a Workspace with no folder has no agent
     }
     this.state.queued++;
-    this.inbox!.push({ type: 'user', message: { role: 'user', content: `[report] ${message}` }, parent_tool_use_id: null, priority: 'later' });
+    this.inbox!.push({ type: 'user', message: { role: 'user', content: `[${tag}] ${message}` }, parent_tool_use_id: null, priority: 'later' });
     this.set({});
   }
 
@@ -383,6 +397,15 @@ export class WorkspaceAgent {
     if (routines.length) {
       lines.push('', `## Active routines (${routines.length})`);
       for (const r of routines) lines.push(`- ${r.id} "${r.title}" — ${describeCheck(r)} · every ${Math.round(r.everyMs / 60_000)}m · ${r.checks} checks${r.last ? ` · last: ${r.last.answer} (${r.last.why})` : ''}`);
+    }
+    const reminders = listReminders(ws.id, true).sort((a, b) => (a.nextAt ?? Infinity) - (b.nextAt ?? Infinity));
+    if (reminders.length) {
+      lines.push('', `## Reminders (${reminders.length})`);
+      for (const r of reminders) {
+        const next = !r.enabled ? 'paused' : r.nextAt ? `next ${formatAt(r.nextAt, r.timezone)} (${r.timezone})` : 'not scheduled';
+        const target = r.orchestratorId ? ` · about ${ws.orchestrators.find((o) => o.id === r.orchestratorId)?.name ?? 'a closed Session'} [${r.orchestratorId}]` : '';
+        lines.push(`- ${r.id} "${r.title}"${r.builtin ? ' (built-in)' : ''} — ${r.when} · ${next}${target}${r.lastResult ? ` · last: ${r.lastResult}` : ''}`);
+      }
     }
     const hits = input.prompt ? recall(input.prompt, ws.id, 6) : [];
     if (hits.length) {
@@ -551,6 +574,50 @@ export class WorkspaceAgent {
           const r = cancelRoutine(a.id);
           return text(r ? JSON.stringify({ id: r.id, status: r.status }) : `No routine ${a.id}.`);
         }),
+        tool(
+          'add_reminder',
+          'Check back on something later at a set time, or on a recurring schedule: when it comes due you get `[reminder] <title>: <task>`. Use it when the outcome only shows later (prod metrics after a merge, tracking data after a release). Identical active reminders are deduped. Returns its id, schedule and next run.',
+          {
+            title: z.string().describe('Short name, e.g. "Share links: prod errors".'),
+            task: z.string().describe('What you should do when it fires, self-contained: what to check, where, and what to tell the user.'),
+            when: z.string().describe(WHEN_HELP),
+            timezone: z.string().optional().describe("IANA timezone `when` is read in, e.g. America/Los_Angeles. Default: the user's machine."),
+            session: z.string().optional().describe('The Session or Project it is about (tab id, branch, request id or name). Omit for the Workspace.'),
+          },
+          async (a) => {
+            try {
+              const out = addReminderFromTool(this.ws(), a, 'workspace agent');
+              if (!out.deduped) this.fleet.publishStateSoon();
+              return text(JSON.stringify(out.result));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        tool('list_reminders', 'List the reminders in this Workspace (active first, soonest first, then done and cancelled) with their next run.', {}, async () =>
+          text(JSON.stringify(listForTool(listReminders(this.workspaceId)))),
+        ),
+        tool('cancel_reminder', 'Stop a reminder that no longer matters. The built-in Session health check is paused instead.', { id: z.string().describe('The reminder id, e.g. rm-1a2b3c4d.') }, async (a) => {
+          const r = cancelForTool(this.workspaceId, a.id);
+          if (!r) return text(`No reminder ${a.id}. Call list_reminders.`);
+          this.fleet.publishStateSoon();
+          return text(JSON.stringify(compactReminder(r)));
+        }),
+        tool(
+          'snooze_reminder',
+          'Push a reminder\'s next run later. A recurring one resumes its schedule after that run.',
+          { id: z.string().describe('The reminder id, e.g. rm-1a2b3c4d.'), for: z.string().describe('A duration ("1h", "3d") or a moment ("tomorrow 9am").') },
+          async (a) => {
+            try {
+              const r = snoozeForTool(this.workspaceId, a.id, a.for);
+              if (!r) return text(`No reminder ${a.id}. Call list_reminders.`);
+              this.fleet.publishStateSoon();
+              return text(JSON.stringify(compactReminder(r)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
         tool(
           'book_meeting',
           "Put time on the user's calendar: an alignment call (voice interview), a review, or a scheduled run that sends `prompt` to a Session at that time.",

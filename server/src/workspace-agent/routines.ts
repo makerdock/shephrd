@@ -8,6 +8,7 @@ import { prInfo } from './attention.ts';
 import { remember } from './ledger.ts';
 import { askHaiku } from './cheap-model.ts';
 import { sessionContext } from './sessions.ts';
+import { ReminderScheduler } from './reminders.ts';
 
 /**
  * Routines: a yes/no check an orchestrator registers when it is waiting on something ("is PR #19 merged?", "has the
@@ -21,6 +22,7 @@ import { sessionContext } from './sessions.ts';
  *   Skipped while nothing changed in the Session since the last check, so an idle wait costs nothing.
  * - Each routine runs every `everyMs` (≥ 1 min) until it fires, is cancelled, or expires (default 24 h; the agent is
  *   told when one expires).
+ * - The same 30 s timer also runs reminders (`reminders.ts`, the time-triggered sibling): one scheduler for both.
  */
 
 db.exec(`CREATE TABLE IF NOT EXISTS routines (
@@ -118,15 +120,24 @@ export class Routines {
   private agents: WorkspaceAgents;
   private activity: Activity;
   private running = false;
+  readonly reminders: ReminderScheduler;
 
   constructor(fleet: Fleet, agents: WorkspaceAgents, activity: Activity) {
     this.fleet = fleet;
     this.agents = agents;
     this.activity = activity;
+    this.reminders = new ReminderScheduler({
+      deliver: (workspaceId, text) => this.agents.get(workspaceId).report(text, 'reminder'),
+      workspaceIds: () => this.fleet.state.workspaces.map((w) => w.id),
+      sessionName: (id) => this.fleet.orchestrators().find((o) => o.id === id)?.name ?? null,
+      changed: () => this.fleet.publishStateSoon(),
+    });
     setInterval(() => void this.tick(), TICK_MS);
   }
 
   private async tick() {
+    // Reminders first, on their own guard: a slow routine check (a model call) never holds a due reminder back.
+    void this.reminders.tick().catch((err) => console.error('[reminders] tick failed:', (err as Error).message));
     if (this.running) return;
     this.running = true;
     try {

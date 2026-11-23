@@ -144,7 +144,7 @@ enum DemoData {
                      plan: ProjectPlan(orchestratorId: "wA:candle", workspaceId: "wA", title: "Candle chart polish", status: .draft,
                                        branch: nil, prd: nil, prdUrl: nil, waves: [], pullRequests: [], finalPr: nil, startedAt: nil, updatedAt: now)),
             ],
-            workspaceAgentId: nil, workspaceAgent: agentState(), profile: nil
+            workspaceAgentId: nil, workspaceAgent: agentState(), scheduled: scheduled(), profile: nil
         )
         let contracts = Workspace(id: "wB", name: "capacitr-contracts", root: nil, orchestrators: [
             orch("wB:vault", "wB", "Vault upgrade", .working),
@@ -157,6 +157,31 @@ enum DemoData {
             orch("wD:slim", "wD", "Slim boot", .idle), orch("wD:lanes", "wD", "Metro lanes", .idle), orch("wD:cache", "wD", "Build cache", .idle),
         ], workspaceAgentId: nil, profile: nil)
         return [capacitr, contracts, levanto, simfleet]
+    }
+
+    // MARK: Scheduled: reminders and routines
+
+    /// The capacitr Workspace's Scheduled section: the built-in health check, one user reminder, one routine.
+    static func scheduled() -> ScheduledItems {
+        let hour = 3_600_000.0
+        let health = Reminder(
+            id: "rm-health0a", workspaceId: "wA", orchestratorId: nil, title: "Session health check",
+            task: "Check every active Session and report what changed.", when: "every 2h",
+            schedule: .every(everyMs: 2 * hour), timezone: TimeZone.current.identifier, builtin: .health,
+            enabled: true, status: .active, nextAt: now + 0.75 * hour, lastAt: ago(minutes: 75), runs: 14,
+            lastResult: "3 moving · 1 stuck · 1 waiting on you", createdAt: ago(minutes: 60 * 48), createdBy: "shephrd")
+        let followUp = Reminder(
+            id: "rm-coinb01", workspaceId: "wA", orchestratorId: "wA:coinbase", title: "Coinbase backfill",
+            task: "Ask whether the backfill question got an answer; nudge the user if not.", when: "tomorrow 9am",
+            schedule: .once(at: today(9, 0) + 24 * hour), timezone: TimeZone.current.identifier, builtin: nil,
+            enabled: true, status: .active, nextAt: today(9, 0) + 24 * hour, lastAt: nil, runs: 0,
+            lastResult: nil, createdAt: ago(minutes: 40), createdBy: "user")
+        let merged = Routine(
+            id: "rt-share03", workspaceId: "wA", orchestratorId: "wA:share", title: "Share links wave 3 PR merged",
+            check: .prMerged(prUrl: "\(repo)/pull/412"), everyMs: 10 * 60_000, expiresAt: now + 24 * hour,
+            status: .active, nextAt: now + 6 * 60_000, createdAt: ago(minutes: 50), createdBy: "wA:share", checks: 5,
+            last: Routine.LastCheck(at: ago(minutes: 4), answer: false, why: "PR #412 is still open", fingerprint: nil))
+        return ScheduledItems(reminders: [health, followUp], routines: [merged])
     }
 
     // MARK: Workspace agent, Needs you, ledger
@@ -236,10 +261,12 @@ enum DemoData {
                 msg("w6", .assistant, "Started **Price alerts for signals** in its own worktree, and asked Share links staging to add the revoke button to wave 4.", 6.8),
                 msg("w7", .user, "[report] Session \"Share links staging\" (wA:share, fleet/share-links) finished its turn. Its last message: Wave 3 merged; revoke button queued for wave 4.", 3),
                 msg("w8", .user, "[report] Session \"Feed ranking v2\" (wA:feed, fleet/feed-ranking-v2) opened PR #2477.", 2),
+                msg("w9", .user, "[reminder] Coinbase backfill: Ask whether the backfill question got an answer; nudge the user if not. (about \"Coinbase schema fix\" [wA:coinbase])", 1.5),
+                msg("w10", .user, "[reminder] Session health check: 1 stuck · 1 waiting on you · 1 done\n- Feed ranking v2 is stuck: the same failing test for 40 minutes.\n- Coinbase schema fix is still waiting on you: backfill or only new writes?\n- Levanto gate verdicts is done: final PR merged.", 1),
                 // Chips: a parenthesised Session id, PR numbers (one with a thousands separator), and code that stays code.
-                msg("w9", .assistant, "I sent those changes to the Feed ranking session (Feed ranking v2): it opened PR #2,477 and it's green. The Island fix from [Share links staging] landed as #423; **#424** is next. Text in code stays text: `gh pr view #424`, and `#fff` is a colour.", 1.5,
+                msg("w11", .assistant, "I sent those changes to the Feed ranking session (Feed ranking v2): it opened PR #2,477 and it's green. The Island fix from [Share links staging] landed as #423; **#424** is next. Text in code stays text: `gh pr view #424`, and `#fff` is a colour.", 1.5,
                     prUrl: "https://github.com/Capacitr-Inc/capacitr-app/pull/2477"),
-                msg("w10", .assistant, "Merged: (PR #423) is in main.", 1, prUrl: "\(repo)/pull/423"),
+                msg("w12", .assistant, "Merged: (PR #423) is in main.", 1, prUrl: "\(repo)/pull/423"),
             ],
             "wA:share.lead": [
                 msg("s1", .assistant, "Wave 3 is running. Island fix merged as **#423**, Scan details is at 14 of 22 checks, and Devin is reading #424.", 9, prUrl: "\(repo)/pull/423"),

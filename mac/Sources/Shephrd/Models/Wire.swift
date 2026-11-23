@@ -208,6 +208,8 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     var workspaceAgent: WorkspaceAgentState?
     /// Recently closed Projects and Sessions, newest first. Reopenable: same folder, same agent conversation.
     @DefaultEmpty var closedSessions: [ClosedSession] = []
+    /// Reminders and routines for the "Scheduled" section (absent on older servers).
+    var scheduled: ScheduledItems?
     var profile: WorkspaceProfile?
 
     var displayName: String { profile?.name ?? name }
@@ -520,6 +522,169 @@ struct CloseSessionResult: Codable, Hashable, Sendable {
     var removedWorktree: Bool
     var stoppedWorkers: Int
     var preview: ClosePreview?
+}
+
+// MARK: - Scheduled: reminders and routines (shephrd.ts)
+
+/// When a reminder fires (`ReminderSchedule`), discriminated by `kind`. Unknown kinds decode as `.unknown`.
+enum ReminderSchedule: Codable, Hashable, Sendable {
+    /// Fires once at this instant (ms epoch).
+    case once(at: Double)
+    /// Fires every `everyMs` milliseconds.
+    case every(everyMs: Double)
+    /// Five cron fields, read in the reminder's timezone.
+    case cron(expr: String)
+    case unknown(String)
+
+    private enum Keys: String, CodingKey { case kind, at, everyMs, expr }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        func d(_ k: Keys) -> Double? { (try? c.decodeIfPresent(Double.self, forKey: k)) ?? nil }
+        let kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
+        switch kind {
+        case "once": self = .once(at: d(.at) ?? 0)
+        case "every": self = .every(everyMs: d(.everyMs) ?? 0)
+        case "cron": self = .cron(expr: ((try? c.decodeIfPresent(String.self, forKey: .expr)) ?? nil) ?? "")
+        default: self = .unknown(kind)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .once(let at): try c.encode("once", forKey: .kind); try c.encode(at, forKey: .at)
+        case .every(let ms): try c.encode("every", forKey: .kind); try c.encode(ms, forKey: .everyMs)
+        case .cron(let expr): try c.encode("cron", forKey: .kind); try c.encode(expr, forKey: .expr)
+        case .unknown(let kind): try c.encode(kind, forKey: .kind)
+        }
+    }
+
+    /// `every` and `cron` repeat; `once` (and an unknown kind) does not.
+    var isRecurring: Bool {
+        switch self {
+        case .every, .cron: true
+        case .once, .unknown: false
+        }
+    }
+}
+
+enum ReminderStatus: String, LenientEnum {
+    case active, done, cancelled, unknown
+    static let unknownCase = ReminderStatus.unknown
+}
+
+/// Which built-in a reminder is (`Reminder.builtin`); nil for agent/user reminders.
+enum ReminderBuiltin: String, LenientEnum {
+    /// The Session health check, one per Workspace.
+    case health, unknown
+    static let unknownCase = ReminderBuiltin.unknown
+}
+
+/// A time-triggered check-in (`Reminder` in packages/shared). When due, the Workspace agent gets `[reminder] …`.
+struct Reminder: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var workspaceId: String
+    /// The Session/Project it is about; nil for the Workspace.
+    var orchestratorId: String?
+    var title: String
+    /// What the Workspace agent should do when it fires.
+    var task: String
+    /// The schedule as written ("3d", "every weekday at 10am").
+    var when: String
+    var schedule: ReminderSchedule
+    /// IANA timezone the schedule is read in.
+    var timezone: String
+    var builtin: ReminderBuiltin?
+    /// false = paused (only the built-in can be paused).
+    var enabled: Bool
+    var status: ReminderStatus
+    /// Next fire time; nil when done, cancelled or paused.
+    var nextAt: Double?
+    var lastAt: Double?
+    var runs: Int
+    /// One line about the last run, or nil.
+    var lastResult: String?
+    var createdAt: Double
+    /// `workspace agent`, `user`, `shephrd` (built-in), or a pane id.
+    var createdBy: String
+
+    var isRecurring: Bool { schedule.isRecurring }
+    var isHealthCheck: Bool { builtin == .health }
+    var nextDate: Date? { nextAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
+    var lastDate: Date? { lastAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
+}
+
+/// What a routine checks (`Routine.check`), discriminated by `kind`. Unknown kinds decode as `.unknown`.
+enum RoutineCheck: Codable, Hashable, Sendable {
+    /// Needs no model: true once the PR merged.
+    case prMerged(prUrl: String)
+    /// One cheap model call that answers true or false.
+    case question(String)
+    case unknown(String)
+
+    private enum Keys: String, CodingKey { case kind, prUrl, question }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        func s(_ k: Keys) -> String { ((try? c.decodeIfPresent(String.self, forKey: k)) ?? nil) ?? "" }
+        let kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
+        switch kind {
+        case "pr-merged": self = .prMerged(prUrl: s(.prUrl))
+        case "question": self = .question(s(.question))
+        default: self = .unknown(kind)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .prMerged(let url): try c.encode("pr-merged", forKey: .kind); try c.encode(url, forKey: .prUrl)
+        case .question(let q): try c.encode("question", forKey: .kind); try c.encode(q, forKey: .question)
+        case .unknown(let kind): try c.encode(kind, forKey: .kind)
+        }
+    }
+}
+
+enum RoutineStatus: String, LenientEnum {
+    case active, fired, expired, cancelled, unknown
+    static let unknownCase = RoutineStatus.unknown
+}
+
+/// A yes/no check re-run until true (`Routine` in packages/shared; server/src/workspace-agent/routines.ts).
+struct Routine: Codable, Hashable, Identifiable, Sendable {
+    /// The last time the check ran.
+    struct LastCheck: Codable, Hashable, Sendable {
+        var at: Double
+        var answer: Bool
+        var why: String
+        var fingerprint: String?
+    }
+    var id: String
+    var workspaceId: String
+    /// The Project it watches; nil for a Workspace-wide question.
+    var orchestratorId: String?
+    var title: String
+    var check: RoutineCheck
+    var everyMs: Double
+    var expiresAt: Double
+    var status: RoutineStatus
+    var nextAt: Double
+    var createdAt: Double
+    /// `workspace agent`, or the pane id of the Project agent that added it.
+    var createdBy: String
+    var checks: Int
+    var last: LastCheck?
+
+    var nextDate: Date { Date(timeIntervalSince1970: nextAt / 1000) }
+}
+
+/// `GET /workspaces/:id/scheduled`, and `Workspace.scheduled`: what the "Scheduled" section shows.
+struct ScheduledItems: Codable, Hashable, Sendable {
+    /// Active reminders (the paused built-in included), soonest first; paused last.
+    @DefaultEmpty var reminders: [Reminder] = []
+    /// Active routines, soonest first.
+    @DefaultEmpty var routines: [Routine] = []
 }
 
 struct AttentionItem: Codable, Hashable, Sendable, Identifiable {

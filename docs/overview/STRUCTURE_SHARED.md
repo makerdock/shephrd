@@ -58,3 +58,10 @@ Since the feature/bug Sessions change: `WorkKind` (`feature` | `bug`) on `Sessio
 `AttentionPr` is also the PR status the app's chat PR cards and chips read (`GET /prs`). Optional fields added for them:
 `head` (the branch it merges from), `checkCounts` (`{passing, failing, pending}`, null without checks; `checks` summarises
 it), and `updatedAt` (ms epoch). Mirrored in `mac/Sources/Shephrd/Models/Wire.swift`.
+
+Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{everyMs}` | `cron` `{expr}`, discriminated by
+`kind`), `Reminder` (a time-triggered check-in; `builtin: 'health'` is the per-Workspace Session health check), and
+`ScheduledItems` (`{reminders, routines}`, what `GET /workspaces/:id/scheduled` returns), in `shephrd.ts` next to `Routine`.
+`Workspace.scheduled: ScheduledItems` (index.ts) is always present (`{reminders: [], routines: []}` from `herdr/model.ts`)
+and filled by `Fleet`'s `scheduled` hook, like `closedSessions`. All four, `Routine` included, now have Swift mirrors in
+`Wire.swift`.

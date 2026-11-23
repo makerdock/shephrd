@@ -8,7 +8,7 @@ loopback are refused. Wire types live in `packages/shared/src` (`index.ts`, `she
 
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/state` | `FleetState`. `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. |
+| GET | `/state` | `FleetState`. `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. Each Workspace carries `scheduled: ScheduledItems` (its active reminders and routines, see "Scheduled" below; always present, empty by default), so the app gets it live with every `state` event. |
 | GET | `/audit` | Coverage: `{ok, herdr, shown, missing[{paneId, reason}], notes[], transcripts{paneId: ok\|pending\|missing\|terminal}}`; every herdr agent placed or explained. |
 | GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). |
 
@@ -72,6 +72,26 @@ on its next turn. Every change is recorded in `<dataDir>/playbook/history.jsonl`
 | PUT | `/playbook` `PlaybookEdit` | One edit: `{scope: 'global' \| 'workspace', workspaceId?, op, text?, section?, body?, rule?, reason, by?}`. Ops: `replace` (`text`), `set-section` (`section`, `body`; created at the end if missing), `append-rule` (`section`, `rule`; no duplicate), `remove-rule` (`section`, `rule`: exact text, case-insensitive, else a unique substring; exactly one bullet), `reset` (global → the default; workspace → override deleted). `reason` is required. Returns `PlaybookEditResult` `{view, change, removed?}`: `change` is null when nothing changed (nothing recorded); `removed` lists the bullets an agent's `set-section`/`replace` dropped. 400 on a bad body, an unsafe `workspaceId`, or a `remove-rule` with no or several matches (the error lists the section's rules); 404 for a missing section. SSE: `playbook` `{workspaceId}` (null for global). |
 | POST | `/playbook/undo` `{changeId, workspaceId?}` | Reverts one change (restores its `before`; null deletes the file), records an `undo` change and sets the original's `undoneBy`. Returns `PlaybookEditResult` with the view for `workspaceId` (default: the change's own). 404 unknown change; 409 when already undone or the file changed since (undo the later changes first). SSE: `playbook`. |
 
+## Scheduled: reminders and routines
+
+A **Reminder** is a time-triggered check-in: when due, the Workspace agent gets `[reminder] <title>: <task>` (plus
+` (about "<Session name>" [<orchestratorId>])` when it targets a Session). A **Routine** is its condition-triggered
+sibling (a yes/no check, see above). Both share one 30 s scheduler. Each Workspace has one built-in reminder, the
+**Session health check** (`builtin: 'health'`, default `every 2h`): it classifies every active Session and wakes the
+Workspace agent only with what changed. Types: `Reminder`, `ReminderSchedule`, `ScheduledItems`, `Routine` in
+`shephrd.ts`. `when` is the schedule as written ("3d", "tomorrow 9am", "every weekday at 10am", "0 10 * * 1-5"), read in
+`timezone` (IANA). A reminder that came due while the server was down fires once, then reschedules from now.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/workspaces/:id/scheduled` | `ScheduledItems`: active reminders (the paused built-in included), soonest first, paused last; active routines, soonest first. |
+| GET | `/workspaces/:id/reminders` | `Reminder[]`: all, newest first (active, done, cancelled). |
+| POST | `/workspaces/:id/reminders` `{title, task, when, timezone?, session?}` | Adds a reminder (`createdBy: 'user'`). `{reminder, deduped}`; `deduped: true` returns the identical active one (same Workspace, target, normalized task and `when`) instead of a copy. 400 with `{error}` on an unreadable `when`, the recurring cap (10 active recurring per Workspace, built-in excluded), or an interval under the floor (15 min). `task` and `when` are required; `title` defaults to the task; `timezone` defaults to the server's; `session` is a tab id, name or branch in the Workspace (400 if none matches). |
+| POST | `/reminders/:id/cancel` | Cancels it (`status: 'cancelled'`); the built-in is paused instead (`enabled: false`). Returns `Reminder`; 404 when unknown. |
+| POST | `/reminders/:id/snooze` `{for}` | Pushes the next run: `for` is a duration ("1h", "3d") or a moment ("tomorrow 9am"). A recurring one resumes its schedule after that run. Returns `Reminder`; 400 on a paused or finished reminder or a recurring `for`; 404 when unknown. |
+| PATCH | `/reminders/:id` `{enabled?, when?}` | Pause/resume, or reschedule ("every 4h"). Used for the health check's interval and on/off. Returns `Reminder`; 400 on `enabled` for a non-built-in (cancel it instead), a bad `when`, the cap or the floor; 404 when unknown. |
+| POST | `/routines/:id/cancel` | Cancels a routine. Returns `Routine`; 404 when unknown. |
+
 ## Calendar ("Today with agents")
 
 | Method | Path | Does |
@@ -112,6 +132,10 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | POST | `/mcp/meetings` `NewMeetingRequest` | The caller books time with you. |
 | GET | `/mcp/playbook?scope=` | `read_playbook`: the playbook as the caller's Workspace agent sees it (any level may read): `{scope, effective, global, workspace, recentChanges}`, `recentChanges` = the last 10 changes `{id, at (ISO), op, scope, section, rule, reason, by, undone}`. `scope=global` returns the global text alone. |
 | POST | `/mcp/playbook` `{op, scope?, section?, body?, rule?, changeId?, reason?}` | `update_playbook` (Workspace agent only; 403 otherwise): `op` is `set-section`, `append-rule`, `remove-rule` or `undo` (`changeId`; only a change visible to this Workspace). `replace`/`reset` → 400 (the user's, in the app). `scope` defaults to `global`; `workspace` = the caller's Workspace. `reason` (the user's words) is required except for undo. Recorded with `by: 'agent'` through the same store as `PUT /playbook` (history, undo, SSE `playbook`). Returns `{changeId, op, scope, section, rule, removed[], note}`: `changeId` null when nothing changed; `removed` = the bullets that disappeared. Playbook errors keep their status (400/404/409). |
+| GET | `/mcp/reminders` | Workspace agent only (403 otherwise): its Workspace's reminders, compact (`{id, title, task, when, schedule, timezone, about, nextAt (ISO), status, enabled}`), active first soonest first, then done/cancelled; at most 50. |
+| POST | `/mcp/reminders` `{title, task, when, timezone?, session?}` | Workspace agent only: `add_reminder` (`createdBy: 'workspace agent'`). The compact reminder plus `deduped`. 400 on an unreadable `when`, the cap, the floor, or an unknown `session` (tab id, Lead pane id, branch, request id or name). |
+| POST | `/mcp/reminders/:id/cancel` | Workspace agent only: cancels it (the built-in is paused). The compact reminder; 404 when it isn't one of its Workspace's. |
+| POST | `/mcp/reminders/:id/snooze` `{for}` | Workspace agent only: pushes the next run (a duration or a moment). The compact reminder; 400 like `/reminders/:id/snooze`; 404 when it isn't one of its Workspace's. |
 
 ## Transcripts
 
@@ -160,4 +184,4 @@ force-removes the worktree; commits stay on the local branch. The pinned Workspa
 
 ### Ship it or drop it (Workspace agent mode)
 
-Work is never parked. `close_session` refuses when a worktree has uncommitted or unpushed work. The Workspace agent then either gets the work committed, pushed and PR'd, or closes the session with `discard: true` (force-removes the worktree; committed work stays on its local branch). `merge_pr` squash-merges on the remote, and only when the PR is open, not a draft, mergeable, and its checks are green or absent. Every 5 minutes, and 30 s after start, `Attention.sweep()` sends each Workspace agent one `[sweep]` report. It lists Projects that have been quiet for 10 min or more and are stuck short of done: a draft PR, failing checks, conflicts, a green PR ready to merge, uncommitted or unpushed work with no PR, or idle for over an hour with nothing to ship. The same fact is repeated at most every 2 h.
+Work is never parked. `close_session` refuses when a worktree has uncommitted or unpushed work. The Workspace agent then either gets the work committed, pushed and PR'd, or closes the session with `discard: true` (force-removes the worktree; committed work stays on its local branch). `merge_pr` squash-merges on the remote, and only when the PR is open, not a draft, mergeable, and its checks are green or absent. The Session health check (a built-in reminder, every 2 h by default; `health.ts`) replaced the old 5-minute `[sweep]`. It classifies every active Project as moving, stuck (a draft PR, failing checks, conflicts, a green PR ready to merge, unsaved work with no PR, looping on a failing test, idle, a crashed pane), waiting on the user (with the exact question) or done, and sends the Workspace agent one `[reminder] Session health check: …` with only what changed. An unchanged blocker is re-surfaced at most once a day.

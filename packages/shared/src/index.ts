@@ -6,7 +6,7 @@
 export { REVIVE_REQUEST } from './revive.ts';
 export type * from './shephrd.ts';
 export type * from './playbook.ts';
-import type { AgentLevel, ClosedSession, ProjectPlan, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
+import type { AgentLevel, ClosedSession, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 
@@ -191,6 +191,11 @@ export interface Workspace {
   workspaceAgent: WorkspaceAgentState;
   /** Recently closed Projects and Sessions you can reopen, newest first. */
   closedSessions: ClosedSession[];
+  /**
+   * Reminders and routines of this Workspace, for the app's "Scheduled" section. Always present (empty by default);
+   * filled by Fleet through its `scheduled` hook, so it arrives live with every `state` event.
+   */
+  scheduled: ScheduledItems;
   /**
    * Unattributed agents of this Workspace's repo (`worktree.repo_key`). Worktree workspaces are matched
    * by repo, so every Workspace on the same repo shows the same count.

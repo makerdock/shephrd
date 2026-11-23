@@ -11,6 +11,8 @@ import { config } from '../config.ts';
 
 fs.mkdirSync(config.dataDir, { recursive: true });
 export const db = new DatabaseSync(path.join(config.dataDir, 'shephrd.db'));
+// Wait for a lock instead of failing at once: `node --test` runs test files as parallel processes on one database.
+db.exec(`PRAGMA busy_timeout = 5000;`);
 db.exec(`PRAGMA journal_mode = WAL;`);
 
 /** Stores keep whole objects as JSON next to the columns they are looked up by. */

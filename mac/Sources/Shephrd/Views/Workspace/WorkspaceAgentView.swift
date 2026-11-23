@@ -117,7 +117,8 @@ struct AgentStatusLabel: View {
     }
 }
 
-/// Needs you on top, then the Projects list (collapsible). The header's "K need you" scrolls back here.
+/// Needs you on top, then the Projects list (collapsible), Scheduled, and Closed. The header's "K need you" scrolls
+/// back here.
 struct WorkspaceRightColumn: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
@@ -129,6 +130,7 @@ struct WorkspaceRightColumn: View {
                 VStack(alignment: .leading, spacing: 22) {
                     NeedsYouView(workspace: workspace).id("needs-you")
                     ProjectsList(workspace: workspace, collapsed: $projectsCollapsed)
+                    ScheduledList(workspace: workspace)
                     ClosedSessionsList(workspace: workspace)
                 }
                 .padding(.horizontal, 16)

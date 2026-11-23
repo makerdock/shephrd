@@ -315,3 +315,69 @@ extension AppStore {
         Task { await loadRequests(workspaceId: workspaceId) }
     }
 }
+
+// MARK: - Scheduled: reminders and routines (docs/API.md "Scheduled: reminders and routines")
+
+extension APIClient {
+    /// `for` is a duration ("1h", "3d") or a moment ("tomorrow 9am").
+    func snoozeReminder(id: String, for duration: String) async throws {
+        try await raw("POST", "reminders/\(id)/snooze", body: ["for": duration])
+    }
+
+    /// Cancels a reminder; the built-in health check is paused instead.
+    func cancelReminder(id: String) async throws {
+        try await raw("POST", "reminders/\(id)/cancel")
+    }
+
+    /// Pause/resume (`enabled`) or reschedule (`when`, e.g. "every 4h"). Omitted fields stay as they are.
+    func updateReminder(id: String, enabled: Bool? = nil, when: String? = nil) async throws {
+        struct Patch: Encodable { var enabled: Bool?; var when: String? }
+        try await raw("PATCH", "reminders/\(id)", body: Patch(enabled: enabled, when: when))
+    }
+
+    func cancelRoutine(id: String) async throws {
+        try await raw("POST", "routines/\(id)/cancel")
+    }
+}
+
+extension AppStore {
+    /// The Workspace's "Scheduled" section; nil (an older server) reads as empty.
+    func scheduled(_ workspace: Workspace) -> ScheduledItems { workspace.scheduled ?? ScheduledItems() }
+
+    /// Runs one Scheduled action; `label` is imperative ("Snooze Coinbase backfill for 1 hour"). The list refreshes from the next `state` event, so there is nothing to reload here.
+    /// `onError` lets the view undo an optimistic hide. A 400 shows the server's `{error}` text.
+    func scheduledAction(_ label: String, onError: (() -> Void)? = nil, _ op: @escaping @Sendable (APIClient) async throws -> Void) {
+        if demo { toast = "\(label) (demo)"; return }
+        let api = self.api
+        Task {
+            do { try await op(api) } catch APIClient.APIError.http(_, let body) {
+                struct E: Decodable { var error: String? }
+                onError?()
+                toast = "Couldn't \(label.prefix(1).lowercased() + label.dropFirst()): \((try? JSONDecoder().decode(E.self, from: Data(body.utf8)))?.error ?? body)"
+            } catch {
+                onError?()
+                report(error)
+            }
+        }
+    }
+
+    func snooze(_ r: Reminder, for duration: String, label: String) {
+        scheduledAction("Snooze \(r.title) \(label)") { try await $0.snoozeReminder(id: r.id, for: duration) }
+    }
+
+    func cancel(_ r: Reminder, onError: (() -> Void)? = nil) {
+        scheduledAction("Cancel \(r.title)", onError: onError) { try await $0.cancelReminder(id: r.id) }
+    }
+
+    func setEnabled(_ r: Reminder, _ enabled: Bool) {
+        scheduledAction(enabled ? "Resume \(r.title)" : "Pause \(r.title)") { try await $0.updateReminder(id: r.id, enabled: enabled) }
+    }
+
+    func reschedule(_ r: Reminder, when: String) {
+        scheduledAction("Run \(r.title) \(when)") { try await $0.updateReminder(id: r.id, when: when) }
+    }
+
+    func cancel(_ r: Routine, onError: (() -> Void)? = nil) {
+        scheduledAction("Cancel \(r.title)", onError: onError) { try await $0.cancelRoutine(id: r.id) }
+    }
+}

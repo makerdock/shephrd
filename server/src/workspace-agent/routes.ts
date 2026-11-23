@@ -10,8 +10,11 @@ import { listRequests, recall, remember, requestForSession } from './ledger.ts';
 import { wireReports } from './reports.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { Activity } from './activity.ts';
-import { Routines, addRoutine, listRoutines } from './routines.ts';
-import { closeFromApp, closePreview } from './sessions.ts';
+import { Activity, isTestCommand } from './activity.ts';
+import { Routines, addRoutine, cancelRoutine, listRoutines } from './routines.ts';
+import { addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
+import { addReminder, cancelReminder, getReminder, isBadRequest, listReminders, scheduledItems, setBuiltinHandler, snoozeReminder, updateReminder } from './reminders.ts';
+import { classifyWithHaiku, gatherFacts, runHealthCheck } from './health.ts';
 
 /**
  * Routes for the headless Workspace agent, the ledger, local recall and the "Needs you" feed (docs/API.md), plus the
@@ -39,6 +42,25 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const attention = new Attention(fleet, agents, prompts, emit);
   fleet.sessionPhase = (o) => attention.phase(o);
   fleet.closedSessions = (id) => listClosed(id);
+  fleet.scheduled = (id) => scheduledItems(id);
+  // The built-in Session health check (health.ts): classify every active Session, wake the agent only with changes.
+  setBuiltinHandler('health', async (rm) => {
+    const out = await runHealthCheck(rm.workspaceId, {
+      collect: async (since) => {
+        const sessions = fleet.state.workspaces.find((w) => w.id === rm.workspaceId)?.orchestrators.filter((o) => o.level === 'project') ?? [];
+        const sources = {
+          ship: (o: Parameters<typeof attention.shipFacts>[0]) => attention.shipFacts(o),
+          activity: (id: string, ms: number) => activity.recent(id, 40, ms),
+          failedTests: (id: string, ms: number) => activity.failedTests(id, ms),
+          lastMessage: (pane: string) => fleet.lastMessage(pane),
+          isTestCommand,
+        };
+        return Promise.all(sessions.map((o) => gatherFacts(o, since(o.id), sources)));
+      },
+      classify: classifyWithHaiku,
+    });
+    return { message: out.message, summary: out.summary };
+  });
 
   const ws = (req: Request, res: Response) => {
     const w = fleet.state.workspaces.find((x) => x.id === req.params.id);
@@ -191,6 +213,79 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
   });
 
+  // ---- Scheduled: reminders and routines (docs/API.md) ----------------------------------------
+  /** A reminder route's failure: 400 for a bad `when`, the cap or the floor; 500 otherwise. */
+  const fail = (res: Response, err: unknown) => res.status(isBadRequest(err) ? 400 : 500).json({ error: (err as Error).message });
+  /** Reply with a changed reminder (404 when unknown) and push the new state to the app. */
+  const changed = <T,>(res: Response, item: T | null, what: string) => {
+    if (!item) return void res.status(404).json({ error: `${what} not found` });
+    fleet.publishStateSoon();
+    res.json(item);
+  };
+
+  r.get('/workspaces/:id/scheduled', (req, res) => {
+    const w = ws(req, res);
+    if (w) res.json(scheduledItems(w.id));
+  });
+
+  r.get('/workspaces/:id/reminders', (req, res) => {
+    const w = ws(req, res);
+    if (w) res.json(listReminders(w.id));
+  });
+
+  /** A reminder from the app (`createdBy: 'user'`). `session` is a tab id, name or branch in this Workspace. */
+  r.post('/workspaces/:id/reminders', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    const { title, task, when, timezone, session } = req.body ?? {};
+    if (typeof task !== 'string' || !task.trim()) return void res.status(400).json({ error: 'task is required' });
+    if (typeof when !== 'string' || !when.trim()) return void res.status(400).json({ error: 'when is required' });
+    let orchestratorId: string | null = null;
+    if (typeof session === 'string' && session.trim()) {
+      const ref = session.trim();
+      const o = w.orchestrators.find((x) => x.id === ref || x.name === ref || x.session?.branch === ref);
+      if (!o) return void res.status(400).json({ error: `no Session "${ref}" in this Workspace` });
+      orchestratorId = o.id;
+    }
+    try {
+      const out = addReminder({ workspaceId: w.id, orchestratorId, title: typeof title === 'string' ? title : undefined, task, when, timezone: typeof timezone === 'string' ? timezone : undefined, createdBy: 'user' });
+      if (!out.deduped) fleet.publishStateSoon();
+      res.json(out);
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.post('/reminders/:id/cancel', (req, res) => {
+    changed(res, cancelReminder(String(req.params.id)), 'Reminder');
+  });
+
+  r.post('/reminders/:id/snooze', (req, res) => {
+    const f = req.body?.for;
+    if (typeof f !== 'string' || !f.trim()) return void res.status(400).json({ error: 'for is required ("1h", "tomorrow 9am")' });
+    try {
+      changed(res, snoozeReminder(String(req.params.id), f), 'Reminder');
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.patch('/reminders/:id', (req, res) => {
+    const { enabled, when } = req.body ?? {};
+    if (enabled !== undefined && typeof enabled !== 'boolean') return void res.status(400).json({ error: 'enabled must be a boolean' });
+    if (when !== undefined && (typeof when !== 'string' || !when.trim())) return void res.status(400).json({ error: 'when must be a non-empty string' });
+    if (!getReminder(String(req.params.id))) return void res.status(404).json({ error: 'Reminder not found' });
+    try {
+      changed(res, updateReminder(String(req.params.id), { enabled, when }), 'Reminder');
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.post('/routines/:id/cancel', (req, res) => {
+    changed(res, cancelRoutine(String(req.params.id)), 'Routine');
+  });
+
   // ---- Session-side tools (shephrd MCP server in each Session's Claude Code) -----------------
   /**
    * The shephrd Claude Code plugin's hooks (plugins/claude-code/hooks/activity.mjs): live activity from inside a session,
@@ -231,6 +326,58 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       res.json({ id: routine.id, everyMin: routine.everyMs / 60_000, expiresAt: new Date(routine.expiresAt).toISOString() });
     } catch (err) {
       res.status(err instanceof ScopeError ? err.status : 400).json({ error: (err as Error).message });
+    }
+  });
+
+  // ---- Reminders for a Workspace agent running as a Claude Code tab (shephrd plugin MCP) ------
+  /** The calling Workspace agent; a Project agent or a Worker is a 403 (reminders are the Workspace agent's). */
+  const workspaceCaller = (req: Request) => {
+    const pane = req.headers['x-shephrd-pane'];
+    const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
+    if (caller.level !== 'workspace') throw new ScopeError(403, 'reminders are for the Workspace agent; a Project agent waits with add_routine');
+    return caller;
+  };
+  const mcpFail = (res: Response, err: unknown) =>
+    res.status(err instanceof ScopeError ? err.status : isBadRequest(err) ? 400 : 500).json({ error: (err as Error).message });
+
+  r.get('/mcp/reminders', (req, res) => {
+    try {
+      res.json(listForTool(listReminders(workspaceCaller(req).workspace.id)));
+    } catch (err) {
+      mcpFail(res, err);
+    }
+  });
+
+  r.post('/mcp/reminders', (req, res) => {
+    try {
+      const caller = workspaceCaller(req);
+      const out = addReminderFromTool(caller.workspace, req.body ?? {}, 'workspace agent');
+      if (!out.deduped) fleet.publishStateSoon();
+      res.json(out.result);
+    } catch (err) {
+      mcpFail(res, err);
+    }
+  });
+
+  r.post('/mcp/reminders/:id/cancel', (req, res) => {
+    try {
+      const item = cancelForTool(workspaceCaller(req).workspace.id, String(req.params.id));
+      if (!item) return void res.status(404).json({ error: `No reminder ${req.params.id} in this Workspace` });
+      fleet.publishStateSoon();
+      res.json(compactReminder(item));
+    } catch (err) {
+      mcpFail(res, err);
+    }
+  });
+
+  r.post('/mcp/reminders/:id/snooze', (req, res) => {
+    try {
+      const item = snoozeForTool(workspaceCaller(req).workspace.id, String(req.params.id), req.body?.for);
+      if (!item) return void res.status(404).json({ error: `No reminder ${req.params.id} in this Workspace` });
+      fleet.publishStateSoon();
+      res.json(compactReminder(item));
+    } catch (err) {
+      mcpFail(res, err);
     }
   });
 
