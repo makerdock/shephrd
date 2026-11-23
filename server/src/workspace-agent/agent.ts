@@ -10,6 +10,8 @@ import { listClosed, reopenSession } from './archive.ts';
 import { mergePr } from './attention.ts';
 import type { Activity } from './activity.ts';
 import { addRoutine, cancelRoutine, describeCheck, listRoutines } from './routines.ts';
+import { listReminders } from './reminders.ts';
+import { formatAt } from './schedule.ts';
 import { stillRunning } from './phase.ts';
 import { imageBlocks } from '../tabs/new-tab.ts';
 
@@ -257,8 +259,11 @@ export class WorkspaceAgent {
     this.set({ status: 'working' });
   }
 
-  /** A batch of Session reports (priority `later`: it waits for your turn to finish). Starts the agent if needed: it listens always. */
-  report(message: string) {
+  /**
+   * A batch of Session reports (priority `later`: it waits for your turn to finish). Starts the agent if needed: it listens always.
+   * `tag` is the prefix: `[report]` for Session reports and routines, `[reminder]` for a reminder that came due.
+   */
+  report(message: string, tag: 'report' | 'reminder' = 'report') {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     try {
       this.start();
@@ -266,7 +271,7 @@ export class WorkspaceAgent {
       return; // a Workspace with no folder has no agent
     }
     this.state.queued++;
-    this.inbox!.push({ type: 'user', message: { role: 'user', content: `[report] ${message}` }, parent_tool_use_id: null, priority: 'later' });
+    this.inbox!.push({ type: 'user', message: { role: 'user', content: `[${tag}] ${message}` }, parent_tool_use_id: null, priority: 'later' });
     this.set({});
   }
 
@@ -368,6 +373,15 @@ export class WorkspaceAgent {
     if (routines.length) {
       lines.push('', `## Active routines (${routines.length})`);
       for (const r of routines) lines.push(`- ${r.id} "${r.title}" — ${describeCheck(r)} · every ${Math.round(r.everyMs / 60_000)}m · ${r.checks} checks${r.last ? ` · last: ${r.last.answer} (${r.last.why})` : ''}`);
+    }
+    const reminders = listReminders(ws.id, true).sort((a, b) => (a.nextAt ?? Infinity) - (b.nextAt ?? Infinity));
+    if (reminders.length) {
+      lines.push('', `## Reminders (${reminders.length})`);
+      for (const r of reminders) {
+        const next = !r.enabled ? 'paused' : r.nextAt ? `next ${formatAt(r.nextAt, r.timezone)} (${r.timezone})` : 'not scheduled';
+        const target = r.orchestratorId ? ` · about ${ws.orchestrators.find((o) => o.id === r.orchestratorId)?.name ?? 'a closed Session'} [${r.orchestratorId}]` : '';
+        lines.push(`- ${r.id} "${r.title}"${r.builtin ? ' (built-in)' : ''} — ${r.when} · ${next}${target}${r.lastResult ? ` · last: ${r.lastResult}` : ''}`);
+      }
     }
     const hits = input.prompt ? recall(input.prompt, ws.id, 6) : [];
     if (hits.length) {
