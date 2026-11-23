@@ -152,6 +152,11 @@ final class MobileStore {
         }
     }
 
+    /// Bytes for an image the Mac serves (`ProjectIcon`'s logo seam); nil when unavailable, so the caller keeps its fallback.
+    func imageData(_ url: URL) async -> Data? {
+        try? await client?.data(url)
+    }
+
     func send(_ workspaceId: String, text: String) async {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let client, !text.isEmpty else { return }

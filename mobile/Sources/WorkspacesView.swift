@@ -1,8 +1,11 @@
 import SwiftUI
 
-/// Home: every Workspace with its Workspace agent and how many Sessions are moving or need you.
+/// "All projects" (⋯ menu): every Workspace as a list, busiest first, with its Workspace agent and how many Sessions are
+/// moving or need you. Tapping one switches the pager to it (`ProjectsHome`).
 struct WorkspacesView: View {
     @Environment(MobileStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let onSelect: (String) -> Void
 
     var body: some View {
         List {
@@ -10,29 +13,22 @@ struct WorkspacesView: View {
                 Section { Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Palette.warning).font(.footnote) }
             }
             ForEach(sorted) { ws in
-                NavigationLink(value: ws.id) {
-                    WorkspaceRow(workspace: ws)
+                Button { onSelect(ws.id) } label: {
+                    HStack(spacing: 12) {
+                        ProjectIcon(name: ws.displayName, imageURL: nil, size: 34)
+                        WorkspaceRow(workspace: ws)
+                    }
                 }
+                .tint(.primary)
             }
         }
-        .navigationTitle("Workspaces")
-        .navigationDestination(for: String.self) { id in WorkspaceView(workspaceId: id) }
+        .navigationTitle("All projects")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { LiveBadge(live: store.live) }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    if let c = store.connection {
-                        Text(c.url.host ?? "")
-                        Text("Paired until \(Date(timeIntervalSince1970: c.expiresAt / 1000).formatted(date: .abbreviated, time: .omitted))")
-                    }
-                    Button("Unpair this phone", role: .destructive) { store.unpair() }
-                } label: { Image(systemName: "ellipsis.circle") }
-            }
+            ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
         }
         .refreshable { await store.refresh() }
-        .overlay {
-            if store.state == nil && store.error == nil { ProgressView("Connecting to your Mac…") }
-        }
     }
 
     /// Busy Workspaces first, then by name.

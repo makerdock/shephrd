@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Workspace agent's chat: its transcript (live through `messages` events) and a composer that sends to it.
+/// The Workspace agent's chat (a project page's "Chat" view): its transcript (live through `messages` events) and a composer that sends to it.
 struct ChatView: View {
     @Environment(MobileStore.self) private var store
     let workspaceId: String
@@ -46,13 +46,7 @@ struct ChatView: View {
             }
         }
         .safeAreaInset(edge: .bottom) { composer }
-        .navigationTitle("Workspace agent")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                AgentStatusLabel(status: store.agents[workspaceId]?.status ?? .off).labelStyle(.iconOnly)
-            }
-        }
+        // Title, live badge and the agent's status live on the project page (`ProjectPage`), which embeds this view.
     }
 
     private var composer: some View {

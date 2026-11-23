@@ -7,6 +7,14 @@ Your Workspaces, their Sessions and the Workspace agent's chat on your phone, ov
 |---|---|---|---|---|
 | ![](../docs/mobile/0-mac-phone-settings.png) | ![](../docs/mobile/1-pairing.png) | ![](../docs/mobile/2-workspaces.png) | ![](../docs/mobile/3-sessions.png) | ![](../docs/mobile/4-chat.png) |
 
+| Project slider (Chat) | Switch by tap | Switch by swipe | Todo |
+|---|---|---|---|
+| ![](../docs/mobile/5-project-bar-chat.png) | ![](../docs/mobile/6-switch-by-tap.png) | ![](../docs/mobile/7-switch-by-swipe.png) | ![](../docs/mobile/8-todo.png) |
+
+Every Workspace ("project") is a page: swipe sideways, or tap its icon in the bottom bar, to move between them. Each page
+has **Chat** (the Workspace agent) and **Todo** (its Sessions and their plans) at the top; the app remembers the project
+and, per project, which of the two you last looked at. A dot on an icon means something is waiting on you.
+
 ## Build
 
 Needs Xcode and XcodeGen (`brew install xcodegen`).
@@ -34,7 +42,7 @@ xcrun simctl openurl <udid> '<the pairing link from the Mac>'   # the simulator 
 4. On the Mac, click **Pair a phone…**. Scan the QR code with the iPhone **Camera** app and tap the banner: Shephrd opens
    with the address, code and certificate filled in. Tap **Pair**. iOS asks once for Local Network access: allow it.
    (No camera? **Copy link** on the Mac, AirDrop or paste it into the app.)
-5. Pull to refresh any list; the "Live" badge shows the event stream is connected.
+5. Pull to refresh the Todo list; the "Live" badge shows the event stream is connected.
 
 The phone and the Mac must be on the same network, and some guest or office Wi-Fi networks block devices from reaching
 each other ("client isolation"). If the Mac's IP changes, turn phone access off and on and pair again. To cut a phone off,

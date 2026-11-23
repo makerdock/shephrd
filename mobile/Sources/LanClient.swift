@@ -84,6 +84,22 @@ final class LanClient: @unchecked Sendable {
         try await send(ProjectPlan.self, "GET", "api/orchestrators/\(orchestratorId)/plan")
     }
 
+    /// Raw bytes from the Mac (an image, e.g. a project logo): `url` is absolute or a path on `base`. The token is only
+    /// sent to the Mac's own address; anything else is refused rather than fetched without the pin.
+    func data(_ url: URL) async throws -> Data {
+        let target = url.host == nil ? URL(string: url.relativeString, relativeTo: base)!.absoluteURL : url
+        guard target.scheme == base.scheme, target.host == base.host, target.port == base.port else {
+            throw Failure.http(0, "not the paired Mac")
+        }
+        var req = URLRequest(url: target)
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await session.data(for: req)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw http.statusCode == 401 && token != nil ? Failure.unauthorized : Failure.http(http.statusCode, "")
+        }
+        return data
+    }
+
     /// `GET /api/events`: Server-Sent Events, one decoded `ServerEvent` per `data:` line. Ends when the stream does.
     func events() -> AsyncThrowingStream<ServerEvent, Error> {
         let req = request("GET", "api/events")

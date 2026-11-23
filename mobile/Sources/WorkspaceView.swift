@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// One Workspace: its Workspace agent (opens the chat) and its Sessions as a todo list, grouped by whose turn it is.
-/// Read-only: closing, merging and spawning stay on the Mac.
+/// One Workspace's Sessions as a todo list, grouped by whose turn it is (a project page's "Todo" view; the Workspace
+/// agent is its "Chat" view). Each Session opens its plan. Read-only: closing, merging and spawning stay on the Mac.
 struct WorkspaceView: View {
     @Environment(MobileStore.self) private var store
     let workspaceId: String
@@ -10,24 +10,15 @@ struct WorkspaceView: View {
         if let ws = store.workspace(workspaceId) {
             let groups = Self.groups(ws)
             List {
-                Section {
-                    NavigationLink {
-                        ChatView(workspaceId: ws.id)
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "sparkles").font(.title3).foregroundStyle(Palette.accent)
-                                .frame(width: 34, height: 34).background(Palette.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Workspace agent").font(.headline)
-                                AgentStatusLabel(status: (store.agents[ws.id] ?? ws.workspaceAgent)?.status ?? .off).font(.caption).labelStyle(.titleOnly)
-                            }
-                        }
+                if groups.isEmpty {
+                    Section {
+                        Text("No open Sessions. Ask the Workspace agent in Chat to start one.").foregroundStyle(.secondary)
                     }
                 }
                 ForEach(groups, id: \.title) { g in
                     Section(g.title) {
                         ForEach(g.items) { o in
-                            NavigationLink { SessionView(orchestrator: o) } label: { SessionRow(orchestrator: o) }
+                            NavigationLink(value: ProjectRoute.session(o.id)) { SessionRow(orchestrator: o) }
                         }
                     }
                 }
@@ -46,9 +37,6 @@ struct WorkspaceView: View {
                     }
                 }
             }
-            .navigationTitle(ws.displayName)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { LiveBadge(live: store.live) } }
             .refreshable { await store.refresh() }
         } else {
             ContentUnavailableView("Workspace gone", systemImage: "questionmark.folder")
