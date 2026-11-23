@@ -3,6 +3,7 @@ import type { Fleet } from '../fleet.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { linkPr, remember, requestForSession } from './ledger.ts';
 import { asksUser, stillRunning } from './phase.ts';
+import { prInScope, refWorkspace, workspaceRepos } from './scope.ts';
 
 /**
  * The Workspace agent listens to every session in its Workspace — Sessions it spawned, every other Project tab, and their
@@ -17,6 +18,9 @@ import { asksUser, stillRunning } from './phase.ts';
  * Facts are batched per Workspace for `BATCH_MS` and delivered as ONE `[report]` message (priority `later`, so it waits
  * for your turn), which keeps it to one short turn per batch. Each fact also goes into local memory. The agent answers
  * every batch with a short, plain update for you (its role says how).
+ *
+ * Scoped: a fact whose ref is another Workspace's herdr id (`wX:…`) never reaches this Workspace's agent, and a PR
+ * outside the Workspace's repo (`scope.ts`) is neither linked in the ledger nor reported.
  */
 
 const BATCH_MS = 45_000;
@@ -28,6 +32,11 @@ export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
   const batches = new Map<string, { facts: string[]; timer: NodeJS.Timeout }>();
 
   const note: Note = (workspaceId, ref, fact) => {
+    const owner = refWorkspace(ref);
+    if (owner && owner !== workspaceId) {
+      console.warn(`[reports] dropped a fact about ${ref} routed to Workspace ${workspaceId}`);
+      return;
+    }
     remember({ kind: 'report', ref, workspaceId, text: fact });
     let b = batches.get(workspaceId);
     if (!b) {
@@ -92,8 +101,10 @@ export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
     note(e.workspaceId, e.id, `"${e.name}" [${e.id}] was closed.`);
   });
 
-  fleet.on('pr-opened', (e: { orchestrator: Orchestrator; paneId: string; url: string }) => {
+  fleet.on('pr-opened', async (e: { orchestrator: Orchestrator; paneId: string; url: string }) => {
     const o = e.orchestrator;
+    const root = fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null;
+    if (!prInScope(e.url, await workspaceRepos(root))) return;
     const req = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
     if (req) linkPr(req, e.url, null);
     note(o.workspaceId, e.url, `${label(o)} opened ${e.url}${req ? ` (request ${req.id})` : ''}.`);

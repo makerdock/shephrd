@@ -58,7 +58,9 @@ function scripted() {
   return { classify, set: (c: Classification | null) => void (next = c), calls: () => calls };
 }
 
-const check = (ws: string, list: () => SessionFacts[], classify: Classifier, now: number) => runHealthCheck(ws, { collect: async () => list(), classify }, now);
+// The facts are this Workspace's own (runHealthCheck drops another Workspace's Sessions; see scope.test.ts).
+const check = (ws: string, list: () => SessionFacts[], classify: Classifier, now: number) =>
+  runHealthCheck(ws, { collect: async () => list().map((f) => ({ ...f, workspaceId: ws })), classify }, now);
 
 test('an unchanged known blocker (waiting on the user) is not re-reported, and is re-surfaced once after 24 h', async () => {
   const ws = wsId();

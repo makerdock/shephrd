@@ -154,7 +154,8 @@ export class Fleet extends EventEmitter implements CheckSource {
    * Any other harness (codex, devin, …) has none and is shown as its terminal.
    */
   private trackerFor(agent: { agent: string; sessionId: string | null; cwd: string; paneId?: string }): TranscriptTracker | OpencodeTracker | null {
-    if (agent.agent === 'claude' && agent.sessionId) return getTracker(agent.sessionId, agent.cwd);
+    // A pane runs interactive Claude Code: never hand it a headless (Agent SDK) transcript herdr bound to it by mistake.
+    if (agent.agent === 'claude' && agent.sessionId) return getTracker(agent.sessionId, agent.cwd, { pane: true });
     if (agent.agent === 'opencode' && agent.paneId) return getOpencodeTracker(agent.paneId, agent.sessionId, agent.cwd);
     return null;
   }
