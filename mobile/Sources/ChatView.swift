@@ -42,7 +42,12 @@ struct ChatView: View {
                 .padding(.vertical, 10)
             }
             .background(Theme.bg)
+            // Drag the transcript down to put the keyboard away, or tap it (buttons in it still work: the tap is
+            // simultaneous, not exclusive).
             .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(TapGesture().onEnded { focused = false })
+            // The keyboard takes the bottom of the transcript: keep the newest message in sight above the composer.
+            .keepsVisible(focused ? "bottom" : nil, in: proxy, anchor: .bottom)
             .onChange(of: shown.last?.id) { proxy.scrollTo("bottom", anchor: .bottom) }
             .onChange(of: pending.count) { proxy.scrollTo("bottom", anchor: .bottom) }
             .task {

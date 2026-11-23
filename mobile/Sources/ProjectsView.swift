@@ -69,7 +69,19 @@ struct ProjectsHome: View {
         }
     }
 
+    /// Pages are sized to the height measured *outside* the horizontal scroll view. A scroll view doesn't hand the
+    /// keyboard's safe area down to its content (it would turn it into a content inset, which on a sideways pager does
+    /// nothing), so a page left to size itself kept its full height and its composer sat under the keyboard. The
+    /// `GeometryReader` is laid out like any other view, above the keyboard, so every page (and the composer at its
+    /// bottom) ends exactly where the keyboard begins and moves with it.
     private func pager(_ list: [Workspace]) -> some View {
+        GeometryReader { geo in
+            pagerScroll(list, height: geo.size.height)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+        }
+    }
+
+    private func pagerScroll(_ list: [Workspace], height: CGFloat) -> some View {
         let pushed = !(paths[selection ?? ""] ?? []).isEmpty
         return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
@@ -89,6 +101,7 @@ struct ProjectsHome: View {
                                 }
                         }
                         .containerRelativeFrame(.horizontal)
+                        .frame(height: height)
                         .id(ws.id)
                     }
                 }
