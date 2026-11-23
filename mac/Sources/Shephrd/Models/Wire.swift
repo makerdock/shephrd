@@ -5,6 +5,7 @@ import Foundation
 // - Nullable / optional TS fields are Swift optionals, so an absent key decodes as nil.
 // - Arrays wrapped in @DefaultEmpty decode as [] when the key is absent.
 // - String unions decode through `LenientEnum`, so an unknown value becomes `.unknown` instead of failing.
+// - Agent kinds decode through `@AgentKind`, so a missing or null kind becomes "unknown" instead of failing.
 // - Unknown `ServerEvent` types decode as `.unknown(type)` and are ignored by the store.
 // Every timestamp is ms epoch, kept as `Double`.
 
@@ -87,6 +88,31 @@ extension KeyedDecodingContainer {
     }
 }
 
+/// An agent kind (claude, codex, ...) that decodes as `AgentKind.unknown` when its key is absent, null, blank or not a
+/// string, so one bad field never skips the whole agent. The server sends `unknown` itself while herdr has not detected
+/// the agent yet (a tab that is still starting); this covers an older or misbehaving server too. Kinds stay open-ended
+/// strings, since herdr adds new ones.
+@propertyWrapper
+struct AgentKind: Codable, Hashable, Sendable {
+    static let unknown = "unknown"
+    var wrappedValue: String
+    init(wrappedValue: String) { self.wrappedValue = wrappedValue }
+    init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self))?.trimmingCharacters(in: .whitespaces) ?? ""
+        wrappedValue = raw.isEmpty ? Self.unknown : raw
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(wrappedValue)
+    }
+}
+
+extension KeyedDecodingContainer {
+    func decode(_ type: AgentKind.Type, forKey key: Key) throws -> AgentKind {
+        ((try? decodeIfPresent(type, forKey: key)) ?? nil) ?? AgentKind(wrappedValue: AgentKind.unknown)
+    }
+}
+
 // MARK: - Fleet (index.ts)
 
 enum AgentStatus: String, LenientEnum {
@@ -98,7 +124,8 @@ struct Agent: Codable, Hashable, Identifiable, Sendable {
     var paneId: String
     var tabId: String?
     var workspaceId: String?
-    var kind: String
+    /// `unknown` while herdr has not detected the agent (see `AgentKind`).
+    @AgentKind var kind: String
     var name: String
     var topic: String?
     var status: AgentStatus
@@ -113,7 +140,7 @@ struct Agent: Codable, Hashable, Identifiable, Sendable {
 struct SpawnedAgent: Codable, Hashable, Identifiable, Sendable {
     var paneId: String
     var workspaceId: String?
-    var kind: String
+    @AgentKind var kind: String
     var role: String?
     var status: AgentStatus
     var topic: String?

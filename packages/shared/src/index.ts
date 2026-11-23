@@ -20,7 +20,10 @@ export interface Agent {
   paneId: string;
   tabId: string;
   workspaceId: string;
-  /** Agent kind reported by herdr: claude, codex, opencode, ... */
+  /**
+   * Agent kind reported by herdr: claude, codex, opencode, ... Always present: `unknown` while herdr has not
+   * detected the agent yet (a tab that is still starting), never absent or null.
+   */
   kind: string;
   /** Display name (the Orchestrator's name, suffixed with the topic when the tab has several agents). */
   name: string;
@@ -49,6 +52,7 @@ export interface Agent {
 export interface SpawnedAgent {
   paneId: string;
   workspaceId: string;
+  /** As `Agent.kind`: `unknown` until herdr has detected the agent. */
   kind: string;
   role: 'planner' | 'task';
   status: AgentStatus;
