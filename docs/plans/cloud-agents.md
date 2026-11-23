@@ -1,53 +1,69 @@
-# Plan: Sessions on cloud sandboxes (Instabox vs Daytona)
+# Plan: one Session, one cloud sandbox (Instabox)
 
-Status: **proposal, awaiting approval.** Planning only: no product code, no accounts, no paid sandboxes were started.
-Researched 2026-11-23. Prices change; every figure below carries its source and date.
-Base: written on `feat/mobile-app-over-same-wi-fi-poc-8ed6` (integration + LAN listener), rebased onto `origin/main`.
+Status: **proposal, revision 2, awaiting approval.** Planning only: no product code, no accounts, no paid boxes were
+started. Researched 2026-11-23. Prices change; every figure carries its source and date.
 
 ## TL;DR
 
-- **Recommendation: Instabox** for Linux Sessions and for occasional macOS builds. It is about 10× cheaper per hour than
-  Daytona for our shape ($0.017/h vs $0.166/h for 2 vCPU / 4 GiB). The $20/mo Pro plan comes back as $20 of usage credit,
-  so light use costs **$20/mo total**. Medium use is about **$26/mo**, heavy about **$64/mo**. Daytona would be about
-  $62, $249 and $622.
-- Instabox also has the features this plan leans on:
-  - Pause keeps memory and processes, and billing then drops to disk only.
-  - Credentials are injected as **placeholders**, swapped in by an outbound proxy, so the real Anthropic and GitHub
-    tokens never sit in the box.
-  - Activity leases stop a box from pausing while the model is thinking.
-  - A WebSocket PTY with named sessions that replay on reattach.
-  - Lifecycle webhooks, and a `herdr` template.
-  - It is already installed and signed in here, with four local skills.
-- **Daytona's one real advantage is an egress allow-list** (`block_all` / `allow_domains`). It goes behind the same
-  `Runner` interface as a second adapter, built only if the threat model below needs it.
-- Architecture:
-  - A `Runner` per Session: `local-herdr` (today) or `cloud`.
-  - A cloud Session appears in the fleet as a **virtual Orchestrator** (`cloud:<box>`).
-  - The agent reports through a **session-scoped token** over a reverse SSH tunnel, which ends on a new loopback-only
-    `cloud` listener with its own guard. `guard.ts` is untouched.
-  - An **outbox in the box** is drained by the server, so a sleeping Mac loses nothing.
-- **Remote: decided.** The repo now has a private GitHub remote (`origin` = `makerdock/shephrd`). Cloud agents push
-  their branch and open PRs there (option B in §4.5), using a fine-grained token scoped to that one repo. `git bundle`
-  stays the fallback for M0.
+- **The unit is one Session = one sandbox.** Shephrd stays on the Mac exactly as it is: the server, the Mac app, the
+  Workspace agents and herdr. Only a Session's *work* moves to a box: the repo checkout (cloned from the Workspace's
+  GitHub remote), its dependencies, builds and tests, and the Claude Code process. The Mac no longer holds that
+  Session's worktree, `node_modules`, build output or simulators.
+- **Provider: Instabox.** For this shape it is roughly 10× cheaper per hour than Daytona: $0.017/h vs $0.166/h for
+  2 vCPU / 4 GiB. Pause keeps the agent's memory and bills disk only. Its outbound proxy can hold a credential so the
+  box only ever sees a placeholder. It is already installed and signed in here.
+  - Estimated monthly cost: **$20** for light or medium use (the Pro fee, which comes back as usage credit) and
+    **about $38** for heavy use. Daytona would be $37 / $149 / $373.
+- **Claude credentials: your subscription, no API key.**
+  - On the Mac, run `claude setup-token` once. It prints a 1-year token that can only make model requests.
+  - Store it as an Instabox Secret limited to `api.anthropic.com`, so each box gets it as `CLAUDE_CODE_OAUTH_TOKEN`.
+  - The agent sees a placeholder; the proxy swaps in the real token only on requests to that host.
+  - Copying the Mac's saved login is rejected (§3).
+- **Code in and out goes through GitHub only.**
+  - The box clones with a token that can reach only this one repo, works on `feat/…` or `fix/…`, pushes and opens a
+    PR.
+  - The PR is the delivery, and "done" still means "PR merged". Nothing syncs back to the Mac's disk.
+- **Talking back: the box never connects to the Mac.**
+  - In the box, the shephrd plugin writes every report, plan and hook event to an append-only outbox file.
+  - On the Mac, a small **bridge** polls the box through Instabox's exec API, but only while the agent is working.
+    It feeds those events into Shephrd's existing handlers and types prompts into the box's tmux session.
+  - GitHub (PR state and checks) is the coarse channel, and it works even while the Mac is off.
+  - Later, the same outbox can be streamed for lower latency, or the box can dial in over Tailscale.
+  - No inbound port on the Mac, and `guard.ts` is unchanged.
+- **In Shephrd** a cloud Session is an ordinary Session tab marked ☁︎.
+  - Its pane runs `instabox ssh <box> -- tmux attach`. The bridge tells herdr the pane's agent state with
+    `pane.report_agent`, so status, transcript, send-message, the health check and close all use today's code paths.
+  - Closing the Session deletes the box: either after checking the work was pushed, or as a discard.
 
----
+## What changed from revision 1, and what was removed
+
+The user's direction: *each Session gets its own sandbox so the Mac isn't loaded; the code lives in those machines; use
+my local Claude credentials; don't make Shephrd a cloud orchestrator; work out how the box talks back.*
+
+Removed, because each piece made Shephrd itself a cloud platform:
+
+| Removed | Replaced by |
+|---|---|
+| `Runner` interface + `SandboxProvider` port + `LocalHerdrRunner` refactor | One `if (runner === 'cloud')` branch in `spawnSession` and a small `server/src/cloud/` (box commands + bridge). Local Sessions untouched |
+| Virtual Orchestrators (`cloud:<box>` ids), `/agents/cloud:*` route dispatch, `audit.ts` changes | A **real herdr tab** whose pane mirrors the box over SSH; herdr learns the agent's state from `pane.report_agent` |
+| A cloud listener on 127.0.0.1:4850 with its own guard, session tokens, a route allowlist | The bridge is in-process and calls the existing handlers. The box never sends anything to the Mac, so it needs no token for the Mac in M0–M2 |
+| Reverse SSH tunnel | Dropped. Instabox's SSH gateway has **no remote forwarding** ([llms-full.txt](https://instabox.sh/llms-full.txt)), so it never would have worked |
+| `git bundle` transfer, Mac-as-remote, the "no remote" options | The GitHub remote (`makerdock/shephrd`, private); PRs are the delivery |
+| Per-Workspace base snapshots, Settings → Cloud page, Daytona adapter, budget subsystem | Deferred (§9 M3) or shrunk to a few environment variables |
+| Anthropic API key option | Not needed: the subscription token is used |
 
 ## 1. Workload and assumptions
 
-The prompt sizes a Session at 2 vCPU / 4–8 GB / 10–20 GB disk, running 1–4 h and mostly waiting on the model.
+- A Session needs about 2 vCPU / 4–8 GB and 10–20 GB of disk, and runs 1–4 h.
+- The box is **awake only while the agent works**. Assume an average of **1.5 h awake per Session**, which leaves out
+  the time spent waiting on you.
+- Between turns the box pauses, and that costs disk only. It is deleted when the Session closes.
+- Usage levels: light = 5 Sessions/day, medium = 20/day, heavy = 50/day; 30-day month.
+- Disk: 20 GiB `/data` per box, deleted on close. Few boxes are alive at once, so this stays inside Instabox Pro's
+  200 GiB pool.
+- Free disk on the Mac's data volume when this was written: **2.0 GiB** (`df`, 2026-11-23).
 
-For the cost tables:
-
-- **Average 2.5 h awake per Session.** The box must stay awake while the model thinks, or Claude Code is frozen
-  mid-turn (§3.3). It then pauses, at disk-only cost, until review, and is deleted on close.
-- **Usage levels:** light = 5 Sessions/day, medium = 20/day, heavy = 50/day. 30-day month.
-- **Disk:** 20 GiB `/data` per box. Boxes are deleted on close, so few are alive at once.
-- **Egress:** a few GB/month (git, npm). Inside every plan's included quota.
-- **macOS:** "occasional build" = 4 build days a month, each a separate 24 h lease.
-
-Context for the "disk low" rule: the Mac's data volume had **2.0 GiB free** when this was written (`df`, 2026-11-23).
-
-## 2. Cost research
+## 2. Provider and cost
 
 ### 2.1 Unit prices (read 2026-11-23)
 
@@ -83,32 +99,38 @@ Sources:
 - **Daytona v0**: [daytona.io/pricing](https://www.daytona.io/pricing) (page metadata 2026-11-20),
   [billing](https://www.daytona.io/docs/en/billing.md), [limits](https://www.daytona.io/docs/en/limits.md).
 
-### 2.2 Monthly estimate (2.5 h awake per Session)
+### 2.2 Monthly estimate: box awake only while the Session works (1.5 h on average)
 
-Per-Session compute:
+Per-Session cost while awake:
 
-- **Instabox:** 2/4 is $0.017/h ($0.0425 per Session); 4/8 is $0.034/h ($0.085). Pro has no 2 vCPU / 8 GiB size.
-- **Daytona v2:** 1 core / 4 GiB is $0.166/h ($0.415); 1 core / 8 GiB is $0.231/h ($0.577). On-demand rates in the
-  "earth" region. Other regions cost 1.15–2× more. Preemptible is cheaper but would kill a running agent.
+| Box | Rate | Per Session (1.5 h) |
+|---|---|---|
+| Instabox 2 vCPU / 4 GiB | $0.017/h | $0.026 |
+| Instabox 4 vCPU / 8 GiB | $0.034/h | $0.051 |
+| Daytona v2, 1 core / 4 GiB, on demand, "earth" region | $0.166/h | $0.249 |
+| Daytona v2, 1 core / 8 GiB, on demand, "earth" region | $0.231/h | $0.347 |
 
 | Usage | Sessions/mo | Instabox 2/4 | Instabox 4/8 | Daytona v2 1c/4G | Daytona v2 1c/8G |
 |---|---|---|---|---|---|
-| Light (5/day) | 150 | $6.40 usage → **$20** (the Pro fee, which is returned as credit) | $12.75 → **$20** | **$62** | $87 |
-| Medium (20/day) | 600 | **$25.50** | $51 | **$249** | $346 |
-| Heavy (50/day) | 1,500 | **$64** | $128 | **$622** | $865 |
-| + 4 macOS build days | — | M2 **+$21.60** (M4 +$36) | — | M4 **+$130** | — |
+| Light (5/day) | 150 | $3.80 usage → **$20** (the Pro fee, returned as credit) | $7.65 → **$20** | **$37** | $52 |
+| Medium (20/day) | 600 | $15.30 → **$20** | $30.60 | **$149** | $208 |
+| Heavy (50/day) | 1,500 | **$38** | $77 | **$373** | $520 |
+| Occasional iOS build (4 lease-days/mo) | — | M2 +$21.60 | — | M4 +$130 | — |
 
-Notes on the table:
+Notes:
 
-- **Disk** is about $0 on Instabox: 20 GiB boxes deleted on close stay inside the 200 GiB pool. Daytona's ephemeral disk
-  is free.
-- **Daytona's idle cost can be cut** by guaranteeing 0.5 core with `cpu_max` 1, but that still leaves it about 7×
-  Instabox. Daytona also cannot keep a paused agent: a Linux sandbox is deleted at idle expiry or after 24 h, so a
-  Session waiting overnight for review would have to snapshot and restore.
-- **Sensitivity:** if a Session were kept awake for the full 4 h, multiply by 1.6. Instabox heavy use would still be
-  about $100/mo.
-- **Existing spend:** this Instabox account already shows Mac-lease usage this month. A Mac the user leases anyway can
-  run the occasional iOS build at no extra cost.
+- **Instabox pause is what makes this shape cheap.** A paused box costs disk only, and that disk sits inside the
+  200 GiB pool that Pro includes. Claude Code is still alive in tmux when the box resumes, about 1 s later.
+- **Daytona v2 Linux sandboxes cannot pause.** The only idle action is delete, and Starter caps a sandbox at 24 h. A
+  Session waiting overnight for review would lose its live Claude process: you would have to resume it from its
+  transcript in a new sandbox. So its real cost and friction are higher than this table shows.
+- **Sensitivity:**
+  - If boxes stay awake 2.5 h on average, multiply by 1.67. Heavy use on Instabox 2/4 is then about $64.
+  - The polling bridge (§5) runs only while a turn is in progress, when the box is awake anyway, so it adds nothing.
+- **Mac side:** no more worktrees, `node_modules` or build output per Session. That is the "disk is always full"
+  problem.
+- **Other costs:** Tailscale (only for the later option) is free on the Personal plan. GitHub needs nothing new for a
+  private repo PR flow.
 
 ### 2.3 Other options, one line each (accessed 2026-11-23)
 
@@ -124,13 +146,11 @@ Notes on the table:
   [docs.fly.io/about/pricing](https://docs.fly.io/about/pricing)
 - **Devin cloud** (what `fleet-deploy` uses): priced per ACU as a whole agent product, not as a substrate for *our*
   Claude Code. The self-serve ACU price is not published (plans $20–$200/mo). Keep it for `fleet-deploy`; it is not a
-  Runner. [devin.ai/pricing](https://devin.ai/pricing)
+  sandbox for a Session. [devin.ai/pricing](https://devin.ai/pricing)
 
 **No option is clearly cheaper than Instabox for this workload.**
 
-## 3. Capabilities
-
-### 3.1 Comparison
+### 2.4 Capabilities that matter here
 
 | Need | Instabox | Daytona v2 |
 |---|---|---|
@@ -151,317 +171,309 @@ Notes on the table:
 | Regions | Not selectable | earth / us / us-east / single datacenter (price multipliers) |
 | Limits (Pro) | Sizes 2/4, 4/8, 8/16; `/data` up to 200 GiB; 100 running | 64 cores, 100 concurrent on Starter |
 
-### 3.2 What is already set up locally
+**Why Instabox, not Daytona.** It is cheaper and it pauses. It also has three things this plan depends on:
 
-- **`instabox` CLI**: signed in, Pro-tier sizes available (2/4, 4/8, 8/16), org Secrets enabled. Skills: `instabox`,
-  `instabox-basic-setup` (turns local tokens into org Secrets), `instabox-snapshots`, `instabox-move-repo`.
-- **`daytona` CLI**: installed and signed in, pointing at v2 (`api.daytona.com`).
-- **`fleet-deploy`**: runs Devin Cloud sessions from herdr panes, with a stdout-marker watcher for reporting. That
-  pattern, "the agent can't call Shephrd, so something outside reads a marker", is the same problem this plan solves
-  with the outbox in §5.
+- Secrets delivered as placeholders.
+- `exec` / `files` APIs, which the bridge uses to poll.
+- Plain SSH into the box, which the mirror pane uses.
 
-### 3.3 The gotcha that shapes the design
+Daytona's one real advantage is an egress allow-list (it can block every outbound host except a named few). It is
+noted under risks; it is not a reason to switch now.
 
-Instabox counts a box as idle when there is no terminal, exec or SSH traffic and little CPU. **A turn waiting on the
-model API looks idle**, because network traffic does not count. Its docs say so directly
-([idle doc](https://instabox.sh/docs/idle-suspend.md)).
+## 3. Using your local Claude credentials
 
-So the Runner must hold an **activity lease** for the whole turn. It takes the lease when the turn starts and releases
-it at `Stop`. That is what makes "pause when idle" safe. Daytona v0 has the same trap: its docs say auto-stop "may
-auto-stop mid-process" during a long LLM call.
+Sources: [authentication](https://code.claude.com/docs/en/authentication.md),
+[env vars](https://code.claude.com/docs/en/env-vars.md), [errors](https://code.claude.com/docs/en/errors.md),
+[legal and compliance](https://code.claude.com/docs/en/legal-and-compliance.md),
+[data usage](https://code.claude.com/docs/en/data-usage.md). All read 2026-11-23; Claude Code 2.1.331 locally.
 
-## 4. Design
+| Option | How | Verdict |
+|---|---|---|
+| **A. `setup-token` → Instabox Secret (placeholder)** | On the Mac, run `claude setup-token` once. It prints a **1-year token that can only make model requests**, on your Pro/Max plan. Then `instabox secrets set CLAUDE_CODE_OAUTH_TOKEN --ai anthropic` (scoped to `api.anthropic.com`). Each box created with `--secrets CLAUDE_CODE_OAUTH_TOKEN` sees a placeholder; Instabox's egress proxy swaps in the real value only on HTTPS requests to `api.anthropic.com` | **Recommended.** The agent, running with bypassed permissions, can *use* the token but cannot read or exfiltrate it. The token is not in the box's disk, env dump or snapshots. Rotating it updates every running box at once, because the placeholder stays the same |
+| A′. `setup-token` → plain env var | `instabox create --env CLAUDE_CODE_OAUTH_TOKEN=…`, the value piped from the Keychain at create time | Fallback if M0 finds Claude Code rejects the placeholder (for example a local format check) or doesn't send it as a header the proxy rewrites. The token then sits in the box's environment, readable by the agent |
+| B. Copy the Mac's saved login (Keychain `Claude Code-credentials` → `~/.claude/.credentials.json`) | Write the file into each box | **Rejected.** It carries a full-scope login with a **single-use refresh token** ("works once, because the exchange replaces it"). The first machine to refresh invalidates the other copies, so boxes and the Mac would log each other out (our inference; the docs don't cover cross-machine use). It would also land on the box's disk and in its snapshots |
+| C. `claude /login` inside each box | Device-code login per box | Rejected for automation: one manual login per Session, and a refresh token on the box's disk. Acceptable only as an M0 fallback |
+| D. Anthropic API key | — | Not needed, and not wanted |
 
-### 4.1 Architecture
+**Rate limits.** The token authenticates with your subscription. The docs don't say it has a separate pool, so assume
+cloud and local Sessions **share one set of usage limits**. More parallel Sessions hit the limit sooner. The bridge
+reports a rate-limit message on the screen as `blocked`, so it shows as Needs you.
+
+**Lifetime and revocation:**
+
+- The token lasts 1 year.
+- There is no documented per-token revoke. The documented ways to revoke it are "signed out everywhere" (which also
+  logs out the Mac) or an admin removing access.
+- Day-to-day containment therefore comes from the placeholder: the agent never holds the value.
+- If the token does leak, sign out everywhere, run `setup-token` again and `instabox secrets set` again.
+- Store a reminder 11 months out with the existing reminders feature.
+
+**Expiry mid-run:**
+
+- Claude Code uses an env-supplied token for the whole session and never refreshes it. "To replace an expired token,
+  generate a new one and restart."
+- The turn fails with an error such as `OAuth token has expired` or `OAuth token revoked`.
+- The bridge matches those strings in the outbox or on the screen. It reports the Session `blocked` with "Claude
+  credential expired" and a one-line fix: on the Mac, run `claude setup-token`, then `instabox secrets set`.
+- With option A the proxy uses the new value on the very next request. A plain retry (`continue`, sent by the bridge)
+  resumes the turn, and nothing in the box changes.
+
+**Terms.** Anthropic says subscription OAuth is "designed to support ordinary use of Claude Code", and that developers
+may not "collect, store, or intermediate Claude.ai credentials or session tokens" for others. This plan runs the
+unmodified Claude Code binary, with your own subscription, for your own work, on your own boxes. That is the
+single-user case. It is still worth noting that Instabox stores the token. Never share a box, a Secret or a snapshot
+with another person on this token. You decide whether you're comfortable with this (§8, Q1).
+
+**Also set in every box:** `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_TELEMETRY=1` and
+`DISABLE_ERROR_REPORTING=1`. They cut outbound hosts to the model API, GitHub and package registries.
+
+Unofficial 2026 reports of `401 Invalid bearer token` with setup-token values under `claude -p` are one reason the
+agent runs as **interactive** Claude Code in tmux, not `-p`. M0 checks this first.
+
+## 4. Code in, code out, and the box's life
 
 ```mermaid
-flowchart LR
-  subgraph Mac["User's Mac (may sleep)"]
-    App[Mac app] -->|localhost + guard.ts, unchanged| API[shephrd server :4848]
-    Phone[iPhone] -->|LAN listener :4849, Bearer| API
-    API --> Fleet[Fleet / buildWorkspaces]
-    Fleet --> LocalRunner[LocalHerdrRunner<br/>herdr tabs + worktrees]
-    Fleet --> CloudRunner[CloudRunner<br/>Instabox adapter]
-    CloudListener[cloud listener<br/>127.0.0.1:4850, own guard,<br/>session tokens, allowlist] --> API
-    CloudRunner -->|"REST: create / pause / delete,<br/>activity leases, files, exec"| IB[(Instabox API)]
-    CloudRunner -->|"ssh -R 4848:127.0.0.1:4850<br/>(outbound from Mac)"| Box
-    CloudRunner -->|"WebSocket PTY (watch)"| IB
+sequenceDiagram
+  participant WA as Workspace agent (Mac)
+  participant S as shephrd server (Mac)
+  participant H as herdr (Mac)
+  participant IB as Instabox API
+  participant B as Box (one per Session)
+  participant GH as GitHub (makerdock/shephrd)
+  WA->>S: spawn_session {kind, prompt, runner: cloud}
+  S->>IB: create --template agent-browser --vcpus 2 --mem-mib 4096<br/>--secrets CLAUDE_CODE_OAUTH_TOKEN,GH_TOKEN_<repo> --auto-suspend 10<br/>--delete-after 48h --meta shephrd_session=… --setup-file cloud-setup.sh
+  IB->>B: boot, run setup
+  B->>GH: git clone (token placeholder) · git switch -c feat/<slug>-<tag>
+  B->>B: npm ci · shephrd plugin (cloud mode) · tmux new -s agent claude --dangerously-skip-permissions
+  S->>H: tab.create in the Workspace: pane runs `instabox ssh <box> -t -- tmux new -A -s agent`
+  S->>B: (bridge, exec) deliver brief via tmux send-keys
+  loop while the agent works
+    S->>B: (bridge, exec) read outbox + transcript delta + screen
+    S->>H: pane.report_agent {state, session}
+    S->>WA: report_to_workspace / plan / activity (existing handlers)
   end
-  subgraph Box["Instabox box (one per cloud Session)"]
-    Claude[Claude Code<br/>bypass permissions<br/>in tmux 'agent'] --> Plugin[shephrd plugin<br/>MCP + hooks, cloud mode]
-    Plugin -->|tunnel up| Tunnel[localhost:4848]
-    Plugin -->|always| Outbox[~/.shephrd/outbox.jsonl]
-    Proxy[Instabox egress proxy<br/>swaps placeholders] --> Anthropic[api.anthropic.com]
-    Proxy --> GH[github.com]
-    Claude --> Proxy
-  end
-  IB -->|signed webhooks, optional| Relay[(future relay)]
-  CloudRunner -. drains outbox via files API .-> Outbox
+  B->>GH: git push · gh pr create
+  GH-->>S: PR state via existing prInfo (gh pr view)
+  WA->>S: close_session (PR merged, or discard)
+  S->>B: (exec) refuse if unpushed work, unless discarding
+  S->>IB: rm --yes <box>
+  S->>H: close tab
 ```
 
-### 4.2 The `Runner` abstraction (server)
+**In:**
 
-New folder `server/src/runners/`, documented in `STRUCTURE_SERVER.md`:
+- `cloud-setup.sh` is passed with `--setup-file`. It is at most 64 KB and contains no secrets.
+- It runs `gh auth setup-git`, then clones `https://github.com/<owner>/<repo>` into `/data/work/<repo>`.
+- It creates the Session's branch from `origin/<default>`, using the same `feat/<slug>-<tag>` / `fix/…` name the local
+  spawner makes.
+- It runs the repo's install and installs the shephrd Claude Code plugin. For this repo the plugin comes from its own
+  `plugins/claude-code`; for other repos, `instabox push` copies it from the Mac.
+- It writes Claude Code settings: onboarding done, the repo folder trusted, `skipWebFetchPreflight` set.
+- Finally it starts tmux with Claude Code.
+- If `--setup-file` hits its 10-minute limit on a heavy install, the install moves to `exec --background`.
 
-```ts
-// erasable syntax only; imports end in .ts
-export type RunnerKind = 'local' | 'cloud';
-export interface Runner {
-  kind: RunnerKind;
-  spawn(req: SpawnRequest): Promise<SessionHandle>;    // today: sessions.ts spawnSession body
-  prompt(h: SessionHandle, text: string): Promise<void>; // today: herdr sendText / deliverWhenReady
-  keys(h: SessionHandle, keys: string[]): Promise<void>;
-  screen(h: SessionHandle, lines?: number): Promise<string>;
-  content(h: SessionHandle): Promise<ChannelContent>;  // transcript or terminal
-  status(h: SessionHandle): Promise<RunnerStatus>;     // running | paused | stopped | gone (+ cost so far)
-  hibernate(h: SessionHandle): Promise<void>;
-  close(h: SessionHandle, opts: { discard: boolean }): Promise<CloseResult>; // brings work home first
-}
-```
+**GitHub token:**
 
-- `LocalHerdrRunner` is a refactor only: it wraps the existing code in `workspace-agent/sessions.ts` and
-  `herdr/client.ts`. Behaviour does not change. This is the first commit of M1.
-- `CloudRunner` sits over a small `SandboxProvider` port: `create`, `fork`, `pause`, `resume`, `delete`, `exec`,
-  `files`, `lease`, `terminal`, `usage`. The `InstaboxProvider` adapter goes first. A `DaytonaProvider` can follow
-  later.
-- **Choosing a Runner per Session.** `spawn_session` gains an optional `runner: 'local' | 'cloud' | 'auto'`. The
-  default is `auto`, resolved by a pure, tested `chooseRunner(facts)`:
-  1. The user or the Workspace agent named one → use it.
-  2. The repo can't go to the cloud (no commits, or the Workspace has opted out) → `local`.
-  3. The work needs macOS or iOS (Swift, Xcode, `mac/`) → `local`, unless a cloud Mac is already leased.
-  4. Free disk below `SHEPHRD_CLOUD_DISK_GB` (default 20 GiB) → `cloud`. This fires today, with 2 GiB free.
-  5. The Workspace agent marks the request `heavy` or `long`, or there are more than N local Sessions → `cloud`.
-  6. The daily budget is spent or the concurrency cap is reached → `local`, with a note.
-  7. Otherwise → `local`.
+- A **fine-grained PAT with access to only `makerdock/shephrd`**: Contents read/write, Pull requests read/write,
+  Metadata read. No Actions, Workflows or Administration.
+- It is stored as Instabox Secret `GH_TOKEN_SHEPHRD`, limited to `github.com` and `api.github.com`, and exposed to `gh`
+  and git as `GH_TOKEN`.
+- Branch protection on `main` (PR required) means a misbehaving agent cannot push to `main`.
+- To generalise: one Secret per Workspace repo, chosen from the Workspace's `origin`. A GitHub App with per-repo
+  installation tokens can replace PATs later.
 
-### 4.3 How a cloud Session shows up in the fleet
+**Out:**
 
-A cloud Session has no herdr pane. It still has to appear in `FleetState` so the Mac app, the iPhone app, the health
-check and the Workspace agent can see it.
+- The agent commits, pushes its branch and opens the PR with `gh pr create`.
+- The Mac learns about the PR the way it does today: `report_to_workspace(status: pr-opened)` through the outbox, and
+  `prInfo` / `gh pr view`.
+- "Done" keeps its meaning: the PR merged, or the Session says the request is delivered.
+- **Nothing is copied back to the Mac's disk.** To try the branch locally you fetch it like any other PR.
 
-- **Storage:** a SQLite table `cloud_sessions` (`id`, `workspace_id`, `request_id`, `provider`, `box_id`, `branch`,
-  `base_sha`, `state`, `token_hash`, `cost_usd`, timestamps).
-- **Fleet model:** `buildWorkspaces()` adds one **virtual Orchestrator** per row:
-  - `id = cloud:<boxId>`, `leadPaneId = cloud:<boxId>:lead`, `level: 'project'`.
-  - A new `session.runner: { kind: 'cloud', provider, state, costUsd, boxName }` field on `SessionInfo`.
-  - The wire type lives in `packages/shared` and the Swift `Codable` mirror changes in the same commit.
-- **Pane routes:** every `/agents/:paneId/*` route dispatches on the `cloud:` prefix to the CloudRunner. Prompt goes
-  through PTY input. Screen comes from the PTY's replay buffer. Content comes from the box's Claude JSONL, pulled through
-  the files API and parsed by the existing `TranscriptTracker` code. `audit.ts` treats `cloud:` ids as placed.
-- **Inside the box:** Claude Code runs **interactively in a tmux session `agent`**, not as `claude -p`. Steering, the
-  blocked-prompt parser and answering prompts then work the way they do for a herdr pane. `instabox agent` (headless
-  stream-json) is the fallback if tmux turns out to be flaky.
-- **Watch it like a pane:**
-  - The Mac's "Open terminal" starts a **local herdr tab running `instabox ssh <box> -t -- tmux attach -t agent`**.
-    It is a mirror: herdr sees an ssh process, not an agent, so Shephrd ignores that pane for status. Status comes
-    from the relayed hooks.
-  - Later, the app can embed the WebSocket PTY directly. Its named sessions replay on reattach.
+**Box lifecycle:**
 
-### 4.4 Lifecycle
+| When | What happens |
+|---|---|
+| A turn is in progress | Awake. The bridge's exec polls count as activity, which keeps the box from pausing mid-turn while the model is thinking (§5.3) |
+| A turn ends (`Stop` hook in the outbox) | The bridge drains the outbox one last time, stops polling, and herdr shows `idle` |
+| After 10 idle minutes | The box idle-pauses. Memory and the tmux/Claude process are kept; it costs disk only |
+| You or the Workspace agent send a message | Exec wakes the box in about 1 s, the bridge types into tmux and resumes polling |
+| PR merged (existing auto-close) or Session closed | The bridge checks `git status` and unpushed commits over exec, refuses if there is unpushed work unless discarding, then `instabox rm --yes` and closes the tab |
+| Backstops | `--delete-after 48h`, extended by the bridge while the Session is open. A reaper at server start and every 30 min deletes boxes whose `shephrd_session` meta has no live tab |
 
-1. **Prepare the base snapshot.** Once per Workspace, and again when the lockfile changes.
-   - Start from the `agent-browser` template (2/4).
-   - Restore the repo from a `git bundle`, run the install, add the Shephrd plugin (`claude plugin install` from a
-     bundled copy of `plugins/claude-code`) and tmux.
-   - `instabox snapshot save --name shephrd-<workspace>-<lockhash>`. Snapshots are free.
-   - **No credentials are written to disk before the snapshot** (§6).
-2. **Create.**
-   - `create --snapshot <base> --vcpus 2 --mem-mib 4096 --secrets ANTHROPIC,GH_<repo> --auto-suspend 10
-     --max-run-minutes 240 --delete-after 24h --meta shephrd_session=<id> --meta shephrd_workspace=<ws>`.
-   - Push an incremental `git bundle` of the base branch and check out `feat/<slug>-<tag>`.
-   - Write `~/.shephrd/session.json` with the session id and the **session token**. This file is not a Secret, because
-     the token is only good for this session's own routes; see §5.
-3. **Run.** Start tmux, start `claude --dangerously-skip-permissions` in it, then deliver the brief (the same text local
-   Sessions get, plus a cloud footer).
-4. **Keep awake.**
-   - The plugin's `UserPromptSubmit` hook makes the Runner take the activity lease. The Runner renews it every 4 min.
-   - The `Stop` hook releases it.
-   - If the Mac is asleep and nobody renews, the lease lapses after its TTL (≤ 1 h) and the box may pause mid-turn.
-     M0 tests whether an in-box renewer is allowed: the box would need an API key scoped to `machines:write` for its own
-     box only, which is a risk. The alternative is the agent templates' built-in activity probes.
-   - The fallback is `--auto-suspend 0` during turns, with the max-run cap as the backstop.
-5. **Hibernate.** After a turn ends and 10 idle minutes pass, the box idle-pauses at disk-only cost, with memory kept.
-   A prompt or a PTY attach resumes it in about 1 s.
-6. **Bring work home.** With the remote (from M1), the agent pushes its branch to `origin` and opens a PR, and a
-   bundle is only a backup for commits it has not pushed. In M0:
-   - On `pr-opened`, on close, and on demand, the Runner runs `git bundle create` in the box for the branch and pulls
-     it with the files API.
-   - It fetches the bundle into the local repo as the Session's branch, and does not check it out.
-   - This replaces the "unsaved work" check for cloud Sessions.
-7. **Destroy.**
-   - `close_session` brings the work home, then deletes the box.
-   - `--delete-after 24h` is the server-side backstop, and the Runner reaps by `--meta shephrd_session`.
-   - The reaper runs at server start and every 30 min, and deletes boxes with no `cloud_sessions` row.
+## 5. Communicating back
 
-### 4.5 Branches and commits without a GitHub remote
+### 5.1 What has to flow
 
-**Decided 2026-11-23: option B.** The repo has a private remote, `origin` = `makerdock/shephrd`. When this plan was first written it had none, so the options are kept for the record:
+| Box → Mac | Mac → box |
+|---|---|
+| `report_to_workspace`, `report_plan`, `add_routine` (MCP tools) | First brief and later prompts, from you or the Workspace agent |
+| Hook activity: prompts, tool calls, commits, pushes, test runs, `Notification` ("waiting for input"), `Stop` | Keys (Esc, interrupt), answers to a blocked prompt |
+| Transcript (Claude Code's JSONL) | — |
+| Screen text, for the blocked-prompt parser | — |
 
-| Option | How | Pros | Cons |
-|---|---|---|---|
-| **A. Bundles only** (M0 default) | Code goes in and out as `git bundle` through the files API. The agent commits locally in the box, and Shephrd fetches the bundle into a local branch | No remote, no GitHub token in the box, works today | No PR or CI. Review happens locally. Only "done" when the Mac pulls it |
-| **B. Private GitHub repo** | You create one (in an org you pick; check `gh api user/orgs` first, per your global rule). Use a fine-grained PAT scoped to that one repo (contents + PRs) as an Instabox Secret | Normal PR flow; health check and PR scoping (`scope.ts workspaceRepos`) work unchanged; agent work survives a dead Mac | Code leaves the Mac for GitHub; a repo decision |
-| **C. Mac as the remote, over the tunnel** | `ssh -R` exposes a bare repo on the Mac to the box | No third party | Only works while the Mac is awake; another inbound path to guard |
+### 5.2 Options compared
 
-**Chosen: B (`makerdock/shephrd`, private).** M0 can still use bundles (A) to avoid putting a GitHub token in a box before the Secret setup is proven; from M1 on, cloud Sessions push branches and open PRs like local ones, so PR scoping (`scope.ts workspaceRepos`) and the health check work unchanged.
+| | (a) Box dials out to the Mac (Tailscale; reverse SSH) | **(b) Mac polls the box (Instabox exec/files API)** | (c) Hosted relay/queue | **(d) GitHub as the channel** |
+|---|---|---|---|---|
+| How | Box joins the tailnet with an ephemeral tagged key; posts to a token-scoped listener on the Mac's tailnet IP. Reverse SSH: **not possible**, Instabox's gateway has no remote forwarding | Plugin appends to `~/.shephrd/outbox.jsonl`; the Mac's bridge execs `tail -c +<offset>` every few seconds while a turn runs; prompts go in as `tmux send-keys` | Both sides connect out to a small hosted queue (e.g. a Cloudflare Worker + Durable Object) | The agent's PR, commits, checks and comments; Shephrd already reads PR state with `gh pr view` |
+| Mac asleep or offline | Box buffers (outbox) and retries; replay on reconnect | Nothing polls; the box keeps working and the outbox keeps growing; drained in order on wake | Relay buffers; works fully | Unaffected: PR state is there when the Mac wakes |
+| Latency | Under 1 s | Poll interval (3 s working; 0 when idle, since nothing happens) + about 0.5 s exec round trip | Under 1 s | Minutes; coarse status only |
+| New exposure | Tailscale on the Mac and in every box; an auth key per box; a new listener (tailnet-only, own guard, per-Session token) | **None.** Outbound HTTPS from the Mac only. The box holds no credential for the Mac | A hosted service holding session traffic and a credential to it | None new |
+| Cost | Free (Tailscale Personal) | $0 (box is awake anyway during turns) | Free tier likely; ops burden | $0 |
+| Build effort | Medium | Small | Medium–large | None |
+| Identity and replay | Per-Session token (hash-only store, like `lan/devices.ts`) + `seq`/ULID dedupe | The bridge knows which box maps to which pane. The box can't choose its identity, so it can't speak for another Session. `seq` + ULID dedupe | Token per side + dedupe | GitHub auth |
 
-### 4.6 UI
+### 5.3 Recommendation
 
-- **Mac sidebar and tabs:**
-  - A cloud Session is a normal Project row with a ☁︎ badge and a runner chip: `running · $0.04`, `paused`, or
-    `bringing home…`.
-  - Its context menu: **Open terminal** (local mirror tab), **Pause**, **Bring work home**, **Move to local** (bundle
-    home, then start a local worktree Session from it with `claude --resume` of the pulled transcript), **Delete box**.
-- **Todo list (`list_items`):** no change. It keys on Orchestrator id, and `cloud:<box>` is stable.
-- **iPhone:**
-  - The same badge through the existing `/state`. The LAN allowlist needs no new routes.
-  - An off-Wi-Fi phone is out of scope, but the future relay in §5 would serve it too.
-- **Settings → Cloud:**
-  - Provider and sign-in check (`instabox whoami`), base snapshot status, default rule thresholds.
-  - Budget: daily cap, concurrency cap, idle minutes.
-  - Spend this month (from `instabox usage --json`).
-- **Health check (`health.ts`):**
-  - `gatherFacts` reads `session.runner.state`.
-  - A `paused` box is **waiting, not dead**. "Lead pane alive" becomes "box exists".
-  - Unsaved work = commits in the box newer than the last bundle home.
-  - Activity comes from relayed hooks, so `moving` / `stuck` keep working.
-- **Workspace scoping (`c8e3063`):**
-  - Cloud Sessions are tied to their Workspace by the `cloud_sessions.workspace_id` row and the box's
-    `shephrd_workspace` meta, never by a pane's environment.
-  - PR scoping (`prInScope`) still needs a GitHub remote. With option A there are no PRs to scope.
-  - Headless SDK runs keep `headlessEnv()`, and a box never inherits `HERDR_PANE_ID`.
+**For M0–M2: (b) polling, plus (d) GitHub for delivery.**
 
-## 5. Remote coordination (the agent can't reach 127.0.0.1:4848)
+Polling is the only option that adds no listener, no tunnel, no hosted piece and no credential for the Mac inside the
+box. It also fits Instabox's idle behaviour:
 
-### 5.1 Options considered
+- **While a turn runs**, the bridge polls every 3 s. Exec counts as activity, so the polls also keep the box from
+  idle-pausing while the model thinks. That is the "turn waiting on the model looks idle" trap from revision 1, solved
+  without activity leases.
+- **When the turn ends**, the `Stop` event is drained and polling stops, so the box can pause. A paused box produces
+  nothing, so there is nothing to miss.
+- **While the Mac sleeps**, nobody polls and the outbox simply grows. If the box pauses mid-turn because no one is
+  polling, the paused Claude process resumes with the box. Its in-flight API call is retried by Claude Code; M0 checks
+  this.
+- **On wake**, the bridge runs `instabox ls --meta shephrd_session=…`, which does not wake boxes. It drains every
+  running box's outbox in `seq` order. Reports older than 6 h go to the activity log only, not as fresh
+  Workspace-agent pings.
+- **The coarse truth** (PR opened, checks, merged) comes from GitHub through the existing `prInfo` and routines, even
+  for a Session the Mac never caught up with.
 
-| Option | Works when the Mac sleeps? | New exposure | Verdict |
-|---|---|---|---|
-| **Pull:** server reads an in-box outbox through the provider files/exec API | Yes. Agent keeps working; reports wait in the box and are drained on wake | None (outbound HTTPS from the Mac only) | **Required base layer** |
-| **Reverse SSH tunnel:** Mac runs `ssh -R 4848:127.0.0.1:4850 box`; box's `localhost:4848` reaches a new loopback listener on the Mac | No. Tool calls fail fast; the outbox catches them | Loopback listener on the Mac, reachable only through the tunnel or other local processes; token-gated | **Live layer, M2** |
-| Hosted relay (outbound WebSocket from both sides, e.g. a small Worker + queue) | Yes, and it would serve an off-LAN iPhone | A hosted service holding session traffic; one more thing to run and secure | Later, only if off-LAN phone access is wanted (Q5) |
-| Public tunnel (cloudflared / Tailscale Funnel) to the Mac | No | Public inbound to a server that drives bypass-permission agents | **Rejected** |
-| Provider webhooks to the Mac | — | Needs a public HTTPS endpoint | Only through the relay, later |
+**Later (M3), only if 3 s polling feels slow:**
 
-### 5.2 Protocol
+- First choice: replace the poll with one long-lived **`instabox exec --stream -- tail -F outbox.jsonl`** per working
+  box. It reconnects every 10 min (exec's cap) and needs no new exposure.
+- Then, only if push from the box is truly needed (for example the box must wake a sleeping Mac's attention through
+  the phone), **(a) Tailscale dial-in**. Tag `tag:shephrd-box`, ACL that allows only the Mac's tailnet IP on one port,
+  a listener with its own guard, and per-Session tokens.
+- (c) is only worth it for an iPhone off home Wi-Fi.
 
-**Identity is the token, not a pane header.**
+### 5.4 Bridge details (`server/src/cloud/bridge.ts`, in-process)
 
-- At create, the server issues a session token `<id>.<secret>`. It stores only `sha256(secret)`, reusing
-  `lan/devices.ts`: the same hash, constant-time compare, expiry and revocation.
-- The token's TTL is the box's lifetime. It is revoked on close.
-- The token is written to the box's `~/.shephrd/session.json`.
+- **Outbox format.** One JSON object per line: `{seq, id: ulid, ts, kind: 'mcp'|'hook', route, body}`. Written by
+  `shephrd-mcp.mjs` and `hooks/activity.mjs` when `SHEPHRD_CLOUD=1`, instead of calling `127.0.0.1`. Tools that need
+  an answer (`hierarchy`, `recall`, `read_playbook`) answer from a snapshot the bridge writes to `~/.shephrd/context.json`
+  at spawn and on each drain. Otherwise they return `isError: "Shephrd is offline; your report is queued"`.
+- **Draining** calls the same functions as `/api/mcp/report`, `/api/mcp/plan` and `/hooks/claude`, in-process. The
+  caller is resolved as the mirror pane, so `scope.ts` applies unchanged and no HTTP request is made. `guard.ts` is not
+  touched.
+- **Transcript.** The bridge mirrors the box's Claude JSONL into `<dataDir>/cloud/<box>/<session>.jsonl` with
+  byte-offset deltas. It reports that path through `pane.report_agent` (`agent_session_path`).
+  - `TranscriptTracker` needs one small change: honour a reported session path when it is set.
+- **Screen.** `tmux capture-pane -p` over exec, only when the pane is `blocked`, for the prompt parser. The mirror pane
+  also shows the live screen to anyone looking.
+- **Status.** Mapped from outbox events: `UserPromptSubmit` → `working`, `Notification` → `blocked`, `Stop` → `idle`,
+  box gone → `unknown`. Sent as `pane.report_agent {source: 'shephrd-cloud', agent: 'claude', state, agent_session_id}`.
+  herdr 0.9.5 accepts external reports for a pane.
+- **Prompts and keys.** `/agents/:pane/prompt` and `/keys` for a cloud pane go through exec `tmux send-keys` (reliable
+  even while the mirror's SSH is reconnecting). A human typing in the mirror pane still works too.
 
-**The plugin's cloud mode.** `shephrd-mcp.mjs` and `hooks/activity.mjs` switch to cloud mode when `SHEPHRD_CLOUD=1`:
+## 6. How it looks in Shephrd
 
-- They send `Authorization: Bearer <token>` instead of `X-Shephrd-Pane`.
-- They **always append each call to `~/.shephrd/outbox.jsonl`** as `{seq, id: ulid, ts, route, body}`, and also try
-  the tunnel.
-- A tool whose answer is needed (`hierarchy`, `recall`) returns `isError: "Shephrd is offline; your report is queued"`
-  when the tunnel is down. The model already handles that.
+- **Mac app.** A cloud Session is a normal Session tab in its Workspace, with a ☁︎ badge and a small state chip:
+  `working`, `paused`, `box gone`.
+  - The transcript, the composer (send message), Needs-you cards, prompt answering, PR chips and the todo list work as
+    they do for a local tab.
+  - The "Open in herdr" action shows the live TUI through the mirror pane.
+  - Wire change: `SessionInfo.cloud?: {box: string, state: 'running'|'paused'|'stopped'|'gone'}`, in
+    `packages/shared`, with the Swift `Codable` mirror in the same commit. It is set from a `shephrd_runner=cloud` /
+    `shephrd_box` pane stamp.
+- **Close.** The same Close button. A cloud Session runs the unpushed-work check over exec, then deletes the box and
+  closes the tab. "Discard" deletes without the check.
+  - Auto-close on PR merge (`attention.ts autoClose`) works unchanged and now also frees the box.
+- **iPhone.** It shows the ☁︎ badge through `/state`. The LAN allowlist needs no new routes.
+- **Workspace agent.** `spawn_session` gains `runner: 'local'|'cloud'|'auto'`. `auto` follows the rule below, and
+  `list_sessions` shows ☁︎.
+- **Default rule.** Pure and tested, `chooseRunner`:
+  1. An explicit choice wins.
+  2. The repo has no GitHub remote → local.
+  3. Needs macOS or Xcode → local.
+  4. Cloud cap or budget reached → local.
+  5. Free disk below 20 GiB → cloud.
+  6. Otherwise, the `SHEPHRD_CLOUD_DEFAULT` setting (proposed: cloud).
+- **Health check (`health.ts`).**
+  - `paused` = waiting, not dead.
+  - "Lead pane alive" = mirror pane exists *and* the box exists.
+  - Unsaved work = an uncommitted or unpushed check over exec, run only if the box is running. A paused box is
+    reported as "paused, not checked" rather than woken every 2 h.
+  - Activity comes from drained hooks, so `moving` and `stuck` keep working.
+- **Workspace scoping (`c8e3063`).** Unchanged. The Session is a real tab in the Workspace, and its PRs belong to the
+  Workspace's `origin` repo, so `prInScope` applies.
+  - The bridge's in-process calls never use `HERDR_PANE_ID` from the environment; they pass the pane explicitly.
 
-**The cloud listener.** `server/src/cloud/app.ts`, modeled on `lan/app.ts`, bound to **127.0.0.1:4850**. It gets its
-own guard, and `guard.ts` is not touched. Checks, in order:
+## 7. Security and cost controls
 
-1. `Host` must be `localhost:4848`, the tunneled name. Any `Origin` → 403; any preflight → 403.
-2. The Bearer token must verify. The session id is derived from the token, never from the body.
-3. An exact allowlist of **session-side routes only**: `/mcp/report`, `/mcp/plan` (own), `/hooks/claude`,
-   `/mcp/hierarchy`, `/mcp/recall`, `/mcp/routines` (own).
-   - Everything that drives other agents is refused with 404: prompt, keys, `message_project`, `start_project`, merge,
-     the playbook write.
-4. Then the shared handlers, called with a caller resolved as `{level: 'project', orchestrator: cloud:<box>}`.
-   `scope.ts` gains a `resolveCloudCaller`.
-
-**Replay protection and draining:**
-
-- Each outbox entry carries a monotonic `seq` and a ULID.
-- The server keeps `last_seq` per session and drops anything at or below it. Live and drained copies of the same call
-  dedupe on the ULID.
-- Entries older than 24 h are applied as history (activity log only). They never trigger a Workspace-agent report.
-- The drain runs every 60 s while a box is running, on `sandbox.started`, and at server start. It reads the outbox with
-  the files API, which does not wake an idle box. Exec would.
-
-**When the Mac is asleep:**
-
-- The agent keeps working and its reports pile up in the outbox.
-- If nobody renews the activity lease, the box may idle-pause after the turn. That is fine: memory is kept.
-- On wake, the server drains every session's outbox, the reports reach the Workspace agent in `seq` order, and the
-  phone sees the result through `/state`.
-- Nothing needs an inbound path to the Mac.
-
-## 6. Security and threat model
-
-**Premise:** the agent runs with bypassed permissions, so assume it can run anything as the box user, with sudo.
+**Premise:** the agent runs with bypassed permissions, so assume it controls the box as root.
 
 | Asset | Exposure | Control |
 |---|---|---|
-| Your Mac | None directly: the box never gets a route to the Mac except the token-gated, allowlisted tunnel | Separate listener and guard; session routes only; `guard.ts` unchanged; token revoked on close; no SSH agent forwarding (Instabox doesn't offer it) |
-| Anthropic credential | Agent can *use* it. It cannot *read* it: the box sees a placeholder | Instabox Secret `--ai anthropic` (or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` on host `api.anthropic.com`). Never `--host '*'`, which makes it readable |
-| GitHub token | Agent can push and PR **to one repo** | Fine-grained PAT, one repo, contents + PRs, no admin or workflows; Secret hosts `github.com`, `api.github.com`; branch protection on `main` |
-| Code | Leaves the Mac for Instabox (and the private GitHub repo) | Your call (Q2). Boxes deleted on close; the `/data` disk is in the snapshot; snapshots hold no Secret values but would hold anything an agent wrote to disk |
-| Other Sessions | A box can't see another box or the fleet | Token scope is its own Orchestrator; `message_project` and prompt routes are refused |
-| Exfiltration / abuse | **Instabox has no egress allow-list.** A prompt-injected agent can send code to any host | Accept for M0–M2 (same as local today, where the agent has full network *and* your disk). If not acceptable: the Daytona adapter with `block_all` + `allow_domains` (anthropic, github, npm), or an in-box egress firewall (nftables + DNS allow-list), which root inside the box could undo |
-| Runaway cost | Agent loops, or a box never stops | Per-box `--max-run-minutes`, `--delete-after`, budget cap below |
-| Instabox API key on the Mac | Full account power | Restricted key (`machines:*`, `images:read`) in the macOS Keychain, never in env files or the box |
+| Your Mac | **None.** The box has no route, token or tunnel to the Mac. The bridge only *reads* text from the box and turns it into reports | Outbox entries are parsed as data. A report's text reaches the Workspace agent as a `[report]` like today. That is the same prompt-injection surface as a local Session's reports, no more |
+| Claude credential | Usable, not readable (placeholder) | Option A in §3; `--ai anthropic` scope; never `--host '*'` |
+| GitHub | Push branches and open PRs in **one** repo | Fine-grained PAT, one repo, no workflow or admin scopes; branch protection on `main` |
+| Code | Lives on Instabox while the box exists | Box deleted on close; no snapshots of Session boxes; your decision (Q2) |
+| Exfiltration | **Instabox has no egress allow-list**, so a prompt-injected agent could send code anywhere | Same as a local Session today, which also reaches your whole home folder. Accepted for now. If it isn't acceptable: an in-box nftables + DNS allow-list (root in the box can undo it), or Daytona's `block_all` + `allow_domains` at about 7× the cost |
+| Instabox API key on the Mac | Can create and delete boxes and read their files | Restricted key (`machines:*`) in the Keychain, used only by the server; never sent into a box |
 
-**Net:** blast radius goes **down** compared with local. Today a bypass-permission agent runs on your Mac, next to your
-home directory, SSH keys and browser cookies. In a box it reaches one repo copy and two credentials it can use but
-cannot read.
+**Net effect:** the blast radius shrinks compared with today. A bypassed-permission agent moves off your Mac, away from
+your SSH keys, browser and other repos.
 
-### Cost controls
+**Cost controls (environment variables, no subsystem):**
 
-- **Idle:** `--auto-suspend 10` (minutes). The lease is held only during turns. `--max-run-minutes 240` per run.
-  `--delete-after 24h`, extended when you keep a Session open.
-- **Concurrency:** `SHEPHRD_CLOUD_MAX` (default 4) running boxes. Over the cap, Sessions queue or go local.
-- **Budget:**
-  - A daily cap (default $5) and a monthly cap (default $40), checked from `instabox usage --json` every 15 min plus
-    a local estimate (vCPU-h × rate) between checks.
-  - At 80%: a Needs-you card and a Workspace-agent report.
-  - At 100%: no new cloud Sessions, idle boxes are paused, running ones finish their turn, and the iPhone shows a
-    banner.
-- **macOS:** never auto-created. A Mac lease needs an explicit approval card, because it commits 24 h of spend
-  (`--accept-24h-minimum`).
+- `--auto-suspend 10`; `--max-run-minutes 240` per run; `--delete-after 48h`, extended while the Session is open.
+- `SHEPHRD_CLOUD_MAX=4` running boxes. Over that, a cloud Session falls back to local, with a note.
+- `SHEPHRD_CLOUD_DAILY_USD=5`, checked against `instabox usage --json` every 15 min.
+  - At 80%: a Needs-you card.
+  - At 100%: no new cloud Sessions. Running ones finish their turn.
+- macOS boxes are never created automatically (24 h minimum lease).
 
-## 7. Decisions for you
+## 8. Decisions for you
 
-1. ~~**Remote repo.**~~ **Decided:** private `makerdock/shephrd` (option B). Still open within it: create the
-   fine-grained PAT (this repo only, contents + pull requests) and turn on branch protection for `main`.
-2. **Code leaving the Mac.** Are you OK with this repo's code living on Instabox boxes, deleted on close?
-3. **Budget.** Daily and monthly caps (proposed $5 and $40) and max concurrent boxes (proposed 4). Upgrade to Instabox
-   Pro ($20/mo, credited back) if the account isn't Pro already. Below Pro, boxes are fixed at 4/8 with forced 30 min
-   pauses and capped runs.
-4. **Claude credentials in the box.** An Anthropic API key (pay per token) or your Claude login via
-   `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`; subscription limits shared with local Sessions). Either way it is
-   stored as an Instabox Secret placeholder.
-5. **Off-LAN phone / hosted relay.** Wanted? If yes it becomes M5 and also covers Mac-asleep notifications.
-6. **Egress allow-list required?** If yes, build the Daytona adapter (about 7× the cost) or the in-box firewall.
+1. **Claude credential route.** Option A: `setup-token` stored as an Instabox Secret placeholder. Are you OK with
+   Instabox storing your subscription token, given Anthropic's "ordinary use" wording (§3)? The fallback A′ puts the
+   token in the box's environment instead.
+2. **Code on Instabox.** Are you OK with `makerdock/shephrd` (and other Workspace repos) being cloned into Instabox
+   boxes that are deleted on close?
+3. **GitHub token.** A fine-grained PAT for `makerdock/shephrd` only. The makerdock org may need to approve
+   fine-grained PATs. A GitHub App comes later. Also: turn on branch protection for `main`?
+4. **Default.** Proposed: cloud by default whenever the repo has a remote and the work isn't macOS. Or cloud only when
+   disk is low or you ask for it.
+5. **Budget.** Proposed $5/day, 4 boxes at once, Instabox Pro ($20/mo, credited back). Confirm the account's plan
+   allows 2/4 sizes and custom idle time. The local CLI lists 2/4, 4/8 and 8/16, which suggests Pro.
+6. **Later channel.** Keep polling, move to exec streaming, or add Tailscale. Only relevant if 3 s latency bothers you
+   after M1.
 
-## 8. Milestones (tracer bullets)
+## 9. Milestones
 
 | | Milestone | Acceptance criteria | Effort |
 |---|---|---|---|
-| **M0** | **Spike: one Session end to end on Instabox, by hand + script** (`scripts/cloud-spike.ts`; no product code paths) | (1) Base snapshot built from a `git bundle`; cold create-from-snapshot time measured. (2) Claude Code in tmux with an Instabox Secret placeholder answers a prompt; key not readable in the box. (3) A turn that waits ≥ 5 min on the model **is not paused** with an activity lease; with no lease, confirm whether the probes keep it awake. (4) Idle pause → resume keeps the tmux and Claude process. (5) Plugin outbox lines drained through the files API without waking the box. (6) Commits brought home as a bundle into a local branch. (7) Real cost of the run read from `instabox usage`. Written up in this doc | 1–2 days |
-| **M1** | **`Runner` seam + cloud Session visible in Shephrd** | `LocalHerdrRunner` refactor with no behaviour change (existing tests green). `CloudRunner` + `InstaboxProvider`. `spawn_session {runner:'cloud'}` creates a box; `cloud_sessions` table; virtual Orchestrator in `/state` with the ☁︎ chip in the Mac app (shared type + Swift mirror in the same commit); `/agents/cloud:*/screen|prompt|keys` work through the PTY; transcript shown; Close brings work home and deletes the box; reaper. `npm run lint`, `swift build`, unit tests for `chooseRunner`, the outbox dedupe and the reaper | 4–6 days |
-| **M2** | **Live reporting over the tunnel + cloud listener** | `server/src/cloud/` listener with its own guard and tests mirroring `lan.test.ts` (no token → 401, non-allowlisted route → 404, other session's plan → 403, `guard.ts` diff empty); session tokens via `LanDevices`-style store; plugin cloud mode (Bearer + outbox); `report_to_workspace` and `report_plan` from a box reach the Workspace agent within 5 s while the tunnel is up and after wake when it isn't, each exactly once | 3–4 days |
-| **M3** | **Auto rule, cost controls, health check** | `chooseRunner` with the disk-low and heavy rules; budget caps with the 80% card and the 100% block; concurrency cap; Settings → Cloud; health check treats paused boxes as waiting and in-box commits as unsaved work; cloud Sessions push to `origin` and open PRs | 3–4 days |
-| **M4** | **Polish and phone** | Open terminal mirror tab; embedded PTY view in the Mac app; ☁︎ and spend on iPhone; Move to local / Move to cloud | 3–5 days |
-| M5 (optional) | macOS builds and relay | On-demand Mac lease behind an approval card, Xcode snapshot; hosted relay if Q5 is yes; Daytona adapter if Q6 needs it | 1–2 weeks |
+| **M0** | **Spike: one Session on one box, end to end.** A throwaway script (`scripts/cloud-spike.ts`), no changes to server code paths | 1. `instabox secrets set` for `CLAUDE_CODE_OAUTH_TOKEN` (from `setup-token`) and `GH_TOKEN_SHEPHRD` (fine-grained PAT, this repo only). In the box, `env` shows only placeholders. 2. Box created from `agent-browser` 2/4 with the setup file; it clones `makerdock/shephrd` and creates `feat/cloud-spike-<tag>`; create and setup time recorded. 3. Interactive Claude Code in tmux, with bypassed permissions, authenticates through the placeholder and finishes a turn. If not: record the error, retry with A′, and write down which works. 4. The agent makes a trivial docs change, commits, pushes and opens a PR against `main` (**PR visible on GitHub**). 5. The plugin's outbox (or a hand-written outbox line, if cloud mode isn't built yet) is drained by the script and posted to the **local** server's `/api/mcp/report` from localhost, attributed to a herdr tab whose pane runs `instabox ssh <box> -- tmux attach`. **At least one status message appears in Shephrd** (Workspace agent and Mac app). 6. `pane.report_agent` from the script changes that pane's state in Shephrd. 7. Idle-pause and resume keep tmux and Claude alive. A turn with nobody polling for 15 min: record whether the box paused mid-turn and whether Claude recovered. 8. `instabox rm` removes the box; real cost read from `instabox usage`; findings written back into this doc | 1 day |
+| **M1** | **Cloud Session in Shephrd** | `spawn_session {runner:'cloud'}` creates box + mirror tab, stamps `shephrd_runner=cloud`/`shephrd_box`; `server/src/cloud/{box.ts,bridge.ts}`; plugin cloud mode (outbox, offline tool answers); bridge drains to the existing handlers, reports `pane.report_agent`, mirrors the transcript (tracker honours the session path), delivers prompts and keys through tmux; ☁︎ badge + `SessionInfo.cloud` (shared + Swift); Close and Discard delete the box after the unpushed check; reaper. Tests: outbox parser and `seq`/ULID dedupe, status mapping, close refusal with unpushed work. `npm run lint`, `swift build` | 3–4 days |
+| **M2** | **Defaults, limits, health** | `chooseRunner` + Workspace agent `runner` param; `SHEPHRD_CLOUD_MAX` and the daily cap with the 80% card and the 100% block; health check treats paused as waiting and checks unpushed work only on running boxes; credential-expiry detection with the fix-it card; iPhone badge; `STRUCTURE_SERVER.md` / `STRUCTURE_PLUGINS.md` / `docs/API.md` updated | 2–3 days |
+| M3 (later) | Speed and reach | Exec-stream outbox instead of polling; base snapshot per repo for faster setup; GitHub App instead of PAT; Tailscale dial-in or relay if wanted; on-demand macOS box for iOS builds behind an approval card | 3–5 days each, as needed |
 
-The milestones are mostly sequential: each one changes the same seam (`sessions.ts`, the fleet model, the plugin).
-That is why this plan is one track and not a fleet-dispatch batch. M4's Mac and iPhone UI work could run in parallel
-once M1's wire types land.
+This is one sequential track: M1 and M2 touch the same few files. It does not need fleet-dispatch.
 
-## 9. Risks
+## 10. Risks
 
-- **Mid-turn pause.** If activity leases need an API key inside the box, or the probes miss model waits, a turn freezes.
-  M0 criterion 3 decides this. The fallback is auto-suspend off during turns plus the max-run cap.
-- **Instabox maturity and lock-in.** It is a young product with no regions, an undocumented cold-start time and no
-  egress control. The `SandboxProvider` port keeps Daytona a few days of work away.
-- **Subscription limits.** If Claude login (not an API key) is used, cloud and local Sessions share one rate limit, so
-  more parallel Sessions hit it sooner.
-- **Snapshot drift.** A base snapshot goes stale as dependencies change. Rebuild it when the lockfile hash changes, and
-  run an incremental install on create.
-- **Transcript fidelity.** Pulling JSONL through the files API every 1.5 s, like the local poll, is too chatty. Poll
-  only while a viewer is open, otherwise every 30 s, and accept some lag.
-- **macOS cost spikes.** A 24 h minimum per lease. Keep it behind explicit approval, and reuse a Mac you already lease.
-- **Price changes.** All figures date from 2026-11-23. M0 re-reads `instabox usage` for actual cost.
+- **Placeholder vs Claude Code.** If Claude Code checks the token's format locally, or sends it somewhere other than
+  an `api.anthropic.com` header, option A fails. Then A′ (token in the box's environment) is the fallback. M0 step 3.
+- **Shared rate limits.** Cloud and local Sessions use the same subscription limits. More parallel Sessions hit the
+  limit sooner, and the bridge surfaces this as a blocked Session.
+- **Mid-turn pause while the Mac sleeps.** With no poller, Instabox may pause a box whose model call is in flight.
+  M0 step 7. Fallbacks: rely on the template's activity probes; or `--auto-suspend 0` with the max-run cap; or a
+  narrowly scoped in-box activity lease.
+- **Polling cost in API calls.** 4 working boxes × 1 exec every 3 s is about 80 calls/min. Check Instabox rate limits
+  in M0. Back off to 10 s when nothing new arrives.
+- **Setup time.** Cloning and installing on every create could take minutes. Per-repo base snapshots (free on
+  Instabox) are the M3 fix.
+- **Instabox maturity.** No regions, no egress control, cold start undocumented. Box commands stay behind
+  `server/src/cloud/box.ts`, so another provider is a contained change.
+- **Terms.** Subscription OAuth is meant for ordinary individual use. Keep it to one user, own boxes, unmodified
+  Claude Code, and never share Secrets or boxes.
+- **Prices** are as read on 2026-11-23. M0 records the actual cost.
