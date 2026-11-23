@@ -298,6 +298,32 @@ export interface ChatMessage {
   prUrl?: string;
   /** `text` split into markdown and validated ```ui blocks (rich-ui.ts). Absent when the text has no rich UI. */
   rich?: RichSegment[];
+  /**
+   * The Workspace agent's acknowledgment of one of your messages (its chat only; absent everywhere else, and on
+   * `[report]` / `[reminder]` turns). Derived on the server from the transcript and the agent's live status.
+   */
+  ack?: MessageAck;
+}
+
+/** A Session the Workspace agent acted on while handling a message: the tab id when known, and its name. */
+export interface AckTarget {
+  /** Herdr tab id (`wH:tCP`), or null when only a name is known (a spawn whose result isn't in yet). */
+  ref: string | null;
+  label: string;
+}
+
+/**
+ * How the Workspace agent handled one of your messages. `state`: `working` while its turn is still running (the app
+ * shows "Seen"), `done` once it ended (👍), `error` when the turn failed (`error` says why). `kind` is what the turn did,
+ * so a turn with no text still shows something: `replied` (it wrote text: no extra line), `sent` (only tool calls, among
+ * them `send_to_session`: "👍 Sent to <targets>"), `started` (`spawn_session`: "👍 Started <targets>"), `noted` (other
+ * tools or nothing: "👍 Noted"). Null while working with nothing done yet.
+ */
+export interface MessageAck {
+  state: 'working' | 'done' | 'error';
+  kind: 'replied' | 'sent' | 'started' | 'noted' | null;
+  targets: AckTarget[];
+  error?: string | null;
 }
 
 export type ChannelContent =

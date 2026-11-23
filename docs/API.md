@@ -147,6 +147,27 @@ shell command + trimmed output, edit before/after, write, read, search, todos, a
 `server/src/transcripts/tool-detail.ts` for both Claude Code and OpenCode. A `messages` event re-sends any message whose
 calls changed state.
 
+A message you send while the agent is mid-turn is absorbed into that turn, and Claude Code logs it only as a
+`queued_command` attachment, never as a `user` line. The tracker reads that attachment as a `user` message at the point it
+was absorbed, so it shows in the chat (and the app's optimistic bubble finds its echo).
+
+### Message acks (`ChatMessage.ack`, Workspace agent chat only)
+
+Every message you send to the Workspace agent carries `ack: MessageAck` (`server/src/transcripts/ack.ts`), so a turn that
+answers with tool calls only (a `send_to_session`, no text) no longer looks ignored. `[report]` / `[reminder]` turns and
+every other pane's messages have none.
+
+| Field | Meaning |
+|---|---|
+| `state` | `working` while its turn runs (the app shows "Seen"), `done` once it ended (👍), `error` when the turn failed. |
+| `kind` | `replied` (the turn wrote text: no extra line), `sent` (`send_to_session`: "👍 Sent to …"), `started` (`spawn_session`: "👍 Started …"), `noted` (other tools or nothing: "👍 Noted"); null while working with nothing done yet. The first Session action in the turn decides it. |
+| `targets[]` | `{ref, label}`: the tab id from the tool's result (`sent` / `orchestratorId`; the input's `session` when the call failed to resolve) and its name, resolved only among this Workspace's own tabs. Only for `sent` / `started`. |
+| `error` | Why it failed: the API error text in the turn, or the agent's `error` for the newest message. |
+
+A message's turn is the messages after it up to the next `user` line; once one exists it is `done` (or `error`). The newest
+message's state follows the agent's live `status` (`starting`/`working`/`waiting` → `working`; `error`, or idle with an
+`error` → `error`). A `messages` event re-sends a message whenever its ack changes, with no new transcript line needed.
+
 ### Rich UI (`ChatMessage.rich`)
 
 An agent can put native UI in a message with a fenced ```` ```ui ```` block (info string exactly `ui`) whose body is JSON:

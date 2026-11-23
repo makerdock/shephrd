@@ -151,6 +151,10 @@ struct MessageView: View {
                     MarkdownText(text: text)
                         .padding(.horizontal, 14).padding(.vertical, 11)
                         .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
+                        // The Workspace agent's reaction (AckViews.swift), like a reaction on a chat bubble.
+                        .overlay(alignment: .bottomLeading) {
+                            if let ack = message.ack { AckBadge(ack: ack).offset(x: -10, y: 9) }
+                        }
                         .frame(maxWidth: 460, alignment: .trailing)
                 }
                 if !images.isEmpty {
@@ -159,7 +163,12 @@ struct MessageView: View {
                     }
                     .frame(maxWidth: 460, alignment: .trailing)
                 }
-                Text("You · \(Fmt.ago(message.ts))").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                HStack(spacing: 4) {
+                    Text("You · \(Fmt.ago(message.ts))")
+                    if let ack = message.ack { AckFooter(ack: ack) }
+                }
+                .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                if let ack = message.ack { AckLine(ack: ack, workspaceId: orchestrator?.workspaceId) }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         case .tool:

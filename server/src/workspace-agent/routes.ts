@@ -2,7 +2,8 @@ import express, { type Request, type Response } from 'express';
 import type { ChannelContent, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
-import { getTracker } from '../transcripts/claude.ts';
+import { getTracker, type TranscriptTracker } from '../transcripts/claude.ts';
+import { withAcks } from '../transcripts/ack.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { Attention, prInfo } from './attention.ts';
@@ -74,6 +75,23 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   };
 
   // ---- The agent's chat, streamed --------------------------------------------------------
+  /**
+   * The chat as the app gets it: every message you sent carries its `ack` (transcripts/ack.ts), from the transcript and
+   * the agent's live status. Session names resolve only among this Workspace's own tabs.
+   */
+  const acked = (workspaceId: string, tracker: TranscriptTracker) =>
+    withAcks(tracker.messages, {
+      live: agents.state(workspaceId),
+      sessionTargets: tracker.sessionTargets,
+      apiErrors: tracker.apiErrors,
+      label: (ref) => {
+        const own = fleet.state.workspaces.find((w) => w.id === workspaceId)?.orchestrators.filter((o) => o.workspaceId === workspaceId) ?? [];
+        const o = own.find((x) => x.id === ref || x.agents.some((g) => g.paneId === ref));
+        return o ? o.name : null;
+      },
+    });
+  /** The last ack sent per message, by session id: an ack changes when a turn ends, with no new transcript line. */
+  const sentAcks = new Map<string, Map<string, string>>();
   const primed = new Set<string>();
   setInterval(async () => {
     for (const a of agents.all()) {
@@ -82,12 +100,22 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       if (!sessionId || !root) continue;
       const tracker = getTracker(sessionId, root);
       if (!tracker) continue;
-      const changed = await tracker.refresh().catch(() => []);
+      const changed = new Set((await tracker.refresh().catch(() => [])).map((m) => m.id));
+      const messages = acked(a.workspaceId, tracker);
+      const last = sentAcks.get(sessionId);
+      const next = new Map<string, string>();
+      for (const m of messages) {
+        if (!m.ack) continue;
+        const key = JSON.stringify(m.ack);
+        if (last?.get(m.id) !== key) changed.add(m.id);
+        next.set(m.id, key);
+      }
+      sentAcks.set(sessionId, next);
       if (!primed.has(sessionId)) {
         primed.add(sessionId);
         continue;
       }
-      if (changed.length) emit({ type: 'messages', paneIds: [agentPane(a.workspaceId)], sessionId, messages: changed });
+      if (changed.size) emit({ type: 'messages', paneIds: [agentPane(a.workspaceId)], sessionId, messages: messages.filter((m) => changed.has(m.id)) });
     }
   }, 1500);
 
@@ -96,7 +124,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const tracker = a.state.sessionId && a.root ? getTracker(a.state.sessionId, a.root) : null;
     if (!tracker) return { mode: 'transcript', sessionId: a.state.sessionId ?? '', messages: [] };
     await tracker.refresh();
-    return { mode: 'transcript', sessionId: tracker.sessionId, messages: tracker.messages };
+    return { mode: 'transcript', sessionId: tracker.sessionId, messages: acked(workspaceId, tracker) };
   };
 
   r.get('/workspaces/:id/agent', async (req, res) => {

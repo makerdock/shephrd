@@ -99,7 +99,7 @@ struct MessageView: View {
         if message.role == .user, ReportRow.isReport(message.text) {
             ReportRow(message: message)
         } else if message.role == .user {
-            UserBubble(text: message.text, pending: false)
+            UserBubble(text: message.text, pending: false, ack: message.ack)
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 // Agent replies aren't bubbles: full-width text under a byline with the app mark.
@@ -127,18 +127,62 @@ struct MessageView: View {
 struct UserBubble: View {
     let text: String
     let pending: Bool
+    /// How the Workspace agent handled it (server-decided, `MessageAck`): a reaction on the bubble (… / 👍 / !), and for
+    /// a turn that answered with tool calls only, one line saying what it did ("👍 Sent to Feedback tool").
+    var ack: MessageAck? = nil
+
     var body: some View {
-        HStack {
-            Spacer(minLength: 56)
-            Text(MarkdownText.inline(text))
-                .font(.callout)
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(Theme.bubble, in: UnevenRoundedRectangle(
-                    topLeadingRadius: Theme.Radius.bubble, bottomLeadingRadius: Theme.Radius.bubble,
-                    bottomTrailingRadius: Theme.Radius.bubbleTail, topTrailingRadius: Theme.Radius.bubble, style: .continuous))
-                .foregroundStyle(Theme.onBubble)
-                .opacity(pending ? 0.55 : 1)
+        VStack(alignment: .trailing, spacing: 6) {
+            HStack {
+                Spacer(minLength: 56)
+                Text(MarkdownText.inline(text))
+                    .font(.callout)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(Theme.bubble, in: UnevenRoundedRectangle(
+                        topLeadingRadius: Theme.Radius.bubble, bottomLeadingRadius: Theme.Radius.bubble,
+                        bottomTrailingRadius: Theme.Radius.bubbleTail, topTrailingRadius: Theme.Radius.bubble, style: .continuous))
+                    .foregroundStyle(Theme.onBubble)
+                    .opacity(pending ? 0.55 : 1)
+                    .overlay(alignment: .bottomLeading) {
+                        if let ack { AckReaction(ack: ack).offset(x: -10, y: 10) }
+                    }
+            }
+            if let ack, let status = Self.status(ack) {
+                Text(status).font(.caption).foregroundStyle(ack.state == .error ? Palette.destructive : Theme.text3)
+                    .multilineTextAlignment(.trailing)
+            }
         }
+        .padding(.bottom, ack == nil ? 0 : 4)
+    }
+
+    /// The words under the bubble: "Seen" while the turn runs, the error, or the tools-only line. Nil for a text reply.
+    static func status(_ ack: MessageAck) -> String? {
+        switch ack.state {
+        case .working: return "Seen"
+        case .error: return "Didn't finish: \(ack.error ?? "the turn failed")"
+        default:
+            guard let verb = ack.lineVerb else { return nil }
+            let names = ack.targets.map(\.label)
+            return names.isEmpty ? "👍 \(verb)" : "👍 \(verb) \(names.joined(separator: ", "))"
+        }
+    }
+}
+
+/// The reaction badge on your bubble's corner.
+struct AckReaction: View {
+    let ack: MessageAck
+    var body: some View {
+        Group {
+            switch ack.state {
+            case .working: Text("…").font(.caption.weight(.semibold))
+            case .error: Image(systemName: "exclamationmark").font(.caption2.weight(.bold)).foregroundStyle(Palette.destructive)
+            default: Text("👍").font(.caption)
+            }
+        }
+        .frame(minWidth: 24, minHeight: 22)
+        .background(Color(.tertiarySystemBackground), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color(.separator)))
+        .accessibilityLabel(ack.state == .working ? "Seen" : ack.state == .error ? "Didn't finish" : "Handled")
     }
 }
 
