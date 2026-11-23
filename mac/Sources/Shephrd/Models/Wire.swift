@@ -772,6 +772,8 @@ enum ServerEvent: Decodable, Sendable {
     case workspaceAgent(WorkspaceAgentState)
     case attention(workspaceId: String, items: [AttentionItem])
     case request(RequestRecord)
+    /// A playbook change was recorded (`workspaceId` nil for the global playbook): the open Playbook sheet re-reads it.
+    case playbook(workspaceId: String?)
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
@@ -796,6 +798,7 @@ enum ServerEvent: Decodable, Sendable {
         case "attention":
             self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items))
         case "request": self = .request(try c.decode(RequestRecord.self, forKey: .request))
+        case "playbook": self = .playbook(workspaceId: try c.decodeIfPresent(String.self, forKey: .workspaceId))
         default: self = .unknown(type)
         }
     }

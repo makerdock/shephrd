@@ -42,7 +42,7 @@ struct WorkspaceAgentView: View {
     }
 }
 
-/// "capacitr-app  Workspace agent   [Requests]" and "N sessions · M working · K need you · <agent status>".
+/// "capacitr-app  Workspace agent   [Playbook] [Requests]" and "N sessions · M working · K need you · <agent status>".
 struct WorkspaceHeader: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
@@ -59,6 +59,9 @@ struct WorkspaceHeader: View {
                 Text(workspace.displayName).font(Theme.font(23, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 Pill(text: "Workspace agent", fill: Theme.ink3, color: Theme.textStrong, size: 12.5)
                 Spacer()
+                Button { store.showPlaybook = true } label: { Label("Playbook", systemImage: "book.closed") }
+                    .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 10, vertical: 5))
+                    .help("How this Workspace agent works (⇧⌘P)")
                 Button { showRequests.toggle() } label: { Label("Requests", systemImage: "list.bullet.rectangle") }
                     .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 10, vertical: 5))
                     .popover(isPresented: $showRequests, arrowEdge: .bottom) { RequestsPopover(workspace: workspace) }

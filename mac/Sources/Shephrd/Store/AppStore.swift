@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import SwiftUI
@@ -102,6 +103,13 @@ final class AppStore {
     var chatPaneByOrchestrator: [String: String] = [:]
     var showPalette = false
     var showBooking = false
+    /// The Playbook sheet (Workspace header button, ⇧⌘P, `--playbook [workspace]`); `playbookOpenScope` is its first tab.
+    var showPlaybook = false
+    var playbookOpenScope: PlaybookScope = .global
+    /// `GET /playbook` results by Workspace id ("" is the global playbook alone).
+    var playbooks: [String: PlaybookView] = [:]
+    /// `--demo` only: the playbook files and history the demo actions edit (set by `DemoData.load`).
+    @ObservationIgnored var demoPlaybook: DemoPlaybook?
     var subagentsFor: String?
     /// The Worker the Subagents sheet opens on (a todo or `shephrd://agent/<paneId>` link).
     var subagentSelection: String?
@@ -189,6 +197,18 @@ final class AppStore {
             }
         }
         if args.contains("--palette") { showPalette = true }
+        if let i = args.firstIndex(of: "--playbook") {
+            if i + 1 < args.count, args[i + 1] == "workspace" { playbookOpenScope = .workspace }
+            // A sheet presented while the window is still being created stops the window from appearing (or is
+            // dropped): wait until the main window is on screen.
+            Task { @MainActor [weak self] in
+                for _ in 0..<100 where !NSApp.windows.contains(where: { $0.isVisible && $0.frame.width >= 1000 }) {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                self?.showPlaybook = true
+            }
+        }
     }
 
     // MARK: - Events
@@ -270,6 +290,8 @@ final class AppStore {
             var list = requests[r.workspaceId] ?? []
             if let i = list.firstIndex(where: { $0.id == r.id }) { list[i] = r } else { list.insert(r, at: 0) }
             requests[r.workspaceId] = list
+        case .playbook(let wsId):
+            playbookChanged(workspaceId: wsId)
         case .unknown:
             break
         }
@@ -784,5 +806,101 @@ final class AppStore {
         }
         if case .offline = connection { return }
         toast = error.localizedDescription
+    }
+}
+
+// MARK: - Workspace agent playbook
+
+extension AppStore {
+    /// The `playbooks` key for a Workspace (nil → "", the global playbook alone).
+    static func playbookKey(_ workspaceId: String?) -> String { workspaceId ?? "" }
+
+    func playbook(for workspaceId: String?) -> PlaybookView? { playbooks[Self.playbookKey(workspaceId)] }
+
+    /// `GET /playbook` for the sheet. Returns the error to show, nil when it loaded.
+    @discardableResult
+    func loadPlaybook(workspaceId: String?) async -> String? {
+        if demo {
+            if let d = demoPlaybook { playbooks[Self.playbookKey(workspaceId)] = d.view(workspaceId) }
+            return nil
+        }
+        do {
+            let view = try await api.playbook(workspaceId: workspaceId)
+            playbooks[Self.playbookKey(workspaceId)] = view
+            recordSkipped(type: "GET /playbook")
+            return nil
+        } catch {
+            return Self.serverMessage(error)
+        }
+    }
+
+    /// `PUT /playbook` as the user. Returns the error to show (the server's own message), nil on success.
+    func editPlaybook(_ edit: PlaybookEdit, viewing workspaceId: String?) async -> String? {
+        if demo {
+            guard var d = demoPlaybook else { return "No demo playbook" }
+            d.edit(edit)
+            demoPlaybook = d
+            refreshDemoPlaybooks()
+            return nil
+        }
+        do {
+            let result = try await api.editPlaybook(edit)
+            // The reply's view is for the edited scope; the sheet shows `workspaceId`'s, so re-read when they differ.
+            if result.view.workspaceId == workspaceId {
+                playbooks[Self.playbookKey(workspaceId)] = result.view
+            } else {
+                await loadPlaybook(workspaceId: workspaceId)
+            }
+            return nil
+        } catch {
+            return Self.serverMessage(error)
+        }
+    }
+
+    /// `POST /playbook/undo`. A stale undo (409) returns the server's explanation.
+    func undoPlaybook(_ change: PlaybookChange, viewing workspaceId: String?) async -> String? {
+        if demo {
+            guard var d = demoPlaybook else { return "No demo playbook" }
+            if let problem = d.undo(change.id) { return problem }
+            demoPlaybook = d
+            refreshDemoPlaybooks()
+            return nil
+        }
+        do {
+            let result = try await api.undoPlaybook(changeId: change.id, workspaceId: workspaceId)
+            playbooks[Self.playbookKey(workspaceId)] = result.view
+            return nil
+        } catch {
+            return Self.serverMessage(error)
+        }
+    }
+
+    /// SSE `playbook`: a global change touches every cached view, an override only its Workspace's. Re-read them
+    /// while the sheet is open; otherwise drop them so the next open reads fresh.
+    func playbookChanged(workspaceId: String?) {
+        let stale = playbooks.keys.filter { workspaceId == nil || $0 == workspaceId }
+        for key in stale {
+            if showPlaybook {
+                Task { await loadPlaybook(workspaceId: key.isEmpty ? nil : key) }
+            } else {
+                playbooks[key] = nil
+            }
+        }
+    }
+
+    private func refreshDemoPlaybooks() {
+        guard let d = demoPlaybook else { return }
+        for key in playbooks.keys { playbooks[key] = d.view(key.isEmpty ? nil : key) }
+    }
+
+    /// The server's `{error}` text from a failed playbook call, else the error's own description.
+    static func serverMessage(_ error: Error) -> String {
+        if case APIClient.APIError.http(_, let body) = error,
+           let data = body.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let message = obj["error"] as? String {
+            return message
+        }
+        return error.localizedDescription
     }
 }
