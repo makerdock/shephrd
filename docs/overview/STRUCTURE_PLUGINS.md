@@ -58,3 +58,7 @@ protocol error. Outside herdr (no `$HERDR_PANE_ID`), every tool says so.
 - A new supervisor tool means a route in `server/src/http/mcp-routes.ts` + a tool in `shephrd-mcp.mjs` + a row above.
 - The two skills are the agents' contract. When a tool or message prefix (`[shephrd] …`, `[from the Workspace agent]`) changes,
   change the skill in the same commit.
+- Both skills end with the same "Rich UI in chat" section: the ```` ```ui ```` block format, the component catalog
+  (`packages/shared/src/rich-ui.ts`), when to use it and one example. When the catalog changes, change both copies and the
+  short version in `role()` (`server/src/workspace-agent/agent.ts`) in the same commit. OpenCode gets the same skills
+  through `install.sh`, so it has no copy of its own.
