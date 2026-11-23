@@ -6,6 +6,7 @@ import SwiftUI
 /// `--render-orbs <dir>` renders the orb panel off screen to PNGs (three frames ~0.4 s apart) and exits: no window.
 /// `--render-workspace <workspaceId> <dir> [--demo]` renders the Workspace agent tab and its Needs-you cards off screen.
 /// `--render-chat <paneId> <dir>` loads that pane's live content and renders its chat off screen to PNGs, then exits.
+/// `--render-tab-close <dir>` renders the tab close button and its confirmation sheet off screen (demo fixtures).
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--orbs` opens only the voice orb gallery (`OrbStatesPanel`), for checking the Thinking Orbs mapping.
 /// Demo-only screenshot helpers: `--tab <n>` opens the n-th project tab, `--voice` enters voice mode, `--palette` opens ⌘K.
@@ -23,6 +24,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-workspace"), i + 2 < args.count {
             WorkspaceSnapshot.renderAndExit(workspaceId: args[i + 1], to: args[i + 2], demo: args.contains("--demo"))
         }
+        if let i = args.firstIndex(of: "--render-tab-close"), i + 1 < args.count { TabCloseSnapshot.renderAndExit(to: args[i + 1]) }
         let demo = args.contains("--demo") || ProcessInfo.processInfo.environment["SHEPHRD_DEMO"] == "1"
         _store = State(initialValue: AppStore(demo: demo))
     }
@@ -55,6 +57,12 @@ struct ShephrdApp: App {
         .defaultSize(width: 1440, height: 900)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            // ⌘W closes the selected Session or Project tab (the × path), not the window.
+            CommandGroup(replacing: .saveItem) {
+                Button("Close Tab") { if let id = store.closableSelectedTab { store.requestClose(id) } }
+                    .keyboardShortcut("w", modifiers: .command)
+                    .disabled(store.closableSelectedTab == nil || store.tabClose != nil)
+            }
             CommandGroup(after: .toolbar) {
                 Button("Jump to Project…") { store.showPalette.toggle() }
                     .keyboardShortcut("k", modifiers: .command)

@@ -119,6 +119,28 @@ Closing never asks and never loses work. Before anything is closed, `closeSessio
 
 The Workspace agent's tools are `close_session` (no approval) and `reopen_session`. Its context lists "Recently closed".
 
+### The tab close button (× and ⌘W in the app)
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/api/sessions/:id/close-preview?summary=1` | | `ClosePreview`: `{ active, reasons, facts: {branch, uncommitted, unpushed, workers, plan, working, waiting, gitRead}, lossy, summary, summaryStatus }`. `:id` is the tab (Orchestrator) id. |
+| POST | `/api/sessions/:id/close` | `{ discard?, confirmed? }` | `CloseSessionResult`: `{ closed, reason, closedId, removedWorktree, stoppedWorkers, preview }`. |
+
+A tab is **active** when its lead is working, it or a Worker waits on you, `stillRunning` (a fleet-run tag, live Workers,
+a plan planning/running), or its own worktree has uncommitted or unpushed work. That last case is **lossy**. Git facts
+come from the same `unsavedFacts` that `close_session` decides with, and only for a Session in its own worktree.
+With no upstream, the branch's own commits (on no remote and no other branch) count as unpushed. The facts never come
+from a model. Without `summary` the preview answers at once. With `summary=1` an active tab also gets 2–4 plain lines
+from one tool-less Haiku turn over the Session's state, plan, hook activity and recent conversation
+(`summaryStatus: ready`). If the model is still running after 3 s the reply is `timeout`, and on an error it is
+`failed`; both carry the facts only. The run continues and is cached for 10 min by the Session's fingerprint, and a
+facts-only call on an active tab starts it early. An idle tab never asks the model.
+
+The close is `close_session`'s path: it is recorded, can be reopened from "Closed", and the worktree is removed when
+clean. It also stops the agent (it doesn't refuse mid-turn) and closes its Workers' panes. Without `confirmed`, an
+active tab is not closed: `closed: false` comes back with a fresh `preview`. Lossy work needs `discard`, which
+force-removes the worktree; commits stay on the local branch. The pinned Workspace agent tab answers 400.
+
 ### Ship it or drop it (Workspace agent mode)
 
 Work is never parked. `close_session` refuses when a worktree has uncommitted or unpushed work. The Workspace agent then either gets the work committed, pushed and PR'd, or closes the session with `discard: true` (force-removes the worktree; committed work stays on its local branch). `merge_pr` squash-merges on the remote, and only when the PR is open, not a draft, mergeable, and its checks are green or absent. Every 5 minutes, and 30 s after start, `Attention.sweep()` sends each Workspace agent one `[sweep]` report. It lists Projects that have been quiet for 10 min or more and are stuck short of done: a draft PR, failing checks, conflicts, a green PR ready to merge, uncommitted or unpushed work with no PR, or idle for over an hour with nothing to ship. The same fact is repeated at most every 2 h.

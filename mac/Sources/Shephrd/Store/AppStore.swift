@@ -85,6 +85,8 @@ final class AppStore {
     var composerPrefill: [String: String] = [:]
     /// Bumped to scroll the Needs-you column into view (the header's "K need you").
     var focusNeedsYou = 0
+    /// The tab close sheet (× / ⌘W on an active tab; `TabClose.swift`).
+    var tabClose: TabCloseRequest?
 
     /// Inline cards under chat messages, by message id. Demo mode only (the wire has no cards yet).
     var demoCards: [String: [ChatCard]] = [:]

@@ -11,6 +11,7 @@ import { wireReports } from './reports.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { Activity } from './activity.ts';
 import { Routines, addRoutine, listRoutines } from './routines.ts';
+import { closeFromApp, closePreview } from './sessions.ts';
 
 /**
  * Routes for the headless Workspace agent, the ledger, local recall and the "Needs you" feed (docs/API.md), plus the
@@ -152,6 +153,32 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       res.json({ ok: true, ...out });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // ---- The tab close button (× and ⌘W in the app) ------------------------------------------
+  /** `ClosePreview`: is the tab active, the facts, and with `?summary=1` an AI summary of what's left (≤ 3 s). */
+  r.get('/sessions/:id/close-preview', async (req, res) => {
+    const o = fleet.orchestrators().find((x) => x.id === req.params.id);
+    if (!o) return void res.status(404).json({ error: 'Session not found' });
+    try {
+      res.json(await closePreview(fleet, activity, o, { summary: req.query.summary === '1' || req.query.summary === 'true' }));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  /** `{discard?, confirmed?}` → `CloseSessionResult`: the `close_session` path, stopping the agent and its Workers. */
+  r.post('/sessions/:id/close', async (req, res) => {
+    const o = fleet.orchestrators().find((x) => x.id === req.params.id);
+    if (!o) return void res.status(404).json({ error: 'Session not found' });
+    if (o.level === 'workspace') return void res.status(400).json({ error: 'The Workspace agent tab is pinned and cannot be closed.' });
+    try {
+      const out = await closeFromApp(fleet, activity, o, { discard: req.body?.discard === true, confirmed: req.body?.confirmed === true });
+      if (out.closed) fleet.publishStateSoon();
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
     }
   });
 

@@ -466,6 +466,50 @@ struct ClosedSession: Codable, Hashable, Identifiable, Sendable {
     var closedAt: Double
 }
 
+/// `ClosePreviewFacts` (packages/shared): what closing a tab would stop or drop, from real state, never the model.
+struct ClosePreviewFacts: Codable, Hashable, Sendable {
+    var branch: String?
+    /// Uncommitted files in the Session's worktree (0 outside a worktree).
+    var uncommitted: Int
+    /// Commits not on the upstream, or on no remote when there is none.
+    var unpushed: Int
+    /// Live Workers (working or waiting); closing stops them.
+    var workers: Int
+    /// The reported plan while under way ("Share links: running, 3/8 merged").
+    var plan: String?
+    var working: Bool
+    var waiting: Bool
+    var gitRead: Bool
+}
+
+enum ClosePreviewSummaryStatus: String, LenientEnum {
+    case ready, timeout, failed, skipped, unknown
+    static let unknownCase = ClosePreviewSummaryStatus.unknown
+}
+
+/// `GET /sessions/:id/close-preview`: `active` → confirm first; `lossy` → only "Close & discard" is offered.
+struct ClosePreview: Codable, Hashable, Sendable {
+    var orchestratorId: String
+    var active: Bool
+    @DefaultEmpty var reasons: [String] = []
+    var facts: ClosePreviewFacts
+    var lossy: Bool
+    /// 2–4 plain lines from the cheap model, when `summaryStatus == .ready`.
+    var summary: String?
+    var summaryStatus: ClosePreviewSummaryStatus
+    var checkedAt: Double
+}
+
+/// `POST /sessions/:id/close` → `CloseSessionResult`. `preview` is set when the tab became active since you looked.
+struct CloseSessionResult: Codable, Hashable, Sendable {
+    var closed: Bool
+    var reason: String?
+    var closedId: String?
+    var removedWorktree: Bool
+    var stoppedWorkers: Int
+    var preview: ClosePreview?
+}
+
 struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var workspaceId: String
