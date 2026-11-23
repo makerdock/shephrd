@@ -10,7 +10,7 @@ loopback are refused. Wire types live in `packages/shared/src` (`index.ts`, `she
 |---|---|---|
 | GET | `/state` | `FleetState`. `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. |
 | GET | `/audit` | Coverage: `{ok, herdr, shown, missing[{paneId, reason}], notes[], transcripts{paneId: ok\|pending\|missing\|terminal}}`; every herdr agent placed or explained. |
-| GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `messages`, `feed`, `plan`, `meetings`, `alignment`. |
+| GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). |
 
 ## Agents (any level: Workspace agent, Project agent, Worker)
 
@@ -56,6 +56,20 @@ loopback are refused. Wire types live in `packages/shared/src` (`index.ts`, `she
 | GET | `/workspaces/:id/routines` | `Routine[]`, newest first (active and finished). |
 | POST | `/hooks/claude` `{event, tool?, input?, output?, prompt?, message?}` | The shephrd Claude Code plugin's activity hook (`X-Shephrd-Pane`). `{ok, known}`. |
 | GET | `/mcp/recall?q=` | Session-side: recall within the caller's Workspace. |
+
+## Workspace agent playbook
+
+How the Workspace agent works day to day, as markdown: a global playbook (`<dataDir>/playbook/global.md`, seeded with the
+built-in default on first read) plus an optional per-Workspace override (`<dataDir>/playbook/workspaces/<id>.md`) layered
+after it under `## This workspace (overrides the global playbook where they conflict)`. The agent sees the effective text
+in its system prompt after the hard rules (which stay in code and can't be changed here); an edit while it runs reaches it
+on its next turn. Every change is recorded in `<dataDir>/playbook/history.jsonl`. Wire types: `packages/shared/src/playbook.ts`.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/playbook?workspaceId=` | `PlaybookView`: `global`, this Workspace's `workspace` override (null when none), the `effective` text, `defaultText`, and `history` (newest first, max 50: global changes plus this Workspace's). Omit `workspaceId` for the global playbook alone. |
+| PUT | `/playbook` `PlaybookEdit` | One edit: `{scope: 'global' \| 'workspace', workspaceId?, op, text?, section?, body?, rule?, reason, by?}`. Ops: `replace` (`text`), `set-section` (`section`, `body`; created at the end if missing), `append-rule` (`section`, `rule`; no duplicate), `remove-rule` (`section`, `rule`: exact text, case-insensitive, else a unique substring; exactly one bullet), `reset` (global → the default; workspace → override deleted). `reason` is required. Returns `PlaybookEditResult` `{view, change, removed?}`: `change` is null when nothing changed (nothing recorded); `removed` lists the bullets an agent's `set-section`/`replace` dropped. 400 on a bad body, an unsafe `workspaceId`, or a `remove-rule` with no or several matches (the error lists the section's rules); 404 for a missing section. SSE: `playbook` `{workspaceId}` (null for global). |
+| POST | `/playbook/undo` `{changeId, workspaceId?}` | Reverts one change (restores its `before`; null deletes the file), records an `undo` change and sets the original's `undoneBy`. Returns `PlaybookEditResult` with the view for `workspaceId` (default: the change's own). 404 unknown change; 409 when already undone or the file changed since (undo the later changes first). SSE: `playbook`. |
 
 ## Calendar ("Today with agents")
 

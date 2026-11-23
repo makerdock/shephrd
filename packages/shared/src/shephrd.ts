@@ -178,7 +178,9 @@ export type ShephrdEvent =
   | { type: 'request'; request: RequestRecord }
   | { type: 'plan'; plan: ProjectPlan }
   | { type: 'meetings'; meetings: Meeting[] }
-  | { type: 'alignment'; alignment: Alignment };
+  | { type: 'alignment'; alignment: Alignment }
+  /** A playbook changed (global when `workspaceId` is null): re-fetch `GET /api/playbook`. */
+  | { type: 'playbook'; workspaceId: string | null };
 
 // ---- Workspace agent (Claude Agent SDK, one per Workspace) ---------------------------
 
