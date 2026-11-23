@@ -3,6 +3,7 @@
 The server (`server/`) listens on `http://127.0.0.1:4848` (override with `SHEPHRD_PORT`). Every route is under
 `/api`. Every write (anything that isn't GET/HEAD) must send the header `X-Shephrd: 1`. Requests whose `Host` isn't
 loopback are refused. Wire types live in `packages/shared/src` (`index.ts`, `shephrd.ts`). Every timestamp is ms epoch.
+A phone reaches a small allowlist of these routes through a separate, opt-in listener: see "Phone access (LAN)" at the end.
 
 ## Live state
 
@@ -233,3 +234,63 @@ by tab id so it outlives the tab). `Orchestrator` and `ClosedSession` carry `com
 ### Ship it or drop it (Workspace agent mode)
 
 Work is never parked. `close_session` refuses when a worktree has uncommitted or unpushed work. The Workspace agent then either gets the work committed, pushed and PR'd, or closes the session with `discard: true` (force-removes the worktree; committed work stays on its local branch). `merge_pr` squash-merges on the remote, and only when the PR is open, not a draft, mergeable, and its checks are green or absent. The Session health check (a built-in reminder, every 2 h by default; `health.ts`) replaced the old 5-minute `[sweep]`. It classifies every active Project as moving, stuck (a draft PR, failing checks, conflicts, a green PR ready to merge, unsaved work with no PR, looping on a failing test, idle, a crashed pane), waiting on the user (with the exact question) or done, and sends the Workspace agent one `[reminder] Session health check: …` with only what changed. An unchanged blocker is re-surfaced at most once a day.
+
+## Phone access (LAN)
+
+Off by default. When the user turns it on (Mac app → Settings → Phone, or `SHEPHRD_LAN=1`), the server opens a **second
+listener** on the Mac's LAN IPv4 address (en0's private address, or `SHEPHRD_LAN_HOST`; never `0.0.0.0` or loopback), port
+`SHEPHRD_LAN_PORT` (default 4849; 3000 and the API port are refused). The localhost listener above and its guard
+(`server/src/http/guard.ts`) are unchanged: the LAN listener does not go through that guard, it has its own, stricter one
+(`server/src/lan/app.ts`). Wire types: `packages/shared/src/lan.ts`. Code: `server/src/lan/`. Client: `mobile/`.
+
+**TLS.** The listener serves HTTPS with a self-signed RSA-2048 certificate made once with the system `openssl`
+(`<dataDir>/lan/{key,cert}.pem`, key 0600). The pairing link carries its SHA-256 (`fp`), and the phone accepts that
+certificate and nothing else (pinning; no CA, no hostname check). If `openssl` fails the listener falls back to plain HTTP
+and reports `tls: false`.
+
+**Every request on the LAN listener**, in order:
+
+1. `Host` must be the bound LAN IP (else 403); any `Origin` header → 403; `OPTIONS` → 403 (no CORS, ever).
+2. `POST /lan/pair` is the only route without a token (below).
+3. Everything else, GETs included, needs `Authorization: Bearer <token>` → else **401** with `WWW-Authenticate: Bearer`,
+   before any routing.
+4. Only these reach the API (the same router instance as localhost); anything else → **404**. Matching is exact and
+   case-sensitive (Express itself routes case-insensitively, so the allowlist must not):
+
+| Method | Path | Same as on localhost |
+|---|---|---|
+| GET | `/api/state` | `FleetState` |
+| GET | `/api/events` | SSE (all event types, read-only) |
+| GET | `/api/workspaces/:id/agent` | Workspace agent state + chat |
+| POST | `/api/workspaces/:id/agent/messages` `{text}` | Message to the Workspace agent (the only write) |
+| GET | `/api/orchestrators/:id/plan` | `ProjectPlan` |
+| GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt}` for the calling token |
+
+Not on the LAN: closing, merging, discarding, spawning, typing into agents, keys, approvals, the playbook, the PA, MCP
+routes, and every `/api/lan` management route below.
+
+**Pairing.** `POST /lan/pair` `LanPairRequest` `{code, deviceName}` → `LanPairResponse` `{token, deviceId, expiresAt}`; a
+wrong, used or expired code → 401; more than 5 attempts per minute from one address, or 20 overall → 429 with
+`Retry-After: 60`. The code is 10 Crockford base32 characters (50 bits; case, dashes and spaces ignored, O→0, I/L→1),
+single use, valid 5 minutes, one at a time, and burnt after 10 wrong guesses. It is compared by SHA-256 in constant time.
+
+**Tokens.** `<deviceId>.<secret>` (16 hex `.` 43 base64url). The server stores only SHA-256(secret) (`lan_devices` in
+`shephrd.db`) and compares in constant time. Tokens expire after 30 days (`SHEPHRD_LAN_TOKEN_DAYS`). Revoking is final and
+also ends the device's open event stream.
+
+Management, on the **localhost** listener only (behind the guard; writes need `X-Shephrd: 1`):
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/api/lan` | | `LanStatus`: `enabled`, `listening`, `url`, `host`, `port`, `tls`, `fingerprint`, `error`, `pairing` (`{code, expiresAt, link}` or null), `devices[]` (`LanDevice`, newest first, revoked/expired included), `allowlist[]` |
+| PUT | `/api/lan` | `{enabled}` | `LanStatus`. Persisted in `<dataDir>/lan/settings.json`; turning it off closes every LAN connection. |
+| POST | `/api/lan/pairing` | | `LanStatus` with a fresh `pairing` (the old code stops working). 409 while not listening. `link` = `shephrd-mobile://pair?url=<https://ip:port>&code=<code>&fp=<sha-256 hex>`, the QR code's content. |
+| DELETE | `/api/lan/pairing` | | `LanStatus`; cancels the open code. |
+| POST | `/api/lan/devices/:id/revoke` | | `LanStatus`; 404 for an unknown device. |
+
+**Risks (POC).** Anyone holding a valid token can read every Workspace's state and transcripts and message the Workspace
+agent, which can start Sessions that run with bypassed permissions. So treat a paired phone like the Mac's keyboard: revoke
+a lost phone from the Mac. The token lives in the iPhone Keychain (this device only). TLS with pinning protects it on the
+Wi-Fi; on the `tls: false` fallback, anyone on the network can sniff the token, so use that only on a network you trust.
+The address is read when the listener starts, so after the Mac's IP changes, toggle phone access off and on (and pair
+again: the link holds the address). macOS asks once whether node may accept incoming connections (Application Firewall).

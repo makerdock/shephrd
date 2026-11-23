@@ -1,0 +1,41 @@
+# Shephrd for iPhone (POC)
+
+Your Workspaces, their Sessions and the Workspace agent's chat on your phone, over the same Wi-Fi as your Mac. See
+`docs/overview/STRUCTURE_MOBILE.md` for how it works and `docs/API.md` "Phone access (LAN)" for the security design.
+
+| Pairing (Mac) | Pairing (phone) | Workspaces | Sessions | Workspace agent chat |
+|---|---|---|---|---|
+| ![](../docs/mobile/0-mac-phone-settings.png) | ![](../docs/mobile/1-pairing.png) | ![](../docs/mobile/2-workspaces.png) | ![](../docs/mobile/3-sessions.png) | ![](../docs/mobile/4-chat.png) |
+
+## Build
+
+Needs Xcode and XcodeGen (`brew install xcodegen`).
+
+```bash
+cd mobile
+xcodegen generate                       # writes ShephrdMobile.xcodeproj (not checked in)
+xcodebuild -project ShephrdMobile.xcodeproj -scheme ShephrdMobile -sdk iphonesimulator \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd build
+xcrun simctl install <udid> build/dd/Build/Products/Debug-iphonesimulator/Shephrd.app
+xcrun simctl launch <udid> app.shephrd.mobile
+xcrun simctl openurl <udid> '<the pairing link from the Mac>'   # the simulator has no camera: this stands in for the QR scan
+```
+
+## Try it on your phone
+
+1. Run the server from this branch (`npm start`, or restart the launchd service once this is merged).
+2. On the Mac: **Shephrd → Settings (⌘,) → Phone**, turn on **Allow my phone on this Wi-Fi**. The address appears
+   (`https://<your Mac's IP>:4849`).
+   - The first time, macOS may ask whether `node` may accept incoming network connections. Click **Allow**. If you
+     clicked Deny, allow it in System Settings → Network → Firewall → Options.
+3. Install the app on your iPhone: `open mobile/ShephrdMobile.xcodeproj`, select the **ShephrdMobile** target → Signing &
+   Capabilities, pick your team (a free Apple ID works for 7-day installs), plug in the phone (or use Wi-Fi debugging),
+   and Run. On the phone, trust the developer profile under Settings → General → VPN & Device Management if asked.
+4. On the Mac, click **Pair a phone…**. Scan the QR code with the iPhone **Camera** app and tap the banner: Shephrd opens
+   with the address, code and certificate filled in. Tap **Pair**. iOS asks once for Local Network access: allow it.
+   (No camera? **Copy link** on the Mac, AirDrop or paste it into the app.)
+5. Pull to refresh any list; the "Live" badge shows the event stream is connected.
+
+The phone and the Mac must be on the same network, and some guest or office Wi-Fi networks block devices from reaching
+each other ("client isolation"). If the Mac's IP changes, turn phone access off and on and pair again. To cut a phone off,
+click **Revoke** next to it on the Mac. Tokens also expire after 30 days.

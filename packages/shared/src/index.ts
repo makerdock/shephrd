@@ -7,6 +7,7 @@ export { REVIVE_REQUEST } from './revive.ts';
 export type * from './shephrd.ts';
 export type * from './playbook.ts';
 export type * from './rich-ui.ts';
+export type * from './lan.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { AgentLevel, ClosedSession, ListItemFields, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 

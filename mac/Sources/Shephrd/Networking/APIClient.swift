@@ -182,6 +182,22 @@ struct APIClient: Sendable {
         try await send(PlaybookEditResult.self, "POST", "playbook/undo", body: PlaybookUndo(changeId: changeId, workspaceId: workspaceId))
     }
 
+    // MARK: Phone access (LAN listener, docs/API.md "Phone access (LAN)")
+
+    func lanStatus() async throws -> LanStatus { try await send(LanStatus.self, "GET", "lan") }
+
+    /// `PUT /lan`: turns the LAN listener on or off (persisted on the server).
+    func setLan(enabled: Bool) async throws -> LanStatus {
+        try await send(LanStatus.self, "PUT", "lan", body: LanSettingsRequest(enabled: enabled), timeout: APIClient.slowTimeout)
+    }
+
+    /// `POST /lan/pairing`: a fresh pairing code (the old one stops working). 409 while the listener is off.
+    func startLanPairing() async throws -> LanStatus { try await send(LanStatus.self, "POST", "lan/pairing") }
+
+    func cancelLanPairing() async throws -> LanStatus { try await send(LanStatus.self, "DELETE", "lan/pairing") }
+
+    func revokeLanDevice(_ id: String) async throws -> LanStatus { try await send(LanStatus.self, "POST", "lan/devices/\(id)/revoke") }
+
     private struct PlaybookUndo: Encodable {
         var changeId: String
         var workspaceId: String?

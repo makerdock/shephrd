@@ -1,0 +1,117 @@
+import crypto from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type { LanDevice } from '@shephrd/shared';
+
+/**
+ * Paired phones and their bearer tokens. A token is `<deviceId>.<secret>`; only sha256(secret) is stored, and it is
+ * compared with `timingSafeEqual`, so neither a database leak nor response timing gives a usable token away.
+ * A token expires (`ttlMs`, 30 days by default) and can be revoked from the Mac; both are final (pair again).
+ */
+
+const DEFAULT_TTL_MS = 30 * 24 * 60 * 60_000;
+/** `lastSeenAt` is written at most this often per device, so a polling phone doesn't write on every request. */
+const SEEN_WRITE_MS = 60_000;
+
+type Row = {
+  id: string;
+  name: string;
+  token_hash: string;
+  created_at: number;
+  last_seen_at: number | null;
+  expires_at: number;
+  revoked_at: number | null;
+};
+
+const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest();
+
+export function tokenTtlMs(): number {
+  const days = Number(process.env.SHEPHRD_LAN_TOKEN_DAYS);
+  return Number.isFinite(days) && days > 0 ? days * 24 * 60 * 60_000 : DEFAULT_TTL_MS;
+}
+
+export class LanDevices {
+  private db: DatabaseSync;
+  private now: () => number;
+  private ttlMs: number;
+
+  constructor(db: DatabaseSync, opts: { now?: () => number; ttlMs?: number } = {}) {
+    this.db = db;
+    this.now = opts.now ?? Date.now;
+    this.ttlMs = opts.ttlMs ?? tokenTtlMs();
+    db.exec(`CREATE TABLE IF NOT EXISTS lan_devices (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      token_hash TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      last_seen_at INTEGER,
+      expires_at INTEGER NOT NULL,
+      revoked_at INTEGER
+    )`);
+  }
+
+  /** A new device and its token. The token is returned once and never stored. */
+  issue(name: string): { device: LanDevice; token: string } {
+    const id = crypto.randomBytes(8).toString('hex');
+    const secret = crypto.randomBytes(32).toString('base64url');
+    const at = this.now();
+    const clean = name.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 64) || 'Phone';
+    this.db
+      .prepare(`INSERT INTO lan_devices (id, name, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`)
+      .run(id, clean, sha256(secret).toString('hex'), at, at + this.ttlMs);
+    return { device: this.get(id)!, token: `${id}.${secret}` };
+  }
+
+  /** The device a bearer token belongs to, or null when it is malformed, unknown, revoked or expired. */
+  verify(token: string): LanDevice | null {
+    const dot = token.indexOf('.');
+    if (dot <= 0) return null;
+    const id = token.slice(0, dot);
+    const secret = token.slice(dot + 1);
+    if (!/^[0-9a-f]{16}$/.test(id) || !secret) return null;
+    const row = this.row(id);
+    // Hash first either way so an unknown id costs the same as a wrong secret.
+    const given = sha256(secret);
+    const stored = row ? Buffer.from(row.token_hash, 'hex') : crypto.randomBytes(32);
+    const match = crypto.timingSafeEqual(given, stored);
+    if (!row || !match) return null;
+    const at = this.now();
+    if (row.revoked_at != null || at >= row.expires_at) return null;
+    if (row.last_seen_at == null || at - row.last_seen_at >= SEEN_WRITE_MS) {
+      this.db.prepare(`UPDATE lan_devices SET last_seen_at = ? WHERE id = ?`).run(at, id);
+      row.last_seen_at = at;
+    }
+    return toDevice(row);
+  }
+
+  revoke(id: string): LanDevice | null {
+    const row = this.row(id);
+    if (!row) return null;
+    if (row.revoked_at == null) this.db.prepare(`UPDATE lan_devices SET revoked_at = ? WHERE id = ?`).run(this.now(), id);
+    return this.get(id);
+  }
+
+  get(id: string): LanDevice | null {
+    const row = this.row(id);
+    return row ? toDevice(row) : null;
+  }
+
+  list(): LanDevice[] {
+    const rows = this.db.prepare(`SELECT * FROM lan_devices ORDER BY created_at DESC`).all() as unknown as Row[];
+    return rows.map(toDevice);
+  }
+
+  private row(id: string): Row | undefined {
+    return this.db.prepare(`SELECT * FROM lan_devices WHERE id = ?`).get(id) as unknown as Row | undefined;
+  }
+}
+
+function toDevice(r: Row): LanDevice {
+  return {
+    id: r.id,
+    name: r.name,
+    createdAt: r.created_at,
+    lastSeenAt: r.last_seen_at,
+    expiresAt: r.expires_at,
+    revokedAt: r.revoked_at,
+  };
+}

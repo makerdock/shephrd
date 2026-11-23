@@ -1,0 +1,49 @@
+# Shephrd for iPhone (POC): a read-mostly client of the Shephrd server's LAN listener (docs/API.md "Phone access (LAN)").
+# Generate the Xcode project with `xcodegen` (see mobile/README.md); the .xcodeproj is not checked in.
+# The wire models are the Mac app's own files (Wire.swift, RichUI.swift, Lan.swift), compiled in here as-is, so the
+# phone decodes exactly what the Mac does with no second copy to keep in sync.
+name: ShephrdMobile
+options:
+  bundleIdPrefix: app.shephrd
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    # Simulator builds are signed to run locally ("-") so the app gets Keychain access; a device build needs your team.
+    "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+targets:
+  ShephrdMobile:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: ../mac/Sources/Shephrd/Models/Wire.swift
+        group: Shared
+      - path: ../mac/Sources/Shephrd/Models/RichUI.swift
+        group: Shared
+      - path: ../mac/Sources/Shephrd/Models/Lan.swift
+        group: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.shephrd.mobile
+        PRODUCT_NAME: Shephrd
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Shephrd
+        UILaunchScreen: {}
+        # iOS asks once before the app may talk to the Mac on the local network.
+        NSLocalNetworkUsageDescription: Shephrd connects to the Shephrd app on your Mac over this Wi-Fi.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        # The Mac's pairing QR code is a shephrd-mobile://pair?url=…&code=…&fp=… link: the camera opens the app with it.
+        CFBundleURLTypes:
+          - CFBundleURLName: app.shephrd.mobile.pair
+            CFBundleURLSchemes: [shephrd-mobile]

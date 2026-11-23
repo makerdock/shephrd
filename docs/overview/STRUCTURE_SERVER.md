@@ -152,6 +152,26 @@ PreToolUse     ──▶ guardDecision(tool, input): never reads the playbook
 | `playbook/agent-tools.test.ts` | The agent tool handlers: history with the reason, workspace scope, `removed` on remove-rule/set-section/undo, cross-Workspace undo refused, replace/reset rejected, the prompt guidance. |
 | `playbook/playbook.test.ts` | `npm test -w @shephrd/server` (`node --test`): seed, prompt injection, layering, next-turn pickup (tool and hand edits), history/undo, remove-rule, hard rules over a hostile playbook. Sets `SHEPHRD_DATA_DIR` to a temp dir before importing server modules. |
 
+## Phone access (lan/)
+
+Opt-in second listener for the iPhone app (`mobile/`), on the Mac's LAN IP, default port 4849, TLS with a pinned self-signed
+certificate. Off by default. Routes, pairing and token rules: docs/API.md "Phone access (LAN)".
+
+```
+index.ts ── apiRouter(fleet) ─┬── localhost app: localOnly (guard.ts, unchanged) → /api/lan (lanRouter) → /api
+                              └── LanListener (opt-in) → https on <lan ip>:4849 → createLanApp:
+                                   Host/Origin check → POST /lan/pair → Bearer token → LAN_ALLOWLIST → same apiRouter
+```
+
+| File | Purpose |
+|---|---|
+| `src/lan/app.ts` | `createLanApp({api, devices, pairing, host})`: the LAN listener's Express app and its own guard, in order: Host must be the bound IP, any Origin and every preflight refused, `POST /lan/pair` (rate-limited 5/min per address, 20/min overall), Bearer token (401 before routing), `LAN_ALLOWLIST` (exact, case-sensitive; else 404), then the shared API router. `GET /api/lan/me`. `endDevice(id)` ends a revoked device's open responses (its SSE stream). `isAllowed(method, path)`. |
+| `src/lan/devices.ts` | `LanDevices` (table `lan_devices`): `issue(name)` → `{device, token}` where the token is `<id>.<secret>` and only sha256(secret) is stored; `verify(token)` (constant-time, expired/revoked → null, `lastSeenAt` written at most once a minute); `revoke`, `list`, `get`. Takes the `DatabaseSync` and a clock, so tests use `:memory:`. TTL 30 days, `SHEPHRD_LAN_TOKEN_DAYS`. |
+| `src/lan/pairing.ts` | `Pairing`: one open 10-character Crockford base32 code at a time (5 min, single use, burnt after 10 wrong guesses, hash compared in constant time). `normalizeCode`, `formatCode`. `RateLimiter` (fixed window). |
+| `src/lan/listener.ts` | `LanListener`: the lifecycle. `init()` (starts if `<dataDir>/lan/settings.json` says enabled or `SHEPHRD_LAN=1`), `setEnabled(on)` (persisted; serialized so on/off/on can't leave two servers; off closes every connection), `startPairing()`, `revoke(id)`, `status()` → `LanStatus`. `detectLanHost()` (`SHEPHRD_LAN_HOST` if it is one of this Mac's non-internal IPv4 addresses, else en0's private IPv4, else the first private one; never a wildcard or loopback), `lanPort()`. Certificate: `/usr/bin/openssl req -x509 -newkey rsa:2048` once into `<dataDir>/lan/` (RSA because LibreSSL writes EC keys with explicit curve parameters, which Apple's TLS refuses); falls back to HTTP if that fails. |
+| `src/lan/routes.ts` | `lanRouter(lan)`: `/api/lan` management (status, on/off, pairing, revoke), mounted on the localhost app only. |
+| `src/lan/lan.test.ts` | 401 on every route without a token (GETs too), allowlist (every non-listed route of the real API → 404 and never reaches it, case and trailing tricks included), Host/Origin/preflight, pairing (once, wrong code, expiry, burn after 10, rate limit 429), token hash-only storage, revoke (ends the SSE stream), expiry, bind address detection, and the localhost guard unchanged (LAN Host refused, `X-Shephrd` still required, a Bearer token is no substitute). |
+
 ## Files (fleet engine, from Fleet HQ)
 
 | File | Purpose |

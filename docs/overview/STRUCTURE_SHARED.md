@@ -45,6 +45,13 @@ The rich agent UI catalog, re-exported from `index.ts` (`export type *`) and car
 `Tone`, `Cell`, `ColumnKind`, `RowMark` and `Status`. The validator lives in `server/src/rich-ui/`, since this package has no
 runtime code. The Swift mirror is `mac/…/Models/RichUI.swift`, with `Ui`-prefixed names. The wire format is in `docs/API.md`.
 
+## lan.ts
+
+Phone access over the same Wi-Fi (docs/API.md "Phone access (LAN)"), re-exported from `index.ts`: `LanStatus` (`GET /api/lan`,
+localhost only), `LanDevice`, `LanPairing` (`code`, `expiresAt`, `link`: the QR code's `shephrd-mobile://pair?url&code&fp`),
+`LanSettingsRequest`, `LanPairRequest` / `LanPairResponse` (`POST /lan/pair` on the LAN listener), `LanMe`. The Swift mirror is
+`mac/…/Models/Lan.swift`, compiled into both the Mac app and the iOS app.
+
 ## shephrd.ts
 
 Shephrd's own wire types, re-exported from `index.ts` (`export type *`): `AgentLevel`, `ProjectPlan` / `Wave` / `Todo` /

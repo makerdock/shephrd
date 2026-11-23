@@ -7,6 +7,7 @@ import SwiftUI
 /// `--render-workspace <workspaceId> <dir> [--demo]` renders the Workspace agent tab and its Needs-you cards off screen.
 /// `--render-chat <paneId> <dir>` loads that pane's live content and renders its chat off screen to PNGs, then exits.
 /// `--render-tab-close <dir>` renders the tab close button and its confirmation sheet off screen (demo fixtures).
+/// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
 /// `--render-rich <dir>` renders the rich agent UI fixtures (`RichDemo`) off screen to PNGs, then exits.
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--orbs` opens only the voice orb gallery (`OrbStatesPanel`), for checking the Thinking Orbs mapping.
@@ -28,6 +29,7 @@ struct ShephrdApp: App {
             WorkspaceSnapshot.renderAndExit(workspaceId: args[i + 1], to: args[i + 2], demo: args.contains("--demo"))
         }
         if let i = args.firstIndex(of: "--render-tab-close"), i + 1 < args.count { TabCloseSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-phone-access"), i + 1 < args.count { PhoneAccessSnapshot.renderAndExit(to: args[i + 1]) }
         let demo = args.contains("--demo") || ProcessInfo.processInfo.environment["SHEPHRD_DEMO"] == "1"
         _store = State(initialValue: AppStore(demo: demo))
     }
@@ -113,18 +115,24 @@ struct ShephrdApp: App {
     }
 }
 
-/// Settings (⌘,): the editor file links open in.
+/// Settings (⌘,): the editor file links open in, and phone access over the same Wi-Fi.
 struct SettingsView: View {
     @AppStorage("editor") private var editor = Links.Editor.auto.rawValue
 
     var body: some View {
-        Form {
-            Picker("Open file links in", selection: $editor) {
-                ForEach(Links.Editor.allCases) { e in Text(e.label).tag(e.rawValue) }
+        TabView {
+            Form {
+                Picker("Open file links in", selection: $editor) {
+                    ForEach(Links.Editor.allCases) { e in Text(e.label).tag(e.rawValue) }
+                }
             }
+            .padding(20)
+            .frame(width: 420)
+            .tabItem { Label("General", systemImage: "gearshape") }
+
+            PhoneAccessView()
+                .tabItem { Label("Phone", systemImage: "iphone") }
         }
-        .padding(20)
-        .frame(width: 420)
     }
 }
 
