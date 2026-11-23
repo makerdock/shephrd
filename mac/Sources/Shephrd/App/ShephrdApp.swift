@@ -6,6 +6,7 @@ import SwiftUI
 /// `--render-orbs <dir>` renders the orb panel off screen to PNGs (three frames ~0.4 s apart) and exits: no window.
 /// `--render-workspace <workspaceId> <dir> [--demo]` renders the Workspace agent tab and its Needs-you cards off screen.
 /// `--render-chat <paneId> <dir>` loads that pane's live content and renders its chat off screen to PNGs, then exits.
+/// `--render-rich <dir>` renders the rich agent UI fixtures (`RichDemo`) off screen to PNGs, then exits.
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--orbs` opens only the voice orb gallery (`OrbStatesPanel`), for checking the Thinking Orbs mapping.
 /// Demo-only screenshot helpers: `--tab <n>` opens the n-th project tab, `--voice` enters voice mode, `--palette` opens ⌘K.
@@ -19,6 +20,7 @@ struct ShephrdApp: App {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--self-check") { SelfCheckRunner.runAndExit() }
         if let i = args.firstIndex(of: "--render-orbs"), i + 1 < args.count { OrbSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-rich"), i + 1 < args.count { RichSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-chat"), i + 2 < args.count { ChatSnapshot.renderAndExit(paneId: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-workspace"), i + 2 < args.count {
             WorkspaceSnapshot.renderAndExit(workspaceId: args[i + 1], to: args[i + 2], demo: args.contains("--demo"))

@@ -163,7 +163,9 @@ struct MessageView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
         case .assistant, .unknown:
             VStack(alignment: .leading, spacing: 12) {
-                if !message.text.isEmpty {
+                if let rich = message.rich, !rich.isEmpty {
+                    RichMessageView(segments: rich)
+                } else if !message.text.isEmpty {
                     MarkdownText(text: message.text).frame(maxWidth: 620, alignment: .leading)
                 }
                 ForEach(prLinks, id: \.self) { url in PRChip(url: url, orchestrator: orchestrator) }
