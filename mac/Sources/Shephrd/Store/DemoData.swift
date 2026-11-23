@@ -267,7 +267,7 @@ enum DemoData {
                 msg("w11", .assistant, "I sent those changes to the Feed ranking session (Feed ranking v2): it opened PR #2,477 and it's green. The Island fix from [Share links staging] landed as #423; **#424** is next. Text in code stays text: `gh pr view #424`, and `#fff` is a colour.", 1.5,
                     prUrl: "https://github.com/Capacitr-Inc/capacitr-app/pull/2477"),
                 msg("w12", .assistant, "Merged: (PR #423) is in main.", 1, prUrl: "\(repo)/pull/423"),
-            ],
+            ] + RichDemo.messages(at: ago(minutes: 1)),
             "wA:share.lead": [
                 msg("s1", .assistant, "Wave 3 is running. Island fix merged as **#423**, Scan details is at 14 of 22 checks, and Devin is reading #424.", 9, prUrl: "\(repo)/pull/423"),
                 msg("s2", .user, "Can the smoke test run on staging before wave 4 starts?", 6),

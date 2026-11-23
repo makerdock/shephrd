@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { ChatMessage, ToolCall } from '@shephrd/shared';
 import { config } from '../config.ts';
+import { withRich } from '../rich-ui/attach.ts';
 import { resultText, toolDetail, trimOutput } from './tool-detail.ts';
 
 /**
@@ -265,9 +266,10 @@ export class TranscriptTracker {
           const last = this.messages.at(-1);
           if (last?.role === 'assistant' && this.lastAssistantMsgId === msgId) {
             last.text += `\n\n${part.text}`;
-            out.push(last);
+            // Each JSONL line holds a complete text block, so the message is never mid-block here (not streaming).
+            out.push(withRich(last));
           } else {
-            out.push(this.push({ id, role: 'assistant', text: part.text, ts }));
+            out.push(this.push(withRich({ id, role: 'assistant', text: part.text, ts })));
           }
           this.lastAssistantMsgId = msgId;
         } else if (part?.type === 'tool_use') {

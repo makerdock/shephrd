@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { ChatMessage, ToolCall } from '@shephrd/shared';
 import { config } from '../config.ts';
+import { withRich } from '../rich-ui/attach.ts';
 import { toolDetail, trimOutput } from './tool-detail.ts';
 
 /**
@@ -113,8 +114,16 @@ function toolCall(part: Record<string, unknown>): ToolCall {
   return call;
 }
 
+/**
+ * Whether an assistant message may still be arriving: OpenCode rewrites a text part in place as it streams and sets
+ * `data.time.completed` (both layouts) when the message is done. No `time` at all is treated as finished.
+ */
+function inFlight(data: { time?: { completed?: unknown }; error?: unknown }): boolean {
+  return typeof data.time === 'object' && data.time !== null && data.time.completed == null && !data.error;
+}
+
 /** Turn one message and its parts into a ChatMessage, or null when nothing in it is worth showing. */
-function toChat(id: string, role: 'user' | 'assistant', ts: number, parts: Record<string, unknown>[], fallbackText = ''): ChatMessage | null {
+function toChat(id: string, role: 'user' | 'assistant', ts: number, parts: Record<string, unknown>[], fallbackText = '', streaming = false): ChatMessage | null {
   const texts: string[] = [];
   const tools: ToolCall[] = [];
   for (const p of parts) {
@@ -128,7 +137,7 @@ function toChat(id: string, role: 'user' | 'assistant', ts: number, parts: Recor
   if (tools.length) msg.tools = tools;
   const pr = text.match(PR_URL);
   if (pr) msg.prUrl = pr[0];
-  return msg;
+  return withRich(msg, { streaming });
 }
 
 export class OpencodeTracker {
@@ -159,7 +168,7 @@ export class OpencodeTracker {
     const changed: ChatMessage[] = [];
     const seen = new Map<string, string>();
     for (const m of next) {
-      const sig = `${m.text.length}:${m.ts}:${m.tools?.map((t) => t.state ?? '').join(',') ?? ''}`;
+      const sig = `${m.text.length}:${m.ts}:${m.tools?.map((t) => t.state ?? '').join(',') ?? ''}:${m.rich?.some((s) => s.kind === 'pending') ? 'p' : ''}`;
       seen.set(m.id, sig);
       if (this.seen.get(m.id) !== sig) changed.push(m);
     }
@@ -195,9 +204,9 @@ export class OpencodeTracker {
     }
     const out: ChatMessage[] = [];
     for (const m of msgs) {
-      const data = JSON.parse(m.data) as { role?: string };
+      const data = JSON.parse(m.data) as { role?: string; time?: { completed?: unknown }; error?: unknown };
       const role = data.role === 'user' ? 'user' : 'assistant';
-      const chat = toChat(m.id, role, m.time_created, byMsg.get(m.id) ?? []);
+      const chat = toChat(m.id, role, m.time_created, byMsg.get(m.id) ?? [], '', role === 'assistant' && inFlight(data));
       if (chat) out.push(chat);
     }
     return out;
@@ -226,11 +235,11 @@ export class OpencodeTracker {
     const out: ChatMessage[] = [];
     for (const m of msgs) {
       if (m.type !== 'user' && m.type !== 'assistant') continue;
-      const data = JSON.parse(m.data) as { text?: string; content?: Record<string, unknown>[]; error?: { message?: string } };
+      const data = JSON.parse(m.data) as { text?: string; content?: Record<string, unknown>[]; error?: { message?: string }; time?: { completed?: unknown } };
       const own = byMsg.get(m.id) ?? [];
       const content = Array.isArray(data.content) ? data.content : [];
       const fallback = data.text ?? (data.error?.message ? `⚠️ ${data.error.message}` : '');
-      const chat = toChat(m.id, m.type, m.time_created, [...content, ...own], fallback);
+      const chat = toChat(m.id, m.type, m.time_created, [...content, ...own], fallback, m.type === 'assistant' && inFlight(data));
       if (chat) out.push(chat);
     }
     return out;

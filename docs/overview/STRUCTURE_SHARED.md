@@ -36,6 +36,15 @@ Add later per-channel fields on `Orchestrator`, as `verdict` was, rather than on
 
 When you change a type, run `npm run lint` from the root. It typechecks all three packages.
 
+## rich-ui.ts
+
+The rich agent UI catalog, re-exported from `index.ts` (`export type *`) and carried on `ChatMessage.rich`
+(`RichSegment[]`: `markdown`, `ui`, `invalid`, `pending`). `UiNode` is a union discriminated by `type`: `Table`,
+`BeforeAfter`, `KeyValue`, `Stat`, `StatusList`, `Callout`, `Card` and `Row` (the two with `children`), `Code`, `Markdown`,
+`PRRef`, `SessionRef`, each with its props interface (`TableProps`, `BeforeAfterProps`, `Side`, …). The shared unions are
+`Tone`, `Cell`, `ColumnKind`, `RowMark` and `Status`. The validator lives in `server/src/rich-ui/`, since this package has no
+runtime code. The Swift mirror is `mac/…/Models/RichUI.swift`, with `Ui`-prefixed names. The wire format is in `docs/API.md`.
+
 ## shephrd.ts
 
 Shephrd's own wire types, re-exported from `index.ts` (`export type *`): `AgentLevel`, `ProjectPlan` / `Wave` / `Todo` /

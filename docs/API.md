@@ -144,6 +144,32 @@ shell command + trimmed output, edit before/after, write, read, search, todos, a
 `server/src/transcripts/tool-detail.ts` for both Claude Code and OpenCode. A `messages` event re-sends any message whose
 calls changed state.
 
+### Rich UI (`ChatMessage.rich`)
+
+An agent can put native UI in a message with a fenced ```` ```ui ```` block (info string exactly `ui`) whose body is JSON:
+one `UiNode` or an array of them, from the fixed catalog in `packages/shared/src/rich-ui.ts` (`Table`, `BeforeAfter`,
+`KeyValue`, `Stat`, `StatusList` (alias `Checklist`), `Callout`, `Card`, `Row`, `Code`, `Markdown`, `PRRef`,
+`SessionRef`). The server parses and validates it (`server/src/rich-ui/`) and sets `rich?: RichSegment[]`, the message
+text split in order. `text` keeps the original full text. `rich` is absent when the text has nothing rich; clients render
+`rich` when present, else `text`.
+
+`rich` also appears without any ```` ```ui ```` block: the server auto-upgrades GFM pipe tables in assistant markdown to
+`Table` nodes, and a `Before` table followed by an `After` table to one `BeforeAfter`, as `ui` segments with
+`source: 'auto'` (see `docs/rich-ui.md`). Only `assistant` messages carry `rich`. It is recomputed whenever a message's
+text changes and re-sent with the message in `messages` events; the same text always gives the same `rich`.
+
+| `kind` | Fields | Meaning |
+|---|---|---|
+| `markdown` | `text` | Plain text between blocks. |
+| `ui` | `nodes`, `source` | A validated block. `source` is `block` (a ```` ```ui ```` block) or `auto` (upgraded from markdown by the server). |
+| `invalid` | `text`, `error` | A ```` ```ui ```` block whose JSON did not parse, whose root is not a node or an array of nodes, or that broke a limit. Render `text` as a code block plus a faint `error` note. |
+| `pending` | `text` | An unterminated ```` ```ui ```` block at the end of a message that is still arriving. |
+
+Inside a valid block, a node with an unknown `type` or unusable props becomes a `Markdown` node (its `text` or `title`,
+else a fenced JSON dump), and the rest of the block still renders. Limits: depth ≤ 6, ≤ 200 nodes per block (more fails
+the block), ≤ 500 rows and ≤ 30 columns per table (cut, with a note), strings ≤ 4000 characters, block JSON ≤ 64 KB.
+`BeforeAfter` rows arrive with `mark` / `changed` already filled by the server.
+
 ## Deep links
 
 The Mac app handles `shephrd://workspace/<id>`, `shephrd://orchestrator/<tabId>`, `shephrd://agent/<paneId>`,
