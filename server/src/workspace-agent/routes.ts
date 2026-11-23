@@ -10,7 +10,8 @@ import { listRequests, recall, remember, requestForSession } from './ledger.ts';
 import { wireReports } from './reports.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { Activity } from './activity.ts';
-import { Routines, addRoutine, listRoutines } from './routines.ts';
+import { Routines, addRoutine, cancelRoutine, listRoutines } from './routines.ts';
+import { addReminder, cancelReminder, getReminder, isBadRequest, listReminders, scheduledItems, snoozeReminder, updateReminder } from './reminders.ts';
 
 /**
  * Routes for the headless Workspace agent, the ledger, local recall and the "Needs you" feed (docs/API.md), plus the
@@ -38,6 +39,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const attention = new Attention(fleet, agents, prompts, emit);
   fleet.sessionPhase = (o) => attention.phase(o);
   fleet.closedSessions = (id) => listClosed(id);
+  fleet.scheduled = (id) => scheduledItems(id);
 
   const ws = (req: Request, res: Response) => {
     const w = fleet.state.workspaces.find((x) => x.id === req.params.id);
@@ -153,6 +155,79 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
+  });
+
+  // ---- Scheduled: reminders and routines (docs/API.md) ----------------------------------------
+  /** A reminder route's failure: 400 for a bad `when`, the cap or the floor; 500 otherwise. */
+  const fail = (res: Response, err: unknown) => res.status(isBadRequest(err) ? 400 : 500).json({ error: (err as Error).message });
+  /** Reply with a changed reminder (404 when unknown) and push the new state to the app. */
+  const changed = <T,>(res: Response, item: T | null, what: string) => {
+    if (!item) return void res.status(404).json({ error: `${what} not found` });
+    fleet.publishStateSoon();
+    res.json(item);
+  };
+
+  r.get('/workspaces/:id/scheduled', (req, res) => {
+    const w = ws(req, res);
+    if (w) res.json(scheduledItems(w.id));
+  });
+
+  r.get('/workspaces/:id/reminders', (req, res) => {
+    const w = ws(req, res);
+    if (w) res.json(listReminders(w.id));
+  });
+
+  /** A reminder from the app (`createdBy: 'user'`). `session` is a tab id, name or branch in this Workspace. */
+  r.post('/workspaces/:id/reminders', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    const { title, task, when, timezone, session } = req.body ?? {};
+    if (typeof task !== 'string' || !task.trim()) return void res.status(400).json({ error: 'task is required' });
+    if (typeof when !== 'string' || !when.trim()) return void res.status(400).json({ error: 'when is required' });
+    let orchestratorId: string | null = null;
+    if (typeof session === 'string' && session.trim()) {
+      const ref = session.trim();
+      const o = w.orchestrators.find((x) => x.id === ref || x.name === ref || x.session?.branch === ref);
+      if (!o) return void res.status(400).json({ error: `no Session "${ref}" in this Workspace` });
+      orchestratorId = o.id;
+    }
+    try {
+      const out = addReminder({ workspaceId: w.id, orchestratorId, title: typeof title === 'string' ? title : undefined, task, when, timezone: typeof timezone === 'string' ? timezone : undefined, createdBy: 'user' });
+      if (!out.deduped) fleet.publishStateSoon();
+      res.json(out);
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.post('/reminders/:id/cancel', (req, res) => {
+    changed(res, cancelReminder(String(req.params.id)), 'Reminder');
+  });
+
+  r.post('/reminders/:id/snooze', (req, res) => {
+    const f = req.body?.for;
+    if (typeof f !== 'string' || !f.trim()) return void res.status(400).json({ error: 'for is required ("1h", "tomorrow 9am")' });
+    try {
+      changed(res, snoozeReminder(String(req.params.id), f), 'Reminder');
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.patch('/reminders/:id', (req, res) => {
+    const { enabled, when } = req.body ?? {};
+    if (enabled !== undefined && typeof enabled !== 'boolean') return void res.status(400).json({ error: 'enabled must be a boolean' });
+    if (when !== undefined && (typeof when !== 'string' || !when.trim())) return void res.status(400).json({ error: 'when must be a non-empty string' });
+    if (!getReminder(String(req.params.id))) return void res.status(404).json({ error: 'Reminder not found' });
+    try {
+      changed(res, updateReminder(String(req.params.id), { enabled, when }), 'Reminder');
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.post('/routines/:id/cancel', (req, res) => {
+    changed(res, cancelRoutine(String(req.params.id)), 'Routine');
   });
 
   // ---- Session-side tools (shephrd MCP server in each Session's Claude Code) -----------------

@@ -71,11 +71,11 @@ Workspace agent only with what changed. Types: `Reminder`, `ReminderSchedule`, `
 |---|---|---|
 | GET | `/workspaces/:id/scheduled` | `ScheduledItems`: active reminders (the paused built-in included), soonest first, paused last; active routines, soonest first. |
 | GET | `/workspaces/:id/reminders` | `Reminder[]`: all, newest first (active, done, cancelled). |
-| POST | `/workspaces/:id/reminders` `{title, task, when, timezone?, session?}` | Adds a reminder (`createdBy: 'user'`). `{reminder, deduped}`; `deduped: true` returns the identical active one (same Workspace, target, normalized task and `when`) instead of a copy. 400 with `{error}` on an unreadable `when`, the recurring cap (10 active recurring per Workspace, built-in excluded), or an interval under the floor (15 min). |
-| POST | `/reminders/:id/cancel` | Cancels it (`status: 'cancelled'`); the built-in is paused instead (`enabled: false`). Returns `Reminder`. |
-| POST | `/reminders/:id/snooze` `{for}` | Pushes the next run: `for` is a duration ("1h", "3d") or a moment ("tomorrow 9am"). A recurring one resumes its schedule after that run. Returns `Reminder`. |
-| PATCH | `/reminders/:id` `{enabled?, when?}` | Pause/resume, or reschedule ("every 4h"). Used for the health check's interval and on/off. Returns `Reminder`. |
-| POST | `/routines/:id/cancel` | Cancels a routine. Returns `Routine`. |
+| POST | `/workspaces/:id/reminders` `{title, task, when, timezone?, session?}` | Adds a reminder (`createdBy: 'user'`). `{reminder, deduped}`; `deduped: true` returns the identical active one (same Workspace, target, normalized task and `when`) instead of a copy. 400 with `{error}` on an unreadable `when`, the recurring cap (10 active recurring per Workspace, built-in excluded), or an interval under the floor (15 min). `task` and `when` are required; `title` defaults to the task; `timezone` defaults to the server's; `session` is a tab id, name or branch in the Workspace (400 if none matches). |
+| POST | `/reminders/:id/cancel` | Cancels it (`status: 'cancelled'`); the built-in is paused instead (`enabled: false`). Returns `Reminder`; 404 when unknown. |
+| POST | `/reminders/:id/snooze` `{for}` | Pushes the next run: `for` is a duration ("1h", "3d") or a moment ("tomorrow 9am"). A recurring one resumes its schedule after that run. Returns `Reminder`; 400 on a paused or finished reminder or a recurring `for`; 404 when unknown. |
+| PATCH | `/reminders/:id` `{enabled?, when?}` | Pause/resume, or reschedule ("every 4h"). Used for the health check's interval and on/off. Returns `Reminder`; 400 on `enabled` for a non-built-in (cancel it instead), a bad `when`, the cap or the floor; 404 when unknown. |
+| POST | `/routines/:id/cancel` | Cancels a routine. Returns `Routine`; 404 when unknown. |
 
 ## Calendar ("Today with agents")
 
