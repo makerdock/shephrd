@@ -10,6 +10,12 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Room for the traffic lights; drags the window.
             WindowDragArea().frame(height: 52)
+                // The logo mark, trailing the traffic lights; it ignores clicks so the strip still drags the window.
+                .overlay(alignment: .trailing) {
+                    ShephrdMark().fill(Theme.icon).frame(width: 16, height: 16)
+                        .padding(.trailing, 18).allowsHitTesting(false)
+                        .accessibilityLabel("Shephrd")
+                }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {

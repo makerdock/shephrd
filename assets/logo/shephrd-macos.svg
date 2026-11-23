@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- macOS icon grid: an 824pt rounded body inset 100pt, so Finder and the Dock show it at the same visual size as system icons. -->
+  <defs><clipPath id="body"><rect x="100" y="100" width="824" height="824" rx="185" ry="185"/></clipPath></defs>
+  <g clip-path="url(#body)">
+    <g transform="translate(100 100) scale(0.8046875)">
+      <rect width="1024" height="1024" fill="#173F38"/>
+      <g transform="translate(128 152) scale(6)">
+        <path fill="#F4F1DE" d="M8 104V58C8 26 30 8 64 8C96 8 120 32 120 64V72H96V64C96 45 83 32 64 32C44 32 32 42 32 60V104Z"/>
+        <circle cx="52" cy="100" r="10" fill="#C7E88B"/>
+        <circle cx="82" cy="100" r="10" fill="#C7E88B"/>
+        <circle cx="112" cy="100" r="10" fill="#C7E88B"/>
+      </g>
+    </g>
+  </g>
+</svg>
