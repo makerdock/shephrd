@@ -107,24 +107,41 @@ The server fills in `mark` and `changed` on the `after` rows. CoinDesk becomes `
 
 ## Auto-upgrade (`source: 'auto'`)
 
-Agents that have not been prompted for ```` ```ui ```` blocks still write markdown tables. Outside code fences, the
-server upgrades:
+Agents that have not been prompted for ```` ```ui ```` blocks still write markdown tables. In assistant messages,
+outside code fences, the server (`server/src/rich-ui/upgrade.ts`) upgrades:
 
-- a GFM pipe table to a `Table`, inferring column kinds: uuid-like values become `id`, `t`/`f`/`true`/`false` become
-  `bool`, `{a,b}` becomes `tags`, and all-numeric columns become `number`, aligned trailing;
-- a `Before` heading or bold label followed by a table, then an `After` one, to a `BeforeAfter` with the server-computed
-  diff.
+- a GFM pipe table (header row, `|---|` delimiter row with the same cell count, at least one body row) to a `Table`.
+  Column kinds are inferred from the non-empty values: all `t`/`f`/`true`/`false`/`yes`/`no`/`✓`/`✗` → `bool`; all
+  numeric → `number` (aligned trailing); all uuid-like, hex of 8+ chars with a letter, or a hex prefix ending in `…` →
+  `id`; all `{a,b}` → `tags`; otherwise text. Alignment colons are kept (`---:` trailing, `:---` leading). `**`,
+  backticks and `~~` are stripped from header and body cells; `\|` is a literal pipe.
+- a `Before` label line (`Before`, `Before:`, `**Before**`, `**Before:**`, `### Before`, optionally with a
+  `(note)` or a note after the colon) followed by a table, then at most one short note line, then an `After` label and
+  a table, to one `BeforeAfter`. Kinds are inferred over both tables together, the row key is the first column, and
+  the diff (`mark` / `changed`) is filled exactly as for a ```` ```ui ```` block.
 
-The upgrade is conservative. When anything is ambiguous the text stays markdown. A wrong guess is worse than a plain
-table.
+The upgrade is conservative. A table missing its delimiter row, with a mismatched delimiter, with no body rows, in a
+blockquote or indented as code stays markdown. When the Before/After shape is not clear (more than one line between the
+before table and `After`, or "Before" used as a word), the tables are upgraded one by one and every other line stays
+markdown. A wrong guess is worse than a plain table. Stats and status lines written as prose are not upgraded.
 
 ## Streaming
 
-Transcripts are re-read while the agent writes, so the last message can end inside an open ```` ```ui ```` fence. That
-tail becomes a `pending` segment, which the client shows as a placeholder that is clearly still loading, not as raw
-JSON. Text before the fence still renders. When the fence closes, the next snapshot replaces `pending` with `ui` or
-`invalid`. We do not render partial trees: a block is small and arrives within seconds, so partial rendering would
-cost more than it gains.
+Only the OpenCode transport can show a message that is still arriving. What we found per transport:
+
+- **Claude Code** (Project agents in `fleet.ts`, and the Workspace agent on pane `agent:<ws>`, which reads its own
+  Claude transcript through the same `TranscriptTracker`): each JSONL line holds complete content blocks, never a
+  partial text block. A message with several text blocks grows by whole blocks, so a ```` ```ui ```` fence can't be cut
+  mid-block. `withRich` is called with `streaming: false`; `rich` is recomputed whenever a block is appended.
+- **OpenCode**: parts are rewritten in place while the model streams, and an assistant message has no
+  `data.time.completed` until it finishes (both DB layouts). While that field is missing, `toChat` passes
+  `streaming: true`, so an unterminated ```` ```ui ```` block at the end becomes `pending` (text before the fence still
+  renders). When the fence closes, or the message completes, the next refresh replaces it with `ui` or `invalid`.
+- **PA chat** (`pa-message` / `pa-delta`): streams deltas, but it carries `PaMessage`, not `ChatMessage`, and gets no
+  `rich` today.
+
+We do not render partial trees: a block is small and arrives within seconds, so partial rendering would cost more
+than it gains.
 
 ## What we took from json-render and T3 Code
 
