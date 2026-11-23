@@ -62,6 +62,7 @@ struct WorkspaceHeader: View {
                 Button { showRequests.toggle() } label: { Label("Requests", systemImage: "list.bullet.rectangle") }
                     .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 10, vertical: 5))
                     .popover(isPresented: $showRequests, arrowEdge: .bottom) { RequestsPopover(workspace: workspace) }
+                    .onChange(of: showRequests) { if !showRequests { store.requestComposerFocus(force: true) } }
             }
             HStack(spacing: 0) {
                 Text(inVoice ? "In a voice call · " : "")

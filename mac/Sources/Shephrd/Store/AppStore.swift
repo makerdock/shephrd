@@ -100,6 +100,13 @@ final class AppStore {
     var voice: VoiceSession?
     /// Which agent's chat a Project tab shows, when its tab has several (Lead by default).
     var chatPaneByOrchestrator: [String: String] = [:]
+    /// Bumped to put keyboard focus in the visible composer (`requestComposerFocus`, `Navigation.swift`).
+    var composerFocusToken = 0
+    /// Mirrors the composer's `@FocusState`, so ⌘-arrows and the focus guard know whether the composer is the field
+    /// being typed into.
+    @ObservationIgnored var composerFocused = false
+    /// The last `requestComposerFocus` was a transition you made (see `force` there).
+    @ObservationIgnored var composerFocusForced = false
     var showPalette = false
     var showBooking = false
     var subagentsFor: String?

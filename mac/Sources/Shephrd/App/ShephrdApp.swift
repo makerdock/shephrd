@@ -61,6 +61,38 @@ struct ShephrdApp: App {
                 Button("Book Time with an Agent…") { store.showBooking = true }
                     .keyboardShortcut("b", modifiers: [.command, .shift])
             }
+            // ⌘-arrows navigate when the composer is empty or no text field has focus; with text in the composer they
+            // keep their text meaning (start/end of line or text) and ⌥⌘-arrows navigate instead. An item at the end
+            // of its list is disabled, so the key falls through to the text field.
+            CommandMenu("Navigate") {
+                Button("Previous Workspace") { store.navigate(.up) }
+                    .keyboardShortcut(.upArrow, modifiers: .command)
+                    .disabled(store.adjacentWorkspace(-1) == nil)
+                Button("Next Workspace") { store.navigate(.down) }
+                    .keyboardShortcut(.downArrow, modifiers: .command)
+                    .disabled(store.adjacentWorkspace(1) == nil)
+                Button("Previous Tab") { store.navigate(.left) }
+                    .keyboardShortcut(.leftArrow, modifiers: .command)
+                    .disabled(store.adjacentTab(-1) == nil)
+                Button("Next Tab") { store.navigate(.right) }
+                    .keyboardShortcut(.rightArrow, modifiers: .command)
+                    .disabled(store.adjacentTab(1) == nil)
+                Divider()
+                Section("While Typing in the Composer") {
+                    Button("Previous Workspace") { store.navigate(.up, force: true) }
+                        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                        .disabled(store.adjacentWorkspace(-1) == nil)
+                    Button("Next Workspace") { store.navigate(.down, force: true) }
+                        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                        .disabled(store.adjacentWorkspace(1) == nil)
+                    Button("Previous Tab") { store.navigate(.left, force: true) }
+                        .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                        .disabled(store.adjacentTab(-1) == nil)
+                    Button("Next Tab") { store.navigate(.right, force: true) }
+                        .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                        .disabled(store.adjacentTab(1) == nil)
+                }
+            }
         }
         Settings { SettingsView().preferredColorScheme(.dark) }
     }
