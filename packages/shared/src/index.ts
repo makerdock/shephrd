@@ -5,6 +5,8 @@
 
 export { REVIVE_REQUEST } from './revive.ts';
 export type * from './shephrd.ts';
+export type * from './rich-ui.ts';
+import type { RichSegment } from './rich-ui.ts';
 import type { AgentLevel, ClosedSession, ProjectPlan, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
@@ -286,6 +288,8 @@ export interface ChatMessage {
   ts: number;
   tools?: ToolCall[];
   prUrl?: string;
+  /** `text` split into markdown and validated ```ui blocks (rich-ui.ts). Absent when the text has no rich UI. */
+  rich?: RichSegment[];
 }
 
 export type ChannelContent =

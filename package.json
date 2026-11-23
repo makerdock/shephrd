@@ -17,6 +17,7 @@
     "dev": "npm run dev -w @shephrd/server",
     "start": "npm run start -w @shephrd/server",
     "lint": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
     "mac": "make -C mac run",
     "install:app": "./scripts/install-launchd.sh",
     "uninstall:app": "./scripts/uninstall-launchd.sh",

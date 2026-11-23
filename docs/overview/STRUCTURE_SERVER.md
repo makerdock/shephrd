@@ -125,6 +125,10 @@ Close check caught unpushed commits → approval → worktree removed, ledger `d
 | `src/herdr/client.ts` | Socket client. `request()` opens one connection per call. `HerdrWatcher` holds a reconnecting `events.subscribe` stream. Also has the typed helpers `getSnapshot`, `readPane`, `promptAgent`, `sendKeys`, `focusAgent`, and for tabs opened and closed from the app `createTab` (returns the tab and its root pane), `closeTab` and `startAgent`. Over the socket `agent.start` returns before the agent is ready, and `agent.wait` already matches the bare shell as idle, so `startAgent` polls `agent.get` until herdr reports that kind `interactive_ready`. |
 | `src/herdr/types.ts` | The subset of herdr's snapshot schema (protocol 19) that fleet-hq reads, including `layouts[]` (pane rects) and pane/agent `tokens`. Full schema: `herdr api schema --json`. |
 | `src/herdr/model.ts` | `buildWorkspaces()` does the mapping: herdr workspace → Workspace, tab → Orchestrator, unstamped agent → `Agent`. `hasParentStamp()` / `parentStamp()` read `tokens.fleet_parent` and `tokens.fleet_role`. `spawnCountsByTab()` builds each Orchestrator's Spawn count. `plannerDeclaration()` reads the Lead agent's Planner declaration (`tokens.fleet_planners`, whole numbers only), which `buildWorkspaces()` adds to `spawnCount.planners` as `inProcess`. `unattributedByRepo()` counts Unattributed agents per repo key (`worktree.repo_key`, or the workspace id when herdr has no repo info), so every Workspace on a repo gets the same `unattributed`. `cleanTitle()` strips spinner glyphs from titles. `agentHandles()` gives each agent of a tab its `@handle`. |
+| `src/rich-ui/parse.ts` | `parseRich(text, { streaming })`: splits a message on ```` ```ui ```` fences (info string exactly `ui`; fences inside other code blocks are ignored) into `RichSegment`s. Each block is size-checked, `JSON.parse`d and validated. An unterminated block at the end is `pending` while streaming, else `invalid`. Returns `undefined` when nothing is rich, so `ChatMessage.rich` stays absent. `upgradeMarkdown(segments)` is the seam for markdown auto-upgrade (RUI-3), and today it returns its input. |
+| `src/rich-ui/validate.ts` | `validateBlock(raw)` → `{ nodes }` or `{ error }`; `validateNode(raw)`. Sanitizes against the catalog: unknown type or bad props become a `Markdown` fallback (`fallbackNode`), `Checklist` becomes `StatusList`, and `LIMITS` are enforced (depth, nodes, rows, columns, string length, block bytes). Lenient about inline props, string columns and bare or array rows. `coerceCell` coerces `bool` and `tags` cells only. `normalizeBeforeAfter` fills `mark` / `changed` on after rows by `rowKey`, comparing normalized values (`cellEqual`: `'t'` = `true`, `'{a}'` = `['a']`), and falls back to row index when the key is missing or repeats. |
+| `src/rich-ui/fixtures.ts` | The prod DB change reply as a ```` ```ui ```` message and as plain markdown, for tests and demos. |
+| `src/rich-ui/index.ts` | Barrel. |
 | `src/transcripts/claude.ts` | `TranscriptTracker` reads Claude Code JSONL incrementally and turns it into `ChatMessage`s. It groups tool calls, drops thinking and tool results, and dedupes PR links. |
 | `src/feed/store.ts` | `node:sqlite` store for Group chat posts (`addPost`, `listPosts`), keyed by herdr workspace id. The column is still named `namespace_id`; rows from before the Workspace model are orphaned, not migrated. `orchestrator_id` and `origin` (the PA's prompted/unprompted tag) are added in place on older databases. |
 | `src/feed/updates.ts` | `updateFor(prev, verdict, label)`: the pure Group chat rule deciding which Update, if any, a Verdict calls for, and its template text. |
@@ -275,6 +279,12 @@ Terms follow `CONTEXT.md`; the decision is recorded in `docs/adr/0002`.
   and the PA says so in plain words.
 - The chat shown in the UI (`chat.jsonl`) is Fleet HQ's own log, separate from the acpx session history.
   A user message is appended when sent; a reply when it finishes, so a reply cut off by a restart is lost from the log.
+
+## Tests
+
+`npm test` (root) runs each workspace's `test` script. The server's is `node --test "src/**/*.test.ts"` on Node's built-in
+runner with type stripping, so there are no dependencies. Test files sit next to their module (`src/rich-ui/*.test.ts`) and
+are typechecked by `npm run lint` along with the rest of `src`.
 
 ## Conventions
 
