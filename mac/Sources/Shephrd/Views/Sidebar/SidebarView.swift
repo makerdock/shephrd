@@ -4,6 +4,7 @@ import SwiftUI
 struct SidebarView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("showArchivedWorkspaces") private var showArchived = false
+    @State private var showAddWorkspace = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -34,6 +35,16 @@ struct SidebarView: View {
                         .padding(.top, 6)
                     VStack(spacing: 2) {
                         ForEach(store.activeWorkspaces) { ws in WorkspaceRow(workspace: ws) }
+                        // Reopen a repo that had a Workspace, or open one on another repo (AddWorkspaceSheet).
+                        Button { showAddWorkspace = true } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon).frame(width: 14)
+                                Text("Reopen or add a Workspace").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 6)
+                        }
+                        .buttonStyle(RowButtonStyle())
                     }
                     .padding(.horizontal, 10)
 
@@ -68,6 +79,7 @@ struct SidebarView: View {
             FleetSummary()
         }
         .background(Theme.canvas)
+        .sheet(isPresented: $showAddWorkspace) { AddWorkspaceSheet() }
     }
 }
 

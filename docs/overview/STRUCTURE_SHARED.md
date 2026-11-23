@@ -85,3 +85,9 @@ Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{
 `Workspace.scheduled: ScheduledItems` (index.ts) is always present (`{reminders: [], routines: []}` from `herdr/model.ts`)
 and filled by `Fleet`'s `scheduled` hook, like `closedSessions`. All four, `Routine` included, now have Swift mirrors in
 `Wire.swift`.
+
+## workspaces.ts
+
+`KnownWorkspace` `{root, name, lastSeenAt}`, `KnownWorkspaces` `{known, home}`, `OpenWorkspaceRequest` `{root}`,
+`OpenWorkspaceResult` `{workspaceId, root}`: opening a Workspace on an existing repo (`GET /workspaces/known`,
+`POST /workspaces`; docs/API.md). Swift mirrors are in `mac/Sources/Shephrd/Models/Wire.swift`, also used by `mobile/`.

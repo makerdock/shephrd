@@ -12,6 +12,7 @@ struct ProjectsHome: View {
     @State private var paths: [String: [ProjectRoute]] = [:]
     @State private var keyboard = false
     @State private var showAll = false
+    @State private var showAdd = false
 
     var body: some View {
         let list = store.workspaces
@@ -38,7 +39,7 @@ struct ProjectsHome: View {
                 pager(list)
                 // The keyboard belongs to the composer: the bar steps aside rather than stacking on top of it.
                 if !keyboard {
-                    ProjectBar(workspaces: list, selection: $selection)
+                    ProjectBar(workspaces: list, selection: $selection) { showAdd = true }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -52,6 +53,12 @@ struct ProjectsHome: View {
             selection = ids.contains(saved) ? saved : ids.first
         }
         .onChange(of: selection) { _, id in if let id { saved = id } }
+        .sheet(isPresented: $showAdd) {
+            AddProjectSheet { id in
+                selection = id
+                showAdd = false
+            }
+        }
         .sheet(isPresented: $showAll) {
             NavigationStack {
                 WorkspacesView { id in
@@ -188,10 +195,12 @@ struct ConnectionMenu: View {
 }
 
 /// The bottom project slider: every Workspace as an icon with its name under it, scrollable sideways. The selected one is
-/// highlighted and kept in view; a dot marks a project with something waiting on you.
+/// highlighted and kept in view; a dot marks a project with something waiting on you. "+" at the end brings a project
+/// back or starts a new one (`AddProjectSheet`).
 struct ProjectBar: View {
     let workspaces: [Workspace]
     @Binding var selection: String?
+    var onAdd: () -> Void = {}
     @Environment(MobileStore.self) private var store
 
     var body: some View {
@@ -233,6 +242,20 @@ struct ProjectBar: View {
                         .accessibilityAddTraits(selected ? .isSelected : [])
                         .id(ws.id)
                     }
+                    Button(action: onAdd) {
+                        VStack(spacing: 4) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 40, height: 40)
+                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 40 * 0.26, style: .continuous))
+                            Text("Add").font(.caption2).foregroundStyle(.secondary).frame(width: 64)
+                        }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Add a project")
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 8)

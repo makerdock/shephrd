@@ -15,6 +15,14 @@ Every Workspace ("project") is a page: swipe sideways, or tap its icon in the bo
 has **Chat** (the Workspace agent) and **Todo** (its Sessions and their plans) at the top; the app remembers the project
 and, per project, which of the two you last looked at. A dot on an icon means something is waiting on you.
 
+| "+" at the end of the bar | Bring back / New project | A refused path | Brought back | New project in the slider |
+|---|---|---|---|---|
+| ![](../docs/mobile/9-add-tile.png) | ![](../docs/mobile/10-add-sheet.png) | ![](../docs/mobile/11-add-refused.png) | ![](../docs/mobile/12-reopened.png) | ![](../docs/mobile/13-new-project.png) |
+
+**+** at the end of the bar brings back a project that had a Workspace on the Mac, or starts one on another repo on the
+Mac (type its path, e.g. `~/code/my-repo`). It must already be a git repo inside your home folder: the phone never clones
+or creates repos. The same thing is on the Mac in the sidebar ("Reopen or add a Workspace").
+
 ## Build
 
 Needs Xcode and XcodeGen (`brew install xcodegen`).

@@ -152,6 +152,21 @@ final class MobileStore {
         }
     }
 
+    // MARK: Opening Workspaces
+
+    func knownWorkspaces() async throws -> KnownWorkspaces {
+        guard let client else { throw LanClient.Failure.http(0, "Not connected") }
+        return try await client.knownWorkspaces()
+    }
+
+    /// Opens a Workspace on the Mac and waits for it to be in `state`, so the caller can select it.
+    func openWorkspace(root: String) async throws -> String {
+        guard let client else { throw LanClient.Failure.http(0, "Not connected") }
+        let result = try await client.openWorkspace(root: root)
+        state = try await client.state()
+        return result.workspaceId
+    }
+
     /// Bytes for an image the Mac serves (`ProjectIcon`'s logo seam); nil when unavailable, so the caller keeps its fallback.
     func imageData(_ url: URL) async -> Data? {
         try? await client?.data(url)
