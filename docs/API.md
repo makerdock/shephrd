@@ -115,6 +115,10 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | POST | `/mcp/alignment/question` `{alignmentId, text, options[], expected?}` | The caller asks its next alignment question. |
 | POST | `/mcp/alignment/finish` `{alignmentId, outcome}` | The caller closes the interview. |
 | POST | `/mcp/meetings` `NewMeetingRequest` | The caller books time with you. |
+| GET | `/mcp/reminders` | Workspace agent only (403 otherwise): its Workspace's reminders, compact (`{id, title, task, when, schedule, timezone, about, nextAt (ISO), status, enabled}`), active first soonest first, then done/cancelled; at most 50. |
+| POST | `/mcp/reminders` `{title, task, when, timezone?, session?}` | Workspace agent only: `add_reminder` (`createdBy: 'workspace agent'`). The compact reminder plus `deduped`. 400 on an unreadable `when`, the cap, the floor, or an unknown `session` (tab id, Lead pane id, branch, request id or name). |
+| POST | `/mcp/reminders/:id/cancel` | Workspace agent only: cancels it (the built-in is paused). The compact reminder; 404 when it isn't one of its Workspace's. |
+| POST | `/mcp/reminders/:id/snooze` `{for}` | Workspace agent only: pushes the next run (a duration or a moment). The compact reminder; 400 like `/reminders/:id/snooze`; 404 when it isn't one of its Workspace's. |
 
 ## Transcripts
 

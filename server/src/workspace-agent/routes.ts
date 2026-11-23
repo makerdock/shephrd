@@ -11,6 +11,7 @@ import { wireReports } from './reports.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { Activity } from './activity.ts';
 import { Routines, addRoutine, cancelRoutine, listRoutines } from './routines.ts';
+import { addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
 import { addReminder, cancelReminder, getReminder, isBadRequest, listReminders, scheduledItems, snoozeReminder, updateReminder } from './reminders.ts';
 
 /**
@@ -270,6 +271,58 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       res.json({ id: routine.id, everyMin: routine.everyMs / 60_000, expiresAt: new Date(routine.expiresAt).toISOString() });
     } catch (err) {
       res.status(err instanceof ScopeError ? err.status : 400).json({ error: (err as Error).message });
+    }
+  });
+
+  // ---- Reminders for a Workspace agent running as a Claude Code tab (shephrd plugin MCP) ------
+  /** The calling Workspace agent; a Project agent or a Worker is a 403 (reminders are the Workspace agent's). */
+  const workspaceCaller = (req: Request) => {
+    const pane = req.headers['x-shephrd-pane'];
+    const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
+    if (caller.level !== 'workspace') throw new ScopeError(403, 'reminders are for the Workspace agent; a Project agent waits with add_routine');
+    return caller;
+  };
+  const mcpFail = (res: Response, err: unknown) =>
+    res.status(err instanceof ScopeError ? err.status : isBadRequest(err) ? 400 : 500).json({ error: (err as Error).message });
+
+  r.get('/mcp/reminders', (req, res) => {
+    try {
+      res.json(listForTool(listReminders(workspaceCaller(req).workspace.id)));
+    } catch (err) {
+      mcpFail(res, err);
+    }
+  });
+
+  r.post('/mcp/reminders', (req, res) => {
+    try {
+      const caller = workspaceCaller(req);
+      const out = addReminderFromTool(caller.workspace, req.body ?? {}, 'workspace agent');
+      if (!out.deduped) fleet.publishStateSoon();
+      res.json(out.result);
+    } catch (err) {
+      mcpFail(res, err);
+    }
+  });
+
+  r.post('/mcp/reminders/:id/cancel', (req, res) => {
+    try {
+      const item = cancelForTool(workspaceCaller(req).workspace.id, String(req.params.id));
+      if (!item) return void res.status(404).json({ error: `No reminder ${req.params.id} in this Workspace` });
+      fleet.publishStateSoon();
+      res.json(compactReminder(item));
+    } catch (err) {
+      mcpFail(res, err);
+    }
+  });
+
+  r.post('/mcp/reminders/:id/snooze', (req, res) => {
+    try {
+      const item = snoozeForTool(workspaceCaller(req).workspace.id, String(req.params.id), req.body?.for);
+      if (!item) return void res.status(404).json({ error: `No reminder ${req.params.id} in this Workspace` });
+      fleet.publishStateSoon();
+      res.json(compactReminder(item));
+    } catch (err) {
+      mcpFail(res, err);
     }
   });
 
