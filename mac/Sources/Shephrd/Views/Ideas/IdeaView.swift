@@ -14,6 +14,15 @@ struct IdeaView: View {
     @Environment(\.renderingSnapshot) private var snapshot
 
     var body: some View {
+        if idea.isNote {
+            // A note idea (#96): no checklist or agent yet.
+            IdeaNoteView(idea: idea)
+        } else {
+            page
+        }
+    }
+
+    private var page: some View {
         HStack(spacing: 0) {
             Group {
                 if snapshot {
@@ -109,7 +118,7 @@ struct IdeaTitleBlock: View {
                     .textSelection(.enabled)
             }
             HStack(spacing: 10) {
-                FileLink(path: idea.root, size: 11.5)
+                if let root = idea.root { FileLink(path: root, size: 11.5) }
                 if let g = idea.graduatedTo {
                     Text("·").foregroundStyle(Theme.textFaint)
                     Button {
@@ -417,21 +426,29 @@ struct IdeaMockups: View {
     var urls: [String]
     var open: (String) -> Void
 
+    /// Width over height of a mockup; portrait (2:3, a phone screen) while it loads.
+    static func ratio(_ image: NSImage?) -> CGFloat {
+        guard let s = image?.size, s.width > 0, s.height > 0 else { return 2.0 / 3.0 }
+        return s.width / s.height
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Screens").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
                 ForEach(urls, id: \.self) { url in
+                    let image = store.ideaImage(url)
                     Button { open(url) } label: {
                         ZStack {
                             RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1)
-                            if let image = store.ideaImage(url) {
+                            if let image {
                                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
                             } else {
                                 Image(systemName: "photo").font(.system(size: 18)).foregroundStyle(Theme.iconFaint)
                             }
                         }
-                        .frame(height: 200)
+                        // Each mockup at its own aspect ratio (#96: phone portrait 2:3, desktop landscape 3:2).
+                        .aspectRatio(Self.ratio(image), contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: Theme.radiusMd))
                         .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
                     }

@@ -65,13 +65,22 @@ export interface IdeaEstimate {
   billing: 'chatgpt-plan' | 'api-key';
 }
 
+/**
+ * Where an idea is (#96): `note`, a title and a line in Shephrd's store (no folder, no agent) until you start its
+ * checklist; `active`, a folder in the ideas folder with its checklist; `graduated`, a Workspace of its own now.
+ */
+export type IdeaStage = 'note' | 'active' | 'graduated';
+
 export interface Idea {
-  /** The folder name (a slug). */
+  /** The folder name (a slug); a note's is `note-<8 hex>`. */
   id: string;
   name: string;
+  /** For a note: the note itself (may be empty). */
   pitch: string;
-  /** The idea folder's real path. */
-  root: string;
+  /** The idea folder's real path; null for a note, which has no folder yet. */
+  root: string | null;
+  /** Absent from older servers: treat absent as `active` (or `graduated` when `graduatedTo` is set). */
+  stage?: IdeaStage;
   /** Always the four items, in `IdeaItemId` order. */
   items: IdeaItem[];
   /** How many items are done, 0..4. */
@@ -104,6 +113,18 @@ export interface NewIdeaResult {
   idea: Idea;
   /** Why its planning agent did not start (herdr not running…); the idea was made anyway. Null when it started. */
   agentError?: string | null;
+}
+
+/** `POST /api/ideas/notes`: jot a note idea (the MCP tool `jot_idea` too). `title` is required. */
+export interface NewIdeaNoteRequest {
+  title: string;
+  note?: string;
+}
+
+/** `PATCH /api/ideas/:id` on a note: either field, or both. */
+export interface UpdateIdeaNoteRequest {
+  title?: string;
+  note?: string;
 }
 
 /** `POST /api/ideas/:id/agent`: start the idea's planning agent, or with `restart` replace the running one. */

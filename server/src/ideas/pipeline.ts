@@ -12,11 +12,11 @@ import { launchArgs } from '../hierarchy/harness.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { ideaCards } from '../workspace-agent/attention.ts';
 import { startWhenShellReady } from '../workspace-agent/sessions.ts';
-import { acceptIdeaFolderTrust, ensureIdeasWorkspace, startIdeaAgent } from './agent.ts';
+import { IDEA_JOB_TOKEN, acceptIdeaFolderTrust, ensureIdeasWorkspace, ideaChecklist, startIdeaAgent, type IdeaChecklistHooks } from './agent.ts';
 import { LOGO_OPTIONS, codexBilling, estimate, estimateLine } from './estimate.ts';
 import { IDEA_ITEMS, parseIdeaMd, setChecked } from './idea-md.ts';
 import { IdeaError, ideaFileUrl, ideasHome, type IdeasHome } from './home.ts';
-import { brandPrompt, chosenMd, itemPrompt, mockupsPrompt, parseScreens, redirectPrompt, type PromptIdea, type ScreenEntry } from './prompts.ts';
+import { MOCKUP_SIZE, brandPrompt, chosenMd, itemPrompt, mockupFormat, mockupsPrompt, parseScreens, redirectPrompt, type MockupFormat, type PromptIdea, type ScreenEntry } from './prompts.ts';
 import { getStoredIdea, updateStoredIdea, type StoredIdea, type StoredItem } from './store.ts';
 
 /**
@@ -52,8 +52,8 @@ const run = promisify(execFile);
 
 /** The "Needs you" scope of idea cards: `AttentionItem.workspaceId` and the `attention` event's `workspaceId`. */
 export const IDEAS_ATTENTION_SCOPE = 'ideas';
-/** The stamp on an idea's Codex panes (`<idea id>`): not `shephrd_idea`, which marks its planning agent. */
-export const IDEA_JOB_TOKEN = 'shephrd_idea_job';
+/** The stamp on an idea's Codex panes (`<idea id>`): not `shephrd_idea`, which marks its planning agent. Defined in agent.ts. */
+export { IDEA_JOB_TOKEN } from './agent.ts';
 /** A Markdown output counts once it is over this many bytes. */
 export const MIN_DOC_BYTES = 300;
 /** Output written up to this long before a run was asked for still counts (clock and mtime granularity). */
@@ -187,8 +187,12 @@ export function mockupProgress(root: string, screens: readonly ScreenEntry[], si
   return { done: screens.length - missing.length, total: screens.length, current: missing[0] ? `${missing[0].code} — ${missing[0].name}` : null };
 }
 
-/** `design/screens/index.html`: every mockup with its screen's name, self-contained (relative images, inline CSS). */
-export function galleryHtml(ideaName: string, screens: readonly ScreenEntry[]): string {
+/**
+ * `design/screens/index.html`: every mockup with its screen's name, self-contained (relative images, inline CSS). Each
+ * image keeps its own aspect ratio; `format` sizes the columns (narrower for phone-portrait mockups).
+ */
+export function galleryHtml(ideaName: string, screens: readonly ScreenEntry[], format: MockupFormat = 'portrait'): string {
+  const [w, h] = MOCKUP_SIZE[format].split('x');
   const cards = screens
     .map((s) => `<figure><img src="${escapeHtml(path.basename(s.file))}" alt="${escapeHtml(s.code)} — ${escapeHtml(s.name)}" loading="lazy"><figcaption><b>${escapeHtml(s.code)}</b> ${escapeHtml(s.name)}</figcaption></figure>`)
     .join('\n');
@@ -199,9 +203,9 @@ export function galleryHtml(ideaName: string, screens: readonly ScreenEntry[]): 
 :root{color-scheme:light dark;font-family:-apple-system,system-ui,sans-serif}
 body{margin:0;padding:24px;background:Canvas;color:CanvasText}
 h1{font-size:20px;margin:0 0 16px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(${format === 'portrait' ? 200 : 320}px,1fr));gap:16px;align-items:start}
 figure{margin:0;border:1px solid color-mix(in srgb,CanvasText 15%,transparent);border-radius:10px;overflow:hidden}
-img{display:block;width:100%;height:auto}
+img{display:block;width:100%;height:auto;aspect-ratio:auto ${w}/${h}}
 figcaption{padding:8px 10px;font-size:13px}
 </style></head><body>
 <h1>${escapeHtml(ideaName)} — ${screens.length} screen${screens.length === 1 ? '' : 's'}</h1>
@@ -378,7 +382,7 @@ export class IdeaPipeline {
     const all = progress.done === progress.total && progress.total > 0;
     if (all && (ready(st) || st === 'gone')) {
       fs.mkdirSync(path.join(root, 'design', 'screens'), { recursive: true });
-      fs.writeFileSync(path.join(root, 'design', 'screens', 'index.html'), galleryHtml(idea.name, screens));
+      fs.writeFileSync(path.join(root, 'design', 'screens', 'index.html'), galleryHtml(idea.name, screens, this.mockupFormatOf(root, idea.id)));
       const artifactId = this.deps.publish(root, { path: 'design/screens', title: `${idea.name} — screen mockups`, kind: 'mockup', summary: `${screens.length} screen mockups for "${idea.name}"`, ...(m.artifactId ? { id: m.artifactId } : {}) });
       this.patch(idea.id, 'screens', { mockups: { ...m, finished: true, artifactId }, progress, detail: `${screens.length} mockups drawn`, ...(artifactId ? { artifactId } : {}) });
       await this.deps.commit(root, ['design/screens'], 'idea: Screens mockups').catch((err) => console.error(`[ideas] ${idea.id}: commit failed:`, (err as Error).message));
@@ -435,6 +439,11 @@ export class IdeaPipeline {
     return pane;
   }
 
+  /** Phone-portrait or desktop/web-landscape mockups for this idea, from its SCREENS.md and PRD (`mockupFormat`). */
+  private mockupFormatOf(root: string, id: string): MockupFormat {
+    return mockupFormat(docOutput(root, itemPath(root, id, 'screens')), docOutput(root, itemPath(root, id, 'prd')));
+  }
+
   /** Start the screen mockups on a new Codex tab (after Screens was approved). Returns its pane, or null when no screens. */
   private async runMockups(idea: Idea, root: string): Promise<string | null> {
     const file = itemPath(root, idea.id, 'screens');
@@ -443,7 +452,7 @@ export class IdeaPipeline {
     const brandChosen = fs.existsSync(path.join(root, 'design', 'brand', 'CHOSEN.md')) ? 'design/brand/CHOSEN.md' : null;
     const est = estimate({ logos: 0, screens: screens.length }, this.deps.billing());
     const startedAt = this.deps.now();
-    const pane = await this.deps.codex(idea.id, root, `${idea.name.slice(0, 32)} · mockups`, mockupsPrompt(promptIdea(idea), file, screens, brandChosen));
+    const pane = await this.deps.codex(idea.id, root, `${idea.name.slice(0, 32)} · mockups`, mockupsPrompt(promptIdea(idea), file, screens, brandChosen, this.mockupFormatOf(root, idea.id)));
     this.patch(idea.id, 'screens', {
       mockups: { paneId: pane, startedAt, total: screens.length, finished: false },
       progress: { done: 0, total: screens.length, current: `${screens[0]!.code} — ${screens[0]!.name}` },
@@ -560,6 +569,34 @@ export class IdeaPipeline {
     const next = nextOf(idea);
     if (!next) throw new IdeaError(409, 'Every item is done');
     return this.answer(id, next.id, 'start');
+  }
+
+  /**
+   * The first item of a checklist being started together with its planning agent (`startIdeaChecklist`): its prompt,
+   * to go in the agent's first message, and `started` to record it running on that agent. Null when the next item is
+   * not a document item that is waiting to start (done, running, in review, failed, or the brand item).
+   */
+  kickoff(id: string): ReturnType<IdeaChecklistHooks['kickoff']> {
+    const idea = this.deps.home.get(id);
+    const root = idea ? this.deps.home.root(id) : null;
+    if (!idea || !root || idea.graduatedTo) return null;
+    const next = nextOf(idea);
+    if (!next || !isDoc(next.id) || next.status !== 'todo' || getStoredIdea(id)?.items?.[next.id]?.status) return null;
+    const file = itemPath(root, id, next.id);
+    const before = next.id === 'flows' ? 'prd' : next.id === 'screens' ? 'flows' : null;
+    const prompt = itemPrompt(next.id, promptIdea(idea), file, before ? itemPath(root, id, before) : null);
+    // Asked for now: output written from here on counts, even when the agent is quick.
+    const startedAt = this.deps.now();
+    const item = next.id;
+    return {
+      prompt,
+      started: (paneId) =>
+        this.locked(id, async () => {
+          this.patch(id, item, { status: 'working', paneId, startedAt, detail: `The planning agent is writing ${file}`, progress: null, reviewAt: null });
+          this.deps.home.check(true);
+          this.publishCards();
+        }),
+    };
   }
 
   /**
@@ -694,6 +731,8 @@ export class IdeaPipeline {
   /** Watch every few seconds (and on demand: `soon`). Wires the `/attention/outcome` hook. */
   start(pollMs = 3000) {
     ideaCards.decide = (id, kind, note) => this.decideOutcome(id, kind, note);
+    // A new idea starts its checklist with its agent (agent.ts `startIdeaChecklist`).
+    ideaChecklist.hooks = { kickoff: (id) => this.kickoff(id), startNext: (id) => this.startNext(id) };
     if (this.timer) return;
     this.publishCards(true);
     this.timer = setInterval(() => void this.tick(), pollMs);
@@ -737,7 +776,8 @@ export async function startCodexJob(fleet: Pick<Fleet, 'sync'>, id: string, root
     await closeTab(tab.tabId).catch(() => {});
     throw err;
   }
-  // Codex asks to trust a folder it hasn't seen: answered only for this idea's own folder. Its hook review is left to you.
+  // Codex asks to trust a folder it hasn't seen: answered only for this idea's own folder. Its hook review is answered
+  // "Continue without trusting" (agent.ts `acceptIdeaFolderTrust`): there is no Workspace card to leave it to.
   acceptIdeaFolderTrust(tab.paneId, root, dir);
   deliverWhenReady(tab.paneId, prompt);
   await fleet.sync().catch(() => {});

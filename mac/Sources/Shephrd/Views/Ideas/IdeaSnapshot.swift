@@ -74,7 +74,7 @@ enum IdeaFixtures {
                              agentPaneId: String? = nil, brandOptions: [IdeaBrandOption] = [], brandChoice: Int? = nil,
                              estimate: IdeaEstimate? = nil, graduatedTo: IdeaGraduation? = nil,
                              createdAt: String, updatedAt: String) -> Idea {
-        Idea(id: id, name: name, pitch: pitch, root: root, items: DefaultEmpty(wrappedValue: items), done: done, agentPaneId: agentPaneId,
+        Idea(id: id, name: name, pitch: pitch, root: root, stage: nil, items: DefaultEmpty(wrappedValue: items), done: done, agentPaneId: agentPaneId,
              brandOptions: DefaultEmpty(wrappedValue: brandOptions), brandChoice: brandChoice, estimate: estimate,
              graduatedTo: graduatedTo, createdAt: createdAt, updatedAt: updatedAt)
     }

@@ -159,6 +159,26 @@ final class LanClient: @unchecked Sendable {
         try await send(GraduateIdeaResult.self, "POST", "api/ideas/\(id)/graduate", timeout: 60)
     }
 
+    /// `POST /api/ideas/notes` (#96): a note idea (a title and a line; no folder, no agent).
+    func jotIdea(_ body: IdeaNoteRequest) async throws -> Idea {
+        try await send(Idea.self, "POST", "api/ideas/notes", body: body)
+    }
+
+    /// `PATCH /api/ideas/:id`: a note idea's title or note (409 for an idea with a folder).
+    func updateIdeaNote(_ id: String, _ body: IdeaNoteRequest) async throws -> Idea {
+        try await send(Idea.self, "PATCH", "api/ideas/\(id)", body: body)
+    }
+
+    /// `DELETE /api/ideas/:id`: deletes a note idea; never a folder (409).
+    func deleteIdeaNote(_ id: String) async throws {
+        _ = try await send(Ok.self, "DELETE", "api/ideas/\(id)")
+    }
+
+    /// `POST /api/ideas/:id/start`: the note becomes a real idea (its folder, its planning agent) with the PRD under way.
+    func startIdeaNote(_ id: String) async throws -> NewIdeaResult {
+        try await send(NewIdeaResult.self, "POST", "api/ideas/\(id)/start", timeout: 45)
+    }
+
     /// `GET /api/ideas/:id/chat`: its planning agent's chat, one page; 404 when no agent is running.
     func ideaChat(_ id: String, limit: Int, before: String?) async throws -> SessionChat {
         try await send(SessionChat.self, "GET", "api/ideas/\(id)/chat", query: Self.pageQuery(limit, before))

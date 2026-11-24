@@ -191,10 +191,12 @@ order), `IdeaItemStatus` (`todo` | `working` | `review` | `done` | `failed`; `do
 `IdeaItem` (`id`, `label`, `status`, `files` idea-relative, `artifactId?`, `detail?`, `progress?`, `paneId?`, `media?`
 image URLs under `/api/ideas/:id/files/`), `IdeaBrandOption` (`n` 1-based, `name`, `tagline`, `logoUrl`, `palette`),
 `IdeaEstimate` (`logos`, `screens`, `images`, `secondsPerImage`, `usdPerImageApi`, `billing`: `chatgpt-plan` | `api-key`),
-`Idea` (`id` = folder name, `name`, `pitch`, `root`, the four `items`, `done` 0..4, `agentPaneId?`, `brandOptions?`,
+`Idea` (`id` = folder name (a note's `note-<8 hex>`), `name`, `pitch`, `root` (null for a note), `stage?` (`IdeaStage`:
+`note` | `active` | `graduated`, #96), the four `items`, `done` 0..4, `agentPaneId?`, `brandOptions?`,
 `brandChoice?`, `estimate?`, `graduatedTo?` `{workspaceId, root, at}`, `createdAt`/`updatedAt` ISO), `NewIdeaRequest`
 (`description`, `name?`, `attachments?`), `NewIdeaResult` (`idea`, `agentError?`), `StartIdeaAgentRequest` (`restart?`),
-`StartIdeaAgentResult` (`paneId`, `tabId`, `started`), `GraduateIdeaPreview` (`destination`, `ready`, `reason`) and
+`StartIdeaAgentResult` (`paneId`, `tabId`, `started`), `NewIdeaNoteRequest` (`title`, `note?`) and
+`UpdateIdeaNoteRequest` (`title?`, `note?`) for note ideas (#96), `GraduateIdeaPreview` (`destination`, `ready`, `reason`) and
 `GraduateIdeaResult` (`idea`, `root`, `workspaceId`, `card`, `error`) for `GET`/`POST /api/ideas/:id/graduate`. `ServerEvent` gained `ideas` `{ideas: Idea[]}`. Swift mirrors:
 `mac/…/Models/Ideas.swift` (same names; `IdeaPaletteColor`, `IdeaGraduation` for the inline objects) and
-`ServerEvent.ideas` in `Wire.swift`, both compiled into `mobile/`. Tests: `mac/Tests/ShephrdTests/IdeaDecodingTests.swift`.
+`ServerEvent.ideas` in `Wire.swift`, both compiled into `mobile/`. Tests: `mac/Tests/ShephrdTests/IdeaDecodingTests.swift`, `IdeaNotesTests.swift`.

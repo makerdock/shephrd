@@ -141,6 +141,90 @@ export function acceptOwnWorktreeTrust(paneId: string, worktreePath: string) {
   setTimeout(() => void tick(), 1000);
 }
 
+/**
+ * Codex's other startup question: hooks that are new or changed ("1. Review hooks  2. Trust all and continue  3. Continue
+ * without trusting (hooks won't run)"). Shephrd only ever picks "Continue without trusting": trusting hooks lets them run
+ * outside the sandbox, which is never Shephrd's call.
+ */
+export const HOOK_REVIEW = {
+  question: /\bhooks? (?:is|are) new or changed\b/i,
+  labels: ['Review hooks', 'Trust all and continue', "Continue without trusting (hooks won't run)"],
+  answer: 2,
+};
+
+const flat = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * The keys that move a numbered menu's cursor to option `want` (0-based) and pick it, when the screen's last rows list
+ * `labels` as `1. …`, `2. …` in that order: on one row each or side by side on one row (Codex draws both). The cursor is
+ * the option a `›`/`❯`/`❭`/`>` marks, else the first. Null when the menu isn't there.
+ */
+export function menuKeys(screen: string, labels: string[], want: number): string[] | null {
+  const tail = screen.replace(/\s+$/, '').split('\n').slice(-30).join('\n');
+  const text = flat(tail);
+  let at = 0;
+  for (const [i, label] of labels.entries()) {
+    const found = text.indexOf(flat(`${i + 1}. ${label}`), at);
+    if (found < 0) return null;
+    at = found;
+  }
+  const marks = [...tail.matchAll(/(?:❯|›|❭|>)\s*(\d+)[.)]/g)].map((m) => Number(m[1]) - 1).filter((n) => n >= 0 && n < labels.length);
+  const cursor = marks.at(-1) ?? 0;
+  const d = want - cursor;
+  return [...Array(Math.abs(d)).fill(d > 0 ? 'down' : 'up'), 'enter'];
+}
+
+/** What a startup screen asks and the keys that answer it: trust the folder (`TRUST_MENUS`), or leave hooks untrusted. */
+export interface StartupAnswer {
+  prompt: 'trust' | 'hooks';
+  keys: string[];
+}
+
+/**
+ * The answer to the startup question on `screen`, if it shows one: a folder-trust menu → its "trust" option; Codex's
+ * hook review → "Continue without trusting". It does not look for the folder on screen (Codex's "Folder access" screen
+ * never prints it), so a caller answers only for a pane it started itself in a folder it checked: see
+ * `answerStartupPrompts`.
+ */
+export function startupAnswer(screen: string): StartupAnswer | null {
+  const tail = screen.replace(/\s+$/, '').split('\n').slice(-30).join('\n');
+  if (HOOK_REVIEW.question.test(tail)) {
+    const keys = menuKeys(tail, HOOK_REVIEW.labels, HOOK_REVIEW.answer);
+    if (keys) return { prompt: 'hooks', keys };
+  }
+  if (TRUST_QUESTION.test(tail)) {
+    for (const m of TRUST_MENUS) {
+      const keys = menuKeys(tail, m.labels, m.yes);
+      if (keys) return { prompt: 'trust', keys };
+    }
+  }
+  return null;
+}
+
+/**
+ * Answer a new pane's startup questions (`startupAnswer`) while `allowed()` still holds, for `ms`: the folder-trust
+ * screen and then Codex's hook review, each once. For panes whose folder can't be read off the screen, so `allowed` must
+ * check the pane itself (ideas: the pane's stamp and cwd, `ideas/agent.ts`). Never widens `acceptOwnWorktreeTrust`.
+ */
+export function answerStartupPrompts(paneId: string, allowed: () => Promise<boolean>, ms = 180_000, read: (paneId: string) => Promise<string> = (p) => readPane(p, 40), send: (paneId: string, keys: string[]) => Promise<unknown> = sendKeys): Promise<StartupAnswer['prompt'][]> {
+  const deadline = Date.now() + ms;
+  const answered: StartupAnswer['prompt'][] = [];
+  return new Promise((resolve) => {
+    const tick = async () => {
+      const screen = await read(paneId).catch(() => null);
+      if (screen === null) return resolve(answered);
+      const a = startupAnswer(screen);
+      if (a && !answered.includes(a.prompt) && (await allowed().catch(() => false))) {
+        await send(paneId, a.keys).catch(() => {});
+        answered.push(a.prompt);
+      }
+      if (answered.length === 2 || Date.now() >= deadline) return resolve(answered);
+      setTimeout(() => void tick(), 1000);
+    };
+    setTimeout(() => void tick(), 1000);
+  });
+}
+
 export interface Spawned {
   orchestratorId: string;
   paneId: string;

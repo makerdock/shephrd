@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Idea, IdeaItem } from '@shephrd/shared';
 import { IDEA_ITEMS, parseIdeaMd, safeRelative } from './idea-md.ts';
-import { allStoredIdeas, getStoredIdea, type StoredIdea } from './store.ts';
+import { allStoredIdeas, getIdeaNote, getStoredIdea, listIdeaNotes, type IdeaNote, type StoredIdea } from './store.ts';
 
 /**
  * The ideas home: one folder (`SHEPHRD_IDEAS_DIR`, default `~/Documents/code/expeiremnts` — that spelling is the user's
@@ -205,8 +205,28 @@ export function buildIdea(root: string, id: string, stored: StoredIdea | null, a
     brandChoice: stored?.brandChoice ?? null,
     estimate: stored?.estimate ?? null,
     graduatedTo: stored?.graduatedTo ?? null,
+    stage: stored?.graduatedTo ? 'graduated' : 'active',
     createdAt: new Date(created).toISOString(),
     updatedAt: new Date(updated || created).toISOString(),
+  };
+}
+
+/** A note idea (#96) as an `Idea`: `stage: 'note'`, no folder, the note as its pitch, four items to do. */
+export function noteIdea(n: IdeaNote): Idea {
+  return {
+    id: n.id,
+    name: n.title,
+    pitch: n.note,
+    root: null,
+    stage: 'note',
+    items: IDEA_ITEMS.map((spec): IdeaItem => ({ id: spec.id, label: spec.label, status: 'todo', files: [] })),
+    done: 0,
+    agentPaneId: null,
+    brandChoice: null,
+    estimate: null,
+    graduatedTo: null,
+    createdAt: new Date(n.createdAt).toISOString(),
+    updatedAt: new Date(n.updatedAt).toISOString(),
   };
 }
 
@@ -275,7 +295,13 @@ export class IdeasHome extends EventEmitter {
     return stored?.agentPaneId && [...live.values()].includes(stored.agentPaneId) ? stored.agentPaneId : null;
   }
 
+  /** Every idea, newest first: note ideas (store.ts) and the folders of the ideas folder, graduated ones included. */
   list(): Idea[] {
+    const notes = listIdeaNotes().map(noteIdea);
+    return [...notes, ...this.folderIdeas()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  }
+
+  private folderIdeas(): Idea[] {
     const dir = this.dir();
     if (!dir) return [];
     const stored = allStoredIdeas();
@@ -299,12 +325,15 @@ export class IdeasHome extends EventEmitter {
     return out;
   }
 
-  /** An idea in the ideas folder, else a graduated one whose folder moved out (its record), else null. */
+  /** An idea in the ideas folder, else a graduated one whose folder moved out (its record), else a note idea, else null. */
   get(id: string): Idea | null {
     const dir = this.dir();
     const root = dir ? ideaRoot(dir, id) : null;
     const stored = getStoredIdea(id);
-    if (!root) return graduatedIdea(stored);
+    if (!root) {
+      const note = getIdeaNote(id);
+      return graduatedIdea(stored) ?? (note ? noteIdea(note) : null);
+    }
     return buildIdea(root, id, stored, this.agentOf(id, stored, this.panes()));
   }
 
@@ -316,6 +345,13 @@ export class IdeasHome extends EventEmitter {
 
   /** What every idea is built from, cheaply: names, sizes and mtimes, stored rows, agent panes. */
   private currentSignature(): string {
+    const notes = listIdeaNotes()
+      .map((n) => `${n.id}:${n.updatedAt}`)
+      .join(',');
+    return `${notes}\n${this.folderSignature()}`;
+  }
+
+  private folderSignature(): string {
     let dir: string | null;
     try {
       dir = this.dir();
@@ -378,7 +414,7 @@ export class IdeasHome extends EventEmitter {
 /** A graduated idea's record (`StoredIdea.graduatedIdea`) with its current `graduatedTo`, or null. */
 export function graduatedIdea(stored: StoredIdea | null | undefined): Idea | null {
   if (!stored?.graduatedTo || !stored.graduatedIdea) return null;
-  return { ...stored.graduatedIdea, id: stored.id, agentPaneId: null, graduatedTo: stored.graduatedTo };
+  return { ...stored.graduatedIdea, id: stored.id, agentPaneId: null, graduatedTo: stored.graduatedTo, stage: 'graduated' };
 }
 
 /** The server's one ideas home (wired to Fleet and the SSE stream in index.ts). */

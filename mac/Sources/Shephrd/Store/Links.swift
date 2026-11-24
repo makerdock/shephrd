@@ -8,6 +8,7 @@ import Foundation
 /// - `shephrd://attention?id=<cardId>&workspace=<id>`: a Needs-you card on top of its Workspace agent tab (notifications)
 /// - `shephrd://file?path=<abs>&line=<n>`: opens the file in the chosen editor at that line (This Mac only: on a remote
 ///   server the file is on that box, so it says so instead; `applyLinks` doesn't make paths into links there)
+/// - `shephrd://idea/<id>`: the idea's page (a note idea's too, #96)
 /// - `shephrd://pair?url&code&fp&name`: pairs this Mac with a remote server and switches to it (`ServerPairing`)
 /// - anything else (https PR links, …) opens in the default browser.
 enum Links {
@@ -16,6 +17,8 @@ enum Links {
     /// `shephrd://artifact/<id>`: opens the artifact in the in-app viewer.
     static func artifact(_ id: String) -> URL { url("artifact", id) }
     static func agent(_ paneId: String) -> URL { url("agent", paneId) }
+    /// `shephrd://idea/<id>`: the idea's page.
+    static func idea(_ id: String) -> URL { url("idea", id) }
 
     /// `shephrd://attention?id=<cardId>&workspace=<id>`: a Needs-you card (a notification click). Query items, since a
     /// card id can hold `/` (`pr:https://…`).
@@ -200,6 +203,8 @@ extension AppStore {
             openPR(url)
         case "artifact":
             openArtifact(id)
+        case "idea":
+            openIdeaLink(id)
         case "attention":
             openAttentionLink(url)
         case "mention":
@@ -208,6 +213,15 @@ extension AppStore {
             toast = "Unknown link \(url.absoluteString)"
         }
         return true
+    }
+
+    /// `shephrd://idea/<id>`: the idea's page, once the ideas list has it (it is loaded first when it doesn't yet).
+    func openIdeaLink(_ id: String) {
+        if ideas.contains(where: { $0.id == id }) { return openIdea(id) }
+        Task {
+            await loadIdeas()
+            if ideas.contains(where: { $0.id == id }) { openIdea(id) } else { toast = "No idea \(id)" }
+        }
     }
 
     /// A Lead or Co-located agent opens its tab with its chat selected; a Worker opens the Workers sheet on it.

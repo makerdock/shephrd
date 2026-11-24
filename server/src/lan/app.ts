@@ -23,10 +23,10 @@ import { RateLimiter, type Pairing } from './pairing.ts';
  *    body, the query or a token); if that write fails the request is refused.
  */
 
-export type AllowedRoute = { method: 'GET' | 'POST'; path: string; pattern: RegExp };
+export type AllowedRoute = { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; pattern: RegExp };
 
 const seg = '[^/]+';
-const route = (method: 'GET' | 'POST', path: string): AllowedRoute => ({
+const route = (method: AllowedRoute['method'], path: string): AllowedRoute => ({
   method,
   path,
   // Case-sensitive and exact (an optional trailing slash at most): Express routes case-insensitively, so a looser
@@ -126,6 +126,11 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('POST', '/api/ideas'),
   route('POST', '/api/ideas/uploads'),
   route('GET', '/api/ideas/:id'),
+  // Note ideas (ideas/notes.ts, #96): jot one, edit or delete a note (never a folder), start its checklist.
+  route('POST', '/api/ideas/notes'),
+  route('PATCH', '/api/ideas/:id'),
+  route('DELETE', '/api/ideas/:id'),
+  route('POST', '/api/ideas/:id/start'),
   subtree('GET', '/api/ideas/:id/files'),
   route('POST', '/api/ideas/:id/agent'),
   route('GET', '/api/ideas/:id/chat'),

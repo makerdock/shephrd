@@ -33,6 +33,27 @@ extension APIClient {
         try await send(GraduateIdeaResult.self, "POST", "ideas/\(Self.pathSegment(id))/graduate", timeout: APIClient.slowTimeout)
     }
 
+    /// `POST /ideas/notes` (#96): a note idea, a title and a line with no folder or agent.
+    func jotIdea(_ req: IdeaNoteRequest) async throws -> Idea {
+        try await send(Idea.self, "POST", "ideas/notes", body: req)
+    }
+
+    /// `PATCH /ideas/:id`: a note idea's title or note (409 for an idea with a folder).
+    func updateIdeaNote(id: String, _ req: IdeaNoteRequest) async throws -> Idea {
+        try await send(Idea.self, "PATCH", "ideas/\(Self.pathSegment(id))", body: req)
+    }
+
+    /// `DELETE /ideas/:id`: deletes a note idea; never a folder (409).
+    func deleteIdeaNote(id: String) async throws {
+        _ = try await send(IdeaOk.self, "DELETE", "ideas/\(Self.pathSegment(id))")
+    }
+
+    /// `POST /ideas/:id/start`: makes the note a real idea (its folder, its planning agent) and starts its checklist.
+    /// The result's idea has its new id (the folder name).
+    func startIdeaNote(id: String) async throws -> NewIdeaResult {
+        try await send(NewIdeaResult.self, "POST", "ideas/\(Self.pathSegment(id))/start", timeout: APIClient.slowTimeout)
+    }
+
     /// `POST /ideas/uploads`: one image for a new idea, as raw bytes; the same checks and cleaning as a Workspace upload.
     func uploadIdeaImage(data: Data, contentType: String) async throws -> UploadedImage {
         var req = request("POST", "ideas/uploads", timeout: APIClient.slowTimeout)
@@ -55,6 +76,9 @@ extension APIClient {
         s.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_.!~*'()"))) ?? s
     }
 }
+
+/// `{ok}` from `DELETE /ideas/:id`.
+struct IdeaOk: Codable, Hashable, Sendable { var ok: Bool? }
 
 /// What the sidebar row and the idea page say about an idea's progress. Pure, so `IdeasTests` pins it.
 enum IdeaProgressSummary {
@@ -97,7 +121,8 @@ enum IdeaProgressSummary {
         return "\(p.done)/\(p.total)" + (p.current.map { " · \($0)" } ?? "")
     }
 
-    /// The sidebar order: ideas still being shaped first (most recently changed first), graduated ones last.
+    /// The sidebar order: ideas still being shaped first (notes among them; most recently changed first), graduated
+    /// ones last.
     static func sorted(_ ideas: [Idea]) -> [Idea] {
         ideas.sorted { a, b in
             if (a.graduatedTo == nil) != (b.graduatedTo == nil) { return a.graduatedTo == nil }
@@ -170,6 +195,57 @@ extension AppStore {
     /// Puts a just-made idea in the list before its `ideas` event arrives, so selecting it shows its page at once.
     func upsertIdea(_ idea: Idea) {
         if let i = ideas.firstIndex(where: { $0.id == idea.id }) { ideas[i] = idea } else { ideas.append(idea) }
+    }
+
+    /// The quick-add field (#96): jots a note idea. Returns the error text, or nil.
+    func jotIdea(_ text: String) async -> String? {
+        guard let req = IdeaQuickAdd.request(text) else { return "Type the idea first." }
+        if demo { toast = "Jotted \(req.title ?? "") (demo)"; return nil }
+        do {
+            upsertIdea(try await api.jotIdea(req))
+            return nil
+        } catch {
+            return AddWorkspaceSheet.message(error)
+        }
+    }
+
+    /// Saves a note idea's title or note. Returns the error text, or nil.
+    func updateIdeaNote(_ idea: Idea, title: String? = nil, note: String? = nil) async -> String? {
+        if demo { return nil }
+        do {
+            upsertIdea(try await api.updateIdeaNote(id: idea.id, IdeaNoteRequest(title: title, note: note)))
+            return nil
+        } catch {
+            return AddWorkspaceSheet.message(error)
+        }
+    }
+
+    /// Deletes a note idea (never a folder idea: the server refuses those). Returns the error text, or nil.
+    func deleteIdeaNote(_ idea: Idea) async -> String? {
+        if demo { toast = "Deleted \(idea.name) (demo)"; return nil }
+        do {
+            try await api.deleteIdeaNote(id: idea.id)
+            ideas.removeAll { $0.id == idea.id }
+            if selectedIdeaId == idea.id { selectedIdeaId = nil }
+            return nil
+        } catch {
+            return AddWorkspaceSheet.message(error)
+        }
+    }
+
+    /// "Start checklist" on a note: it becomes a real idea (a new id) and its page opens. Returns the error text, the
+    /// server's note when its agent didn't start, or nil.
+    func startIdeaNote(_ idea: Idea) async -> String? {
+        if demo { toast = "Starting \(idea.name)'s checklist (demo)"; return nil }
+        do {
+            let r = try await api.startIdeaNote(id: idea.id)
+            ideas.removeAll { $0.id == idea.id }
+            upsertIdea(r.idea)
+            openIdea(r.idea.id)
+            return r.agentError
+        } catch {
+            return AddWorkspaceSheet.message(error)
+        }
     }
 
     /// "Start agent" on an idea page with no live planning agent. The pane arrives with the next `ideas` event.

@@ -63,12 +63,16 @@ struct IdeasList: View {
                 ContentUnavailableView {
                     Label("No ideas yet", systemImage: "lightbulb")
                 } description: {
-                    Text("Describe a product idea and a planning agent writes its PRD, user flows, screens and branding.")
+                    Text("Jot one down as a note, or describe a product idea and a planning agent writes its PRD, user flows, screens and branding.")
                 } actions: {
+                    IdeaQuickAddField().frame(maxWidth: 320)
                     Button("New idea") { creating = true }.buttonStyle(CapsuleButtonStyle())
                 }
             } else {
                 ScrollView {
+                    IdeaQuickAddField()
+                        .padding(.horizontal, Theme.Space.margin)
+                        .padding(.top, Theme.Space.s)
                     LazyVStack(spacing: 0) {
                         ForEach(list) { idea in
                             NavigationLink(value: OverviewRoute.idea(idea.id)) { IdeaRow(idea: idea) }
@@ -108,12 +112,51 @@ struct IdeaLink: Identifiable, Hashable {
     var id: String
 }
 
-/// One idea in the list: name, pitch, progress (0/4…4/4) and what is under way.
+/// "Jot an idea…" (#96): Return saves what was typed as a note idea (first line the title, the rest the note).
+struct IdeaQuickAddField: View {
+    @Environment(MobileStore.self) private var store
+    @State private var text = ""
+    @State private var saving = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Image(systemName: "square.and.pencil").foregroundStyle(Theme.text3)
+                TextField("Jot an idea…", text: $text)
+                    .submitLabel(.done)
+                    .onSubmit(save)
+                    .disabled(saving)
+                if saving { ProgressView().controlSize(.small) }
+            }
+            .padding(.horizontal, Theme.Space.l)
+            .padding(.vertical, Theme.Space.m)
+            .card()
+            if let error { Text(error).font(.caption).foregroundStyle(Theme.destructive) }
+        }
+    }
+
+    private func save() {
+        guard IdeaQuickAdd.request(text) != nil, !saving else { return }
+        saving = true
+        Task {
+            error = await store.jotIdea(text)
+            if error == nil { text = "" }
+            saving = false
+        }
+    }
+}
+
+/// One idea in the list: name, pitch, progress (0/4…4/4) and what is under way; a note idea (#96) shows a note glyph
+/// and no progress.
 struct IdeaRow: View {
     let idea: Idea
 
     var body: some View {
         HStack(alignment: .top, spacing: Theme.Space.m) {
+            if idea.isNote {
+                Image(systemName: "note.text").font(.body).foregroundStyle(Theme.text2).padding(.top, 2)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(idea.name).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
@@ -132,7 +175,7 @@ struct IdeaRow: View {
             }
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 6) {
-                ProgressMeter(done: idea.done, total: 4)
+                if !idea.isNote { ProgressMeter(done: idea.done, total: 4) }
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text3)
             }
         }

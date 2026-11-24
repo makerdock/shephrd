@@ -109,6 +109,14 @@ struct ProjectsHome: View {
         }
         // A tapped notification (`MobileStore.cardFocus`): the Overview, its Needs-you deck on that card.
         .onChange(of: store.cardFocus?.token, initial: true) { _, _ in showCard() }
+        // An idea link or `--open-idea` (`MobileStore.ideaFocus`, #96): the Overview, Ideas → that idea.
+        .onChange(of: store.ideaFocus?.token, initial: true) { _, _ in
+            guard let f = store.ideaFocus else { return }
+            store.ideaFocus = nil
+            inbox = nil
+            overviewPath = [.ideas, .idea(f.ideaId)]
+            withAnimation(.snappy) { selection = OverviewPage.id }
+        }
         .sheet(item: $inbox) { scope in
             NavigationStack {
                 InboxView(workspaceId: scope.workspaceId) { _ in inbox = nil }

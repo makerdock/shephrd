@@ -298,9 +298,16 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/composio/connect', '/api/lan/push', '/api/ideas', '/api/ideas/uploads', '/api/ideas/:id/agent', '/api/ideas/:id/messages', '/api/ideas/:id/answer', '/api/ideas/:id/pipeline', '/api/ideas/:id/graduate'],
-      "fifteen writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, a pasted secret an agent asked for, a card's confirmed Merge, a Composio sign-in link (it changes nothing until the user signs in on Composio's page), the calling device's own push settings, and for ideas: a new idea from a description (a new folder in the ideas folder, never a Workspace), an image for it, starting its planning agent, a message to that agent, and graduating a 4/4 idea to a Workspace",
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/composio/connect', '/api/lan/push', '/api/ideas', '/api/ideas/uploads', '/api/ideas/notes', '/api/ideas/:id/start', '/api/ideas/:id/agent', '/api/ideas/:id/messages', '/api/ideas/:id/answer', '/api/ideas/:id/pipeline', '/api/ideas/:id/graduate'],
+      "fifteen writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, a pasted secret an agent asked for, a card's confirmed Merge, a Composio sign-in link (it changes nothing until the user signs in on Composio's page), the calling device's own push settings, and for ideas: a new idea from a description (a new folder in the ideas folder, never a Workspace), an image for it, starting its planning agent, a message to that agent, and graduating a 4/4 idea to a Workspace; and note ideas (#96): jotting one (no folder) and starting its checklist",
     );
+    // Note ideas (#96): editing and deleting a note are the only PATCH and DELETE over Wi-Fi (a folder idea is refused).
+    assert.deepEqual(
+      LAN_ALLOWLIST.filter((r) => r.method === 'PATCH' || r.method === 'DELETE').map((r) => `${r.method} ${r.path}`),
+      ['PATCH /api/ideas/:id', 'DELETE /api/ideas/:id'],
+    );
+    assert.ok(isAllowed('DELETE', '/api/ideas/note-0a1b2c3d'));
+    assert.ok(!isAllowed('DELETE', '/api/ideas/a/files/x.png'));
     assert.ok(isAllowed('GET', '/api/sessions/wA:t1/chat'), 'tab ids carry a colon');
     assert.ok(!isAllowed('POST', '/api/sessions/t1/close'), 'closing stays on the Mac');
     assert.ok(!isAllowed('POST', '/api/closed-sessions/c1/reopen'), 'reopening is asked of the Workspace agent');

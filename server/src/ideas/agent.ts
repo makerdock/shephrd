@@ -7,11 +7,11 @@ import { IDEAS_ROLE, IDEA_TOKEN, ROLE_TOKEN, ideaAgentPanes, ideasWorkspaceIds }
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { launchArgs } from '../hierarchy/harness.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
-import { acceptOwnWorktreeTrust, startWhenShellReady } from '../workspace-agent/sessions.ts';
+import { answerStartupPrompts, startWhenShellReady } from '../workspace-agent/sessions.ts';
 import { attachmentPaths } from '../uploads/uploads.ts';
 import { createIdea, readNewIdea } from './create.ts';
 import { IDEA_ITEMS } from './idea-md.ts';
-import { IdeaError, ideaRoot, ideasDirSetting, ideasHome } from './home.ts';
+import { IdeaError, ideaRoot, ideasDirSetting, ideasHome, isInside } from './home.ts';
 import { updateStoredIdea } from './store.ts';
 
 /**
@@ -21,9 +21,10 @@ import { updateStoredIdea } from './store.ts';
  * description and `ideaBrief()`. Fleet keeps that workspace out of `FleetState.workspaces`; the agent's chat is read
  * with `/agents/:paneId/content` (or `/ideas/:id/chat`) and messaged with `/agents/:paneId/prompt` (or `/ideas/:id/messages`).
  *
- * Its Claude Code asks whether to trust the idea's folder (new, or never opened): answered "Yes" only when the prompt
- * names that exact folder and the folder is a direct child of the ideas folder (the worktree check of sessions.ts,
- * applied to an idea folder; it is not widened).
+ * Its Claude Code asks whether to trust the idea's folder (new, or never opened): answered "Yes" only for a folder that
+ * is a direct child of the ideas folder, and (#96) only on a pane Shephrd started for that idea (`isIdeaPane`: its stamp
+ * and cwd), since Codex's trust screen never names the folder. Codex's hook review is answered "Continue without
+ * trusting". The worktree check of sessions.ts (`acceptOwnWorktreeTrust`) is not widened.
  */
 
 export const IDEAS_WORKSPACE_LABEL = 'Ideas';
@@ -34,8 +35,11 @@ export const IDEA_TOOL_HELP =
   'Shephrd makes a folder for it in the ideas folder (a fresh git repo with an IDEA.md: name, pitch, and a checklist of PRD, user flows, screens, logo & branding) and starts its own planning agent, which the user talks to on the Ideas page. ' +
   'It is not a Workspace or a Session: do not spawn one for it. Pass the description in the user\'s words; `name` only when they named it. Returns the idea id, folder and agent pane.';
 
-/** What every idea agent is told, after the idea's own description. */
-export function ideaBrief(idea: { id: string; name: string }): string {
+/**
+ * What every idea agent is told, after the idea's own description. `started`: Shephrd has already started the
+ * checklist's first item (its prompt follows the brief), so the agent gets on with it instead of waiting.
+ */
+export function ideaBrief(idea: { id: string; name: string }, opts: { started?: boolean } = {}): string {
   return [
     '---',
     `You are the planning agent for the idea "${idea.name}" in Shephrd. This folder (\`${idea.id}\`) is the idea: it is not a product repo yet, and there is no Workspace or Workspace agent above you.`,
@@ -43,16 +47,21 @@ export function ideaBrief(idea: { id: string; name: string }): string {
     ...IDEA_ITEMS.map((s) => `- ${s.label} → \`${s.path}\``),
     'docs/brief/DESCRIPTION.md holds the original description and any attached images.',
     'Shephrd gates each item on the user\'s approval: produce an item into its path, then tell the user it is ready and what to look at. Never check an item (`[x]`) yourself: the user approves it in Shephrd, which checks it. Keep the rest of IDEA.md as it is; you may refine the pitch when the user agrees.',
-    'Talk with the user here first: restate the idea in two or three lines and ask only what you need to write a good PRD. The shephrd MCP tools that report to a Workspace (report_to_workspace, report_plan) do not apply to you.',
+    opts.started
+      ? 'Shephrd has already started the first checklist item (below): restate the idea in two or three lines, then do it. Ask the user only what you cannot reasonably assume; they can redirect it from its card. The shephrd MCP tools that report to a Workspace (report_to_workspace, report_plan) do not apply to you.'
+      : 'Talk with the user here first: restate the idea in two or three lines and ask only what you need to write a good PRD. The shephrd MCP tools that report to a Workspace (report_to_workspace, report_plan) do not apply to you.',
   ].join('\n');
 }
 
-/** The first message an idea agent gets. */
-export function firstMessage(idea: { id: string; name: string }, description: string | null): string {
+/**
+ * The first message an idea agent gets. `kickoff`: the prompt of the checklist item Shephrd starts with it (one
+ * message, so it can never arrive before the brief).
+ */
+export function firstMessage(idea: { id: string; name: string }, description: string | null, kickoff: string | null = null): string {
   const intro = description?.trim()
     ? `A new idea, "${idea.name}":\n\n${description.trim()}`
     : `You are picking up the idea "${idea.name}" again. Read IDEA.md and what is under docs/ and design/ first.`;
-  return `${intro}\n\n${ideaBrief(idea)}`;
+  return `${intro}\n\n${ideaBrief(idea, { started: !!kickoff })}${kickoff ? `\n\n---\n${kickoff}` : ''}`;
 }
 
 /** The `Ideas` herdr workspace in a snapshot, if there is one. */
@@ -86,10 +95,41 @@ export function ensureIdeasWorkspace(fleet: Pick<Fleet, 'sync'>, dir: string): P
   return ensuring;
 }
 
-/** Answer the idea agent's folder-trust prompt, only for a real direct child of the ideas folder that is an idea. */
-export function acceptIdeaFolderTrust(paneId: string, root: string, dir: string) {
+/** The stamp on an idea's Codex panes (`<idea id>`): not `shephrd_idea`, which marks its planning agent. */
+export const IDEA_JOB_TOKEN = 'shephrd_idea_job';
+
+/**
+ * Whether `paneId` is a pane Shephrd started for the idea at `root`: stamped `shephrd_idea` or `shephrd_idea_job` with
+ * that idea's id, and its cwd is the idea folder (or inside it).
+ */
+export function isIdeaPane(snap: Pick<HerdrSnapshot, 'panes' | 'agents'>, paneId: string, root: string): boolean {
+  const pane = snap.panes.find((p) => p.pane_id === paneId);
+  if (!pane) return false;
+  const id = path.basename(root);
+  const tokens = { ...(pane.tokens ?? {}), ...(snap.agents.find((a) => a.pane_id === paneId)?.tokens ?? {}) };
+  if (tokens[IDEA_TOKEN] !== id && tokens[IDEA_JOB_TOKEN] !== id) return false;
+  let cwd = pane.cwd;
+  try {
+    cwd = fs.realpathSync(pane.cwd);
+  } catch {
+    return false;
+  }
+  return cwd === root || isInside(cwd, root);
+}
+
+/**
+ * Answer the startup questions of an idea's own pane (its planning agent, or a Codex job): the folder-trust screen
+ * ("Yes"/"Trust and continue") and Codex's hook review (always "Continue without trusting": never trust hooks). Ideas
+ * have no Workspace, so there is no "Needs you" card to answer them from. Only for a real direct child of the ideas
+ * folder that is an idea, and only while the pane is still one Shephrd started for it (`isIdeaPane`, checked before
+ * each answer): Codex's trust screen doesn't name the folder, so the pane's stamp and cwd stand in for it. Other folders
+ * keep `acceptOwnWorktreeTrust`, unchanged.
+ */
+export function acceptIdeaFolderTrust(paneId: string, root: string, dir: string, snapshot: () => Promise<Pick<HerdrSnapshot, 'panes' | 'agents'>> = getSnapshot) {
   if (path.dirname(root) !== dir || !ideaRoot(dir, path.basename(root))) return;
-  acceptOwnWorktreeTrust(paneId, root);
+  void answerStartupPrompts(paneId, async () => isIdeaPane(await snapshot(), paneId, root)).then((done) => {
+    if (done.length) console.log(`[ideas] ${path.basename(root)}: answered ${done.join(' and ')} on ${paneId}`);
+  });
 }
 
 
@@ -97,7 +137,7 @@ export function acceptIdeaFolderTrust(paneId: string, root: string, dir: string)
  * Start an idea's planning agent (or, with `restart`, close the running one and start a fresh one). `description` is
  * the new idea's description; omitted, the agent is told to pick the idea up from its files.
  */
-export function startIdeaAgent(fleet: Pick<Fleet, 'sync'>, id: string, opts: { description?: string | null; restart?: boolean } = {}): Promise<StartIdeaAgentResult> {
+export function startIdeaAgent(fleet: Pick<Fleet, 'sync'>, id: string, opts: { description?: string | null; restart?: boolean; kickoff?: string | null } = {}): Promise<StartIdeaAgentResult> {
   // One start per idea at a time: a second tap waits for the first and gets its agent.
   const running = starting.get(id);
   if (running) return running.then((r) => ({ ...r, started: false }));
@@ -108,7 +148,7 @@ export function startIdeaAgent(fleet: Pick<Fleet, 'sync'>, id: string, opts: { d
 
 const starting = new Map<string, Promise<StartIdeaAgentResult>>();
 
-async function startOnce(fleet: Pick<Fleet, 'sync'>, id: string, opts: { description?: string | null; restart?: boolean }): Promise<StartIdeaAgentResult> {
+async function startOnce(fleet: Pick<Fleet, 'sync'>, id: string, opts: { description?: string | null; restart?: boolean; kickoff?: string | null }): Promise<StartIdeaAgentResult> {
   const dir = ideasHome.dir();
   const root = dir ? ideaRoot(dir, id) : null;
   if (!dir || !root) throw new IdeaError(404, 'No such idea');
@@ -130,11 +170,43 @@ async function startOnce(fleet: Pick<Fleet, 'sync'>, id: string, opts: { descrip
     throw err;
   }
   acceptIdeaFolderTrust(tab.paneId, root, dir);
-  deliverWhenReady(tab.paneId, firstMessage({ id, name: idea.name }, opts.description ?? null));
+  deliverWhenReady(tab.paneId, firstMessage({ id, name: idea.name }, opts.description ?? null, opts.kickoff ?? null));
   updateStoredIdea(id, { agentPaneId: tab.paneId });
   await fleet.sync().catch(() => {});
   ideasHome.check(true);
   return { paneId: tab.paneId, tabId: tab.tabId, started: true };
+}
+
+/**
+ * What starting an idea's checklist needs from the pipeline (pipeline.ts registers it in `IdeaPipeline.start`; tests
+ * pass their own). `kickoff`: the first item's prompt, when it is a document item not yet running, and `started` to
+ * record it running on the agent that got it; null when there is nothing to kick off. `startNext`: start the first
+ * item that isn't done on an agent that is already running (`POST /ideas/:id/pipeline`).
+ */
+export interface IdeaChecklistHooks {
+  kickoff(id: string): { prompt: string; started(paneId: string): Promise<void> } | null;
+  startNext(id: string): Promise<unknown>;
+}
+export const ideaChecklist: { hooks: IdeaChecklistHooks | null } = { hooks: null };
+
+/**
+ * Start an idea's checklist: its planning agent and the first item that isn't done (the PRD for a new idea), the same
+ * run `POST /ideas/:id/pipeline` starts. A new agent gets the item's prompt in its first message (after the
+ * description and brief), so the two can't cross; an agent already running gets it from the pipeline. This is the one
+ * way an idea starts: `POST /api/ideas`, `start_idea_from_description` and the Workspace agent's tool all come here.
+ * Without a pipeline (tests, or the pipeline not started) it only starts the agent.
+ */
+export async function startIdeaChecklist(fleet: Pick<Fleet, 'sync'>, id: string, opts: { description?: string | null } = {}, hooks: IdeaChecklistHooks | null = ideaChecklist.hooks): Promise<StartIdeaAgentResult> {
+  const kick = hooks?.kickoff(id) ?? null;
+  const out = await startIdeaAgent(fleet, id, { description: opts.description ?? null, kickoff: kick?.prompt ?? null });
+  try {
+    if (kick && out.started) await kick.started(out.paneId);
+    else if (hooks) await hooks.startNext(id);
+  } catch (err) {
+    // The agent is up; the checklist can still be started from the idea (`POST /ideas/:id/pipeline`).
+    console.error(`[ideas] ${id}: the checklist did not start:`, (err as Error).message);
+  }
+  return out;
 }
 
 /** Where uploads for a new idea or an idea chat are kept (`<dataDir>/uploads/_ideas`; no herdr workspace id has `_`). */
@@ -159,7 +231,7 @@ export async function newIdea(fleet: Pick<Fleet, 'sync'>, body: unknown): Promis
   const made = await createIdea(dir, req, attachments);
   let agentError: string | null = null;
   try {
-    await startIdeaAgent(fleet, made.id, { description: made.description });
+    await startIdeaChecklist(fleet, made.id, { description: made.description });
   } catch (err) {
     const e = err as HerdrError;
     agentError = e.code === 'socket' ? `herdr isn't running, so the planning agent did not start (${e.message}). Start it later from the idea.` : e.message;
