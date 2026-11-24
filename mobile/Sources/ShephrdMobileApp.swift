@@ -27,6 +27,9 @@ struct RootView: View {
         // `-cardFixtures`: the Needs-you deck on `CardFixtures` (no server), for before/after screenshots of the cards.
         if ProcessInfo.processInfo.arguments.contains("-cardFixtures") {
             CardFixturesScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-standupFixture") {
+            // `-standupFixture [full|quiet|empty]`: the Standup sheet on `StandupFixtures` (StandupSheet.swift).
+            StandupFixtureScreen()
         } else {
             home
         }

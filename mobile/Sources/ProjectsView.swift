@@ -23,6 +23,8 @@ struct ProjectsHome: View {
     @State private var showAdd = false
     /// The "Needs you" inbox: every project, or one (the project page's strip).
     @State private var inbox: InboxScope?
+    /// A project's Standup sheet (its page's header button, or a long-press on its tile in the bar).
+    @State private var standup: StandupScope?
     /// The Overview page's navigation stack ("See all" pushes the full "Needs you" list); paging stops while pushed.
     @State private var overviewPath: [OverviewRoute] = []
     /// A tapped notification's card, for the Overview's deck (`showCard`).
@@ -66,7 +68,8 @@ struct ProjectsHome: View {
                 // The keyboard belongs to the composer: the bar steps aside rather than stacking on top of it.
                 if !keyboard {
                     ProjectBar(workspaces: list, selection: $selection, reordering: $reordering,
-                               onMove: { order = ProjectOrder.encode($0) }) { showAdd = true }
+                               onMove: { order = ProjectOrder.encode($0) },
+                               onStandup: { standup = StandupScope(workspaceId: $0) }) { showAdd = true }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -123,6 +126,11 @@ struct ProjectsHome: View {
                 InboxView(workspaceId: scope.workspaceId) { _ in inbox = nil }
             }
             .presentationBackground(Theme.sheet)
+        }
+        .sheet(item: $standup) { scope in
+            NavigationStack { StandupSheet(workspaceId: scope.workspaceId) }
+                .presentationBackground(Theme.sheet)
+                .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showAdd) {
             AddProjectSheet { id in
@@ -201,7 +209,7 @@ struct ProjectsHome: View {
                     .id(OverviewPage.id)
                     ForEach(list) { ws in
                         NavigationStack(path: path(ws.id)) {
-                            ProjectPage(workspaceId: ws.id, showAll: $showAll) { inbox = InboxScope(workspaceId: ws.id) }
+                            ProjectPage(workspaceId: ws.id, showAll: $showAll, showStandup: { standup = StandupScope(workspaceId: ws.id) }) { inbox = InboxScope(workspaceId: ws.id) }
                                 // The keyboard as container safe area (see `pager`). Inside the stack: a padding on
                                 // the `NavigationStack` itself doesn't reach the pages it hosts.
                                 .safeAreaPadding(.bottom, keyboardOverlap)
@@ -271,11 +279,14 @@ struct ProjectPage: View {
     @Binding var showAll: Bool
     /// Opens the inbox filtered to this project (the "Needs you · N" strip).
     var showInbox: () -> Void = {}
+    /// Opens this project's Standup sheet (the header's Standup button).
+    var showStandup: () -> Void = {}
     @AppStorage private var mode: ProjectMode
 
-    init(workspaceId: String, showAll: Binding<Bool>, showInbox: @escaping () -> Void = {}) {
+    init(workspaceId: String, showAll: Binding<Bool>, showStandup: @escaping () -> Void = {}, showInbox: @escaping () -> Void = {}) {
         self.workspaceId = workspaceId
         _showAll = showAll
+        self.showStandup = showStandup
         self.showInbox = showInbox
         _mode = AppStorage(wrappedValue: .chat, "projectMode.\(workspaceId)")
     }
@@ -328,6 +339,8 @@ struct ProjectPage: View {
                 }
                 .accessibilityElement(children: .combine)
             }
+            // The project's standup, one tap from its page (the Mac's Workspace header has the same button).
+            ToolbarItem(placement: .topBarLeading) { StandupButton(action: showStandup) }
             ToolbarItem(placement: .topBarTrailing) { ConnectionMenu(showAll: $showAll, inToolbar: true) }
         }
     }
@@ -479,6 +492,8 @@ struct ProjectBar: View {
     @Binding var selection: String?
     @Binding var reordering: Bool
     var onMove: ([String]) -> Void = { _ in }
+    /// A tile's long-press "Standup": that project's Standup sheet.
+    var onStandup: (String) -> Void = { _ in }
     var onAdd: () -> Void = {}
     @Environment(MobileStore.self) private var store
     /// Reorder mode: the tile under the finger, and the finger's x in the scroll content.
@@ -607,7 +622,8 @@ struct ProjectBar: View {
         }
     }
 
-    /// The plain bar's tile: a button that selects the project. Long-press for its context menu, where reordering starts.
+    /// The plain bar's tile: a button that selects the project. Long-press for its context menu: its Standup, and
+    /// Reorder Projects, where reordering starts.
     private func tile(_ ws: Workspace) -> some View {
         let selected = ws.id == selection
         return Button {
@@ -618,6 +634,7 @@ struct ProjectBar: View {
         .containerRelativeFrame(.horizontal, count: 3, spacing: 0)
         .buttonStyle(.plain)
         .contextMenu {
+            Button("Standup", systemImage: "text.badge.checkmark") { onStandup(ws.id) }
             Button("Reorder Projects", systemImage: "arrow.left.arrow.right") {
                 withAnimation(.snappy) { reordering = true }
             }

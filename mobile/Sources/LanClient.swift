@@ -298,6 +298,10 @@ final class LanClient: @unchecked Sendable {
     /// `GET /api/standups`: one standup per project (Workspace folder) across every Workspace (the Overview page). The Mac waits at
     /// most ~8 s for regenerations (inside this session's 15 s timeout); the rest arrive as SSE `standups` events.
     func standups() async throws -> [Standup] { try await send([Standup].self, "GET", "api/standups") }
+    /// `GET /api/standups?workspaceId=`: one project's standup (empty when it has nothing to report).
+    func standups(workspaceId: String) async throws -> [Standup] {
+        try await send([Standup].self, "GET", "api/standups", query: [URLQueryItem(name: "workspaceId", value: workspaceId)])
+    }
 
     /// `GET /api/workspaces/known`: repos that had a Workspace and aren't open now.
     /// `GET /api/composio`: which outside apps are connected through Composio. No key; disconnecting, the key and the

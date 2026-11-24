@@ -53,7 +53,7 @@ struct WorkspaceAgentView: View {
     }
 }
 
-/// "capacitr-app  Workspace agent   [Playbook] [Requests]" and "N sessions · M working · K need you · <agent status>".
+/// "capacitr-app  Workspace agent   [Playbook] [Standup] [Requests]" and "N sessions · M working · K need you · <agent status>".
 struct WorkspaceHeader: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
@@ -62,6 +62,8 @@ struct WorkspaceHeader: View {
     var detail: DetailColumn? = nil
     var total: CGFloat = 0
     @State private var showRequests = false
+    /// The Standup popover is open: follows `AppStore.standupFor`, so ⌘K and the sidebar can open it too.
+    @State private var showStandup = false
 
     var body: some View {
         let sessions = store.projects(in: workspace)
@@ -77,6 +79,17 @@ struct WorkspaceHeader: View {
                 Button { store.showPlaybook = true } label: { Label("Playbook", systemImage: "book.closed") }
                     .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 10, vertical: 5))
                     .help("How this Workspace agent works (⇧⌘P)")
+                Button { store.standupFor = store.standupFor == workspace.id ? nil : workspace.id } label: { Label("Standup", systemImage: "text.badge.checkmark") }
+                    .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 10, vertical: 5))
+                    .help("This Workspace's standup: done, doing, needs you, next")
+                    .popover(isPresented: $showStandup, arrowEdge: .bottom) { WorkspaceStandupPopover(workspace: workspace) }
+                    .onChange(of: store.standupFor, initial: true) { showStandup = store.standupFor == workspace.id }
+                    .onChange(of: showStandup) {
+                        // Closed by a click outside or Esc: clear it, and give the composer its focus back.
+                        guard !showStandup, store.standupFor == workspace.id else { return }
+                        store.standupFor = nil
+                        store.requestComposerFocus(force: true)
+                    }
                 Button { showRequests.toggle() } label: { Label("Requests", systemImage: "list.bullet.rectangle") }
                     .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 10, vertical: 5))
                     .popover(isPresented: $showRequests, arrowEdge: .bottom) { RequestsPopover(workspace: workspace) }

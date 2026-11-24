@@ -79,6 +79,8 @@ final class MobileStore {
     private(set) var standups: [String: Standup] = [:]
     /// A `GET /api/standups` is in flight.
     private(set) var loadingStandups = false
+    /// Projects whose own `GET /api/standups?workspaceId=` (the Standup sheet's open and Refresh) is in flight.
+    private(set) var loadingStandupFor: Set<String> = []
     /// Every idea (Ideas.swift: `GET /api/ideas` on every (re)connect, then SSE `ideas` replaces the list); nil until read.
     private(set) var ideas: [Idea]?
     /// Why an idea's planning agent didn't start (`NewIdeaResult.agentError`, or a failed Start), by idea id.
@@ -187,6 +189,7 @@ final class MobileStore {
         loadingAttention = []
         standups = [:]
         loadingStandups = false
+        loadingStandupFor = []
         ideas = nil
         ideaAgentErrors = [:]
         focus = nil
@@ -693,6 +696,22 @@ final class MobileStore {
             if isCurrent(client) { error = LanClient.Failure.unauthorized.errorDescription }
         } catch {
             // Keep the last cards; a failed refresh isn't worth a banner.
+        }
+    }
+
+    /// Re-reads one project's standup (the Standup sheet: a project page's header button, a long-press on its tile or row).
+    func loadStandup(_ workspaceId: String) async {
+        guard let client, !loadingStandupFor.contains(workspaceId) else { return }
+        loadingStandupFor.insert(workspaceId)
+        defer { if isCurrent(client) { loadingStandupFor.remove(workspaceId) } }
+        do {
+            let list = try await client.standups(workspaceId: workspaceId)
+            guard isCurrent(client) else { return }
+            standups[workspaceId] = list.first
+        } catch LanClient.Failure.unauthorized {
+            if isCurrent(client) { error = LanClient.Failure.unauthorized.errorDescription }
+        } catch {
+            // Keep the last card; the sheet shows when it was written.
         }
     }
 

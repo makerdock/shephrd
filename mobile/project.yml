@@ -61,6 +61,9 @@ targets:
       # The wordy Needs-you fixture cards, for `-cardFixtures` screenshots (Foundation only; the Mac renders them too).
       - path: ../mac/Sources/Shephrd/Models/CardFixtures.swift
         group: Shared
+      # Demo project standups, for `-standupFixture` screenshots (Foundation only; the Mac's demo and renders use them too).
+      - path: ../mac/Sources/Shephrd/Models/StandupFixtures.swift
+        group: Shared
       # When a chat transcript is at its end, for the "jump to the newest message" button (SwiftUI only).
       - path: ../mac/Sources/Shephrd/Views/Components/ScrollBottom.swift
         group: Shared
