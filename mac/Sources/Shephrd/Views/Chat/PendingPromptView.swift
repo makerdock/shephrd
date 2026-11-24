@@ -21,9 +21,16 @@ struct PendingPromptView: View {
     /// The chat's "X is asking" header row; the Needs-you card has its own header.
     var agentName: String? = nil
     /// Picks per question (option numbers), for multi-question or multi-select prompts.
-    @State private var picks: [Int: Set<Int>] = [:]
+    @State private var picks: [Int: Set<Int>]
     /// Typed answers by question; AskUserQuestion asks at most 4 at once.
     @State private var texts = Array(repeating: "", count: 4)
+
+    /// `picks` starts empty; `--render-prompts` (PromptSnapshot) passes some to show the picked state.
+    init(prompt: PendingPrompt, agentName: String? = nil, picks: [Int: Set<Int>] = [:]) {
+        self.prompt = prompt
+        self.agentName = agentName
+        _picks = State(initialValue: picks)
+    }
 
     private var sending: Bool { store.answeringPrompts.contains(prompt.id) }
     /// One tap answers it: one question, one pick.
@@ -198,9 +205,11 @@ struct PendingPromptView: View {
 struct PendingPromptBlock: View {
     var prompt: PendingPrompt
     var agentName: String
+    /// Starting picks, for `--render-prompts` only.
+    var picks: [Int: Set<Int>] = [:]
 
     var body: some View {
-        PendingPromptView(prompt: prompt, agentName: agentName)
+        PendingPromptView(prompt: prompt, agentName: agentName, picks: picks)
             .padding(14)
             .frame(maxWidth: 620, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink1))
@@ -226,7 +235,8 @@ struct PromptChip: View {
 }
 
 /// A question's option: the decision buttons' outline (PR #41), with its number, label and description. A
-/// "(Recommended)" option is tinted in the accent; a selected one is filled.
+/// "(Recommended)" option is tinted in the accent. A selected one stays on the dark surface with a faint accent tint, an
+/// accent border and an accent checkbox or number; its text keeps its normal colour.
 struct PromptOptionButton: View {
     var option: PendingPromptOption
     var selected = false
@@ -243,24 +253,26 @@ struct PromptOptionButton: View {
                     Image(systemName: selected ? "checkmark.square.fill" : "square").font(.system(size: 11))
                         .foregroundStyle(selected ? Theme.accent : Theme.textFaint)
                 } else {
-                    Text("\(option.n)").font(Theme.mono(11, .medium)).foregroundStyle(selected ? Color.white : Theme.textFaint).frame(width: 12)
+                    Text("\(option.n)").font(Theme.mono(11, .medium)).foregroundStyle(selected ? Theme.accent : Theme.textFaint).frame(width: 12)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        if recommended { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(selected ? Color.white : Theme.accent) }
-                        Text(option.label).font(Theme.font(13, .medium)).foregroundStyle(selected ? Color.white : Theme.textStrong)
+                        if recommended { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(Theme.accent) }
+                        Text(option.label).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let d = option.description {
-                        Text(d).font(Theme.font(11.5)).foregroundStyle(selected ? Color.white.opacity(0.85) : Theme.text)
+                        Text(d).font(Theme.font(11.5)).foregroundStyle(Theme.text)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(selected ? Theme.accent : (hover ? Theme.ink4 : Theme.ink2)))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(selected ? Color.clear : (recommended ? Theme.accent.opacity(0.6) : Theme.line)))
+            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(hover ? Theme.ink4 : Theme.ink2))
+            // Picked: a faint accent tint over the same surface and an accent border, never a solid fill.
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(selected ? Theme.accent.opacity(0.10) : .clear).allowsHitTesting(false))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(selected ? Theme.accent : (recommended ? Theme.accent.opacity(0.6) : Theme.line), lineWidth: selected ? 1.5 : 1))
             .contentShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
         }
         .buttonStyle(.plain)
@@ -270,7 +282,7 @@ struct PromptOptionButton: View {
 }
 
 /// A short option with nothing under it, as a compact button in a wrapping row (`layout == .buttons`): its number and
-/// label, the recommended one tinted, a picked one filled. A label too wide for the row wraps inside the button.
+/// label, the recommended one tinted, a picked one outlined in the accent on a faint accent tint. A label too wide for the row wraps inside the button.
 struct PromptCompactButton: View {
     var option: PendingPromptOption
     var selected = false
@@ -282,14 +294,16 @@ struct PromptCompactButton: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(option.n)").font(Theme.mono(10.5, .medium)).foregroundStyle(selected ? Color.white.opacity(0.8) : Theme.textFaint)
-                if recommended { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(selected ? Color.white : Theme.accent) }
-                Text(option.label).font(Theme.font(12.5, .medium)).foregroundStyle(selected ? Color.white : Theme.textStrong)
+                Text("\(option.n)").font(Theme.mono(10.5, .medium)).foregroundStyle(selected ? Theme.accent : Theme.textFaint)
+                if recommended { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(Theme.accent) }
+                Text(option.label).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(selected ? Theme.accent : (hover ? Theme.ink4 : Theme.ink2)))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(selected ? Color.clear : (recommended ? Theme.accent.opacity(0.6) : Theme.line)))
+            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(hover ? Theme.ink4 : Theme.ink2))
+            // Picked: a faint accent tint over the same surface and an accent border, never a solid fill.
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(selected ? Theme.accent.opacity(0.10) : .clear).allowsHitTesting(false))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(selected ? Theme.accent : (recommended ? Theme.accent.opacity(0.6) : Theme.line), lineWidth: selected ? 1.5 : 1))
             .contentShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
         }
         .buttonStyle(.plain)

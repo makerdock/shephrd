@@ -66,15 +66,17 @@ struct PendingPromptCard: View {
         }
     }
 
-    /// A full-width box: number (or checkbox), label and description, filled once picked.
+    /// A full-width box: number (or checkbox), label and description; once picked, an accent border, tint and checkbox.
     private func box(_ i: Int, _ q: PendingPromptQuestion, _ opt: PendingPromptOption) -> some View {
         let selected = picks[i]?.contains(opt.n) == true
         return Button { tap(i, q, opt) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 if q.multiSelect {
                     Image(systemName: selected ? "checkmark.square.fill" : "square")
+                        .foregroundStyle(selected ? Theme.accent : Theme.text3)
                 } else {
                     Text("\(opt.n)").font(.caption.monospacedDigit().weight(.semibold)).frame(width: 14)
+                        .foregroundStyle(selected ? Theme.accent : Theme.text3)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(opt.label).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
@@ -85,10 +87,15 @@ struct PendingPromptCard: View {
                 Spacer(minLength: 0)
             }
             .multilineTextAlignment(.leading)
-            .foregroundStyle(selected ? Theme.onAccent : Theme.text)
+            .foregroundStyle(Theme.text)
             .padding(.horizontal, 14).padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .background(selected ? Theme.accent : Theme.accentSoft, in: RoundedRectangle(cornerRadius: 14))
+            .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 14))
+            // Picked: a faint accent tint and an accent border on the same surface, never a solid lime fill.
+            .overlay {
+                RoundedRectangle(cornerRadius: 14).fill(Theme.accent.opacity(selected ? 0.10 : 0)).allowsHitTesting(false)
+                RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.accent, lineWidth: 1.5).opacity(selected ? 1 : 0)
+            }
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
@@ -100,14 +107,20 @@ struct PendingPromptCard: View {
         let selected = picks[i]?.contains(opt.n) == true
         return Button { tap(i, q, opt) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(opt.n)").font(.caption.monospacedDigit().weight(.semibold)).opacity(0.7)
+                Text("\(opt.n)").font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(selected ? Theme.accent : Theme.text3)
                 Text(opt.label).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
             }
             .multilineTextAlignment(.leading)
-            .foregroundStyle(selected ? Theme.onAccent : Theme.text)
+            .foregroundStyle(Theme.text)
             .padding(.horizontal, 14).padding(.vertical, 8)
             .frame(minHeight: 40)
-            .background(selected ? Theme.accent : Theme.accentSoft, in: RoundedRectangle(cornerRadius: 14))
+            .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 14))
+            // Picked: a faint accent tint and an accent border on the same surface, never a solid lime fill.
+            .overlay {
+                RoundedRectangle(cornerRadius: 14).fill(Theme.accent.opacity(selected ? 0.10 : 0)).allowsHitTesting(false)
+                RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.accent, lineWidth: 1.5).opacity(selected ? 1 : 0)
+            }
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
