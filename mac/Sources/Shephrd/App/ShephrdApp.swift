@@ -21,6 +21,8 @@ import SwiftUI
 /// `--render-decisions <dir>` renders a decision's buttons under its chat message, open and picked (own fixtures), then exits.
 /// `--render-replies <dir>` renders the reply flow (Reply, the quote above the composer, the sent reply, a Needs-you reply) off screen, then exits.
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
+/// `--render-call <dir>` renders the call screen (`CallView`) off screen along the scripted demo call, muted, ended and no-key, then exits.
+/// `--call-demo` opens only the call screen running the scripted demo call (`RealtimeCall.demo()`): no server, key or mic.
 /// `--orbs` opens only the voice orb gallery (`OrbStatesPanel`), for checking the Thinking Orbs mapping.
 /// Demo-only screenshot helpers: `--tab <n>` opens the n-th project tab, `--voice` enters voice mode, `--palette` opens ⌘K.
 /// `--playbook [workspace]` opens the Playbook sheet (on its Global tab, or on the selected Workspace's override).
@@ -29,6 +31,7 @@ struct ShephrdApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var store: AppStore
     private let orbsOnly = ProcessInfo.processInfo.arguments.contains("--orbs")
+    private let callDemo = ProcessInfo.processInfo.arguments.contains("--call-demo")
 
     init() {
         let args = ProcessInfo.processInfo.arguments
@@ -36,6 +39,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--bench-chat"), i + 2 < args.count { ChatBench.runAndExit(workspaceId: args[i + 1], out: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-orbs"), i + 1 < args.count { OrbSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-rich"), i + 1 < args.count { RichSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-call"), i + 1 < args.count { CallSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-media"), i + 1 < args.count { MediaSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-decisions"), i + 1 < args.count { DecisionSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-prompts"), i + 1 < args.count { PromptSnapshot.renderAndExit(to: args[i + 1]) }
@@ -82,6 +86,8 @@ struct ShephrdApp: App {
                     .frame(width: 900, height: 280)
                     .background(Theme.page)
                     .preferredColorScheme(.dark)
+            } else if callDemo {
+                CallDemoWindow().preferredColorScheme(.dark)
             } else {
                 RootView()
                     // The Playbook sheet: from the Workspace header, the menu (⇧⌘P) or `--playbook`.

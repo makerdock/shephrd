@@ -4,9 +4,14 @@ import SwiftUI
 /// many agents it was built from and when the project was last active, then the rolled-up summary in four sections —
 /// Done since last standup, Doing now, Needs you / blocked (amber), Next — and its PRs. Empty sections are left out.
 /// "From facts" when the summary model didn't answer (`source == "facts"`).
+/// Clicking the card's body (anything but the header and the PR chips, which keep their own clicks) starts a voice call
+/// with that Workspace's agent (`onCall` → `CallView`).
 struct ProjectStandupCard: View {
     var standup: Standup
     var workspace: Workspace?
+    /// Starts a call with this Workspace's agent; nil leaves the card without one (snapshots).
+    var onCall: (() -> Void)? = nil
+    @State private var hovering = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -22,6 +27,10 @@ struct ProjectStandupCard: View {
                         Image(systemName: "exclamationmark.circle.fill").font(.system(size: 9)).foregroundStyle(Theme.warning)
                     }
                     .fixedSize()
+                }
+                if onCall != nil {
+                    Image(systemName: "phone.fill").font(.system(size: 10.5)).foregroundStyle(hovering ? Theme.textStrong : Theme.iconFaint)
+                        .accessibilityHidden(true)
                 }
             }
             if sections.isEmpty {
@@ -48,6 +57,13 @@ struct ProjectStandupCard: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.canvas))
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(standup.needsYou ? Theme.warning.opacity(0.45) : Theme.line))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.ink5.opacity(hovering && onCall != nil ? 1 : 0)))
+        // The header (a Button, opens the agent tab) and the PR chips take their own clicks first; the rest calls.
+        .contentShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
+        .onTapGesture { onCall?() }
+        .onHover { hovering = $0 }
+        .help(onCall == nil ? "" : "Start a voice call with \(workspace?.displayName ?? standup.workspaceId)'s agent")
+        .accessibilityAction(named: "Start a voice call") { onCall?() }
     }
 
     /// "3 agents · 6m".
