@@ -73,10 +73,11 @@ private struct LiveCallView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            CallHeader(name: controller.workspaceName, elapsed: call.elapsed, onChat: { chatOpen = true })
+            CallHeader(name: controller.workspaceName, elapsed: call.elapsed, phase: phaseLabel, onChat: { chatOpen = true })
             Spacer(minLength: 8)
             CallOrb(state: orb, size: 160)
-            Text(caption.uppercased())
+            // The caption names whose line is below it (always the agent's); the call's phase is in the header.
+            Text("Workspace agent".uppercased())
                 .font(.caption.weight(.semibold)).tracking(1.2).foregroundStyle(Theme.text3)
                 .padding(.top, 18)
                 .accessibilityHidden(true)
@@ -105,11 +106,12 @@ private struct LiveCallView: View {
 
     private var orb: OrbState { CallOrb.state(call.phase, muted: call.isMuted) }
 
-    private var caption: String {
+    /// The call's phase, in the header subtitle ("Workspace agent · 00:14 · Listening").
+    private var phaseLabel: String {
         if call.isMuted { return "Muted" }
         switch call.phase {
-        case .connecting, .idle: return "Joining the call"
-        case .agentSpeaking: return "Workspace agent"
+        case .connecting, .idle: return "Joining"
+        case .agentSpeaking: return "Speaking"
         case .userSpeaking: return "Listening"
         case .thinking: return "Thinking"
         case .runningTool: return "Checking"
@@ -180,10 +182,12 @@ private struct LiveCallView: View {
     }
 }
 
-/// Chat · the Workspace's name over "Workspace agent · 03:12" with a red live dot.
+/// Chat · the Workspace's name over "Workspace agent · 03:12 · Listening" with a red live dot.
 private struct CallHeader: View {
     let name: String
     let elapsed: TimeInterval
+    /// The call's phase ("Listening", "Speaking", "Muted"…).
+    let phase: String
     var onChat: () -> Void
 
     var body: some View {
@@ -192,7 +196,8 @@ private struct CallHeader: View {
                 Text(name).font(.headline).foregroundStyle(Theme.text).lineLimit(1)
                 HStack(spacing: 6) {
                     Circle().fill(Color(rgb: 0xF2564B)).frame(width: 7, height: 7)
-                    Text("Workspace agent · \(callClock(elapsed))").font(.caption.monospacedDigit()).foregroundStyle(Theme.text2)
+                    Text("Workspace agent · \(callClock(elapsed)) · \(phase)").font(.caption.monospacedDigit()).foregroundStyle(Theme.text2)
+                        .lineLimit(1).minimumScaleFactor(0.85)
                 }
             }
             .frame(maxWidth: .infinity)
