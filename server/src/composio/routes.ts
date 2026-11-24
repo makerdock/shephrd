@@ -7,8 +7,9 @@ import { emptyServer, paneApprover, proxyMcp, type Approver } from './proxy.ts';
 import { Composio, composio } from './service.ts';
 
 /**
- * Composio routes (docs/API.md "Composio"). Localhost only, like every route; `GET /composio` is also on the LAN
- * allowlist (read-only: the phone shows connected apps). Nothing here ever returns or logs the API key.
+ * Composio routes (docs/API.md "Composio"). Localhost only, like every route; on the LAN allowlist too (the phone):
+ * `GET /composio`, `GET /composio/toolkits` (read-only) and `POST /composio/connect` (makes a sign-in link the phone
+ * opens; it changes nothing until the user signs in there). Nothing here ever returns or logs the API key.
  *
  * `/composio/mcp` is the MCP endpoint agents connect to. Who is calling is in its headers:
  * - `X-Shephrd-Agent: <workspaceId>`: a Workspace agent (it always gets the tools once a key is set);
@@ -66,6 +67,26 @@ export function composioRouter(fleet: Fleet, pending: PendingPrompts, svc: Compo
     }
   });
 
+  r.get('/composio/toolkits', async (req, res) => {
+    const q = req.query as Record<string, unknown>;
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+    try {
+      const limit = Number(q.limit);
+      res.json(await svc.toolkits({ search: str(q.search), cursor: str(q.cursor), limit: Number.isFinite(limit) ? limit : undefined }));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.delete('/composio/apps/:toolkit', async (req, res) => {
+    try {
+      await svc.disconnect(req.params.toolkit);
+      res.json(await svc.status(open()));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
   r.put('/composio/workspaces/:id', async (req, res) => {
     const on = (req.body as { sessions?: unknown } | undefined)?.sessions;
     if (typeof on !== 'boolean') return void res.status(400).json({ error: 'sessions must be true or false' });
@@ -76,7 +97,7 @@ export function composioRouter(fleet: Fleet, pending: PendingPrompts, svc: Compo
 
   r.all('/composio/mcp', async (req: Request, res: Response) => {
     const key = svc.key();
-    if (!key) return emptyServer(req, res, 'no Composio API key is set in Shephrd (Settings → Composio).');
+    if (!key) return emptyServer(req, res, 'no Composio API key is set in Shephrd (Settings → Apps, or COMPOSIO_API_KEY in ~/.shephrd/.env).');
     const approve = callerApprover(req, fleet, pending, svc);
     if (typeof approve === 'string') return emptyServer(req, res, approve);
     let mcpUrl: string;
@@ -102,6 +123,6 @@ function callerApprover(req: Request, fleet: Fleet, pending: PendingPrompts, svc
   if (typeof pane !== 'string' || !pane) return 'only Shephrd Sessions get Composio tools.';
   const o = fleet.orchestratorOf(pane);
   if (!o) return 'this pane is not a Shephrd Session.';
-  if (!svc.sessionsEnabled(o.workspaceId)) return "this Workspace's Sessions don't have Composio turned on (Settings → Composio).";
+  if (!svc.sessionsEnabled(o.workspaceId)) return "this Workspace's Sessions don't have Composio turned on (Settings → Apps).";
   return paneApprover(pending, pane);
 }

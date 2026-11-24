@@ -279,20 +279,22 @@ Session checkout, the temp dir) and a line about them in `role()`.
 
 ## Composio (composio/)
 
-Outside apps (Gmail, Slack, Linear, Notion, Google Calendar…) for the Workspace agent and, per Workspace, its Sessions,
-through Composio's Sessions MCP server, proxied so the key stays here and outward calls wait for the user. Routes and rules:
-docs/API.md "Composio". No SDK: plain `fetch`, injectable everywhere so tests never reach Composio.
+Any of Composio's 1,800+ apps (Gmail, Slack, Linear, Notion, Google Calendar, HubSpot…) for the Workspace agent and, per
+Workspace, its Sessions, through Composio's Sessions MCP server (REST v3.1), proxied so the key stays here and outward calls
+wait for the user. Routes and rules: docs/API.md "Composio". No SDK: plain `fetch`, injectable everywhere so tests never
+reach Composio.
 
 | File | Purpose |
 |---|---|
-| `src/composio/settings.ts` | `<dataDir>/composio.json` (0600): `apiKey`, `userId` (made once), `sessionWorkspaces`, the cached Composio `session` (`id`, `mcpUrl`). `apiKey()`: `COMPOSIO_API_KEY` wins over the file. |
-| `src/composio/client.ts` | `ComposioClient`: Composio's v3.1 REST API (`verify`, `createSession`, `getSession`, `link`, `connections`) with `x-api-key`; `ComposioError` (status + redacted message, never the key). `COMPOSIO_BASE_URL` overrides the host. |
-| `src/composio/service.ts` | `Composio` (+ the `composio` singleton): `setKey` (verified first), `clearKey`, `setSessions`/`sessionsEnabled`, `session()` (the saved session while Composio knows it, else a new one; one lookup in flight), `connect(slug)`, `status(workspaces)`. `FEATURED_APPS`. |
+| `src/composio/settings.ts` | `<dataDir>/composio.json` (0600): `apiKey` (set from the Mac), `userId` (made once), `sessionWorkspaces`, the cached Composio `session` (`id`, `mcpUrl`, `keyHash`, `userId`). `parseEnvFile`, `envFilePath` (`SHEPHRD_ENV_FILE` or `<dataDir>/.env`), `composioEnv` (`COMPOSIO_API_KEY` / `COMPOSIO_USER_ID` from the process env, then the env file, read on every call), `apiKey()` (process env → app key → env file), `userId()`. |
+| `src/composio/client.ts` | `ComposioClient`: v3.1 REST with `x-api-key`: `verify`, `createSession`, `getSession`, `link`, `toolkits` (the session's catalog: search, slugs filter, cursor; https logos only), `connections`, `deleteConnection`; `ComposioError` (status + redacted message, never the key). `COMPOSIO_BASE_URL` overrides the host. |
+| `src/composio/service.ts` | `Composio` (+ the `composio` singleton): `setKey` (verified first), `clearKey`, `onKeyChange`, `setSessions`/`sessionsEnabled`, `session()` (reused while key and user id match; one lookup in flight), `connect(slug)`, `toolkits`, `disconnect(toolkit)` (every connection of that app, this user's only), `connections()` (one row per app, with name and logo), `status(workspaces)`. `FEATURED_APPS`. |
+| `src/composio/agent-tools.ts` | The Workspace agent's `connect_app {app}` (catalog search → `pickToolkit` → sign-in link, or "already connected" / "no connection needed") and `list_apps {search?}`. |
 | `src/composio/gate.ts` | Pure: `classify(name, args)` → `{ask, slugs, title, detail}` and `isReadOnlySlug`. Discovery and read-only slugs pass; sends/writes, non-GET proxy calls, the remote workbench and anything unknown ask. |
 | `src/composio/proxy.ts` | `proxyMcp`: streams MCP requests to the session MCP URL with the key, holding an asking `tools/call` for an `Approver`; `emptyServer` (no tools) for callers without access; `paneApprover` (a `PendingPrompts` permission card, tool `Composio`, polled like the hook); `approvalWaitMs` (10 min, `SHEPHRD_COMPOSIO_APPROVAL_S`). |
-| `src/composio/routes.ts` | `composioRouter`: `/composio` status, key, connect, per-Workspace switch, and `/composio/mcp` (caller by `X-Shephrd-Agent` or `X-Shephrd-Pane`). `setAgentApprover`, registered by the workspace-agent routes: a Workspace agent's outward call → `WorkspaceAgent.approveOutward` (its approval card). |
+| `src/composio/routes.ts` | `composioRouter`: `/composio` status, `/composio/toolkits`, key, connect, `DELETE /composio/apps/:toolkit`, the per-Workspace switch, and `/composio/mcp` (caller by `X-Shephrd-Agent` or `X-Shephrd-Pane`). `setAgentApprover`, registered by the workspace-agent routes (which also set `composio.onKeyChange` to stop running agents): a Workspace agent's outward call → `WorkspaceAgent.approveOutward`. |
 | `src/composio/agent-config.ts` | `composioMcpServer(workspaceId)`: the Workspace agent's `mcpServers.composio` (local proxy URL, `X-Shephrd-Agent`), only with a key. |
-| `src/composio/composio.test.ts` | Gate, settings (0600, env), service and the proxy end to end through `http/guard.ts`, with Composio faked. |
+| `src/composio/composio.test.ts` | Gate, settings (0600, env, `~/.shephrd/.env`), service (catalog, connect, disconnect, session reuse), agent tools, the LAN allowlist, and the proxy end to end through `http/guard.ts`, with Composio faked. |
 
 ## Phone access (lan/)
 

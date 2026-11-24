@@ -23,7 +23,7 @@ struct WorkspacesView: View {
                 .tint(.primary)
                 .listRowBackground(Theme.surface1)
             }
-            ConnectedAppsSection(status: composio)
+            ConnectedAppsSection(status: composio) { await loadComposio() }
         }
         .scrollContentBackground(.hidden)
         .background(Theme.sheet)
@@ -40,7 +40,7 @@ struct WorkspacesView: View {
         .task { await loadComposio() }
     }
 
-    /// Connected apps (read-only). An older server without Composio, or no network, just leaves the section out.
+    /// Connected apps (Composio). An older server without Composio, or no network, just leaves the section out.
     private func loadComposio() async {
         guard let client = store.client else { return }
         composio = try? await client.composio()
@@ -155,43 +155,3 @@ struct AgentStatusText: View {
     }
 }
 
-/// Outside apps connected through Composio, read-only: which are connected, and which Workspaces' Sessions may use
-/// them. Connecting an app and the switches are on the Mac (Settings → Apps).
-private struct ConnectedAppsSection: View {
-    let status: ComposioStatus?
-
-    var body: some View {
-        if let s = status {
-            Section {
-                if !s.configured {
-                    Text("Not set up. Add a Composio API key on your Mac in Settings → Apps.").font(.footnote).foregroundStyle(Theme.text2)
-                } else {
-                    ForEach(s.apps) { app in
-                        HStack {
-                            Text(app.name).foregroundStyle(Theme.text)
-                            Spacer()
-                            if app.connected { Pill(text: "Connected", color: Theme.done, systemImage: "checkmark") }
-                            else { Text("Not connected").font(.caption).foregroundStyle(Theme.text3) }
-                        }
-                    }
-                    ForEach(s.otherConnections) { c in
-                        HStack {
-                            Text(c.toolkit).foregroundStyle(Theme.text)
-                            Spacer()
-                            Text(c.isActive ? "Connected" : c.status.capitalized).font(.caption).foregroundStyle(c.isActive ? Theme.done : Theme.text3)
-                        }
-                    }
-                    let on = s.workspaces.filter(\.sessions).map(\.name)
-                    Text(on.isEmpty ? "Only the Workspace agents can use them." : "The Workspace agents, and Sessions in \(on.joined(separator: ", ")).")
-                        .font(.caption).foregroundStyle(Theme.text2)
-                    if let err = s.error { Label(err, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Palette.warning) }
-                }
-            } header: {
-                Text("Connected apps")
-            } footer: {
-                Text("Connect apps on your Mac (Settings → Apps). Sending anything waits for your OK on a Needs-you card.")
-            }
-            .listRowBackground(Theme.surface1)
-        }
-    }
-}

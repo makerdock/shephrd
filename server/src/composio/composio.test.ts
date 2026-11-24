@@ -19,6 +19,9 @@ const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-compo
 process.env.SHEPHRD_DATA_DIR = tmp;
 delete process.env.COMPOSIO_API_KEY;
 const { classify, isReadOnlySlug } = await import('./gate.ts');
+const { parseEnvFile } = await import('./settings.ts');
+const { connectAppTool, listAppsTool, pickToolkit } = await import('./agent-tools.ts');
+const { isAllowed } = await import('../lan/app.ts');
 const { readSettings, apiKey } = await import('./settings.ts');
 const { Composio } = await import('./service.ts');
 const { composioRouter, setAgentApprover } = await import('./routes.ts');
@@ -35,6 +38,11 @@ type Call = { url: string; method: string; headers: Record<string, string>; body
 function fakeComposio() {
   const calls: Call[] = [];
   let sessions = 0;
+  const accounts = [
+    { id: 'ca_1', toolkit: { slug: 'gmail' }, status: 'ACTIVE', created_at: '2026-11-01T10:00:00Z' },
+    { id: 'ca_2', toolkit: { slug: 'slack' }, status: 'INITIATED', created_at: '2026-11-02T10:00:00Z' },
+    { id: 'ca_3', toolkit: { slug: 'slack' }, status: 'INITIALIZING', created_at: '2026-11-03T10:00:00Z' },
+  ];
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
@@ -56,18 +64,36 @@ function fakeComposio() {
     }
     if (u.pathname === '/api/v3.1/tool_router/session/trs_fake') return json(200, { session_id: 'trs_fake', mcp: { type: 'http', url: MCP_URL } });
     if (u.pathname === '/api/v3.1/tool_router/session/trs_fake/link') return json(201, { redirect_url: `https://connect.composio.dev/link/${(body as { toolkit: string }).toolkit}` });
+    if (u.pathname === '/api/v3.1/tool_router/session/trs_fake/toolkits') {
+      const search = (u.searchParams.get('search') ?? '').toLowerCase();
+      const only = u.searchParams.get('toolkits')?.split(',');
+      const items = CATALOG.filter((t) => (!search || t.slug.includes(search) || t.name.toLowerCase().includes(search)) && (!only || only.includes(t.slug))).map((t) => ({
+        ...t,
+        connected_account: accounts.find((a) => a.toolkit.slug === t.slug && a.status === 'ACTIVE') ? { id: accounts.find((a) => a.toolkit.slug === t.slug)!.id, status: 'ACTIVE' } : null,
+      }));
+      return json(200, { items, next_cursor: null, total_items: items.length, total_pages: 1, current_page: 1 });
+    }
+    if (u.pathname.startsWith('/api/v3.1/connected_accounts/') && init?.method === 'DELETE') {
+      const id = u.pathname.split('/').pop();
+      const i = accounts.findIndex((a) => a.id === id);
+      if (i < 0) return json(404, { error: { message: 'not found' } });
+      accounts.splice(i, 1);
+      return json(200, { success: true });
+    }
     if (u.pathname === '/api/v3.1/connected_accounts') {
-      return json(200, {
-        items: [
-          { id: 'ca_1', toolkit: { slug: 'gmail' }, status: 'ACTIVE', created_at: '2026-11-01T10:00:00Z' },
-          { id: 'ca_2', toolkit: { slug: 'slack' }, status: 'INITIATED', created_at: '2026-11-02T10:00:00Z' },
-        ],
-      });
+      return json(200, { items: accounts });
     }
     return json(404, { error: { message: 'not found' } });
   }) as typeof fetch;
-  return { fetchImpl, calls, sessions: () => sessions };
+  return { fetchImpl, calls, accounts, sessions: () => sessions };
 }
+
+const CATALOG = [
+  { slug: 'gmail', name: 'Gmail', is_no_auth: false, composio_managed_auth_schemes: ['OAUTH2'], meta: { logo: 'https://logos.composio.dev/gmail.png', description: 'Email by Google' } },
+  { slug: 'hubspot', name: 'HubSpot', is_no_auth: false, composio_managed_auth_schemes: ['OAUTH2'], meta: { logo: 'https://logos.composio.dev/hubspot.png', description: 'CRM' } },
+  { slug: 'slack', name: 'Slack', is_no_auth: false, composio_managed_auth_schemes: ['OAUTH2'], meta: { logo: 'http://insecure.example/slack.png', description: 'Chat' } },
+  { slug: 'hackernews', name: 'Hacker News', is_no_auth: true, composio_managed_auth_schemes: [], meta: { logo: 'https://logos.composio.dev/hn.png', description: 'News' } },
+];
 
 const resetSettings = () => fs.rmSync(path.join(tmp, 'composio.json'), { force: true });
 
@@ -132,7 +158,14 @@ describe('settings and service', () => {
     assert.equal(s.keySource, 'file');
     assert.equal(s.apps.find((a) => a.slug === 'gmail')?.connected, true);
     assert.equal(s.apps.find((a) => a.slug === 'slack')?.connected, false, 'INITIATED is not connected');
-    assert.equal(s.connections.length, 2);
+    assert.equal(s.connections.length, 2, 'one row per app');
+    const gmail = s.connections.find((c) => c.toolkit === 'gmail')!;
+    assert.equal(gmail.name, 'Gmail');
+    assert.equal(gmail.logo, 'https://logos.composio.dev/gmail.png');
+    const slack = s.connections.find((c) => c.toolkit === 'slack')!;
+    assert.equal(slack.id, 'ca_3', 'the newest pending attempt');
+    assert.equal(slack.logo, null, 'only https logos');
+    assert.equal(s.envFile, path.join(tmp, '.env'));
     assert.ok(!JSON.stringify(s).includes(KEY));
     const listed = f.calls.find((c) => c.url.includes('/connected_accounts'))!;
     assert.match(listed.url, new RegExp(`user_ids=${s.userId}`));
@@ -148,6 +181,84 @@ describe('settings and service', () => {
     const created = f.calls.find((c) => c.url.endsWith('/tool_router/session'))!;
     assert.equal((created.body as { user_id: string }).user_id, readSettings().userId);
     await assert.rejects(svc.connect('../etc'), /slug/);
+  });
+
+  it('~/.shephrd/.env: the key and user id are read from it; the app key wins over it, the process env over both', async () => {
+    const f = fakeComposio();
+    const envFile = path.join(tmp, '.env');
+    fs.writeFileSync(envFile, `# shephrd\nOTHER_SECRET=nope\nexport COMPOSIO_API_KEY="${KEY}"\nCOMPOSIO_USER_ID=shephrd-fromfile # mine\n`);
+    try {
+      assert.deepEqual(parseEnvFile(fs.readFileSync(envFile, 'utf8'), ['COMPOSIO_API_KEY', 'COMPOSIO_USER_ID']), { COMPOSIO_API_KEY: KEY, COMPOSIO_USER_ID: 'shephrd-fromfile' });
+      const svc = new Composio(f.fetchImpl, {});
+      const s = await svc.status();
+      assert.equal(s.configured, true);
+      assert.equal(s.keySource, 'env-file');
+      assert.equal(s.userId, 'shephrd-fromfile');
+      assert.throws(() => svc.clearKey(), /\.env/);
+      await svc.connect('gmail');
+      const created = f.calls.find((c) => c.url.endsWith('/tool_router/session'))!;
+      assert.equal((created.body as { user_id: string }).user_id, 'shephrd-fromfile');
+      await svc.setKey(KEY);
+      assert.equal((await svc.status()).keySource, 'file');
+      svc.clearKey();
+      assert.equal((await svc.status()).keySource, 'env-file', 'removing the app key falls back to the env file');
+      assert.equal(apiKey(readSettings(), { COMPOSIO_API_KEY: 'ak_' + 'processenvprocessenv' }).source, 'env');
+    } finally {
+      fs.rmSync(envFile, { force: true });
+    }
+  });
+
+  it('a cached session is only reused with the same user id', async () => {
+    const f = fakeComposio();
+    await new Composio(f.fetchImpl, {}).setKey(KEY);
+    await new Composio(f.fetchImpl, {}).session();
+    await new Composio(f.fetchImpl, {}).session();
+    assert.equal(f.sessions(), 1);
+    await new Composio(f.fetchImpl, { COMPOSIO_USER_ID: 'someone-else' }).session();
+    assert.equal(f.sessions(), 2);
+  });
+
+  it('catalog search and disconnect (every connection of that app, only this user\'s)', async () => {
+    const f = fakeComposio();
+    const svc = new Composio(f.fetchImpl, {});
+    await svc.setKey(KEY);
+    const page = await svc.toolkits({ search: 'hub' });
+    assert.deepEqual(page.items.map((t) => t.slug), ['hubspot']);
+    assert.deepEqual(page.items[0]!.authSchemes, ['OAUTH2']);
+    assert.equal(page.items[0]!.connection, null);
+    assert.equal((await svc.toolkits({ search: 'gmail' })).items[0]!.connection?.status, 'ACTIVE');
+    assert.equal(await svc.disconnect('slack'), 2);
+    assert.deepEqual(f.accounts.map((a) => a.id), ['ca_1']);
+    await assert.rejects(svc.disconnect('notion'), /No notion connection/);
+    await assert.rejects(svc.disconnect('../x'), /slug/);
+  });
+
+  it("the Workspace agent's connect_app / list_apps", async () => {
+    const f = fakeComposio();
+    const svc = new Composio(f.fetchImpl, {});
+    assert.match(await connectAppTool.run(svc, { app: 'gmail' }), /not set up/);
+    await svc.setKey(KEY);
+    const hub = JSON.parse(await connectAppTool.run(svc, { app: 'HubSpot' }));
+    assert.equal(hub.url, 'https://connect.composio.dev/link/hubspot');
+    assert.match(hub.reply, /\[Connect HubSpot\]\(https:\/\/connect\.composio\.dev\/link\/hubspot\)/);
+    assert.equal(JSON.parse(await connectAppTool.run(svc, { app: 'Gmail' })).status, 'already connected');
+    assert.equal(JSON.parse(await connectAppTool.run(svc, { app: 'hacker news' })).status, 'no connection needed');
+    assert.match(await connectAppTool.run(svc, { app: 'zzzz' }), /No Composio app matches/);
+    const listed = JSON.parse(await listAppsTool.run(svc, {}));
+    assert.deepEqual(listed.map((x: { slug: string; status: string }) => `${x.slug}:${x.status}`), ['gmail:connected', 'slack:pending (INITIALIZING)']);
+    assert.equal(JSON.parse(await listAppsTool.run(svc, { search: 'gmail' })).apps[0].connected, true);
+    const items = [{ slug: 'googlecalendar', name: 'Google Calendar' }, { slug: 'google', name: 'Google' }] as never[];
+    assert.equal(pickToolkit('Google Calendar', items)?.slug, 'googlecalendar');
+    assert.equal(pickToolkit('google', items)?.slug, 'google');
+  });
+
+  it('the phone may read the catalog and make a sign-in link, but not disconnect or change the key', () => {
+    assert.equal(isAllowed('GET', '/api/composio'), true);
+    assert.equal(isAllowed('GET', '/api/composio/toolkits'), true);
+    assert.equal(isAllowed('POST', '/api/composio/connect'), true);
+    assert.equal(isAllowed('DELETE', '/api/composio/apps/gmail'), false);
+    assert.equal(isAllowed('PUT', '/api/composio/key'), false);
+    assert.equal(isAllowed('POST', '/api/composio/mcp'), false);
   });
 
   it("the Workspace agent's MCP entry: the local proxy, only with a key, and no key in it", () => {
@@ -296,6 +407,13 @@ describe('MCP proxy, end to end through the guard', () => {
       { id: 'w1', name: 'Mail repo', sessions: true },
       { id: 'w2', name: 'Other repo', sessions: false },
     ]);
+    const cat = (await (await fetch(`http://127.0.0.1:${port}/api/composio/toolkits?search=hub`)).json()) as { items: { slug: string }[] };
+    assert.deepEqual(cat.items.map((t) => t.slug), ['hubspot']);
+    const noGuard = await fetch(`http://127.0.0.1:${port}/api/composio/apps/slack`, { method: 'DELETE' });
+    assert.equal(noGuard.status, 403);
+    const del = await fetch(`http://127.0.0.1:${port}/api/composio/apps/slack`, { method: 'DELETE', headers: { 'X-Shephrd': '1' } });
+    assert.equal(del.status, 200);
+    assert.ok(!((await del.json()) as ComposioStatus).connections.some((c) => c.toolkit === 'slack'));
     const bad = await fetch(`http://127.0.0.1:${port}/api/composio/workspaces/zz`, { method: 'PUT', headers: { 'content-type': 'application/json', 'X-Shephrd': '1' }, body: '{"sessions":true}' });
     assert.equal(bad.status, 404);
   });

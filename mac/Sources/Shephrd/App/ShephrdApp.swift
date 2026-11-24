@@ -50,7 +50,10 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-overview"), i + 1 < args.count { OverviewSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-outcome-cards"), i + 1 < args.count { OutcomeCardsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-phone-access"), i + 1 < args.count { PhoneAccessSnapshot.renderAndExit(to: args[i + 1]) }
-        if let i = args.firstIndex(of: "--render-composio"), i + 1 < args.count { ComposioSnapshot.renderAndExit(to: args[i + 1], demo: args.contains("--demo")) }
+        if let i = args.firstIndex(of: "--render-composio"), i + 1 < args.count {
+            let search = args.firstIndex(of: "--search").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? ""
+            ComposioSnapshot.renderAndExit(to: args[i + 1], demo: args.contains("--demo"), search: search)
+        }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-server-switcher"), i + 1 < args.count {
             let pair = args.firstIndex(of: "--pair").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }

@@ -1,4 +1,7 @@
 import type { ComposioConnection } from '@shephrd/shared';
+
+/** A connection as Composio lists it (no app name or logo). */
+export type RawConnection = Omit<ComposioConnection, 'name' | 'logo'>;
 import { redact } from '../redact.ts';
 
 /**
@@ -9,7 +12,9 @@ import { redact } from '../redact.ts';
  * - Sessions (formerly Tool Router): `POST /tool_router/session` makes one for a user id and returns its MCP URL; the
  *   session persists on Composio's side, so Shephrd makes one per user and reuses it (`GET /tool_router/session/:id`).
  * - `POST /tool_router/session/:id/link` → Composio's hosted OAuth page for one toolkit (`redirect_url`).
- * - `GET /connected_accounts?user_ids=…` → the user's connections.
+ * - `GET /connected_accounts?user_ids=…` → the user's connections; `DELETE /connected_accounts/:id` disconnects one.
+ * - `GET /tool_router/session/:id/toolkits?search=…` → the whole toolkit catalog (1,800+), searchable, with the session
+ *   user's connection on each.
  *
  * `fetch` is injectable so tests never reach Composio (`COMPOSIO_BASE_URL` points it elsewhere too).
  */
@@ -42,7 +47,7 @@ export class ComposioClient {
     return { 'x-api-key': key };
   }
 
-  private async call<T>(method: 'GET' | 'POST', p: string, body?: unknown, timeoutMs = 15_000): Promise<T> {
+  private async call<T>(method: 'GET' | 'POST' | 'DELETE', p: string, body?: unknown, timeoutMs = 15_000): Promise<T> {
     let res: Response;
     try {
       res = await this.fetchImpl(`${this.base}/api/v3.1${p}`, {
@@ -101,8 +106,45 @@ export class ComposioClient {
     return r.redirect_url;
   }
 
+  /**
+   * One page of the toolkit catalog as the session's user sees it: `search` matches name, slug or description; `slugs`
+   * narrows to those toolkits. Up to 50 per page; `cursor` is Composio's opaque `next_cursor`.
+   */
+  async toolkits(sessionId: string, opts: { search?: string; slugs?: string[]; cursor?: string; limit?: number } = {}): Promise<{ items: SessionToolkit[]; nextCursor: string | null; total: number }> {
+    const q = new URLSearchParams({ limit: String(Math.min(Math.max(opts.limit ?? 30, 1), 50)) });
+    if (opts.search?.trim()) q.set('search', opts.search.trim().slice(0, 100));
+    if (opts.slugs?.length) q.set('toolkits', opts.slugs.join(','));
+    if (opts.cursor) q.set('cursor', opts.cursor);
+    const r = await this.call<{ items?: RawSessionToolkit[]; next_cursor?: string | null; total_items?: number }>(
+      'GET',
+      `/tool_router/session/${encodeURIComponent(sessionId)}/toolkits?${q}`,
+      undefined,
+      10_000,
+    );
+    return {
+      items: (r.items ?? []).filter((i) => i.slug).map((i) => ({
+        slug: i.slug!,
+        name: i.name || i.slug!,
+        logo: typeof i.meta?.logo === 'string' && i.meta.logo.startsWith('https://') ? i.meta.logo : null,
+        description: i.meta?.description ?? null,
+        authSchemes: i.composio_managed_auth_schemes ?? [],
+        noAuth: i.is_no_auth === true,
+        connection: i.connected_account && typeof i.connected_account === 'object' && typeof i.connected_account.id === 'string'
+          ? { id: i.connected_account.id, status: typeof i.connected_account.status === 'string' ? i.connected_account.status : 'ACTIVE' }
+          : null,
+      })),
+      nextCursor: r.next_cursor ?? null,
+      total: r.total_items ?? 0,
+    };
+  }
+
+  /** Deletes a connected account (Composio stops using it; the app's own grant is left to the provider). */
+  async deleteConnection(id: string): Promise<void> {
+    await this.call('DELETE', `/connected_accounts/${encodeURIComponent(id)}`);
+  }
+
   /** Every connection of `userId` (first 100). */
-  async connections(userId: string): Promise<ComposioConnection[]> {
+  async connections(userId: string): Promise<RawConnection[]> {
     const r = await this.call<{ items?: { id?: string; toolkit?: { slug?: string }; status?: string; created_at?: string; is_disabled?: boolean }[] }>(
       'GET',
       `/connected_accounts?user_ids=${encodeURIComponent(userId)}&limit=100`,
@@ -116,4 +158,24 @@ export class ComposioClient {
         return { id: i.id!, toolkit: i.toolkit!.slug!, status: i.status ?? 'UNKNOWN', createdAt: Number.isFinite(at) ? at : null };
       });
   }
+}
+
+type RawSessionToolkit = {
+  slug?: string;
+  name?: string;
+  is_no_auth?: boolean;
+  composio_managed_auth_schemes?: string[];
+  meta?: { logo?: string; description?: string };
+  connected_account?: { id?: unknown; status?: unknown } | null;
+};
+
+/** A toolkit in the session's catalog. */
+export interface SessionToolkit {
+  slug: string;
+  name: string;
+  logo: string | null;
+  description: string | null;
+  authSchemes: string[];
+  noAuth: boolean;
+  connection: { id: string; status: string } | null;
 }

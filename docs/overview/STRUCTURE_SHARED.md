@@ -72,8 +72,9 @@ Swift mirror: `ServerInfo` in `mac/…/Models/Lan.swift`.
 
 Outside apps through Composio (docs/API.md "Composio"), re-exported from `index.ts`: `ComposioStatus` (`GET /api/composio`,
 also read-only on the LAN listener: `configured`, `keySource`, `userId`, `apps: ComposioApp[]` featured with `connected`,
-`connections: ComposioConnection[]`, `workspaces: ComposioWorkspace[]` with `sessions`, `error`), `ComposioKeyRequest`,
-`ComposioConnectRequest` / `ComposioConnectResponse` (`redirectUrl`), `ComposioWorkspaceRequest`. None carries the API key.
+`connections: ComposioConnection[]`, `workspaces: ComposioWorkspace[]` with `sessions`, `error`), `ComposioToolkit` / `ComposioToolkitPage` (`GET /api/composio/toolkits`: the catalog with `authSchemes`, `noAuth`,
+`connection`), `ComposioKeyRequest`, `ComposioConnectRequest` / `ComposioConnectResponse` (`redirectUrl`),
+`ComposioWorkspaceRequest`. `ComposioStatus` also has `envFile` and `keySource: 'env-file'`; connections carry `name`/`logo`. None carries the API key.
 The Swift mirror is `mac/…/Models/Composio.swift`, compiled into both the Mac app and the iOS app.
 
 ## shephrd.ts

@@ -177,9 +177,21 @@ final class LanClient: @unchecked Sendable {
     func standups() async throws -> [Standup] { try await send([Standup].self, "GET", "api/standups") }
 
     /// `GET /api/workspaces/known`: repos that had a Workspace and aren't open now.
-    /// `GET /api/composio` (read-only on the LAN listener): which outside apps are connected through Composio. No key,
-    /// no connect links: connecting and the per-Workspace switches stay on the Mac (Settings → Apps).
+    /// `GET /api/composio`: which outside apps are connected through Composio. No key; disconnecting, the key and the
+    /// per-Workspace switches stay on the Mac (Settings → Apps).
     func composio() async throws -> ComposioStatus { try await send(ComposioStatus.self, "GET", "api/composio") }
+
+    /// `GET /api/composio/toolkits`: Composio's catalog (1,800+ apps), searched, with your connection on each.
+    func composioToolkits(search: String) async throws -> ComposioToolkitPage {
+        var q = [URLQueryItem(name: "limit", value: "30")]
+        if !search.isEmpty { q.append(URLQueryItem(name: "search", value: search)) }
+        return try await send(ComposioToolkitPage.self, "GET", "api/composio/toolkits", query: q)
+    }
+
+    /// `POST /api/composio/connect`: Composio's hosted sign-in page for one app, opened in Safari.
+    func composioConnect(_ toolkit: String) async throws -> ComposioConnectResponse {
+        try await send(ComposioConnectResponse.self, "POST", "api/composio/connect", body: ComposioConnectRequest(toolkit: toolkit))
+    }
 
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "api/workspaces/known") }
 
