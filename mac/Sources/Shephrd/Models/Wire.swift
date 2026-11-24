@@ -314,9 +314,19 @@ struct Monogram: Hashable, Sendable {
     }
 }
 
+/// Shephrd starting herdr itself because no herdr server answered (`HerdrStart` in packages/shared).
+struct HerdrStart: Codable, Hashable, Sendable {
+    /// `starting` while Shephrd waits for the new server to answer, `failed` when it didn't.
+    var state: String
+    var message: String?
+    var at: Double
+}
+
 struct FleetState: Codable, Hashable, Sendable {
     var herdrConnected: Bool
     var herdrVersion: String?
+    /// nil when Shephrd isn't starting herdr (it is up, or was never down); absent from older servers.
+    var herdrStart: HerdrStart? = nil
     @DefaultEmpty var workspaces: [Workspace] = []
     var updatedAt: Double?
 
