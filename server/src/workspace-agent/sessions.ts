@@ -17,6 +17,7 @@ import { markActed, stillRunning } from './phase.ts';
 import { recordClosed, setWorktreeKept } from './archive.ts';
 import type { Activity } from './activity.ts';
 import { askHaiku } from './cheap-model.ts';
+import { launchArgs, rolePreamble, setupWarning } from '../hierarchy/harness.ts';
 import { CLOUD_FOOTER, closeCloud, cloudActed, spawnCloud } from '../cloud/session.ts';
 import { originDefault, originRepo } from '../cloud/repo.ts';
 
@@ -100,18 +101,32 @@ export async function startWhenShellReady(paneId: string, kind: TabAgentKind | s
 }
 
 /**
- * Claude Code asks whether to trust a folder it hasn't seen, and a Session's worktree is always new. It is a checkout of
- * your own repo that Shephrd just made, so its prompt is answered "Yes" — only when the prompt names that exact path.
- * (herdr's `trust_repository` is herdr's own repo trust and doesn't reach Claude Code.) Watches for 60 s.
+ * The folder-trust menus, by harness: the options as listed and which one trusts. Claude Code: "No, exit" / "Yes, I
+ * trust this folder"; Codex: "Trust and continue" / "Quit"; Devin: "Yes, trust" / "No, exit".
+ */
+const TRUST_MENUS: { labels: string[]; yes: number }[] = [
+  { labels: ['No, exit', 'Yes, I trust this folder'], yes: 1 },
+  { labels: ['Trust and continue', 'Quit'], yes: 0 },
+  { labels: ['Yes, trust', 'No, exit'], yes: 0 },
+];
+/** The question each harness asks: Claude Code and Codex "trust this folder", Devin "trust the authors of this directory". */
+const TRUST_QUESTION = /trust this folder|trust the authors of this directory/i;
+
+/**
+ * Claude Code, Codex and Devin ask whether to trust a folder they haven't seen, and a Session's worktree is always new. It is
+ * a checkout of your own repo that Shephrd just made, so its prompt is answered "Yes" — only when the prompt names that
+ * exact path. (herdr's `trust_repository` is herdr's own repo trust and doesn't reach the agent.) Watches for 60 s.
+ * Codex's other startup question (reviewing new hooks) is the user's to answer and is left on screen.
  */
 export function acceptOwnWorktreeTrust(paneId: string, worktreePath: string) {
   const deadline = Date.now() + 60_000;
   const tick = async () => {
     const screen = await readPane(paneId, 40).catch(() => '');
-    if (/trust this folder/i.test(screen) && screen.includes(worktreePath.split('/').slice(-1)[0]!) && screen.replace(/\s+/g, '').includes(worktreePath.replace(/\s+/g, ''))) {
-      const where = locateOptions(screen, ['No, exit', 'Yes, I trust this folder']);
-      if (where) {
-        const d = 1 - where.cursor;
+    if (TRUST_QUESTION.test(screen) && screen.includes(worktreePath.split('/').slice(-1)[0]!) && screen.replace(/\s+/g, '').includes(worktreePath.replace(/\s+/g, ''))) {
+      const menu = TRUST_MENUS.map((m) => ({ m, where: locateOptions(screen, m.labels) })).find((x) => x.where);
+      if (menu?.where) {
+        const { m, where } = menu;
+        const d = m.yes - where.cursor;
         await sendKeys(paneId, [...Array(Math.abs(d)).fill(d > 0 ? 'down' : 'up'), 'enter']).catch(() => {});
         return;
       }
@@ -196,7 +211,7 @@ export async function spawnSession(
     req = existing ?? newRequest(ws.id, opts.request, opts.prompt);
     tab = await createTab(ws.id, cwd, opts.title.slice(0, 48));
     await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, ...(branch ? { [BRANCH_TOKEN]: branch } : {}) });
-    await startWhenShellReady(tab.paneId, kind, freeAgentName(kind, await getSnapshot()));
+    await startWhenShellReady(tab.paneId, kind, freeAgentName(kind, await getSnapshot()), launchArgs(kind));
   } catch (err) {
     // Leave nothing half-made behind: the tab and the new (empty) worktree and branch go, and a new request is cancelled.
     if (tab) await closeTab(tab.tabId).catch(() => {});
@@ -211,7 +226,8 @@ export async function spawnSession(
     throw err;
   }
   if (branch) acceptOwnWorktreeTrust(tab.paneId, cwd);
-  deliverWhenReady(tab.paneId, `${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`);
+  // Codex, OpenCode and Devin have no SessionStart hook telling them they are a Shephrd Project agent: the brief does.
+  deliverWhenReady(tab.paneId, `${rolePreamble(kind, ws.name)}${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`);
   req.prompt ??= opts.prompt;
   req.kind = opts.kind;
   req.outcome = outcome;
@@ -224,7 +240,7 @@ export async function spawnSession(
     workspaceId: ws.id,
     text: `${opts.kind === 'bug' ? 'Bug' : 'Feature'} Session "${opts.title}" (outcome ${outcome}; ${branch ?? 'primary checkout, no commits yet'}, ${tab.tabId}) started for request ${req.id}: ${opts.request}`,
   });
-  return { orchestratorId: tab.tabId, paneId: tab.paneId, herdrWorkspaceId: ws.id, branch, path: cwd, requestId: req.id, kind: opts.kind, outcome, worktree: !!branch, runner: 'local' };
+  return { orchestratorId: tab.tabId, paneId: tab.paneId, herdrWorkspaceId: ws.id, branch, path: cwd, requestId: req.id, kind: opts.kind, outcome, worktree: !!branch, runner: 'local', warning: setupWarning(kind) };
 }
 
 /**
@@ -361,7 +377,8 @@ export async function closeSession(
     name: o.name,
     orchestratorId: o.id,
     agentKind: lead?.kind ?? 'claude',
-    agentSessionId: lead?.sessionId ?? null,
+    // herdr reports no session id for every harness (Devin's integration may be missing): the transcript reader's.
+    agentSessionId: lead?.sessionId ?? (lead ? fleet.transcriptSessionOf(lead.paneId) : null),
     cwd,
     branch: o.session?.branch ?? null,
     isWorktree,

@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { ToolDetail } from '@shephrd/shared';
 
 /**
- * Structured detail for a tool call, from its input (Claude Code and OpenCode tool names both), so the app can render
+ * Structured detail for a tool call, from its input (Claude Code, OpenCode, Devin and Codex tool names), so the app can render
  * a diff, a todo list, a shell card or a file link instead of a one-line hint. Modeled on ovis's per-tool renderers
  * (github.com/devswha/ovis, `src/components/ChatView.tsx` `ToolInputView`). Text is trimmed to keep messages small.
  */
@@ -19,8 +19,17 @@ export function toolDetail(name: string, input: Record<string, unknown> | undefi
     return { kind: 'mcp', server, tool: rest.join('__'), input: cap(JSON.stringify(input), 600) };
   }
   switch (n) {
+    // Devin's MCP bridge: one tool for every server.
+    case 'mcp_call_tool':
+      return { kind: 'mcp', server: str(input.server_name) ?? '', tool: str(input.tool_name) ?? '', input: input.arguments ? cap(JSON.stringify(input.arguments), 600) : null };
     case 'bash':
-      return { kind: 'shell', command: cap(str(input.command) ?? '', 2000), description: str(input.description), output: null };
+    case 'exec': // Devin
+    case 'shell': // Codex (legacy rollouts)
+    case 'exec_command': {
+      const cmd = input.command ?? input.cmd;
+      const command = Array.isArray(cmd) ? cmd.map(String).join(' ') : str(cmd) ?? '';
+      return { kind: 'shell', command: cap(command, 2000), description: str(input.description), output: null };
+    }
     case 'edit':
     case 'multiedit': {
       if (!file) return undefined;
@@ -35,7 +44,9 @@ export function toolDetail(name: string, input: Record<string, unknown> | undefi
       return file ? { kind: 'read', file, line: typeof input.offset === 'number' ? input.offset : null } : undefined;
     case 'grep':
     case 'glob':
+    case 'find_file_by_name': // Devin
       return { kind: 'search', pattern: str(input.pattern) ?? '', path: str(input.path) };
+    case 'todo_write': // Devin
     case 'todowrite': {
       const todos = Array.isArray(input.todos) ? (input.todos as Record<string, unknown>[]) : [];
       return {
@@ -48,7 +59,10 @@ export function toolDetail(name: string, input: Record<string, unknown> | undefi
     }
     case 'task':
     case 'agent':
-      return { kind: 'agent', description: str(input.description) ?? '', prompt: str(input.prompt) ? cap(str(input.prompt)!, 1500) : null, subagent: str(input.subagent_type) };
+    case 'run_subagent': { // Devin: {title, task, profile}
+      const prompt = str(input.prompt) ?? str(input.task);
+      return { kind: 'agent', description: str(input.description) ?? str(input.title) ?? '', prompt: prompt ? cap(prompt, 1500) : null, subagent: str(input.subagent_type) ?? str(input.profile) };
+    }
     case 'webfetch':
     case 'websearch':
       return { kind: 'web', url: str(input.url), query: str(input.query) };

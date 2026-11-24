@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { Workspace } from '@shephrd/shared';
+import type { TabAgentKind, Workspace } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { startWorkspaceAgent } from './workspace-agent.ts';
 
@@ -40,7 +40,7 @@ export async function isLinkedWorktree(root: string): Promise<boolean> {
   }
 }
 
-export async function autoStartWorkspaceAgent(fleet: Fleet, workspaceId: string, kind: 'claude' | 'codex' | 'opencode' = 'claude'): Promise<AutoStartResult> {
+export async function autoStartWorkspaceAgent(fleet: Fleet, workspaceId: string, kind: TabAgentKind = 'claude'): Promise<AutoStartResult> {
   if (!autoStartEnabled()) return { started: false, reason: 'auto-start is off (SHEPHRD_AUTO_WORKSPACE_AGENT=0)' };
   if (inflight.has(workspaceId)) return { started: false, reason: 'already starting' };
   inflight.add(workspaceId);

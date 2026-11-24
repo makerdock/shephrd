@@ -25,6 +25,13 @@ import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.
 import { redact } from '../redact.ts';
 
 /**
+ * When to pick which harness for a Session (`spawn_session` `harness`). All four read the Session brief and outcome
+ * footer, report through the shephrd MCP tools and show a real transcript in the chat; the differences are below.
+ */
+export const HARNESS_HELP =
+  'Which agent runs the Session. Default `claude` (Claude Code): the most complete — its AskUserQuestion and permission prompts come to the app as cards, and its activity is live. Pick another only when the user asks for it or the task suits it: `codex` (OpenAI Codex CLI) for a second opinion or a task the user wants on GPT; `devin` (Devin CLI) when the user asks for Devin; `opencode` for OpenCode. On codex, devin and opencode the questions and permission prompts are not hook-held: they show as the terminal\'s own prompt, answered from the Needs-you card by keys.'
+
+/**
  * The Workspace agent: one headless Claude Code session per Workspace, run by the Shephrd server through the Claude
  * Agent SDK. You talk to it from the app's first tab; it decides which Session handles each request (an existing one, or
  * a new worktree Session it spawns), refines the request into a prompt, tracks reports, and closes Sessions when done.
@@ -490,7 +497,7 @@ export class WorkspaceAgent {
             prompt: z.string().describe('The refined, self-contained prompt for the Session agent.'),
             request: z.string().describe("The user's request in one line, for the ledger."),
             requestId: z.string().optional().describe('An existing request this continues.'),
-            harness: z.enum(['claude', 'codex', 'opencode']).optional(),
+            harness: z.enum(['claude', 'codex', 'opencode', 'devin']).optional().describe(HARNESS_HELP),
             runner: z
               .enum(['local', 'cloud'])
               .optional()

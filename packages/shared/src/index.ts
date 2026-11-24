@@ -412,10 +412,20 @@ export interface TranscriptPage {
  * - `transcript-not-found`: no transcript file for its session id;
  * - `headless-refused`: the session herdr bound to the pane is a headless (Agent SDK / `claude -p`) run, refused;
  * - `opencode-not-found`: an OpenCode pane with no session in its database;
- * - `no-transcript-harness`: a harness Shephrd reads no transcript for (codex, devin, a shell…);
+ * - `codex-not-found`: a Codex pane with no rollout file (`~/.codex/sessions/**`) for its session id or cwd yet;
+ * - `devin-not-found`: a Devin pane with no session in Devin's `sessions.db` for its session id or cwd yet;
+ * - `no-transcript-harness`: a harness Shephrd reads no transcript for (gemini, droid, a shell…);
  * - `not-an-agent`: herdr reports no agent on the pane.
  */
-export type FallbackReason = 'no-session' | 'transcript-not-found' | 'headless-refused' | 'opencode-not-found' | 'no-transcript-harness' | 'not-an-agent';
+export type FallbackReason =
+  | 'no-session'
+  | 'transcript-not-found'
+  | 'headless-refused'
+  | 'opencode-not-found'
+  | 'codex-not-found'
+  | 'devin-not-found'
+  | 'no-transcript-harness'
+  | 'not-an-agent';
 
 /** `GET /api/stats/transcripts`: how chats were read since the server started (`server/src/transcripts/stats.ts`). */
 export interface TranscriptStats {
@@ -441,8 +451,14 @@ export type SessionChat = ChannelContent & { paneId: string };
 
 // ---- Tabs: new and closed from the app ------------------------------------------
 
-/** The harnesses a new tab can start. */
-export type TabAgentKind = 'claude' | 'codex' | 'opencode';
+/**
+ * The harnesses a new tab or Session can start (herdr `agent.start` kinds). Every one has a transcript Shephrd reads:
+ * Claude Code's JSONL, Codex's rollout JSONL, OpenCode's and Devin's SQLite (`server/src/transcripts/`).
+ */
+export type TabAgentKind = 'claude' | 'codex' | 'opencode' | 'devin';
+
+/** Every `TabAgentKind`, for validating a request body. */
+export const TAB_AGENT_KINDS: readonly TabAgentKind[] = ['claude', 'codex', 'opencode', 'devin'];
 
 /** An image attached to a new tab's first Message, base64 in the JSON body. */
 export interface NewTabImage {

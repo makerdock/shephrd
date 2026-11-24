@@ -12,6 +12,8 @@ import { getPlan } from '../store/plans.ts';
 import { closedItem, listItemsIsNew } from '../store/list-items.ts';
 import { getTracker } from '../transcripts/claude.ts';
 import { OpencodeTracker, locateOpencodeSession } from '../transcripts/opencode.ts';
+import { CodexTracker, locateCodexRollout } from '../transcripts/codex.ts';
+import { DevinTracker, locateDevinSession } from '../transcripts/devin.ts';
 import { getRequest, remember, saveRequest } from './ledger.ts';
 import { acceptOwnWorktreeTrust, startWhenShellReady } from './sessions.ts';
 
@@ -83,8 +85,8 @@ export function getClosed(id: string): ClosedSession | null {
 
 /**
  * A closed Session's conversation, read-only: its agent's own transcript (it outlives the tab and the worktree). Null
- * for an unknown id, an agent with no session id, or a harness with no transcript to read. OpenCode is read by its
- * session id only, never "the newest in the folder", which could be another Session's.
+ * for an unknown id, an agent with no session id, or a harness with no transcript to read. OpenCode, Codex and Devin
+ * are read by their session id only, never "the newest in the folder", which could be another Session's.
  */
 export async function closedContent(id: string): Promise<ChannelContent | null> {
   const cs = getClosed(id);
@@ -99,6 +101,20 @@ export async function closedContent(id: string): Promise<ChannelContent | null> 
     const located = locateOpencodeSession(cs.agentSessionId, cs.cwd);
     if (!located || located.sessionId !== cs.agentSessionId) return null;
     const tracker = new OpencodeTracker(located);
+    await tracker.refresh();
+    return { mode: 'transcript', sessionId: tracker.sessionId, messages: tracker.messages };
+  }
+  if (cs.agentKind === 'codex') {
+    const file = locateCodexRollout(cs.agentSessionId, '');
+    if (!file) return null;
+    const tracker = new CodexTracker(file, cs.agentSessionId);
+    await tracker.refresh();
+    return { mode: 'transcript', sessionId: tracker.sessionId, messages: tracker.messages };
+  }
+  if (cs.agentKind === 'devin') {
+    const session = locateDevinSession(cs.agentSessionId, '');
+    if (!session) return null;
+    const tracker = new DevinTracker(session);
     await tracker.refresh();
     return { mode: 'transcript', sessionId: tracker.sessionId, messages: tracker.messages };
   }
@@ -130,6 +146,8 @@ function resumeArgs(kind: string, sessionId: string | null): string[] {
   if (!sessionId) return [];
   if (kind === 'claude') return ['--resume', sessionId];
   if (kind === 'opencode') return ['--session', sessionId];
+  if (kind === 'codex') return ['resume', sessionId];
+  if (kind === 'devin') return ['--resume', sessionId];
   return [];
 }
 

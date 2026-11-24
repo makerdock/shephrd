@@ -1,5 +1,5 @@
 import express, { type Request, type Response } from 'express';
-import type { TabAgentKind } from '@shephrd/shared';
+import { TAB_AGENT_KINDS, type TabAgentKind } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { promptAgent, readPane } from '../herdr/client.ts';
 import type { Interviews } from '../alignment/interview.ts';
@@ -92,7 +92,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       if (c.level !== 'workspace') throw new ScopeError(403, 'only the Workspace agent can start Projects');
       const { prompt, kind = 'claude', label } = req.body ?? {};
       if (typeof prompt !== 'string' || !prompt.trim()) throw new PlanError('prompt is required');
-      if (!['claude', 'codex', 'opencode'].includes(kind)) throw new PlanError('kind must be claude, codex or opencode');
+      if (!TAB_AGENT_KINDS.includes(kind)) throw new PlanError(`kind must be one of ${TAB_AGENT_KINDS.join(', ')}`);
       const result = await startProject(c.workspace, kind as TabAgentKind, prompt.trim(), [], typeof label === 'string' ? label : undefined);
       res.json(result);
     } catch (err) {
