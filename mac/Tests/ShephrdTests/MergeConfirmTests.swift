@@ -26,6 +26,12 @@ final class MergeConfirmTests: XCTestCase {
         XCTAssertEqual(MergeControlPhase.autoRevert, .seconds(5))
     }
 
+    func testConfirmIsTheRightMostButton() {
+        // macOS convention: the primary action goes last, so the row reads "Squash-merge #n? [×] [Confirm]".
+        XCTAssertEqual(MergeConfirmButton.order, [.cancel, .confirm])
+        XCTAssertEqual(Set(MergeConfirmButton.order), Set(MergeConfirmButton.allCases))
+    }
+
     // MARK: AppStore.merge (demo)
 
     @MainActor
