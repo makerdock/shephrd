@@ -7,7 +7,7 @@ import express, { type Request, type Response } from 'express';
 import { localOnly } from '../http/guard.ts';
 import { createLanApp, isAllowed, LAN_ALLOWLIST } from './app.ts';
 import { LanDevices } from './devices.ts';
-import { detectLanHost } from './listener.ts';
+import { detectBindHost, detectLanHost, remoteHostnames } from './listener.ts';
 import { normalizeCode, Pairing, PAIRING_MAX_FAILURES, PAIRING_TTL_MS } from './pairing.ts';
 
 // ---- helpers --------------------------------------------------------------------------------------------------
@@ -395,6 +395,99 @@ describe('LAN bind address', () => {
     assert.equal(detectLanHost({ SHEPHRD_LAN_HOST: '10.0.0.5' }, ifaces), '10.0.0.5');
     for (const bad of ['0.0.0.0', '127.0.0.1', '::', '8.8.8.8']) assert.equal(detectLanHost({ SHEPHRD_LAN_HOST: bad }, ifaces), null, bad);
     assert.equal(detectLanHost({}, { lo0: ifaces.lo0 }), null);
+  });
+});
+
+describe('remote bind address (Linux over Tailscale)', () => {
+  type Ifaces = NodeJS.Dict<import('node:os').NetworkInterfaceInfo[]>;
+  const v4 = (address: string, internal = false) => ({ address, family: 'IPv4', internal });
+  const linux = {
+    lo: [v4('127.0.0.1', true)],
+    eth0: [v4('203.0.113.7')],
+    tailscale0: [v4('100.101.102.103'), { address: 'fd7a:115c:a1e0::1', family: 'IPv6', internal: false }],
+  } as unknown as Ifaces;
+
+  it('binds tailscale0 when there is no private LAN address, and SHEPHRD_REMOTE=1 prefers it', () => {
+    assert.deepEqual(detectBindHost({}, linux), { host: '100.101.102.103', via: 'tailscale' });
+    const both = { ...linux, eth1: [v4('10.1.2.3')] } as unknown as Ifaces;
+    assert.equal(detectLanHost({}, both), '10.1.2.3');
+    assert.deepEqual(detectBindHost({ SHEPHRD_REMOTE: '1' }, both), { host: '100.101.102.103', via: 'tailscale' });
+  });
+
+  it('a Mac on Wi-Fi with Tailscale (utun) still binds en0; utun is used only without a LAN', () => {
+    const mac = { en0: [v4('192.168.1.194')], utun4: [v4('100.80.0.9')] } as unknown as Ifaces;
+    assert.deepEqual(detectBindHost({}, mac), { host: '192.168.1.194', via: 'lan' });
+    assert.equal(detectLanHost({}, { utun4: mac.utun4 }), '100.80.0.9');
+  });
+
+  it('only 100.64.0.0/10 counts as Tailscale, never a public address or another interface', () => {
+    for (const out of ['100.63.255.1', '100.128.0.1', '100.1.2.3']) {
+      assert.equal(detectLanHost({}, { tailscale0: [v4(out)] } as unknown as Ifaces), null, out);
+    }
+    for (const inRange of ['100.64.0.1', '100.127.255.254']) {
+      assert.equal(detectLanHost({}, { tailscale0: [v4(inRange)] } as unknown as Ifaces), inRange, inRange);
+    }
+    // A CGNAT address on a cellular or ISP interface is not Tailscale.
+    assert.equal(detectLanHost({}, { wwan0: [v4('100.70.1.1')] } as unknown as Ifaces), null);
+    assert.equal(detectLanHost({}, { lo: linux.lo, eth0: linux.eth0 }), null);
+  });
+
+  it('SHEPHRD_REMOTE_HOST binds exactly there (even outside RFC 1918), or nowhere', () => {
+    assert.deepEqual(detectBindHost({ SHEPHRD_REMOTE_HOST: '100.101.102.103' }, linux), { host: '100.101.102.103', via: 'remote-host' });
+    assert.deepEqual(detectBindHost({ SHEPHRD_REMOTE_HOST: ' 203.0.113.7 ' }, linux), { host: '203.0.113.7', via: 'remote-host' });
+    for (const bad of ['100.101.102.104', '0.0.0.0', '127.0.0.1', '::', 'fd7a:115c:a1e0::1']) {
+      assert.equal(detectLanHost({ SHEPHRD_REMOTE_HOST: bad }, linux), null, bad);
+    }
+    // It wins over SHEPHRD_LAN_HOST and auto-detection.
+    assert.equal(detectLanHost({ SHEPHRD_REMOTE_HOST: '203.0.113.7', SHEPHRD_LAN_HOST: '100.101.102.103', SHEPHRD_REMOTE: '1' }, linux), '203.0.113.7');
+  });
+
+  it('SHEPHRD_REMOTE_HOSTNAMES: trimmed, lowercased, deduplicated DNS names only', () => {
+    assert.deepEqual(remoteHostnames({}), []);
+    assert.deepEqual(
+      remoteHostnames({ SHEPHRD_REMOTE_HOSTNAMES: ' Box.Tail1234.ts.net. , box ,box.tail1234.ts.net,, bad name, evil.example:443, -x ' }),
+      ['box.tail1234.ts.net', 'box'],
+    );
+  });
+});
+
+describe('LAN Host check with remote hostnames', () => {
+  const db = new DatabaseSync(':memory:');
+  const devices = new LanDevices(db);
+  const pairing = new Pairing();
+  const hits: string[] = [];
+  let bound: string | null = '127.0.0.1';
+  const lan = createLanApp({ api: stubApi(hits), devices, pairing, host: () => bound, hostnames: () => (bound ? ['box.tail1234.ts.net'] : []) });
+  let server: http.Server;
+  let port: number;
+  let token: string;
+  before(async () => {
+    server = await listen(lan.app);
+    port = (server.address() as AddressInfo).port;
+    token = devices.issue('Mac').token;
+  });
+  after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const get = (host: string) => request(port, 'GET', '/api/state', { host, headers: { authorization: `Bearer ${token}` } });
+
+  it('accepts the bound IP and a listed hostname (any case, with a port or a trailing dot); any other host is 403', async () => {
+    for (const ok of [`127.0.0.1:${port}`, 'box.tail1234.ts.net', 'BOX.Tail1234.TS.NET:4849', 'box.tail1234.ts.net.:4849']) {
+      assert.equal((await get(ok)).status, 200, ok);
+    }
+    for (const bad of ['box', 'evil.example', 'box.tail1234.ts.net.evil.example', 'tail1234.ts.net', '127.0.0.2', '[::1]:4849']) {
+      assert.equal((await get(bad)).status, 403, bad);
+    }
+    // A listed name still needs the token, and still can't send an Origin.
+    assert.equal((await request(port, 'GET', '/api/state', { host: 'box.tail1234.ts.net' })).status, 401);
+    assert.equal((await request(port, 'GET', '/api/state', { host: 'box.tail1234.ts.net', headers: { authorization: `Bearer ${token}`, origin: 'http://box.tail1234.ts.net' } })).status, 403);
+  });
+
+  it('refuses every host, listed names included, while not listening', async () => {
+    bound = null;
+    assert.equal((await get('box.tail1234.ts.net')).status, 403);
+    bound = '127.0.0.1';
   });
 });
 
