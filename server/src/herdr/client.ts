@@ -1,7 +1,8 @@
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import { config } from '../config.ts';
-import type { HerdrSnapshot } from './types.ts';
+import type { HerdrSnapshot, RawHerdrSnapshot } from './types.ts';
+import { normalizeSnapshot } from './model.ts';
 
 /**
  * Minimal client for herdr's socket API.
@@ -70,8 +71,8 @@ export function request<T = unknown>(
 }
 
 export async function getSnapshot(): Promise<HerdrSnapshot> {
-  const res = await request<{ snapshot: HerdrSnapshot }>('session.snapshot');
-  return res.snapshot;
+  const res = await request<{ snapshot: RawHerdrSnapshot }>('session.snapshot');
+  return normalizeSnapshot(res.snapshot);
 }
 
 export async function readPane(paneId: string, lines = 200): Promise<string> {

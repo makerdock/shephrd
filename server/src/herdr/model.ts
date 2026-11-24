@@ -1,5 +1,22 @@
 import type { Agent, Orchestrator, SessionInfo, SpawnCount, SpawnTally, SpawnedAgent, UnattributedCount, WorkKind, Workspace } from '@shephrd/shared';
-import type { HerdrAgent, HerdrPane, HerdrSnapshot, HerdrTab, HerdrWorkspace } from './types.ts';
+import type { HerdrAgent, HerdrPane, HerdrSnapshot, HerdrTab, HerdrWorkspace, RawHerdrAgent, RawHerdrSnapshot } from './types.ts';
+
+/** `Agent.kind` for an agent herdr has not detected yet (its tab is still starting). */
+export const UNKNOWN_AGENT_KIND = 'unknown';
+
+/** herdr's agent kind, or `UNKNOWN_AGENT_KIND` when herdr left it out or sent null or an empty string. */
+export function agentKind(agent: RawHerdrAgent): string {
+  return agent.agent?.trim() || UNKNOWN_AGENT_KIND;
+}
+
+/**
+ * The snapshot with every agent's kind filled in (`agentKind`). herdr reports an agent with no kind while its tab
+ * starts; left as is, the `state` event carried an agent with no `kind` (the Mac app skipped it as undecodable), and
+ * an unnamed one made `agentHandles` throw. Every snapshot goes through here in `getSnapshot`.
+ */
+export function normalizeSnapshot(raw: RawHerdrSnapshot): HerdrSnapshot {
+  return { ...raw, agents: (raw.agents ?? []).map((a) => ({ ...a, agent: agentKind(a) })) };
+}
 
 /** Drop the spinner / status glyphs agents prepend to their terminal title (✳ ◐ ⠋ …). */
 export function cleanTitle(title: string | undefined): string {
