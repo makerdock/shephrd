@@ -3,10 +3,10 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import type { ChatMessage } from '@shephrd/shared';
+import type { AttentionMedia, ChatMessage } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { db } from '../store/db.ts';
-import { expandPath, mediaUrl, storeMediaFile } from './media.ts';
+import { expandPath, mediaUrl, servablePath, storeMediaFile, type PrMedia } from './media.ts';
 
 /**
  * Chat images that outlive their files.
@@ -24,6 +24,11 @@ import { expandPath, mediaUrl, storeMediaFile } from './media.ts';
  * - `withChatMedia(msg)`: the same on a `ChatMessage`, in place. The transcript trackers call it on every message they
  *   produce (through `withRich`, and claude.ts for user turns), so the Workspace agent chat, Session chats, SSE
  *   `messages` and Needs-you cards all get the stable URL.
+ * - `persistCardMedia(list)` / `cardPrMedia(m, worktree)`: the same for a "Needs you" card's images
+ *   (`AttentionItem.media`). A card image that names a local file (`/api/media?path=<file>`, or a PR body image that is a
+ *   file in the Session's worktree) is stored the first time a card shows it and becomes the same
+ *   `/api/media?path=<stored>&from=<original>` URL, so cards and chat draw it with one component and both outlive the
+ *   Session. attention.ts runs every card through it on each build, so the cards already open are stored too.
  * - `backfillChatMedia()`: once per data dir, stores the images still on disk that recent transcripts name, so a
  *   Session that closes later doesn't take them with it.
  *
@@ -235,6 +240,57 @@ export function withChatMedia<T extends Pick<ChatMessage, 'text'>>(msg: T): T {
     }
   }
   return msg;
+}
+
+// ---- Needs-you cards ------------------------------------------------------------------------
+
+/** The local file a same-origin `/api/media?path=` URL names, unless it already carries `from` (it is a stored copy). */
+function servedFile(url: string): string | null {
+  if (!url.startsWith('/api/media?')) return null;
+  const q = new URLSearchParams(url.slice('/api/media?'.length));
+  if (q.has('from')) return null;
+  return q.get('path');
+}
+
+/**
+ * A card image as a chat image: a local file stored in the media store on first sight, with its original path as
+ * `from`. Videos, remote URLs, artifact files and copies already in the store are returned as they are; so is a file that
+ * can't be stored and was never stored (the apps draw "Image no longer available" when it is gone).
+ */
+export function persistCardImage(m: AttentionMedia, opts: Parameters<typeof storeChatImage>[1] = {}): AttentionMedia {
+  if (m.kind !== 'image') return m;
+  const file = servedFile(m.url);
+  if (!file) return m;
+  const stored = storeChatImage(file, opts);
+  return stored && stored !== expandPath(file, opts.home) ? { ...m, url: chatImageUrl(stored, file) } : m;
+}
+
+/** `persistCardImage` on each of a card's media. Never fails the card over its pictures. */
+export function persistCardMedia(list: readonly AttentionMedia[], opts: Parameters<typeof storeChatImage>[1] = {}): AttentionMedia[] {
+  return list.map((m) => {
+    try {
+      return persistCardImage(m, opts);
+    } catch (err) {
+      console.error('[shephrd] card image:', (err as Error).message);
+      return m;
+    }
+  });
+}
+
+/**
+ * A PR body's media item for its card. A repo path (`docs/screens/x.png`) that is a file in the Session's worktree is
+ * stored like a chat image, so it still shows after the worktree is removed (and a private repo's raw URL, which needs
+ * a token, isn't the fallback); a video there is served in place. Otherwise the raw.githubusercontent URL.
+ */
+export function cardPrMedia({ repoPath, ...m }: PrMedia, worktree: string | null, opts: Parameters<typeof storeChatImage>[1] = {}): AttentionMedia {
+  if (!repoPath || !worktree) return m;
+  const local = path.join(worktree, repoPath);
+  if (m.kind === 'image') {
+    const stored = storeChatImage(local, opts);
+    if (stored) return { ...m, url: chatImageUrl(stored, local) };
+  }
+  const served = servablePath(local, opts.dataDir);
+  return served ? { ...m, url: mediaUrl(served) } : m;
 }
 
 // ---- Backfill -------------------------------------------------------------------------------

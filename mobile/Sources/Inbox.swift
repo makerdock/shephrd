@@ -157,7 +157,7 @@ struct InboxRow: View {
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             if let media = item.media, !media.isEmpty {
-                MediaStrip(media: media)
+                CardMediaView(media: media)
             }
             if let prompt = item.prompt {
                 // A Session's AskUserQuestion or permission, answered here (PendingPromptCard.swift).

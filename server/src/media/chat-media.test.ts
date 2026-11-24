@@ -189,3 +189,52 @@ test('transcript tracker: a Session chat keeps its image after the scratchpad is
   assert.deepEqual(t2.messages.map((m) => m.text), before, 'the reopened chat renders from the stored copies');
   assert.ok(fs.readFileSync(file, 'utf8').includes(shot), 'the transcript file is never rewritten');
 });
+
+test('card media: a PR image in the Session worktree is stored like a chat image and outlives the worktree', () => {
+  const { dir, dataDir, opts } = scratch();
+  const worktree = path.join(dir, 'wt');
+  fs.mkdirSync(path.join(worktree, 'docs/screens'), { recursive: true });
+  const file = path.join(worktree, 'docs/screens/card.png');
+  fs.writeFileSync(file, png);
+  const raw = 'https://raw.githubusercontent.com/o/r/b/docs/screens/card.png';
+  const pr = { kind: 'image' as const, url: raw, caption: 'After', source: 'pr' as const, repoPath: 'docs/screens/card.png' };
+
+  const first = cm.cardPrMedia(pr, worktree, opts);
+  const q = new URLSearchParams(first.url.split('?')[1]);
+  assert.ok(q.get('path')!.startsWith(path.join(dataDir, 'media') + path.sep), first.url);
+  assert.equal(q.get('from'), file);
+  assert.equal('repoPath' in first, false, 'repoPath stays on the server');
+
+  fs.rmSync(worktree, { recursive: true, force: true });
+  cm.resetChatMediaMemo();
+  assert.equal(cm.cardPrMedia(pr, worktree, opts).url, first.url, 'the stored copy after the worktree is gone');
+  // Never stored and gone: the raw URL, as before.
+  cm.resetChatMediaMemo();
+  assert.equal(cm.cardPrMedia({ ...pr, repoPath: 'docs/screens/other.png' }, worktree, opts).url, raw);
+  assert.equal(cm.cardPrMedia(pr, null, opts).url, raw);
+});
+
+test('card media: local images are stored once; videos, remote, artifact and stored ones pass through', () => {
+  const { dir, dataDir, opts } = scratch();
+  const file = path.join(dir, 'shot.png');
+  fs.writeFileSync(file, png);
+  const local = { kind: 'image' as const, url: `/api/media?path=${encodeURIComponent(file)}`, caption: 'Shot', source: 'report' as const };
+  const [stored] = cm.persistCardMedia([local], opts);
+  const q = new URLSearchParams(stored!.url.split('?')[1]);
+  assert.ok(q.get('path')!.startsWith(path.join(dataDir, 'media') + path.sep));
+  assert.equal(q.get('from'), file);
+  assert.equal(stored!.caption, 'Shot');
+  // Again: already a stored copy (it has `from`), unchanged.
+  assert.deepEqual(cm.persistCardMedia([stored!], opts), [stored]);
+  // A copy already in the store with no `from` (a report's `importMedia`) is left as is.
+  const inStore = { ...local, url: `/api/media?path=${encodeURIComponent(q.get('path')!)}` };
+  assert.deepEqual(cm.persistCardMedia([inStore], opts), [inStore]);
+
+  const pass = [
+    { kind: 'video' as const, url: `/api/media?path=${encodeURIComponent(path.join(dir, 'rec.mp4'))}` },
+    { kind: 'image' as const, url: 'https://github.com/user-attachments/assets/x.png' },
+    { kind: 'image' as const, url: '/api/artifacts/art-1/shot.png' },
+    { kind: 'image' as const, url: `/api/media?path=${encodeURIComponent(path.join(dir, 'gone.png'))}` },
+  ];
+  assert.deepEqual(cm.persistCardMedia(pass, opts), pass);
+});

@@ -24,7 +24,7 @@ enum IdeaLiveSnapshot {
         store.attention[IdeaCards.scope] = loaded.cards
         for (url, image) in loaded.images { store.logoImages[url] = image }
         for m in loaded.cards.flatMap({ $0.media ?? [] }) {
-            if let url = store.mediaURL(m), let image = loaded.images[m.url] { MediaCache.shared.store(image, for: url) }
+            if let image = loaded.images[m.url] { ChatMediaCache.shared.seed(image, for: ChatMedia(attention: m)) }
         }
         for (pane, messages) in loaded.chats { store.merge(messages, into: pane) }
 

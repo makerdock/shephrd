@@ -4,7 +4,7 @@ import SwiftUI
 // (NeedsYouView.swift), whose idea branch puts `IdeaCardChoices` in place of its option buttons and `IdeaCardFooter` in
 // place of Dismiss/Open. Two places show them: Overview's Needs-you sidebar (`IdeaNeedsYouGroup`, one paged card like a
 // Workspace's) and the top of the idea page (`IdeaCardsBlock`, above the checklist). The logos are the card's `media`:
-// thumbnails, and the full-size viewer on click (`MediaStrip`).
+// thumbnails, and the full-size viewer on click (`CardMediaView`, the chat's own image views).
 
 /// The idea card's choices: one button per option (Approve, a logo pick, Re-roll, Start…), answered with
 /// `POST /api/ideas/:id/answer`. Redirect — and Request changes on the logo pick — opens a note field instead; its Send
