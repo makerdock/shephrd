@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// The Workspace agent's chat (a project page's "Chat" view): its transcript (live through `messages` events) and a composer that sends to it.
@@ -23,6 +24,11 @@ struct ChatView: View {
     private var atBottom: Bool { bottom.atBottom() }
     /// How many messages there were when you scrolled up, for the ↓ button's count of new ones.
     @State private var countWhenLeft: Int?
+    /// Images attached in the composer and their uploads (Attachments.swift).
+    @State private var tray = AttachmentTray()
+    @State private var picking: PHPickerFilter?
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var camera = false
 
     private var chat: ChatTarget { target ?? .workspaceAgent(workspaceId) }
     private var key: String { chat.key }
@@ -129,6 +135,25 @@ struct ChatView: View {
         .safeAreaInset(edge: .bottom) {
             if let footer { footer } else { composer }
         }
+        // "+" → Photo Library or Screenshots: multi-select up to what's left of five.
+        .photosPicker(isPresented: Binding(get: { picking != nil }, set: { if !$0 { picking = nil } }), selection: $picked,
+                      maxSelectionCount: max(1, tray.room), selectionBehavior: .ordered, matching: picking ?? .images, preferredItemEncoding: .compatible)
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            Task {
+                var data: [Data] = []
+                for item in items { if let d = await item.imageData() { data.append(d) } }
+                tray.add(data, workspaceId: workspaceId, store: store)
+            }
+        }
+        .fullScreenCover(isPresented: $camera) {
+            CameraPicker { data in
+                camera = false
+                if let data { tray.add([data], workspaceId: workspaceId, store: store) }
+            }
+            .ignoresSafeArea()
+        }
         // The inbox's Reply: the Session's mention goes in front of whatever is already typed, ready to finish.
         .onChange(of: store.replySeed[workspaceId], initial: true) { _, seed in
             guard target == nil, seed != nil, let seed = store.takeReplySeed(workspaceId) else { return }
@@ -157,36 +182,77 @@ struct ChatView: View {
         }
     }
 
-    /// A 44pt capsule with the send button inside it: grey and disabled while empty, the accent once there's text.
+    /// A 44pt capsule with "+" (attach images) and the send button inside it: send is grey and disabled while there is
+    /// nothing to send or an image is still uploading, the accent once there's text or images. Attached images sit in a
+    /// row above the field.
     private var composer: some View {
-        let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return HStack(alignment: .bottom, spacing: 8) {
-            TextField("", text: $draft, prompt: Text(placeholder).foregroundStyle(Theme.text3), axis: .vertical)
-                .font(.callout)
-                .lineLimit(1...6)
-                .focused($focused)
-                .padding(.vertical, 11)
-            Button {
-                let text = draft
-                draft = ""
-                Task { await store.send(chat, text: text) }
-            } label: {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 17, weight: .heavy))
-                    .foregroundStyle(empty ? Theme.text3 : Theme.onAccent)
-                    .frame(width: 36, height: 36)
-                    .background(empty ? Theme.surface3 : Theme.accent, in: Circle())
+        let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.isEmpty
+        let blocked = empty || !tray.ready
+        return VStack(alignment: .leading, spacing: 0) {
+            if !tray.isEmpty {
+                AttachmentStrip(tray: tray) { id in tray.retry(id, workspaceId: workspaceId, store: store) }
+                    .padding(.leading, 12).padding(.trailing, 4)
             }
-            .disabled(empty)
-            .accessibilityLabel("Send")
-            .padding(.bottom, 4)
+            HStack(alignment: .bottom, spacing: 4) {
+                attachMenu.padding(.bottom, 4)
+                TextField("", text: $draft, prompt: Text(placeholder).foregroundStyle(Theme.text3), axis: .vertical)
+                    .font(.callout)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .padding(.vertical, 11)
+                Button {
+                    let text = draft
+                    let taken = tray.take()
+                    draft = ""
+                    Task {
+                        // A failed send gives the words and images back (the error shows as usual).
+                        if await !store.send(chat, text: text, attachments: taken.compactMap(\.path)) {
+                            if draft.isEmpty { draft = text }
+                            tray.restore(taken)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 17, weight: .heavy))
+                        .foregroundStyle(blocked ? Theme.text3 : Theme.onAccent)
+                        .frame(width: 36, height: 36)
+                        .background(blocked ? Theme.surface3 : Theme.accent, in: Circle())
+                }
+                .disabled(blocked)
+                .accessibilityLabel("Send")
+                .accessibilityHint(!empty && !tray.ready ? "Waits for the images to upload" : "")
+                .padding(.bottom, 4)
+            }
         }
-        .padding(.leading, 16).padding(.trailing, 4)
+        .padding(.leading, 4).padding(.trailing, 4)
         .frame(minHeight: 44)
         .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
         .background(Theme.bg)
+    }
+
+    /// "+": where to attach images from. Up to five per message.
+    private var attachMenu: some View {
+        Menu {
+            Button { picking = .images } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
+            Button { picking = .screenshots } label: { Label("Screenshots", systemImage: "camera.viewfinder") }
+            if CameraPicker.available {
+                Button { camera = true } label: { Label("Take Photo", systemImage: "camera") }
+            }
+            if PastedImages.available {
+                Button { tray.add(PastedImages.read(), workspaceId: workspaceId, store: store) } label: { Label("Paste Image", systemImage: "doc.on.clipboard") }
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(tray.room == 0 ? Theme.text3 : Theme.text2)
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
+        }
+        .disabled(tray.room == 0)
+        .accessibilityLabel("Attach images")
+        .accessibilityHint(tray.room == 0 ? "Five images is the most for one message" : "Photo library, screenshots, camera or paste")
     }
 }
 

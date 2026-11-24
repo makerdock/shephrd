@@ -22,6 +22,7 @@ import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
 import { mediaRouter } from '../media/media.ts';
 import { messageLead, sessionChatRouter } from './session-chat.ts';
+import { uploadsRouter } from '../uploads/uploads.ts';
 import { markActed } from '../workspace-agent/phase.ts';
 import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { CorrectionError, VERDICTS } from '../triage/status-check.ts';
@@ -114,6 +115,8 @@ export function apiRouter(fleet: Fleet) {
   r.use(mediaRouter());
   // A Session's own chat (the todo list opens it): read and message its Lead, read a closed one (session-chat.ts).
   r.use(sessionChatRouter(fleet));
+  // Images attached to a chat message (raw bytes, cleaned and stored under <dataDir>/uploads; uploads.ts).
+  r.use(uploadsRouter(fleet));
 
   r.get('/agents/:paneId/content', async (req, res) => {
     try {

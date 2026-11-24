@@ -18,6 +18,9 @@ struct Composer: View {
     var accessory: AnyView? = nil
     var onSend: (String, Mentionable?) -> Void
     var onMic: (() -> Void)?
+    /// Set to take dropped images: each is uploaded to this Workspace (Store/Uploads.swift) and its stored path goes into
+    /// the text on its own line, which is how the agent reads it and how the chat draws it inline.
+    var uploadWorkspaceId: String? = nil
 
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var renderingSnapshot
@@ -25,6 +28,9 @@ struct Composer: View {
     @State private var target: Mentionable?
     @State private var highlighted = 0
     @FocusState private var focused: Bool
+    @State private var dropTargeted = false
+    /// Dropped images still uploading.
+    @State private var uploading = 0
 
     /// The `@word` being typed at the end of the text, if any.
     private var mentionQuery: String? {
@@ -49,7 +55,8 @@ struct Composer: View {
                     mentionList.offset(y: -64).zIndex(1)
                 }
             }
-            Text(hint).font(Theme.font(12)).foregroundStyle(Theme.textFaint).padding(.leading, 16)
+            Text(uploading > 0 ? "Uploading \(uploading == 1 ? "image" : "\(uploading) images")…" : hint)
+                .font(Theme.font(12)).foregroundStyle(Theme.textFaint).padding(.leading, 16)
         }
         .onAppear {
             usePrefill()
@@ -140,6 +147,39 @@ struct Composer: View {
         .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+            }
+        }
+        .onDrop(of: uploadWorkspaceId == nil || disabled ? [] : DroppedImages.types, isTargeted: $dropTargeted) { providers in
+            guard let ws = uploadWorkspaceId else { return false }
+            drop(providers, workspaceId: ws)
+            return true
+        }
+    }
+
+    /// Uploads dropped images in order and adds each stored path to the text on its own line.
+    private func drop(_ providers: [NSItemProvider], workspaceId: String) {
+        let batch = Array(providers.prefix(DroppedImages.maxCount))
+        uploading += batch.count
+        Task {
+            for p in batch {
+                defer { uploading -= 1 }
+                guard let (data, type) = await DroppedImages.load(p) else {
+                    store.toast = "Only images can be attached"
+                    continue
+                }
+                do {
+                    let img = try await store.api.upload(workspaceId: workspaceId, data: data, contentType: type)
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    text = trimmed.isEmpty ? img.path : trimmed + "\n" + img.path
+                } catch {
+                    store.toast = "Couldn't attach the image: \(error.localizedDescription)"
+                }
+            }
+            focused = true
+        }
     }
 
     private var mentionList: some View {

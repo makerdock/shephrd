@@ -363,6 +363,33 @@ export interface MediaInput {
   height?: number;
 }
 
+// ---- Chat attachments: images sent with a message --------------------------------------------
+
+/**
+ * `POST /api/workspaces/:id/uploads` (raw bytes, `Content-Type` image/png, jpeg, heic or webp, at most 15 MB): the
+ * stored, cleaned copy. HEIC arrives as JPEG and WebP as PNG, with no Exif/XMP/IPTC or PNG text (so no location).
+ * `path` is absolute on the Mac, under `<dataDir>/uploads/<workspaceId>/`; `url` is its `/api/media?path=` URL.
+ */
+export interface UploadedImage {
+  id: string;
+  path: string;
+  url: string;
+  contentType: 'image/png' | 'image/jpeg';
+  bytes: number;
+  width: number | null;
+  height: number | null;
+}
+
+/**
+ * `POST /api/workspaces/:id/agent/messages`, and the same body for `POST /api/sessions/:id/messages`. `attachments` are
+ * `UploadedImage.path`s from that Workspace's uploads (the Session's Workspace, for a Session; at most 5); the agent gets
+ * each on its own line after the text. `text` may be empty when there are attachments.
+ */
+export interface WorkspaceAgentMessageRequest {
+  text: string;
+  attachments?: string[];
+}
+
 // ---- Chat cards: questions answered, and decisions asked, in the Workspace agent's chat -----
 
 /**

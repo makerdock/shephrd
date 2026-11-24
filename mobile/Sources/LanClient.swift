@@ -90,8 +90,26 @@ final class LanClient: @unchecked Sendable {
         return try await send(WorkspaceAgentContent.self, "GET", "api/workspaces/\(workspaceId)/agent", query: query)
     }
 
-    func sendToWorkspaceAgent(_ workspaceId: String, text: String) async throws {
-        _ = try await send(Ok.self, "POST", "api/workspaces/\(workspaceId)/agent/messages", body: ["text": text])
+    /// `attachments`: `UploadedImage.path`s from `upload` (at most 5); the Mac puts them after the text for the agent.
+    func sendToWorkspaceAgent(_ workspaceId: String, text: String, attachments: [String] = []) async throws {
+        let body = WorkspaceAgentMessageRequest(text: text, attachments: attachments.isEmpty ? nil : attachments)
+        _ = try await send(Ok.self, "POST", "api/workspaces/\(workspaceId)/agent/messages", body: body)
+    }
+
+    /// `POST /api/workspaces/:id/uploads`: one image (raw bytes, `image/jpeg` or `image/png`), with upload progress 0…1.
+    /// The Mac cleans and stores it and answers with its path for the next message.
+    func upload(_ workspaceId: String, data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedImage {
+        var req = request("POST", "api/workspaces/\(workspaceId)/uploads")
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        // A few MB over Wi-Fi can take longer than the 15 s the other requests get.
+        req.timeoutInterval = 120
+        let (body, response) = try await session.upload(for: req, from: data, delegate: UploadProgress(progress))
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            if http.statusCode == 401 && token != nil { throw Failure.unauthorized }
+            let message = (try? JSONDecoder().decode([String: String].self, from: body))?["error"] ?? ""
+            throw Failure.http(http.statusCode, message)
+        }
+        return try JSONDecoder().decode(UploadedImage.self, from: body)
     }
 
     /// `GET /api/sessions/:id/chat`: a live Session's Lead chat, one page (`SessionChat`: its pane id, content, page).
@@ -100,8 +118,9 @@ final class LanClient: @unchecked Sendable {
     }
 
     /// `POST /api/sessions/:id/messages`: a message to the Session's Lead agent.
-    func sendToSession(_ tabId: String, text: String) async throws {
-        _ = try await send(Ok.self, "POST", "api/sessions/\(tabId)/messages", body: ["text": text])
+    func sendToSession(_ tabId: String, text: String, attachments: [String] = []) async throws {
+        let body = WorkspaceAgentMessageRequest(text: text, attachments: attachments.isEmpty ? nil : attachments)
+        _ = try await send(Ok.self, "POST", "api/sessions/\(tabId)/messages", body: body)
     }
 
     /// `GET /api/closed-sessions/:id/content`: a closed Session's transcript, read-only, one page.
@@ -231,5 +250,16 @@ final class LanClient: @unchecked Sendable {
         let value: Encodable
         init(_ value: Encodable) { self.value = value }
         func encode(to encoder: Encoder) throws { try value.encode(to: encoder) }
+    }
+}
+
+/// A task delegate that only reports bytes sent; the certificate pin stays with the session's `PinningDelegate`.
+private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let report: @Sendable (Double) -> Void
+    init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        report(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
     }
 }

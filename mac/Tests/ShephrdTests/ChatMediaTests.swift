@@ -113,4 +113,17 @@ final class ChatMediaAttentionTests: XCTestCase {
         XCTAssertEqual(ChatMedia(src: "https://x.dev/a.png", alt: "", kind: .image).attention?.url, "https://x.dev/a.png")
         XCTAssertNil(ChatMedia(src: "http://x.dev/a.png", alt: "", kind: .image).attention)
     }
+
+    /// A message with attachments as the server sends it (`withAttachments`, server/src/uploads/uploads.ts): the text,
+    /// a blank line, then each upload's path on its own line. The chats draw the images and keep only the words.
+    func testUploadedAttachmentsDrawInline() {
+        let text = "what's wrong with this screen?\n\n/Users/me/.shephrd/uploads/w13P/0a1b2c3d4e5f6789.jpg\n/Users/me/.shephrd/uploads/w13P/9f8e7d6c5b4a3210.png"
+        let segs = ChatMediaParser.segments(text)
+        let media = { (segs: [ChatMediaSegment]) in segs.flatMap { s -> [ChatMedia] in if case .media(let m) = s { return m } else { return [] } } }
+        let texts = { (segs: [ChatMediaSegment]) in segs.compactMap { s -> String? in if case .text(let t) = s { return t } else { return nil } } }
+        XCTAssertEqual(media(segs).map(\.localPath), ["/Users/me/.shephrd/uploads/w13P/0a1b2c3d4e5f6789.jpg", "/Users/me/.shephrd/uploads/w13P/9f8e7d6c5b4a3210.png"])
+        XCTAssertEqual(media(segs).map(\.kind), [.image, .image])
+        XCTAssertEqual(texts(segs).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }, ["what's wrong with this screen?"])
+        XCTAssertEqual(media(segs)[0].attention?.url, "/api/media?path=%2FUsers%2Fme%2F.shephrd%2Fuploads%2Fw13P%2F0a1b2c3d4e5f6789.jpg")
+    }
 }

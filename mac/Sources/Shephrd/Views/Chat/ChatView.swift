@@ -179,7 +179,8 @@ struct ChatView: View {
                         store.send(text, to: paneId, showIn: paneId)
                     }
                 },
-                onMic: onMic
+                onMic: onMic,
+                uploadWorkspaceId: agentWorkspaceId ?? orchestrator?.workspaceId
             )
             .frame(maxWidth: maxWidth)
             .padding(.horizontal, horizontalPadding)
