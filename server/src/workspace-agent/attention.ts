@@ -7,7 +7,7 @@ import type { PromptParser } from '../prompts/parse.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
-import { anchorMessage, answerItem, decisionItem, groupAnswers, pendingChat } from './chat-cards.ts';
+import { anchorMessage, answerItem, decisionItem, pendingChat } from './chat-cards.ts';
 import { asksUser, markDone, phaseOf, showsCards, stillRunning } from './phase.ts';
 import { closeSession, sendToSession, unsaved } from './sessions.ts';
 import { applyDecision, autoCloseReason, awaitingUser, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
@@ -28,7 +28,7 @@ import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
  *   approve or send back, the ops step to do or result to check (Done / Retry), the answer to read (Got it). One per
  *   request, until you decide (`decide`).
  * - Chat cards (chat-cards.ts): a question the Workspace agent answered in its chat (`answer_question`, an `answer`
- *   card; answers from one burst fold into one card, `answers:<id>`), and a decision it asked the user for
+ *   card per answer, `outcome:<id>`, never folded together), and a decision it asked the user for
  *   (`ask_decision`, an `approval` card `ask:<id>` with quick replies). From `listChatRequests`, not the Session window.
  * - `done` (shown as "X is asking you"): a Project ended a turn with a question for you. A turn ending is not the work
  *   being finished, so a plain turn end, or one while `stillRunning`, makes no card: the Workspace agent hears it as a
@@ -417,21 +417,6 @@ export class Attention {
    * Got it make the Session closable (`autoCloseReason`), which the next rebuild does.
    */
   async decide(id: string, kind: OutcomeDecisionKind, note: string | null): Promise<{ decision: OutcomeDecisionKind; sentTo: string | null }> {
-    // A folded card of chat answers: "Got it" acknowledges every one of them.
-    if (id.startsWith('answers:')) {
-      const item = [...this.items.values()].flat().find((i) => i.id === id);
-      if (!item?.group?.length) throw new OutcomeError(404, 'no such answers card');
-      if (kind !== 'acknowledge') throw new OutcomeError(400, `Answers take acknowledge, not ${kind}.`);
-      for (const e of item.group) {
-        const r = getRequest(e.requestId);
-        if (!r?.delivery || r.decision) continue;
-        applyDecision(r, 'acknowledge', null);
-        saveRequest(r);
-        this.emit({ type: 'request', request: r });
-      }
-      this.soon();
-      return { decision: 'acknowledge', sentTo: null };
-    }
     const requestId = id.startsWith('outcome:') ? id.slice('outcome:'.length) : '';
     const r = requestId ? getRequest(requestId) : null;
     if (!r || !r.delivery) throw new OutcomeError(404, 'no such delivered outcome');
@@ -509,7 +494,7 @@ export class Attention {
   }
 
   /**
-   * The chat cards of one Workspace (chat-cards.ts): answers folded by burst, then decisions. A card written by a herdr
+   * The chat cards of one Workspace (chat-cards.ts): one card per answer, then decisions. A card written by a herdr
    * Workspace agent (a tab, not the headless one) belongs to that tab. The message each links back to is looked up
    * once the transcript has it, and saved on its request.
    */
@@ -521,7 +506,10 @@ export class Attention {
       const o = pane.startsWith('agent:') ? undefined : orchestrators.find((x) => x.leadPaneId === pane);
       return { orchestratorId: o?.id ?? null, paneId: o?.leadPaneId ?? null };
     };
-    const out = groupAnswers(pending).map((burst) => answerItem(burst, workspaceId, owner(burst[0]!)));
+    const out = pending
+      .filter((r) => r.chat?.kind === 'answer')
+      .sort((a, b) => (b.chat!.anchor.at ?? b.createdAt) - (a.chat!.anchor.at ?? a.createdAt))
+      .map((r) => answerItem(r, workspaceId, owner(r)));
     for (const r of pending) if (r.chat?.kind === 'decision') out.push(decisionItem(r, workspaceId, owner(r)));
     return out;
   }

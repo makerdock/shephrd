@@ -5,7 +5,7 @@ import type { AttentionItem, ChatMessage, RequestRecord, ServerEvent } from '@sh
 
 /**
  * Chat cards: the pure rules (chat-cards.ts), then the whole flow through the real ledger and `Attention` feed (SQLite
- * in a temp SHEPHRD_DATA_DIR): `answer_question` → an answer card → Got it, a burst folding into one card, and
+ * in a temp SHEPHRD_DATA_DIR): `answer_question` → an answer card → Got it, two answers in a burst staying two cards, and
  * `ask_decision` → a decision card → a quick reply in chat resolves it.
  */
 
@@ -64,19 +64,14 @@ test('collectRefs finds PRs, artifacts and Sessions, deduped and capped', () => 
   assert.deepEqual(cards.collectRefs('#5', [], null, []), [], 'no repo, no bare PR numbers');
 });
 
-test('groupAnswers folds a burst, splits on a gap or another chat; answerItem titles a group', () => {
-  const m = 60_000;
-  const bursts = cards.groupAnswers([answer('a', 0), answer('b', 2 * m), answer('c', 4 * m), answer('d', 20 * m), answer('e', 21 * m, 'w:p1'), { ...answer('f', 3 * m), decision: { kind: 'acknowledge', note: null, at: 0 } }]);
-  assert.deepEqual(bursts.map((b) => b.map((r) => r.id)), [['e'], ['d'], ['c', 'b', 'a']], 'newest burst first; acknowledged ones are gone');
-  const one = cards.answerItem(bursts[1]!, 'w');
+test('answerItem: each answer is its own card with its own Got it', () => {
+  const one = cards.answerItem(answer('d', 20 * 60_000), 'w');
   assert.equal(one.id, 'outcome:d');
+  assert.equal(one.requestId, 'd');
   assert.equal(one.title, 'Q d?');
+  assert.equal(one.summary, 'A for d. More.');
   assert.deepEqual(one.actions, ['acknowledge', 'dismiss']);
-  const many = cards.answerItem(bursts[2]!, 'w');
-  assert.equal(many.id, 'answers:a', 'keyed on the oldest, so it is stable while the burst grows');
-  assert.equal(many.title, '3 answers');
-  assert.equal(many.group?.length, 3);
-  assert.equal(many.summary.split('\n')[0], 'Q c? A for c.');
+  assert.equal(one.group, undefined, 'never folded with another answer');
 });
 
 test('matchReply: a tagged reply, an exact typed choice, and nothing for anything else', () => {
@@ -123,7 +118,7 @@ function harness() {
   return { fleet, attention, reports, events, settle };
 }
 
-test('answer_question: a delivered answer request with no Session, its card, a burst folds, Got it archives them all', async () => {
+test('answer_question: a delivered answer request with no Session, each answer its own card, Got it archives just that one', async () => {
   const h = harness();
   const one = await recordAnswer(h.fleet as never, 'wC', { question: '#18 and #20 are the same?', answer: 'No. #18 pages the chat; #20 fixes the Share links Session.' }, 'agent:wC');
   const r = getRequest(one.requestId)!;
@@ -141,17 +136,21 @@ test('answer_question: a delivered answer request with no Session, its card, a b
   assert.equal(list[0]!.title, '#18 and #20 are the same?');
   assert.equal(getRequest(r.id)!.chat?.anchor.messageId, 'msg-1', 'the link back to the message is filled in');
 
-  await recordAnswer(h.fleet as never, 'wC', { question: 'How do we get the text from the sessions?', answer: 'From each transcript, polled every 1.5s.' }, 'agent:wC');
+  // Two unrelated answers a minute apart (the bug: they folded into one "2 answers" card with one Got it).
+  const two = await recordAnswer(h.fleet as never, 'wC', { question: 'How do we get the text from the sessions?', answer: 'From each transcript, polled every 1.5s.' }, 'agent:wC');
   await h.settle();
   list = h.attention.list('wC');
-  assert.equal(list.length, 1, 'two answers in a burst are one card');
-  const grouped = list[0]!;
-  assert.equal(grouped.id, `answers:${r.id}`);
-  assert.equal(grouped.group?.length, 2);
+  assert.deepEqual(list.map((i) => i.id).sort(), [`outcome:${r.id}`, `outcome:${two.requestId}`].sort(), 'two answers are two cards, even in a burst');
+  assert.ok(list.every((i) => i.kind === 'answer' && !i.group), 'neither card is a folded group');
 
-  await h.attention.decide(grouped.id, 'acknowledge', null);
-  assert.equal(getRequest(r.id)!.decision?.kind, 'acknowledge');
-  assert.equal(getRequest(grouped.group![0]!.requestId)!.decision?.kind, 'acknowledge');
+  // Got it on one leaves the other up.
+  await h.attention.decide(`outcome:${two.requestId}`, 'acknowledge', null);
+  assert.equal(getRequest(two.requestId)!.decision?.kind, 'acknowledge');
+  assert.equal(getRequest(r.id)!.decision, null, 'the other answer is untouched');
+  await h.settle();
+  assert.deepEqual(h.attention.list('wC').map((i) => i.id), [`outcome:${r.id}`]);
+
+  await h.attention.decide(`outcome:${r.id}`, 'acknowledge', null);
   await h.settle();
   assert.equal(h.attention.list('wC').length, 0);
   assert.deepEqual(h.reports, [], 'the Workspace agent is not told the user read its own answer');
