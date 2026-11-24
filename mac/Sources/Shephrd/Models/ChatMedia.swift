@@ -86,6 +86,8 @@ struct ChatMedia: Hashable, Identifiable, Sendable {
     /// The small caption under the thumbnail: the alt text, else the path as the agent wrote it (home as `~`) or the URL.
     var caption: String {
         if !alt.isEmpty { return alt }
+        // A stored copy of a web image (a private repo's PR screenshot, fetched by the server): its file name.
+        if let o = originalPath, o.contains("://") { return fileName }
         guard let p = originalPath.map({ ($0 as NSString).expandingTildeInPath }) ?? localPath else { return src }
         let home = NSHomeDirectory()
         return p.hasPrefix(home + "/") ? "~" + p.dropFirst(home.count) : p
@@ -93,6 +95,9 @@ struct ChatMedia: Hashable, Identifiable, Sendable {
 
     /// The file name, for the "no longer available" placeholder: of the original path, else the file or URL.
     var fileName: String {
+        if let o = originalPath, o.contains("://"), let name = URLComponents(string: o)?.path.split(separator: "/").last {
+            return name.removingPercentEncoding ?? String(name)
+        }
         if let p = originalPath ?? localPath { return (p as NSString).lastPathComponent }
         let path = URLComponents(string: src)?.path ?? src
         let name = (path as NSString).lastPathComponent

@@ -764,9 +764,20 @@ path straight into the text, for the Workspace agent and Sessions alike.
 3. the images and videos in its PR's body, read in the same cached `gh pr view` as the PR's status (`media.ts`
    `prBodyMedia`). Only GitHub hosts count, so badges and tracking pixels are skipped. A repo path image is stored from
    the Session's worktree like a chat image (below) when it is there, so the card keeps it after the worktree is
-   removed (a video there is served in place), else a raw.githubusercontent URL on the head branch. So is an
-   absolute link to a file on the PR's own head branch (`github.com/<repo>/blob/<head>/…?raw=true`, raw.githubusercontent):
-   a private repo's raw URL is a 404 without a token. A file that won't load shows "No longer available" in the apps.
+   removed (a video there is served in place). So is an absolute link to a file on the PR's own head branch
+   (`github.com/<repo>/blob/<head>/…?raw=true`, raw.githubusercontent). Repo files are read at the PR's merge commit once
+   it merged, else its head commit (`headRefOid`), so a deleted branch doesn't matter.
+
+   **Private repos.** A raw.githubusercontent URL or a `github.com/user-attachments/assets/…` image is a 404 to the apps
+   without a token. So the server fetches each one itself with the user's GitHub login (`gh auth token`, in memory, never
+   logged; sent only to github.com and raw.githubusercontent.com, never to the signed S3 URL an attachment redirects to),
+   checks it is an image of at most 20 MB, and stores it in the media store (`server/src/media/github-media.ts`, index
+   table `github_media`: URL → stored copy). The card then carries `/api/media?path=<stored>&from=<github url>`, like a
+   chat image, and keeps it after the branch, worktree or PR is gone. The fetch runs each time the PR is read; the card
+   rebuilds when an image lands. A network error, 5xx or 429 is tried again once at once, then after 2 min; a 404/401/403
+   or bytes that aren't an image after 30 min. Only an image that can't be fetched keeps its GitHub URL, and the apps
+   (which also retry a failed load once) show "Image no longer available" for it. A markdown image of a user-attachment
+   is an image; a bare attachment line is still a video (videos aren't fetched).
 
 Same-origin URLs (`/api/media?path=`, `/api/artifacts/…`) are fetched from the server, with the token on the LAN.
 `https://` URLs load directly.

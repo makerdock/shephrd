@@ -19,7 +19,8 @@ import { config } from '../config.ts';
  *   `<dataDir>/media/<hash>.<ext>`, so it is servable and outlives the worktree. `storeMediaFile` makes that copy; chat
  *   images use it too (chat-media.ts).
  * - `prBodyMedia`: the images and videos linked in a PR body (GitHub hosts only, so no badges or tracking pixels), with
- *   repo paths (`docs/screens/x.png`) as raw.githubusercontent URLs on the PR's head branch.
+ *   repo paths (`docs/screens/x.png`) as raw.githubusercontent URLs at the PR's merge or head commit. A private repo's
+ *   copies are fetched with the user's GitHub login and stored by github-media.ts.
  * - `artifactMedia`: the image files inside an artifact, served by the artifact route.
  */
 
@@ -206,40 +207,55 @@ export function mergeMedia(lists: (readonly AttentionMedia[] | null | undefined)
 const GITHUB_HOSTS = /^https:\/\/(?:github\.com|raw\.githubusercontent\.com|(?:[\w-]+\.)?githubusercontent\.com)\//i;
 const ATTACHMENT = /^https:\/\/github\.com\/user-attachments\/assets\/[\w-]+$/i;
 
+/** A repo file's raw.githubusercontent URL at `ref`, each path segment encoded. */
+export const rawUrl = (repo: string, ref: string, repoPath: string) =>
+  `https://raw.githubusercontent.com/${repo}/${ref}/${repoPath.split('/').map(encodeURIComponent).join('/')}`;
+
 /** A media item in a PR body, with its repo path when it was a relative link (to prefer a local copy). */
 export type PrMedia = AttentionMedia & { repoPath?: string };
 
 /**
  * The images and videos a PR body shows: `![alt](src)`, `<img src alt width height>`, `<video src>`, and a bare
  * `https://github.com/user-attachments/assets/…` line (how GitHub embeds an uploaded video). Remote sources must be on a
- * GitHub host; a relative path becomes a raw.githubusercontent URL on `head`.
+ * GitHub host; a relative path becomes a raw.githubusercontent URL at `ref`.
+ *
+ * `head` is the PR's head branch; `ref` is the commit to read repo files at (the merge commit once merged, else the head
+ * commit; `head` when neither is known). A repo path, and an absolute link to a file on the head branch, are both read
+ * at `ref`, so they still resolve after the branch is deleted on merge.
  */
-export function prBodyMedia(body: string, repo: string | null, head: string | null): PrMedia[] {
+export function prBodyMedia(body: string, repo: string | null, head: string | null, ref: string | null = head): PrMedia[] {
   const out: PrMedia[] = [];
   const seen = new Set<string>();
   const add = (src: string, kindHint: 'image' | 'video' | null, caption: string | null, w: number | null, h: number | null) => {
     let url = src.trim().replace(/^<|>$/g, '');
     let repoPath: string | undefined;
     if (!/^https?:\/\//i.test(url)) {
-      if (!repo || !head || url.startsWith('/') || url.includes('..') || /^[a-z]+:/i.test(url)) return;
-      repoPath = url.replace(/^\.\//, '');
-      url = `https://raw.githubusercontent.com/${repo}/${head}/${repoPath.split('/').map(encodeURIComponent).join('/')}`;
+      if (!repo || !ref || url.startsWith('/') || url.includes('..') || /^[a-z]+:/i.test(url)) return;
+      repoPath = url.replace(/^\.\//, '').split(/[?#]/)[0]!;
+      url = rawUrl(repo, ref, repoPath);
     }
     if (!GITHUB_HOSTS.test(url)) return;
     // A `github.com/<repo>/blob/<ref>/<path>` link is a page; its raw file is on raw.githubusercontent.com.
     url = url.replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:blob|raw)\/([^?#]+)(?:\?raw=true)?$/i, 'https://raw.githubusercontent.com/$1/$2');
     // An absolute link to a file on this PR's own head branch is a repo path too, so the card can show the Session's
     // worktree copy: a private repo's raw URL is a 404 without a token.
-    if (!repoPath && repo && head) {
-      const own = `https://raw.githubusercontent.com/${repo}/${head}/`;
-      if (url.toLowerCase().startsWith(own.toLowerCase())) {
+    // It is read at `ref` too, so the link survives the branch being deleted on merge.
+    if (!repoPath && repo) {
+      for (const at of new Set([head, ref])) {
+        if (!at) continue;
+        const own = `https://raw.githubusercontent.com/${repo}/${at}/`;
+        if (!url.toLowerCase().startsWith(own.toLowerCase())) continue;
         let rel: string | null = null;
         try {
           rel = decodeURIComponent(url.slice(own.length).split(/[?#]/)[0]!);
         } catch {
           rel = null;
         }
-        if (rel && !rel.startsWith('/') && !rel.split('/').includes('..')) repoPath = rel;
+        if (rel && !rel.startsWith('/') && !rel.split('/').includes('..')) {
+          repoPath = rel;
+          if (ref) url = rawUrl(repo, ref, rel);
+        }
+        break;
       }
     }
     const kind = mediaKind(url) ?? kindHint ?? (ATTACHMENT.test(url) ? 'video' : null);
@@ -248,7 +264,7 @@ export function prBodyMedia(body: string, repo: string | null, head: string | nu
     out.push({ kind, url, caption, width: w, height: h, source: 'pr', ...(repoPath ? { repoPath } : {}) });
   };
   const text = body.replace(/<!--[\s\S]*?-->/g, '');
-  for (const m of text.matchAll(/!\[([^\]]*)\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\s*\)/g)) add(m[2]!, null, m[1]!.trim() || null, null, null);
+  for (const m of text.matchAll(/!\[([^\]]*)\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\s*\)/g)) add(m[2]!, 'image', m[1]!.trim() || null, null, null);
   for (const m of text.matchAll(/<(img|video|source)\b([^>]*)>/gi)) {
     const attrs = m[2]!;
     const attr = (n: string) => new RegExp(`\\b${n}\\s*=\\s*["']([^"']+)["']`, 'i').exec(attrs)?.[1] ?? null;
