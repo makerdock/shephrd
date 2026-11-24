@@ -1,3 +1,5 @@
+// First: Node's diagnostic report must never reverse-resolve sockets (the Agent SDK builds one per query on Linux).
+import './node-report.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
