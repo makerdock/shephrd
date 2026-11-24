@@ -55,6 +55,9 @@ if [ ! -d '${dir}/.git' ]; then
 fi
 cd '${dir}'
 git fetch --quiet origin
+# A fresh box has no git identity; commits are authored as the agent, repo-local (nothing global changes).
+git config user.name >/dev/null || git config user.name 'Claude (Shephrd cloud Session)'
+git config user.email >/dev/null || git config user.email 'noreply@anthropic.com'
 if git show-ref --verify --quiet 'refs/heads/${input.branch}'; then
   git switch --quiet '${input.branch}'
 elif git show-ref --verify --quiet 'refs/remotes/origin/${input.branch}'; then

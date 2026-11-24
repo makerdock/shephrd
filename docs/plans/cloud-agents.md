@@ -588,10 +588,31 @@ on 2026-11-23. Instabox flags were checked against the local CLI 0.8.338 `--help
 | `chooseRunner` / `auto` | Not built; `runner` is `local` (default) or `cloud` | M2 |
 | `scripts/cloud/build-snapshot.ts` (ticket) | `server/scripts/cloud-snapshot.ts` (`npm run cloud:snapshot -w @shephrd/server`) | Inside the server's tsconfig, so `npm run lint` typechecks it |
 
-### 11.7 Not yet proven (needs the live test)
+### 11.7 Before the live test: what was still unproven
 
 - Claude Code authenticates through the **placeholder** `CLAUDE_CODE_OAUTH_TOKEN`. It should work: the proxy swaps any
   header to `api.anthropic.com`, and Instabox's own agent runner takes this token from a Secret. If it fails, the
   fallback is A′ in §3: `--secret-env` with a direct Secret, which puts the real value in the box's env.
 - herdr's `agent.prompt` into a pane whose agent was reported externally (`pane.report_agent`).
 - Cold create time from the snapshot, and the real cost per Session.
+
+### 11.8 Live test result (2026-11-24)
+
+One run, following the instructions in the task. The snapshot was `shephrd-base-shephrd-20261124-0131`, built by
+`npm run cloud:snapshot` with the plugin taken from this branch; its prep box was deleted. The server ran this branch on
+4848 in place of the launchd job, which was restored afterwards.
+
+| Step | Result |
+|---|---|
+| `spawn_session {runner: 'cloud'}` through the Workspace agent | Box `m_agrawmoidw5jdbgxde6jd4rrou` (2 vCPU / 4 GiB) created from the snapshot; ☁︎ tab `w13P:t17` appeared in Shephrd as `working` |
+| Claude Code with the **placeholder** `CLAUDE_CODE_OAUTH_TOKEN` | **Works**: interactive, bypass mode, no login. Option A in §3 holds; A′ is not needed |
+| GitHub through the placeholder `GH_TOKEN` | Pushed `feat/cloud-test-docs-tweak-9bb3` and opened makerdock/shephrd#13 with `gh pr create` |
+| Talk-back | `report_to_workspace` [started] and [pr-opened] reached the Workspace agent through the outbox bridge; hook events showed "pushed its branch" and the turn end; the pane went `working` → `idle` |
+| Close (`POST /sessions/:id/close`) | Unpushed check passed, box deleted (`instabox get` → `not_found`), tab closed |
+| Cost | Not yet rated: Instabox rates usage hourly (`ratedUntil` 01:00Z, before both boxes ran). At $0.017/h, the prep box (~10 min) and the Session box (~8 min) come to about **$0.005** |
+
+Fixed after the test: the box had no git identity, so the agent set one itself. Prework now sets a repo-local
+identity. Still open: the turn-end report has no reply text, because a cloud tab has no local transcript (transcript
+mirroring is the next step). The agent also said its branch was behind `origin/main`, but the PR diff is the single
+intended line.
+
