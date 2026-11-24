@@ -132,6 +132,8 @@ final class AppStore {
     /// Workspace logos by their `logo.url` (which changes when a logo is refetched), loaded once each (`WorkspaceLogos.swift`).
     var logoImages: [String: NSImage] = [:]
     @ObservationIgnored var logoLoads: Set<String> = []
+    /// The inline merge on PR cards (Needs you, chat): merging, merged or the error, by `AppStore.mergeKey`.
+    var mergeProgress: [String: MergeProgress] = [:]
     /// Messages you sent that the transcript hasn't echoed yet, by pane.
     var pending: [String: [ChatMessage]] = [:]
     /// Workspaces archived from the sidebar, by `archiveKey` (the root path, which outlives herdr's ids). Kept in

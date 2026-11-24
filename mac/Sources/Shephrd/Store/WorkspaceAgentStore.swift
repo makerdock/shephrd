@@ -222,24 +222,36 @@ extension AppStore {
 
     func unhide(_ id: String) { optimisticHidden[id] = nil }
 
+    /// Where a PR card reads its merge progress: the PR URL (shared by the Needs-you card and the chat card), else the item.
+    static func mergeKey(_ item: AttentionItem) -> String { item.pr?.url ?? item.id }
+
+    /// Squash-merges after the card's inline confirm (`MergeControl`). Progress and the result show on the card through
+    /// `mergeProgress`; a merged Needs-you card stays up briefly with its ✓ before the list drops it.
     func merge(_ item: AttentionItem) {
-        let name = item.pr.map { "\($0.repo ?? "")#\($0.number.map(String.init) ?? "")" } ?? item.title
-        if demo {
-            toast = "Merged \(name) (demo)"
-            dismissedAttention.insert(item.id)
-            if let url = item.pr?.url { prStatus[url]?.state = "merged" }
-            return
-        }
+        let key = Self.mergeKey(item)
+        guard mergeProgress[key] != .merging else { return }
+        mergeProgress[key] = .merging
         Task {
+            if demo {
+                try? await Task.sleep(for: .milliseconds(800))
+                mergeProgress[key] = .merged
+                if let url = item.pr?.url { prStatus[url]?.state = "merged" }
+                try? await Task.sleep(for: .seconds(1.5))
+                dismissedAttention.insert(item.id)
+                return
+            }
             do {
-                let out = try await api.mergeAttention(id: item.id)
-                toast = "Merged \(name). \(out.split(separator: "\n").first.map(String.init) ?? "")"
+                _ = try await api.mergeAttention(id: item.id)
+                mergeProgress[key] = .merged
+                try? await Task.sleep(for: .seconds(1.5))
                 await loadAttention(workspaceId: item.workspaceId)
                 if let url = item.pr?.url { await refreshPRs([url], force: true) }
             } catch APIClient.APIError.http(_, let body) {
                 struct E: Decodable { var error: String? }
-                toast = "Couldn't merge \(name): \((try? JSONDecoder().decode(E.self, from: Data(body.utf8)))?.error ?? body)"
-            } catch { report(error) }
+                mergeProgress[key] = .failed((try? JSONDecoder().decode(E.self, from: Data(body.utf8)))?.error ?? body)
+            } catch {
+                mergeProgress[key] = .failed(error.localizedDescription)
+            }
         }
     }
 
