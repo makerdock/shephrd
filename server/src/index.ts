@@ -9,10 +9,13 @@ import { LanListener } from './lan/listener.ts';
 import { lanRouter } from './lan/routes.ts';
 import { db } from './store/db.ts';
 import { describePurge, runPurgeOnce } from './store/purge-secrets.ts';
+import { startCloud } from './cloud/session.ts';
 
 const fleet = new Fleet();
 fleet.setMaxListeners(100);
 fleet.start();
+// Cloud Sessions: re-attach the bridge to every ☁︎ tab, and reap orphaned boxes (no-op without cloud Sessions).
+startCloud(fleet);
 
 const app = express();
 app.disable('x-powered-by');

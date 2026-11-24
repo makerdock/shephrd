@@ -479,6 +479,10 @@ export class WorkspaceAgent {
             request: z.string().describe("The user's request in one line, for the ledger."),
             requestId: z.string().optional().describe('An existing request this continues.'),
             harness: z.enum(['claude', 'codex', 'opencode']).optional(),
+            runner: z
+              .enum(['local', 'cloud'])
+              .optional()
+              .describe('Where it runs. `local` (default): a git worktree on this Mac. `cloud`: its own Instabox sandbox box (Claude Code only; the repo needs a GitHub origin), shown as a ☁︎ tab; it delivers through a pushed branch and PR. Refused past the cloud caps (4 boxes, daily spend); then run it locally.'),
           },
           async (a) => {
             const s = await spawnSession(this.ws(), a);

@@ -6,9 +6,14 @@
  *
  * Never in the way: no output, exit 0 always, a 1.5 s cap on the call, and silent outside herdr or with Shephrd down.
  */
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+
 const pane = process.env.HERDR_PANE_ID;
 const port = Number(process.env.SHEPHRD_PORT ?? 4848);
-if (!pane) process.exit(0);
+/** In a cloud Session's box (`SHEPHRD_CLOUD=1`) there is no herdr pane and no Shephrd: the hook goes to the outbox. */
+const cloud = process.env.SHEPHRD_CLOUD === '1';
+if (!pane && !cloud) process.exit(0);
 
 const cut = (v, n) => (typeof v === 'string' ? (v.length > n ? v.slice(0, n) : v) : undefined);
 const tailOf = (v, n) => (typeof v === 'string' ? (v.length > n ? v.slice(-n) : v) : undefined);
@@ -40,6 +45,13 @@ try {
     prompt: cut(h.prompt, 400),
     message: cut(h.message, 400),
   };
+  if (cloud) {
+    // Read by the Mac's bridge over exec (server/src/cloud/bridge.ts); one line per event, never more than a few KB.
+    mkdirSync(`${homedir()}/.shephrd`, { recursive: true });
+    const entry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`, ts: Date.now(), kind: 'hook', body };
+    appendFileSync(`${homedir()}/.shephrd/outbox.jsonl`, `${JSON.stringify(entry)}\n`);
+    process.exit(0);
+  }
   await fetch(`http://127.0.0.1:${port}/api/hooks/claude`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Shephrd': '1', 'X-Shephrd-Pane': pane },

@@ -135,6 +135,39 @@ turn) instead of a Claude tab; the tab path (`hierarchy/workspace-agent.ts`) rem
 Verified end to end on a scratch repo: auto-start → request → spawned worktree Session → commit → automatic report →
 Close check caught unpushed commits → approval → worktree removed, ledger `done`, recall finds it.
 
+## Cloud Sessions (cloud/)
+
+A Session can run in its own Instabox sandbox instead of a local worktree (`spawn_session {runner: 'cloud'}`). Plan and
+research: `docs/plans/cloud-agents.md`. The box never connects to the Mac; the Mac reads it.
+
+```
+spawn_session runner:cloud ──▶ sessions.ts spawnCloudSession (origin repo, branch, ledger) ──▶ cloud/session.ts spawnCloud
+   ──▶ lifecycle.ts CloudBoxes.start: CapGate(caps.ts: alive boxes, today's spend) ──▶ provider.create (snapshot, plain env
+       on stdin, Secret names) ──▶ exec prework.ts preworkScript (branch, brief, trust, tmux claude) ── fail ──▶ box deleted
+   ──▶ herdr tab "☁︎ …" stamped shephrd_runner=cloud / shephrd_box, pane runs `instabox ssh <box> -- -t tmux new -A -s agent`
+   ──▶ pane.report_agent(claude, working) ──▶ bridge.track
+bridge.ts (3 s while working/blocked, 30 s list check when idle) ──exec outboxReadScript──▶ outbox.ts parse + dedupe
+   ──▶ loopback POST /api/mcp/report|plan, /api/hooks/claude (X-Shephrd-Pane = mirror pane) + pane.report_agent + lease
+closeSession ──▶ closeCloud ──▶ CloudBoxes.close: exec unpushedScript, refuse unless discard ──▶ provider.remove ──▶ tab
+boot (index.ts startCloud) ──▶ re-track ☁︎ panes, spend reading, reap paused/stopped orphan boxes (every 30 min)
+```
+
+| File | Purpose |
+|---|---|
+| `cloud/provider.ts` | `BoxProvider` (create, list by meta without waking, exec a script on stdin, remove, `spentToday`, `lease`/`releaseLease`, `attachArgv`) and `FakeProvider` for tests (records calls, scripted exec replies). |
+| `cloud/instabox.ts` | `InstaboxProvider` over the `instabox` CLI (`runCli`: argv only, stdin for env and scripts) + the activity-lease REST call (`INSTABOX_API_KEY`, else the CLI's sign-in; never logged). `createArgs` (`--no-vault`, `--secrets` by name, `--env-file -`, `--delete-after` capped at 24h), `boxState`, `SpendTracker` (Instabox reports per billing period: today = cost now − first reading of the UTC day, kept in `<dataDir>/cloud/spend.json`). |
+| `cloud/lifecycle.ts` | `CloudBoxes`: `start` (caps in one `CapGate` slot with the create, then prework; a failure deletes the box), `close` (refuse uncommitted/unpushed/unreadable unless `discard`, then delete), `alive`, `check`. `readSettings` (env), `CloudError` (status + redacted message). |
+| `cloud/bridge.ts` | `CloudBridge`: per box offset (persisted in `<dataDir>/cloud/offsets.json`), id dedupe, fixed route per kind, hook → herdr state, activity lease while working (renewed at half-life, dropped on idle), idle boxes checked by list only (never woken), gone → `unknown`. `markWorking` on prompts. |
+| `cloud/outbox.ts` | Pure: `parseOutboxChunk` (complete lines only, 64 KB line cap, byte offsets), `readEntry` (kinds `report`/`plan`/`hook` only), `OutboxDedupe` (bounded), `stateForHook`, `isStale` (reports > 6 h are marked late). |
+| `cloud/prework.ts` | The shell run in the box, as tested strings: `preworkScript` (brief base64, branch/repo/base validated), `outboxReadScript`/`parseOutboxRead`, `unpushedScript`/`parseUnpushed`/`describeUnpushed` (unreadable is never safe), `ATTACH_COMMAND`. |
+| `cloud/caps.ts` | `readCaps` (`SHEPHRD_CLOUD_MAX` 4, `SHEPHRD_CLOUD_DAILY_USD` 5), pure `checkCaps` (unknown spend refuses; 80% warns), `CapGate`. |
+| `cloud/secrets.ts` | `secretNames`, `plainEnv` (refuses credential-looking names/values), `redact` (re-exported from the shared `src/redact.ts`), `looksLikeSecret`. |
+| `cloud/session.ts` | herdr glue: `cloud()` singleton (Instabox + bridge with loopback `deliver`), `spawnCloud`, `closeCloud`, `cloudActed`, `startCloud` (boot re-track + reaper), `CLOUD_FOOTER`, `shellLine`. |
+| `cloud/repo.ts` | `originRepo(root)` (`owner/repo` of `origin`), `originDefault(root)`. |
+| `scripts/cloud-snapshot.ts` | `npm run cloud:snapshot -w @shephrd/server -- <owner/repo>`: prep box (GitHub Secret only) → tmux, Claude Code, gh, plugin, clone + `npm ci`, onboarding/bypass settings → refuses if any sign-in file exists → `snapshot save` → box deleted. Prints `SHEPHRD_CLOUD_SNAPSHOT=…`. |
+
+Tests: `outbox.test.ts`, `secrets.test.ts`, `caps.test.ts`, `lifecycle.test.ts` (fake provider: create args, failed setup cleanup, cap races, close refusal), `bridge.test.ts`, `prework.test.ts`. `herdr/client.ts` gained `reportAgent` (`pane.report_agent`, source `shephrd-cloud`); `herdr/model.ts` `RUNNER_TOKEN` / `BOX_TOKEN` → `SessionInfo.cloud`.
+
 ## Workspace agent playbook (playbook/)
 
 The tunable half of the Workspace agent's instructions is data: markdown the user edits in the app (`/api/playbook`) or

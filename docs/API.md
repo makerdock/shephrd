@@ -237,6 +237,32 @@ by tab id so it outlives the tab). `Orchestrator` and `ClosedSession` carry `com
 
 Work is never parked. `close_session` refuses when a worktree has uncommitted or unpushed work. The Workspace agent then either gets the work committed, pushed and PR'd, or closes the session with `discard: true` (force-removes the worktree; committed work stays on its local branch). `merge_pr` squash-merges on the remote, and only when the PR is open, not a draft, mergeable, and its checks are green or absent. Everything the Workspace agent sees and merges is scoped to its Workspace's repo (`workspace-agent/scope.ts`): PRs from other repos never reach the health check, "Needs you", the context block or reports, and `merge_pr` refuses them (a Workspace with no GitHub remote owns no PR). The Session health check (a built-in reminder, every 2 h by default; `health.ts`) replaced the old 5-minute `[sweep]`. It classifies every active Project as moving, stuck (a draft PR, failing checks, conflicts, a green PR ready to merge, unsaved work with no PR, looping on a failing test, idle, a crashed pane), waiting on the user (with the exact question) or done, and sends the Workspace agent one `[reminder] Session health check: …` with only what changed. An unchanged blocker is re-surfaced at most once a day.
 
+## Cloud Sessions (`runner: 'cloud'`)
+
+No new HTTP routes. A cloud Session is started by the Workspace agent's `spawn_session` tool with `runner: 'cloud'`
+(default `local`, unchanged) and shows up in `/state` as an ordinary tab Session whose `session.cloud` is set:
+
+```ts
+SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane stamps shephrd_runner=cloud, shephrd_box
+```
+
+- **Talk-back.** The box never connects to the Mac. In the box the shephrd plugin (`SHEPHRD_CLOUD=1`) appends
+  `{id, ts, kind: 'report'|'plan'|'hook', body}` lines to `~/.shephrd/outbox.jsonl`; the server's bridge reads them over
+  `instabox exec` and posts each one, once, to its own `/api/mcp/report`, `/api/mcp/plan` or `/api/hooks/claude` on
+  127.0.0.1 with `X-Shephrd: 1` and the tab's pane as `X-Shephrd-Pane`. The kind alone picks the route, so a box can
+  reach no other route, and `guard.ts` is unchanged. Hook events also set the pane's herdr state (`pane.report_agent`).
+- **Prompts.** `POST /agents/:paneId/prompt` types into the tab's pane, which is attached to the box's tmux, and marks
+  the box working so the bridge polls it.
+- **Close.** `POST /sessions/:id/close` and `close_session` check the box for uncommitted or unpushed work over exec and
+  refuse (`closed: false` with the reason) unless `discard: true`; then the box is deleted and the tab closed. A box that
+  can't be read is never treated as safe. Reopening a closed cloud Session is not supported.
+- **Caps.** `SHEPHRD_CLOUD_MAX` (4 boxes alive at once) and `SHEPHRD_CLOUD_DAILY_USD` (5) refuse `spawn_session` with a
+  reason (the agent then runs it locally); at 80% of the daily cap the spawn result carries a `warning`.
+- **Config.** `SHEPHRD_CLOUD_SNAPSHOT` (from `npm run cloud:snapshot -w @shephrd/server -- <owner/repo>`),
+  `SHEPHRD_CLOUD_TEMPLATE` (`agent-browser` when no snapshot), `SHEPHRD_CLOUD_VCPUS` / `_MEM_MIB` (2 / 4096),
+  `SHEPHRD_CLOUD_AUTO_SUSPEND_MIN` (10), `SHEPHRD_CLOUD_CLAUDE_SECRET` / `SHEPHRD_CLOUD_GH_SECRET` (Instabox Secret names,
+  `CLAUDE_CODE_OAUTH_TOKEN` / `GH_TOKEN`). Token values are never passed by Shephrd.
+
 ## Phone access (LAN)
 
 Off by default. When the user turns it on (Mac app → Settings → Phone, or `SHEPHRD_LAN=1`), the server opens a **second

@@ -49,6 +49,14 @@ Each tool is one HTTP call to `http://127.0.0.1:$SHEPHRD_PORT/api/mcp/*` with `X
 A tool failure, including "Shephrd isn't running", comes back as an `isError` result the model reads, never as a
 protocol error. Outside herdr (no `$HERDR_PANE_ID`), every tool says so.
 
+### Cloud mode (`SHEPHRD_CLOUD=1`)
+
+Inside a cloud Session's box there is no herdr pane and no Shephrd to call. `shephrd-mcp.mjs` then queues
+`report_to_workspace` and `report_plan` as lines in `~/.shephrd/outbox.jsonl` (`{id, ts, kind, body}`) and answers every
+other tool with an `isError` saying it isn't available in a box; `activity.mjs` appends each hook event the same way
+(`kind: 'hook'`). The server's bridge (`server/src/cloud/bridge.ts`) reads the file over exec. The format is mirrored in
+`server/src/cloud/outbox.ts`; change both together.
+
 ## Install
 
 | Harness | Command |

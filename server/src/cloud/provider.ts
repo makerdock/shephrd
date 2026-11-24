@@ -1,0 +1,113 @@
+/**
+ * The box provider: the only place that knows how boxes are made. `instabox.ts` is the real one (the `instabox` CLI);
+ * `FakeProvider` below backs the tests. Another provider would be one more implementation of this interface.
+ */
+
+export type BoxState = 'creating' | 'running' | 'paused' | 'stopped' | 'gone' | 'unknown';
+
+export interface Box {
+  id: string;
+  name: string;
+  state: BoxState;
+  /** Labels set at create; Shephrd's boxes carry `shephrd_session`. */
+  meta: Record<string, string>;
+}
+
+export interface CreateBoxOptions {
+  name: string;
+  /** A prepared snapshot to start from (preferred), else a template. */
+  snapshot: string | null;
+  template: string | null;
+  vcpus: number;
+  memMib: number;
+  /** Plain, non-secret env only (`secrets.ts` `plainEnv`). */
+  env: Record<string, string>;
+  /** Provider Secret **names** to attach; the box sees placeholders, never values. */
+  secrets: string[];
+  meta: Record<string, string>;
+  /** Idle minutes before the box pauses (memory and processes kept). */
+  autoSuspendMin: number;
+  /** Backstop: the provider deletes the box after this long regardless. */
+  deleteAfterHours: number;
+}
+
+export interface ExecResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export interface BoxProvider {
+  readonly name: string;
+  create(opts: CreateBoxOptions): Promise<Box>;
+  /** Boxes whose meta matches every given pair. Must not wake paused boxes. */
+  list(meta: Record<string, string>): Promise<Box[]>;
+  /** Run a bash script in the box, given on stdin (never argv). Wakes a paused box. */
+  exec(boxId: string, script: string, opts?: { timeoutMs?: number }): Promise<ExecResult>;
+  remove(boxId: string): Promise<void>;
+  /** USD spent today on the account, or null when unknown. */
+  spentToday(): Promise<number | null>;
+  /** Hold the box awake for `ttlSec` (an activity lease); renew before it lapses. */
+  lease(boxId: string, task: string, ttlSec: number): Promise<void>;
+  releaseLease(boxId: string, task: string): Promise<void>;
+  /** argv for an interactive terminal on the box running `command` (the mirror pane). No secrets in it. */
+  attachArgv(boxId: string, command: string[]): string[];
+}
+
+/** An in-memory provider for tests: records every call, and runs scripted exec answers. */
+export class FakeProvider implements BoxProvider {
+  readonly name = 'fake';
+  boxes = new Map<string, Box>();
+  calls: { op: string; args: unknown[] }[] = [];
+  leases = new Map<string, number>();
+  spent: number | null = 0;
+  private n = 0;
+  /** Answer an exec: first handler whose `match` is in the script wins; default exit 0, empty output. */
+  handlers: { match: string; reply: (boxId: string, script: string) => ExecResult | Promise<ExecResult> }[] = [];
+  failCreate: Error | null = null;
+
+  async create(opts: CreateBoxOptions): Promise<Box> {
+    this.calls.push({ op: 'create', args: [opts] });
+    if (this.failCreate) throw this.failCreate;
+    const box: Box = { id: `box-${++this.n}`, name: opts.name, state: 'running', meta: { ...opts.meta } };
+    this.boxes.set(box.id, box);
+    return { ...box };
+  }
+
+  async list(meta: Record<string, string>): Promise<Box[]> {
+    this.calls.push({ op: 'list', args: [meta] });
+    return [...this.boxes.values()].filter((b) => Object.entries(meta).every(([k, v]) => b.meta[k] === v)).map((b) => ({ ...b }));
+  }
+
+  async exec(boxId: string, script: string): Promise<ExecResult> {
+    this.calls.push({ op: 'exec', args: [boxId, script] });
+    const box = this.boxes.get(boxId);
+    if (!box) return { code: 1, stdout: '', stderr: `no box ${boxId}` };
+    if (box.state === 'paused') box.state = 'running';
+    const h = this.handlers.find((x) => script.includes(x.match));
+    return h ? h.reply(boxId, script) : { code: 0, stdout: '', stderr: '' };
+  }
+
+  async remove(boxId: string): Promise<void> {
+    this.calls.push({ op: 'remove', args: [boxId] });
+    this.boxes.delete(boxId);
+  }
+
+  async spentToday(): Promise<number | null> {
+    return this.spent;
+  }
+
+  async lease(boxId: string, task: string, ttlSec: number): Promise<void> {
+    this.calls.push({ op: 'lease', args: [boxId, task, ttlSec] });
+    this.leases.set(`${boxId}/${task}`, ttlSec);
+  }
+
+  async releaseLease(boxId: string, task: string): Promise<void> {
+    this.calls.push({ op: 'release', args: [boxId, task] });
+    this.leases.delete(`${boxId}/${task}`);
+  }
+
+  attachArgv(boxId: string, command: string[]): string[] {
+    return ['fake-ssh', boxId, '--', ...command];
+  }
+}

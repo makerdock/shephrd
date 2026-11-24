@@ -129,6 +129,9 @@ struct ProjectTab: View {
                         .foregroundStyle(selected ? Theme.textStrong : Theme.text)
                         .lineLimit(1).truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    if let box = orchestrator.session?.cloud?.box {
+                        Text("☁︎").font(Theme.font(11)).foregroundStyle(Theme.text).help("Runs in cloud box \(box)")
+                    }
                     if let branch = orchestrator.session?.branch {
                         BranchBadge(branch: branch, size: 10).frame(maxWidth: 84, alignment: .trailing).help(branch)
                     }

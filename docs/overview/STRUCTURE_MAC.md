@@ -186,3 +186,7 @@ One: [Thinking Orbs](https://github.com/yogesharc/thinking-orbs) (MIT) for the v
 - `Views/Workspace/TodoListView.swift` › `TodoList` replaced `ProjectsList` and `ClosedSessionsList` in the right column and in `WorkspaceSnapshot`: closed ones are done items, archived ones sit under "Archived". The two old views are still in `WorkspaceAgentView.swift`, unused.
 - `Views/Workspace/WorkspaceAgentView.swift` › `ClosedSessionsList`: "Closed · Reopen any" under Projects in the right column (expanded state in `closedSessionsExpanded`), from `Workspace.closedSessions`; Reopen calls `APIClient.reopenClosed(id:)` → `POST closed-sessions/:id/reopen`. Also rendered by `WorkspaceSnapshot`.
 - `Views/Workspace/ScheduledList.swift` › `ScheduledList`: "Scheduled" between Projects and Closed in the right column, from `Workspace.scheduled`; actions go through `AppStore.scheduledAction` → `POST reminders/:id/snooze|cancel`, `PATCH reminders/:id`, `POST routines/:id/cancel`. Also rendered by `WorkspaceSnapshot`.
+
+Cloud Sessions: `SessionInfo.cloud` (`CloudSessionInfo` in `Models/Wire.swift`) marks a tab running in a cloud box. The tab
+strip (`Views/Tabs/TabStripView.swift`) shows ☁︎ before the branch, and the Project header (`Views/Project/ProjectView.swift`)
+shows a "☁︎ cloud" pill.

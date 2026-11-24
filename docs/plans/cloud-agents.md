@@ -478,3 +478,141 @@ This is one sequential track: M1 and M2 touch the same few files. It does not ne
 - **Terms.** Subscription OAuth is meant for ordinary individual use. Keep it to one user, own boxes, unmodified
   Claude Code, and never share Secrets or boxes.
 - **Prices** are as read on 2026-11-23. M0 records the actual cost.
+
+## 11. Best practices for the simpler model (research, 2026-11-23)
+
+The approved direction narrows the plan to four parts: a prepared **snapshot**; per-box **env prefill** at create time;
+**orchestrator prework over SSH/exec** (branch, brief, Claude Code in tmux); and the polling **talk-back**. Sources were read
+on 2026-11-23. Instabox flags were checked against the local CLI 0.8.338 `--help`. "L" means a line of
+[llms-full.txt](https://instabox.sh/llms-full.txt).
+
+### 11.1 Instabox
+
+- **Snapshots are prebuilds, but not credential-free.** "A snapshot holds … saved sign-ins (gh, Claude, Codex, git,
+  SSH)" (llms-full, Snapshots). Only org-Secret *values* are excluded. There is no refresh: `snapshot save BOX --name N`
+  makes a new one, and a running box is saved live. `--setup-file` scripts persist at `/tmp/instabox-setup.sh` and end
+  up in snapshots.
+  - **Design:** `scripts/cloud-snapshot.ts` never logs in. It audits the box for sign-in files and refuses to save if it
+    finds any.
+- **Secrets are placeholders.** `secrets set NAME --host … | --ai anthropic` reads the value from stdin. The box sees a
+  per-box placeholder, and the proxy swaps it only in HTTPS headers to the allowed hosts (L829–860). Rotation keeps the
+  placeholder, and running boxes get the new value in about 10 s. Placeholders load only into login shells
+  (`/etc/profile.d`, L909); exec runs `bash -lc`, so tmux inherits them.
+  ([secrets](https://instabox.sh/docs/secrets.md))
+- **`--env` is not secret.** Every process in the box can read the values (they are stored in `/run/instabox/env/env`,
+  L499), and `--env K=V` would also put them in the Mac's argv.
+  - **Design:** only ids, the branch and the cloud flag go in, through `--env-file -` on stdin. `plainEnv` refuses
+    anything that looks like a credential.
+- **exec history is stored on the server:** the last 200 commands, with the first 64 KiB of each output stream
+  (instabox skill).
+  - **Design:** scripts go on stdin, contain no credential, and never print one.
+- **Idle pause ignores a process waiting on the network.** The box is idle when there is "no coding agent working, no
+  terminal or SSH traffic and no CPU load". A lease or an exec *in progress* keeps it awake (L2150), so a Claude turn
+  waiting on the model can be paused.
+  - The fix is `PUT /v1/machines/{id}/activity-leases/{task}` with `{"ttlSeconds": 30–3600}`, renewed, then `DELETE`
+    (L2152). The CLI has no lease command.
+  - **Design:** the bridge holds a 180 s lease, renewed at half-life, while the pane is working or blocked. It uses
+    `INSTABOX_API_KEY` or the CLI's own sign-in.
+- **`--delete-after` accepts 1m–24h and is fixed at create.** `PATCH /v1/machines/{id}` can't change it (L3319+).
+  - **Design:** `--delete-after 24h` is the backstop. A Mac-side reaper deletes paused or stopped boxes that have no tab.
+- **SSH:** the gateway pins host keys with an `@cert-authority` line and issues short-lived user certificates, so there
+  is no trust-on-first-use. It has no agent forwarding and no remote forwarding (L688–690).
+  - **Design:** `instabox ssh <box> -- -t -o ForwardAgent=no -o ClearAllForwardings=yes tmux new-session -A -s agent`.
+- **`ls --meta k=v` and `get` don't wake a box; exec, ssh and leases do.** The bridge checks idle boxes with `ls` only.
+- **Cost:** `usage --json` reports `cost.costUSD` for the billing period, not per day.
+  - **Design:** `SpendTracker` takes today's spend as the difference from the first reading of the UTC day. The server
+    takes a reading at boot and every 30 min. Spend that happened before the day's first reading isn't counted, so
+    the cap is a floor, not an exact figure.
+
+### 11.2 Claude Code headless/remote
+
+- `claude setup-token` mints a **one-year** OAuth token for `CLAUDE_CODE_OAUTH_TOKEN`. It is printed, not saved, and
+  can only make model requests. `ANTHROPIC_AUTH_TOKEN` and then `ANTHROPIC_API_KEY` take precedence over it, so the box
+  must have neither. ([authentication](https://code.claude.com/docs/en/authentication.md))
+- Pre-trust a folder with `projects["<path>"].hasTrustDialogAccepted = true` in `~/.claude.json`
+  ([permissions](https://code.claude.com/docs/en/permissions.md)).
+- `skipDangerousModePermissionPrompt: true` in user settings skips the bypass confirmation
+  ([settings](https://code.claude.com/docs/en/settings.md)). Bypass is refused as root; Instabox's box user is non-root.
+- `hasCompletedOnboarding` is community-known but undocumented. We set it, and if it ever stops working the cost is
+  one extra screen.
+- `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_AUTOUPDATER=1` are set
+  ([env vars](https://code.claude.com/docs/en/env-vars.md)).
+- The [devcontainer doc](https://code.claude.com/docs/en/devcontainer.md) warns that bypass does not stop exfiltration
+  of anything in the box. That is why only placeholders are in it.
+
+### 11.3 GitHub credential
+
+- A **fine-grained PAT** is limited to one resource owner and the chosen repos, with Contents RW, Pull requests RW and
+  Metadata R. It expires after at most 366 days, or the org's maximum. An org can require approval, and until then the
+  token can read only public resources.
+  ([PATs](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens),
+  [org policy](https://docs.github.com/en/organizations/managing-programmatic-access-to-your-organization/setting-a-personal-access-token-policy-for-your-organization))
+- A **GitHub App** is the better long-term identity: it doesn't depend on a user and needs no seat
+  ([deciding](https://docs.github.com/en/apps/creating-github-apps/about-creating-github-apps/deciding-when-to-build-a-github-app)).
+  Its installation tokens last 1 h, though, so the Mac would have to re-set the Secret on a timer. Rotation keeps the
+  placeholder, so this is feasible later. **v1 uses the PAT.**
+- `GH_TOKEN` takes precedence over stored credentials, and `gh auth setup-git` makes gh git's credential helper
+  ([gh env](https://cli.github.com/manual/gh_help_environment), [setup-git](https://cli.github.com/manual/gh_auth_setup-git)).
+
+### 11.4 Ephemeral dev-environment patterns
+
+- Codespaces prebuilds "cannot use any user-level secrets"
+  ([configuring prebuilds](https://docs.github.com/en/codespaces/prebuilding-your-codespaces/configuring-prebuilds)).
+  devcontainer `onCreateCommand` and `updateContentCommand` run during prebuild without user secrets, and
+  `postCreateCommand` runs once the environment belongs to a user
+  ([json reference](https://containers.dev/implementors/json_reference/)).
+  - **Design:** the snapshot plays the part of the prebuild (secret-free, slow steps). `preworkScript` plays the part
+    of postCreate: the branch, the brief, folder trust and tmux.
+
+### 11.5 SSH hardening and secret hygiene
+
+- `ForwardAgent no` and `ClearAllForwardings yes` are set, and so is `BatchMode yes` for non-interactive calls.
+  `StrictHostKeyChecking=no` is never used. Instabox's CA-pinned `known_hosts` handles host keys (`man ssh_config`).
+- Secret hygiene:
+  - Never put a credential in argv, which is visible through `ps` / `/proc/*/cmdline`. Values go on stdin.
+  - Never log one: `redact()` runs on every error that leaves `server/src/cloud/`.
+  - Never put one in a snapshot, setup script or `--env`.
+  - Rotate upstream on any suspected leak. The placeholder means no box has to change.
+
+### 11.6 Deviations from §1–§10, and why
+
+| Plan said | Built | Why |
+|---|---|---|
+| `cloud-setup.sh` via `--setup-file`, clone + install on every create | A **snapshot** built by `server/scripts/cloud-snapshot.ts`; per-Session prework over `exec` (stdin) | Your direction. Setup files persist into snapshots, and exec keeps setup errors in our hands |
+| Exec polls alone keep the box awake (§5.3) | A **REST activity lease** while working/blocked, plus exec polls | Instabox counts an exec as activity only while it runs; a Claude process waiting on the model API is "idle" |
+| `--delete-after 48h`, extended while open | `--delete-after 24h` (the max, fixed at create) + a reaper for paused/stopped orphans | Instabox caps it at 24h and can't extend it |
+| Bridge calls handlers in-process | Bridge posts to the server's **own loopback routes** with `X-Shephrd-Pane` = mirror pane | Same handlers, same `scope.ts` and `guard.ts`, no refactor of route code; the box still reaches nothing |
+| Prompts via exec `tmux send-keys` | Prompts via herdr into the mirror pane (attached to the box's tmux) | Reuses `agent.prompt`; exec send-keys is the fallback if the mirror's SSH proves unreliable |
+| Transcript mirroring (JSONL deltas) | **Not in this PR**: the tab shows the live terminal (herdr reads the pane) | Kept minimal; the transcript mirror is next once M0 confirms the paths |
+| Cap over → fall back to local | Cap over → **refuse** with the reason; the Workspace agent re-spawns locally | An explicit `runner: 'cloud'` silently running locally would surprise you |
+| `chooseRunner` / `auto` | Not built; `runner` is `local` (default) or `cloud` | M2 |
+| `scripts/cloud/build-snapshot.ts` (ticket) | `server/scripts/cloud-snapshot.ts` (`npm run cloud:snapshot -w @shephrd/server`) | Inside the server's tsconfig, so `npm run lint` typechecks it |
+
+### 11.7 Before the live test: what was still unproven
+
+- Claude Code authenticates through the **placeholder** `CLAUDE_CODE_OAUTH_TOKEN`. It should work: the proxy swaps any
+  header to `api.anthropic.com`, and Instabox's own agent runner takes this token from a Secret. If it fails, the
+  fallback is A′ in §3: `--secret-env` with a direct Secret, which puts the real value in the box's env.
+- herdr's `agent.prompt` into a pane whose agent was reported externally (`pane.report_agent`).
+- Cold create time from the snapshot, and the real cost per Session.
+
+### 11.8 Live test result (2026-11-24)
+
+One run, following the instructions in the task. The snapshot was `shephrd-base-shephrd-20261124-0131`, built by
+`npm run cloud:snapshot` with the plugin taken from this branch; its prep box was deleted. The server ran this branch on
+4848 in place of the launchd job, which was restored afterwards.
+
+| Step | Result |
+|---|---|
+| `spawn_session {runner: 'cloud'}` through the Workspace agent | Box `m_agrawmoidw5jdbgxde6jd4rrou` (2 vCPU / 4 GiB) created from the snapshot; ☁︎ tab `w13P:t17` appeared in Shephrd as `working` |
+| Claude Code with the **placeholder** `CLAUDE_CODE_OAUTH_TOKEN` | **Works**: interactive, bypass mode, no login. Option A in §3 holds; A′ is not needed |
+| GitHub through the placeholder `GH_TOKEN` | Pushed `feat/cloud-test-docs-tweak-9bb3` and opened makerdock/shephrd#13 with `gh pr create` |
+| Talk-back | `report_to_workspace` [started] and [pr-opened] reached the Workspace agent through the outbox bridge; hook events showed "pushed its branch" and the turn end; the pane went `working` → `idle` |
+| Close (`POST /sessions/:id/close`) | Unpushed check passed, box deleted (`instabox get` → `not_found`), tab closed |
+| Cost | Not yet rated: Instabox rates usage hourly (`ratedUntil` 01:00Z, before both boxes ran). At $0.017/h, the prep box (~10 min) and the Session box (~8 min) come to about **$0.005** |
+
+Fixed after the test: the box had no git identity, so the agent set one itself. Prework now sets a repo-local
+identity. Still open: the turn-end report has no reply text, because a cloud tab has no local transcript (transcript
+mirroring is the next step). The agent also said its branch was behind `origin/main`, but the PR diff is the single
+intended line.
+

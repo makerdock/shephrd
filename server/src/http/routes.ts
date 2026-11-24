@@ -21,6 +21,7 @@ import { playbookRouter } from '../playbook/routes.ts';
 import { markActed } from '../workspace-agent/phase.ts';
 import { CorrectionError, VERDICTS } from '../triage/status-check.ts';
 import { redactJsonBodies, sseFrame } from './redact-out.ts';
+import { cloudActed } from '../cloud/session.ts';
 
 /** Keys the UI may send to a blocked agent (approval menus, interrupts). */
 /** Harnesses a tab opened from the app can start. */
@@ -154,6 +155,7 @@ export function apiRouter(fleet: Fleet) {
     try {
       await promptAgent(req.params.paneId, text);
       actedOn(req.params.paneId);
+      cloudActed(req.params.paneId);
       res.json({ ok: true });
     } catch (err) {
       fail(res, err);

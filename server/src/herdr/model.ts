@@ -191,6 +191,9 @@ export const REQUEST_TOKEN = 'shephrd_request';
 /** A tab Session's branch (null in a repo with no commits, where it runs in the primary checkout) and its kind. */
 export const BRANCH_TOKEN = 'shephrd_branch';
 export const KIND_TOKEN = 'shephrd_kind';
+/** A cloud Session (`server/src/cloud/`): `shephrd_runner=cloud` and the box it runs on. */
+export const RUNNER_TOKEN = 'shephrd_runner';
+export const BOX_TOKEN = 'shephrd_box';
 
 const workKind = (v: string | undefined): WorkKind | null => (v === 'feature' || v === 'bug' ? v : null);
 
@@ -201,7 +204,8 @@ const workKind = (v: string | undefined): WorkKind | null => (v === 'feature' ||
 function tabSession(workspaceId: string, lead: HerdrAgent, pane: HerdrPane | undefined): SessionInfo | null {
   const t = { ...(pane?.tokens ?? {}), ...(lead.tokens ?? {}) } as Record<string, string | undefined>;
   if (t[PARENT_TOKEN] !== workspaceId) return null;
-  return { herdrWorkspaceId: workspaceId, branch: t[BRANCH_TOKEN] || null, path: lead.cwd ?? pane?.cwd ?? '', requestId: t[REQUEST_TOKEN] ?? null, inTab: true, kind: workKind(t[KIND_TOKEN]) };
+  const cloud = t[RUNNER_TOKEN] === 'cloud' && t[BOX_TOKEN] ? { box: t[BOX_TOKEN], provider: 'instabox' as const } : undefined;
+  return { herdrWorkspaceId: workspaceId, branch: t[BRANCH_TOKEN] || null, path: lead.cwd ?? pane?.cwd ?? '', requestId: t[REQUEST_TOKEN] ?? null, inTab: true, kind: workKind(t[KIND_TOKEN]), ...(cloud ? { cloud } : {}) };
 }
 
 /**

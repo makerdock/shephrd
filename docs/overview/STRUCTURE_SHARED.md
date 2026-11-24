@@ -91,3 +91,7 @@ and filled by `Fleet`'s `scheduled` hook, like `closedSessions`. All four, `Rout
 `KnownWorkspace` `{root, name, lastSeenAt}`, `KnownWorkspaces` `{known, home}`, `OpenWorkspaceRequest` `{root}`,
 `OpenWorkspaceResult` `{workspaceId, root}`: opening a Workspace on an existing repo (`GET /workspaces/known`,
 `POST /workspaces`; docs/API.md). Swift mirrors are in `mac/Sources/Shephrd/Models/Wire.swift`, also used by `mobile/`.
+
+Cloud Sessions: `SessionInfo.cloud?: CloudSessionInfo` (`{box, provider: 'instabox'}`, set from the `shephrd_runner=cloud` /
+`shephrd_box` pane stamps) and `SessionRunner` (`local` | `cloud`, the Workspace agent's `spawn_session` `runner`).
+Swift mirror: `CloudSessionInfo` in `mac/Sources/Shephrd/Models/Wire.swift`.
