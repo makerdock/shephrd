@@ -13,7 +13,7 @@ struct RootView: View {
                 .frame(width: Theme.sidebarWidth)
             Rectangle().fill(Theme.line).frame(width: 1)
             VStack(spacing: 0) {
-                if store.showOverview { OverviewHeader() } else { TabStripView() }
+                if let idea = store.selectedIdea { IdeaHeader(idea: idea) } else if store.showOverview { OverviewHeader() } else { TabStripView() }
                 if case .offline(let reason) = store.connection { OfflineBanner(reason: reason) }
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -53,7 +53,10 @@ struct RootView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if store.showOverview && store.state != nil {
+        // An idea's page (the sidebar's Ideas section) covers the Overview and the selected Workspace.
+        if let idea = store.selectedIdea {
+            IdeaView(idea: idea).id(idea.id)
+        } else if store.showOverview && store.state != nil {
             OverviewView()
         } else if let ws = store.selectedWorkspace {
             switch store.selectedTab {

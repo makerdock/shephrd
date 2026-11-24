@@ -18,6 +18,8 @@ import SwiftUI
 /// `--render-rich <dir>` renders the rich agent UI fixtures (`RichDemo`) off screen to PNGs, then exits.
 /// `--render-media <dir>` renders inline chat images and videos and the full-size viewer off screen (own fixtures), then exits.
 /// `--render-decisions <dir>` renders a decision's buttons under its chat message, open and picked (own fixtures), then exits.
+/// `--render-ideas <dir>` renders the sidebar's Ideas section and an idea page from fixtures (`IdeaSnapshot`), then exits.
+/// `--render-new-idea <dir>` renders the New idea sheet, empty and filled in, then exits.
 /// `--render-replies <dir>` renders the reply flow (Reply, the quote above the composer, the sent reply, a Needs-you reply) off screen, then exits.
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--orbs` opens only the voice orb gallery (`OrbStatesPanel`), for checking the Thinking Orbs mapping.
@@ -56,6 +58,8 @@ struct ShephrdApp: App {
             ComposioSnapshot.renderAndExit(to: args[i + 1], demo: args.contains("--demo"), search: search)
         }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-ideas"), i + 1 < args.count { IdeaSnapshot.renderIdeasAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-new-idea"), i + 1 < args.count { IdeaSnapshot.renderNewIdeaAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-server-switcher"), i + 1 < args.count {
             let pair = args.firstIndex(of: "--pair").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
             ServerSwitcherSnapshot.renderAndExit(to: args[i + 1], pair: pair)
