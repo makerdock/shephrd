@@ -16,6 +16,7 @@ import { wireReports } from './reports.ts';
 import { recordAnswer, recordDecision, replyToDecision } from './chat-ask.ts';
 import { decorate, watchDecisions } from './chat-decisions.ts';
 import { mergeMedia, readMedia } from '../media/media.ts';
+import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
 import { closeFromApp, closePreview } from './sessions.ts';
@@ -172,9 +173,16 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const w = ws(req, res);
     if (!w) return;
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-    if (!text) return void res.status(400).json({ error: 'text is required' });
+    // Images uploaded first (`POST /workspaces/:id/uploads`): their paths go after the text, one per line (uploads.ts).
+    let images: string[];
     try {
-      agents.get(w.id).send(text);
+      images = attachmentPaths(w.id, req.body?.attachments);
+    } catch (err) {
+      return void res.status(err instanceof UploadError ? err.status : 400).json({ error: (err as Error).message });
+    }
+    if (!text && !images.length) return void res.status(400).json({ error: 'text is required' });
+    try {
+      agents.get(w.id).send(withAttachments(text, images));
       // A quick reply (or a typed choice) answers one of the agent's decision cards: the card goes away (chat-ask.ts).
       replyToDecision(fleet, w.id, text, agentPane(w.id));
       res.json({ ok: true, agent: agents.state(w.id) });

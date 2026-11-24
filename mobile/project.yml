@@ -64,6 +64,8 @@ targets:
         UILaunchScreen: {}
         # iOS asks once before the app may talk to the Mac on the local network.
         NSLocalNetworkUsageDescription: Shephrd connects to the Shephrd app on your Mac over this Wi-Fi.
+        # The composer's "+" → Take Photo (Photo Library and Screenshots use the system picker, which needs no permission).
+        NSCameraUsageDescription: Take a photo to send to your agents.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         # Only standard TLS (URLSession), which is exempt: TestFlight and App Store uploads skip the export-compliance question.

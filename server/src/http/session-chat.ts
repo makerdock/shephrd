@@ -6,6 +6,7 @@ import { addPost } from '../feed/store.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { closedContent } from '../workspace-agent/archive.ts';
 import { markActed } from '../workspace-agent/phase.ts';
+import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
 
 /**
  * A Session's own chat, for the todo list's "open the Session" on the Mac and the iPhone: read its Lead agent's
@@ -54,14 +55,23 @@ export function sessionChatRouter(fleet: Fleet) {
     }
   });
 
-  /** `{text}` → `{ok}`: a message to the Session's Lead agent, as the Mac's composer sends it. */
+  /**
+   * `{text, attachments?}` → `{ok}`: a message to the Session's Lead agent, as the Mac's composer sends it. `attachments`
+   * are uploads from the Session's Workspace (uploads.ts); their paths follow the text, one per line.
+   */
   r.post('/sessions/:id/messages', async (req, res) => {
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-    if (!text) return void res.status(400).json({ error: 'text is required' });
     const o = sessionTab(fleet, req.params.id);
     if (!o) return void res.status(404).json({ error: 'Session not found' });
+    let images: string[];
     try {
-      await messageLead(fleet, o, text);
+      images = attachmentPaths(o.workspaceId, req.body?.attachments);
+    } catch (err) {
+      return void res.status(err instanceof UploadError ? err.status : 400).json({ error: (err as Error).message });
+    }
+    if (!text && !images.length) return void res.status(400).json({ error: 'text is required' });
+    try {
+      await messageLead(fleet, o, withAttachments(text, images));
       res.json({ ok: true });
     } catch (err) {
       fail(res, err);

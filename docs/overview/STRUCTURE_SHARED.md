@@ -114,6 +114,10 @@ Session outcomes (docs/API.md "Session outcomes"), types in `shephrd.ts`: `Sessi
 button order) and `sessionOutcome(v)` (anything unknown or absent is `pr`). Swift mirrors: `SessionOutcome`,
 `OutcomeDelivery`, `OutcomeDecisionKind`, `OutcomeDecision` and the new fields in `Wire.swift` (shared with `mobile/`).
 
+Chat attachments (docs/API.md "Chat attachments"): `UploadedImage` (`POST /api/workspaces/:id/uploads`: `id`, `path`,
+`url`, `contentType`, `bytes`, `width`, `height`) and `WorkspaceAgentMessageRequest` (`{text, attachments?}`). Swift
+mirrors in `Wire.swift`.
+
 Media (docs/API.md "Media on cards"): `AttentionMedia` (`kind` image | video, `url` remote or same-origin, `caption`,
 `width`, `height`, `source` report | pr | artifact) on `AttentionItem.media`, `RequestRecord.media` and
 `OutcomeDelivery.media`, and `MediaInput` (a `report_to_workspace` `media` entry: `path` or `url`). Swift mirror:

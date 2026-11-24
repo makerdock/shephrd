@@ -40,7 +40,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | POST | `/workspaces` `{root}` | `OpenWorkspaceRequest` → `OpenWorkspaceResult` `{workspaceId, root}`: opens a herdr workspace (`workspace.create`, unfocused, labelled with the folder name) on an **existing** git repo and returns once it is in `state`. `root` is absolute or `~/…`. Refused with `{error}`: 400 not a path, relative, or containing `..` (checked before `~` is expanded); 403 outside home after resolving symlinks (home itself too); 404 no such folder; 422 not a git repo or a linked worktree (`.git` is a file); 409 already open (`workspaceId` of the open one) or being opened. Never clones or creates. The herdr plugin's `workspace.created` hook then starts its Workspace agent as for any new workspace. Code: `server/src/workspaces/open.ts`. Also on the LAN. |
 | POST | `/orchestrators/:id/message` `{text}` | Message to an Orchestrator's Lead agent. |
 | GET | `/sessions/:id/chat` | `SessionChat` (`ChannelContent & {paneId}`): a live Session or Project tab's Lead chat, paged like `/agents/:paneId/content` (`?limit=&before=`). Follow SSE `messages` for `paneId`. 404 for an unknown tab or the Workspace agent's. Also on the LAN. Code: `server/src/http/session-chat.ts`. |
-| POST | `/sessions/:id/messages` `{text}` | `{ok}`: a message to that tab's Lead agent, as `/orchestrators/:id/message` sends it (logged in the Group chat as yours). Only a Session or Project tab (404 for the Workspace agent's); 400 for empty text. Also on the LAN. |
+| POST | `/sessions/:id/messages` `{text, attachments?}` | `{ok}`: a message to that tab's Lead agent (with images uploaded to the Session's Workspace first, as for the Workspace agent: "Chat attachments"), as `/orchestrators/:id/message` sends it (logged in the Group chat as yours). Only a Session or Project tab (404 for the Workspace agent's); 400 for empty text. Also on the LAN. |
 | GET | `/orchestrators/:id/plan` | `ProjectPlan`, 404 before the agent first reports. |
 | GET | `/orchestrators/:id/workers` | `WorkerContent[]`: every Worker of the Project with its transcript. |
 | POST | `/orchestrators/:id/close` `{force?}` | `CloseResult`. |
@@ -50,7 +50,8 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | Method | Path | Does |
 |---|---|---|
 | GET | `/workspaces/:id/agent` | `{agent: WorkspaceAgentState, paneId: "agent:<id>", content: ChannelContent}`. `content` pages like `/agents/:paneId/content` (`?limit=&before=`, `content.page`); acks are worked out on the whole thread, then paged. |
-| POST | `/workspaces/:id/agent/messages` `{text}` | Sends your message (starts the agent on first use). Live: SSE `workspace-agent` and `messages` for pane `agent:<id>`. A message that answers one of the agent's decision cards (a quick reply `Re: … (approval ask:<id>) — <choice>`, or exactly one choice typed out) also resolves that card (see "Chat cards"). |
+| POST | `/workspaces/:id/agent/messages` `{text, attachments?}` | Sends your message (starts the agent on first use). `attachments` (`WorkspaceAgentMessageRequest`, at most 5) are `UploadedImage.path`s from this Workspace's uploads (below); the agent gets the text, a blank line, then each absolute path on its own line, which Claude Code reads and the chats draw inline. Any other path → 400. `text` may be empty when there are attachments. Live: SSE `workspace-agent` and `messages` for pane `agent:<id>`. A message that answers one of the agent's decision cards (a quick reply `Re: … (approval ask:<id>) — <choice>`, or exactly one choice typed out) also resolves that card (see "Chat cards"). |
+| POST | `/workspaces/:id/uploads` | An image for a message (see "Chat attachments"). Raw body, `Content-Type` `image/png`, `image/jpeg`, `image/heic` or `image/webp` → `UploadedImage` `{id, path, url, contentType, bytes, width, height}`. Also on the LAN. |
 | POST | `/workspaces/:id/agent/approval` `{approvalId, key}` | Answers `agent.approval`. 409 when no longer open. |
 | POST | `/workspaces/:id/agent/interrupt` | Stops the current turn. |
 | GET | `/workspaces/:id/requests?limit=` | Ledger: `RequestRecord[]` (request ↔ sessions ↔ PRs), newest first. |
@@ -347,6 +348,27 @@ expected) and decides what done means (`server/src/workspace-agent/outcomes.ts`)
 - The health check judges a plan/ops/answer Session by its delivery: no PR is never "stuck" for it, and its nudge is
   "deliver it" rather than "commit, push and open a PR".
 
+### Chat attachments
+
+`POST /workspaces/:id/uploads` (`server/src/uploads/uploads.ts`) takes one image as the raw request body. The iPhone
+composer uses it, and so does a drop on the Mac composer. It is on the LAN allowlist as a write, so it is narrow:
+
+- **Type:** the `Content-Type` must be `image/png`, `image/jpeg` (`image/jpg`), `image/heic` (`image/heif`) or
+  `image/webp`, and the bytes must have that type's magic number. Anything else → 415.
+- **Size:** at most 15 MB (413, checked on `Content-Length` before reading). An empty body → 400.
+- **Rate:** 30 per minute per caller (a paired phone's device id, or the Mac) → 429 with `Retry-After: 60`.
+- **Unknown Workspace** → 404, before the body is read.
+- **Cleaning:** HEIC → JPEG and WebP → PNG (macOS `sips`). Then JPEG APP1 (Exif, XMP) and APP13 (IPTC) segments, and
+  PNG `tEXt`/`zTXt`/`iTXt`/`tIME`/`eXIf` chunks, are removed, so no location reaches the disk. A JPEG's Exif
+  orientation is written back as a one-tag Exif block.
+- **Storage:** `<dataDir>/uploads/<workspaceId>/<16 hex>.<png|jpg>`, mode 0600. `url` is its `/api/media?path=` URL
+  (the file is under the data dir, so `/api/media` serves it).
+
+A message names uploads through `attachments` on `/workspaces/:id/agent/messages` or `/sessions/:id/messages`. Only
+files in that Workspace's (the Session's Workspace's) uploads folder are accepted, so a phone can't point the agent at any other file. The phone shrinks each photo to
+2048 px on its longest side and re-encodes it (no metadata) before uploading. The Mac composer puts a dropped image's
+path straight into the text, for the Workspace agent and Sessions alike.
+
 ### Media on cards
 
 `AttentionItem.media` (`AttentionMedia[]`, at most 12) is built per card in `attention.ts` `mediaFor`, in this order:
@@ -458,10 +480,11 @@ and reports `tls: false`.
 | GET | `/api/state` | `FleetState` |
 | GET | `/api/events` | SSE (all event types, read-only) |
 | GET | `/api/workspaces/:id/agent` | Workspace agent state + chat |
-| POST | `/api/workspaces/:id/agent/messages` `{text}` | Message to the Workspace agent |
+| POST | `/api/workspaces/:id/agent/messages` `{text, attachments?}` | Message to the Workspace agent, with images uploaded first |
+| POST | `/api/workspaces/:id/uploads` | An image for that message: raw bytes, png/jpeg/heic/webp, 15 MB, 30 a minute per device, stored cleaned under the data dir ("Chat attachments"). Write-only: uploads are read back through `/api/media`. |
 | GET | `/api/orchestrators/:id/plan` | `ProjectPlan` |
 | GET | `/api/sessions/:id/chat` | A live Session's Lead chat (`SessionChat`), the iPhone's Session page |
-| POST | `/api/sessions/:id/messages` `{text}` | Message to that Session's Lead agent (a Session or Project tab only, never the Workspace agent's tab, a Worker or a raw pane) |
+| POST | `/api/sessions/:id/messages` `{text, attachments?}` | Message to that Session's Lead agent (a Session or Project tab only, never the Workspace agent's tab, a Worker or a raw pane) |
 | GET | `/api/closed-sessions/:id/content` | A closed Session's transcript, read-only. Reopening it is not on the LAN: the phone asks the Workspace agent |
 | GET | `/api/workspaces/:id/logo` | The Workspace's logo PNG (the row icon in the phone's Workspace list) |
 | GET | `/api/artifacts?workspace=` | `Artifact[]` |
@@ -475,7 +498,7 @@ and reports `tls: false`.
 | GET | `/api/media?path=` | A local image or video, under the same rule as on localhost (data dir, `/tmp/claude-*`, or an image under the worktree and screenshot roots). Read-only. |
 | GET | `/api/standups[?workspaceId=]` | The agents' standups (`Standup[]`, the Overview page). Read-only; live through the SSE `standups` event. |
 
-The five writes are a message to the Workspace agent, a message to a Session's Lead agent (approved by the user for the
+The six writes are a message to the Workspace agent, an image for a message (one new file under the data dir, nothing else), a message to a Session's Lead agent (approved by the user for the
 todo list's Session page; scoped to a Session or Project tab's Lead pane), opening a Workspace on a repo that already
 exists under the Mac user's home, a decision on a delivered outcome (which passes the user's note to its Session, as a
 chat message would), and the calling device's own push settings. Not on the LAN: closing, merging, discarding, spawning

@@ -707,6 +707,27 @@ struct AttentionMedia: Codable, Hashable, Sendable {
     var isLocal: Bool { url.hasPrefix("/") }
 }
 
+/// `POST /api/workspaces/:id/uploads` (`UploadedImage` in packages/shared): an image stored, cleaned (HEIC as JPEG, WebP
+/// as PNG, no Exif/XMP/IPTC or PNG text), under `<dataDir>/uploads/<workspaceId>/`. `path` is absolute on the Mac.
+struct UploadedImage: Codable, Hashable, Sendable {
+    var id: String
+    var path: String
+    var url: String
+    /// `image/png` or `image/jpeg`.
+    var contentType: String
+    var bytes: Int
+    var width: Double?
+    var height: Double?
+}
+
+/// `POST /api/workspaces/:id/agent/messages` and `POST /api/sessions/:id/messages` (`WorkspaceAgentMessageRequest`):
+/// `attachments` are `UploadedImage.path`s from that Workspace's uploads (at most 5); the agent gets each on its own line
+/// after the text.
+struct WorkspaceAgentMessageRequest: Codable, Hashable, Sendable {
+    var text: String
+    var attachments: [String]?
+}
+
 struct OutcomeDelivery: Codable, Hashable, Sendable {
     var outcome: SessionOutcome
     var summary: String

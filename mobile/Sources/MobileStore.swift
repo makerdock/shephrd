@@ -456,22 +456,29 @@ final class MobileStore {
     }
 
     /// Sends from a chat's composer: to the Workspace agent, or straight to a live Session's Lead. A closed one has none.
-    func send(_ target: ChatTarget, text: String) async {
+    /// `attachments` are uploaded images' Mac paths (the Session's Workspace's uploads, for a Session). False when it
+    /// failed, so the composer can give the text and images back.
+    @discardableResult
+    func send(_ target: ChatTarget, text: String, attachments: [String] = []) async -> Bool {
         switch target {
         case .workspaceAgent(let ws):
-            await send(ws, text: text)
+            return await send(ws, text: text, attachments: attachments)
         case .session(let tabId):
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let client, !text.isEmpty else { return }
-            sending[target.key, default: []].append(text)
+            guard let client, !text.isEmpty || !attachments.isEmpty else { return false }
+            // What the Lead gets (as the server's `withAttachments` writes it), so the pending bubble shows the images.
+            let shown = [text, attachments.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            sending[target.key, default: []].append(shown)
             do {
-                try await client.sendToSession(tabId, text: text)
+                try await client.sendToSession(tabId, text: text, attachments: attachments)
+                return true
             } catch {
-                sending[target.key]?.removeAll { $0 == text }
+                sending[target.key]?.removeAll { $0 == shown }
                 fail(error)
+                return false
             }
         case .closed:
-            break
+            return false
         }
     }
 
@@ -520,16 +527,29 @@ final class MobileStore {
         try? await client?.data(url)
     }
 
-    func send(_ workspaceId: String, text: String) async {
+    /// Sends a message, with any uploaded images (`attachments`: their Mac paths). The pending bubble holds what the
+    /// agent will get, the text then each path on its own line (as the server's `withAttachments` writes it), so it shows
+    /// the images and is matched to the sent message when it comes back. False when it failed (the composer keeps them).
+    @discardableResult
+    func send(_ workspaceId: String, text: String, attachments: [String] = []) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let client, !text.isEmpty else { return }
-        sending[workspaceId, default: []].append(text)
+        guard let client, !text.isEmpty || !attachments.isEmpty else { return false }
+        let shown = [text, attachments.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        sending[workspaceId, default: []].append(shown)
         do {
-            try await client.sendToWorkspaceAgent(workspaceId, text: text)
+            try await client.sendToWorkspaceAgent(workspaceId, text: text, attachments: attachments)
+            return true
         } catch {
-            sending[workspaceId]?.removeAll { $0 == text }
+            sending[workspaceId]?.removeAll { $0 == shown }
             fail(error)
+            return false
         }
+    }
+
+    /// Uploads one composer image (`POST /api/workspaces/:id/uploads`).
+    func upload(_ workspaceId: String, data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedImage {
+        guard let client else { throw LanClient.Failure.http(0, "Not connected") }
+        return try await client.upload(workspaceId, data: data, contentType: contentType, progress: progress)
     }
 }
 
