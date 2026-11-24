@@ -311,6 +311,40 @@ final class LanClient: @unchecked Sendable {
         try await send(SlackSummary.self, "POST", "api/slack-summary/refresh", timeout: 40)
     }
 
+    // MARK: Calls (docs/API.md "Calls"; on the LAN allowlist)
+
+    /// `POST /api/calls`: a voice call with a Workspace's agent. The Mac mints a short-lived client secret for this call
+    /// (never its OpenAI key). A refusal (`no-key` 503, `provider-error` 502, `not-found` 404, `budget` 429) throws
+    /// `CallRefused`. `topic`: what the call is about (a Needs-you card's title); the call opens there.
+    func startCall(workspaceId: String, topic: String? = nil) async throws -> CallSession {
+        let (data, response) = try await session.data(for: request("POST", "api/calls", body: CallStartRequest(workspaceId: workspaceId, topic: topic), timeout: 30))
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            if http.statusCode == 401 && token != nil { throw Failure.unauthorized }
+            if let e = try? JSONDecoder().decode(CallError.self, from: data) { throw CallRefused(status: http.statusCode, error: e) }
+            throw Failure.http(http.statusCode, String(decoding: data, as: UTF8.self))
+        }
+        return try JSONDecoder().decode(CallSession.self, from: data)
+    }
+
+    /// A refused `POST /api/calls` (`CallError`); the call screen turns it into one plain line.
+    struct CallRefused: Error { let status: Int; let error: CallError }
+
+    /// `POST /api/calls/:id/tool`: runs one tool the model called, on the Mac. Always 200 with an `output` for the model.
+    func callTool(_ callId: String, _ body: CallToolRequest) async throws -> CallToolResult {
+        try await send(CallToolResult.self, "POST", "api/calls/\(callId)/tool", body: body, timeout: 60)
+    }
+
+    /// `POST /api/calls/:id/resume`: the socket dropped; a fresh client secret for the same call, seeded with the
+    /// transcript so far. Throws on a refusal (`expired` 410 once the call ended or hit its cap, `no-key`, `provider-error`).
+    func resumeCall(_ callId: String, _ body: CallResumeRequest) async throws -> CallSession {
+        try await send(CallSession.self, "POST", "api/calls/\(callId)/resume", body: body, timeout: 30)
+    }
+
+    /// `POST /api/calls/:id/end`: the transcript; the Mac posts the call's summary into the Workspace agent chat.
+    func endCall(_ callId: String, _ body: CallEndRequest) async throws -> CallEndResult {
+        try await send(CallEndResult.self, "POST", "api/calls/\(callId)/end", body: body, timeout: 60)
+    }
+
     /// `GET /api/workspaces/known`: repos that had a Workspace and aren't open now.
     /// `GET /api/composio`: which outside apps are connected through Composio. No key; disconnecting, the key and the
     /// per-Workspace switches stay on the Mac (Settings → Apps).

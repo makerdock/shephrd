@@ -8,7 +8,8 @@ import SwiftUI
 /// projects waiting on you first, then the most recent, in a masonry grid (`MasonryLayout`: equal columns, natural
 /// heights, each card in the shortest column), after the Slack card (`SlackSummaryCard`: your DMs, mentions, threads
 /// and busy channels since midnight or 12 hours ago, newest first). Its header opens the Workspace agent tab. No horizontal
-/// carousel (it replaced the PR #15 card strip, docs/screens/overview/).
+/// carousel (it replaced the PR #15 card strip, docs/screens/overview/). Clicking a card's body starts a voice call
+/// with that Workspace's agent: `CallView` in a sheet (`CallController`; fixtures and the scripted call in demo mode).
 ///
 /// The two columns are a `ChatDetailSplit` (the Workspace agent tab's split, `layout.overview.*`): the sidebar is
 /// resizable and can be hidden. In a narrow window it folds into the "Needs you N" button in the Updates header and
@@ -23,6 +24,9 @@ struct OverviewView: View {
     /// `--render-overview`: a fixed column (default width, shown, optionally open over the updates when narrow) in
     /// place of the user's kept one.
     var renderColumn: DetailColumn?
+
+    /// The voice call open over the page, if any.
+    @State private var call: CallController?
 
     init(renderColumn: DetailColumn? = nil) { self.renderColumn = renderColumn }
 
@@ -47,6 +51,12 @@ struct OverviewView: View {
         }
         .background(Theme.surface)
         .task { await store.loadStandups() }
+        .sheet(item: $call) { c in
+            CallView(controller: c, onClose: { call = nil })
+                .frame(width: CallView.size.width, height: CallView.size.height)
+                // Closing while the call is live (Esc) ends it, so it never keeps listening off screen.
+                .onDisappear { c.hangUp() }
+        }
         .task { await store.loadSlackSummary() }
         // The card's summary starts a reply in that Workspace agent's chat: go there, so the composer is in view.
         // (`startReply(to:)` opens the tab itself now: the Workspace agent's, or the Session's the card came from.)
@@ -56,6 +66,20 @@ struct OverviewView: View {
     private func mainWidth(column: DetailColumn, total: CGFloat) -> CGFloat {
         guard !ChatDetailLayout.isNarrow(total: total), !column.hidden.wrappedValue else { return total }
         return total - ChatDetailLayout.detailWidth(stored: column.width.wrappedValue, total: total) - 1
+    }
+
+    // MARK: Calls
+
+    /// A standup card's click: a call with its Workspace's agent. Demo mode runs the scripted call on fixtures.
+    private func startCall(_ standup: Standup) {
+        guard call == nil else { return }
+        let name = store.workspaces.first { $0.id == standup.workspaceId }?.displayName ?? standup.workspaceId
+        let c = store.demo
+            ? CallController(demoWorkspaceId: standup.workspaceId, workspaceName: name,
+                             rail: CallController.demoRail(items: store.attentionItems(standup.workspaceId), standup: standup))
+            : CallController(workspaceId: standup.workspaceId, workspaceName: name, api: store.api)
+        call = c
+        c.start()
     }
 
     // MARK: Updates
@@ -76,7 +100,8 @@ struct OverviewView: View {
             masonry {
                 SlackSummaryCard(summary: store.slackSummary)
                 ForEach(list) { s in
-                    ProjectStandupCard(standup: s, workspace: store.workspaces.first { $0.id == s.workspaceId })
+                    ProjectStandupCard(standup: s, workspace: store.workspaces.first { $0.id == s.workspaceId },
+                                       onCall: snapshot ? nil : { startCall(s) })
                 }
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: masonry.columnCount(for: inner))

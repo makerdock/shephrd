@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import type { Orchestrator } from '@shephrd/shared';
 
 /**
  * Workspace scoping: what a Workspace's repo is, and whether a PR or a fleet ref belongs to it.
@@ -95,6 +96,15 @@ async function resolveRepos(root: string): Promise<Set<string>> {
     // gh missing or offline: the remote's own name still scopes it
   }
   return repos;
+}
+
+/**
+ * The Session or Project a ref names, among `orchestrators`: its tab id, Lead pane, branch, request id, or name
+ * (case-insensitive). The Workspace agent's tools (`agent.ts`) and a call's tools (`calls/tools.ts`) resolve refs here.
+ */
+export function findSession(orchestrators: readonly Orchestrator[], ref: string): Orchestrator | undefined {
+  const needle = ref.trim().toLowerCase();
+  return orchestrators.find((o) => o.id === ref || o.leadPaneId === ref || o.session?.branch === ref || o.name.toLowerCase() === needle || o.session?.requestId === ref);
 }
 
 /** The Workspace's GitHub repos (see the file comment), cached 10 min per root. Empty when unknown. */

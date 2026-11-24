@@ -157,6 +157,18 @@ const FORBIDDEN: [string, string][] = [
   ['DELETE', '/api/workspaces/w1/uploads'],
   ['POST', '/api/Workspaces/w1/Uploads'],
   ['POST', '/api/workspaces/uploads'],
+  // Calls: start, read, a tool, end; nothing else under them, no list, exact case.
+  ['GET', '/api/calls'],
+  ['POST', '/api/calls/c1'],
+  ['GET', '/api/calls/c1/tool'],
+  ['POST', '/api/calls/c1/tool/x'],
+  ['POST', '/api/calls/c1/end/x'],
+  ['POST', '/api/calls/c1/c2/end'],
+  ['DELETE', '/api/calls/c1'],
+  ['POST', '/api/Calls'],
+  ['POST', '/api/calls/c1/key'],
+  ['GET', '/api/calls/c1/resume'],
+  ['POST', '/api/calls/c1/resume/x'],
 ];
 
 const ALLOWED: [string, string][] = [
@@ -179,6 +191,11 @@ const ALLOWED: [string, string][] = [
   ['GET', '/api/standups'],
   ['GET', '/api/standups?workspaceId=w1'],
   ['GET', '/api/server'],
+  ['POST', '/api/calls'],
+  ['GET', '/api/calls/call_1a2b3c4d'],
+  ['POST', '/api/calls/call_1a2b3c4d/tool'],
+  ['POST', '/api/calls/call_1a2b3c4d/end'],
+  ['POST', '/api/calls/call_1a2b3c4d/resume'],
 ];
 
 /** A stand-in `ServerInfo` for the pairing answer. */
@@ -261,7 +278,7 @@ describe('LAN listener', () => {
       const r = await request(port, method, path, { ...auth(token), ...(method === 'POST' ? { body: { text: 'hi' } } : {}) });
       assert.equal(r.status, 200, `${method} ${path}`);
     }
-    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'POST /api/workspaces/w1/uploads', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'POST /api/attention/merge', 'GET /api/attention/pr-status?id=pr%3Ahttps%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1', 'POST /api/attention/fix', 'POST /api/attention/pr-dismiss', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server']);
+    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'POST /api/workspaces/w1/uploads', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'POST /api/attention/merge', 'GET /api/attention/pr-status?id=pr%3Ahttps%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1', 'POST /api/attention/fix', 'POST /api/attention/pr-dismiss', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server', 'POST /api/calls', 'GET /api/calls/call_1a2b3c4d', 'POST /api/calls/call_1a2b3c4d/tool', 'POST /api/calls/call_1a2b3c4d/end', 'POST /api/calls/call_1a2b3c4d/resume']);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
     assert.deepEqual(me.body, {
       deviceId,
@@ -307,8 +324,8 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/attention/fix', '/api/attention/pr-dismiss', '/api/attention/snooze', '/api/attention/unsnooze', '/api/slack-summary/refresh', '/api/composio/connect', '/api/lan/push', '/api/ideas', '/api/ideas/uploads', '/api/ideas/notes', '/api/ideas/:id/start', '/api/ideas/:id/agent', '/api/ideas/:id/messages', '/api/ideas/:id/answer', '/api/ideas/:id/pipeline', '/api/ideas/:id/graduate'],
-      "twenty-five writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, a pasted secret an agent asked for, a card's confirmed Merge, a card's Fix conflicts / Fix checks (its own Session, a fixed message), dismissing a merged or closed PR's card, snoozing and unsnoozing a card, re-reading the Overview's Slack card (reads Slack only, at most once a minute), a Composio sign-in link (it changes nothing until the user signs in on Composio's page), the calling device's own push settings, and for ideas: a new idea from a description (a new folder in the ideas folder, never a Workspace), an image for it, starting its planning agent, a message to that agent, answering an idea card, and graduating a 4/4 idea to a Workspace; and note ideas (#96): jotting one (no folder) and starting its checklist",
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/attention/fix', '/api/attention/pr-dismiss', '/api/attention/snooze', '/api/attention/unsnooze', '/api/slack-summary/refresh', '/api/composio/connect', '/api/calls', '/api/calls/:id/tool', '/api/calls/:id/resume', '/api/calls/:id/end', '/api/lan/push', '/api/ideas', '/api/ideas/uploads', '/api/ideas/notes', '/api/ideas/:id/start', '/api/ideas/:id/agent', '/api/ideas/:id/messages', '/api/ideas/:id/answer', '/api/ideas/:id/pipeline', '/api/ideas/:id/graduate'],
+      "twenty-nine writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, a pasted secret an agent asked for, a card's confirmed Merge, a card's Fix conflicts / Fix checks (its own Session, a fixed message), dismissing a merged or closed PR's card, snoozing and unsnoozing a card, re-reading the Overview's Slack card (reads Slack only, at most once a minute), a voice call's start, tool, resume (a fresh secret for the same call after a dropped socket) and end (its tools only do what this list already allows, after a spoken yes), a Composio sign-in link (it changes nothing until the user signs in on Composio's page), the calling device's own push settings, and for ideas: a new idea from a description (a new folder in the ideas folder, never a Workspace), an image for it, starting its planning agent, a message to that agent, answering an idea card, and graduating a 4/4 idea to a Workspace; and note ideas (#96): jotting one (no folder) and starting its checklist",
     );
     // Note ideas (#96): editing and deleting a note are the only PATCH and DELETE over Wi-Fi (a folder idea is refused).
     assert.deepEqual(
@@ -343,6 +360,14 @@ describe('LAN listener', () => {
     assert.ok(isAllowed('GET', '/api/standups'), 'the Overview page reads the standups');
     assert.ok(!isAllowed('POST', '/api/standups'));
     assert.ok(!isAllowed('GET', '/api/standups/x'));
+    assert.ok(isAllowed('POST', '/api/calls'), 'a standup tap starts a call');
+    assert.ok(isAllowed('GET', '/api/calls/call_1a2b3c4d'));
+    assert.ok(isAllowed('POST', '/api/calls/call_1a2b3c4d/tool'));
+    assert.ok(isAllowed('POST', '/api/calls/call_1a2b3c4d/end'));
+    assert.ok(isAllowed('POST', '/api/calls/call_1a2b3c4d/resume'), 'a dropped call comes back');
+    assert.ok(!isAllowed('GET', '/api/calls'), 'no list of calls');
+    assert.ok(!isAllowed('POST', '/api/calls/a/b/tool'));
+    assert.ok(!isAllowed('POST', '/api/Calls'));
     assert.ok(isAllowed('POST', '/api/workspaces/w1/uploads'));
     assert.ok(!isAllowed('GET', '/api/workspaces/w1/uploads'), 'uploads are write-only here; they are read through /api/media');
     assert.ok(!isAllowed('POST', '/api/workspaces/w1/uploads/x'));

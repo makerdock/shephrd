@@ -6,7 +6,7 @@ import SwiftUI
 /// `perProject` = 2 of each, "See all N" pushes that project's inbox; "See all" pushes every project's); below, one
 /// standup per project (`ProjectStandupCard`: the project's rolled-up Done / Doing / Needs you / Next, written about the
 /// project as a whole), projects waiting on you first and then the most recent, in the Mac's masonry grid (one column
-/// in portrait, two in landscape). Tap a card to open its project. Between the two, the Slack section
+/// in portrait, two in landscape). Tap a card to call its Workspace agent (`CallScreen`; its Chat opens the project). Between the two, the Slack section
 /// (`SlackSummarySection`: DMs, mentions, threads and busy channels since midnight or 12 hours ago, newest first). No
 /// horizontal pager. Pull to refresh re-reads both; regenerated standups arrive live as SSE `standups` events.
 /// Since the swipeable cards: "Needs you" is one `NeedsYouDeck` of the Mac's cards across every project (each card
@@ -18,6 +18,10 @@ struct OverviewPage: View {
     /// "Already handled" shows when it's gone.
     var focus: CardFocus? = nil
     @State private var handled = false
+    /// The standup whose card was tapped: a voice call with its Workspace's agent (`CallScreen`, full screen).
+    @State private var calling: CallController?
+    /// Where the call screen's "Open chat" goes once the cover is down.
+    @State private var chatAfterCall: Standup?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The pager's id for this page (next to the Workspace ids).
@@ -62,6 +66,16 @@ struct OverviewPage: View {
         }
         .refreshable { await store.refreshOverview() }
         .task { await store.loadStandups() }
+        .fullScreenCover(item: $calling, onDismiss: {
+            if let s = chatAfterCall { chatAfterCall = nil; store.open(s) }
+        }) { controller in
+            CallScreen(controller: controller,
+                       onOpenChat: {
+                           chatAfterCall = store.allStandups.first { $0.workspaceId == controller.workspaceId }
+                           calling = nil
+                       },
+                       onClose: { calling = nil })
+        }
         .task { await store.loadSlackSummary() }
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(for: OverviewRoute.self) { route in
@@ -136,6 +150,11 @@ struct OverviewPage: View {
 
     // MARK: Standups
 
+    private func call(_ s: Standup) {
+        calling = CallController(workspaceId: s.workspaceId, workspaceName: store.workspace(s.workspaceId)?.displayName ?? s.workspaceId,
+                                 client: store.client)
+    }
+
     @ViewBuilder private func standups(_ cards: [Standup]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -154,7 +173,9 @@ struct OverviewPage: View {
                 // the cards; two in landscape or on a wide screen, each card at its natural height in the shorter column.
                 MasonryLayout(minColumnWidth: Self.standupMinWidth, maxColumns: 2, spacing: Theme.Space.m, rowSpacing: Theme.Space.m) {
                     ForEach(cards) { s in
-                        ProjectStandupCard(standup: s, workspace: store.workspace(s.workspaceId)) { store.open(s) }
+                        // Tap: a voice call with the project's Workspace agent; the call screen's Chat opens the chat
+                        // (what the tap did before: `store.open(s)`).
+                        ProjectStandupCard(standup: s, workspace: store.workspace(s.workspaceId), tapHint: "Calls the Workspace agent of") { call(s) }
                     }
                 }
             }

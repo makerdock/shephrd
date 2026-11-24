@@ -98,6 +98,13 @@ lists), plus `needsYou`, `agents` (how many it was built from), its in-repo PRs,
 `source` (`model` | `facts`); `id` is the Workspace id. `ShephrdEvent` gained `standups` `{workspaceId, standups}` (that
 Workspace's one card, or empty). Mirrored in the Mac's `Models/Wire.swift`, which the iPhone app compiles too.
 
+`CallStartRequest` / `CallSession` / `CallRail` / `CallRailItem` / `CallToolRequest` / `CallToolResult` / `CallAction` /
+`CallTranscriptLine` / `CallEndRequest` / `CallEndResult` / `CallErrorCode` / `CallError`: a live voice call with a
+Workspace's agent (docs/API.md "Calls"). `CallSession.clientSecret` is the short-lived OpenAI secret (`ek_…`), returned
+only by `POST /api/calls`, never the API key. `CallStartRequest.topic` is an optional opening topic; `CallErrorCode`
+`budget` (429) is the daily spend cap. Mirrored in the Mac's `Models/Wire.swift` (same names; string unions are
+`String`, ms epochs `Double`).
+
 ## playbook.ts
 
 The Workspace agent playbook (`/api/playbook`, docs/API.md), re-exported from `index.ts`: `PlaybookScope` (`global` |

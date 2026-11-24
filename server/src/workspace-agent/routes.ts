@@ -28,13 +28,17 @@ import { mergeMedia, readMedia } from '../media/media.ts';
 import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
-import { closeFromApp, closePreview } from './sessions.ts';
+import { closeFromApp, closePreview, readAgentText, sendToSession } from './sessions.ts';
 import { Activity, isTestCommand } from './activity.ts';
 import { Routines, addRoutine, cancelRoutine, listRoutines } from './routines.ts';
 import { addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
 import { addReminder, cancelReminder, getReminder, isBadRequest, listReminders, scheduledItems, setBuiltinHandler, snoozeReminder, updateReminder } from './reminders.ts';
 import { classifyWithHaiku, gatherFacts, runHealthCheck } from './health.ts';
 import { workspaceRepos } from './scope.ts';
+import { markActed } from './phase.ts';
+import { Calls } from '../calls/calls.ts';
+import { callsRouter } from '../calls/routes.ts';
+import { openaiKey, openaiProvider } from '../calls/openai.ts';
 import { Standups, byPriority, projectFacts, summarizeWithHaiku, workspaceAgentActive, workspaceAgentFacts, workspaceRequests } from './standups.ts';
 
 /**
@@ -355,6 +359,25 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const msgs = c.mode === 'transcript' ? c.messages : [];
     return [...msgs].reverse().find((m) => m.role === 'assistant' && m.text.trim())?.text ?? null;
   };
+  /** One Workspace's standup facts: every agent in it plus its ledger (also a call's starting context, below). */
+  const workspaceFacts = async (w: (typeof fleet.state.workspaces)[number]) => {
+    const repos = await workspaceRepos(w.root);
+    const projects = w.orchestrators.filter((o) => o.level === 'project' && o.workspaceId === w.id);
+    const agentFacts = await Promise.all(
+      projects.map((o) =>
+        projectFacts(o, {
+          repos,
+          ship: (x) => attention.shipFacts(x),
+          reports: (id, wsId, since) => memoriesOf('report', id, wsId, since),
+          activity: (id, ms) => activity.recent(id, 12, ms),
+          lastMessage: (pane) => fleet.lastMessage(pane),
+        }),
+      ),
+    );
+    const a = agents.state(w.id);
+    if (workspaceAgentActive(a)) agentFacts.push(await workspaceAgentFacts(a, { repos, lastReply: lastAgentReply }));
+    return { facts: { workspaceId: w.id, agents: agentFacts, requests: workspaceRequests(listRequests(w.id, 30), w.id, repos) }, repos };
+  };
   r.get('/standups', async (req, res) => {
     const only = typeof req.query.workspaceId === 'string' ? req.query.workspaceId : null;
     const list = fleet.state.workspaces.filter((w) => !only || w.id === only);
@@ -362,22 +385,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     try {
       const per = await Promise.all(
         list.map(async (w) => {
-          const repos = await workspaceRepos(w.root);
-          const projects = w.orchestrators.filter((o) => o.level === 'project' && o.workspaceId === w.id);
-          const agentFacts = await Promise.all(
-            projects.map((o) =>
-              projectFacts(o, {
-                repos,
-                ship: (x) => attention.shipFacts(x),
-                reports: (id, wsId, since) => memoriesOf('report', id, wsId, since),
-                activity: (id, ms) => activity.recent(id, 12, ms),
-                lastMessage: (pane) => fleet.lastMessage(pane),
-              }),
-            ),
-          );
-          const a = agents.state(w.id);
-          if (workspaceAgentActive(a)) agentFacts.push(await workspaceAgentFacts(a, { repos, lastReply: lastAgentReply }));
-          const facts = { workspaceId: w.id, agents: agentFacts, requests: workspaceRequests(listRequests(w.id, 30), w.id, repos) };
+          const { facts, repos } = await workspaceFacts(w);
           return (await standups.forWorkspace(facts, { repos })).standup;
         }),
       );
@@ -386,6 +394,51 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       res.status(500).json({ error: (err as Error).message });
     }
   });
+
+  // ---- Calls: a live voice call with this Workspace's agent (calls/, docs/API.md "Calls") -----------------
+  // Here, because a call's context and tools are the Workspace agent's own: its standup facts, Needs-you cards,
+  // Sessions and chat. The OpenAI key is read per call and never leaves the server.
+  const ownSessions = (id: string) => fleet.state.workspaces.find((w) => w.id === id)?.orchestrators.filter((o) => o.level === 'project' && o.workspaceId === id) ?? [];
+  r.use(
+    callsRouter(
+      new Calls({
+        workspace: (id) => {
+          const w = fleet.state.workspaces.find((x) => x.id === id);
+          return w ? { id: w.id, name: w.name } : null;
+        },
+        sessions: ownSessions,
+        facts: async (id) => {
+          const w = fleet.state.workspaces.find((x) => x.id === id);
+          if (!w) throw new Error('Workspace not found');
+          return (await workspaceFacts(w)).facts;
+        },
+        attention: (id) => attention.list(id),
+        readSession: (paneId, n) => readAgentText(fleet, paneId, n),
+        sendToSession: async (o, prompt) => {
+          await sendToSession(o, prompt, null);
+        },
+        // The same as a message typed into the Workspace agent chat (`POST /workspaces/:id/agent/messages`).
+        messageWorkspaceAgent: (id, text) => {
+          agents.get(id).send(text);
+          replyToDecision(fleet, id, text, agentPane(id));
+        },
+        // The same as `POST /prompts/:id/answer`.
+        answerPrompt: async (id, answer) => {
+          const p = pendingPrompts.get(id);
+          if (!p) throw new Error('that prompt is no longer waiting');
+          await pendingPrompts.answer(id, answer);
+          const o = fleet.orchestratorOf(p.paneId);
+          if (o) markActed(o.id);
+        },
+        // The same as `POST /attention/outcome`.
+        decide: async (id, decision, note) => {
+          await attention.decide(id, decision, note);
+        },
+        apiKey: () => openaiKey(),
+        provider: openaiProvider(),
+      }),
+    ),
+  );
 
   // PR status for the app's chat PR cards and chips. The same cached `gh pr view` the Needs-you feed reads (90 s TTL,
   // refreshed by its minute rebuild), so this never adds a poll of its own. Only GitHub PR URLs reach `gh`.

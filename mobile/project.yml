@@ -8,6 +8,11 @@ options:
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
+packages:
+  # Thinking Orbs (MIT, github.com/yogesharc/thinking-orbs; iOS 17+): the call screen's orb, as on the Mac (mac/Package.swift).
+  ThinkingOrbs:
+    url: https://github.com/yogesharc/thinking-orbs
+    from: 0.1.2
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -82,6 +87,18 @@ targets:
       # The in-app browser's sandbox (scheme handler + navigation rule), Foundation + WebKit only.
       - path: ../mac/Sources/Shephrd/Models/ArtifactWeb.swift
         group: Shared
+      # The realtime call engine (OpenAI Realtime over a WebSocket, AVAudioEngine; Foundation + AVFoundation only) and its
+      # fakes (`RealtimeCall.demo()`, for `-callFixture`): the call screen (CallScreen.swift) runs the Mac's own engine.
+      - path: ../mac/Sources/Shephrd/Voice/RealtimeCall.swift
+        group: Shared
+      - path: ../mac/Sources/Shephrd/Voice/RealtimeAudio.swift
+        group: Shared
+      - path: ../mac/Sources/Shephrd/Voice/RealtimeTransport.swift
+        group: Shared
+      - path: ../mac/Sources/Shephrd/Voice/RealtimeEvents.swift
+        group: Shared
+      - path: ../mac/Sources/Shephrd/Voice/RealtimeFakes.swift
+        group: Shared
       # Shephrd's notification sound: `ShephrdSound` (UserNotifications only) and the chime itself, bundled as a resource
       # so a push's `aps.sound: shephrd-notify.caf` plays it (assets/sound/compose-notification.mjs makes it).
       - path: ../mac/Sources/Shephrd/Models/NotificationSound.swift
@@ -89,6 +106,8 @@ targets:
       - path: ../mac/Resources/shephrd-notify.caf
         group: Shared
         buildPhase: resources
+    dependencies:
+      - package: ThinkingOrbs
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.shephrd.mobile
@@ -111,6 +130,10 @@ targets:
         NSLocalNetworkUsageDescription: Shephrd connects to the Shephrd app on your Mac over this Wi-Fi.
         # The composer's "+" → Take Photo (Photo Library and Screenshots use the system picker, which needs no permission).
         NSCameraUsageDescription: Take a photo to send to your agents.
+        # Voice calls with a Workspace's agent (CallScreen.swift).
+        NSMicrophoneUsageDescription: Shephrd uses the microphone when you call your Workspace agent.
+        # A call keeps going with the phone locked or the app in the background (AVAudioSession .playAndRecord / .voiceChat).
+        UIBackgroundModes: [audio]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         # Only standard TLS (URLSession), which is exempt: TestFlight and App Store uploads skip the export-compliance question.

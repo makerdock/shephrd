@@ -7,19 +7,30 @@ import UserNotifications
 /// background or closed. This file:
 /// - asks for permission once the phone is paired, and registers with APNs (`registerForRemoteNotifications`);
 /// - hands the device token to the Mac over the paired LAN connection (`POST /api/lan/push`, `MobileStore.registerPush`);
-/// - shows a push as a banner while the app is open (`willPresent`), and a tap opens its card (`MobileStore.openCard`).
+/// - shows a push as a banner while the app is open (`willPresent`), and a tap opens its card (`MobileStore.openCard`);
+/// - registers the Needs-you category (`Push.needsYouCategory`, the payload's `aps.category`) with its "Call about this"
+///   action, which opens the app and starts a call with that Workspace, the card's title as the opening topic
+///   (`MobileStore.startCall`).
+/// - `-localNeedsYou` (debug): posts a local notification with a push's payload, to try the action without APNs.
 /// The mute switch (⋯ → Notifications) is stored on the Mac, per device, so a muted phone gets nothing at all.
 final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     /// Set by `ShephrdMobileApp` once the store exists; a tap that launched the app waits for it.
     @MainActor weak var store: MobileStore? {
-        didSet { if let store, let tap = pendingTap { pendingTap = nil; store.openCard(tap.cardId, workspaceId: tap.workspaceId) } }
+        didSet {
+            if let store, let tap = pendingTap { pendingTap = nil; store.openCard(tap.cardId, workspaceId: tap.workspaceId) }
+            if let store, let call = pendingCall { pendingCall = nil; store.startCall(workspaceId: call.workspaceId, topic: call.topic) }
+        }
     }
     @MainActor private var pendingTap: (cardId: String, workspaceId: String)?
+    /// A "Call about this" that launched the app, until the store exists.
+    @MainActor private var pendingCall: (workspaceId: String, topic: String?)?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Before launch finishes, so a tap that launched the app is delivered here.
         UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().setNotificationCategories([Push.needsYouCategory])
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-localNeedsYou") { Push.postLocalNeedsYou() }
         if ProcessInfo.processInfo.arguments.contains("-testNotification") { Task { await Push.postTest() } }
         #endif
         return true
@@ -42,6 +53,15 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         guard let cardId = info["cardId"] as? String, let ws = info["workspaceId"] as? String else { return }
+        if response.actionIdentifier == Push.callAction {
+            // The card's title (the notification's own, "Blocked · Deploy failed twice") is the call's opening topic.
+            let title = response.notification.request.content.title
+            let topic = title.isEmpty ? nil : title
+            await MainActor.run {
+                if let store { store.startCall(workspaceId: ws, topic: topic) } else { pendingCall = (ws, topic) }
+            }
+            return
+        }
         await MainActor.run {
             if let store { store.openCard(cardId, workspaceId: ws) } else { pendingTap = (cardId, ws) }
         }
@@ -49,6 +69,40 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
 }
 
 enum Push {
+    /// The Needs-you category: the server sets it on every push (`aps.category`, server/src/notify/wire.ts).
+    static let needsYouCategoryId = "NEEDS_YOU"
+    /// "Call about this": foreground, so the app opens and the call starts.
+    static let callAction = "CALL_ABOUT_THIS"
+
+    static let needsYouCategory = UNNotificationCategory(
+        identifier: needsYouCategoryId,
+        actions: [UNNotificationAction(identifier: callAction, title: "Call about this", options: [.foreground],
+                                       icon: UNNotificationActionIcon(systemImageName: "phone.fill"))],
+        intentIdentifiers: [])
+
+    #if DEBUG
+    /// `-localNeedsYou [workspaceId]`: a local notification shaped like a Needs-you push (category, `cardId`,
+    /// `workspaceId`), a few seconds after launch, so "Call about this" can be tried in the simulator without APNs. With
+    /// no id it uses the first Workspace once the state has loaded.
+    static func postLocalNeedsYou(_ args: [String] = ProcessInfo.processInfo.arguments) {
+        let given = args.firstIndex(of: "-localNeedsYou").flatMap { $0 + 1 < args.count && !args[$0 + 1].hasPrefix("-") ? args[$0 + 1] : nil }
+        Task { @MainActor in
+            let center = UNUserNotificationCenter.current()
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+            try? await Task.sleep(for: .seconds(3))
+            let workspaceId = given ?? MobileStore.shared.workspaces.first?.id ?? "ws_fixture"
+            let content = UNMutableNotificationContent()
+            content.title = "Blocked · Deploy failed twice"
+            content.body = "Share links' staging deploy failed twice on the same migration."
+            content.categoryIdentifier = needsYouCategoryId
+            content.userInfo = ["cardId": "blocked:local-fixture", "workspaceId": workspaceId]
+            content.threadIdentifier = workspaceId
+            try? await center.add(UNNotificationRequest(identifier: "local-needs-you", content: content,
+                                                        trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)))
+        }
+    }
+    #endif
+
     /// Asks once (iOS remembers the answer), then registers with APNs whenever allowed: the token can change, and the
     /// system hands it back at once when it hasn't.
     @MainActor

@@ -5,6 +5,10 @@ import Observation
 /// with backoff. The Workspace agent's chat is `GET /workspaces/:id/agent` plus `messages` events for pane `agent:<id>`.
 @MainActor @Observable
 final class MobileStore {
+    /// The app's one store. `ShephrdMobileApp` shows it; Siri and Shortcuts (`CallWorkspaceIntent`, CallIntents.swift)
+    /// reach it here, since an intent runs in the app's process with no view to hand it the environment.
+    static let shared = MobileStore()
+
     /// Every paired server and which one is active (Keychain, `ConnectionStore`). Everything below is the active one's.
     private(set) var servers = ConnectionList()
     /// The active server's pairing; nil shows the pair screen.
@@ -55,6 +59,9 @@ final class MobileStore {
     /// A tapped notification's card (`openCard`, Push.swift): `ProjectsHome` opens the Overview with its Needs-you deck
     /// on that card, then clears it.
     var cardFocus: CardFocus?
+    /// A call started from anywhere but the Overview's standup card (the project page's phone button, a notification's
+    /// "Call about this", Siri, a `shephrd-mobile://call` link): `CallPresenter` shows it full screen. `startCall` sets it.
+    var call: CallController?
     /// An idea to open (#96): `shephrd-mobile://idea/<id>`, or the launch argument `--open-idea <id>` (simulator
     /// screenshots). `ProjectsHome` pushes Ideas → that idea on the Overview, then clears it.
     var ideaFocus: IdeaFocus? = IdeaFocus.launchArgument()
@@ -114,7 +121,9 @@ final class MobileStore {
     // MARK: Pairing
 
     func open(_ url: URL) {
-        if let id = IdeaFocus.ideaId(url) {
+        if let link = CallLink(url) {
+            startCall(workspaceId: link.workspaceId, topic: link.topic)
+        } else if let id = IdeaFocus.ideaId(url) {
             ideaFocus = IdeaFocus(ideaId: id)
         } else if let link = PairLink(url) {
             pendingLink = link
@@ -200,6 +209,7 @@ final class MobileStore {
         ideaAgentErrors = [:]
         focus = nil
         cardFocus = nil
+        call = nil
         replySeed = [:]
         replyDrafts = [:]
         artifacts = [:]
@@ -767,6 +777,26 @@ final class MobileStore {
     /// Everything waiting on the user across every open Workspace, newest first.
     var allNeedsYou: [AttentionItem] {
         (workspaces.flatMap { needsYou($0.id) } + ideaCards).sorted { $0.at > $1.at }
+    }
+
+    // MARK: Calls
+
+    /// Starts a call with a Workspace's agent, the same way the Overview's standup card does (a `CallController` on the
+    /// active connection; it mints the call on the Mac), shown by `CallPresenter`. `topic` is what the call opens on (a
+    /// Needs-you card's title). From Siri or a notification on a cold launch, it waits for the first state (up to 15 s)
+    /// so the Workspace's name is known. Not paired: nothing (the pair screen is showing). A Workspace that isn't open:
+    /// the error line. A call already up: left alone.
+    func startCall(workspaceId: String, topic: String? = nil) {
+        guard connection != nil else { return }
+        Task {
+            for _ in 0..<75 where state == nil { try? await Task.sleep(for: .milliseconds(200)) }
+            guard call == nil else { return }
+            guard let ws = workspace(workspaceId) else {
+                error = state == nil ? "Couldn't reach your Mac to start the call." : "That project isn't open on your Mac any more."
+                return
+            }
+            call = CallController(workspaceId: ws.id, workspaceName: ws.displayName, client: client, topic: topic)
+        }
     }
 
     /// A standup card's tap: its project's page, on the Workspace agent's Chat (as the Mac opens its Workspace agent tab).

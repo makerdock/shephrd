@@ -339,6 +339,8 @@ struct ProjectPage: View {
                 }
                 .accessibilityElement(children: .combine)
             }
+            // A call with this Workspace's agent (CallIntents.swift).
+            ToolbarItem(placement: .topBarTrailing) { CallWorkspaceButton(workspaceId: workspaceId) }
             // The project's standup, one tap from its page (the Mac's Workspace header has the same button).
             ToolbarItem(placement: .topBarLeading) { StandupButton(action: showStandup) }
             ToolbarItem(placement: .topBarTrailing) { ConnectionMenu(showAll: $showAll, inToolbar: true) }

@@ -12,7 +12,7 @@ import { learnFromMessage } from '../memory/learn.ts';
 import { closeSession, readAgentText, sendToSession, spawnSession } from './sessions.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { mergePr } from './attention.ts';
-import { headlessEnv, planPrInScope, workspaceRepos } from './scope.ts';
+import { findSession, headlessEnv, planPrInScope, workspaceRepos } from './scope.ts';
 import type { Activity } from './activity.ts';
 import { addRoutine, cancelRoutine, describeCheck, listRoutines } from './routines.ts';
 import { listReminders } from './reminders.ts';
@@ -242,10 +242,7 @@ export class WorkspaceAgent {
   }
 
   private findSession(ref: string): Orchestrator | undefined {
-    const needle = ref.trim().toLowerCase();
-    return this.ws().orchestrators.find(
-      (o) => o.id === ref || o.leadPaneId === ref || o.session?.branch === ref || o.name.toLowerCase() === needle || o.session?.requestId === ref,
-    );
+    return findSession(this.ws().orchestrators, ref);
   }
 
   // ---- Lifecycle --------------------------------------------------------------------

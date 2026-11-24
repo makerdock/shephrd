@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.ts';
+import { readEnvFile } from '../secrets/env.ts';
 
 /**
  * Composio settings, in `<dataDir>/composio.json` (mode 0600, never in a repo): the API key, the Composio user id
@@ -58,31 +59,15 @@ export function loadSettings(): ComposioSettings {
 /**
  * `KEY=value` lines of an env file (`#` comments, optional `export`, single or double quotes). Only the names asked
  * for are returned; nothing else in the file is read into the server.
+ * The env file Shephrd reads Composio settings from: `SHEPHRD_ENV_FILE`, else `<dataDir>/.env` (`~/.shephrd/.env`).
+ * Both now live in `secrets/env.ts` (shared with calls); re-exported here so existing imports keep working.
  */
-export function parseEnvFile(text: string, names: readonly string[]): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const line of text.split(/\r?\n/)) {
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
-    if (!m || !names.includes(m[1]!)) continue;
-    let v = m[2]!;
-    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
-    else v = v.replace(/\s+#.*$/, '');
-    if (v) out[m[1]!] = v;
-  }
-  return out;
-}
-
-/** The env file Shephrd reads Composio settings from: `SHEPHRD_ENV_FILE`, else `<dataDir>/.env` (`~/.shephrd/.env`). */
-export const envFilePath = (env: NodeJS.ProcessEnv = process.env) => env.SHEPHRD_ENV_FILE || path.join(config.dataDir, '.env');
+export { envFilePath, parseEnvFile } from '../secrets/env.ts';
 
 /** `COMPOSIO_API_KEY` and `COMPOSIO_USER_ID` from the server's env, then from the env file. */
 export function composioEnv(env: NodeJS.ProcessEnv = process.env): { key: string | null; keyFrom: 'env' | 'env-file' | null; userId: string | null } {
-  let file: Record<string, string> = {};
-  try {
-    file = parseEnvFile(fs.readFileSync(envFilePath(env), 'utf8'), ['COMPOSIO_API_KEY', 'COMPOSIO_USER_ID']);
-  } catch {
-    // No env file: fine.
-  }
+  // No env file: fine (`readEnvFile` answers `{}`).
+  const file = readEnvFile(['COMPOSIO_API_KEY', 'COMPOSIO_USER_ID'], env);
   const procKey = env.COMPOSIO_API_KEY?.trim();
   const fileKey = file.COMPOSIO_API_KEY?.trim();
   return {
