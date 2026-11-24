@@ -57,6 +57,9 @@ targets:
       # The wrapping row of prompt and decision buttons (a SwiftUI Layout, no Theme).
       - path: ../mac/Sources/Shephrd/Views/Components/FlowRow.swift
         group: Shared
+      # The Overview's masonry grid of standup cards (a SwiftUI Layout, no Theme).
+      - path: ../mac/Sources/Shephrd/Views/Components/MasonryLayout.swift
+        group: Shared
       # The logo mark (a SwiftUI Shape) is shared with the Mac app too.
       - path: ../mac/Sources/Shephrd/Views/Components/ShephrdMark.swift
         group: Shared
