@@ -26,6 +26,11 @@ import { playbookTurnBlock, userPlaybookSection } from '../playbook/compose.ts';
 import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
 import { redact } from '../redact.ts';
 import { systemTurn } from '../transcripts/notice.ts';
+import { composioMcpServer } from '../composio/agent-config.ts';
+import { composio } from '../composio/service.ts';
+import { connectAppTool, listAppsTool } from '../composio/agent-tools.ts';
+import type { Approval } from '../composio/proxy.ts';
+import type { GateVerdict } from '../composio/gate.ts';
 
 /**
  * When to pick which harness for a Session (`spawn_session` `harness`). All four read the Session brief and outcome
@@ -96,6 +101,7 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     '- Every Session declares its outcome at `spawn_session`: `pr` (code change, done = PR merged), `plan` (a plan for the user to approve, no PR), `ops` (an action done and verified: TestFlight, deploy, cloud test, cleanup; the result link recorded), `answer` (research or a question, done = answer delivered). Pick it from what the user wants back, not from whether code is involved: "get me a TestFlight link" is `ops` even if a small fix is needed on the way, and a supporting PR merging does not finish it. A plan/ops/answer Session delivers with `report_to_workspace` status `delivered`; the user decides on its card (approve / request changes, done / retry, got it), you hear the decision as a `[report]`, and Shephrd closes it on its own delivery, never because a PR merged.',
     '- Questions don\'t scroll away: when you answer a question of the user\'s with facts (status, an explanation, a comparison), also call `answer_question {question, answer}` in that turn; skip it for small talk and acknowledgments. Every reply that asks the user to decide something ("Say merge and I\'ll…", "Want me to close it?", "Which approach?") goes out with `ask_decision {question, context, choices}`: look into it first, offer 2–4 concrete choices, and put the one you recommend first with `recommended: true` and a one-line reason as its `description` ("Merge" / "Not now"). Both show on the user\'s "Needs you" card, and the choices also show as buttons under your message in chat. A quick reply reaches you as `Re: <question> (approval ask:<id>) — <choice>`. When a Session\'s report says it asked the user to decide (a card), don\'t ask again: the pick goes straight to the Session.',
     '- The user may paste screenshot paths; Shephrd attaches those images to their message so you can see them.',
+    '- Outside apps (Composio, set up in Settings → Apps): any of Composio\'s 1,800+ apps — Gmail, Slack, Linear, Notion, Google Calendar, HubSpot… When the user asks to connect one ("connect my Gmail"), call `connect_app {app}` and reply with the link it returns as a markdown link, e.g. `[Connect Gmail](https://…)`: they tap it, sign in on Composio\'s page, and come back. `list_apps` shows what is connected (or searches the catalog). Once an app is connected, use it through the `composio` MCP tools: find tools with `COMPOSIO_SEARCH_TOOLS`, run them with `COMPOSIO_MULTI_EXECUTE_TOOL`. Reads run at once; anything that sends, posts or changes something waits for the user\'s OK on a card by itself, so don\'t ask first with `ask_decision`. A result starting "Not sent:" means they said no. If the `composio` tools are missing, Composio was set up after you started: they come with your next restart, and `connect_app` works meanwhile.',
     '- You may read anything, and run shell commands without asking (gh, git fetch, scripts, checks).',
     '- The app shows your tool calls.',
     '- After acting on a message from the user (forwarding it with `send_to_session`, starting a Session), reply with at least one short line saying what you did. A message answered only with tool calls looks ignored.',
@@ -258,7 +264,9 @@ export class WorkspaceAgent {
         resume,
         systemPrompt: { type: 'preset', preset: 'claude_code', append: buildSystemPrompt(ws, playbook) },
         settingSources: ['user', 'project'],
-        mcpServers: { shephrd: this.tools() },
+        // Composio (composio/): its session MCP server through Shephrd's proxy, which adds the key and holds outward calls
+        // for `approveOutward`. Only when a key is set; a key added later reaches the agent on its next start.
+        mcpServers: { shephrd: this.tools(), ...composioMcpServer(this.workspaceId) },
         canUseTool: this.canUseTool,
         disallowedTools: [...WRITE_TOOLS],
         hooks: {
@@ -356,6 +364,18 @@ export class WorkspaceAgent {
       signal?.addEventListener('abort', () => done('deny'));
       this.set({ approval, status: 'waiting' });
     });
+  }
+
+  /**
+   * An outward Composio call (send an email, post a message) waiting for your OK, from the Composio MCP proxy
+   * (composio/proxy.ts): the same approval card as any other question of the Workspace agent's.
+   */
+  async approveOutward(v: GateVerdict, signal: AbortSignal): Promise<Approval> {
+    const key = await this.ask(v.title, `The Workspace agent wants to act in an outside app through Composio. Nothing is sent until you say yes.\n\n${v.detail}`, [
+      { key: 'allow', label: 'Send', description: 'Run it once' },
+      { key: 'deny', label: "Don't send", description: 'The agent is told you said no' },
+    ], signal);
+    return key === 'allow' ? { ok: true } : { ok: false, message: 'The user said no.' };
   }
 
   /** Your answer from the app. */
@@ -463,6 +483,9 @@ export class WorkspaceAgent {
     return createSdkMcpServer({
       name: 'shephrd',
       tools: [
+        // Composio (composio/agent-tools.ts): a sign-in link for any app, and what is connected.
+        tool('connect_app', connectAppTool.description, connectAppTool.schema, async (a) => text(await connectAppTool.run(composio, a))),
+        tool('list_apps', listAppsTool.description, listAppsTool.schema, async (a) => text(await listAppsTool.run(composio, a))),
         tool('list_sessions', 'List every Session and Project in this Workspace with status, branch, kind, plan progress, Workers, whether it is still running, its live activity (newest last) and the request each serves.', {}, async () => {
           const ws = this.ws();
           const repos = await workspaceRepos(ws.root);

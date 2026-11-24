@@ -282,6 +282,40 @@ struct APIClient: Sendable {
 
     func revokeLanDevice(_ id: String) async throws -> LanStatus { try await send(LanStatus.self, "POST", "lan/devices/\(id)/revoke") }
 
+    // MARK: Composio (outside apps, docs/API.md "Composio"). The key goes to the server once and never comes back.
+
+    func composioStatus() async throws -> ComposioStatus { try await send(ComposioStatus.self, "GET", "composio") }
+
+    /// `PUT /composio/key`: the server checks it with Composio before saving; a bad key is a 401 `APIError.http`.
+    func setComposioKey(_ key: String) async throws -> ComposioStatus {
+        try await send(ComposioStatus.self, "PUT", "composio/key", body: ComposioKeyRequest(apiKey: key), timeout: APIClient.slowTimeout)
+    }
+
+    func clearComposioKey() async throws -> ComposioStatus { try await send(ComposioStatus.self, "DELETE", "composio/key") }
+
+    /// `POST /composio/connect`: Composio's hosted OAuth page for one app, to open in the browser.
+    func composioConnect(_ toolkit: String) async throws -> ComposioConnectResponse {
+        try await send(ComposioConnectResponse.self, "POST", "composio/connect", body: ComposioConnectRequest(toolkit: toolkit), timeout: APIClient.slowTimeout)
+    }
+
+    /// `GET /composio/toolkits`: one page of Composio's catalog (search by name or what it does), with your connection on each.
+    func composioToolkits(search: String, cursor: String? = nil) async throws -> ComposioToolkitPage {
+        var q = [URLQueryItem(name: "limit", value: "30")]
+        if !search.isEmpty { q.append(URLQueryItem(name: "search", value: search)) }
+        if let cursor { q.append(URLQueryItem(name: "cursor", value: cursor)) }
+        return try await send(ComposioToolkitPage.self, "GET", "composio/toolkits", query: q, timeout: APIClient.slowTimeout)
+    }
+
+    /// `DELETE /composio/apps/:toolkit`: disconnects that app (every connection to it).
+    func disconnectComposioApp(_ toolkit: String) async throws -> ComposioStatus {
+        try await send(ComposioStatus.self, "DELETE", "composio/apps/\(toolkit)", timeout: APIClient.slowTimeout)
+    }
+
+    /// `PUT /composio/workspaces/:id`: whether that Workspace's Sessions get the Composio tools.
+    func setComposioSessions(workspaceId: String, on: Bool) async throws -> ComposioStatus {
+        try await send(ComposioStatus.self, "PUT", "composio/workspaces/\(workspaceId)", body: ComposioWorkspaceRequest(sessions: on))
+    }
+
     /// `GET /workspaces/known`: repos that had a Workspace and could be reopened.
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "workspaces/known") }
 

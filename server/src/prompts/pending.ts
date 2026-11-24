@@ -132,6 +132,9 @@ export function describeTool(tool: string, input: unknown): { title: string; bod
       return { title: 'Search the web?', body: 'Claude wants to search for this.', command: str(i.query) };
     case 'ExitPlanMode':
       return { title: 'Approve the plan?', body: cut(str(i.plan) ?? 'Claude is ready to leave plan mode.', MAX_TEXT), command: null };
+    // An outward Composio call held by the Composio MCP proxy (composio/proxy.ts), not by a hook: its title is built there.
+    case 'Composio':
+      return { title: str(i.title) ?? 'Act in an outside app with Composio?', body: 'Claude wants to act in an outside app through Composio. Nothing is sent until you say yes.', command: str(i.detail) };
   }
   const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
   const json = Object.keys(i).length ? cut(JSON.stringify(i, null, 2), 2000) : null;

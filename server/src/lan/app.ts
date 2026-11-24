@@ -99,6 +99,12 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // open, not a draft, without conflicts and not failing checks (merge-gate.ts). Dismiss, close and discard stay on the Mac.
   route('POST', '/api/attention/merge'),
   route('GET', '/api/standups'),
+  // Composio (composio/): the connected apps and the catalog (read-only), and a sign-in link for one app, which the
+  // phone opens in Safari. A link changes nothing until the user signs in on Composio's page. No key, no disconnect, no
+  // switches: those stay on the Mac.
+  route('GET', '/api/composio'),
+  route('GET', '/api/composio/toolkits'),
+  route('POST', '/api/composio/connect'),
   // QA media on cards and inline in chat (read-only): only image/video files under the data dir or /tmp/claude-*, and images
   // under the Session worktree and screenshot roots (media.ts).
   route('GET', '/api/media'),

@@ -11,6 +11,7 @@ import { PromptParser } from '../prompts/parse.ts';
 import { PromptChanged, answerPrompt } from '../prompts/answer.ts';
 import { pendingPrompts } from '../prompts/pending.ts';
 import { promptRouter } from '../prompts/routes.ts';
+import { composioRouter } from '../composio/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
 import { RootError } from '../workspaces/open.ts';
 import { startProject } from '../hierarchy/projects.ts';
@@ -360,6 +361,8 @@ export function apiRouter(fleet: Fleet) {
   // The headless Workspace agent, ledger, recall and the "Needs you" feed (workspace-agent/).
   // Prompts captured by the plugin's hooks, answered from the app without keys (prompts/pending.ts).
   r.use(promptRouter(fleet, pendingPrompts));
+  // Composio: settings, connect links, and the MCP proxy agents use (composio/).
+  r.use(composioRouter(fleet, pendingPrompts));
   r.use(workspaceAgentRouter(fleet, prompts));
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));

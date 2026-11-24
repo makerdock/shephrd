@@ -587,6 +587,64 @@ SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane sta
   `SHEPHRD_CLOUD_AUTO_SUSPEND_MIN` (10), `SHEPHRD_CLOUD_CLAUDE_SECRET` / `SHEPHRD_CLOUD_GH_SECRET` (Instabox Secret names,
   `CLAUDE_CODE_OAUTH_TOKEN` / `GH_TOKEN`). Token values are never passed by Shephrd.
 
+## Composio (outside apps)
+
+The Workspace agent, and the Sessions of Workspaces that turn it on, can act in **any** of Composio's 1,800+ apps
+(Gmail, Slack, Linear, Notion, Google Calendar, HubSpot…) through [Composio](https://composio.dev)'s hosted sign-in
+(OAuth, or a form for the app's API key) and its Sessions MCP server (formerly Tool Router), REST API v3.1. Wire types:
+`packages/shared/src/composio.ts`. Code: `server/src/composio/`. Mac: Settings → Apps. iPhone: "All projects" →
+Connected apps → Connect an app. Chat: ask the Workspace agent "connect my Gmail".
+
+**The key** (a Composio project key, `ak_…`, from dashboard.composio.dev → your project → Settings → API Keys), first
+match wins:
+
+1. `COMPOSIO_API_KEY` in the server's environment (can't be changed from the app);
+2. a key saved from the Mac (`PUT /api/composio/key`, checked with Composio first; `<dataDir>/composio.json`, mode 0600);
+3. `COMPOSIO_API_KEY=ak_…` in **`~/.shephrd/.env`** (`<dataDir>/.env`, or `SHEPHRD_ENV_FILE`). The launchd server reads it
+   at every request, so no restart is needed after adding it. Only `COMPOSIO_API_KEY` and `COMPOSIO_USER_ID` are read
+   from that file.
+
+No route, event, log line or error returns the key; `redact.ts` scrubs `ak_…` keys.
+
+**Connections** belong to one Composio user id: `COMPOSIO_USER_ID` (env or `~/.shephrd/.env`) when set, else one made per
+install (`shephrd-<8 hex>`). Shephrd makes one Composio session for it (`POST /tool_router/session`, connection
+management on) and reuses it while the key and user id match.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/api/composio` | | `ComposioStatus`: `configured`, `keySource` (`env`/`file`/`env-file`/null), `envFile`, `userId`, `apps` (quick picks), `connections` (one per app, with `name`, `logo`, `status`; pending sign-ins too), `workspaces` (`{id, name, sessions}`), `error` |
+| GET | `/api/composio/toolkits?search=&cursor=&limit=` | | `ComposioToolkitPage`: the catalog (`GET /tool_router/session/:id/toolkits`), searched by name, slug or description, ≤ 50 per page, each with `authSchemes`, `noAuth` and the user's `connection` |
+| POST | `/api/composio/connect` | `{toolkit}` (a slug: `gmail`) | `{redirectUrl}`: Composio's hosted sign-in page (`POST /tool_router/session/:id/link`); the app shows as connected once the user finishes there |
+| DELETE | `/api/composio/apps/:toolkit` | | `ComposioStatus`: deletes every connection the user has to that app (`DELETE /connected_accounts/:id`); 404 none |
+| PUT | `/api/composio/key` | `{apiKey}` | `ComposioStatus`; 401 a key Composio refuses, 409 the key is from the env |
+| DELETE | `/api/composio/key` | | `ComposioStatus` (forgets the app's key and the session; a key in `~/.shephrd/.env` takes over); 409 when the key is from the env or the env file |
+| PUT | `/api/composio/workspaces/:id` | `{sessions: boolean}` | `ComposioStatus`; 404 an unknown Workspace |
+| POST/GET/DELETE | `/api/composio/mcp` | MCP (streamable HTTP) | The MCP endpoint agents connect to (below) |
+
+A key set or removed from the Mac stops the running Workspace agents, so they pick the `composio` MCP server up (or drop
+it) on their next turn.
+
+**The Workspace agent's tools** (its in-process `shephrd` MCP server, `composio/agent-tools.ts`): `connect_app {app}`
+(a name or slug → the best catalog match → its sign-in link, which the agent replies with as a markdown link; or
+"already connected" / "no connection needed") and `list_apps {search?}` (the connected apps, or catalog matches).
+
+**`/api/composio/mcp`** proxies the session's MCP server: Shephrd adds `x-api-key` upstream, so agents only ever see this
+localhost URL. Like every write it needs `X-Shephrd: 1` (the guard is unchanged). The caller is named in a header:
+
+- `X-Shephrd-Agent: <workspaceId>`: a Workspace agent (`composioMcpServer` adds it to its `mcpServers` when a key is set).
+- `X-Shephrd-Pane: <pane>`: a Claude Code in herdr, through the shephrd plugin's `.mcp.json` (`${HERDR_PANE_ID}`). It
+  gets the tools only when the pane is a Session/Project/Worker of a Workspace with `sessions: true`.
+- Anyone else, or no key: a local MCP server with no tools (`initialize`, `tools/list` → `[]`), so no failed server shows.
+
+**Outward calls wait for the user.** Every `tools/call` goes through `classify` (`composio/gate.ts`): discovery
+(`COMPOSIO_SEARCH_TOOLS`, `COMPOSIO_GET_TOOL_SCHEMAS`, connection links) and app tools whose slug only reads
+(`GMAIL_FETCH_EMAILS`, `*_LIST_*`, `*_GET_*`) run at once; anything that sends, posts, creates, updates or deletes, a
+non-GET `COMPOSIO_PROXY_EXECUTE`, the remote workbench/bash, and anything unrecognised waits. A Session's call shows the
+same permission card as its PermissionRequest hook (`PendingPrompt`, tool `Composio`, answered with
+`POST /api/prompts/:id/answer` from the Mac or iPhone); a Workspace agent's shows as its approval card. "No", a timeout
+(10 min, `SHEPHRD_COMPOSIO_APPROVAL_S`) or a dropped connection answers the agent with an error result
+(`Not sent: …`), and nothing reaches Composio. Batched tool calls are refused.
+
 ## Phone access (LAN)
 
 Off by default. When the user turns it on (Mac app → Settings → Phone, or `SHEPHRD_LAN=1`), the server opens a **second
@@ -642,6 +700,9 @@ and reports `tls: false`.
 | GET | `/api/media?path=` | A local image or video, under the same rule as on localhost (data dir, `/tmp/claude-*`, or an image under the worktree and screenshot roots). Read-only. |
 | GET | `/api/standups[?workspaceId=]` | The projects' standups (`Standup[]`, one per Workspace, the Overview page). Read-only; live through the SSE `standups` event. |
 | GET | `/api/server` | `ServerInfo`: which server this is (`id` stable across restarts and IP changes). Read-only. |
+| GET | `/api/composio` | Composio's connected apps (`ComposioStatus`), read-only: no key. |
+| GET | `/api/composio/toolkits` | Composio's catalog, searched (`ComposioToolkitPage`). Read-only. |
+| POST | `/api/composio/connect` | A sign-in link for one app (`{redirectUrl}`), which the phone opens in Safari. It changes nothing until the user signs in on Composio's page. Disconnecting, the key and the switches stay on the Mac. |
 
 The eight writes are a message to the Workspace agent, an image for a message (one new file under the data dir, nothing else), a message to a Session's Lead agent (approved by the user for the
 todo list's Session page; scoped to a Session or Project tab's Lead pane), opening a Workspace on a repo that already

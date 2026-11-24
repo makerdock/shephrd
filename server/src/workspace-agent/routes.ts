@@ -8,6 +8,8 @@ import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { withAcks } from '../transcripts/ack.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
+import { setAgentApprover } from '../composio/routes.ts';
+import { composio } from '../composio/service.ts';
 import { Attention, prInfo } from './attention.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
 import { learnOutcome, learnPlaybookChange } from '../memory/learn.ts';
@@ -54,6 +56,12 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const agents = new WorkspaceAgents(fleet, emit);
   fleet.workspaceAgentState = (id) => agents.state(id);
   fleet.startWorkspaceAgent = (id) => agents.get(id).send(KICKOFF);
+  // Outward Composio calls of a Workspace agent wait on its own approval card (composio/proxy.ts).
+  setAgentApprover((id) => (v, signal) => agents.get(id).approveOutward(v, signal));
+  // A key set or removed in the app: running agents stop, and pick the Composio tools up (or drop them) on their next turn.
+  composio.onKeyChange = () => {
+    for (const a of agents.all()) a.stop();
+  };
   const note = wireReports(fleet, agents);
   const activity = new Activity(fleet, note);
   agents.activity = activity;

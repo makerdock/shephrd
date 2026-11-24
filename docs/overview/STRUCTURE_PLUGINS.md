@@ -8,6 +8,9 @@ plugins/
   claude-code/            Claude Code plugin "shephrd" (marketplace: /.claude-plugin/marketplace.json)
     .claude-plugin/plugin.json
     .mcp.json             registers the shephrd MCP server
+                          and `composio`: an HTTP MCP server at Shephrd's Composio proxy (`/api/composio/mcp`,
+                          `X-Shephrd-Pane: ${HERDR_PANE_ID:-}`). It has tools only in a Session of a Workspace with
+                          Composio turned on; everywhere else it is an empty server (docs/API.md "Composio")
     mcp/shephrd-mcp.mjs   stdio MCP server, no deps; also used by OpenCode
     hooks/hooks.json      SessionStart → hooks/session-start.mjs; UserPromptSubmit, PostToolUse, Notification, Stop,
                           SubagentStop → hooks/activity.mjs (POST /api/hooks/claude: live activity, 1.5 s cap, silent);
