@@ -12,6 +12,8 @@ struct ProjectsHome: View {
     @AppStorage("selectedWorkspace") private var saved = ""
     /// The bar's order on this device (`ProjectOrder`): empty until the user drags a tile.
     @AppStorage(ProjectOrder.key) private var order = ""
+    /// The bar's reorder mode (`ProjectBar`): its tiles wiggle and drag; a tap above the bar ends it.
+    @State private var reordering = false
     @State private var selection: String?
     @State private var paths: [String: [ProjectRoute]] = [:]
     @State private var keyboard = false
@@ -50,9 +52,20 @@ struct ProjectsHome: View {
                 }
             } else {
                 pager(list)
+                    // In reorder mode a tap anywhere above the bar ends it (and does nothing else).
+                    .overlay {
+                        if reordering {
+                            Button(action: endReordering) {
+                                Color.clear.contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            // VoiceOver ends the mode with the bar's Done chip.
+                            .accessibilityHidden(true)
+                        }
+                    }
                 // The keyboard belongs to the composer: the bar steps aside rather than stacking on top of it.
                 if !keyboard {
-                    ProjectBar(workspaces: list, selection: $selection,
+                    ProjectBar(workspaces: list, selection: $selection, reordering: $reordering,
                                onMove: { order = ProjectOrder.encode($0) }) { showAdd = true }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -63,6 +76,7 @@ struct ProjectsHome: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
             keyboard = true
             keyboardTop = Self.keyboardTop(note)
+            reordering = false
         }
         // A keyboard that changes height while up (the suggestion bar, another language) moves the pages with it.
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
@@ -154,6 +168,10 @@ struct ProjectsHome: View {
             try? await Task.sleep(for: .seconds(3))
             if overviewFocus?.token == f.token { overviewFocus = nil }
         }
+    }
+
+    private func endReordering() {
+        withAnimation(.snappy) { reordering = false }
     }
 
     private static func keyboardTop(_ note: Notification) -> CGFloat? {
@@ -440,35 +458,40 @@ private struct ServersSection: View {
 /// view, centred when it isn't at either end; a dot marks a project with something waiting on you. "+" at the end brings a project
 /// back or starts a new one (`AddProjectSheet`).
 ///
-/// Long-press a tile to pick it up (it lifts and grows a little, with a haptic), drag it sideways to reorder (the other
-/// tiles slide out of its way, a tick each time it passes one), and let go to drop it: `onMove` gets the new order of ids
-/// (`ProjectsHome` saves it, `ProjectOrder`). A plain tap and the sideways scroll are untouched: the long press fails as
-/// soon as the finger moves, so a scroll is still a scroll; the bar stops scrolling only while a tile is held.
+/// Reordering is a mode, like the home screen's: long-press a tile and pick "Reorder Projects". The tiles wiggle, the
+/// Overview tile becomes a **Done** chip, and dragging a tile moves it (the others slide out of its way; holding it near
+/// either edge scrolls the bar). Done, or a tap anywhere above the bar (`ProjectsHome`), ends the mode. Every drop hands
+/// the new order to `onMove` (`ProjectsHome` saves it, `ProjectOrder`).
+///
+/// Outside the mode the tiles are the plain `Button`s they always were, with no gesture of their own on the scroll
+/// content (the long press is the system's context menu), so tapping and scrolling feel exactly as before.
 struct ProjectBar: View {
     let workspaces: [Workspace]
     @Binding var selection: String?
+    @Binding var reordering: Bool
     var onMove: ([String]) -> Void = { _ in }
     var onAdd: () -> Void = {}
     @Environment(MobileStore.self) private var store
-    /// The tile being dragged, and how far the finger has moved it.
-    @State private var dragging: String?
-    @State private var dragX: CGFloat = 0
-    /// Cleared by SwiftUI when the gesture ends or is cancelled, so a drag the system took away still drops.
-    @GestureState private var holding = false
+    /// Reorder mode: the tile under the finger, and the finger's x in the scroll content.
+    @State private var held: String?
+    @State private var fingerX: CGFloat = 0
+    /// Reorder mode: the order while a tile is held (the bar shows it; it's saved on drop).
+    @State private var live: [String]?
     /// A tile's width: a third of the slider (`containerRelativeFrame(count: 3)`).
     @State private var tileWidth: CGFloat = 0
-    /// The tile at the bar's leading edge. A scroll view keeps that tile where it is when its content is reordered, so
-    /// a drop that moved it jumped the whole row a slot and back; `reordered(_:)` hands the slot to its new tile instead.
+    /// The tile at the bar's leading edge. Reorder mode needs it to scroll near the edges, and to keep the row still
+    /// when the order changes (a scroll view keeps its leading tile in place across a reorder, so a move of that tile
+    /// would jump the whole row).
     @State private var leading: String?
+    /// Scrolls the bar while a held tile sits near an edge.
+    @State private var edgeScroll: Task<Void, Never>?
+
+    private static let content = "project-bar.content"
+    private static let addTile = "project-bar.add"
 
     var body: some View {
         HStack(spacing: 0) {
-            // "Needs you" is pinned left, outside the slider, so it's always one tap away.
-            // It opens the Overview (Needs you + standups) and keeps the total count.
-            OverviewTile(count: store.needsYouCount, selected: selection == OverviewPage.id) {
-                withAnimation(.snappy) { selection = OverviewPage.id }
-            }
-                .padding(.top, 10).padding(.bottom, 4)
+            leadingTile
             Rectangle().fill(Theme.line).frame(width: Theme.hairline).padding(.vertical, 14)
             projects
         }
@@ -478,14 +501,51 @@ struct ProjectBar: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(Theme.chrome)
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
+        .sensoryFeedback(.impact(weight: .medium), trigger: reordering) { (_: Bool, on: Bool) in on }
+        .sensoryFeedback(.impact(weight: .light), trigger: held) { (_: String?, id: String?) in id != nil }
+        .sensoryFeedback(.selection, trigger: live) { (old: [String]?, new: [String]?) in Self.moved(old, new) }
+        .onChange(of: reordering) { (_: Bool, on: Bool) in if !on { drop() } }
+    }
+
+    /// A tick each time the held tile changes slot (not when it's picked up or dropped).
+    private static func moved(_ old: [String]?, _ new: [String]?) -> Bool {
+        guard let old, let new else { return false }
+        return old != new
+    }
+
+    /// The Overview tile, or in reorder mode the Done chip in its place.
+    @ViewBuilder private var leadingTile: some View {
+        if reordering {
+            ReorderDoneChip(action: endReordering)
+                .padding(.top, 10).padding(.bottom, 4)
+                .transition(.opacity)
+        } else {
+            // "Needs you" is pinned left, outside the slider, so it's always one tap away.
+            // It opens the Overview (Needs you + standups) and keeps the total count.
+            OverviewTile(count: store.needsYouCount, selected: selection == OverviewPage.id) {
+                withAnimation(.snappy) { selection = OverviewPage.id }
+            }
+                .padding(.top, 10).padding(.bottom, 4)
+        }
+    }
+
+    /// The projects in the order shown: the held order while a tile is being dragged, else as given.
+    private var shown: [Workspace] {
+        guard let live else { return workspaces }
+        return ProjectOrder.sorted(workspaces, saved: live)
     }
 
     private var projects: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
-                    ForEach(Array(workspaces.enumerated()), id: \.element.id) { index, ws in
-                        tile(ws, index: index)
+                    let list = shown
+                    ForEach(Array(list.enumerated()), id: \.element.id) { index, ws in
+                        if reordering {
+                            reorderTile(ws, index: index)
+                        } else {
+                            tile(ws)
+                        }
                     }
                     Button(action: onAdd) {
                         VStack(spacing: 6) {
@@ -503,21 +563,34 @@ struct ProjectBar: View {
                     // "+" is a tile like the others: a third of the bar, last.
                     .containerRelativeFrame(.horizontal, count: 3, spacing: 0)
                     .buttonStyle(.plain)
+                    .disabled(reordering)
+                    .opacity(reordering ? 0.35 : 1)
                     .accessibilityLabel("Add a project")
                     .id(Self.addTile)
                 }
                 .scrollTargetLayout()
                 .padding(.top, 10)
                 .padding(.bottom, 4)
+                .coordinateSpace(.named(Self.content))
+                // The held tile, drawn over the row at the finger. Its own slot stays empty underneath.
+                .overlay(alignment: .topLeading) {
+                    if let held, let ws = workspaces.first(where: { $0.id == held }) {
+                        ProjectTileLabel(workspace: ws, selected: ws.id == selection)
+                            .frame(width: tileWidth)
+                            .scaleEffect(1.12)
+                            .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
+                            .padding(.top, 10)
+                            .offset(x: fingerX - tileWidth / 2)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
             }
             .scrollTargetBehavior(ThirdsSnap())
             .scrollPosition(id: $leading, anchor: .leading)
             .scrollIndicators(.hidden)
-            .scrollDisabled(dragging != nil)
+            .scrollDisabled(held != nil)
             .onGeometryChange(for: CGFloat.self) { $0.size.width / 3 } action: { tileWidth = $0 }
-            .sensoryFeedback(.impact(weight: .medium), trigger: dragging) { _, new in new != nil }
-            .sensoryFeedback(.selection, trigger: target) { old, new in dragging != nil && old != new }
-            .onChange(of: holding) { _, held in if !held { drop() } }
             .onChange(of: selection, initial: true) { _, id in
                 guard let id else { return }
                 withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
@@ -525,129 +598,125 @@ struct ProjectBar: View {
         }
     }
 
-    private func tile(_ ws: Workspace, index: Int) -> some View {
+    /// The plain bar's tile: a button that selects the project. Long-press for its context menu, where reordering starts.
+    private func tile(_ ws: Workspace) -> some View {
         let selected = ws.id == selection
-        let lifted = ws.id == dragging
-        return VStack(spacing: 6) {
-            ProjectIcon(name: ws.displayName, imageURL: ws.logoURL, ground: ws.logo?.ground, size: 44)
-                .overlay {
-                    // A 2pt accent ring, 2pt clear of the icon (outer radius 12 + 4).
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(selected ? Theme.accent : .clear, lineWidth: 2)
-                        .padding(-4)
-                }
-                .overlay(alignment: .topTrailing) {
-                    let count = store.needsYou(ws.id).count
-                    if count > 0 {
-                        CountBadge(count: count).offset(x: 6, y: -6)
-                    } else if Self.needsYou(ws, agent: store.agents[ws.id]) {
-                        // Not in the feed yet (or the feed couldn't be read): the old dot.
-                        Circle().fill(Theme.needs)
-                            .frame(width: 12, height: 12)
-                            .overlay(Circle().stroke(Theme.chrome, lineWidth: 2))
-                            .offset(x: 4, y: -4)
-                    }
-                }
-                // The lift: a soft shadow under the held icon.
-                .shadow(color: .black.opacity(lifted ? 0.35 : 0), radius: lifted ? 10 : 0, y: lifted ? 6 : 0)
-            Text(ws.displayName)
-                .font(.caption.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Theme.text : Theme.text2)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: 110)
+        return Button {
+            withAnimation(.snappy) { selection = ws.id }
+        } label: {
+            ProjectTileLabel(workspace: ws, selected: selected)
         }
-        .padding(.top, 4)
-        .frame(maxWidth: .infinity)
-        .contentShape(Rectangle())
         .containerRelativeFrame(.horizontal, count: 3, spacing: 0)
-        .scaleEffect(lifted ? 1.12 : 1)
-        .offset(x: offset(index, id: ws.id))
-        // The others slide when the held tile crosses into a new slot; the held one follows the finger, unanimated.
-        .animation(lifted ? nil : .snappy(duration: 0.25), value: target)
-        .animation(.spring(duration: 0.25, bounce: 0.3), value: lifted)
-        .zIndex(lifted ? 1 : 0)
-        .onTapGesture { withAnimation(.snappy) { selection = ws.id } }
-        .gesture(reorder(ws.id))
-        .accessibilityElement(children: .ignore)
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Reorder Projects", systemImage: "arrow.left.arrow.right") {
+                withAnimation(.snappy) { reordering = true }
+            }
+        }
         .accessibilityLabel(ws.displayName + Self.needsLabel(store.needsYou(ws.id).count, fallback: Self.needsYou(ws, agent: store.agents[ws.id])))
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { withAnimation(.snappy) { selection = ws.id } }
-        .accessibilityAction(named: "Move left") { move(index, to: index - 1) }
-        .accessibilityAction(named: "Move right") { move(index, to: index + 1) }
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .id(ws.id)
     }
 
-    /// Hold, then drag. The long press fails if the finger moves first, which leaves the scroll view its pan.
-    private func reorder(_ id: String) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.35)
-            // Pick up as soon as the hold succeeds, finger still down: that turns the bar's scrolling off before the
-            // first move, or the scroll view's pan takes the touch and the drag never starts.
-            .onEnded { _ in pickUp(id) }
-            .sequenced(before: DragGesture(minimumDistance: 0))
-            .updating($holding) { value, state, _ in
-                if case .second(true, _) = value { state = true }
-            }
-            .onChanged { value in
-                guard case .second(true, let drag) = value else { return }
-                if dragging == nil { pickUp(id) }
-                guard dragging == id, let from = workspaces.firstIndex(where: { $0.id == id }) else { return }
-                // Kept inside the row: no further left than the first slot, no further right than the last.
-                let w = drag?.translation.width ?? 0
-                dragX = min(max(w, -CGFloat(from) * tileWidth), CGFloat(workspaces.count - 1 - from) * tileWidth)
-            }
-            .onEnded { _ in drop() }
+    /// Reorder mode's tile: it wiggles, and a drag from it moves it. Its slot is left empty while it's held.
+    private func reorderTile(_ ws: Workspace, index: Int) -> some View {
+        ProjectTileLabel(workspace: ws, selected: ws.id == selection)
+            .modifier(Wiggle(flipped: index.isMultiple(of: 2)))
+            .opacity(ws.id == held ? 0 : 1)
+            .containerRelativeFrame(.horizontal, count: 3, spacing: 0)
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.content))
+                    .onChanged { value in dragged(ws.id, to: value.location.x) }
+                    .onEnded { _ in drop() }
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(ws.displayName)
+            .accessibilityHint("Use the actions to move it")
+            .accessibilityAction(named: "Move left") { step(ws.id, by: -1) }
+            .accessibilityAction(named: "Move right") { step(ws.id, by: 1) }
+            .id(ws.id)
     }
 
-    private func pickUp(_ id: String) {
-        guard dragging == nil else { return }
-        dragX = 0
-        dragging = id
+    /// The finger moved (or a tile was just picked up): follow it, move the held tile to the slot under it, and scroll
+    /// when it's near an edge.
+    private func dragged(_ id: String, to x: CGFloat) {
+        if held == nil {
+            held = id
+            live = workspaces.map(\.id)
+        }
+        guard held == id else { return }
+        fingerX = x
+        settle()
+        scrollIfAtEdge()
     }
 
-    /// Where the held tile would land, as an index into `workspaces` (nil while nothing is held).
-    private var target: Int? {
-        guard let dragging, tileWidth > 0, let from = workspaces.firstIndex(where: { $0.id == dragging }) else { return nil }
-        return min(max(0, from + Int((dragX / tileWidth).rounded())), workspaces.count - 1)
+    /// Puts the held tile in the slot under the finger; the tiles in between slide over.
+    private func settle() {
+        guard let held, let order = live, tileWidth > 0, let from = order.firstIndex(of: held) else { return }
+        let to = min(max(0, Int(fingerX / tileWidth)), order.count - 1)
+        guard to != from else { return }
+        let moved = ProjectOrder.moving(order, from: from, to: to)
+        withAnimation(.snappy(duration: 0.22)) {
+            live = moved
+            keepLeading(from: order, to: moved)
+        }
     }
 
-    /// The held tile follows the finger; the tiles between its slot and its target shift one slot towards its slot.
-    private func offset(_ index: Int, id: String) -> CGFloat {
-        guard let dragging, let to = target, let from = workspaces.firstIndex(where: { $0.id == dragging }) else { return 0 }
-        if id == dragging { return dragX }
-        if from < to, index > from, index <= to { return -tileWidth }
-        if to < from, index >= to, index < from { return tileWidth }
-        return 0
+    /// Near an edge, scroll a tile at a time (every 0.45 s) for as long as the tile is held there. The finger hasn't
+    /// moved but the row has, so its place in the row moves by a tile too.
+    private func scrollIfAtEdge() {
+        edgeScroll?.cancel()
+        edgeScroll = nil
+        guard held != nil, tileWidth > 0 else { return }
+        let ids = (live ?? workspaces.map(\.id)) + [Self.addTile]
+        guard let start = leading.flatMap({ ids.firstIndex(of: $0) }) ?? (leading == nil ? 0 : nil) else { return }
+        let inView = fingerX - CGFloat(start) * tileWidth
+        let step = inView > tileWidth * 2.6 ? 1 : inView < tileWidth * 0.4 ? -1 : 0
+        let next = start + step
+        guard step != 0, next >= 0, next <= ids.count - 3 else { return }
+        edgeScroll = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled, held != nil else { return }
+            withAnimation(.snappy(duration: 0.3)) { leading = ids[next] }
+            fingerX += CGFloat(step) * tileWidth
+            settle()
+            scrollIfAtEdge()
+        }
     }
 
-    /// Let go: the new order is handed up in the same animation that settles the tile into its slot.
+    /// Lets go of the held tile and saves the order.
     private func drop() {
-        guard let dragging, let from = workspaces.firstIndex(where: { $0.id == dragging }) else {
-            self.dragging = nil
-            dragX = 0
-            return
-        }
-        let to = target ?? from
+        edgeScroll?.cancel()
+        edgeScroll = nil
+        guard held != nil else { return }
         withAnimation(.snappy(duration: 0.25)) {
-            if to != from { reordered(ProjectOrder.moving(workspaces.map(\.id), from: from, to: to)) }
-            self.dragging = nil
-            dragX = 0
+            if let live, live != workspaces.map(\.id) { onMove(live) }
+            held = nil
+            live = nil
         }
     }
 
-    private func move(_ from: Int, to: Int) {
-        guard workspaces.indices.contains(to) else { return }
-        withAnimation(.snappy) { reordered(ProjectOrder.moving(workspaces.map(\.id), from: from, to: to)) }
+    /// VoiceOver's Move left / Move right.
+    private func step(_ id: String, by delta: Int) {
+        let ids = workspaces.map(\.id)
+        guard let from = ids.firstIndex(of: id), ids.indices.contains(from + delta) else { return }
+        let order = ProjectOrder.moving(ids, from: from, to: from + delta)
+        withAnimation(.snappy) {
+            onMove(order)
+            keepLeading(from: ids, to: order)
+        }
     }
 
-    /// Saves the new order and keeps the bar where it is: the leading slot goes to whichever tile now sits in it.
-    private func reordered(_ ids: [String]) {
-        let slot = leading.flatMap { id in workspaces.firstIndex { $0.id == id } } ?? (leading == nil ? 0 : nil)
-        onMove(ids)
-        if let slot, ids.indices.contains(slot) { leading = ids[slot] }
+    /// After an order change, gives the leading slot to whichever tile now sits in it, so the row doesn't move.
+    private func keepLeading(from before: [String], to after: [String]) {
+        let before = before + [Self.addTile], after = after + [Self.addTile]
+        guard let slot = leading.flatMap({ before.firstIndex(of: $0) }), after.indices.contains(slot) else { return }
+        leading = after[slot]
     }
 
-    private static let addTile = "project-bar.add"
+    private func endReordering() {
+        withAnimation(.snappy) { reordering = false }
+    }
 
     static func needsLabel(_ count: Int, fallback: Bool) -> String {
         count > 0 ? ", \(count) need you" : fallback ? ", needs you" : ""
