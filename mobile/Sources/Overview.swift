@@ -5,7 +5,8 @@ import SwiftUI
 /// "Needs you" across every project, grouped under each project's icon (the inbox's own `InboxRow`s, the newest
 /// `perProject` = 2 of each, "See all N" pushes that project's inbox; "See all" pushes every project's); below, one
 /// standup per project (`ProjectStandupCard`: the project's rolled-up Done / Doing / Needs you / Next, written about the
-/// project as a whole), projects waiting on you first and then the most recent. Tap a card to open its project. No
+/// project as a whole), projects waiting on you first and then the most recent, in the Mac's masonry grid (one column
+/// in portrait, two in landscape). Tap a card to open its project. No
 /// horizontal pager. Pull to refresh re-reads both; regenerated standups arrive live as SSE `standups` events.
 /// Since the swipeable cards: "Needs you" is one `NeedsYouDeck` of the Mac's cards across every project (each card
 /// names its project), not the per-project rows above; "See all" still lists them by project.
@@ -20,6 +21,8 @@ struct OverviewPage: View {
 
     /// The pager's id for this page (next to the Workspace ids).
     static let id = "__overview__"
+    /// Standups go two columns only when each card gets at least this much: never on a portrait phone.
+    static let standupMinWidth: CGFloat = 320
 
     var body: some View {
         let groups = InboxView.groups(store, only: nil)
@@ -135,7 +138,9 @@ struct OverviewPage: View {
                     .padding(14)
                     .card(radius: Theme.Radius.group)
             } else {
-                VStack(spacing: 12) {
+                // The Mac's masonry grid (`MasonryLayout`, shared): one column on a portrait phone, where two would cramp
+                // the cards; two in landscape or on a wide screen, each card at its natural height in the shorter column.
+                MasonryLayout(minColumnWidth: Self.standupMinWidth, maxColumns: 2, spacing: Theme.Space.m, rowSpacing: Theme.Space.m) {
                     ForEach(cards) { s in
                         ProjectStandupCard(standup: s, workspace: store.workspace(s.workspaceId)) { store.open(s) }
                     }
