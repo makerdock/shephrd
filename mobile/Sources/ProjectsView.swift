@@ -526,22 +526,28 @@ struct ProjectBar: View {
     /// Hold, then drag. The long press fails if the finger moves first, which leaves the scroll view its pan.
     private func reorder(_ id: String) -> some Gesture {
         LongPressGesture(minimumDuration: 0.35)
+            // Pick up as soon as the hold succeeds, finger still down: that turns the bar's scrolling off before the
+            // first move, or the scroll view's pan takes the touch and the drag never starts.
+            .onEnded { _ in pickUp(id) }
             .sequenced(before: DragGesture(minimumDistance: 0))
             .updating($holding) { value, state, _ in
                 if case .second(true, _) = value { state = true }
             }
             .onChanged { value in
                 guard case .second(true, let drag) = value else { return }
-                if dragging == nil {
-                    dragX = 0
-                    dragging = id
-                }
+                if dragging == nil { pickUp(id) }
                 guard dragging == id, let from = workspaces.firstIndex(where: { $0.id == id }) else { return }
                 // Kept inside the row: no further left than the first slot, no further right than the last.
                 let w = drag?.translation.width ?? 0
                 dragX = min(max(w, -CGFloat(from) * tileWidth), CGFloat(workspaces.count - 1 - from) * tileWidth)
             }
             .onEnded { _ in drop() }
+    }
+
+    private func pickUp(_ id: String) {
+        guard dragging == nil else { return }
+        dragX = 0
+        dragging = id
     }
 
     /// Where the held tile would land, as an index into `workspaces` (nil while nothing is held).
