@@ -356,8 +356,10 @@ else
   if [ "$(git_u -C "$REPO" rev-parse --abbrev-ref HEAD)" != "$SHEPHRD_REF" ]; then
     git_u -C "$REPO" checkout --quiet "$SHEPHRD_REF"
   fi
-  git_u -C "$REPO" merge --quiet --ff-only "origin/$SHEPHRD_REF" ||
-    die "$REPO has local commits or changes that block a fast-forward to origin/$SHEPHRD_REF: sort them out, then re-run"
+  if [ "$(git_u -C "$REPO" rev-parse HEAD)" != "$(git_u -C "$REPO" rev-parse "origin/$SHEPHRD_REF")" ]; then
+    git_u -C "$REPO" merge --quiet --ff-only "origin/$SHEPHRD_REF" ||
+      die "$REPO has local commits or changes that block a fast-forward to origin/$SHEPHRD_REF: sort them out, then re-run"
+  fi
   after="$(git_u -C "$REPO" rev-parse HEAD)"
   if [ "$before" != "$after" ]; then
     CODE_CHANGED=1
