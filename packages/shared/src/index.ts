@@ -12,6 +12,7 @@ export type * from './lan.ts';
 export type * from './server.ts';
 export type * from './workspaces.ts';
 export type * from './artifacts.ts';
+export type * from './composio.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { AgentLevel, ClosedSession, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 

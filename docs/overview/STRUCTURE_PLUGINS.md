@@ -8,6 +8,9 @@ plugins/
   claude-code/            Claude Code plugin "shephrd" (marketplace: /.claude-plugin/marketplace.json)
     .claude-plugin/plugin.json
     .mcp.json             registers the shephrd MCP server
+                          and `composio`: an HTTP MCP server at Shephrd's Composio proxy (`/api/composio/mcp`,
+                          `X-Shephrd-Pane: ${HERDR_PANE_ID:-}`). It has tools only in a Session of a Workspace with
+                          Composio turned on; everywhere else it is an empty server (docs/API.md "Composio")
     mcp/shephrd-mcp.mjs   stdio MCP server, no deps; also used by OpenCode
     hooks/hooks.json      SessionStart → hooks/session-start.mjs; UserPromptSubmit, PostToolUse, Notification, Stop,
                           SubagentStop → hooks/activity.mjs (POST /api/hooks/claude: live activity, 1.5 s cap, silent);
@@ -88,6 +91,11 @@ Workspace agent only (403 for anyone else): `answer_question {question, answer, 
 `ask_decision {question, context?, choices?, refs?}` → `POST /api/mcp/decision` put an answer it gave, or a decision it
 asks for, on the user's "Needs you" card (docs/API.md "Chat cards"). `skills/shephrd-workspace/SKILL.md` ("Questions
 and decisions") says when to call them: every factual answer, every ask for a decision, never small talk.
+
+`request_secret {name, why, target?}` (any level) → `POST /api/mcp/secret`, then `POST /api/mcp/secret/:id/poll` in a
+loop (closing it if the call is interrupted): an API key the user pastes on a Needs-you card, written by the server into
+the env file (default `.env` at the caller's worktree root). The tool result is only `{saved: true, name, path}` or
+`{cancelled: true}`; the value never passes through the plugin (docs/API.md "Secret requests").
 
 ## Prompt hook (`claude-code/hooks/prompt.mjs`)
 

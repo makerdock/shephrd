@@ -278,6 +278,12 @@
           ]
         },
         {
+          "id": "m-media",
+          "role": "assistant",
+          "ts": 1794999840000,
+          "text": "Here's the chat after the fix, and the Overview it opens from:\n\n![Chat after the fix](/tmp/claude-shephrd-fixture/media/chat-after.png)\n\n![Overview](/tmp/claude-shephrd-fixture/media/overview.png)"
+        },
+        {
           "id": "m9",
           "role": "assistant",
           "ts": 1794999840000,

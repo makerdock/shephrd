@@ -121,6 +121,9 @@ struct InboxRow: View {
             if let prompt = item.prompt {
                 // A Session's AskUserQuestion or permission, answered here (PendingPromptCard.swift).
                 PendingPromptCard(prompt: prompt)
+            } else if let secret = item.secret {
+                // An agent's `request_secret`: a secure paste field (SecretRequestCard.swift).
+                SecretRequestCard(request: secret).id(secret.id)
             } else if let d = item.delivery {
                 OutcomeRowDetail(item: item, delivery: d)
             } else if let chat = item.chat, chat.isDecision {
@@ -135,8 +138,8 @@ struct InboxRow: View {
         .padding(.vertical, 12).padding(.horizontal, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .onTapGesture { if item.delivery == nil && item.chat == nil && item.prompt == nil { onOpen() } }
-        .accessibilityElement(children: item.delivery == nil && item.chat == nil && item.prompt == nil ? .combine : .contain)
+        .onTapGesture { if item.delivery == nil && item.chat == nil && item.prompt == nil && item.secret == nil { onOpen() } }
+        .accessibilityElement(children: item.delivery == nil && item.chat == nil && item.prompt == nil && item.secret == nil ? .combine : .contain)
         .accessibilityAction(named: "Reply", onReply)
     }
 
@@ -146,6 +149,8 @@ struct InboxRow: View {
     static func reason(_ item: AttentionItem, session: String?, summaryForDone: Bool = true) -> String {
         // A hook-held prompt: the question itself is in the card below (PendingPromptCard).
         if let p = item.prompt { return p.kind == .permission ? "Needs your permission" : "Asking you" }
+        // An agent's `request_secret`: which key (the paste field is in the card below).
+        if let s = item.secret { return "\(s.who) needs \(s.name)" }
         var title = item.title
         if let session, title.hasPrefix("\(session): ") { title.removeFirst(session.count + 2) }
         let summary = item.summary.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""

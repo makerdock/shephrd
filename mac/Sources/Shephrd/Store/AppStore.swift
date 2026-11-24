@@ -64,6 +64,8 @@ final class AppStore {
     /// Hook-captured prompts (`PendingPrompt`) being answered, and those answered here, hidden until the state drops them.
     var answeringPrompts: Set<String> = []
     var answeredPrompts: Set<String> = []
+    /// `request_secret` cards being saved or cancelled (the card shows a spinner); never holds a value.
+    var savingSecrets: Set<String> = []
     @ObservationIgnored var answeredAt: [String: Date] = [:]
     var workers: [String: [WorkerContent]] = [:]
     /// Live PR status by URL (`GET /prs`, and every `attention` list's PRs): the chat's PR cards and chip popovers.
@@ -1065,6 +1067,7 @@ extension AppStore {
         replyDrafts = [:]
         answeredPrompts = []
         answeringPrompts = []
+        savingSecrets = []
         needsYouFocus = nil
         chatFocus = [:]
         answeringApproval = []

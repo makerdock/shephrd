@@ -165,6 +165,12 @@ final class LanClient: @unchecked Sendable {
         _ = try await send(Ok.self, "POST", "api/prompts/\(id)/answer", body: answer)
     }
 
+    /// `POST /api/secrets/:id/answer` (on the LAN allowlist): saves the value an agent asked for (`request_secret`) into the
+    /// env file the request names, or cancels it. The value is only in this body; the reply never carries it.
+    func answerSecret(id: String, answer: SecretAnswer) async throws {
+        _ = try await send(Ok.self, "POST", "api/secrets/\(id)/answer", body: answer)
+    }
+
     /// `POST /api/attention/merge` (on the LAN allowlist): squash-merge a card's PR after the confirm tap. `url` pins the
     /// PR the confirm showed; the Mac refuses any other, and any PR that is a draft, conflicting or failing checks.
     /// `gh pr merge` can take a while, so this waits longer than the session's 15 s.
@@ -177,6 +183,22 @@ final class LanClient: @unchecked Sendable {
     func standups() async throws -> [Standup] { try await send([Standup].self, "GET", "api/standups") }
 
     /// `GET /api/workspaces/known`: repos that had a Workspace and aren't open now.
+    /// `GET /api/composio`: which outside apps are connected through Composio. No key; disconnecting, the key and the
+    /// per-Workspace switches stay on the Mac (Settings → Apps).
+    func composio() async throws -> ComposioStatus { try await send(ComposioStatus.self, "GET", "api/composio") }
+
+    /// `GET /api/composio/toolkits`: Composio's catalog (1,800+ apps), searched, with your connection on each.
+    func composioToolkits(search: String) async throws -> ComposioToolkitPage {
+        var q = [URLQueryItem(name: "limit", value: "30")]
+        if !search.isEmpty { q.append(URLQueryItem(name: "search", value: search)) }
+        return try await send(ComposioToolkitPage.self, "GET", "api/composio/toolkits", query: q)
+    }
+
+    /// `POST /api/composio/connect`: Composio's hosted sign-in page for one app, opened in Safari.
+    func composioConnect(_ toolkit: String) async throws -> ComposioConnectResponse {
+        try await send(ComposioConnectResponse.self, "POST", "api/composio/connect", body: ComposioConnectRequest(toolkit: toolkit))
+    }
+
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "api/workspaces/known") }
 
     /// `POST /api/workspaces`: opens a Workspace on an existing git repo inside the Mac user's home. The Mac checks the

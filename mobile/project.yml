@@ -1,6 +1,6 @@
 # Shephrd for iPhone (POC): a read-mostly client of the Shephrd server's LAN listener (docs/API.md "Phone access (LAN)").
 # Generate the Xcode project with `xcodegen` (see mobile/README.md); the .xcodeproj is not checked in.
-# The wire models are the Mac app's own files (Wire.swift, RichUI.swift, Lan.swift), compiled in here as-is, so the
+# The wire models are the Mac app's own files (Wire.swift, RichUI.swift, Lan.swift, Composio.swift), compiled in here as-is, so the
 # phone decodes exactly what the Mac does with no second copy to keep in sync.
 name: ShephrdMobile
 options:
@@ -40,6 +40,8 @@ targets:
         group: Shared
       # Certificate pinning for the LAN listener (`PinningDelegate`), Foundation + CryptoKit + Security only.
       - path: ../mac/Sources/Shephrd/Networking/Pinning.swift
+      - path: ../mac/Sources/Shephrd/Models/Composio.swift
+        group: Shared
       # Where a tapped notification lands (Foundation only; tested in the Mac's test target).
       - path: ../mac/Sources/Shephrd/Models/CardFocus.swift
         group: Shared

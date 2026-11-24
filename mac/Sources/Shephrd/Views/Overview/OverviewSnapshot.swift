@@ -3,8 +3,11 @@ import SwiftUI
 
 /// `--render-overview <dir>`: the Overview page off screen with `ImageRenderer` on the demo fixtures plus the standup
 /// and cross-project "Needs you" fixtures below, then exits. No window, no server.
-/// - `overview.png`: the page at a typical window width (1180 pt content).
-/// - `overview-narrow.png`: the page at a narrow width (640 pt), where the Needs-you and standup cards stack in one column.
+/// - `overview.png`: the page at a typical window width (1180 pt content): Updates in two columns, Needs you on the right.
+/// - `overview-wide.png`: a wide window (1480 pt).
+/// - `overview-clear.png`: nothing needs you: the sidebar stays and shows All clear.
+/// - `overview-narrow.png`: a narrow width (760 pt): one column of updates, the sidebar folded into "Needs you N".
+/// - `overview-narrow-open.png`: the same with that button pressed: the sidebar over the updates.
 @MainActor
 enum OverviewSnapshot {
     static let now = Date().timeIntervalSince1970 * 1000
@@ -64,19 +67,31 @@ enum OverviewSnapshot {
         store.showOverview = true
         for item in moreAttention() { store.attention[item.workspaceId, default: []].append(item) }
         store.standups = Dictionary(standups().map { ($0.workspaceId, $0) }, uniquingKeysWith: { a, _ in a })
+        // The sidebar's dragged width and hidden flag are user prefs: render with the defaults, never touching them.
+        let closed = DetailColumn(width: .constant(0), hidden: .constant(false), narrowOpen: .constant(false))
+        let open = DetailColumn(width: .constant(0), hidden: .constant(false), narrowOpen: .constant(true))
         var ok = true
-        ok = write(OverviewView(), store: store, width: 1180, to: url, "overview.png") && ok
-        ok = write(OverviewView(), store: store, width: 640, to: url, "overview-narrow.png") && ok
+        ok = write(OverviewView(renderColumn: closed), store: store, width: 1180, to: url, "overview.png") && ok
+        ok = write(OverviewView(renderColumn: closed), store: store, width: 1480, to: url, "overview-wide.png") && ok
+        ok = write(OverviewView(renderColumn: closed), store: store, width: 760, to: url, "overview-narrow.png") && ok
+        ok = write(OverviewView(renderColumn: open), store: store, width: 760, to: url, "overview-narrow-open.png") && ok
+        let attention = store.attention
+        store.attention = [:]
+        ok = write(OverviewView(renderColumn: closed), store: store, width: 1180, to: url, "overview-clear.png") && ok
+        store.attention = attention
         exit(ok ? 0 : 1)
     }
 
+    /// A window's height: the page is two scrolling columns now, so it is drawn at a fixed height, like a window.
+    static let height: CGFloat = 960
+
     private static func write(_ view: OverviewView, store: AppStore, width: CGFloat, to dir: URL, _ name: String) -> Bool {
-        let r = ImageRenderer(content: view.frame(width: width)
+        let r = ImageRenderer(content: view.frame(width: width, height: height)
             .environment(store)
             .environment(\.renderingSnapshot, true)
             .environment(\.colorScheme, .dark))
         r.scale = 2
-        r.proposedSize = ProposedViewSize(width: width, height: nil)
+        r.proposedSize = ProposedViewSize(width: width, height: height)
         let file = dir.appendingPathComponent(name)
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
               let png = rep.representation(using: .png, properties: [:]) else { return false }

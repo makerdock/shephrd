@@ -56,6 +56,25 @@ async function api(method, path, body) {
   return json;
 }
 
+/**
+ * `request_secret`: open the request, then wait for the user in short polls (each under the server's 20 s hold), so no
+ * single HTTP call outlives a proxy or socket timeout. If this process is interrupted mid-wait, the server stops
+ * hearing polls and drops the card on its own. The result never holds the value: the server never sends it.
+ */
+async function requestSecret(a) {
+  const opened = await api('POST', '/secret', { name: a.name, why: a.why, target: a.target });
+  try {
+    for (;;) {
+      const out = await api('POST', `/secret/${encodeURIComponent(opened.id)}/poll`);
+      if (out.result) return out.result;
+      if (!out.pending) return { cancelled: true, reason: 'the request is gone' };
+    }
+  } catch (err) {
+    await api('POST', `/secret/${encodeURIComponent(opened.id)}/close`).catch(() => {});
+    throw err;
+  }
+}
+
 /** A one-tap choice for the user (`ask_decision`, `report_to_workspace` `choices`): a button under the message and on the card. */
 const CHOICES = {
   type: 'array',
@@ -271,6 +290,21 @@ const TOOLS = [
       required: ['question'],
     },
     call: (a) => api('POST', '/decision', a),
+  },
+  {
+    name: 'request_secret',
+    description:
+      'Ask the user for an API key or other secret without it passing through you or the chat. Call this instead of asking the user to paste a key in chat. A "Needs you" card on their Mac and iPhone (with a push) shows the key name, why you need it and the file, with a secure paste field. When they save, Shephrd writes `NAME=value` into the env file (created if missing, other lines kept, mode 600) and you get only `{saved: true, name, path}`, or `{cancelled: true}` if they cancel or it times out (15 minutes). The call waits until then. The target defaults to `.env` at the root of your worktree; it must be an env file (.env, .env.local, name.env) inside your worktree, this Workspace\'s repo or Shephrd\'s data dir, and gitignored. Load the key from that file; never print, echo or log it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', pattern: '^[A-Z][A-Z0-9_]*$', description: 'The env var name, upper case: OPENAI_API_KEY.' },
+        why: { type: 'string', description: 'One line on what it is for, shown on the card.' },
+        target: { type: 'string', description: 'The env file, absolute or relative to your worktree root. Default: .env there.' },
+      },
+      required: ['name', 'why'],
+    },
+    call: requestSecret,
   },
   {
     name: 'publish_artifact',

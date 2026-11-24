@@ -161,16 +161,16 @@ struct VideoTile: View {
     }
 }
 
-/// Full screen: swipe between the message's images, pinch or double-tap to zoom, Done to close.
+/// Full screen: swipe between the message's images, pinch or double-tap to zoom, Done or a swipe down to close
+/// (`FullScreenViewer`; not while zoomed in).
 struct ChatMediaViewer: View {
-    @Environment(\.dismiss) private var dismiss
     let items: [ChatMedia]
     @State var selection: String
 
     var body: some View {
         let index = items.firstIndex { $0.src == selection } ?? 0
-        ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
+        FullScreenViewer(title: items[index].caption, subtitle: items.count > 1 ? "\(index + 1) of \(items.count)" : nil,
+                         drivesOwnDrag: true) {
             TabView(selection: $selection) {
                 ForEach(items) { m in
                     ViewerPage(media: m).tag(m.src)
@@ -178,19 +178,7 @@ struct ChatMediaViewer: View {
             }
             .tabViewStyle(.page(indexDisplayMode: items.count > 1 ? .automatic : .never))
             .ignoresSafeArea()
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(items[index].caption).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
-                    if items.count > 1 { Text("\(index + 1) of \(items.count)").font(.caption).foregroundStyle(.white.opacity(0.6)) }
-                }
-                Spacer()
-                Button("Done") { dismiss() }.font(.body.weight(.semibold))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18).padding(.vertical, 10)
-            .background(.black.opacity(0.4))
         }
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -210,8 +198,11 @@ private struct ViewerPage: View {
     }
 }
 
-/// `UIScrollView` zoom: pinch, double-tap to toggle 1× and 2.5×, image centred.
+/// `UIScrollView` zoom: pinch, double-tap to toggle 1× and 2.5×, image centred. At 1×, a drag down closes the viewer
+/// (`FullScreenViewer`'s swipe-down, fed from a pan recognizer here: a SwiftUI drag over the scroll view took its pinch
+/// and double-tap); zoomed in, a drag pans the image.
 private struct ZoomableImage: UIViewRepresentable {
+    @Environment(\.viewerDismissal) private var dismissal
     let image: UIImage
 
     func makeUIView(context: Context) -> UIScrollView {
@@ -237,18 +228,49 @@ private struct ZoomableImage: UIViewRepresentable {
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTap(_:)))
         tap.numberOfTapsRequired = 2
         s.addGestureRecognizer(tap)
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pan(_:)))
+        pan.delegate = context.coordinator
+        s.addGestureRecognizer(pan)
         return s
     }
 
     func updateUIView(_ s: UIScrollView, context: Context) {
         if context.coordinator.imageView?.image !== image { context.coordinator.imageView?.image = image }
+        context.coordinator.dismissal = dismissal
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    final class Coordinator: NSObject, UIScrollViewDelegate {
+    final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         weak var imageView: UIImageView?
+        var dismissal: ViewerDismissal?
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+        /// The swipe-down starts only at 1× and only for a drag that is mostly downward: sideways goes to the pages.
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let pan = g as? UIPanGestureRecognizer, let s = pan.view as? UIScrollView else { return true }
+            guard dismissal != nil, s.zoomScale <= s.minimumZoomScale + 0.01 else { return false }
+            let v = pan.velocity(in: s)
+            return pan.numberOfTouches == 1 && v.y > 0 && v.y > abs(v.x) * 1.2
+        }
+
+        /// Alongside the scroll view's own pan (at 1× it has nothing to scroll): exclusive, that one won and this never ran.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            other === (g.view as? UIScrollView)?.panGestureRecognizer
+        }
+
+        @MainActor @objc func pan(_ g: UIPanGestureRecognizer) {
+            guard let dismissal else { return }
+            // In window points: the scroll view itself moves with the drag.
+            let t = g.translation(in: nil)
+            switch g.state {
+            case .changed: dismissal.changed(CGSize(width: t.x, height: t.y))
+            case .ended, .cancelled, .failed:
+                // As SwiftUI's `predictedEndTranslation`: where a flick at this speed would come to rest.
+                dismissal.ended(predictedEnd: t.y + g.velocity(in: nil).y * 0.25)
+            default: break
+            }
+        }
         @objc func doubleTap(_ g: UITapGestureRecognizer) {
             guard let s = g.view as? UIScrollView else { return }
             if s.zoomScale > 1.01 { s.setZoomScale(1, animated: true); return }

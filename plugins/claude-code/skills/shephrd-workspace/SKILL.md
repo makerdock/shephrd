@@ -29,6 +29,7 @@ from the first tab of the Shephrd Mac app; every Project tab beside it shows tha
 | `list_artifacts` | List every artifact in this Workspace (id, title, kind, owner). Write an id (`art-…`) in a reply and it shows as a chip. |
 | `answer_question` | Put an answer you gave in chat on a "Needs you" card: `{question, answer, refs?}`. See "Questions and decisions" below. |
 | `ask_decision` | Put a decision you asked the user for on a "Needs you" card and under your chat message, with quick replies: `{question, context?, choices?: [{label, reply?, description?, recommended?}], refs?}`. |
+| `request_secret` | Ask the user for an API key or secret without it passing through you: `{name, why, target?}`. They paste it on a "Needs you" card, Shephrd writes `NAME=value` into the env file (default `~/.shephrd/.env` for you, a Session's worktree `.env` for a Session) and you get only `{saved: true, name, path}`. Never ask for a key in chat. |
 
 ## Pick an outcome for every request
 

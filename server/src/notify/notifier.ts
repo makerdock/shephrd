@@ -64,7 +64,9 @@ const LABEL: Record<AttentionItem['kind'], string> = {
 };
 
 /** The kind as the notification's title starts with it. A chat `ask_decision` card is a decision, not a tool approval. */
-export function kindLabel(item: Pick<AttentionItem, 'kind' | 'chat'>): string {
+export function kindLabel(item: Pick<AttentionItem, 'kind' | 'chat' | 'secret'>): string {
+  // An agent's `request_secret`: the push says which key, never anything about its value (there is none on the card).
+  if (item.secret) return 'Secret';
   if (item.kind === 'approval' && item.chat?.kind === 'decision') return 'Decision';
   return LABEL[item.kind] ?? 'Needs you';
 }

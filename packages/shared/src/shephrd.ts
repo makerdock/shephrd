@@ -665,6 +665,11 @@ export interface AttentionItem {
   media?: AttentionMedia[] | null;
   /** A `blocked` card for a hook-captured prompt (id `prompt:<id>`): answer it with `POST /api/prompts/:id/answer`. */
   prompt?: PendingPrompt | null;
+  /**
+   * A `blocked` card for an agent's `request_secret` (id `vault:<id>`): a secure paste field, answered with
+   * `POST /api/secrets/:id/answer`. The value goes straight into `target` and never comes back on any wire.
+   */
+  secret?: SecretRequest | null;
 }
 
 /**
@@ -879,6 +884,48 @@ export interface PendingPrompt {
  * stopped), or one answer per question in order: `choices` (option numbers; one unless `multiSelect`) or `text`.
  * A permission takes one answer.
  */
+/**
+ * An agent asked for an API key or other secret (`request_secret`, server/src/secrets/): the user pastes it on the card
+ * and the server writes `name=value` into `target`. The value never reaches the agent, a transcript, an event, a log
+ * or a push; the agent only hears `{saved: true, name, path}` or `{cancelled: true}`.
+ */
+export interface SecretRequest {
+  id: string;
+  /** The env var name, `^[A-Z][A-Z0-9_]*$`. */
+  name: string;
+  /** Why the agent needs it, in its words. */
+  why: string;
+  /** The env file it goes into: absolute, resolved (no symlinks), gitignored when inside a git repo. */
+  target: string;
+  /** Whether `target` already sets `name` (Save replaces that line). */
+  replaces: boolean;
+  /** Who is asking: "Workspace agent", or the Session / Project name. */
+  who: string;
+  /** The asking agent's pane; null for the headless Workspace agent. */
+  paneId: string | null;
+  orchestratorId: string | null;
+  workspaceId: string;
+  createdAt: number;
+  /** After this the request is cancelled and the agent hears `{cancelled: true}`. */
+  expiresAt: number;
+}
+
+/** `POST /api/secrets/:id/answer`: the pasted value, or `cancel`. */
+export interface SecretAnswer {
+  value?: string;
+  cancel?: boolean;
+}
+
+/** The answer route's reply (also what the agent's tool returns, minus `ok`). Never carries the value. */
+export interface SecretAnswerResult {
+  ok: true;
+  saved?: true;
+  cancelled?: true;
+  name: string;
+  /** The file it was saved to; absent when cancelled. */
+  path?: string;
+}
+
 export interface PendingPromptAnswer {
   cancel?: boolean;
   answers?: { choices?: number[]; text?: string }[];

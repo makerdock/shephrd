@@ -70,7 +70,25 @@
             }
           ],
           "context": "Checks pass and it has no conflicts. The design review is optional for this one."
-        }
+        },
+        "media": [
+          {
+            "kind": "image",
+            "url": "/api/media?path=/tmp/claude-shephrd-fixture/media/chat-after.png",
+            "caption": "Chat after the fix",
+            "width": 414,
+            "height": 900,
+            "source": "report"
+          },
+          {
+            "kind": "image",
+            "url": "/api/media?path=/tmp/claude-shephrd-fixture/media/overview.png",
+            "caption": "Overview",
+            "width": 414,
+            "height": 900,
+            "source": "report"
+          }
+        ]
       },
       {
         "id": "pr:o-shephrd-beforeafter",

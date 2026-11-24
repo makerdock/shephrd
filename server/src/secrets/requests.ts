@@ -1,0 +1,273 @@
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import type { AttentionItem, Orchestrator, SecretAnswer, SecretRequest, Workspace } from '@shephrd/shared';
+import { config } from '../config.ts';
+import { addLiteralSecret } from '../redact.ts';
+import { SecretError, checkGitSafe, checkName, checkValue, hasKey, realRoots, resolveTarget, upsertEnv } from './envfile.ts';
+
+/**
+ * `request_secret`: an agent asks the user for an API key or other secret, the user pastes it on a Needs-you card (Mac
+ * or iPhone), and Shephrd writes `NAME=value` into an env file. The agent only ever hears `{saved: true, name, path}` or
+ * `{cancelled: true}`; the value goes from the answer route's body straight into the file and nowhere else:
+ *
+ * - It is never kept on the request (only `name`, `why` and `target` are), so it can't reach a card, an SSE `state` or
+ *   `attention` event, a push, the database, the ledger, memory or the recall index.
+ * - It is registered with `redact.ts` (`addLiteralSecret`) before the file is written, so if it ever shows up in text
+ *   afterwards (the agent `cat`s the file) it is redacted like any typed token.
+ * - Errors name the file, never the value; nothing here logs.
+ *
+ * Like hook-captured prompts (prompts/pending.ts), a request lives while its caller waits: the plugin's MCP tool and the
+ * headless Workspace agent `open` one and then `wait` on it in short polls; a caller not heard from for `STALE_MS` is
+ * gone and so is its card. A request not answered by `expiresAt` is cancelled. Nothing is persisted.
+ */
+
+export type SecretOutcome = { saved: true; name: string; path: string } | { cancelled: true; name: string; reason?: string };
+
+export const POLL_MS = 20_000;
+export const STALE_MS = 60_000;
+/** How long the user has to paste it. */
+export const WAIT_MS = 15 * 60_000;
+
+const run = promisify(execFile);
+
+type Entry = {
+  req: SecretRequest;
+  lastPoll: number;
+  outcome: SecretOutcome | null;
+  /** An answer is being written: a second Save gets 409. */
+  busy: boolean;
+  waiters: Set<(o: SecretOutcome | 'pending' | 'gone') => void>;
+};
+
+/** Who's asking, as the request needs it. */
+export interface SecretCaller {
+  workspace: Workspace;
+  /** null for the headless Workspace agent. */
+  orchestrator: Orchestrator | null;
+  paneId: string | null;
+  level: 'workspace' | 'project' | 'worker';
+}
+
+/** The paths a secret may go into: Shephrd's data dir, every Workspace's checkout and every Session's worktree. */
+export function allowedRoots(workspaces: Workspace[]): string[] {
+  const roots: (string | null)[] = [config.dataDir];
+  for (const ws of workspaces) {
+    roots.push(ws.root);
+    for (const o of ws.orchestrators) if (o.session && !o.session.cloud) roots.push(o.session.path);
+  }
+  return realRoots(roots);
+}
+
+/** Where a caller's relative target (and the default `.env`) resolves: its worktree, else its checkout; the data dir for the Workspace agent. */
+export async function baseDir(c: SecretCaller): Promise<string> {
+  if (c.level === 'workspace' || !c.orchestrator) return config.dataDir;
+  const o = c.orchestrator;
+  if (o.session?.cloud) throw new SecretError(400, 'request_secret is not available in a cloud Session');
+  if (o.session?.path) return o.session.path;
+  const cwd = o.agents.find((a) => a.paneId === c.paneId)?.cwd ?? o.agents[0]?.cwd ?? null;
+  if (cwd) {
+    try {
+      const { stdout } = await run('git', ['rev-parse', '--show-toplevel'], { cwd, timeout: 5000 });
+      if (stdout.trim()) return stdout.trim();
+    } catch {
+      // not a repo
+    }
+    return cwd;
+  }
+  if (c.workspace.root) return c.workspace.root;
+  throw new SecretError(400, 'no working folder to put the env file in: pass an absolute target');
+}
+
+function whoOf(c: SecretCaller): string {
+  if (c.level === 'workspace' || !c.orchestrator) return 'Workspace agent';
+  return c.level === 'worker' ? `A Worker of ${c.orchestrator.name}` : c.orchestrator.name;
+}
+
+/**
+ * A request as its Needs-you card (`vault:<id>`, kind `blocked`). Carries no value: there is none to carry. Not
+ * `secret:<id>`: render-side redaction reads `secret:<uuid>` as a credential and would blank the id.
+ */
+export function secretCard(r: SecretRequest): AttentionItem {
+  return {
+    id: `vault:${r.id}`,
+    workspaceId: r.workspaceId,
+    kind: 'blocked',
+    title: `${r.who} needs ${r.name}`,
+    summary: `${r.why} Saved to ${r.target}.`,
+    at: r.createdAt,
+    orchestratorId: r.orchestratorId,
+    paneId: r.paneId,
+    requestId: null,
+    pr: null,
+    options: [],
+    actions: [],
+    secret: r,
+  };
+}
+
+export class SecretRequests {
+  private entries = new Map<string, Entry>();
+  private readonly now: () => number;
+  /** Called whenever the set of open requests changes (the fleet rebuilds Needs-you). */
+  onChange: () => void = () => {};
+
+  constructor(now: () => number = Date.now) {
+    this.now = now;
+  }
+
+  /** A new request, checked: a bad name or target is refused here, before any card shows. */
+  async open(c: SecretCaller, input: { name?: unknown; why?: unknown; target?: unknown }, roots: string[], waitMs = WAIT_MS): Promise<SecretRequest> {
+    const name = checkName(input.name);
+    const why = typeof input.why === 'string' && input.why.trim() ? input.why.trim().slice(0, 500) : null;
+    if (!why) throw new SecretError(400, 'why is required: one line on what the secret is for');
+    const target = resolveTarget(input.target, await baseDir(c), roots);
+    await checkGitSafe(target);
+    // One open request per key and file: asking again replaces the old card.
+    for (const [id, e] of this.entries) if (!e.outcome && e.req.name === name && e.req.target === target) this.finish(id, e, { cancelled: true, name, reason: 'asked again' });
+    const now = this.now();
+    const req: SecretRequest = {
+      id: randomUUID(),
+      name,
+      why,
+      target,
+      replaces: hasKey(target, name),
+      who: whoOf(c),
+      paneId: c.level === 'workspace' && !c.orchestrator ? null : c.paneId,
+      orchestratorId: c.orchestrator?.id ?? null,
+      workspaceId: c.workspace.id,
+      createdAt: now,
+      expiresAt: now + waitMs,
+    };
+    this.entries.set(req.id, { req, lastPoll: now, outcome: null, busy: false, waiters: new Set() });
+    this.onChange();
+    return req;
+  }
+
+  /** The caller waits: the outcome at once when there is one, else `pending` after `ms`; `gone` for an unknown id. */
+  wait(id: string, ms = POLL_MS): Promise<SecretOutcome | 'pending' | 'gone'> {
+    const e = this.entries.get(id);
+    if (!e) return Promise.resolve('gone');
+    e.lastPoll = this.now();
+    if (!e.outcome && this.now() > e.req.expiresAt) this.finish(id, e, { cancelled: true, name: e.req.name, reason: 'timed out' });
+    if (e.outcome) return Promise.resolve(this.take(id, e));
+    return new Promise((done) => {
+      const timer = setTimeout(() => {
+        e.waiters.delete(finish);
+        e.lastPoll = this.now();
+        done('pending');
+      }, ms);
+      timer.unref?.();
+      const finish = (o: SecretOutcome | 'pending' | 'gone') => {
+        clearTimeout(timer);
+        done(o);
+      };
+      e.waiters.add(finish);
+    });
+  }
+
+  /**
+   * The user saved or cancelled on the card. A value is checked, registered for redaction, and written; the request then
+   * resolves for its waiting agent. Throws `SecretError` 409 when it is no longer open, 400 for a bad value, 403 when the
+   * target stopped being a safe place (it became a symlink, it is tracked now).
+   */
+  async answer(id: string, a: SecretAnswer): Promise<SecretOutcome> {
+    const e = this.live(id);
+    if (!e || e.outcome) throw new SecretError(409, 'This request is no longer waiting: the agent stopped, it timed out, or it was already answered.');
+    if (e.busy) throw new SecretError(409, 'This request is already being saved.');
+    const { name, target } = e.req;
+    if (a?.cancel === true) {
+      const out: SecretOutcome = { cancelled: true, name };
+      this.finish(id, e, out);
+      return out;
+    }
+    const value = checkValue(a?.value);
+    e.busy = true;
+    try {
+      addLiteralSecret(value);
+      // Checked again at write time: the folder or the file may have changed since the card showed.
+      const real = resolveTarget(target, path.dirname(target), [path.dirname(target)]);
+      await checkGitSafe(real);
+      upsertEnv(real, name, value);
+    } catch (err) {
+      e.busy = false;
+      if (err instanceof SecretError) throw err;
+      // An fs error message names the path, never the value.
+      throw new SecretError(500, `Could not write ${target}: ${(err as NodeJS.ErrnoException).code ?? 'write failed'}`);
+    }
+    const out: SecretOutcome = { saved: true, name, path: target };
+    this.finish(id, e, out);
+    return out;
+  }
+
+  /** The caller stopped waiting (its tool call was interrupted). */
+  close(id: string) {
+    const e = this.entries.get(id);
+    if (!e) return;
+    this.entries.delete(id);
+    for (const w of e.waiters) w('gone');
+    this.onChange();
+  }
+
+  get(id: string): SecretRequest | null {
+    const e = this.live(id);
+    return e && !e.outcome ? e.req : null;
+  }
+
+  /** The open requests of a Workspace, oldest first. */
+  forWorkspace(workspaceId: string): SecretRequest[] {
+    return [...this.entries.keys()]
+      .map((id) => this.live(id))
+      .filter((e): e is Entry => !!e && !e.outcome && e.req.workspaceId === workspaceId)
+      .map((e) => e.req)
+      .sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /** The entry while its caller is still there and before its deadline (plus a poll's grace to hear it timed out). */
+  private live(id: string): Entry | null {
+    const e = this.entries.get(id);
+    if (!e) return null;
+    const t = this.now();
+    if ((!e.waiters.size && t - e.lastPoll > STALE_MS) || t > e.req.expiresAt + STALE_MS) {
+      this.close(id);
+      return null;
+    }
+    if (!e.outcome && t > e.req.expiresAt) this.finish(id, e, { cancelled: true, name: e.req.name, reason: 'timed out' });
+    return e;
+  }
+
+  /** Settle a request: a waiting caller gets it now, else it is kept for its next poll. The card goes either way. */
+  private finish(id: string, e: Entry, out: SecretOutcome) {
+    e.outcome = out;
+    if (e.waiters.size) {
+      const ws = [...e.waiters];
+      e.waiters.clear();
+      this.entries.delete(id);
+      for (const w of ws) w(out);
+    }
+    this.onChange();
+  }
+
+  private take(id: string, e: Entry): SecretOutcome {
+    this.entries.delete(id);
+    return e.outcome!;
+  }
+}
+
+/** The one set of open requests (MCP routes, the Workspace agent's tool, the Needs-you feed). */
+export const secretRequests = new SecretRequests();
+
+/** What the agent's tool returns: never the value. */
+export function toolResult(o: SecretOutcome | 'gone'): Record<string, unknown> {
+  if (o === 'gone') return { cancelled: true, reason: 'the request is gone' };
+  return 'saved' in o ? { saved: true, name: o.name, path: o.path } : { cancelled: true, name: o.name, ...(o.reason ? { reason: o.reason } : {}) };
+}
+
+/** Wait for a request to settle, polling in-process (the headless Workspace agent's tool). */
+export async function waitFor(requests: SecretRequests, id: string): Promise<SecretOutcome | 'gone'> {
+  for (;;) {
+    const o = await requests.wait(id);
+    if (o !== 'pending') return o;
+  }
+}

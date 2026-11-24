@@ -28,6 +28,7 @@ PA's `send_revive_request` tool both send it, so it lives here once. Keep its te
 | `ClosePreview` / `ClosePreviewFacts` / `ClosePreviewSummaryStatus` / `CloseSessionRequest` / `CloseSessionResult` | The tab close button (`/api/sessions/:id/close-preview`, `/close`). It covers whether the tab is `active` and why (`reasons`), the facts from herdr, git and the plan (`branch`, `uncommitted`, `unpushed`, `workers`, `plan`, `working`, `waiting`, `gitRead`), whether closing is `lossy`, and the optional AI `summary` with its `summaryStatus` (`ready`, `timeout`, `failed`, `skipped`). The close result carries the `closedId`, `removedWorktree`, `stoppedWorkers`, and a fresh `preview` when an unconfirmed close met an active tab. Mirrored in `mac/…/Models/Wire.swift`. |
 | `PanePrompt` / `PromptOption` | `GET /api/agents/:paneId/prompt`: `parsing`, `failed` (with `error`), or `ready` with the parsed `prompt` (`question`, `options[]` of `{key, label, description}`, `freeText`), or `prompt: null` when the screen isn't waiting on a choice. `key` is the keystroke that picks the option. |
 | `PendingPrompt` / `PendingPromptOption` / `PendingPromptQuestion` / `PendingPromptAnswer` | A Claude Code prompt held open by the plugin's hooks (in `shephrd.ts`): `kind` `question` (AskUserQuestion; every question in `questions`, the first one's `title` = header, `body` = question, `options`, `multiSelect`; each question's `layout` is `buttons` or `boxes`, type `PendingPromptLayout`) or `permission` (`tool`, the exact `command`, `alwaysRule` for "don't ask again", options with `effect` `allow` / `allow-always` / `deny`). On `Orchestrator.pendingPrompt` and `AttentionItem.prompt`. `PendingPromptAnswer` is `POST /api/prompts/:id/answer`'s body (`cancel`, or `answers[]` of `choices` / `text`). Swift mirror in `Wire.swift`. |
+| `SecretRequest` / `SecretAnswer` / `SecretAnswerResult` | `request_secret` (docs/API.md "Secret requests"): the open request on its Needs-you card (`AttentionItem.secret`: `name`, `why`, `target`, `replaces`, `who`, ids, times), the app's answer (`{value}` or `{cancel: true}`) and the route's reply, which never carries the value. Swift mirrors `SecretRequest` / `SecretAnswer` in `Wire.swift`. |
 | `FeedPost` / `FeedKind` | Group chat (#fleet-updates) Updates, keyed by `workspaceId`, naming their Orchestrator in `orchestratorId` (null on older rows). Posted kinds: `needs-you`, `run-done`, `progress`, `pr`, and the PA's announcements (`role: 'pa'`, with `origin`): `pa-command` (a fallback shell / herdr CLI command, in `detail`) and `pa-action` (a Message or Revive request it sent), and `message` (`role: 'you'`: your `@name` Message to one Orchestrator from the Group chat, #12). The rest only render older rows. |
 | `ServerEvent` | The SSE union: `state`, `messages`, `feed`, and the PA's `pa-status`, `pa-message` (whole message, new or replaced) and `pa-delta` (text appended to a streaming reply). |
 | `FallbackReason` | Why a chat was read from the screen (`TranscriptStats.fallbacks`): `codex-not-found` / `devin-not-found` / `opencode-not-found` for a harness whose transcript isn't found yet, `no-transcript-harness` for one Shephrd reads none for. |
@@ -67,6 +68,15 @@ for a phone code and `shephrd://pair?…` for a full one; `LanPairResponse.serve
 `ServerInfo` `{id, name, hostname, os, version, herdrVersion}` (`GET /api/server`, `LanPairResponse.server`), re-exported from
 `index.ts`: which Shephrd server this is; `id` is stable across restarts and IP changes, so clients key their connections by it.
 Swift mirror: `ServerInfo` in `mac/…/Models/Lan.swift`.
+
+## composio.ts
+
+Outside apps through Composio (docs/API.md "Composio"), re-exported from `index.ts`: `ComposioStatus` (`GET /api/composio`,
+also read-only on the LAN listener: `configured`, `keySource`, `userId`, `apps: ComposioApp[]` featured with `connected`,
+`connections: ComposioConnection[]`, `workspaces: ComposioWorkspace[]` with `sessions`, `error`), `ComposioToolkit` / `ComposioToolkitPage` (`GET /api/composio/toolkits`: the catalog with `authSchemes`, `noAuth`,
+`connection`), `ComposioKeyRequest`, `ComposioConnectRequest` / `ComposioConnectResponse` (`redirectUrl`),
+`ComposioWorkspaceRequest`. `ComposioStatus` also has `envFile` and `keySource: 'env-file'`; connections carry `name`/`logo`. None carries the API key.
+The Swift mirror is `mac/…/Models/Composio.swift`, compiled into both the Mac app and the iOS app.
 
 ## shephrd.ts
 
