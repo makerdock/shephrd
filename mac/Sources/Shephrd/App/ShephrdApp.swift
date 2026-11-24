@@ -24,6 +24,7 @@ struct ShephrdApp: App {
     init() {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--self-check") { SelfCheckRunner.runAndExit() }
+        if let i = args.firstIndex(of: "--bench-chat"), i + 2 < args.count { ChatBench.runAndExit(workspaceId: args[i + 1], out: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-orbs"), i + 1 < args.count { OrbSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-rich"), i + 1 < args.count { RichSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-chat"), i + 2 < args.count { ChatSnapshot.renderAndExit(paneId: args[i + 1], to: args[i + 2]) }

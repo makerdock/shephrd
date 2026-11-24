@@ -6,18 +6,22 @@ struct ChatView: View {
     let workspaceId: String
     @State private var draft = ""
     @FocusState private var focused: Bool
-    /// How many of the newest messages are shown; "Show earlier" adds more.
-    @State private var limit = 60
+    /// The row the scroll position is kept on, so an older page loading above doesn't move what you're reading.
+    @State private var scrollAnchor: String?
 
     var body: some View {
         let all = (store.chats[workspaceId] ?? []).filter { $0.role == .user || $0.role == .assistant }
-        let shown = Array(all.suffix(limit))
+        // Everything loaded: the chat loads from the server a page at a time (`MobileStore.loadChat` / `loadOlder`).
+        let shown = all
         let pending = store.sending[workspaceId] ?? []
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
-                    if all.count > shown.count {
-                        Button("Show earlier messages") { limit += 60 }.font(.footnote.weight(.semibold)).tint(Theme.accent).frame(maxWidth: .infinity)
+                    if store.hasOlder(workspaceId) {
+                        Button(store.loadingOlder.contains(workspaceId) ? "Loading…" : "Show earlier messages") {
+                            Task { await store.loadOlder(workspaceId) }
+                        }
+                        .font(.footnote.weight(.semibold)).tint(Theme.accent).frame(maxWidth: .infinity)
                     }
                     if store.chats[workspaceId] == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
@@ -38,9 +42,11 @@ struct ChatView: View {
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, Theme.Space.margin)
                 .padding(.vertical, 10)
             }
+            .scrollPosition(id: $scrollAnchor)
             .background(Theme.bg)
             // Drag the transcript down to put the keyboard away, or tap it (buttons in it still work: the tap is
             // simultaneous, not exclusive).
@@ -260,7 +266,18 @@ struct MarkdownText: View {
 
     enum Block { case paragraph(String), heading(String), code(String) }
 
-    static func blocks(_ text: String) -> [Block] {
+    /// Parsed blocks by message text: a row redrawn (scrolling back, a new message) doesn't parse its text again.
+    @MainActor private static var blockCache: [String: [Block]] = [:]
+
+    @MainActor static func blocks(_ text: String) -> [Block] {
+        if let hit = blockCache[text] { return hit }
+        let out = parseBlocks(text)
+        if blockCache.count > 2000 { blockCache.removeAll() }
+        blockCache[text] = out
+        return out
+    }
+
+    static func parseBlocks(_ text: String) -> [Block] {
         var out: [Block] = []
         var para: [String] = []
         var code: [String]?

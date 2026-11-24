@@ -120,23 +120,37 @@ struct TranscriptView: View, Equatable {
         let lastWork = items.last { if case .work = $0 { return true } else { return false } }?.id
         VStack(alignment: .leading, spacing: spacing) {
             ForEach(items) { item in
-                switch item {
-                case .text(let m):
-                    MessageView(message: m, orchestratorId: orchestrator?.id, workspaceId: orchestrator?.workspaceId)
-                        .equatable()
-                        .id(m.id)
-                case .work(let b):
-                    WorkBlockView(block: b, live: working && b.id == lastWork && items.last?.id == b.id,
-                                  defaultOpen: working && b.id == lastWork)
-                        .id(b.id)
-                case .report(let m):
-                    ReportRow(message: m).id(m.id)
-                case .reminder(let m):
-                    ReminderRow(message: m).id(m.id)
-                case .session(let id, let call, _):
-                    SessionChip(call: call).id(id)
-                }
+                TranscriptRow(item: item, orchestratorId: orchestrator?.id, workspaceId: orchestrator?.workspaceId,
+                              live: working && item.id == lastWork && items.last?.id == item.id,
+                              open: working && item.id == lastWork)
             }
+        }
+    }
+}
+
+/// One item of a thread. Shared by `TranscriptView` and `ChatView`'s lazy stack, which puts these straight into its
+/// `LazyVStack` so only the rows on screen are built.
+struct TranscriptRow: View {
+    var item: ChatItem
+    var orchestratorId: String?
+    var workspaceId: String?
+    /// A work block: the newest while the agent works (live spinner) / opened by default.
+    var live = false
+    var open = false
+
+    var body: some View {
+        switch item {
+        case .text(let m):
+            MessageView(message: m, orchestratorId: orchestratorId, workspaceId: workspaceId)
+                .equatable()
+        case .work(let b):
+            WorkBlockView(block: b, live: live, defaultOpen: open)
+        case .report(let m):
+            ReportRow(message: m)
+        case .reminder(let m):
+            ReminderRow(message: m)
+        case .session(_, let call, _):
+            SessionChip(call: call)
         }
     }
 }

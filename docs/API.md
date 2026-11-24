@@ -17,7 +17,8 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/agents/:paneId/content` | `ChannelContent` for a Lead/Co-located agent, or for a Worker pane: `{mode:'transcript', sessionId, messages}` (Claude Code JSONL, OpenCode DB) or `{mode:'terminal', text}`. |
+| GET | `/agents/:paneId/content` | `ChannelContent` for a Lead/Co-located agent, or for a Worker pane: `{mode:'transcript', sessionId, messages}` (Claude Code JSONL, OpenCode DB) or `{mode:'terminal', text}`. Paged with `?limit=<n>&before=<message id>` (max 500): the newest `n` messages before `before` (the newest overall without it), oldest first, plus `page: TranscriptPage` `{cursor, hasMore}`; `cursor` (the page's oldest message id) is `before` for the page before it. Without `limit`, the whole transcript as before. The apps open a chat at its newest page and load older ones as you scroll up (`server/src/transcripts/page.ts`). |
+| GET | `/stats/transcripts` | `TranscriptStats`, read-only: since the server started, transcript polls (`unchanged` = a `stat` only), bytes parsed and trackers made; screen reads (`pane.read`) sent, served from the cache and joined; and every fallback to a screen read, by `FallbackReason` and per pane (reason, the session herdr bound, cwd, count). The same summary is logged every 5 minutes. Code: `server/src/transcripts/stats.ts`. |
 | GET | `/agents/:paneId/screen?lines=` | Raw terminal text. |
 | GET | `/agents/:paneId/prompt` | `PanePrompt` for a blocked agent (poll while `parsing`). |
 | POST | `/agents/:paneId/prompt` `{text}` | Types `text` into the agent and presses Enter. |
@@ -46,7 +47,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/workspaces/:id/agent` | `{agent: WorkspaceAgentState, paneId: "agent:<id>", content: ChannelContent}`. |
+| GET | `/workspaces/:id/agent` | `{agent: WorkspaceAgentState, paneId: "agent:<id>", content: ChannelContent}`. `content` pages like `/agents/:paneId/content` (`?limit=&before=`, `content.page`); acks are worked out on the whole thread, then paged. |
 | POST | `/workspaces/:id/agent/messages` `{text}` | Sends your message (starts the agent on first use). Live: SSE `workspace-agent` and `messages` for pane `agent:<id>`. |
 | POST | `/workspaces/:id/agent/approval` `{approvalId, key}` | Answers `agent.approval`. 409 when no longer open. |
 | POST | `/workspaces/:id/agent/interrupt` | Stops the current turn. |

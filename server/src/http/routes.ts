@@ -24,6 +24,8 @@ import { markActed } from '../workspace-agent/phase.ts';
 import { CorrectionError, VERDICTS } from '../triage/status-check.ts';
 import { redactJsonBodies, sseFrame } from './redact-out.ts';
 import { cloudActed } from '../cloud/session.ts';
+import { pageOf, pageQuery } from '../transcripts/page.ts';
+import { stats } from '../transcripts/stats.ts';
 
 /** Keys the UI may send to a blocked agent (approval menus, interrupts). */
 /** Harnesses a tab opened from the app can start. */
@@ -109,10 +111,17 @@ export function apiRouter(fleet: Fleet) {
     try {
       const content = await fleet.content(req.params.paneId);
       if (!content) return void res.status(404).json({ error: 'agent not found' });
+      const page = pageQuery(req.query);
+      if (page && content.mode === 'transcript') return void res.json({ ...content, ...pageOf(content.messages, page) });
       res.json(content);
     } catch (err) {
       fail(res, err);
     }
+  });
+
+  /** How chats were read since the server started: transcript polls, screen reads, fallbacks by reason and pane. */
+  r.get('/stats/transcripts', (_req, res) => {
+    res.json(stats.snapshot());
   });
 
   r.get('/agents/:paneId/screen', async (req, res) => {

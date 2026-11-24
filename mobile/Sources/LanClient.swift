@@ -40,8 +40,13 @@ final class LanClient: @unchecked Sendable {
         self.init(base: c.url, fingerprint: c.fingerprint, token: c.token)
     }
 
-    private func request(_ method: String, _ path: String, body: Encodable? = nil) -> URLRequest {
-        var req = URLRequest(url: base.appendingPathComponent(path))
+    private func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil) -> URLRequest {
+        var url = base.appendingPathComponent(path)
+        if !query.isEmpty, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            c.queryItems = query
+            url = c.url ?? url
+        }
+        var req = URLRequest(url: url)
         req.httpMethod = method
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let body {
@@ -51,8 +56,8 @@ final class LanClient: @unchecked Sendable {
         return req
     }
 
-    private func send<T: Decodable>(_ type: T.Type, _ method: String, _ path: String, body: Encodable? = nil) async throws -> T {
-        let (data, response) = try await session.data(for: request(method, path, body: body))
+    private func send<T: Decodable>(_ type: T.Type, _ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil) async throws -> T {
+        let (data, response) = try await session.data(for: request(method, path, query: query, body: body))
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             if http.statusCode == 401 && token != nil { throw Failure.unauthorized }
             let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? String(decoding: data, as: UTF8.self)
@@ -74,6 +79,12 @@ final class LanClient: @unchecked Sendable {
 
     func workspaceAgent(_ workspaceId: String) async throws -> WorkspaceAgentContent {
         try await send(WorkspaceAgentContent.self, "GET", "api/workspaces/\(workspaceId)/agent")
+    }
+
+    /// The agent and one page of its chat: the newest `limit` messages before `before` (the newest without it).
+    func workspaceAgent(_ workspaceId: String, limit: Int, before: String?) async throws -> WorkspaceAgentContent {
+        let query = [URLQueryItem(name: "limit", value: String(limit))] + (before.map { [URLQueryItem(name: "before", value: $0)] } ?? [])
+        return try await send(WorkspaceAgentContent.self, "GET", "api/workspaces/\(workspaceId)/agent", query: query)
     }
 
     func sendToWorkspaceAgent(_ workspaceId: String, text: String) async throws {

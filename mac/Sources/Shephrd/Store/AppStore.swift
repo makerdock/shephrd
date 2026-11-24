@@ -38,6 +38,12 @@ final class AppStore {
     var connection: Connection = .connecting
     /// Transcript messages by pane id, oldest first. Filled by `GET /agents/:id/content` and `messages` events.
     var transcripts: [String: [ChatMessage]] = [:]
+    /// Per pane: where the loaded part of its chat starts (`ChatPaging.swift`).
+    var transcriptPages: [String: TranscriptPage] = [:]
+    /// Per pane: the session its loaded thread belongs to; a different one replaces the thread.
+    @ObservationIgnored var transcriptSessions: [String: String] = [:]
+    /// Panes with an older page in flight.
+    var loadingOlder: Set<String> = []
     /// Raw terminal text for panes without a structured transcript.
     var terminals: [String: String] = [:]
     /// Latest plan per Orchestrator from `plan` events; overrides `Orchestrator.plan` until the next `state`.
@@ -621,15 +627,15 @@ final class AppStore {
         guard !demo else { return }
         if let ws = AppStore.workspaceId(ofAgentPane: paneId) { await loadAgent(workspaceId: ws); return }
         do {
-            let content = try await api.content(paneId: paneId)
+            let (content, page) = try await api.content(paneId: paneId, limit: Self.chatPageSize, before: nil)
             recordSkipped(type: "GET /agents/\(paneId)/content")
             switch content {
-            case .transcript(_, let messages):
-                transcripts[paneId] = []
+            case .transcript(let sessionId, let messages):
                 terminals[paneId] = nil
-                merge(messages, into: paneId)
+                applyNewestPage(messages, sessionId: sessionId, page: page, into: paneId)
             case .terminal(let text):
-                terminals[paneId] = text
+                // Re-read every few seconds while open: an unchanged screen isn't written (it would redraw the view).
+                if terminals[paneId] != text { terminals[paneId] = text }
             }
         } catch {
             report(error)

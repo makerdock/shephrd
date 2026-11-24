@@ -10,8 +10,11 @@ import { lanRouter } from './lan/routes.ts';
 import { db } from './store/db.ts';
 import { describePurge, runPurgeOnce } from './store/purge-secrets.ts';
 import { startCloud } from './cloud/session.ts';
+import { stats } from './transcripts/stats.ts';
 
 const fleet = new Fleet();
+// How chats are being read (transcripts vs screen fallbacks), one line every 5 minutes; live at GET /api/stats/transcripts.
+setInterval(() => console.log(stats.summary()), 5 * 60_000).unref();
 fleet.setMaxListeners(100);
 fleet.start();
 // Cloud Sessions: re-attach the bridge to every ☁︎ tab, and reap orphaned boxes (no-op without cloud Sessions).

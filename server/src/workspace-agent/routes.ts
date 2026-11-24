@@ -3,6 +3,7 @@ import type { ChannelContent, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
 import { getTracker, type TranscriptTracker } from '../transcripts/claude.ts';
+import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { withAcks } from '../transcripts/ack.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
@@ -124,18 +125,21 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
   }, 1500);
 
-  const content = async (workspaceId: string): Promise<ChannelContent> => {
+  /** The agent's chat, whole or one page (`pageOf`). Acks are worked out on the whole thread, then paged. */
+  const content = async (workspaceId: string, page: { limit: number; before: string | null } | null = null): Promise<ChannelContent> => {
     const a = agents.get(workspaceId);
     const tracker = a.state.sessionId && a.root ? getTracker(a.state.sessionId, a.root) : null;
-    if (!tracker) return { mode: 'transcript', sessionId: a.state.sessionId ?? '', messages: [] };
+    if (!tracker) return { mode: 'transcript', sessionId: a.state.sessionId ?? '', messages: [], ...(page ? { page: { cursor: null, hasMore: false } } : {}) };
     await tracker.refresh();
-    return { mode: 'transcript', sessionId: tracker.sessionId, messages: acked(workspaceId, tracker) };
+    const messages = acked(workspaceId, tracker);
+    if (!page) return { mode: 'transcript', sessionId: tracker.sessionId, messages };
+    return { mode: 'transcript', sessionId: tracker.sessionId, ...pageOf(messages, page) };
   };
 
   r.get('/workspaces/:id/agent', async (req, res) => {
     const w = ws(req, res);
     if (!w) return;
-    res.json({ agent: agents.state(w.id), paneId: agentPane(w.id), content: await content(w.id) });
+    res.json({ agent: agents.state(w.id), paneId: agentPane(w.id), content: await content(w.id, pageQuery(req.query)) });
   });
 
   r.post('/workspaces/:id/agent/messages', (req, res) => {

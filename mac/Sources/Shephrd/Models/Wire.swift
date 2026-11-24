@@ -604,11 +604,34 @@ struct WorkspaceAgentState: Codable, Hashable, Sendable {
     }
 }
 
-/// `GET /workspaces/:id/agent`.
+/// `GET /workspaces/:id/agent`. `page` is the content's page (`?limit=&before=`), when one was asked for.
 struct WorkspaceAgentContent: Decodable, Sendable {
     var agent: WorkspaceAgentState
     var paneId: String?
     var content: ChannelContent?
+    var page: TranscriptPage?
+
+    private enum Keys: String, CodingKey { case agent, paneId, content }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        agent = try c.decode(WorkspaceAgentState.self, forKey: .agent)
+        paneId = try c.decodeIfPresent(String.self, forKey: .paneId)
+        content = try c.decodeIfPresent(ChannelContent.self, forKey: .content)
+        page = (try? c.decodeIfPresent(PagedContent.self, forKey: .content))??.page
+    }
+}
+
+/// Mirrors `TranscriptPage` in `packages/shared/src/index.ts`: `cursor` (the page's oldest message id) is `before` for
+/// the page before it; `hasMore` says there is one.
+struct TranscriptPage: Codable, Hashable, Sendable {
+    var cursor: String?
+    var hasMore: Bool
+}
+
+/// The `page` of a transcript `ChannelContent`, read beside it from the same JSON.
+struct PagedContent: Decodable, Sendable {
+    var page: TranscriptPage?
 }
 
 /// Feature or bug, as the Workspace agent classified a request.

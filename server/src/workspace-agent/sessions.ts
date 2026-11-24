@@ -140,8 +140,24 @@ async function hasCommits(root: string): Promise<boolean> {
   }
 }
 
-/** Where a Session's worktree goes: `<dataDir>/worktrees/<workspace>/<branch>`, outside the repo so it stays clean. */
-const worktreeDir = (ws: Workspace, branch: string) => path.join(config.dataDir, 'worktrees', slugify(ws.name), branch.replace(/\//g, '-'));
+/** Where a Session's worktree goes: `<dataDir>/worktrees/<repo>/<branch>`, outside the repo so it stays clean. */
+const worktreeDir = (repo: string, branch: string) => path.join(config.dataDir, 'worktrees', slugify(repo), branch.replace(/\//g, '-'));
+
+/**
+ * The repo's folder name, from git: the main checkout is the parent of the common git dir, the same from the primary
+ * checkout and from every linked worktree. Never the Workspace's name, which followed herdr's label (a tab's folder):
+ * worktrees landed under `worktrees/fix-fix-mac-app-ui-lag-a523/` once the primary checkout's tab closed.
+ */
+export async function repoFolder(root: string, fallback: string): Promise<string> {
+  try {
+    const { stdout } = await run('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 10_000 });
+    const name = path.basename(path.dirname(stdout.trim()));
+    if (name) return name;
+  } catch {
+    // Not a git checkout: the caller only makes worktrees for repos with commits, so this is a fallback.
+  }
+  return fallback;
+}
 
 export async function spawnSession(
   ws: Workspace,
@@ -157,7 +173,7 @@ export async function spawnSession(
   const branch = committed ? `${opts.kind === 'bug' ? 'fix' : 'feat'}/${slugify(opts.title)}-${tag}` : null;
   let cwd = root;
   if (branch) {
-    cwd = worktreeDir(ws, branch);
+    cwd = worktreeDir(await repoFolder(root, ws.name), branch);
     await mkdir(path.dirname(cwd), { recursive: true });
     await run('git', ['-C', root, 'worktree', 'add', '-b', branch, cwd, await baseRef(root)], { timeout: 60_000 });
   }
