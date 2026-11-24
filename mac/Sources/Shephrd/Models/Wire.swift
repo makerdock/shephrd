@@ -472,13 +472,15 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     var ack: MessageAck?
     /// The decision this message asked the user for: its choices render as buttons under the bubble. See `MessageDecision`.
     var decision: MessageDecision?
+    /// The message this one replies to (yours only); `text` is then what you typed, without the reply header.
+    var replyTo: ReplyRef?
 
-    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, ack, decision }
+    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, ack, decision, replyTo }
 
     init(id: String, role: ChatRole, text: String, ts: Double, tools: [ToolCall]? = nil, prUrl: String? = nil,
-         rich: [RichSegment]? = nil, ack: MessageAck? = nil, decision: MessageDecision? = nil) {
+         rich: [RichSegment]? = nil, ack: MessageAck? = nil, decision: MessageDecision? = nil, replyTo: ReplyRef? = nil) {
         self.id = id; self.role = role; self.text = text; self.ts = ts
-        self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.ack = ack; self.decision = decision
+        self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.ack = ack; self.decision = decision; self.replyTo = replyTo
     }
 
     init(from decoder: Decoder) throws {
@@ -494,6 +496,93 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
         ack = (try? c.decodeIfPresent(MessageAck.self, forKey: .ack)) ?? nil
         // Same for a decision: the message still shows, just without its buttons.
         decision = (try? c.decodeIfPresent(MessageDecision.self, forKey: .decision)) ?? nil
+        replyTo = (try? c.decodeIfPresent(ReplyRef.self, forKey: .replyTo)) ?? nil
+    }
+}
+
+/// What a reply quotes (`ReplyRef` in packages/shared, docs/API.md "Replies"): the original's id (a message id, or a
+/// Needs-you item id) and a one-line quote.
+struct ReplyRef: Codable, Hashable, Sendable {
+    var id: String
+    var quote: String
+
+    /// The server's `QUOTE_MAX` (server/src/transcripts/reply.ts).
+    static let quoteMax = 140
+
+    init(id: String, quote: String) {
+        self.id = id
+        self.quote = ReplyRef.oneLine(quote)
+    }
+
+    /// One line, at most `quoteMax` characters, with … when cut.
+    static func oneLine(_ s: String) -> String {
+        let one = s.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        guard one.count > quoteMax else { return one }
+        return String(one.prefix(quoteMax - 1)).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    /// The text sent to the agent: `[reply to <id>] "<quote>"`, a newline, then yours.
+    func compose(_ text: String) -> String { "[reply to \(id)] \"\(quote)\"\n\(text)" }
+
+    private static let header = try! NSRegularExpression(pattern: #"^\[reply to ([^\s\]]+)\] "(.*)"[ \t]*\r?\n"#)
+    private static let reCard = try! NSRegularExpression(pattern: #"^Re: (.+?) \(([a-z][\w-]*) ([^\s)]+)\) [—-] ([\s\S]+)$"#)
+
+    /// The reply header in text about to be sent, and the words after it: the server's `parseReply` (reply.ts), so a
+    /// pending bubble shows the quote and matches its echo (which comes back with the header taken out).
+    static func parse(_ text: String) -> (ref: ReplyRef, text: String)? {
+        let ns = text as NSString
+        let all = NSRange(location: 0, length: ns.length)
+        if let m = header.firstMatch(in: text, range: all) {
+            // The words may be empty: a reply with only images, whose paths the server appends after them.
+            let body = ns.substring(from: m.range.upperBound).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (ReplyRef(id: ns.substring(with: m.range(at: 1)), quote: ns.substring(with: m.range(at: 2))), body)
+        }
+        if let m = reCard.firstMatch(in: text, range: all) {
+            let body = ns.substring(with: m.range(at: 4)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !body.isEmpty else { return nil }
+            return (ReplyRef(id: ns.substring(with: m.range(at: 3)), quote: ns.substring(with: m.range(at: 1))), body)
+        }
+        return nil
+    }
+}
+
+/// The composer's reply: what it quotes, whose it was, and, for a Needs-you card answered in the Workspace agent's
+/// chat, the card (sent in the `Re:` format its decision buttons use, so the card resolves).
+struct ReplyDraft: Hashable, Sendable {
+    var ref: ReplyRef
+    /// "You", the agent's name, or the card's kind ("Needs you").
+    var author: String
+    /// Set for a Needs-you card sent to the Workspace agent.
+    var item: AttentionItem?
+
+    init(message: ChatMessage, author: String) {
+        let text = ReplyDraft.plain(message.text)
+        ref = ReplyRef(id: message.id, quote: text.isEmpty ? (message.prUrl ?? "") : text)
+        self.author = author
+    }
+
+    /// The words of a markdown message, for a quote: fenced blocks (code, rich UI JSON) become "…", links their
+    /// label, and emphasis, code ticks, heading and list marks go.
+    static func plain(_ markdown: String) -> String {
+        var s = markdown.replacingOccurrences(of: "```[\\s\\S]*?(```|$)", with: " … ", options: .regularExpression)
+        s = s.replacingOccurrences(of: "!?\\[([^\\]]*)\\]\\([^)]*\\)", with: "$1", options: .regularExpression)
+        s = s.replacingOccurrences(of: "(?m)^\\s{0,3}(#{1,6}\\s+|>\\s?|[-*+]\\s+|\\d+\\.\\s+)", with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: "(\\*\\*|__|\\*|`|~~)", with: "", options: .regularExpression)
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A Needs-you card. `toWorkspaceAgent` keeps the `Re:` format; a Session gets the plain reply header. `author`
+    /// names where the card came from (the Session's name), else "Needs you".
+    init(item: AttentionItem, toWorkspaceAgent: Bool, author: String = "Needs you") {
+        ref = ReplyRef(id: item.id, quote: item.title)
+        self.author = author
+        self.item = toWorkspaceAgent ? item : nil
+    }
+
+    /// What is sent for `text`.
+    func wireText(_ text: String) -> String {
+        if let item { return "Re: \(item.title) (\(item.kind.rawValue) \(item.id)) — \(text)" }
+        return ref.compose(text)
     }
 }
 

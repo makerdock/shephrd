@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { ChatMessage, ToolCall } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { withRich } from '../rich-ui/attach.ts';
+import { withReply } from './reply.ts';
 import { resultText, toolDetail, trimOutput } from './tool-detail.ts';
 import { stats } from './stats.ts';
 
@@ -299,7 +300,8 @@ export class TranscriptTracker {
         return out;
       }
       const text = cleanUserText(raw);
-      if (text) out.push(this.push({ id, role: 'user', text, ts }));
+      // A reply's header becomes `replyTo` (reply.ts).
+      if (text) out.push(this.push(withReply({ id, role: 'user', text, ts })));
       return out;
     }
 

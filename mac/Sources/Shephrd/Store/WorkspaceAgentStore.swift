@@ -179,7 +179,8 @@ extension AppStore {
             // The current one went away (answered, merged): keep the position, show what is now there.
             attentionCurrent[workspaceId] = nil
         }
-        if let r = replyTo[workspaceId], !ids.contains(r.id) { replyTo[workspaceId] = nil }
+        // A reply to a card that went away (answered, merged) is dropped.
+        for (pane, d) in replyDrafts where d.item?.workspaceId == workspaceId && !ids.contains(d.ref.id) { replyDrafts[pane] = nil }
     }
 
     func loadAttention(workspaceId: String) async {
@@ -326,7 +327,7 @@ extension AppStore {
 
     /// The composer's reply mode: "Re: <title> (<kind> <id>) — <text>".
     func replyText(_ text: String, to item: AttentionItem) -> String {
-        "Re: \(item.title) (\(item.kind.rawValue) \(item.id)) — \(text)"
+        ReplyDraft(item: item, toWorkspaceAgent: true).wireText(text)
     }
 
     // MARK: Ledger

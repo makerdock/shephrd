@@ -52,7 +52,7 @@ struct NeedsYouCard: View {
                 if let group = item.group, group.count > 1 {
                     AnswerGroupList(item: item, entries: group)
                 } else if !summary.isEmpty {
-                    Button { store.replyTo[item.workspaceId] = item } label: {
+                    Button { store.startReply(to: item) } label: {
                         Text(summary).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
                             .multilineTextAlignment(.leading)
                             .lineLimit(item.kind == .answer ? 16 : (snapshot ? 6 : 8))
@@ -138,7 +138,7 @@ struct NeedsYouCard: View {
                     .frame(width: 22, height: 22)
             } else {
             Menu {
-                Button("Reply") { store.replyTo[item.workspaceId] = item }
+                Button("Reply") { store.startReply(to: item) }
                 if item.orchestratorId != nil { Button("Open its tab") { store.openAttention(item) } }
                 if let url = item.pr?.url, let u = URL(string: url) { Button("Open the pull request") { NSWorkspace.shared.open(u) } }
                 Divider()

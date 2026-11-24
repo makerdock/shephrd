@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { ChatMessage, ToolCall } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { withRich } from '../rich-ui/attach.ts';
+import { withReply } from './reply.ts';
 import { toolDetail, trimOutput } from './tool-detail.ts';
 
 /**
@@ -137,7 +138,7 @@ function toChat(id: string, role: 'user' | 'assistant', ts: number, parts: Recor
   if (tools.length) msg.tools = tools;
   const pr = text.match(PR_URL);
   if (pr) msg.prUrl = pr[0];
-  return withRich(msg, { streaming });
+  return withRich(withReply(msg), { streaming });
 }
 
 export class OpencodeTracker {

@@ -19,6 +19,7 @@ PA's `send_revive_request` tool both send it, so it lives here once. Keep its te
 | `WorkspaceSync` | One sync of a Workspace's checkout with its remote at app start: `head` after it, `branch`, `upstream`, `ahead` / `behind`, `pulled` (commits fast-forwarded), and `note` (why it wasn't fetched or pulled). |
 | `FleetState` | Everything in the sidebar and rail, plus the herdr connection flag and Laya's status. |
 | `ChatMessage` / `ToolCall` | Transcript entries. `role: 'tool'` groups consecutive tool calls. |
+| `ReplyRef` | `ChatMessage.replyTo`: the message one of yours replies to (`id`: a message id or a Needs-you item id; `quote`: one line, ≤ 140 chars). Derived by the server from the reply header in your text; see docs/API.md "Replies". Swift mirror `ReplyRef` in `Wire.swift`. |
 | `MessageAck` / `AckTarget` | `ChatMessage.ack`: how the Workspace agent handled a message you sent (`state` working/done/error, `kind` replied/sent/started/noted, `targets`, `error`). Workspace agent chat only; see docs/API.md "Message acks". |
 | `ChannelContent` | Either `transcript` (structured) or `terminal` (raw pane text). |
 | `TabAgentKind` / `NewTabImage` / `NewTabRequest` / `NewTabResult` | `POST /api/workspaces/:id/tabs`: the harness (`claude`, `codex`), the first Message (required; the tab is labelled from it) and optional base64 images; back come the herdr tab id and the agent's pane. |
