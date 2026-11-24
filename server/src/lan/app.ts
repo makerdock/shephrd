@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from 'express';
-import type { LanDevice, LanMe, LanPairResponse, ServerInfo } from '@shephrd/shared';
+import type { LanDevice, LanMe, LanPairResponse, LanPush, ServerInfo } from '@shephrd/shared';
 import { serverIdentity } from '../server-info.ts';
 import type { LanDevices } from './devices.ts';
 import { RateLimiter, type Pairing } from './pairing.ts';
@@ -51,7 +51,9 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * list and view HTML artifacts (read-only), and read the agents' standups (the Overview page; read-only, each
  * Workspace's cards built from its own facts).
  * view the QA media on cards and in chat (`/api/media`, read-only: image and video files under the data dir or a
- * `/tmp/claude-*` scratch dir), and decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
+ * `/tmp/claude-*` scratch dir, and images under the Session worktree and screenshot roots), and decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
+ * Register this device's APNs token and mute its pushes (`/lan/push`: answered here, about the calling device only).
+ * Read and message a Session's own Lead agent (its chat, opened from the todo list), and read a closed one's transcript.
  * Nothing here merges, discards or spawns: the feed's Merge, Dismiss and Answer stay on the Mac. (An approved plan or a
  * finished ops task then closes the way any delivered Session does: reversibly, never with unsaved work.)
  */
@@ -61,6 +63,12 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/workspaces/:id/agent'),
   route('POST', '/api/workspaces/:id/agent/messages'),
   route('GET', '/api/orchestrators/:id/plan'),
+  // A Session's own chat (tapping a todo): its Lead's transcript and a message to it, scoped to a Session/Project tab's
+  // Lead pane (session-chat.ts): no raw pane id, Worker, close or keys. A closed Session's transcript is read-only;
+  // reopening one stays a request to the Workspace agent.
+  route('GET', '/api/sessions/:id/chat'),
+  route('POST', '/api/sessions/:id/messages'),
+  route('GET', '/api/closed-sessions/:id/content'),
   route('GET', '/api/workspaces/:id/logo'),
   // HTML artifacts: the list and the pages (served under ARTIFACT_CSP; the phone's viewer adds the token natively).
   route('GET', '/api/artifacts'),
@@ -74,10 +82,13 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // request and passed to its Session, as a message would be. Nothing merges, discards or force-closes.
   route('POST', '/api/attention/outcome'),
   route('GET', '/api/standups'),
-  // QA media on cards and inline in chat (read-only): only image/video files under the data dir or /tmp/claude-* (media.ts).
+  // QA media on cards and inline in chat (read-only): only image/video files under the data dir or /tmp/claude-*, and images
+  // under the Session worktree and screenshot roots (media.ts).
   route('GET', '/api/media'),
   // Which server this is (`ServerInfo`, read-only): the phone tells its connections apart by `id`.
   route('GET', '/api/server'),
+  // The calling device's push notifications: its APNs token and mute switch. Handled in this app, never by the API router.
+  route('POST', '/api/lan/push'),
 ];
 
 export function isAllowed(method: string, path: string): boolean {
@@ -139,6 +150,8 @@ export function createLanApp(opts: {
   hostnames?: () => readonly string[];
   /** This server's identity, returned with every pairing (`serverIdentity()` when not given). */
   server?: () => ServerInfo;
+  /** An APNs key is configured on the Mac (notify/apns.ts). */
+  pushConfigured?: () => boolean;
   now?: () => number;
 }): LanApp {
   const { devices, pairing } = opts;
@@ -229,8 +242,31 @@ export function createLanApp(opts: {
 
   app.get('/api/lan/me', (_req, res) => {
     const d = res.locals.device as LanDevice;
-    const body: LanMe = { deviceId: d.id, name: d.name, expiresAt: d.expiresAt, scope: d.scope };
+    const body: LanMe = { deviceId: d.id, name: d.name, expiresAt: d.expiresAt, scope: d.scope, push: pushOf(d.id) };
     res.json(body);
+  });
+
+  const pushOf = (id: string): LanPush => ({ ...devices.push(id), configured: opts.pushConfigured?.() ?? false });
+
+  // Only the calling device's own row changes. An APNs token is hex (32 bytes today; Apple says it may grow).
+  // Registered before the management router so `/api/lan/push` is answered here for either scope.
+  app.post('/api/lan/push', express.json({ limit: '2kb' }), (req, res) => {
+    const d = res.locals.device as LanDevice;
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const token = b.token;
+    if (token !== undefined && token !== null && !(typeof token === 'string' && /^[0-9a-fA-F]{64,200}$/.test(token))) {
+      return void res.status(400).json({ error: 'token must be the APNs device token in hex' });
+    }
+    if (b.environment !== undefined && b.environment !== 'sandbox' && b.environment !== 'production') {
+      return void res.status(400).json({ error: 'environment must be sandbox or production' });
+    }
+    if (b.muted !== undefined && typeof b.muted !== 'boolean') return void res.status(400).json({ error: 'muted must be true or false' });
+    devices.setPush(d.id, {
+      token: token === undefined ? undefined : token === null ? null : (token as string).toLowerCase(),
+      environment: b.environment as 'sandbox' | 'production' | undefined,
+      muted: b.muted as boolean | undefined,
+    });
+    res.json(pushOf(d.id));
   });
 
   // The management routes (pair a phone, revoke a device, read the status), for full-scope devices only; `PUT /api/lan`

@@ -147,3 +147,14 @@ export function listChatRequests(workspaceId: string, limit = 100): RequestRecor
   const rows = db.prepare(`SELECT json FROM requests WHERE workspace_id = ? AND json LIKE '%"chat":{%' ORDER BY updated_at DESC LIMIT ?`).all(workspaceId, limit) as { json: string }[];
   return rows.map((r) => parseJson<RequestRecord>(r.json));
 }
+
+/**
+ * The decisions asked in one chat (`chat.kind` `decision` anchored on `paneId`: `agent:<workspaceId>` for the headless
+ * Workspace agent, else a herdr pane), newest first: what `ChatMessage.decision` is attached from (chat-decisions.ts).
+ */
+export function listPaneDecisions(paneId: string, limit = 50): RequestRecord[] {
+  const rows = db
+    .prepare(`SELECT json FROM requests WHERE instr(json, '"kind":"decision"') > 0 AND instr(json, ?) > 0 ORDER BY updated_at DESC LIMIT ?`)
+    .all(`"paneId":${JSON.stringify(paneId)}`, limit) as { json: string }[];
+  return rows.map((r) => parseJson<RequestRecord>(r.json)).filter((r) => r.chat?.kind === 'decision' && r.chat.anchor.paneId === paneId);
+}

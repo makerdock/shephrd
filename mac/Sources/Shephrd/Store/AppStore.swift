@@ -7,6 +7,8 @@ import SwiftUI
 enum TabSelection: Hashable {
     case workspaceAgent
     case project(String)
+    /// A closed Session's transcript, opened from the todo list (`ClosedSession.id`).
+    case closed(String)
 }
 
 /// A voice interview in progress. `alignmentId` is nil while `POST /alignments` is in flight.
@@ -112,6 +114,8 @@ final class AppStore {
     var replyTo: [String: AttentionItem] = [:]
     /// Per chat pane: the message a chat card's "Show in chat" asked to scroll to (`ChatCardViews.swift`).
     var chatFocus: [String: ChatFocus] = [:]
+    /// A choice picked under a chat message, by decision request id, until the server's copy shows it (`DecisionButtons`).
+    var decisionPicks: [String: String] = [:]
     /// The Workspace agent's approval answer in flight.
     var answeringApproval: Set<String> = []
     /// Text a suggestion chip puts in a pane's composer.
@@ -143,6 +147,8 @@ final class AppStore {
     var voice: VoiceSession?
     /// Which agent's chat a Project tab shows, when its tab has several (Lead by default).
     var chatPaneByOrchestrator: [String: String] = [:]
+    /// The todo a Session was opened from (todo list), highlighted in its Todos, by Orchestrator id (`SessionOpen.swift`).
+    var highlightedTodo: [String: String] = [:]
     /// Bumped to put keyboard focus in the visible composer (`requestComposerFocus`, `Navigation.swift`).
     var composerFocusToken = 0
     /// Mirrors the composer's `@FocusState`, so ⌘-arrows and the focus guard know whether the composer is the field
@@ -209,6 +215,7 @@ final class AppStore {
             applyLaunchArgumentsOnce()
             return
         }
+        MacNotifications.shared.store = self
         connectServer()
     }
 
@@ -272,6 +279,7 @@ final class AppStore {
                 switch selectedTab {
                 case .workspaceAgent: return selectedWorkspace.map { AppStore.agentPane($0.id) }
                 case .project(let id): return id
+                case .closed: return nil
                 }
             }()
             if let orchId {
@@ -370,6 +378,8 @@ final class AppStore {
             upsertArtifact(a)
         case .standups(let wsId, let list):
             standups[wsId] = list
+        case .notify(let n):
+            MacNotifications.shared.post(n)
         case .unknown:
             break
         }
@@ -436,7 +446,7 @@ final class AppStore {
     var selectedTabOrchestratorId: String? {
         switch selectedTab {
         case .project(let id): return id
-        case .workspaceAgent: return nil
+        case .workspaceAgent, .closed: return nil
         }
     }
 

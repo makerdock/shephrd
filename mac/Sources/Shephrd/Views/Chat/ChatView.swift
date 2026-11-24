@@ -28,13 +28,33 @@ struct ChatView: View {
     /// Extra room on the right, outside the content, where the scroller sits (so it never overlaps cards).
     var scrollGutter: CGFloat = 0
     var onMic: (() -> Void)? = nil
+    /// Shown in place of the composer: a read-only chat's action bar (a closed Session's Reopen).
+    var footer: AnyView? = nil
     /// The row the scroll position is kept on (`scrollPosition(id:)`), so a page prepended above doesn't move it.
     @State private var scrollAnchor: String?
+    /// Where the end of the transcript is, for the ↓ button (`ScrollBottomState`, shared with the phone).
+    @State private var bottom = ScrollBottomState()
+    /// How many messages there were when you scrolled up, for the ↓ button's count of new ones.
+    @State private var countWhenLeft: Int?
 
     private var agent: Agent? { orchestrator?.agents.first { $0.paneId == paneId } }
 
     /// Set for the headless Workspace agent's pane (`agent:<workspaceId>`).
     private var agentWorkspaceId: String? { AppStore.workspaceId(ofAgentPane: paneId) }
+
+    /// The ↓ button: to the newest row through the scroll position (it reaches rows the lazy stack hasn't built, which
+    /// `ScrollViewProxy.scrollTo` didn't on the phone), cleared first so the same id still moves, then onto the marker.
+    private func jumpToBottom(_ proxy: ScrollViewProxy, last: String?) {
+        Task { @MainActor in
+            if let last {
+                scrollAnchor = nil
+                await Task.yield()
+                withAnimation(.snappy) { scrollAnchor = last }
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+            withAnimation(.snappy) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+        }
+    }
 
     var body: some View {
         let messages = store.messages(for: paneId)
@@ -62,6 +82,7 @@ struct ChatView: View {
                         let lastWork = items.last { if case .work = $0 { return true } else { return false } }?.id
                         ForEach(items) { item in
                             TranscriptRow(item: item, orchestratorId: orchestrator?.id, workspaceId: orchestrator?.workspaceId,
+                                          paneId: paneId,
                                           live: working && item.id == lastWork && items.last?.id == item.id,
                                           open: working && item.id == lastWork)
                         }
@@ -76,6 +97,7 @@ struct ChatView: View {
                             PromptCard(paneId: paneId, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
                         }
                         Color.clear.frame(height: 1).id("chat-bottom")
+                            .marksScrollBottom($bottom)
                     }
                     .scrollTargetLayout()
                     .padding(.top, 24)
@@ -89,11 +111,28 @@ struct ChatView: View {
                 // Opens at the newest message; an older page loading above keeps the rows you're reading in place.
                 .defaultScrollAnchor(.bottom)
                 .scrollPosition(id: $scrollAnchor)
+                .measuresScrollViewport($bottom)
                 // Keep scrolled text inside the chat: without this it draws up over the header line and down behind the composer.
                 .clipped()
                 // Open at the newest message, and follow new ones and a new question.
                 .onAppear { proxy.scrollTo("chat-bottom", anchor: .bottom) }
-                .onChange(of: messages.last?.id) { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } }
+                // A new message follows you down only when you're at the bottom (or it's your own); scrolled up, it's
+                // counted on the ↓ button instead of pulling you away from what you're reading.
+                .onChange(of: messages.last?.id) {
+                    guard bottom.atBottom() || messages.last?.role == .user else { return }
+                    withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                }
+                // Scrolled up: a round ↓ at the bottom right of the transcript with the count of new messages.
+                .overlay(alignment: .bottomTrailing) {
+                    if !bottom.atBottom() {
+                        JumpToBottomButton(newCount: countWhenLeft.map { n in messages.dropFirst(n).filter { $0.role != .user }.count } ?? 0) {
+                            jumpToBottom(proxy, last: ChatItem.build(messages).last?.id)
+                        }
+                        .padding(.trailing, 16 + scrollGutter).padding(.bottom, 14)
+                    }
+                }
+                .animation(.snappy, value: bottom.atBottom())
+                .onChange(of: bottom.atBottom()) { _, now in countWhenLeft = now ? nil : messages.count }
                 .onChange(of: blocked) { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } }
                 .onChange(of: approval?.id) { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } }
                 // A chat card's "Show in chat": scroll to its message (ChatCardViews.swift).
@@ -108,6 +147,14 @@ struct ChatView: View {
                 }
             }
 
+            if let footer {
+                footer
+                    .frame(maxWidth: maxWidth)
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.trailing, scrollGutter)
+                    .padding(.bottom, 18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
             Composer(
                 placeholder: question != nil || approval != nil ? "Answer the question above"
                     : (replying.map { _ in "Reply…" } ?? placeholder),
@@ -139,6 +186,7 @@ struct ChatView: View {
             .padding(.trailing, scrollGutter)
             .padding(.bottom, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .task(id: paneId) {
             await store.loadContent(paneId: paneId)

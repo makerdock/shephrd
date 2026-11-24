@@ -110,4 +110,30 @@ struct LanMe: Codable, Hashable, Sendable {
     var name: String
     var expiresAt: Double
     var scope: String?
+    var push: LanPush?
+}
+
+/// `POST /api/lan/push` (LAN listener): the calling device's APNs token and mute switch; only the fields sent change,
+/// `token: nil` sent explicitly is not expressible here, so forgetting a token is `LanPushRequest(forget: true)`.
+struct LanPushRequest: Encodable, Sendable {
+    var token: String?
+    var environment: String?
+    var muted: Bool?
+    var forget = false
+
+    private enum Keys: String, CodingKey { case token, environment, muted }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        if forget { try c.encodeNil(forKey: .token) } else { try c.encodeIfPresent(token, forKey: .token) }
+        try c.encodeIfPresent(environment, forKey: .environment)
+        try c.encodeIfPresent(muted, forKey: .muted)
+    }
+}
+
+/// The calling device's push settings (`POST /api/lan/push`, `LanMe.push`). `configured`: the Mac has an APNs key.
+struct LanPush: Codable, Hashable, Sendable {
+    var registered: Bool
+    var muted: Bool
+    var configured: Bool
 }

@@ -145,13 +145,15 @@ struct APIClient: Sendable {
     }
 
     /// One page of a pane's chat: the newest `limit` messages before `before` (the newest overall without it).
+    /// A closed Session's pane is `closed:<id>`: its transcript, read-only, from `GET /closed-sessions/:id/content`.
     func content(paneId: String, limit: Int, before: String?) async throws -> (ChannelContent, TranscriptPage?) {
-        let data = try await raw("GET", "agents/\(paneId)/content", query: Self.pageQuery(limit: limit, before: before))
+        let path = AppStore.closedSessionId(ofPane: paneId).map { "closed-sessions/\($0)/content" } ?? "agents/\(paneId)/content"
+        let data = try await raw("GET", path, query: Self.pageQuery(limit: limit, before: before))
         do {
             let content = try JSONDecoder().decode(ChannelContent.self, from: data)
             return (content, try? JSONDecoder().decode(PagedContent.self, from: data).page)
         } catch let error as DecodingError {
-            throw APIError.decoding(DecodeDiagnostics.describe(error, type: "GET /agents/\(paneId)/content"))
+            throw APIError.decoding(DecodeDiagnostics.describe(error, type: "GET /\(path)"))
         }
     }
 

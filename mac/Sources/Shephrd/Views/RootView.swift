@@ -65,6 +65,12 @@ struct RootView: View {
                 } else {
                     WorkspaceAgentView(workspace: ws)
                 }
+            case .closed(let id):
+                if let c = store.closedSession(id) {
+                    ClosedSessionView(workspace: ws, closed: c)
+                } else {
+                    WorkspaceAgentView(workspace: ws)
+                }
             }
         } else {
             EmptyFleetView()

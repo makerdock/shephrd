@@ -272,15 +272,21 @@ struct ClosedSessionsGroup: View {
             if open {
                 ForEach(sessions) { c in
                     Divider().overlay(Theme.line).padding(.leading, 44)
-                    HStack(spacing: 12) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.done.opacity(0.6))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(c.name).font(.subheadline).strikethrough().foregroundStyle(Theme.text2)
-                            if let b = c.branch { Text(b).font(.caption.monospaced()).foregroundStyle(Theme.text3) }
+                    // Its transcript, read-only, with Reopen (ClosedSessionView).
+                    NavigationLink(value: ProjectRoute.closed(c.id)) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.done.opacity(0.6))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(c.name).font(.subheadline).strikethrough().foregroundStyle(Theme.text2)
+                                if let b = c.branch { Text(b).font(.caption.monospaced()).foregroundStyle(Theme.text3) }
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
                         }
-                        Spacer()
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -304,19 +310,132 @@ struct StatusDot: View {
     }
 }
 
-/// A Session's plan as reported through `report_plan`: waves of todos and its PRs.
+/// A Session's page, opened by tapping it in the Todo list (or a Needs-you card): its own chat with its Lead agent, the
+/// same `ChatView` as the project's Chat (live through `messages`, newest at the bottom, images inline), and a composer
+/// that sends to that agent. A header keeps the todo in view (status, its current todo, branch or PR, progress);
+/// **Plan** opens its waves, todos and PRs.
 struct SessionView: View {
+    let orchestrator: Orchestrator
+    @State private var showPlan = false
+
+    var body: some View {
+        let o = orchestrator
+        ChatView(workspaceId: o.workspaceId, target: .session(o.id), agentName: o.displayName, placeholder: "Message \(o.displayName)")
+            .safeAreaInset(edge: .top, spacing: 0) { SessionContextBar(orchestrator: o) }
+            .background(Theme.bg)
+            .navigationTitle(o.displayName)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Plan") { showPlan = true }.disabled(o.plan == nil)
+                }
+            }
+            .sheet(isPresented: $showPlan) {
+                NavigationStack {
+                    SessionPlanList(plan: o.plan, status: o.phase?.rawValue ?? o.status.rawValue, branch: o.session?.branch, progress: o.progress)
+                        .navigationTitle("Plan").navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showPlan = false } } }
+                }
+                .presentationDetents([.medium, .large])
+            }
+    }
+}
+
+/// The todo you came from, above its chat: status dot, the todo it's on now (or its status), PR or branch, progress.
+struct SessionContextBar: View {
     let orchestrator: Orchestrator
 
     var body: some View {
         let o = orchestrator
+        let current = o.plan?.waves.flatMap(\.todos).first { $0.status == .blocked } ?? o.plan?.waves.flatMap(\.todos).first { $0.status == .running }
+        HStack(spacing: 10) {
+            StatusDot(orchestrator: o)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(current?.title ?? (o.phase?.rawValue ?? o.status.rawValue).replacingOccurrences(of: "-", with: " ").capitalized)
+                    .font(.footnote.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1)
+                if let pr = o.plan?.pullRequests.last {
+                    PRPill(number: pr.number, state: pr.state)
+                } else if let branch = o.session?.branch ?? o.plan?.branch {
+                    Text(branch).font(.caption2.monospaced()).lineLimit(1).foregroundStyle(Theme.text3)
+                }
+            }
+            Spacer(minLength: 8)
+            if let p = o.progress, p.total > 0 { ProgressMeter(done: p.done, total: p.total) }
+        }
+        .padding(.horizontal, Theme.Space.margin).padding(.vertical, 8)
+        .background(Theme.bg)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
+    }
+}
+
+/// A closed Session from the Todo list's "Closed" group: its transcript in the same `ChatView`, read-only, with
+/// **Reopen** where the composer would be. Reopening starts an agent, which the phone can't do itself, so it asks the
+/// Workspace agent to (its `reopen_session`), and the reopened tab shows up in the Todo list.
+struct ClosedSessionView: View {
+    @Environment(MobileStore.self) private var store
+    let closed: ClosedSession
+    @State private var asked = false
+    @State private var showPlan = false
+
+    var body: some View {
+        let c = closed
+        ChatView(workspaceId: c.workspaceId, target: .closed(c.id), agentName: c.name, footer: AnyView(reopenBar))
+            .background(Theme.bg)
+            .navigationTitle(c.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Plan") { showPlan = true }.disabled(c.plan == nil)
+                }
+            }
+            .sheet(isPresented: $showPlan) {
+                NavigationStack {
+                    SessionPlanList(plan: c.plan, status: "closed", branch: c.branch, progress: c.progress)
+                        .navigationTitle("Plan").navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showPlan = false } } }
+                }
+                .presentationDetents([.medium, .large])
+            }
+    }
+
+    private var reopenBar: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "lock").foregroundStyle(Theme.text3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Closed · read-only").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text)
+                Text(asked ? "Asked the Workspace agent to reopen it." : closed.reason)
+                    .font(.caption).foregroundStyle(Theme.text3).lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            Button(asked ? "Asked" : "Reopen") {
+                asked = true
+                Task { await store.askToReopen(closed) }
+            }
+            .buttonStyle(CapsuleButtonStyle())
+            .disabled(asked)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .card()
+        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
+        .background(Theme.bg)
+    }
+}
+
+/// A Session's plan as reported through `report_plan`: waves of todos and its PRs (the Session page's **Plan** sheet).
+struct SessionPlanList: View {
+    let plan: ProjectPlan?
+    let status: String
+    var branch: String?
+    var progress: ItemProgress?
+
+    var body: some View {
         List {
             Section {
-                LabeledContent("Status", value: o.phase?.rawValue ?? o.status.rawValue)
-                if let b = o.session?.branch { LabeledContent("Branch") { Text(b).font(.caption.monospaced()) } }
-                if let p = o.progress, p.total > 0 { LabeledContent("Progress", value: "\(p.done) of \(p.total)") }
+                LabeledContent("Status", value: status)
+                if let b = branch { LabeledContent("Branch") { Text(b).font(.caption.monospaced()) } }
+                if let p = progress, p.total > 0 { LabeledContent("Progress", value: "\(p.done) of \(p.total)") }
             }
-            if let plan = o.plan {
+            if let plan {
                 ForEach(plan.waves) { wave in
                     Section("Wave \(wave.n) · \(wave.status.rawValue)") {
                         if !wave.summary.isEmpty { Text(wave.summary).font(.caption).foregroundStyle(.secondary) }
@@ -348,8 +467,6 @@ struct SessionView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Theme.bg)
-        .navigationTitle(o.displayName)
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func icon(_ s: TodoStatus) -> String {

@@ -14,6 +14,7 @@ import { getArtifact } from '../artifacts/store.ts';
 import { publishAndAnnounce, publisherFor } from '../artifacts/routes.ts';
 import { wireReports } from './reports.ts';
 import { recordAnswer, recordDecision, replyToDecision } from './chat-ask.ts';
+import { decorate, watchDecisions } from './chat-decisions.ts';
 import { mergeMedia, readMedia } from '../media/media.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
@@ -50,6 +51,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   agents.activity = activity;
   new Routines(fleet, agents, activity);
   const attention = new Attention(fleet, agents, prompts, emit);
+  // Decisions under their chat messages, and re-sent when one is picked (chat-decisions.ts).
+  watchDecisions(fleet);
   fleet.sessionPhase = (o) => attention.phase(o);
   fleet.closedSessions = (id) => listClosed(id);
   fleet.scheduled = (id) => scheduledItems(id);
@@ -88,10 +91,11 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   // ---- The agent's chat, streamed --------------------------------------------------------
   /**
    * The chat as the app gets it: every message you sent carries its `ack` (transcripts/ack.ts), from the transcript and
-   * the agent's live status. Session names resolve only among this Workspace's own tabs.
+   * the agent's live status, and every message that asked a decision carries it (`decision`, chat-decisions.ts).
+   * Session names resolve only among this Workspace's own tabs.
    */
   const acked = (workspaceId: string, tracker: TranscriptTracker) =>
-    withAcks(tracker.messages, {
+    withAcks(decorate(agentPane(workspaceId), tracker.messages), {
       live: agents.state(workspaceId),
       sessionTargets: tracker.sessionTargets,
       apiErrors: tracker.apiErrors,
@@ -101,7 +105,10 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         return o ? o.name : null;
       },
     });
-  /** The last ack sent per message, by session id: an ack changes when a turn ends, with no new transcript line. */
+  /**
+   * The last ack and decision sent per message, by session id: an ack changes when a turn ends, and a decision when it
+   * is picked, with no new transcript line.
+   */
   const sentAcks = new Map<string, Map<string, string>>();
   /**
    * Trackers read once: the first read of a tracker is the transcript so far, which viewers load with
@@ -120,8 +127,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       const last = sentAcks.get(sessionId);
       const next = new Map<string, string>();
       for (const m of messages) {
-        if (!m.ack) continue;
-        const key = JSON.stringify(m.ack);
+        if (!m.ack && !m.decision) continue;
+        const key = JSON.stringify([m.ack ?? null, m.decision ?? null]);
         if (last?.get(m.id) !== key) changed.add(m.id);
         next.set(m.id, key);
       }
@@ -169,7 +176,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     try {
       agents.get(w.id).send(text);
       // A quick reply (or a typed choice) answers one of the agent's decision cards: the card goes away (chat-ask.ts).
-      replyToDecision(fleet, w.id, text);
+      replyToDecision(fleet, w.id, text, agentPane(w.id));
       res.json({ ok: true, agent: agents.state(w.id) });
     } catch (err) {
       res.status(409).json({ error: (err as Error).message });
@@ -551,7 +558,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   r.post('/mcp/answer', chatCard(recordAnswer));
   r.post('/mcp/decision', chatCard(recordDecision));
 
-  r.post('/mcp/report', (req, res) => {
+  r.post('/mcp/report', async (req, res) => {
     try {
       const pane = req.headers['x-shephrd-pane'];
       const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
@@ -559,6 +566,19 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const { status, summary, needs } = body;
       if (typeof summary !== 'string' || !summary.trim()) throw new ScopeError(400, 'summary is required');
+      // Choices for the user (`choices`, with `question`): a decision card, and buttons under this message in the
+      // Session's chat. A pick is typed into the Session's own pane, so it goes to the Session, not through the agent.
+      // First, so bad `choices` are refused before anything else is saved.
+      let asked = '';
+      let decisionCard: string | null = null;
+      if (Array.isArray(body.choices) && body.choices.length) {
+        const question = [body.question, needs, summary].find((x): x is string => typeof x === 'string' && !!x.trim())!;
+        const context = typeof body.context === 'string' ? body.context : question === summary ? null : summary;
+        const callerPane = typeof pane === 'string' && pane ? pane : o.leadPaneId;
+        const card = await recordDecision(fleet, o.workspaceId, { question, context, choices: body.choices, refs: body.refs }, callerPane);
+        decisionCard = card.card;
+        asked = ` It asked the user to decide (card ${card.card}, buttons in its chat); their pick goes straight to the Session, so don't ask again.`;
+      }
       let reqRec = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
       let delivered = '';
       // QA screenshots and recordings (`media`): a path in its own checkout is copied into the data dir (media.ts).
@@ -600,10 +620,10 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         attention.soon();
         delivered = ` Delivered ${d.outcome}${d.artifactId ? ` ${d.artifactId}` : ''}${d.link ? ` ${d.link}` : ''}${d.details ? ` (${d.details.slice(0, 200)})` : ''}${d.command ? `; the user must run: ${d.command.slice(0, 300)}` : ''}. It is on the user's "Needs you" card.`;
       }
-      const text = `"${o.name}" (${o.id}) reports [${typeof status === 'string' ? status : 'update'}]: ${summary.trim()}${typeof needs === 'string' && needs.trim() ? ` — needs: ${needs.trim()}` : ''}${delivered}`;
+      const text = `"${o.name}" (${o.id}) reports [${typeof status === 'string' ? status : 'update'}]: ${summary.trim()}${typeof needs === 'string' && needs.trim() ? ` — needs: ${needs.trim()}` : ''}${delivered}${asked}`;
       remember({ kind: 'report', ref: o.id, workspaceId: o.workspaceId, text });
       agents.get(o.workspaceId).report(`${text}${reqRec ? ` (request ${reqRec.id})` : ''}`);
-      res.json({ ok: true, delivered: 'workspace agent', ...(media.length ? { media: media.length } : {}), ...(skipped.length ? { mediaSkipped: skipped } : {}), ...(reqRec?.delivery && status === 'delivered' ? { outcome: reqRec.delivery.outcome, artifactId: reqRec.delivery.artifactId ?? null } : {}) });
+      res.json({ ok: true, delivered: 'workspace agent', ...(decisionCard ? { decision: decisionCard } : {}), ...(media.length ? { media: media.length } : {}), ...(skipped.length ? { mediaSkipped: skipped } : {}), ...(reqRec?.delivery && status === 'delivered' ? { outcome: reqRec.delivery.outcome, artifactId: reqRec.delivery.artifactId ?? null } : {}) });
     } catch (err) {
       const code = err instanceof ScopeError || err instanceof OutcomeError ? err.status : (err as { status?: number }).status ?? 500;
       res.status(code).json({ error: (err as Error).message });

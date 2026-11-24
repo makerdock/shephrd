@@ -28,6 +28,7 @@ enum WorkspaceSnapshot {
             }
             store.attention[workspaceId] = loaded.attention
             store.requests[workspaceId] = loaded.requests
+            loadThumbnails(loaded.attention, store: store)
         }
         store.selectedWorkspaceId = workspaceId
         for line in DecodeDiagnostics.drainSkipped(type: "render-workspace") { DecodeDiagnostics.log(line) }
@@ -49,6 +50,20 @@ enum WorkspaceSnapshot {
         let scheduled = ScheduledList(workspace: ws).padding(16).frame(width: 380).background(Theme.canvas)
         ok = write(scheduled, size: ProposedViewSize(width: 380, height: nil), store: store, to: url.appendingPathComponent("scheduled-\(safe).png")) && ok
         exit(ok ? 0 : 1)
+    }
+
+    /// Fetches every card's thumbnails the way the app does (`.task` doesn't run off screen), so the render shows the
+    /// images that load and "No longer available" for those that don't.
+    private static func loadThumbnails(_ items: [AttentionItem], store: AppStore) {
+        let media = items.flatMap { ($0.media ?? []).prefix(3) }
+        guard !media.isEmpty else { return }
+        var done = false
+        Task { @MainActor in
+            for m in media { if let url = store.mediaURL(m) { _ = await MediaCache.shared.thumbnail(m, url: url) } }
+            done = true
+        }
+        let deadline = Date().addingTimeInterval(30)
+        while !done && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
     }
 
     private static func write<V: View>(_ view: V, size: ProposedViewSize, store: AppStore, to file: URL) -> Bool {
@@ -158,7 +173,7 @@ private struct AllCardsSnapshot: View {
 }
 
 /// A static composer (TextField doesn't render off screen).
-private struct ComposerMock: View {
+struct ComposerMock: View {
     var placeholder: String
     var replying: AttentionItem?
 

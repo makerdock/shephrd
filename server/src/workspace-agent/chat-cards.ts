@@ -1,4 +1,4 @@
-import type { AttentionGroupEntry, AttentionItem, ChatAnchor, ChatCard, ChatChoice, ChatMessage, ChatRef, RequestRecord } from '@shephrd/shared';
+import type { AttentionItem, ChatAnchor, ChatCard, ChatChoice, ChatMessage, ChatRef, MessageDecision, RequestRecord } from '@shephrd/shared';
 import { OutcomeError } from './outcomes.ts';
 
 /**
@@ -8,18 +8,20 @@ import { OutcomeError } from './outcomes.ts';
  * - `answer_question {question, answer, refs?}` records a ledger request with outcome `answer`, delivered at once, with
  *   no Session. Its "Needs you" card is the usual answer card: the question as the title, the answer as the summary,
  *   chips for the PRs, Sessions and artifacts it mentions, and a link back to the message. "Got it" archives it.
- *   Answers written close together (`BURST_MS`) fold into one card (`groupAnswers`).
+ *   Every answer is its own card, even when several are written close together: they are separate questions, each read
+ *   and acknowledged on its own.
  * - `ask_decision {question, context?, choices?, refs?}` records a request in `review`. Its card reuses the `approval`
  *   kind (id `ask:<requestId>`) with the choices as quick-reply buttons. A button sends its reply as a chat message
  *   tagged with the card id (the Reply format, `Re: <title> (approval ask:<id>) — <text>`), so the iPhone needs no new
  *   route. The server resolves the card when that message arrives (`matchReply`), and also when an untagged message is
  *   exactly one of the choices ("merge"). `update_request` to done or cancelled also clears it.
+ * - A Session's `report_to_workspace {…, choices}` records the same kind of decision, anchored on the Session's pane:
+ *   its buttons answer the Session, not the Workspace agent.
+ * - The message that asked a decision carries it (`ChatMessage.decision`, `withDecisions`), so the chat shows the
+ *   choices as buttons under the bubble, collapsed to the pick once it is made (in chat or on the card).
  *
  * Pure apart from the types. `attention.ts` builds the cards, and `routes.ts` / `agent.ts` do the I/O.
  */
-
-/** Answers written within this long of the previous one fold into one card. */
-export const BURST_MS = 3 * 60_000;
 
 const MAX_REFS = 8;
 const MAX_CHOICES = 4;
@@ -67,7 +69,10 @@ export function readAnswer(body: Record<string, unknown>): AnswerInput {
   return { question, answer, refs: readRefs(body.refs) };
 }
 
-/** An `ask_decision` body, checked. Choices get keys `c1`, `c2`… in order (primary first). */
+/**
+ * An `ask_decision` body (or a report's `choices`), checked. The recommended choice (the first one marked) goes first;
+ * then choices get keys `c1`, `c2`… in order.
+ */
 export function readDecision(body: Record<string, unknown>): DecisionInput {
   const question = str(body.question, 500);
   if (!question) throw new OutcomeError(400, 'question is required: what the user has to decide, in a line ("Merge #24?")');
@@ -79,8 +84,12 @@ export function readDecision(body: Record<string, unknown>): DecisionInput {
     const label = str(o.label, 60);
     if (!label) throw new OutcomeError(400, 'every choice needs a label ("Merge", "Not now")');
     if (choices.some((x) => norm(x.label) === norm(label))) continue;
-    choices.push({ key: `c${choices.length + 1}`, label, reply: str(o.reply, 500), description: str(o.description, 200) });
+    const recommended = o.recommended === true && !choices.some((x) => x.recommended);
+    const choice: ChatChoice = { key: '', label, reply: str(o.reply, 500), description: str(o.description, 200), ...(recommended ? { recommended: true } : {}) };
+    if (recommended) choices.unshift(choice);
+    else choices.push(choice);
   }
+  choices.forEach((c, i) => (c.key = `c${i + 1}`));
   return { question, context: str(body.context, 1000), choices, refs: readRefs(body.refs) };
 }
 
@@ -152,64 +161,27 @@ export function sameDecision(pending: readonly RequestRecord[], question: string
 
 // ---- Cards ---------------------------------------------------------------------------------
 
-/**
- * Pending chat answers in bursts: sorted oldest first, and a new burst starts after a gap of more than `gapMs`, or when
- * the answer was written in another chat (pane). Returns the bursts newest first, each newest first.
- */
-export function groupAnswers(records: readonly RequestRecord[], gapMs = BURST_MS): RequestRecord[][] {
-  const answers = records.filter((r) => r.chat?.kind === 'answer' && pendingChat(r)).sort((a, b) => at(a) - at(b));
-  const bursts: RequestRecord[][] = [];
-  for (const r of answers) {
-    const last = bursts.at(-1);
-    const prev = last?.at(-1);
-    if (last && prev && at(r) - at(prev) <= gapMs && prev.chat!.anchor.paneId === r.chat!.anchor.paneId) last.push(r);
-    else bursts.push([r]);
-  }
-  return bursts.map((b) => b.reverse()).reverse();
-}
-
 const at = (r: RequestRecord) => r.chat?.anchor.at ?? r.createdAt;
 
 /** The orchestrator a chat card belongs to: a herdr Workspace agent's tab, or none for the headless one. */
 type Owner = { orchestratorId: string | null; paneId: string | null };
 
-/** One card for a burst: the answer's own card when it is alone, else a folded card listing every answer. */
-export function answerItem(burst: readonly RequestRecord[], workspaceId: string, owner: Owner = { orchestratorId: null, paneId: null }): AttentionItem {
-  const newest = burst[0]!;
-  if (burst.length === 1) {
-    return {
-      id: `outcome:${newest.id}`,
-      workspaceId,
-      kind: 'answer',
-      title: newest.chat!.question,
-      summary: newest.delivery!.summary,
-      at: at(newest),
-      ...owner,
-      requestId: newest.id,
-      pr: null,
-      options: [],
-      actions: ['acknowledge', 'dismiss'],
-      delivery: newest.delivery,
-      chat: newest.chat,
-    };
-  }
-  const oldest = burst.at(-1)!;
-  const group: AttentionGroupEntry[] = burst.map((r) => ({ id: `outcome:${r.id}`, requestId: r.id, title: r.chat!.question, summary: r.delivery!.summary, at: at(r), chat: r.chat! }));
+/** An answer's card (`outcome:<requestId>`): one per answer, never folded with another, so each has its own Got it. */
+export function answerItem(r: RequestRecord, workspaceId: string, owner: Owner = { orchestratorId: null, paneId: null }): AttentionItem {
   return {
-    id: `answers:${oldest.id}`,
+    id: `outcome:${r.id}`,
     workspaceId,
     kind: 'answer',
-    title: `${burst.length} answers`,
-    summary: burst.map((r) => `${r.chat!.question} ${firstSentence(r.delivery!.summary)}`).join('\n'),
-    at: at(newest),
+    title: r.chat!.question,
+    summary: r.delivery!.summary,
+    at: at(r),
     ...owner,
-    requestId: newest.id,
+    requestId: r.id,
     pr: null,
     options: [],
     actions: ['acknowledge', 'dismiss'],
-    delivery: newest.delivery,
-    chat: newest.chat,
-    group,
+    delivery: r.delivery,
+    chat: r.chat,
   };
 }
 
@@ -232,13 +204,6 @@ export function decisionItem(r: RequestRecord, workspaceId: string, owner: Owner
   };
 }
 
-function firstSentence(s: string, n = 140): string {
-  const t = s.replace(/\s+/g, ' ').trim();
-  const m = /^(.+?[.!?])(\s|$)/.exec(t);
-  const one = m ? m[1]! : t;
-  return one.length > n ? `${one.slice(0, n - 1)}…` : one;
-}
-
 // ---- Replies -------------------------------------------------------------------------------
 
 /** Lowercase, no punctuation, single spaces: how a typed reply is compared to a choice. */
@@ -256,10 +221,11 @@ const TAGGED = /\((?:approval|answer) ask:(req_[\w-]+)\)\s*[—-]\s*([\s\S]*)$/;
  * Which pending decision a chat message from the user answers, and with what:
  * - a message tagged with a decision's card id answers that one: the choice whose label or reply it is, else its text;
  * - an untagged message that is exactly one choice's label or reply ("merge", "Not now.") answers the newest pending
- *   decision that has that choice.
+ *   decision that has that choice, among those asked in the chat it was sent to (`paneId`, when given): "merge" to
+ *   the Workspace agent never answers a Session's question.
  * Anything else answers nothing: the agent reads it and can `update_request` the decision itself.
  */
-export function matchReply(text: string, pending: readonly RequestRecord[]): { requestId: string; chosen: string } | null {
+export function matchReply(text: string, pending: readonly RequestRecord[], paneId?: string): { requestId: string; chosen: string } | null {
   const decisions = pending.filter((r) => r.chat?.kind === 'decision' && pendingChat(r));
   const pick = (r: RequestRecord, said: string): string | null => {
     const n = norm(said);
@@ -271,7 +237,7 @@ export function matchReply(text: string, pending: readonly RequestRecord[]): { r
     if (!r) return null;
     return { requestId: r.id, chosen: pick(r, tagged[2]!) ?? 'reply' };
   }
-  const newestFirst = [...decisions].sort((a, b) => at(b) - at(a));
+  const newestFirst = decisions.filter((r) => !paneId || r.chat!.anchor.paneId === paneId).sort((a, b) => at(b) - at(a));
   for (const r of newestFirst) {
     const key = pick(r, text);
     if (key) return { requestId: r.id, chosen: key };
@@ -289,11 +255,12 @@ export function resolveDecision(r: RequestRecord, chosen: string): RequestRecord
 
 // ---- The message to link back to --------------------------------------------------------------
 
-const CARD_TOOL = /answer_question|ask_decision/;
+const CARD_TOOL = /answer_question|ask_decision|report_to_workspace/;
 
 /**
- * The transcript message a card links back to: the agent's message holding the `answer_question` / `ask_decision` call
- * closest to `at`. That call is written down with the answer around it. Null until the transcript has it.
+ * The transcript message a card links back to: the agent's message holding the `answer_question` / `ask_decision`
+ * (or, for a Session's decision, `report_to_workspace`) call closest to `at`. That call is written down with the answer
+ * around it. Null until the transcript has it.
  */
 export function anchorMessage(messages: readonly ChatMessage[], anchorAt: number): string | null {
   let best: { id: string; d: number } | null = null;
@@ -304,6 +271,40 @@ export function anchorMessage(messages: readonly ChatMessage[], anchorAt: number
     if (!best || d < best.d) best = { id: m.id, d };
   }
   return best?.id ?? null;
+}
+
+/** What the chat shows under a decision's message: its choices, and the pick once there is one. */
+export function messageDecision(r: RequestRecord): MessageDecision | null {
+  const c = r.chat;
+  if (c?.kind !== 'decision') return null;
+  return { requestId: r.id, card: `ask:${r.id}`, question: c.question, choices: c.choices ?? [], chosen: c.chosen ?? null, open: pendingChat(r) };
+}
+
+/**
+ * A chat's messages with the decisions asked in it attached to the message that asked each one (`ChatMessage.decision`).
+ * `decisions` are the ledger's decisions anchored on this chat's pane. A decision with no choices adds nothing (the
+ * user answers in their own words). Returns the same array when nothing attaches, and calls `found` for each anchor
+ * it had to look up, so the caller can save it.
+ */
+export function withDecisions(messages: ChatMessage[], decisions: readonly RequestRecord[], found?: (r: RequestRecord, messageId: string) => void): ChatMessage[] {
+  const byMessage = new Map<string, MessageDecision>();
+  for (const r of decisions) {
+    const d = messageDecision(r);
+    if (!d || !d.choices.length) continue;
+    const a = r.chat!.anchor;
+    let id = a.messageId && messages.some((m) => m.id === a.messageId) ? a.messageId : null;
+    if (!id && !a.messageId) {
+      id = anchorMessage(messages, a.at);
+      if (id) found?.(r, id);
+    }
+    // Two asks in one message: the newer one shows.
+    if (id && !byMessage.has(id)) byMessage.set(id, d);
+  }
+  if (!byMessage.size) return messages;
+  return messages.map((m) => {
+    const d = byMessage.get(m.id);
+    return d ? { ...m, decision: d } : m;
+  });
 }
 
 /** The kind of card a chat request has, for the agent's tool result. */

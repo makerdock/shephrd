@@ -470,13 +470,15 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     var rich: [RichSegment]?
     /// The Workspace agent's acknowledgment of a message you sent (its chat only). See `MessageAck`.
     var ack: MessageAck?
+    /// The decision this message asked the user for: its choices render as buttons under the bubble. See `MessageDecision`.
+    var decision: MessageDecision?
 
-    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, ack }
+    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, ack, decision }
 
     init(id: String, role: ChatRole, text: String, ts: Double, tools: [ToolCall]? = nil, prUrl: String? = nil,
-         rich: [RichSegment]? = nil, ack: MessageAck? = nil) {
+         rich: [RichSegment]? = nil, ack: MessageAck? = nil, decision: MessageDecision? = nil) {
         self.id = id; self.role = role; self.text = text; self.ts = ts
-        self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.ack = ack
+        self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.ack = ack; self.decision = decision
     }
 
     init(from decoder: Decoder) throws {
@@ -490,6 +492,29 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
         rich = try c.decodeIfPresent([RichSegment].self, forKey: .rich)
         // An ack this build can't read must never cost the message itself.
         ack = (try? c.decodeIfPresent(MessageAck.self, forKey: .ack)) ?? nil
+        // Same for a decision: the message still shows, just without its buttons.
+        decision = (try? c.decodeIfPresent(MessageDecision.self, forKey: .decision)) ?? nil
+    }
+}
+
+/// A decision attached to the chat message that asked it (`MessageDecision` in packages/shared): its choices are buttons
+/// under the bubble. A button sends `reply` (the tagged Reply format the server matches) to the same chat. `open` is
+/// false once it was picked (`chosen` is the choice's key), answered in other words (`chosen == "reply"`) or closed.
+struct MessageDecision: Codable, Hashable, Sendable {
+    var requestId: String
+    /// `ask:<requestId>`: the "Needs you" card, and the tag a reply carries.
+    var card: String
+    var question: String
+    @DefaultEmpty var choices: [ChatChoice] = []
+    var chosen: String?
+    var open: Bool
+
+    /// The choice the user picked, if they picked one of the buttons.
+    var picked: ChatChoice? { chosen.flatMap { key in choices.first { $0.key == key } } }
+
+    /// What a button sends: the Reply format the server resolves the decision (and its card) from (chat-cards.ts `matchReply`).
+    func reply(_ choice: ChatChoice) -> String {
+        "Re: \(question) (approval \(card)) — \(choice.reply ?? choice.label)"
     }
 }
 
@@ -634,6 +659,23 @@ struct PagedContent: Decodable, Sendable {
     var page: TranscriptPage?
 }
 
+/// Mirrors `SessionChat` in `packages/shared/src/index.ts`: `GET /sessions/:id/chat`, a live Session's Lead chat (the
+/// iPhone's Session page; also on the LAN). `paneId` is the pane whose `messages` events keep it live.
+struct SessionChat: Decodable, Sendable {
+    var paneId: String
+    var content: ChannelContent
+    var page: TranscriptPage?
+
+    private enum Keys: String, CodingKey { case paneId, page }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        paneId = try c.decode(String.self, forKey: .paneId)
+        content = try ChannelContent(from: decoder)
+        page = try c.decodeIfPresent(TranscriptPage.self, forKey: .page)
+    }
+}
+
 /// Feature or bug, as the Workspace agent classified a request.
 enum WorkKind: String, LenientEnum {
     case feature, bug, unknown
@@ -745,12 +787,16 @@ struct ChatAnchor: Codable, Hashable, Sendable {
     var messageId: String?
 }
 
-/// One quick-reply button on a decision card. `reply` is what it sends in chat (default: `label`).
+/// One quick-reply button on a decision card and under its chat message. `reply` is what it sends in chat (default:
+/// `label`). `recommended`: the agent's pick (first), with its reason in `description`.
 struct ChatChoice: Codable, Hashable, Sendable {
     var key: String
     var label: String
     var reply: String?
     var description: String?
+    var recommended: Bool?
+
+    var isRecommended: Bool { recommended == true }
 }
 
 /// A question from the Workspace agent's chat (`ChatCard` in packages/shared; `ChatQuestion` here, `ChatCard` is the chat's inline card): an `answer` it gave, or a `decision` it asked for.
@@ -1075,6 +1121,18 @@ struct ScheduledItems: Codable, Hashable, Sendable {
     @DefaultEmpty var routines: [Routine] = []
 }
 
+/// One new Needs-you card (`notify` event; the iPhone gets the same as an APNs push). Sent once per card id; a grouped
+/// answer card sends one per answer, `cardId` being the answer's own id. Mirrors `AttentionNotification` (shephrd.ts).
+struct AttentionNotification: Codable, Hashable, Sendable {
+    var cardId: String
+    var workspaceId: String
+    var kind: AttentionKind
+    var title: String
+    var body: String
+    var orchestratorId: String?
+    var at: Double
+}
+
 struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var workspaceId: String
@@ -1096,6 +1154,7 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     /// (`ask_decision`, id `ask:<requestId>`; `options` are its choices, answered by a tagged chat message).
     var chat: ChatQuestion?
     /// Several chat answers from one burst folded into this card (id `answers:<id>`), newest first.
+    /// Deprecated: the server no longer folds answers (each is its own `outcome:<id>` card), so this is never set.
     var group: [AttentionGroupEntry]?
     /// QA media for the card (reported, from the PR body, from the artifact), at most 12: thumbnails and a viewer.
     var media: [AttentionMedia]?
@@ -1514,10 +1573,12 @@ enum ServerEvent: Decodable, Sendable {
     case artifact(Artifact)
     /// One Workspace's standups were regenerated: they replace that Workspace's cards on the Overview page.
     case standups(workspaceId: String, standups: [Standup])
+    /// A Needs-you card appeared for the first time: the Mac posts a notification (`Notifications.swift`).
+    case notify(AttentionNotification)
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request, artifact, standups }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request, artifact, standups, notification }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -1545,6 +1606,7 @@ enum ServerEvent: Decodable, Sendable {
         case "artifact": self = .artifact(try c.decode(Artifact.self, forKey: .artifact))
         case "standups":
             self = .standups(workspaceId: try c.decode(String.self, forKey: .workspaceId), standups: DecodeIssues.list(c, .standups))
+        case "notify": self = .notify(try c.decode(AttentionNotification.self, forKey: .notification))
         default: self = .unknown(type)
         }
     }

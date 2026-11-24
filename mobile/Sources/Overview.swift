@@ -8,6 +8,8 @@ import SwiftUI
 /// Session), waiting on you first and then the most recent. Tap a row for its detail (Done / Doing / Blocked, PRs,
 /// branch) and Open. No horizontal pager. Pull to refresh re-reads both; regenerated standups arrive live as SSE
 /// `standups` events.
+/// Since the swipeable cards: "Needs you" is one `NeedsYouDeck` of the Mac's cards across every project (each card
+/// names its project), not the per-project rows above; "See all" still lists them by project.
 struct OverviewPage: View {
     @Environment(MobileStore.self) private var store
     @Binding var showAll: Bool
@@ -15,7 +17,6 @@ struct OverviewPage: View {
 
     /// The pager's id for this page (next to the Workspace ids).
     static let id = "__overview__"
-    static let perProject = 2
 
     var body: some View {
         let groups = InboxView.groups(store, only: nil)
@@ -88,38 +89,9 @@ struct OverviewPage: View {
                 .card(radius: Theme.Radius.group)
             } else {
                 // The inbox's own grouping (InboxView.groups): the project with the newest item first.
-                ForEach(groups, id: \.workspace.id) { g in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            ProjectIcon(name: g.workspace.displayName, imageURL: g.workspace.logoURL, ground: g.workspace.logo?.ground, size: 22)
-                            SectionHeader(title: g.workspace.displayName, count: g.items.count)
-                        }
-                        VStack(spacing: 0) {
-                            ForEach(Array(g.items.prefix(Self.perProject).enumerated()), id: \.element.id) { i, item in
-                                if i > 0 { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
-                                InboxRow(item: item, session: store.sessionName(item)) {
-                                    store.jump(to: item)
-                                } onReply: {
-                                    store.reply(to: item)
-                                }
-                            }
-                            if g.items.count > Self.perProject {
-                                Rectangle().fill(Theme.line).frame(height: Theme.hairline)
-                                NavigationLink(value: OverviewRoute.project(g.workspace.id)) {
-                                    HStack {
-                                        Text("See all \(g.items.count)").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
-                                        Spacer()
-                                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text3)
-                                    }
-                                    .padding(.horizontal, 14).frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .card(radius: Theme.Radius.group)
-                    }
-                }
+                // One deck of the Mac's cards across every project, each card naming its project; "See all" lists them
+                // by project.
+                NeedsYouDeck(items: groups.flatMap(\.items), showsProject: true)
             }
         }
         .padding(.horizontal, Theme.Space.margin)

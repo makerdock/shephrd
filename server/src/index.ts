@@ -7,6 +7,8 @@ import { localOnly } from './http/guard.ts';
 import { apiRouter } from './http/routes.ts';
 import { LanListener } from './lan/listener.ts';
 import { lanRouter } from './lan/routes.ts';
+import { Apns } from './notify/apns.ts';
+import { wireNotifications } from './notify/wire.ts';
 import { db } from './store/db.ts';
 import { describePurge, runPurgeOnce } from './store/purge-secrets.ts';
 import { startCloud } from './cloud/session.ts';
@@ -34,6 +36,7 @@ try {
 } catch (err) {
   console.error('[shephrd] secret purge failed:', (err as Error).message);
 }
+const apns = new Apns();
 // Full-scope devices (a Mac driving this server remotely) get the management router over the LAN too, minus
 // `PUT /api/lan`; their writes are logged to <dataDir>/remote-audit.jsonl.
 const lan = new LanListener({
@@ -43,7 +46,10 @@ const lan = new LanListener({
   localPort: config.port,
   manage: lanRouter,
   auditFile: path.join(config.dataDir, 'remote-audit.jsonl'),
+  pushConfigured: () => apns.configured(),
 });
+// Needs-you notifications: a `notify` event for the Mac and an APNs push for paired phones, once per new card.
+wireNotifications(fleet, lan.devices, apns);
 app.use('/api/lan', lanRouter(lan));
 app.use('/api', api);
 

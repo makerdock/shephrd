@@ -392,7 +392,7 @@ struct ListItemRow: View {
             .contextMenu { menu }
 
             if expanded && hasChildren {
-                TodoChildren(plan: plan, workers: workers)
+                TodoChildren(plan: plan, workers: workers, open: openSession)
                     .padding(.leading, 20)
                     .padding(.bottom, 8)
             }
@@ -449,8 +449,11 @@ struct ListItemRow: View {
     }
 
     @ViewBuilder private var menu: some View {
-        if case .live(let o) = entry { Button("Open chat") { store.jump(to: o.id) } }
-        if case .closed(let c) = entry { Button("Reopen") { reopen(c) } }
+        if case .live(let o) = entry { Button("Open chat") { store.openSession(o.id) } }
+        if case .closed(let c) = entry {
+            Button("Show transcript") { store.openClosed(c) }
+            Button("Reopen") { reopen(c) }
+        }
         if entry.archivedAt != nil {
             Button("Restore") { act { try await store.api.unarchiveItem(entry.itemId) } }
         } else {
@@ -458,10 +461,14 @@ struct ListItemRow: View {
         }
     }
 
-    private func open() {
+    private func open() { openSession(nil) }
+
+    /// The Session's chat: a live one's tab, or a closed one's transcript (read-only, with Reopen). `todoId` is the
+    /// sub-todo or Worker row it was opened from, highlighted in its Todos.
+    private func openSession(_ todoId: String?) {
         switch entry {
-        case .live(let o): store.jump(to: o.id)
-        case .closed: toggle()
+        case .live(let o): store.openSession(o.id, todo: todoId)
+        case .closed(let c): store.openClosed(c, todo: todoId)
         }
     }
 
@@ -490,6 +497,8 @@ struct TodoChildren: View {
     @Environment(AppStore.self) private var store
     var plan: ProjectPlan?
     var workers: [SpawnedAgent]
+    /// Opens the Session's chat, with the todo (by id) it was opened from; nil in snapshots.
+    var open: ((String?) -> Void)? = nil
 
     var body: some View {
         let waves = plan?.waves.filter { !$0.todos.isEmpty } ?? []
@@ -507,9 +516,9 @@ struct TodoChildren: View {
                     .padding(.top, 6).padding(.bottom, 2)
                 }
                 ForEach(w.todos) { t in
-                    SubTodoRow(todo: t)
+                    SubTodoRow(todo: t, open: open.map { f in { f(t.id) } })
                     if let pane = t.paneId, let worker = workers.first(where: { $0.paneId == pane }) {
-                        WorkerRow(worker: worker).padding(.leading, 22)
+                        WorkerRow(worker: worker, open: open.map { f in { f(t.id) } }).padding(.leading, 22)
                     }
                 }
             }
@@ -517,7 +526,7 @@ struct TodoChildren: View {
                 if !waves.isEmpty {
                     Text("Workers").font(Theme.font(11, .semibold)).foregroundStyle(Theme.textFaint).padding(.top, 6).padding(.bottom, 2)
                 }
-                ForEach(loose) { WorkerRow(worker: $0) }
+                ForEach(loose) { WorkerRow(worker: $0, open: open.map { f in { f(nil) } }) }
             }
         }
     }
@@ -526,6 +535,8 @@ struct TodoChildren: View {
 /// "✓ R01  wire types           done 2:14 PM".
 struct SubTodoRow: View {
     var todo: Todo
+    /// Opens its Session's chat with this todo highlighted.
+    var open: (() -> Void)? = nil
 
     var body: some View {
         let state = TodoState.of(todo)
@@ -543,6 +554,8 @@ struct SubTodoRow: View {
             }
         }
         .padding(.vertical, 5)
+        .contentShape(Rectangle())
+        .onTapGesture { open?() }
         .help(todo.detail ?? todo.title)
     }
 }
@@ -550,6 +563,7 @@ struct SubTodoRow: View {
 /// A live Worker under its todo: its status and topic; opens the Project's chat.
 struct WorkerRow: View {
     var worker: SpawnedAgent
+    var open: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -561,5 +575,7 @@ struct WorkerRow: View {
             Text(worker.status.rawValue).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
         }
         .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture { open?() }
     }
 }

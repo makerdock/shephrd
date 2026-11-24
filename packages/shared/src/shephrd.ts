@@ -208,7 +208,9 @@ export type ShephrdEvent =
   /** An artifact was published or republished (artifacts.ts): upsert it by id. */
   | { type: 'artifact'; artifact: Artifact }
   /** One Workspace's standups changed (a regeneration finished): replaces that Workspace's cards. */
-  | { type: 'standups'; workspaceId: string; standups: Standup[] };
+  | { type: 'standups'; workspaceId: string; standups: Standup[] }
+  /** A Needs-you card appeared for the first time (server `notify/notifier.ts`): the Mac posts a notification for it. */
+  | { type: 'notify'; notification: AttentionNotification };
 
 // ---- Workspace agent (Claude Agent SDK, one per Workspace) ---------------------------
 
@@ -386,16 +388,23 @@ export interface ChatAnchor {
   messageId?: string | null;
 }
 
-/** One quick-reply button on a decision card. `reply` is what the button sends in chat (default: `label`). */
+/**
+ * One quick-reply button on a decision card and under its chat message. `reply` is what the button sends in chat
+ * (default: `label`). `recommended`: the agent's pick (at most one, always first), with its one-line reason in
+ * `description`.
+ */
 export interface ChatChoice {
   key: string;
   label: string;
   reply?: string | null;
   description?: string | null;
+  recommended?: boolean | null;
 }
 
 /**
- * A question from the Workspace agent's chat that became a ledger request with no Session (`RequestRecord.chat`).
+ * A question from an agent's chat that became a ledger request (`RequestRecord.chat`): the Workspace agent's
+ * `answer_question` / `ask_decision`, or a Session's `report_to_workspace` with `choices` (a `decision`; its
+ * `anchor.paneId` is the Session's pane, so its buttons answer that Session).
  *
  * - `answer` (`answer_question`): the user asked something and the agent answered it with facts. The request has
  *   outcome `answer` and is delivered at once (`delivery.summary` is the short answer). Its card is the usual answer
@@ -428,9 +437,36 @@ export interface AnswerQuestionRequest {
 export interface AskDecisionRequest {
   question: string;
   context?: string | null;
-  /** Up to 4 quick replies, primary first. Leave it empty when the answer is open-ended. */
-  choices?: { label: string; reply?: string | null; description?: string | null }[];
+  /** Up to 4 quick replies, the recommended one first. Leave it empty when the answer is open-ended. */
+  choices?: DecisionChoiceInput[];
   refs?: ChatRef[];
+}
+
+/**
+ * A choice as an agent sends it (`ask_decision`, `report_to_workspace` `choices`). `recommended` marks the agent's pick
+ * (at most one; the server puts it first) and `description` is its one-line reason.
+ */
+export interface DecisionChoiceInput {
+  label: string;
+  reply?: string | null;
+  description?: string | null;
+  recommended?: boolean | null;
+}
+
+/**
+ * A decision attached to the chat message that asked it (`ChatMessage.decision`), so the chat shows its choices as
+ * buttons under the bubble. A button sends `Re: <question> (approval <card>) — <reply or label>` to the same chat,
+ * which resolves the decision and its "Needs you" card; picking on the card resolves this one. `open` is false once it
+ * was picked, answered in other words (`chosen: 'reply'`), or closed (`chosen: null`): the buttons collapse to the pick.
+ */
+export interface MessageDecision {
+  requestId: string;
+  /** The "Needs you" card id, `ask:<requestId>`: the tag a button's reply carries. */
+  card: string;
+  question: string;
+  choices: ChatChoice[];
+  chosen: string | null;
+  open: boolean;
 }
 
 // ---- Ledger: request ↔ session ↔ PR ---------------------------------------------------
@@ -568,6 +604,8 @@ export interface AttentionItem {
   /**
    * Several chat answers from one burst, folded into one card (id `answers:<first requestId>`, newest first). "Got it"
    * on the card acknowledges every one of them. Absent on a single card.
+   * Deprecated: the server no longer folds answers (each is its own `outcome:<requestId>` card with its own Got it), so
+   * this is never set. Kept optional until the apps drop their group views.
    */
   group?: AttentionGroupEntry[] | null;
   /**
@@ -575,6 +613,24 @@ export interface AttentionItem {
    * the images in its delivered artifact. The apps show the first three as thumbnails, "+N", and a viewer.
    */
   media?: AttentionMedia[] | null;
+}
+
+/**
+ * A notification for one new Needs-you card (`notify` event, and the APNs push to paired phones). Sent once per card id:
+ * never for a re-render, a card that was already there when the server started, or one that comes back soon after it
+ * went away. A grouped answer card notifies once per answer in it (`cardId` is the answer's own `outcome:<requestId>`).
+ */
+export interface AttentionNotification {
+  /** The card's id (`AttentionItem.id`, or a group entry's id): the deep link target. */
+  cardId: string;
+  workspaceId: string;
+  kind: AttentionItem['kind'];
+  /** The card kind and a short subject: "Decision · Pick a database". */
+  title: string;
+  /** One line. */
+  body: string;
+  orchestratorId: string | null;
+  at: number;
 }
 
 /** One answer folded into a grouped answer card (`AttentionItem.group`). */

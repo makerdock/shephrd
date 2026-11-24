@@ -7,12 +7,14 @@ import SwiftUI
 /// `--render-workspace <workspaceId> <dir> [--demo]` renders the Workspace agent tab and its Needs-you cards off screen.
 /// `--render-chat <paneId> <dir>` loads that pane's live content and renders its chat off screen to PNGs, then exits.
 /// `--render-tab-close <dir>` renders the tab close button and its confirmation sheet off screen (demo fixtures).
+/// `--render-todo-open <dir>` renders what clicking a closed todo and a sub-todo opens (demo fixtures).
 /// `--render-merge-confirm <dir>` renders the inline merge confirm on the Needs-you and PR cards, in each state (demo fixtures).
 /// `--render-outcome-cards <dir>` renders the Needs-you card for each Session outcome (pr, plan, ops, answer), then exits.
 /// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
 /// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
 /// `--render-rich <dir>` renders the rich agent UI fixtures (`RichDemo`) off screen to PNGs, then exits.
 /// `--render-media <dir>` renders inline chat images and videos and the full-size viewer off screen (own fixtures), then exits.
+/// `--render-decisions <dir>` renders a decision's buttons under its chat message, open and picked (own fixtures), then exits.
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--orbs` opens only the voice orb gallery (`OrbStatesPanel`), for checking the Thinking Orbs mapping.
 /// Demo-only screenshot helpers: `--tab <n>` opens the n-th project tab, `--voice` enters voice mode, `--palette` opens ⌘K.
@@ -30,11 +32,13 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-orbs"), i + 1 < args.count { OrbSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-rich"), i + 1 < args.count { RichSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-media"), i + 1 < args.count { MediaSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-decisions"), i + 1 < args.count { DecisionSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-chat"), i + 2 < args.count { ChatSnapshot.renderAndExit(paneId: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-workspace"), i + 2 < args.count {
             WorkspaceSnapshot.renderAndExit(workspaceId: args[i + 1], to: args[i + 2], demo: args.contains("--demo"))
         }
         if let i = args.firstIndex(of: "--render-tab-close"), i + 1 < args.count { TabCloseSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-todo-open"), i + 1 < args.count { TodoOpenSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-merge-confirm"), i + 1 < args.count { MergeConfirmSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-overview"), i + 1 < args.count { OverviewSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-outcome-cards"), i + 1 < args.count { OutcomeCardsSnapshot.renderAndExit(to: args[i + 1]) }
@@ -135,10 +139,11 @@ struct ShephrdApp: App {
     }
 }
 
-/// Settings (⌘,): the editor file links open in, and phone access over the same Wi-Fi.
+/// Settings (⌘,): the editor file links open in, this Mac's Needs-you notifications, and phone access over the same Wi-Fi.
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("editor") private var editor = Links.Editor.auto.rawValue
+    @AppStorage(MacNotifications.mutedKey) private var notificationsMuted = false
 
     var body: some View {
         TabView {
@@ -150,6 +155,9 @@ struct SettingsView: View {
                     Text("File links open only for This Mac. \(store.serverName)'s files are on that box.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                // This Mac only: the phone has its own switch (and the server stops pushing to it while it is off).
+                Toggle("Notify me when something needs me", isOn: Binding(get: { !notificationsMuted }, set: { notificationsMuted = !$0 }))
+                    .help("A notification for each new Needs-you card: a decision, an answer, a PR or plan ready, a blocked Session.")
             }
             .padding(20)
             .frame(width: 420)
@@ -165,6 +173,8 @@ struct SettingsView: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        // Needs-you notifications: become their delegate before a click that launched the app is delivered.
+        MacNotifications.shared.install()
         // `SHEPHRD_NO_ACTIVATE=1`: open the window without taking focus (measurement and screenshot runs while you work).
         if ProcessInfo.processInfo.environment["SHEPHRD_NO_ACTIVATE"] != "1" { NSApp.activate(ignoringOtherApps: true) }
         applyWindowSize()

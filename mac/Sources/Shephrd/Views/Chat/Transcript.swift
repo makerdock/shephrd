@@ -77,7 +77,8 @@ enum ChatItem: Hashable, Identifiable {
                 add(tools, from: m)
             case .assistant, .unknown:
                 let hasText = !m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                if hasText || m.prUrl != nil {
+                // A message that asked a decision always shows, for its buttons, even when it is only the tool call.
+                if hasText || m.prUrl != nil || m.decision != nil {
                     flush(next: m)
                     var textOnly = m
                     textOnly.tools = nil
@@ -134,6 +135,8 @@ struct TranscriptRow: View {
     var item: ChatItem
     var orchestratorId: String?
     var workspaceId: String?
+    /// The chat's pane: where a decision's buttons send the pick. Nil (a rendered snapshot): the buttons don't send.
+    var paneId: String? = nil
     /// A work block: the newest while the agent works (live spinner) / opened by default.
     var live = false
     var open = false
@@ -141,7 +144,7 @@ struct TranscriptRow: View {
     var body: some View {
         switch item {
         case .text(let m):
-            MessageView(message: m, orchestratorId: orchestratorId, workspaceId: workspaceId)
+            MessageView(message: m, orchestratorId: orchestratorId, workspaceId: workspaceId, paneId: paneId)
                 .equatable()
         case .work(let b):
             WorkBlockView(block: b, live: live, defaultOpen: open)
@@ -177,9 +180,10 @@ struct MessageView: View, Equatable {
     var message: ChatMessage
     var orchestratorId: String?
     var workspaceId: String?
+    var paneId: String? = nil
 
     nonisolated static func == (a: MessageView, b: MessageView) -> Bool {
-        a.message == b.message && a.orchestratorId == b.orchestratorId && a.workspaceId == b.workspaceId
+        a.message == b.message && a.orchestratorId == b.orchestratorId && a.workspaceId == b.workspaceId && a.paneId == b.paneId
     }
 
     var body: some View {
@@ -229,6 +233,10 @@ struct MessageView: View, Equatable {
                 } else if !message.text.isEmpty {
                     // Markdown, with any images and videos it names drawn inline (ChatMediaViews.swift).
                     MediaText(text: message.text, workspaceId: workspaceId)
+                }
+                // Its choices, when it asked the user to decide (DecisionButtons.swift).
+                if let d = message.decision, !d.choices.isEmpty {
+                    DecisionButtons(decision: d, paneId: paneId ?? "", showQuestion: message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 ForEach(prLinks, id: \.self) { url in PRCard(url: url, orchestratorId: orchestratorId) }
                 ForEach(store.demoCards[message.id] ?? [], id: \.self) { card in ChatCardView(card: card) }

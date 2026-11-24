@@ -18,10 +18,14 @@ final class MediaCache {
     static let shared = MediaCache()
     private let thumbs = NSCache<NSString, NSImage>()
     private var loading: [String: Task<NSImage?, Never>] = [:]
+    /// URLs whose last load failed (a removed worktree, a private repo's raw URL), so a rebuilt tile says so at once.
+    private var failed: Set<String> = []
 
     init() { thumbs.countLimit = 120 }
 
     func cached(_ url: URL) -> NSImage? { thumbs.object(forKey: url.absoluteString as NSString) }
+
+    func isMissing(_ url: URL) -> Bool { failed.contains(url.absoluteString) }
 
     /// Puts a thumbnail in the cache (the `--render-outcome-cards` fixtures).
     func store(_ image: NSImage, for url: URL) { thumbs.setObject(image, forKey: url.absoluteString as NSString) }
@@ -52,7 +56,7 @@ final class MediaCache {
         loading[key] = task
         let image = await task.value
         loading[key] = nil
-        if let image { thumbs.setObject(image, forKey: key as NSString) }
+        if let image { thumbs.setObject(image, forKey: key as NSString); failed.remove(key) } else { failed.insert(key) }
         return image
     }
 
@@ -93,22 +97,42 @@ struct MediaStrip: View {
     }
 }
 
-/// One thumbnail tile: the image (or a video's first frame, with a play badge), "+N" over the last one.
+/// One thumbnail tile: the image (or a video's first frame, with a play badge), "+N" over the last one. The tile is
+/// `height` tall and as wide as the image's aspect ratio asks (within `widthRange`), so a phone screenshot isn't
+/// cropped to a sliver of its middle. A file that won't load (its worktree was removed) says so instead of a blank tile.
 struct MediaThumb: View {
     @Environment(AppStore.self) private var store
     var media: AttentionMedia
     var more = 0
-    var size = CGSize(width: 104, height: 68)
+    var height: CGFloat = 68
+    var widthRange: ClosedRange<CGFloat> = 48...96
     @State private var image: NSImage?
+    @State private var missing = false
+
+    /// The tile's size for an image of `aspect` (width / height; nil: not known yet, the widest tile).
+    static func size(aspect: CGFloat?, height: CGFloat = 68, widthRange: ClosedRange<CGFloat> = 48...96) -> CGSize {
+        guard let a = aspect, a.isFinite, a > 0 else { return CGSize(width: widthRange.upperBound, height: height) }
+        return CGSize(width: min(widthRange.upperBound, max(widthRange.lowerBound, (height * a).rounded())), height: height)
+    }
 
     var body: some View {
         // The cache first, so a thumbnail already decoded shows at once (and in off-screen snapshots).
         let shown = image ?? store.mediaURL(media).flatMap(MediaCache.shared.cached)
+        let known: CGFloat? = shown.map { $0.size.width / max($0.size.height, 1) }
+            ?? media.width.flatMap { w in media.height.map { CGFloat(w) / CGFloat(max($0, 1)) } }
+        let size = Self.size(aspect: known, height: height, widthRange: widthRange)
         ZStack {
             RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink1)
             if let image = shown {
                 Image(nsImage: image).resizable().interpolation(.medium).scaledToFill()
                     .frame(width: size.width, height: size.height).clipped()
+            } else if missing || store.mediaURL(media).map(MediaCache.shared.isMissing) == true {
+                VStack(spacing: 3) {
+                    Image(systemName: "photo").font(.system(size: 13))
+                    // Under "+N" the count says enough.
+                    if more == 0 { Text("No longer available").font(Theme.font(10)).multilineTextAlignment(.center).lineLimit(2) }
+                }
+                .foregroundStyle(Theme.textFaint).padding(.horizontal, 6)
             } else {
                 Image(systemName: media.isVideo ? "film" : "photo").font(.system(size: 15)).foregroundStyle(Theme.textFaint)
             }
@@ -124,9 +148,10 @@ struct MediaThumb: View {
         .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSm))
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(Theme.lineFaint))
         .task(id: media.url) {
-            guard let url = store.mediaURL(media) else { return }
+            guard let url = store.mediaURL(media) else { missing = true; return }
             if let hit = MediaCache.shared.cached(url) { image = hit; return }
             image = await MediaCache.shared.thumbnail(media, url: url, api: store.api)
+            missing = image == nil
         }
     }
 }
@@ -140,6 +165,7 @@ struct MediaViewer: View {
     /// Preset by `--render-outcome-cards` (off screen, `.task` doesn't run).
     @State var image: NSImage?
     @State private var player: AVPlayer?
+    @State private var missing = false
 
     var body: some View {
         let m = media[min(index, media.count - 1)]
@@ -160,6 +186,14 @@ struct MediaViewer: View {
                     VideoPlayer(player: player)
                 } else if let image {
                     Image(nsImage: image).resizable().scaledToFit()
+                } else if missing {
+                    VStack(spacing: 8) {
+                        Image(systemName: "photo").font(.system(size: 28))
+                        Text("This image is no longer available").font(Theme.font(13.5, .medium))
+                        Text("Its file was removed, or it is on a private repo's branch.").font(Theme.font(12))
+                            .foregroundStyle(.white.opacity(0.5))
+                    }
+                    .foregroundStyle(.white.opacity(0.75))
                 } else {
                     ProgressView().controlSize(.small)
                 }
@@ -190,7 +224,8 @@ struct MediaViewer: View {
         player?.pause()
         player = nil
         image = nil
-        guard let url = store.mediaURL(m) else { return }
+        missing = false
+        guard let url = store.mediaURL(m) else { missing = true; return }
         if m.isVideo {
             // Moved on (← / →) while a remote video downloaded: that load's task is cancelled, so don't start it.
             guard let file = await RemoteMediaFile.shared.local(url, api: store.api), !Task.isCancelled else { return }
@@ -200,6 +235,7 @@ struct MediaViewer: View {
             p.play()
         } else {
             image = await MediaCache.shared.full(url, api: store.api)
+            missing = image == nil
         }
     }
 

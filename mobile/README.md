@@ -18,7 +18,8 @@ Your Workspaces, their Sessions and the Workspace agent's chat on your phone, ov
 Every Workspace ("project") is a page: swipe sideways, or tap its icon in the bottom bar, to move between them. The bar
 shows three projects at a time and scrolls sideways (snapping to whole tiles) to the rest; "+" is last. Each page
 has **Chat** (the Workspace agent) and **Todo** (its Sessions and their plans) at the top; the app remembers the project
-and, per project, which of the two you last looked at. A dot on an icon means something is waiting on you.
+and, per project, which of the two you last looked at. A dot on an icon means something is waiting on you. Long-press a project in the bar and drag it sideways to reorder; the order is kept on this phone, new projects go
+at the end.
 
 | "+" at the end of the bar | Bring back / New project | A refused path | Brought back | New project in the slider |
 |---|---|---|---|---|
@@ -65,10 +66,20 @@ xcrun devicectl device process launch --device <identifier> --terminate-existing
 3. Install the app on your iPhone: `open mobile/ShephrdMobile.xcodeproj`, select the **ShephrdMobile** target → Signing &
    Capabilities, pick your team (a free Apple ID works for 7-day installs), plug in the phone (or use Wi-Fi debugging),
    and Run. On the phone, trust the developer profile under Settings → General → VPN & Device Management if asked.
+   The app has the Push Notifications capability, so it needs a paid team (the project uses `Y3W79DFARC`); a free Apple
+   ID can't sign it.
 4. On the Mac, click **Pair a phone…**. Scan the QR code with the iPhone **Camera** app and tap the banner: Shephrd opens
    with the address, code and certificate filled in. Tap **Pair**. iOS asks once for Local Network access: allow it.
    (No camera? **Copy link** on the Mac, AirDrop or paste it into the app.)
 5. Pull to refresh the Todo list; the "Live" badge shows the event stream is connected.
+
+## Notifications
+
+When a new Needs-you card appears (a decision, an answer, a PR or plan ready, a blocked Session), the Mac's server pushes
+it to the phone over APNs, so it arrives with the app in the background or closed; tap it to open the card. The app asks
+for permission after pairing. Turn it off for this phone in ⋯ → Notifications. The Mac needs an APNs auth key in
+`~/.shephrd/apns.json` (docs/API.md "Needs-you notifications"); a development build gets sandbox pushes, an App Store or
+TestFlight build production ones.
 
 The phone and the Mac must be on the same network, and some guest or office Wi-Fi networks block devices from reaching
 each other ("client isolation"). If the Mac's IP changes, turn phone access off and on and pair again. To cut a phone off,

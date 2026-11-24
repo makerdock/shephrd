@@ -5,6 +5,7 @@ import Foundation
 /// through `AppStore.open(_:)`:
 /// - `shephrd://workspace/<id>`, `shephrd://orchestrator/<tabId>`, `shephrd://agent/<paneId>` (its tab, or the Workers
 ///   sheet for a Worker), `shephrd://alignment/<id>` (voice mode), `shephrd://meeting/<id>` (its tab; Join when live)
+/// - `shephrd://attention?id=<cardId>&workspace=<id>`: a Needs-you card on top of its Workspace agent tab (notifications)
 /// - `shephrd://file?path=<abs>&line=<n>`: opens the file in the chosen editor at that line (This Mac only: on a remote
 ///   server the file is on that box, so it says so instead; `applyLinks` doesn't make paths into links there)
 /// - `shephrd://pair?url&code&fp&name`: pairs this Mac with a remote server and switches to it (`ServerPairing`)
@@ -15,6 +16,16 @@ enum Links {
     /// `shephrd://artifact/<id>`: opens the artifact in the in-app viewer.
     static func artifact(_ id: String) -> URL { url("artifact", id) }
     static func agent(_ paneId: String) -> URL { url("agent", paneId) }
+
+    /// `shephrd://attention?id=<cardId>&workspace=<id>`: a Needs-you card (a notification click). Query items, since a
+    /// card id can hold `/` (`pr:https://…`).
+    static func attention(cardId: String, workspaceId: String) -> URL {
+        var c = URLComponents()
+        c.scheme = "shephrd"
+        c.host = "attention"
+        c.queryItems = [URLQueryItem(name: "id", value: cardId), URLQueryItem(name: "workspace", value: workspaceId)]
+        return c.url!
+    }
 
     static func file(_ path: String, line: Int?) -> URL {
         var c = URLComponents()
@@ -189,6 +200,8 @@ extension AppStore {
             openPR(url)
         case "artifact":
             openArtifact(id)
+        case "attention":
+            openAttentionLink(url)
         case "mention":
             if let o = mentionTarget(id) { jump(to: o.id) } else { toast = "No project @\(id)" }
         default:

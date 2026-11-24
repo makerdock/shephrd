@@ -6,6 +6,7 @@ import type {
   Agent,
   AgentStatus,
   ChannelContent,
+  ChatMessage,
   CloseCheck,
   FeedPost,
   FleetState,
@@ -121,6 +122,8 @@ export class Fleet extends EventEmitter implements CheckSource {
   closedSessions: ((workspaceId: string) => Workspace['closedSessions']) | null = null;
   /** Set by the reminders routes: a Workspace's active reminders and routines (the app's Scheduled section). */
   scheduled: ((workspaceId: string) => Workspace['scheduled']) | null = null;
+  /** Set by the Workspace agent routes: attaches the decisions asked in a pane's chat to their messages (chat-decisions.ts). */
+  decorateMessages: ((paneId: string, messages: ChatMessage[]) => ChatMessage[]) | null = null;
 
   /** Called by the PA on construction, so Status check Verdicts can wake it. */
   attachPa(pa: PaWaker) {
@@ -642,7 +645,9 @@ export class Fleet extends EventEmitter implements CheckSource {
         this.primed.add(tracker);
         if (!wasPrimed || changed.length === 0) continue;
         for (const id of paneIds) this.activity.set(id, Date.now());
-        this.emitEvent({ type: 'messages', paneIds, sessionId, messages: changed });
+        let shown = changed;
+        if (this.decorateMessages) for (const id of paneIds) shown = this.decorateMessages(id, shown);
+        this.emitEvent({ type: 'messages', paneIds, sessionId, messages: shown });
         const o = this.orchestrators().find((x) => x.id === channel.tabId);
         if (o) {
           for (const m of changed) {
@@ -684,7 +689,8 @@ export class Fleet extends EventEmitter implements CheckSource {
     if (tracker) {
       await tracker.refresh();
       this.primed.add(tracker);
-      return { mode: 'transcript', sessionId: tracker.sessionId, messages: tracker.messages };
+      const messages = this.decorateMessages ? this.decorateMessages(paneId, tracker.messages) : tracker.messages;
+      return { mode: 'transcript', sessionId: tracker.sessionId, messages };
     }
     return { mode: 'terminal', text: await this.screenOf(paneId, 300, ch) };
   }

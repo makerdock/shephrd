@@ -13,7 +13,7 @@ export type * from './server.ts';
 export type * from './workspaces.ts';
 export type * from './artifacts.ts';
 import type { RichSegment } from './rich-ui.ts';
-import type { AgentLevel, ClosedSession, ListItemFields, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
+import type { AgentLevel, ClosedSession, ListItemFields, MessageDecision, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 
@@ -350,6 +350,11 @@ export interface ChatMessage {
    * `[report]` / `[reminder]` turns). Derived on the server from the transcript and the agent's live status.
    */
   ack?: MessageAck;
+  /**
+   * The decision this message asked the user for (`ask_decision`, or a Session's `report_to_workspace` with `choices`):
+   * its choices render as buttons under the bubble. Attached on the server from the ledger (chat-decisions.ts).
+   */
+  decision?: MessageDecision;
 }
 
 /** A Session the Workspace agent acted on while handling a message: the tab id when known, and its name. */
@@ -408,6 +413,12 @@ export type ChannelContent =
   /** `page` is set when the request asked for one (`limit`); without it `messages` is the whole transcript. */
   | { mode: 'transcript'; sessionId: string; messages: ChatMessage[]; page?: TranscriptPage }
   | { mode: 'terminal'; text: string };
+
+/**
+ * `GET /sessions/:id/chat` (also on the LAN): a live Session's Lead chat, paged like `/agents/:paneId/content`. Follow
+ * SSE `messages` for `paneId` to keep it live. `POST /sessions/:id/messages` `{text}` sends to the same agent.
+ */
+export type SessionChat = ChannelContent & { paneId: string };
 
 // ---- Tabs: new and closed from the app ------------------------------------------
 

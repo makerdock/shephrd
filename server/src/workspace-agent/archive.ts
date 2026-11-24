@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
-import type { ClosedSession } from '@shephrd/shared';
+import type { ChannelContent, ClosedSession } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { createTab, getSnapshot, stampPane } from '../herdr/client.ts';
 import { BRANCH_TOKEN, KIND_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
@@ -10,6 +10,8 @@ import { freeAgentName } from '../tabs/new-tab.ts';
 import { db, parseJson } from '../store/db.ts';
 import { getPlan } from '../store/plans.ts';
 import { closedItem, listItemsIsNew } from '../store/list-items.ts';
+import { getTracker } from '../transcripts/claude.ts';
+import { OpencodeTracker, locateOpencodeSession } from '../transcripts/opencode.ts';
 import { getRequest, remember, saveRequest } from './ledger.ts';
 import { acceptOwnWorktreeTrust, startWhenShellReady } from './sessions.ts';
 
@@ -77,6 +79,30 @@ export function setWorktreeKept(id: string, kept: string[]) {
 export function getClosed(id: string): ClosedSession | null {
   const row = db.prepare(`SELECT json FROM closed_sessions WHERE id = ?`).get(id) as { json: string } | undefined;
   return row ? parseJson<ClosedSession>(row.json) : null;
+}
+
+/**
+ * A closed Session's conversation, read-only: its agent's own transcript (it outlives the tab and the worktree). Null
+ * for an unknown id, an agent with no session id, or a harness with no transcript to read. OpenCode is read by its
+ * session id only, never "the newest in the folder", which could be another Session's.
+ */
+export async function closedContent(id: string): Promise<ChannelContent | null> {
+  const cs = getClosed(id);
+  if (!cs?.agentSessionId) return null;
+  if (cs.agentKind === 'claude') {
+    const tracker = getTracker(cs.agentSessionId, cs.cwd, { pane: true });
+    if (!tracker) return null;
+    await tracker.refresh();
+    return { mode: 'transcript', sessionId: tracker.sessionId, messages: tracker.messages };
+  }
+  if (cs.agentKind === 'opencode') {
+    const located = locateOpencodeSession(cs.agentSessionId, cs.cwd);
+    if (!located || located.sessionId !== cs.agentSessionId) return null;
+    const tracker = new OpencodeTracker(located);
+    await tracker.refresh();
+    return { mode: 'transcript', sessionId: tracker.sessionId, messages: tracker.messages };
+  }
+  return null;
 }
 
 /**

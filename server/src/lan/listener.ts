@@ -130,6 +130,8 @@ export class LanListener {
     manage?: (lan: LanListener) => RequestHandler;
     /** Where full-scope writes are logged (JSONL); `<dir>/../remote-audit.jsonl` when not given. */
     auditFile?: string;
+    /** An APNs key is configured (notify/apns.ts); reported to the phone with its push settings. */
+    pushConfigured?: () => boolean;
   }) {
     this.dir = opts.dir;
     this.localPort = opts.localPort;
@@ -143,6 +145,7 @@ export class LanListener {
       pairing: this.pairing,
       host: () => (this.server ? this.host : null),
       hostnames: () => (this.server ? this.hostnames : []),
+      pushConfigured: opts.pushConfigured,
     });
     this.enabled = process.env.SHEPHRD_LAN === '1' || this.readSettings().enabled === true;
   }

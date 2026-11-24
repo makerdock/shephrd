@@ -315,6 +315,12 @@ enum DemoData {
                     prUrl: "https://github.com/Capacitr-Inc/capacitr-app/pull/2477"),
                 msg("w12", .assistant, "Merged: (PR #423) is in main.", 1, prUrl: "\(repo)/pull/423"),
             ] + RichDemo.messages(at: ago(minutes: 1)),
+            // A closed Session's transcript (todo list → Wallet connect retry), read-only in `ClosedSessionView`.
+            AppStore.closedPane("cs_wallet"): [
+                msg("c1", .user, "Wallet connect drops on the second retry. Fix it and add a test.", 26 * 60 + 50),
+                msg("c2", .assistant, "Found it: the retry reused the closed WebSocket. It now opens a fresh one each attempt, with a test for three retries in a row.", 26 * 60 + 30),
+                msg("c3", .assistant, "Opened the PR. CI is green and it merged to main, so this Session closed itself.", 26 * 60 + 5),
+            ],
             "wA:share.lead": [
                 msg("s1", .assistant, "Wave 3 is running. Island fix merged as **#423**, Scan details is at 14 of 22 checks, and Devin is reading #424.", 9, prUrl: "\(repo)/pull/423"),
                 msg("s2", .user, "Can the smoke test run on staging before wave 4 starts?", 6),

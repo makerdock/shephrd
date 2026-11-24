@@ -12,7 +12,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | GET | `/state` | `FleetState`. `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. Each Workspace carries `scheduled: ScheduledItems` (its active reminders and routines, see "Scheduled" below; always present, empty by default), so the app gets it live with every `state` event. A Workspace with a repo folder also carries `logo?: WorkspaceLogo` (see `/workspaces/:id/logo`). |
 | GET | `/server` | `ServerInfo` `{id, name, hostname, os, version, herdrVersion}`: which server this is, so a client holding several connections tells them apart. `id` is a random UUID made once in `<dataDir>/server-id` (0600): stable across restarts and IP changes. `name` = `SHEPHRD_SERVER_NAME`, else the hostname. `os` = `process.platform` (`darwin`, `linux`). `version` = the root `package.json` version (not a git SHA). `herdrVersion` = `herdr --version` (asked once at startup in the background, 3 s timeout, cached; the first request waits for it at most that long), null without herdr. Also on the LAN (both scopes), and in `LanPairResponse.server`. Code: `server/src/server-info.ts`. |
 | GET | `/audit` | Coverage: `{ok, herdr, shown, missing[{paneId, reason}], notes[], transcripts{paneId: ok\|pending\|missing\|terminal}}`; every herdr agent placed or explained. |
-| GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `state-patch`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). `standups` `{workspaceId, standups}` replaces one Workspace's standup cards after a rewrite. `state-patch` `{workspaces: WorkspacePatch[], updatedAt}`: only Workspaces' fields changed (same Workspaces, same order, same herdr and Laya fields), so each `WorkspacePatch` `{id, …fields}` carries just its top-level fields that changed, replaced whole (`null` = the field went away, absent = unchanged); apply it to the last `state`. Anything else changing sends a whole `state`, and so does the first change after 5 minutes, as a resync point (`server/src/state-patch.ts`). `messages` carries only messages that are new or changed since the last event (a message's `ack` changing re-sends it), never the whole thread again. |
+| GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `state-patch`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). `standups` `{workspaceId, standups}` replaces one Workspace's standup cards after a rewrite. `notify` `{notification: AttentionNotification}` is sent once per new Needs-you card (see "Needs-you notifications"). `state-patch` `{workspaces: WorkspacePatch[], updatedAt}`: only Workspaces' fields changed (same Workspaces, same order, same herdr and Laya fields), so each `WorkspacePatch` `{id, …fields}` carries just its top-level fields that changed, replaced whole (`null` = the field went away, absent = unchanged); apply it to the last `state`. Anything else changing sends a whole `state`, and so does the first change after 5 minutes, as a resync point (`server/src/state-patch.ts`). `messages` carries only messages that are new or changed since the last event (a message's `ack` changing re-sends it), never the whole thread again. |
 
 ## Agents (any level: Workspace agent, Project agent, Worker)
 
@@ -40,6 +40,8 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | GET | `/workspaces/known` | `KnownWorkspaces` `{known: KnownWorkspace[], home}`: repos a Workspace agent has run in (`workspace_agents`), newest first, that have no Workspace open now and still pass the checks below. `KnownWorkspace` = `{root, name, lastSeenAt}`. Also on the LAN. |
 | POST | `/workspaces` `{root}` | `OpenWorkspaceRequest` → `OpenWorkspaceResult` `{workspaceId, root}`: opens a herdr workspace (`workspace.create`, unfocused, labelled with the folder name) on an **existing** git repo and returns once it is in `state`. `root` is absolute or `~/…`. Refused with `{error}`: 400 not a path, relative, or containing `..` (checked before `~` is expanded); 403 outside home after resolving symlinks (home itself too); 404 no such folder; 422 not a git repo or a linked worktree (`.git` is a file); 409 already open (`workspaceId` of the open one) or being opened. Never clones or creates. The herdr plugin's `workspace.created` hook then starts its Workspace agent as for any new workspace. Code: `server/src/workspaces/open.ts`. Also on the LAN. |
 | POST | `/orchestrators/:id/message` `{text}` | Message to an Orchestrator's Lead agent. |
+| GET | `/sessions/:id/chat` | `SessionChat` (`ChannelContent & {paneId}`): a live Session or Project tab's Lead chat, paged like `/agents/:paneId/content` (`?limit=&before=`). Follow SSE `messages` for `paneId`. 404 for an unknown tab or the Workspace agent's. Also on the LAN. Code: `server/src/http/session-chat.ts`. |
+| POST | `/sessions/:id/messages` `{text}` | `{ok}`: a message to that tab's Lead agent, as `/orchestrators/:id/message` sends it (logged in the Group chat as yours). Only a Session or Project tab (404 for the Workspace agent's); 400 for empty text. Also on the LAN. |
 | GET | `/orchestrators/:id/plan` | `ProjectPlan`, 404 before the agent first reports. |
 | GET | `/orchestrators/:id/workers` | `WorkerContent[]`: every Worker of the Project with its transcript. |
 | POST | `/orchestrators/:id/close` `{force?}` | `CloseResult`. |
@@ -57,13 +59,13 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | GET | `/workspaces/:id/attention` | "Needs you": `AttentionItem[]` for that one Workspace (404 for an unknown id). Live: SSE `attention` `{workspaceId, items}`. Also on the LAN (read-only). |
 | POST | `/attention/dismiss` `{id}` | Dismiss an item (it returns if the thing behind it changes). |
 | POST | `/attention/outcome` `{id, decision, note?}` | Decide on a delivered plan/ops/answer card (`OutcomeDecisionRequest`; `id` is `outcome:<requestId>`). `decision`: `approve` / `request-changes` (plan; `note` required), `done` / `retry` (ops), `acknowledge` (answer). Records `RequestRecord.decision`, sends `request-changes` / `retry` with the note to the Session (or tells the Workspace agent to reopen it when its tab is gone), and reports the decision to the Workspace agent. → `{ok, decision, sentTo}`; 400 for a decision the outcome doesn't take, 404 for no delivered outcome. Also on the LAN. |
-| GET | `/media?path=<absolute or ~/ path>` | One local image or video (png, jpg, gif, webp, heic, mp4, m4v, mov, webm), served with its type, `nosniff` and a sandbox CSP; Range requests work. Only when its real path (symlinks resolved) is a regular file under the data dir (Session worktrees are in `<dataDir>/worktrees`) or a `/tmp/claude-*` scratch dir, else 404 (`server/src/media/media.ts`). Reusable by any feature that shows local media (Needs-you cards, chat). Also on the LAN (read-only). |
+| GET | `/media?path=<absolute or ~/ path>` | One local image or video (png, jpg, gif, webp, heic, mp4, m4v, mov, webm), served with its type, `nosniff` and a sandbox CSP; Range requests work. Only when its real path (symlinks resolved) is a regular file under the data dir (Session worktrees are in `<dataDir>/worktrees`) or a `/tmp/claude-*` scratch dir, or an image (never a video) under a Session worktree root or a screenshot folder Sessions link (`~/.herdr/worktrees`, `~/.shephrd/worktrees`, `~/Downloads`, `~/Library/Application Support/CleanShot/media`; `media.ts` `imageRoots`), else 404 (`server/src/media/media.ts`). Reusable by any feature that shows local media (Needs-you cards, chat). Also on the LAN (read-only). |
 | POST | `/attention/merge` `{id}` | `gh pr merge --squash` the item's PR (you clicked Merge). Refused (error) when the PR is not in the Workspace's own repo (`scope.ts`; a Workspace with no GitHub remote owns no PR). Items only ever list PRs in that repo. |
 | GET | `/standups[?workspaceId=]` | The Overview page's standups: `Standup[]`, one per active agent (each Workspace agent that has started, and each live Project/Session) across every Workspace (or one; 404 for an unknown id), waiting-on-you first, then most recently active. Each card: `done` (since the last standup, i.e. the last 24 h), `doing`, `blocked` (or null), plus `name`, `branch`, `status`, `needsYou`, `prs` (only the Workspace's own repo), `lastActiveAt`, `generatedAt`, `source` (`model` / `facts`). Built from facts the server has (plan todos and their `completedAt`, reports, PRs, Needs you, activity, the last reply) and summarised by one Haiku turn; cached per agent by a fingerprint of those facts and rewritten only when they change (at most every 2 min) or every 30 min. The request waits up to 8 s for rewrites, then answers with the stale or facts-only words; finished rewrites go out as SSE `standups` `{workspaceId, standups}` (that Workspace's whole list). A failed model call stores a facts-only card (`source: 'facts'`). Scoped: a Workspace's cards use only its own agents and repo. Secrets are redacted (`redact.ts`) in the facts, the model's prompt and every card served. Also on the LAN (read-only). |
 | GET | `/prs?url=<pr url>&url=…` | PR status for the chat's PR cards and chips: `AttentionPr[]` (title, repo, state, `checks` + `checkCounts`, `mergeable`, `reviewDecision`, `head` → `base`, +/−, author, `updatedAt`). Answered from the same cached `gh pr view` (90 s) the Needs-you feed refreshes every minute, so it never polls GitHub on its own. Only `https://github.com/<owner>/<repo>/pull/<n>` URLs are read (max 20); unknown or unreadable PRs are left out. |
-| POST | `/mcp/report` `{status, summary, needs?}` | Session-side: report to the Workspace agent (`X-Shephrd-Pane`). `status: 'delivered'` hands over a plan/ops/answer outcome (see "Session outcomes"): plus `outcome?`, `artifactId?`, `path?`, `content?`, `link?`, `details?`, `command?`. Checked against the Session's declared outcome (400 with what to fix); a `path` or `content` is published as an artifact; stored as `RequestRecord.delivery`. Any status also takes `media` (`MediaInput[]`, max 20): QA screenshots and recordings as a `path` in the agent's checkout or scratch dir (copied into `<dataDir>/media/`) or an `https` `url`. They are kept on `RequestRecord.media` and on the delivery. Entries that can't be used are skipped and listed in `mediaSkipped`; the report still goes. |
+| POST | `/mcp/report` `{status, summary, needs?, question?, choices?}` | Session-side: report to the Workspace agent (`X-Shephrd-Pane`). `choices` (`DecisionChoiceInput[]`, max 4) with `question` (default `needs`, else `summary`) also records a decision anchored on the Session's pane: a Needs-you card and buttons under its message in its chat (see "Chat cards"); → adds `decision: "ask:<requestId>"`. Bad choices are refused (400) before anything else is saved. `status: 'delivered'` hands over a plan/ops/answer outcome (see "Session outcomes"): plus `outcome?`, `artifactId?`, `path?`, `content?`, `link?`, `details?`, `command?`. Checked against the Session's declared outcome (400 with what to fix); a `path` or `content` is published as an artifact; stored as `RequestRecord.delivery`. Any status also takes `media` (`MediaInput[]`, max 20): QA screenshots and recordings as a `path` in the agent's checkout or scratch dir (copied into `<dataDir>/media/`) or an `https` `url`. They are kept on `RequestRecord.media` and on the delivery. Entries that can't be used are skipped and listed in `mediaSkipped`; the report still goes. |
 | POST | `/mcp/answer` `{question, answer, refs?}` | Workspace agent in a herdr tab: `answer_question` (`AnswerQuestionRequest`; 403 for a Project agent or Worker). Records a delivered `answer` request with no Session and its card. → `{ok, requestId, card, refs}`. See "Chat cards". |
-| POST | `/mcp/decision` `{question, context?, choices?, refs?}` | Workspace agent in a herdr tab: `ask_decision` (`AskDecisionRequest`; at most 4 choices). A request in `review` and its decision card; the same question again updates it (`updated: true`). → `{ok, requestId, card, refs}`. |
+| POST | `/mcp/decision` `{question, context?, choices?, refs?}` | Workspace agent in a herdr tab: `ask_decision` (`AskDecisionRequest`; at most 4 choices, `recommended` one moved first). A request in `review` and its decision card; the same question again updates it (`updated: true`). → `{ok, requestId, card, refs}`. |
 | POST | `/mcp/routines` `{title, prUrl? \| question?, everyMin?, hours?}` | Project agent's `add_routine`: a check on its own Project; when true the Workspace agent is pinged. `{id, everyMin, expiresAt}`. |
 | GET | `/workspaces/:id/routines` | `Routine[]`, newest first (active and finished). |
 | POST | `/hooks/claude` `{event, tool?, input?, output?, prompt?, message?}` | The shephrd Claude Code plugin's activity hook (`X-Shephrd-Pane`). `{ok, known}`. |
@@ -240,7 +242,32 @@ the block), ≤ 500 rows and ≤ 30 columns per table (cut, with a note), string
 ## Deep links
 
 The Mac app handles `shephrd://workspace/<id>`, `shephrd://orchestrator/<tabId>`, `shephrd://agent/<paneId>`,
-`shephrd://alignment/<id>`, `shephrd://meeting/<id>` and `shephrd://artifact/<id>` (opens the in-app viewer). The herdr plugin's "open" action uses `shephrd://orchestrator/<focused tab>`.
+`shephrd://alignment/<id>`, `shephrd://meeting/<id>`, `shephrd://artifact/<id>` (opens the in-app viewer) and
+`shephrd://attention?id=<cardId>&workspace=<id>` (a Needs-you card on top of its Workspace agent tab; a notification click). The herdr plugin's "open" action uses `shephrd://orchestrator/<focused tab>`.
+
+## Needs-you notifications
+
+`server/src/notify/`. Every SSE `attention` list goes through the `Notifier` (`notifier.ts`), which keeps the card ids it
+has seen per Workspace and makes one `AttentionNotification` `{cardId, workspaceId, kind, title, body, orchestratorId,
+at}` per **new** card id: never for a re-render of the same card, never for the cards in a Workspace's first list after
+the server starts (they already existed), and not for a card that went away and came back within 3 minutes (a blocked
+card hidden while its Session works for a moment). A grouped answer card counts each answer in it by its own id, so
+folding or unfolding answers never notifies twice. `title` is the kind and a short subject ("Decision · Postgres or
+SQLite?", "PR ready · Review …", "Blocked · …"), `body` one line. Each one goes out twice:
+
+- **Mac:** SSE `notify` `{notification}`. The app posts it with `UNUserNotificationCenter` (a banner even in front);
+  clicking it opens `shephrd://attention?id=<cardId>&workspace=<id>`. Settings → General → "Notify me when something
+  needs me" mutes that Mac. The app asks for permission on first run (only in the bundled `build/Shephrd.app`).
+- **iPhone:** an APNs push to every paired device that registered a token (`POST /api/lan/push`), isn't muted, revoked
+  or expired. Payload `{aps: {alert: {title, body}, sound, thread-id: workspaceId}, cardId, workspaceId}`,
+  `apns-collapse-id` = the card id (hashed past 64 bytes). A `BadDeviceToken` is retried once on the other gateway (and
+  the device's gateway updated); a dead token (410, `Unregistered`, `BadDeviceToken` on both) is forgotten.
+
+**APNs key.** An APNs auth key (developer.apple.com → Keys → + → Apple Push Notifications service; not the App Store
+Connect API key) in `<dataDir>/apns.json` `{"keyPath": "/abs/AuthKey_XXXXXXXXXX.p8", "keyId": "XXXXXXXXXX", "teamId":
+"Y3W79DFARC"}` (optional `"topic"`, default `app.shephrd.mobile`), or `SHEPHRD_APNS_KEY_PATH` / `_KEY_ID` / `_TEAM_ID` /
+`_TOPIC`. Never in the repo. Without it nothing is pushed and `LanPush.configured` is false. The provider JWT (ES256) is
+cached 45 minutes; the key itself is never logged, and failures log the device id and APNs' reason only.
 
 ## Closed Projects and Sessions (closing is reversible)
 
@@ -249,6 +276,7 @@ Closing never asks and never loses work. Before anything is closed, `closeSessio
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/api/workspaces/:id/closed-sessions?limit=` | | `ClosedSession[]` |
+| GET | `/api/closed-sessions/:id/content?limit=&before=` | | `ChannelContent`, read-only: its agent's own transcript (it outlives the tab and the worktree), paged as above. 404 for an unknown id, no agent session id, or a harness with no transcript (OpenCode is read by its session id only). Also on the LAN. The apps open it when you tap a closed todo. |
 | POST | `/api/closed-sessions/:id/reopen` | | `{ ok, tabId, paneId, resumed }`. Opens a new tab in the same folder, re-adding the worktree from its branch if needed, and runs `claude --resume <id>` / `opencode --session <id>`. |
 
 The Workspace agent's tools are `close_session` (no approval) and `reopen_session`. Its context lists "Recently closed".
@@ -327,12 +355,14 @@ expected) and decides what done means (`server/src/workspace-agent/outcomes.ts`)
 2. the images inside its delivered artifact (`/api/artifacts/<id>/<file>`);
 3. the images and videos in its PR's body, read in the same cached `gh pr view` as the PR's status (`media.ts`
    `prBodyMedia`). Only GitHub hosts count, so badges and tracking pixels are skipped. A repo path becomes the
-   Session's worktree copy (`/api/media`) when it is there, else a raw.githubusercontent URL on the head branch.
+   Session's worktree copy (`/api/media`) when it is there, else a raw.githubusercontent URL on the head branch. So is an
+   absolute link to a file on the PR's own head branch (`github.com/<repo>/blob/<head>/…?raw=true`, raw.githubusercontent):
+   a private repo's raw URL is a 404 without a token. A file that won't load shows "No longer available" in the apps.
 
 Same-origin URLs (`/api/media?path=`, `/api/artifacts/…`) are fetched from the server, with the token on the LAN.
 `https://` URLs load directly. The apps show three thumbnails and "+N"; a click or tap opens a full-size viewer.
 
-### Chat cards: questions answered and decisions asked in the Workspace agent's chat
+### Chat cards: questions answered and decisions asked in an agent's chat
 
 So answers don't scroll away in a long chat, the Workspace agent tracks them as requests with no Session
 (`RequestRecord.chat`, a `ChatCard`; `server/src/workspace-agent/chat-cards.ts` and `chat-ask.ts`). The headless agent
@@ -343,13 +373,13 @@ has the tools `answer_question` and `ask_decision`. A herdr-tab Workspace agent 
 |---|---|---|
 | `answer_question {question, answer, refs?}` | outcome `answer`, status `done`, `delivery.summary` = the answer | `answer` (`outcome:<requestId>`): the question as title, the answer, ref chips, Show in chat; Got it = `POST /attention/outcome` `acknowledge` |
 | `ask_decision {question, context?, choices?, refs?}` | status `review`, `chat.choices` (keys `c1`…) | `approval` (`ask:<requestId>`): the context, ref chips, one button per choice (`options`), Show in chat |
+| A Session's `report_to_workspace {…, question?, choices}` | the same decision, anchored on the Session's pane | the same `approval` card, owned by the Session ("<Session> asks you to decide") |
 
 - **Refs** (`ChatRef`): the ones passed, then PR URLs, `#24` (in the Workspace's repo), `art-…` ids and Session names
   found in the text. Deduped, max 8.
-- **Bursts**: pending answers written within 3 min of each other in the same chat fold into one card,
-  `answers:<oldest requestId>`, with `AttentionItem.group` (`AttentionGroupEntry[]`, newest first). `POST
-  /attention/outcome {id: "answers:…", decision: "acknowledge"}` acknowledges every one. A chat answer's Got it is not
-  reported back to the agent.
+- **One card per answer**: answers are never folded together, even when written seconds apart: each is its own
+  `outcome:<requestId>` card with its own Got it and its own place in the pager. `AttentionItem.group` (and the
+  `answers:<id>` card id) is no longer produced. A chat answer's Got it is not reported back to the agent.
 - **Show in chat**: `ChatAnchor {paneId, at, messageId}`. The feed fills `messageId` with the transcript message holding
   the tool call once it appears, and the app scrolls there, or to the message closest to `at` until then.
 - **Quick replies**: a choice button sends `Re: <question> (approval ask:<id>) — <reply or label>` as an ordinary chat
@@ -357,6 +387,18 @@ has the tools `answer_question` and `ask_decision`. A herdr-tab Workspace agent 
   `chat.chosen` and marks the request `done`. An untagged message that is exactly one choice ("merge") does the same.
   `update_request` to `done`/`cancelled` or Dismiss also clears the card. The phone needs no new route: it sends the
   same message through the allowlisted `/api/workspaces/:id/agent/messages`.
+- **Choices** (`ChatChoice`): `label`, `reply?`, `description?`, `recommended?`. The first choice marked `recommended` is
+  moved first (keys follow the final order); its `description` is the one-line reason.
+- **Buttons in the chat** (`ChatMessage.decision`, a `MessageDecision {requestId, card, question, choices, chosen,
+  open}`): the server attaches each decision with choices to the message that asked it (the message holding the
+  `ask_decision` / `report_to_workspace` call nearest the anchor's time; `chat-decisions.ts`), on every transcript read
+  (`GET /agents/:paneId/content`, `GET /workspaces/:id/agent`) and on the `messages` stream. When the request changes
+  (asked, picked, closed) the message is sent again as a `messages` event, so the buttons appear and collapse (`open:
+  false`, `chosen` = the key, `reply` for own words, null when closed) without a reload. A button sends the same Reply
+  text as the card's, to the chat it is in. An untagged typed choice only answers a decision asked in the chat it was
+  sent to (a "merge" to the Workspace agent never answers a Session's question); a tagged reply answers its card
+  anywhere. The phone shows the buttons in the Workspace agent's chat (the only chat it has); a Session's decision on
+  the phone's Needs-you card still opens its project.
 - Chat requests are read with their own query (`listChatRequests`), so a run of answers never pushes a Session's
   request out of the feed's window.
 
@@ -427,21 +469,27 @@ and reports `tls: false`.
 | GET | `/api/workspaces/:id/agent` | Workspace agent state + chat |
 | POST | `/api/workspaces/:id/agent/messages` `{text}` | Message to the Workspace agent |
 | GET | `/api/orchestrators/:id/plan` | `ProjectPlan` |
+| GET | `/api/sessions/:id/chat` | A live Session's Lead chat (`SessionChat`), the iPhone's Session page |
+| POST | `/api/sessions/:id/messages` `{text}` | Message to that Session's Lead agent (a Session or Project tab only, never the Workspace agent's tab, a Worker or a raw pane) |
+| GET | `/api/closed-sessions/:id/content` | A closed Session's transcript, read-only. Reopening it is not on the LAN: the phone asks the Workspace agent |
 | GET | `/api/workspaces/:id/logo` | The Workspace's logo PNG (the row icon in the phone's Workspace list) |
 | GET | `/api/artifacts?workspace=` | `Artifact[]` |
 | GET | `/api/artifacts/:id` and `/api/artifacts/:id/<file>` | An artifact's page and files, under its CSP. The file part is plain segments only: no `.`/`..`, no dotfile, no encoded `.`, `/` or `\` (else 404 before the API). |
-| GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt, scope}` for the calling token |
+| GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt, scope, push}` for the calling token |
+| POST | `/api/lan/push` `LanPushRequest` `{token?, environment?, muted?}` | LAN only, answered by the LAN app (never the API router), about the calling device only: its APNs device token (hex; `null` forgets it), which gateway it is for (`sandbox` / `production`), and its mute switch. Only the fields sent change. → `LanPush` `{registered, muted, configured}`; 400 on a malformed field. A token another pairing of the same phone had moves to this one. |
 | GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
 | POST | `/api/workspaces` `{root}` | Opens a Workspace on an existing git repo under home (checks above; never clones or creates) |
 | GET | `/api/workspaces/:id/attention` | "Needs you" for one Workspace: `AttentionItem[]` (404 for an unknown id). Live through the SSE `attention` event. Its writes (`/api/attention/dismiss`, `/api/attention/merge`, answering a prompt) are not on the LAN. |
 | POST | `/api/attention/outcome` `{id, decision, note?}` | A decision on a delivered plan/ops/answer card (Approve / Request changes, Done / Retry, Got it), as on the Mac. Also Got it on a chat answer card (`outcome:<id>`, or `answers:<id>` for a folded burst). A decision card's quick reply is a plain message to the Workspace agent (above), not a new route. |
-| GET | `/api/media?path=` | A local image or video, under the same rule as on localhost (data dir or `/tmp/claude-*` only). Read-only. |
+| GET | `/api/media?path=` | A local image or video, under the same rule as on localhost (data dir, `/tmp/claude-*`, or an image under the worktree and screenshot roots). Read-only. |
 | GET | `/api/standups[?workspaceId=]` | The agents' standups (`Standup[]`, the Overview page). Read-only; live through the SSE `standups` event. |
 | GET | `/api/server` | `ServerInfo`: which server this is (`id` stable across restarts and IP changes). Read-only. |
 
-The three writes are a message to the Workspace agent, opening a Workspace on a repo that already exists under the
-Mac user's home, and a decision on a delivered outcome (which passes the user's note to its Session, as a chat message
-would). Not on the LAN: closing, merging, discarding, spawning Sessions, typing into agents, keys, approvals, the
+The five writes are a message to the Workspace agent, a message to a Session's Lead agent (approved by the user for the
+todo list's Session page; scoped to a Session or Project tab's Lead pane), opening a Workspace on a repo that already
+exists under the Mac user's home, a decision on a delivered outcome (which passes the user's note to its Session, as a
+chat message would), and the calling device's own push settings. Not on the LAN: closing, merging, discarding, spawning
+or reopening Sessions, typing into any other pane (`/agents/:paneId/*`, `/orchestrators/:id/message`), keys, approvals, the
 playbook, the PA, MCP routes (publishing artifacts included), and every `/api/lan` management route below (for a
 phone token; a full-scope token reaches these, see "Device scopes").
 

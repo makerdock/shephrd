@@ -51,7 +51,8 @@ runtime code. The Swift mirror is `mac/…/Models/RichUI.swift`, with `Ui`-prefi
 
 Phone access over the same Wi-Fi (docs/API.md "Phone access (LAN)"), re-exported from `index.ts`: `LanStatus` (`GET /api/lan`,
 localhost only; `remote: LanRemote` `{host, hostnames}` for a server on a remote box over Tailscale), `LanDevice`, `LanPairing` (`code`, `expiresAt`, `link`: the QR code's `shephrd-mobile://pair?url&code&fp`),
-`LanSettingsRequest`, `LanPairRequest` / `LanPairResponse` (`POST /lan/pair` on the LAN listener), `LanMe`. Device scopes:
+`LanSettingsRequest`, `LanPairRequest` / `LanPairResponse` (`POST /lan/pair` on the LAN listener), `LanMe` (with `push`),
+`LanPushRequest` / `LanPush` (`POST /api/lan/push`: the device's APNs token, gateway and mute switch). Device scopes:
 `LanScope` (`'phone' | 'full'`) on `LanDevice`, `LanPairing`, `LanPairResponse` and `LanMe`, and `LanPairingRequest {scope?}`
 (`POST /api/lan/pairing`); Swift keeps `scope` as an optional string (`LanScope.phone` / `.full`, nil from an older server). The Swift mirror is
 `mac/…/Models/Lan.swift`, compiled into both the Mac app and the iOS app. `LanPairing.link` is `shephrd-mobile://pair?url&code&fp&name`
@@ -131,10 +132,10 @@ thumbnails off the main thread).
 Chat cards (docs/API.md "Chat cards"), types in `shephrd.ts`: `ChatCard` (on `RequestRecord.chat` and
 `AttentionItem.chat`: `kind` `answer` | `decision`, `question`, `refs`, `anchor`, and for a decision `choices`,
 `context`, `chosen`), `ChatRef` (a PR, Session, artifact or link chip), `ChatAnchor` (the chat pane, time and message a
-card links back to), `ChatChoice` (a quick reply: `key`, `label`, `reply?`), `AttentionGroupEntry` (one answer folded
+card links back to), `ChatChoice` (a quick reply: `key`, `label`, `reply?`, `description?`, `recommended?`), `DecisionChoiceInput` (a choice as an agent sends it), `MessageDecision` (`ChatMessage.decision`: a decision's buttons under the message that asked it, `open` / `chosen`), `AttentionGroupEntry` (one answer folded
 into `AttentionItem.group`), and the tool bodies `AnswerQuestionRequest` / `AskDecisionRequest`. Swift mirrors in
 `Wire.swift`: `ChatQuestion` (= `ChatCard`; Swift's `ChatCard` is the chat's inline card), `ChatCardRef` (= `ChatRef`;
-Swift's `ChatRef` is a chat chip), `ChatAnchor`, `ChatChoice`, `AttentionGroupEntry`, plus `AttentionItem.chatReply`.
+Swift's `ChatRef` is a chat chip), `ChatAnchor`, `ChatChoice`, `MessageDecision` (with `reply(_:)`), `AttentionGroupEntry`, plus `AttentionItem.chatReply`.
 
 ## artifacts.ts
 
@@ -145,3 +146,7 @@ HTML artifacts (docs/API.md "Artifacts"), re-exported from `index.ts`: `Artifact
 `publish_artifact` body: `path` or `content`, `title`, `kind?`, `format?`, `summary?`, `id?` to republish, `cwd?`) and
 `PublishArtifactResult`. `ShephrdEvent` gained `artifact` `{artifact}`. Swift mirrors (`Artifact`, `ArtifactKind`,
 `ArtifactFormat`, `ServerEvent.artifact`) are in `mac/…/Models/Wire.swift`, also compiled into `mobile/`.
+
+Needs-you notifications (docs/API.md "Needs-you notifications"): `AttentionNotification` (`cardId`, `workspaceId`, `kind`,
+`title`, `body`, `orchestratorId`, `at`) in `shephrd.ts`, and `ShephrdEvent` gained `notify` `{notification}`. Swift
+mirrors: `AttentionNotification` and `ServerEvent.notify` in `Wire.swift`; `LanPush` / `LanPushRequest` in `Lan.swift`.
