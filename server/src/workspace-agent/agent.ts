@@ -19,6 +19,7 @@ import { imageBlocks } from '../tabs/new-tab.ts';
 import { effectivePlaybook, fingerprintOf } from '../playbook/store.ts';
 import { playbookTurnBlock, userPlaybookSection } from '../playbook/compose.ts';
 import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
+import { redact } from '../redact.ts';
 
 /**
  * The Workspace agent: one headless Claude Code session per Workspace, run by the Shephrd server through the Claude
@@ -170,7 +171,7 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
   }
 }
 
-const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] });
+const text = (s: string) => ({ content: [{ type: 'text' as const, text: redact(s) }] });
 
 export class WorkspaceAgent {
   readonly workspaceId: string;
@@ -311,7 +312,7 @@ export class WorkspaceAgent {
       return; // a Workspace with no folder has no agent
     }
     this.state.queued++;
-    this.inbox!.push({ type: 'user', message: { role: 'user', content: `[${tag}] ${message}` }, parent_tool_use_id: null, priority: 'later' });
+    this.inbox!.push({ type: 'user', message: { role: 'user', content: `[${tag}] ${redact(message)}` }, parent_tool_use_id: null, priority: 'later' });
     this.set({});
   }
 
@@ -435,7 +436,7 @@ export class WorkspaceAgent {
       lines.push('', playbook.text);
       this.playbookSeen = playbook.fingerprint;
     }
-    return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit' as const, additionalContext: lines.join('\n') } };
+    return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit' as const, additionalContext: redact(lines.join('\n')) } };
   }
 
   // ---- Tools --------------------------------------------------------------------------------

@@ -2,6 +2,7 @@ import type { Agent, AgentStatus, Orchestrator, SpawnedAgent } from '@shephrd/sh
 import type { Fleet } from '../fleet.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { linkPr, remember, requestForSession } from './ledger.ts';
+import { redact } from '../redact.ts';
 import { asksUser, stillRunning } from './phase.ts';
 import { prInScope, refWorkspace, workspaceRepos } from './scope.ts';
 
@@ -31,7 +32,9 @@ export type Note = (workspaceId: string, ref: string, fact: string) => void;
 export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
   const batches = new Map<string, { facts: string[]; timer: NodeJS.Timeout }>();
 
-  const note: Note = (workspaceId, ref, fact) => {
+  const note: Note = (workspaceId, ref, raw) => {
+    // Facts quote replies and commands: redact before they are batched, remembered or reported.
+    const fact = redact(raw);
     const owner = refWorkspace(ref);
     if (owner && owner !== workspaceId) {
       console.warn(`[reports] dropped a fact about ${ref} routed to Workspace ${workspaceId}`);

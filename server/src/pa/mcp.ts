@@ -1,4 +1,5 @@
 import readline from 'node:readline';
+import { redact } from '../redact.ts';
 
 /**
  * Shephrd's tools for the PA, as a stdio MCP server. acpx starts it inside the PA's session (`--mcp-config`,
@@ -136,7 +137,7 @@ async function handle(req: Request): Promise<unknown> {
         const out = (await tool.call(req.params?.arguments ?? {})) as { paneId?: string; text?: unknown };
         // A pane's screen reads best as itself; everything else as compact JSON.
         const text = typeof out.text === 'string' && out.paneId ? `Pane ${out.paneId}, last lines:\n${out.text}` : JSON.stringify(out);
-        return { content: [{ type: 'text', text }] };
+        return { content: [{ type: 'text', text: redact(text) }] };
       } catch (err) {
         // A tool failure is a result the model reads, not a protocol error.
         return { content: [{ type: 'text', text: (err as Error).message }], isError: true };
