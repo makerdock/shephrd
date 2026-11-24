@@ -122,10 +122,10 @@ thumbnails off the main thread).
 Chat cards (docs/API.md "Chat cards"), types in `shephrd.ts`: `ChatCard` (on `RequestRecord.chat` and
 `AttentionItem.chat`: `kind` `answer` | `decision`, `question`, `refs`, `anchor`, and for a decision `choices`,
 `context`, `chosen`), `ChatRef` (a PR, Session, artifact or link chip), `ChatAnchor` (the chat pane, time and message a
-card links back to), `ChatChoice` (a quick reply: `key`, `label`, `reply?`), `AttentionGroupEntry` (one answer folded
+card links back to), `ChatChoice` (a quick reply: `key`, `label`, `reply?`, `description?`, `recommended?`), `DecisionChoiceInput` (a choice as an agent sends it), `MessageDecision` (`ChatMessage.decision`: a decision's buttons under the message that asked it, `open` / `chosen`), `AttentionGroupEntry` (one answer folded
 into `AttentionItem.group`), and the tool bodies `AnswerQuestionRequest` / `AskDecisionRequest`. Swift mirrors in
 `Wire.swift`: `ChatQuestion` (= `ChatCard`; Swift's `ChatCard` is the chat's inline card), `ChatCardRef` (= `ChatRef`;
-Swift's `ChatRef` is a chat chip), `ChatAnchor`, `ChatChoice`, `AttentionGroupEntry`, plus `AttentionItem.chatReply`.
+Swift's `ChatRef` is a chat chip), `ChatAnchor`, `ChatChoice`, `MessageDecision` (with `reply(_:)`), `AttentionGroupEntry`, plus `AttentionItem.chatReply`.
 
 ## artifacts.ts
 

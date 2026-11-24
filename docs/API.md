@@ -60,9 +60,9 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | POST | `/attention/merge` `{id}` | `gh pr merge --squash` the item's PR (you clicked Merge). Refused (error) when the PR is not in the Workspace's own repo (`scope.ts`; a Workspace with no GitHub remote owns no PR). Items only ever list PRs in that repo. |
 | GET | `/standups[?workspaceId=]` | The Overview page's standups: `Standup[]`, one per active agent (each Workspace agent that has started, and each live Project/Session) across every Workspace (or one; 404 for an unknown id), waiting-on-you first, then most recently active. Each card: `done` (since the last standup, i.e. the last 24 h), `doing`, `blocked` (or null), plus `name`, `branch`, `status`, `needsYou`, `prs` (only the Workspace's own repo), `lastActiveAt`, `generatedAt`, `source` (`model` / `facts`). Built from facts the server has (plan todos and their `completedAt`, reports, PRs, Needs you, activity, the last reply) and summarised by one Haiku turn; cached per agent by a fingerprint of those facts and rewritten only when they change (at most every 2 min) or every 30 min. The request waits up to 8 s for rewrites, then answers with the stale or facts-only words; finished rewrites go out as SSE `standups` `{workspaceId, standups}` (that Workspace's whole list). A failed model call stores a facts-only card (`source: 'facts'`). Scoped: a Workspace's cards use only its own agents and repo. Secrets are redacted (`redact.ts`) in the facts, the model's prompt and every card served. Also on the LAN (read-only). |
 | GET | `/prs?url=<pr url>&url=…` | PR status for the chat's PR cards and chips: `AttentionPr[]` (title, repo, state, `checks` + `checkCounts`, `mergeable`, `reviewDecision`, `head` → `base`, +/−, author, `updatedAt`). Answered from the same cached `gh pr view` (90 s) the Needs-you feed refreshes every minute, so it never polls GitHub on its own. Only `https://github.com/<owner>/<repo>/pull/<n>` URLs are read (max 20); unknown or unreadable PRs are left out. |
-| POST | `/mcp/report` `{status, summary, needs?}` | Session-side: report to the Workspace agent (`X-Shephrd-Pane`). `status: 'delivered'` hands over a plan/ops/answer outcome (see "Session outcomes"): plus `outcome?`, `artifactId?`, `path?`, `content?`, `link?`, `details?`, `command?`. Checked against the Session's declared outcome (400 with what to fix); a `path` or `content` is published as an artifact; stored as `RequestRecord.delivery`. Any status also takes `media` (`MediaInput[]`, max 20): QA screenshots and recordings as a `path` in the agent's checkout or scratch dir (copied into `<dataDir>/media/`) or an `https` `url`. They are kept on `RequestRecord.media` and on the delivery. Entries that can't be used are skipped and listed in `mediaSkipped`; the report still goes. |
+| POST | `/mcp/report` `{status, summary, needs?, question?, choices?}` | Session-side: report to the Workspace agent (`X-Shephrd-Pane`). `choices` (`DecisionChoiceInput[]`, max 4) with `question` (default `needs`, else `summary`) also records a decision anchored on the Session's pane: a Needs-you card and buttons under its message in its chat (see "Chat cards"); → adds `decision: "ask:<requestId>"`. Bad choices are refused (400) before anything else is saved. `status: 'delivered'` hands over a plan/ops/answer outcome (see "Session outcomes"): plus `outcome?`, `artifactId?`, `path?`, `content?`, `link?`, `details?`, `command?`. Checked against the Session's declared outcome (400 with what to fix); a `path` or `content` is published as an artifact; stored as `RequestRecord.delivery`. Any status also takes `media` (`MediaInput[]`, max 20): QA screenshots and recordings as a `path` in the agent's checkout or scratch dir (copied into `<dataDir>/media/`) or an `https` `url`. They are kept on `RequestRecord.media` and on the delivery. Entries that can't be used are skipped and listed in `mediaSkipped`; the report still goes. |
 | POST | `/mcp/answer` `{question, answer, refs?}` | Workspace agent in a herdr tab: `answer_question` (`AnswerQuestionRequest`; 403 for a Project agent or Worker). Records a delivered `answer` request with no Session and its card. → `{ok, requestId, card, refs}`. See "Chat cards". |
-| POST | `/mcp/decision` `{question, context?, choices?, refs?}` | Workspace agent in a herdr tab: `ask_decision` (`AskDecisionRequest`; at most 4 choices). A request in `review` and its decision card; the same question again updates it (`updated: true`). → `{ok, requestId, card, refs}`. |
+| POST | `/mcp/decision` `{question, context?, choices?, refs?}` | Workspace agent in a herdr tab: `ask_decision` (`AskDecisionRequest`; at most 4 choices, `recommended` one moved first). A request in `review` and its decision card; the same question again updates it (`updated: true`). → `{ok, requestId, card, refs}`. |
 | POST | `/mcp/routines` `{title, prUrl? \| question?, everyMin?, hours?}` | Project agent's `add_routine`: a check on its own Project; when true the Workspace agent is pinged. `{id, everyMin, expiresAt}`. |
 | GET | `/workspaces/:id/routines` | `Routine[]`, newest first (active and finished). |
 | POST | `/hooks/claude` `{event, tool?, input?, output?, prompt?, message?}` | The shephrd Claude Code plugin's activity hook (`X-Shephrd-Pane`). `{ok, known}`. |
@@ -331,7 +331,7 @@ expected) and decides what done means (`server/src/workspace-agent/outcomes.ts`)
 Same-origin URLs (`/api/media?path=`, `/api/artifacts/…`) are fetched from the server, with the token on the LAN.
 `https://` URLs load directly. The apps show three thumbnails and "+N"; a click or tap opens a full-size viewer.
 
-### Chat cards: questions answered and decisions asked in the Workspace agent's chat
+### Chat cards: questions answered and decisions asked in an agent's chat
 
 So answers don't scroll away in a long chat, the Workspace agent tracks them as requests with no Session
 (`RequestRecord.chat`, a `ChatCard`; `server/src/workspace-agent/chat-cards.ts` and `chat-ask.ts`). The headless agent
@@ -342,6 +342,7 @@ has the tools `answer_question` and `ask_decision`. A herdr-tab Workspace agent 
 |---|---|---|
 | `answer_question {question, answer, refs?}` | outcome `answer`, status `done`, `delivery.summary` = the answer | `answer` (`outcome:<requestId>`): the question as title, the answer, ref chips, Show in chat; Got it = `POST /attention/outcome` `acknowledge` |
 | `ask_decision {question, context?, choices?, refs?}` | status `review`, `chat.choices` (keys `c1`…) | `approval` (`ask:<requestId>`): the context, ref chips, one button per choice (`options`), Show in chat |
+| A Session's `report_to_workspace {…, question?, choices}` | the same decision, anchored on the Session's pane | the same `approval` card, owned by the Session ("<Session> asks you to decide") |
 
 - **Refs** (`ChatRef`): the ones passed, then PR URLs, `#24` (in the Workspace's repo), `art-…` ids and Session names
   found in the text. Deduped, max 8.
@@ -355,6 +356,18 @@ has the tools `answer_question` and `ask_decision`. A herdr-tab Workspace agent 
   `chat.chosen` and marks the request `done`. An untagged message that is exactly one choice ("merge") does the same.
   `update_request` to `done`/`cancelled` or Dismiss also clears the card. The phone needs no new route: it sends the
   same message through the allowlisted `/api/workspaces/:id/agent/messages`.
+- **Choices** (`ChatChoice`): `label`, `reply?`, `description?`, `recommended?`. The first choice marked `recommended` is
+  moved first (keys follow the final order); its `description` is the one-line reason.
+- **Buttons in the chat** (`ChatMessage.decision`, a `MessageDecision {requestId, card, question, choices, chosen,
+  open}`): the server attaches each decision with choices to the message that asked it (the message holding the
+  `ask_decision` / `report_to_workspace` call nearest the anchor's time; `chat-decisions.ts`), on every transcript read
+  (`GET /agents/:paneId/content`, `GET /workspaces/:id/agent`) and on the `messages` stream. When the request changes
+  (asked, picked, closed) the message is sent again as a `messages` event, so the buttons appear and collapse (`open:
+  false`, `chosen` = the key, `reply` for own words, null when closed) without a reload. A button sends the same Reply
+  text as the card's, to the chat it is in. An untagged typed choice only answers a decision asked in the chat it was
+  sent to (a "merge" to the Workspace agent never answers a Session's question); a tagged reply answers its card
+  anywhere. The phone shows the buttons in the Workspace agent's chat (the only chat it has); a Session's decision on
+  the phone's Needs-you card still opens its project.
 - Chat requests are read with their own query (`listChatRequests`), so a run of answers never pushes a Session's
   request out of the feed's window.
 

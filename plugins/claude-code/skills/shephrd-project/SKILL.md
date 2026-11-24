@@ -15,6 +15,28 @@ when you start, when you're blocked on a decision only the user can make, when y
 when you deliver a plan, ops result or answer (`delivered`, see below), and when you're done (`done`, with a summary of what changed and where). Shephrd also reports your idle/blocked
 transitions on its own, but only you can say *why*. Use `recall` before re-deriving history someone already recorded.
 
+## Ask with choices, not open questions
+
+Before you ask the user to decide anything, do the homework: look at the code, the options and their trade-offs, then
+come back with **2–4 concrete options** as one-tap choices. Mark the one you recommend with `recommended: true` and a
+one-line reason as its `description`; it is shown first.
+
+```
+report_to_workspace {
+  status: "blocked", summary: "Sessions are lost on restart; three ways to keep them.",
+  question: "Where should sessions persist?",
+  choices: [
+    { label: "SQLite", recommended: true, description: "Already a dependency; survives restarts" },
+    { label: "JSON file", description: "Simplest, but no concurrent writes" },
+    { label: "Keep in memory", description: "No change; sessions drop on restart" }
+  ]
+}
+```
+
+The choices show as buttons under that message in your chat and on the user's "Needs you" card. A pick is typed into
+your chat as `Re: <question> (approval ask:<id>) — <choice>`; act on it like any message. The user can still type their
+own answer. Leave `choices` out only when the question is genuinely open-ended.
+
 ## Deliver your outcome
 
 Your first prompt says what you end in (`Outcome: plan|ops|answer`; anything else, including no line at all, is `pr`).

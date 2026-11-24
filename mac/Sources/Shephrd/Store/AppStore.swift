@@ -107,6 +107,8 @@ final class AppStore {
     var replyTo: [String: AttentionItem] = [:]
     /// Per chat pane: the message a chat card's "Show in chat" asked to scroll to (`ChatCardViews.swift`).
     var chatFocus: [String: ChatFocus] = [:]
+    /// A choice picked under a chat message, by decision request id, until the server's copy shows it (`DecisionButtons`).
+    var decisionPicks: [String: String] = [:]
     /// The Workspace agent's approval answer in flight.
     var answeringApproval: Set<String> = []
     /// Text a suggestion chip puts in a pane's composer.

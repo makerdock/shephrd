@@ -158,9 +158,9 @@ export function apiRouter(fleet: Fleet) {
     if (!fleet.channel(req.params.paneId) && !fleet.herdrAgent(req.params.paneId)) return void res.status(404).json({ error: 'agent not found' });
     try {
       await promptAgent(req.params.paneId, text);
-      // A reply to a herdr Workspace agent can answer one of its decision cards (chat-ask.ts).
+      // A reply to a herdr Workspace agent or a Session can answer a decision it asked (chat-ask.ts).
       const lead = fleet.orchestratorOf(req.params.paneId);
-      if (lead?.level === 'workspace' && lead.leadPaneId === req.params.paneId) replyToDecision(fleet, lead.workspaceId, text);
+      if (lead) replyToDecision(fleet, lead.workspaceId, text, req.params.paneId);
       actedOn(req.params.paneId);
       cloudActed(req.params.paneId);
       res.json({ ok: true });

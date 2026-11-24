@@ -470,13 +470,15 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     var rich: [RichSegment]?
     /// The Workspace agent's acknowledgment of a message you sent (its chat only). See `MessageAck`.
     var ack: MessageAck?
+    /// The decision this message asked the user for: its choices render as buttons under the bubble. See `MessageDecision`.
+    var decision: MessageDecision?
 
-    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, ack }
+    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, ack, decision }
 
     init(id: String, role: ChatRole, text: String, ts: Double, tools: [ToolCall]? = nil, prUrl: String? = nil,
-         rich: [RichSegment]? = nil, ack: MessageAck? = nil) {
+         rich: [RichSegment]? = nil, ack: MessageAck? = nil, decision: MessageDecision? = nil) {
         self.id = id; self.role = role; self.text = text; self.ts = ts
-        self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.ack = ack
+        self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.ack = ack; self.decision = decision
     }
 
     init(from decoder: Decoder) throws {
@@ -490,6 +492,29 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
         rich = try c.decodeIfPresent([RichSegment].self, forKey: .rich)
         // An ack this build can't read must never cost the message itself.
         ack = (try? c.decodeIfPresent(MessageAck.self, forKey: .ack)) ?? nil
+        // Same for a decision: the message still shows, just without its buttons.
+        decision = (try? c.decodeIfPresent(MessageDecision.self, forKey: .decision)) ?? nil
+    }
+}
+
+/// A decision attached to the chat message that asked it (`MessageDecision` in packages/shared): its choices are buttons
+/// under the bubble. A button sends `reply` (the tagged Reply format the server matches) to the same chat. `open` is
+/// false once it was picked (`chosen` is the choice's key), answered in other words (`chosen == "reply"`) or closed.
+struct MessageDecision: Codable, Hashable, Sendable {
+    var requestId: String
+    /// `ask:<requestId>`: the "Needs you" card, and the tag a reply carries.
+    var card: String
+    var question: String
+    @DefaultEmpty var choices: [ChatChoice] = []
+    var chosen: String?
+    var open: Bool
+
+    /// The choice the user picked, if they picked one of the buttons.
+    var picked: ChatChoice? { chosen.flatMap { key in choices.first { $0.key == key } } }
+
+    /// What a button sends: the Reply format the server resolves the decision (and its card) from (chat-cards.ts `matchReply`).
+    func reply(_ choice: ChatChoice) -> String {
+        "Re: \(question) (approval \(card)) — \(choice.reply ?? choice.label)"
     }
 }
 
@@ -745,12 +770,16 @@ struct ChatAnchor: Codable, Hashable, Sendable {
     var messageId: String?
 }
 
-/// One quick-reply button on a decision card. `reply` is what it sends in chat (default: `label`).
+/// One quick-reply button on a decision card and under its chat message. `reply` is what it sends in chat (default:
+/// `label`). `recommended`: the agent's pick (first), with its reason in `description`.
 struct ChatChoice: Codable, Hashable, Sendable {
     var key: String
     var label: String
     var reply: String?
     var description: String?
+    var recommended: Bool?
+
+    var isRecommended: Bool { recommended == true }
 }
 
 /// A question from the Workspace agent's chat (`ChatCard` in packages/shared; `ChatQuestion` here, `ChatCard` is the chat's inline card): an `answer` it gave, or a `decision` it asked for.

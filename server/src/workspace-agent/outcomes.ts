@@ -35,6 +35,13 @@ const DELIVER_LINE: Record<SessionOutcome, string> = {
   answer: 'and when the answer is ready (status `delivered`, the answer in `summary`)',
 };
 
+/**
+ * How a Session asks the user to decide something: researched options as one-tap choices (`report_to_workspace`
+ * `choices`), the recommended one marked. They show as buttons under its message and on the user's "Needs you" card.
+ */
+export const DECISION_LINE =
+  'Before you ask the user to decide something, research it: come back with 2–4 concrete options, mark the one you recommend (`recommended: true`, with a one-line reason as its `description`), and send them as `choices` with the `question` on `report_to_workspace` (status `blocked`). The user picks with one tap; the pick arrives in your chat as `Re: <question> (approval ask:<id>) — <choice>`.';
+
 /** The footer for a Session in its own worktree. `pr` is the original wording. */
 export function outcomeFooter(outcome: SessionOutcome): string {
   return [
@@ -42,6 +49,7 @@ export function outcomeFooter(outcome: SessionOutcome): string {
     '---',
     'You are a Session started by the Workspace agent in Shephrd, in your own git worktree and branch. Work only here; never touch main or the primary checkout.',
     `Report back with the shephrd MCP tool \`report_to_workspace\` (if you have it) when you start, when you are blocked on a decision, ${DELIVER_LINE[outcome]}. Shephrd also tells the Workspace agent when you go idle or blocked.`,
+    DECISION_LINE,
     outcome === 'pr'
       ? 'When the work is delivered, end with a short summary of what changed and where (branch, PR).'
       : `Done for you means delivered, not merged: no PR is expected${outcome === 'ops' ? ' unless the work needed a code change' : ''}. End with a short summary of what you delivered.`,

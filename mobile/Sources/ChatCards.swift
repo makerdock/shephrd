@@ -99,3 +99,50 @@ struct ChatDecisionRowDetail: View {
         }
     }
 }
+
+/// The choices a Workspace agent message asks you to pick from (`ChatMessage.decision`), as buttons under it: the
+/// recommended one first and filled, with its reason underneath. A tap sends it (`MobileStore.pick`), and the row
+/// collapses to the pick, here and on the Mac; a pick on a card collapses it too. Typing your own answer still works.
+struct DecisionChoices: View {
+    @Environment(MobileStore.self) private var store
+    let decision: MessageDecision
+    let workspaceId: String
+    var showQuestion = false
+
+    var body: some View {
+        let local = store.decisionPicks[decision.requestId]
+        let chosen = decision.open ? local : decision.chosen ?? local
+        VStack(alignment: .leading, spacing: 8) {
+            if showQuestion {
+                Text(decision.question).font(.callout.weight(.semibold)).foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let chosen {
+                Label(chosen == "reply" ? "Answered in your own words" : decision.choices.first { $0.key == chosen }?.label ?? "Answered",
+                      systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    .padding(.horizontal, 12).frame(minHeight: 32)
+                    .background(Theme.surface2, in: Capsule())
+            } else if decision.open {
+                // Stacked on a phone: labels stay whole and every button is an easy target.
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(decision.choices, id: \.key) { c in
+                        Button {
+                            Task { await store.pick(c, in: decision, workspaceId: workspaceId) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if c.isRecommended { Image(systemName: "star.fill").font(.caption) }
+                                Text(c.label)
+                            }
+                        }
+                        .buttonStyle(CapsuleButtonStyle(filled: c.isRecommended, height: 34))
+                        .accessibilityHint(c.isRecommended ? "Recommended" : "")
+                    }
+                }
+                if let why = decision.choices.first(where: \.isRecommended)?.description {
+                    Label(why, systemImage: "star").font(.footnote).foregroundStyle(Theme.text3)
+                }
+            }
+        }
+    }
+}
