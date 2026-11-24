@@ -172,8 +172,8 @@ final class CallController: ObservableObject, Identifiable {
 
     static let noKeyMessage = "Calls need an OpenAI API key. A ChatGPT plan doesn't include API use: add a key from an OpenAI Platform account with prepaid credits."
 
-    /// One plain sentence for a failed `POST /api/calls`: the no-key copy, the server's `CallError.message`, or a
-    /// generic line. Never a status code, a body dump or anything that looks like a key.
+    /// One plain sentence for a failed `POST /api/calls`: the no-key copy, the server's `CallError.message` (a `budget`
+    /// refusal's "Today's call budget is used up…" shows as is), or a generic line. Never a status code, a body dump or anything that looks like a key.
     static func startErrorMessage(_ error: Error) -> String {
         if case APIClient.APIError.http(_, let body) = error,
            let data = body.data(using: .utf8),

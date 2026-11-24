@@ -65,10 +65,14 @@ final class CallController: Identifiable {
     @ObservationIgnored private var endRequested = false
     @ObservationIgnored private let router = CallAudioRouter()
 
-    init(workspaceId: String, workspaceName: String, client: LanClient?) {
+    /// What the call is about (a Needs-you card's title, from the notification's "Call about this"): the call opens there.
+    @ObservationIgnored private var topic: String?
+
+    init(workspaceId: String, workspaceName: String, client: LanClient?, topic: String? = nil) {
         self.workspaceId = workspaceId
         self.workspaceName = workspaceName
         self.client = client
+        self.topic = topic
         isDemo = false
         usesCallKit = true
     }
@@ -105,7 +109,7 @@ final class CallController: Identifiable {
         guard await startCallKit(), stage == .starting else { return }
         let session: CallSession
         do {
-            session = try await client.startCall(workspaceId: workspaceId)
+            session = try await client.startCall(workspaceId: workspaceId, topic: topic)
         } catch {
             failBeforeLive(Self.message(for: error))
             return
@@ -339,6 +343,8 @@ final class CallController: Identifiable {
             case "no-key": return noKeyMessage
             case "provider-error": return "OpenAI couldn't start the call. Try again in a moment."
             case "not-found": return "That project isn't open on your Mac any more."
+            // Today's spend cap: the server's own plain sentence (how much, and how to raise it).
+            case "budget": return refused.error.message
             default: return "The Mac couldn't start the call. Try again in a moment."
             }
         }

@@ -604,7 +604,8 @@ SQLite?", "PR ready · Review …", "Blocked · …"), `body` one line. Each one
   clicking it opens `shephrd://attention?id=<cardId>&workspace=<id>`. Settings → General → "Notify me when something
   needs me" mutes that Mac. The app asks for permission on first run (only in the bundled `build/Shephrd.app`).
 - **iPhone:** an APNs push to every paired device that registered a token (`POST /api/lan/push`), isn't muted, revoked
-  or expired. Payload `{aps: {alert: {title, body}, sound, thread-id: workspaceId}, cardId, workspaceId}`,
+  or expired. Payload `{aps: {alert: {title, body}, sound, thread-id: workspaceId, category: "NEEDS_YOU"}, cardId, workspaceId}`
+  (the category carries the phone's "Call about this" action: a call with that Workspace, the alert title as its `topic`),
   `apns-collapse-id` = the card id (hashed past 64 bytes). A `BadDeviceToken` is retried once on the other gateway (and
   the device's gateway updated); a dead token (410, `Unregistered`, `BadDeviceToken` on both) is forgotten.
 
@@ -921,10 +922,22 @@ detection and `gpt-4o-mini-transcribe` input transcription (so the user's transc
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/api/calls` | `CallStartRequest` `{workspaceId}` | 201 `CallSession` (with `clientSecret`, `url` = `wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1`, `expiresAt`, `maxDurationSec` 1800, `rail`); `CallError` 503 `no-key`, 502 `provider-error`, 404 `not-found` |
+| POST | `/api/calls` | `CallStartRequest` `{workspaceId, topic?}` | 201 `CallSession` (with `clientSecret`, `url` = `wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1`, `expiresAt`, `maxDurationSec` 1800, `rail`); `CallError` 503 `no-key`, 502 `provider-error`, 404 `not-found`, 429 `budget` |
 | GET | `/api/calls/:id` | | `CallSession` without `clientSecret` (it is never stored); 404 `not-found` |
 | POST | `/api/calls/:id/tool` | `CallToolRequest` `{callId, name, arguments}` (the model's arguments JSON text as sent) | 200 `CallToolResult` `{output, action?}`, even when the tool failed or refused (the device sends `output` back as `function_call_output`); 404 unknown call, 410 `expired` (ended, or past the cap + 1 min) |
 | POST | `/api/calls/:id/end` | `CallEndRequest` `{transcript, reason?}` | `CallEndResult` `{ended: true, summaryPosted}`; a second end is a no-op (`summaryPosted: false`) |
+
+`topic` (optional, at most 300 characters, one line) is what the user called about, e.g. a Needs-you card's title from
+the iPhone notification's "Call about this": the instructions gain a "Why they called" section ("The user called about:
+…. Start there"), so the agent opens on it.
+
+**Daily spend cap**: each call's cost is estimated as its length (at most the 30-min cap) × $0.08/min
+(`CALL_USD_PER_MIN` in `server/src/calls/spend.ts`; no token counts reach the server, the audio flows device ↔ OpenAI).
+Today's total is the finished calls of the server's local day plus every open call so far. Once it reaches
+`SHEPHRD_CALL_DAILY_CAP_USD` (server env, else `~/.shephrd/.env`; default 5, read per start), `POST /api/calls` answers
+429 `{error: "budget", message: "Today's call budget is used up (about $5.02 of $5.00). It resets at midnight; raise
+SHEPHRD_CALL_DAILY_CAP_USD in ~/.shephrd/.env to allow more."}` before minting anything. The total is in memory: a server
+restart resets today's spend (a soft guard, not a bill). The Mac and the iPhone show the message as is.
 
 `rail` is the call screen's "On this call": `needsYou` (the Workspace's open Needs-you cards: `id`, `title`, `detail`)
 and `prs` (its open PRs, `StandupPr`). `action` on a tool result is what the rail adds with ✓ / ✗ (`CallAction`).
@@ -946,10 +959,10 @@ Every write needs `confirmed: true`; without it nothing happens and the model is
 for a spoken yes. `merge_pr` and `close_session` are not tools on a call. A session is matched by id, Lead pane, branch,
 request id or name (`findSession`), then by a name that contains the spoken words when exactly one does.
 
-**Ending**: the summary (duration, how it ended, what was done, the user's last lines, the last thing said; no model
+**Ending**: the summary (duration, how it ended, the estimated cost ("Estimated cost: $0.34."), what was done, the user's last lines, the last thing said; no model
 call) is posted into the Workspace agent chat so the text agent knows what was decided. A call with nothing said or
 done posts none. Calls live in memory, capped at 30 min; one usage line per call is logged
-(`[calls] call_… ended (user) after 4m12s · 3 tool calls · 1 action · workspace w1 · gpt-realtime-2.1`), and a call
+(`[calls] call_… ended (user) after 4m12s · 3 tool calls · 1 action · workspace w1 · gpt-realtime-2.1 · ~$0.34`), and a call
 nobody ended is dropped 30 min after its cap with an `abandoned` line.
 
 ## Phone access (LAN)

@@ -8,7 +8,7 @@ import { CallFailure, type Calls } from './calls.ts';
  * Workspace agent, Needs-you and standup facts the calls reuse) and on the phone's LAN allowlist (lan/app.ts):
  *
  * - `POST /calls` `CallStartRequest` → 201 `CallSession` (with its one-time `clientSecret`), or `CallError`
- *   503 `no-key`, 502 `provider-error`, 404 `not-found`.
+ *   503 `no-key`, 502 `provider-error`, 404 `not-found`, 429 `budget` (today's spend cap is reached).
  * - `GET /calls/:id` → the `CallSession` without `clientSecret`; 404 unknown.
  * - `POST /calls/:id/tool` `CallToolRequest` → 200 `CallToolResult` (even when the tool failed); 404 unknown, 410 ended.
  * - `POST /calls/:id/end` `CallEndRequest` → `CallEndResult`; 404 unknown.
@@ -31,7 +31,7 @@ export function callsRouter(calls: Calls) {
 
   r.post('/calls', async (req, res) => {
     try {
-      res.status(201).json(await calls.start(req.body?.workspaceId));
+      res.status(201).json(await calls.start(req.body?.workspaceId, req.body?.topic));
     } catch (err) {
       fail(res, err);
     }

@@ -65,6 +65,12 @@ final class CallControllerTests: XCTestCase {
         XCTAssertTrue(message.hasPrefix("OpenAI refused"))
     }
 
+    func testBudgetShowsTheServerSentencePlainly() {
+        let sentence = "Today's call budget is used up (about $5.02 of $5.00). It resets at midnight; raise SHEPHRD_CALL_DAILY_CAP_USD in ~/.shephrd/.env to allow more."
+        let body = #"{"error":"budget","message":"\#(sentence)"}"#
+        XCTAssertEqual(CallController.startErrorMessage(APIClient.APIError.http(status: 429, body: body)), sentence)
+    }
+
     func testUnknownErrorIsGeneric() {
         let message = CallController.startErrorMessage(APIClient.APIError.http(status: 500, body: "<html>stack trace</html>"))
         XCTAssertFalse(message.contains("stack"))

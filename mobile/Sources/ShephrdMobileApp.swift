@@ -3,7 +3,7 @@ import SwiftUI
 @main
 struct ShephrdMobileApp: App {
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
-    @State private var store = MobileStore()
+    @State private var store = MobileStore.shared
 
     var body: some Scene {
         WindowGroup {
@@ -15,6 +15,8 @@ struct ShephrdMobileApp: App {
                 .onAppear { pushDelegate.store = store }
                 // Once paired (again): ask for notifications and register with APNs (Push.swift).
                 .task(id: store.connection?.deviceId) { if store.connection != nil { await Push.start() } }
+                // Siri's "Call Shephrd about ‹Workspace›" learns the Workspace names (CallIntents.swift).
+                .onChange(of: store.workspaces.map(\.id)) { ShephrdShortcuts.updateAppShortcutParameters() }
         }
     }
 }
@@ -43,7 +45,7 @@ struct RootView: View {
             PairView()
         } else {
             // Keyed on the connection: switching servers starts the home over (selection, stacks, sheets).
-            ProjectsHome().id(store.serverGeneration).modifier(ArtifactViewerPresenter())
+            ProjectsHome().id(store.serverGeneration).modifier(ArtifactViewerPresenter()).modifier(CallPresenter())
         }
     }
 }

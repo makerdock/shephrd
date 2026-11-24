@@ -9,11 +9,12 @@ import type { AttentionItem, CallSession, Orchestrator, OutcomeDecisionKind, Pen
 import { redactDeep } from '../redact.ts';
 import { redactJsonBodies } from '../http/redact-out.ts';
 import type { StandupFacts, WorkspaceFacts } from '../workspace-agent/standups.ts';
-import { Calls, MAX_CALL_SEC, callSummary, type CallDeps } from './calls.ts';
+import { Calls, MAX_CALL_SEC, callSummary, cleanTopic, type CallDeps } from './calls.ts';
 import { callInstructions } from './context.ts';
 import { REALTIME_MODEL, REALTIME_VOICE, SECRET_TTL_SEC, mintBody, openaiKey, openaiProvider } from './openai.ts';
 import { ProviderError, type VoiceProvider } from './provider.ts';
 import { callsRouter } from './routes.ts';
+import { CALL_USD_PER_MIN, DEFAULT_DAILY_CAP_USD, callCostUsd, dailyCapUsd, dayKey } from './spend.ts';
 import { CALL_TOOLS, runTool } from './tools.ts';
 
 /** A fake key with a shape `redact.ts` would NOT catch on its own, so the tests prove the literal scrubbing too. */
@@ -156,7 +157,7 @@ function fakeProvider(spy: Spy, fail: Error | null = null): VoiceProvider {
   };
 }
 
-function setup(opts: { key?: string | null; provider?: (spy: Spy) => VoiceProvider; clock?: { t: number }; failSend?: boolean } = {}) {
+function setup(opts: { key?: string | null; provider?: (spy: Spy) => VoiceProvider; clock?: { t: number }; failSend?: boolean; cap?: number } = {}) {
   const spy: Spy = { sent: [], agentMessages: [], prompts: [], decisions: [], logs: [], mints: [] };
   const clock = opts.clock ?? { t: 1_000_000 };
   const deps: CallDeps = {
@@ -181,6 +182,8 @@ function setup(opts: { key?: string | null; provider?: (spy: Spy) => VoiceProvid
     apiKey: () => (opts.key === undefined ? KEY : opts.key),
     provider: (opts.provider ?? ((s) => fakeProvider(s)))(spy),
     now: () => clock.t,
+    // Never the real env file in tests.
+    dailyCapUsd: () => opts.cap ?? DEFAULT_DAILY_CAP_USD,
     log: (l) => spy.logs.push(l),
   };
   return { calls: new Calls(deps), deps, spy, clock };
@@ -573,5 +576,88 @@ describe('calls: routes', () => {
     assert.ok(all.length > 0);
     assert.ok(!all.includes(KEY), 'the fake key leaked');
     assert.ok(spy.mints.every((m) => !m.instructions.includes(KEY)), 'nor into the instructions');
+  });
+});
+
+// ---- the opening topic and the daily spend cap -------------------------------------------------------------------
+
+describe('calls: opening topic', () => {
+  it('a topic goes into the instructions; none leaves them as before', async () => {
+    const { calls, spy } = setup();
+    await calls.start('w1', 'Billing fix: Which approach?');
+    assert.match(spy.mints[0]!.instructions, /The user called about: Billing fix: Which approach\?\. Start there/);
+    await calls.start('w1');
+    assert.ok(!/called about/.test(spy.mints[1]!.instructions));
+    await calls.start('w1', '   ');
+    assert.ok(!/called about/.test(spy.mints[2]!.instructions), 'a blank topic is no topic');
+  });
+
+  it('a topic is one bounded, redacted line; non-strings are ignored', () => {
+    assert.equal(cleanTopic('  Deploy\n failed  twice '), 'Deploy failed twice');
+    assert.equal(cleanTopic(42), null);
+    assert.equal(cleanTopic(undefined), null);
+    assert.ok(cleanTopic('x'.repeat(1000))!.length <= 300);
+  });
+});
+
+describe('calls: daily spend cap', () => {
+  it('the estimate is length × the per-minute rate; the cap reads SHEPHRD_CALL_DAILY_CAP_USD, else $5', () => {
+    assert.equal(callCostUsd(10 * 60_000), 10 * CALL_USD_PER_MIN);
+    assert.equal(callCostUsd(-5), 0);
+    const noFile = { SHEPHRD_ENV_FILE: path.join(os.tmpdir(), 'shephrd-no-such-env-file') };
+    assert.equal(dailyCapUsd({ ...noFile }), 5);
+    assert.equal(dailyCapUsd({ ...noFile, SHEPHRD_CALL_DAILY_CAP_USD: '2.5' }), 2.5);
+    assert.equal(dailyCapUsd({ ...noFile, SHEPHRD_CALL_DAILY_CAP_USD: 'lots' }), 5);
+    assert.equal(dailyCapUsd({ ...noFile, SHEPHRD_CALL_DAILY_CAP_USD: '-1' }), 5);
+  });
+
+  it('past the cap POST /calls refuses with 429 budget and a plain message, before minting', async () => {
+    // $1 cap: 12.5 min at $0.08/min. Local noon, so the day doesn't roll over mid-test.
+    const noon = new Date(2026, 10, 24, 12).getTime();
+    const clock = { t: noon };
+    const { calls, spy } = setup({ clock, cap: 1 });
+    const a = await calls.start('w1');
+    clock.t += 10 * 60_000;
+    await calls.end(a.id, { transcript: [{ who: 'user', text: 'hi', at: 1 }] });
+    assert.ok(Math.abs(calls.spentToday() - 0.8) < 1e-9);
+    assert.match(spy.agentMessages.at(-1)!.text, /Estimated cost: \$0\.80\./, 'the summary carries the cost');
+    assert.ok(spy.logs.some((l) => l.includes(`${a.id} ended`) && l.endsWith('~$0.80')), 'and the usage line');
+    // An open call counts as it runs.
+    const b = await calls.start('w1');
+    clock.t += 3 * 60_000;
+    const mints = spy.mints.length;
+    await assert.rejects(
+      calls.start('w1'),
+      (e: { status: number; code: string; message: string }) => e.status === 429 && e.code === 'budget' && /Today's call budget is used up \(about \$1\.04 of \$1\.00\)/.test(e.message),
+    );
+    assert.equal(spy.mints.length, mints, 'nothing minted');
+    await calls.end(b.id, { transcript: [] });
+    await assert.rejects(calls.start('w1'), (e: { code: string }) => e.code === 'budget');
+    // The next local day starts from zero.
+    clock.t = new Date(2026, 10, 25, 9).getTime();
+    assert.equal(calls.spentToday(), 0);
+    await calls.start('w1');
+  });
+
+  it('a call is billed at most its 30-minute cap; the route answers 429 budget', async () => {
+    const clock = { t: new Date(2026, 10, 24, 8).getTime() };
+    const { calls } = setup({ clock, cap: 2 });
+    const a = await calls.start('w1');
+    clock.t += 50 * 60_000; // past its cap, before it is dropped
+    await calls.end(a.id, { transcript: [] });
+    assert.ok(Math.abs(calls.spentToday() - 30 * CALL_USD_PER_MIN) < 1e-9);
+    assert.equal(dayKey(clock.t), '2026-11-24');
+    const app = express();
+    app.use(express.json());
+    app.use('/api', callsRouter(calls));
+    const srv = app.listen(0, '127.0.0.1');
+    await new Promise((r) => srv.once('listening', r));
+    const port = (srv.address() as { port: number }).port;
+    const res = await fetch(`http://127.0.0.1:${port}/api/calls`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspaceId: 'w1', topic: 'x' }) });
+    srv.close();
+    assert.equal(res.status, 429);
+    const body = (await res.json()) as { error: string; message: string };
+    assert.equal(body.error, 'budget');
+    assert.match(body.message, /SHEPHRD_CALL_DAILY_CAP_USD/);
   });
 });

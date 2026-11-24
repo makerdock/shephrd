@@ -4,6 +4,7 @@ import { addLiteralSecret, redact } from '../redact.ts';
 import type { WorkspaceFacts } from '../workspace-agent/standups.ts';
 import { callInstructions, callRail } from './context.ts';
 import { ProviderError, scrubKey, type VoiceProvider } from './provider.ts';
+import { callCostUsd, dailyCapUsd, dayKey, usd } from './spend.ts';
 import { CALL_TOOLS, parseArgs, runTool, type ToolDeps } from './tools.ts';
 
 /**
@@ -16,6 +17,11 @@ import { CALL_TOOLS, parseArgs, runTool, type ToolDeps } from './tools.ts';
  * - `tool`: runs one realtime function call on the server and records it (count, and the rail's actions).
  * - `end`: posts a short summary (what the user said, what was done) into the Workspace agent chat, so the text agent
  *   knows what was decided, and logs one usage line (duration, tool calls; no secret). Idempotent.
+ * - Spend: each call's estimated cost (`spend.ts`, length × a per-minute rate) counts toward today's total; past
+ *   `SHEPHRD_CALL_DAILY_CAP_USD` (default $5) `start` refuses with 429 `budget`. Open calls count as they run. The
+ *   total is in memory, so a restart resets it. The end summary and the usage line carry the call's cost.
+ * - A call may carry an opening `topic` (a Needs-you card's title, from the notification action): the instructions
+ *   tell the model to start there.
  * - Calls live in memory only. Each is capped at `MAX_CALL_SEC` (30 min): after the cap (plus a short grace) its tools
  *   answer `expired`, and a call nobody ended is dropped `KEEP_MS` after its cap, logging its usage line then.
  */
@@ -44,6 +50,8 @@ export interface CallDeps extends ToolDeps {
   apiKey: () => string | null;
   provider: VoiceProvider;
   now?: () => number;
+  /** Today's spend cap in USD, read per start. Default `SHEPHRD_CALL_DAILY_CAP_USD`, else $5 (`spend.ts`). */
+  dailyCapUsd?: () => number;
   /** One line per call start and end. Default `console.log`. */
   log?: (line: string) => void;
 }
@@ -75,18 +83,25 @@ export function cleanTranscript(raw: unknown): CallTranscriptLine[] {
     .map((l) => ({ who: l.who, text: redact(clip(l.text.trim(), MAX_LINE)), at: typeof l.at === 'number' ? l.at : 0 }));
 }
 
+/** An opening topic as sent: one line, bounded, redacted. Null when absent or blank. */
+export function cleanTopic(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const t = oneLine(raw);
+  return t ? redact(clip(t, 300)) : null;
+}
+
 const REASONS: Record<NonNullable<CallEndRequest['reason']>, string> = { user: 'ended by the user', timeout: 'hit the 30-minute cap', error: 'dropped' };
 
 /**
  * The summary posted into the Workspace agent chat when a call ends: built from the transcript and the actions (no
  * model call). Null when nothing was said or done.
  */
-export function callSummary(input: { durationMs: number; reason: CallEndRequest['reason']; transcript: CallTranscriptLine[]; actions: CallAction[] }): string | null {
+export function callSummary(input: { durationMs: number; reason: CallEndRequest['reason']; transcript: CallTranscriptLine[]; actions: CallAction[]; costUsd?: number }): string | null {
   const user = input.transcript.filter((l) => l.who === 'user');
   if (!user.length && !input.actions.length) return null;
   const lastAgent = [...input.transcript].reverse().find((l) => l.who === 'agent');
   const lines = [
-    `Summary of my voice call with you just now (${duration(input.durationMs)}, ${REASONS[input.reason ?? 'user']}). Nothing to do unless something below needs follow-up.`,
+    `Summary of my voice call with you just now (${duration(input.durationMs)}, ${REASONS[input.reason ?? 'user']}).${input.costUsd === undefined ? '' : ` Estimated cost: ${usd(input.costUsd)}.`} Nothing to do unless something below needs follow-up.`,
   ];
   if (input.actions.length) {
     lines.push('', 'Done on the call:');
@@ -104,6 +119,8 @@ export function callSummary(input: { durationMs: number; reason: CallEndRequest[
 export class Calls {
   private deps: CallDeps;
   private calls = new Map<string, CallRecord>();
+  /** Finished calls' estimated cost, for the local day they ended on (only today's is kept). */
+  private spent = { day: '', usd: 0 };
 
   constructor(deps: CallDeps) {
     this.deps = deps;
@@ -121,8 +138,30 @@ export class Calls {
     return c.session.startedAt + c.session.maxDurationSec * 1000;
   }
 
+  /** The call's billed length: from its start to its end, at most its cap. */
+  private billedMs(c: CallRecord, endedAt: number) {
+    return Math.min(endedAt, this.capAt(c)) - c.session.startedAt;
+  }
+
+  /** Adds a finished call's cost to the day it ended on. */
+  private charge(usdAmount: number, at: number) {
+    const day = dayKey(at);
+    if (this.spent.day !== day) this.spent = { day, usd: 0 };
+    this.spent.usd += usdAmount;
+  }
+
+  /** Today's estimated spend: finished calls plus every open call so far. */
+  spentToday(): number {
+    const now = this.now();
+    let total = this.spent.day === dayKey(now) ? this.spent.usd : 0;
+    for (const c of this.calls.values()) if (c.endedAt === null) total += callCostUsd(this.billedMs(c, now));
+    return total;
+  }
+
   private usage(c: CallRecord, reason: string, endedAt: number) {
-    this.log(`[calls] ${c.session.id} ended (${reason}) after ${duration(endedAt - c.session.startedAt)} · ${c.tools} tool call${c.tools === 1 ? '' : 's'} · ${c.actions.length} action${c.actions.length === 1 ? '' : 's'} · workspace ${c.session.workspaceId} · ${c.session.model}`);
+    const cost = callCostUsd(this.billedMs(c, endedAt));
+    this.charge(cost, endedAt);
+    this.log(`[calls] ${c.session.id} ended (${reason}) after ${duration(endedAt - c.session.startedAt)} · ${c.tools} tool call${c.tools === 1 ? '' : 's'} · ${c.actions.length} action${c.actions.length === 1 ? '' : 's'} · workspace ${c.session.workspaceId} · ${c.session.model} · ~${usd(cost)}`);
   }
 
   /** Drop calls kept past `KEEP_MS` after their cap; one nobody ended logs its usage line now. */
@@ -142,11 +181,20 @@ export class Calls {
     return c;
   }
 
-  /** `POST /calls`: mint a call for the Workspace. Throws `CallFailure` (404 not-found, 503 no-key, 502 provider-error). */
-  async start(workspaceId: unknown): Promise<CallSession> {
+  /**
+   * `POST /calls`: mint a call for the Workspace, opening on `topic` when given. Throws `CallFailure` (404 not-found,
+   * 429 budget, 503 no-key, 502 provider-error).
+   */
+  async start(workspaceId: unknown, topic?: unknown): Promise<CallSession> {
     this.prune();
     const ws = typeof workspaceId === 'string' ? this.deps.workspace(workspaceId) : null;
     if (!ws) throw new CallFailure(404, 'not-found', 'No such Workspace.');
+    const cap = this.deps.dailyCapUsd?.() ?? dailyCapUsd();
+    const spent = this.spentToday();
+    if (spent >= cap) {
+      this.log(`[calls] refused for workspace ${ws.id}: today's spend ~${usd(spent)} reached the ${usd(cap)} cap`);
+      throw new CallFailure(429, 'budget', `Today's call budget is used up (about ${usd(spent)} of ${usd(cap)}). It resets at midnight; raise SHEPHRD_CALL_DAILY_CAP_USD in ~/.shephrd/.env to allow more.`);
+    }
     const key = this.deps.apiKey();
     if (!key) throw new CallFailure(503, 'no-key', 'Calls need an OpenAI API key: add OPENAI_API_KEY to ~/.shephrd/.env.');
     // From here on, the key is scrubbed from everything `redact` sees (logs, bodies, events).
@@ -163,7 +211,8 @@ export class Calls {
       }
     })();
     const sessions = this.deps.sessions(ws.id);
-    const instructions = callInstructions({ workspaceName: ws.name, facts, cards, sessions, now });
+    const opening = cleanTopic(topic);
+    const instructions = callInstructions({ workspaceName: ws.name, facts, cards, sessions, now, ...(opening ? { topic: opening } : {}) });
     let minted;
     try {
       minted = await this.deps.provider.mint({ apiKey: key, instructions, tools: CALL_TOOLS });
@@ -186,7 +235,7 @@ export class Calls {
       rail: callRail(facts, cards),
     };
     this.calls.set(session.id, { session, tools: 0, actions: [], endedAt: null });
-    this.log(`[calls] ${session.id} started for workspace ${ws.id} (${session.model}, ${session.voice})`);
+    this.log(`[calls] ${session.id} started for workspace ${ws.id} (${session.model}, ${session.voice})${opening ? ' with a topic' : ''}`);
     return { ...session, clientSecret: minted.clientSecret };
   }
 
@@ -217,7 +266,7 @@ export class Calls {
     c.endedAt = now;
     const reason = body?.reason === 'timeout' || body?.reason === 'error' ? body.reason : 'user';
     this.usage(c, reason, now);
-    const summary = callSummary({ durationMs: now - c.session.startedAt, reason, transcript: cleanTranscript(body?.transcript), actions: c.actions });
+    const summary = callSummary({ durationMs: now - c.session.startedAt, reason, transcript: cleanTranscript(body?.transcript), actions: c.actions, costUsd: callCostUsd(this.billedMs(c, now)) });
     if (!summary) return { ended: true, summaryPosted: false };
     try {
       await this.deps.messageWorkspaceAgent(c.session.workspaceId, summary);
