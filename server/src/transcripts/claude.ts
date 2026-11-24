@@ -93,10 +93,27 @@ interface TranscriptLine {
   timestamp?: string;
   isSidechain?: boolean;
   isMeta?: boolean;
+  isApiErrorMessage?: boolean;
   origin?: { kind?: string; body?: string };
   message?: { id?: string; content?: unknown };
+  /** `type: 'attachment'`: a `queued_command` is a message you sent while the agent was mid-turn (see `ingest`). */
+  attachment?: { type?: string; prompt?: unknown; commandMode?: string; timestamp?: string };
   prUrl?: string;
   prNumber?: number;
+}
+
+/** The Workspace agent's Session tools whose result names the Session they acted on (`sent` / `orchestratorId`). */
+const SESSION_TARGET_TOOLS = /__(send_to_session|spawn_session)$/;
+
+/** The Session id in a `send_to_session` / `spawn_session` result (`{"sent":"wH:tCP"}`, `{"orchestratorId":"wH:tCP"}`). */
+export function sessionTargetOf(result: string): string | null {
+  try {
+    const o = JSON.parse(result) as { sent?: unknown; orchestratorId?: unknown };
+    const id = typeof o.sent === 'string' ? o.sent : typeof o.orchestratorId === 'string' ? o.orchestratorId : null;
+    return id || null;
+  } catch {
+    return null; // "No Session …" and other plain-text failures: it acted on nothing.
+  }
 }
 
 export class TranscriptTracker {
@@ -109,6 +126,13 @@ export class TranscriptTracker {
   private lastAssistantMsgId: string | null = null;
   /** Claude re-logs `pr-link` for the same PR; announce each PR once. */
   private seenPrs = new Set<string>();
+  /**
+   * The Session each `send_to_session` / `spawn_session` call acted on, by tool-use id, from its result. Kept off the
+   * wire: the Workspace agent's message acks (`ack.ts`) read it.
+   */
+  readonly sessionTargets = new Map<string, string>();
+  /** Ids of assistant messages that are API errors (`isApiErrorMessage`): a turn that failed. Read by the acks. */
+  readonly apiErrors = new Set<string>();
   private reading: Promise<ChatMessage[]> | null = null;
 
   constructor(sessionId: string, file: string) {
@@ -154,6 +178,8 @@ export class TranscriptTracker {
       this.remainder = '';
       this.messages = [];
       this.seenPrs.clear();
+      this.sessionTargets.clear();
+      this.apiErrors.clear();
     }
     if (stat.size === this.offset) return [];
 
@@ -201,6 +227,10 @@ export class TranscriptTracker {
         if (!call) continue;
         call.state = r.is_error === true ? 'error' : 'ok';
         if (call.detail?.kind === 'shell') call.detail.output = trimOutput(resultText(r.content));
+        if (call.state === 'ok' && SESSION_TARGET_TOOLS.test(call.name)) {
+          const target = sessionTargetOf(resultText(r.content));
+          if (target) this.sessionTargets.set(r.tool_use_id, target);
+        }
         changed.set(m.id, m);
         break;
       }
@@ -225,6 +255,15 @@ export class TranscriptTracker {
       out.push(this.push({ id: `pr:${line.prUrl}:${ts}`, role: 'system', text: `Opened PR #${line.prNumber ?? ''}`.trim(), prUrl: line.prUrl, ts }));
       this.lastAssistantMsgId = null;
       return out;
+    }
+
+    // A message you sent while the agent was mid-turn is absorbed into that turn: Claude Code logs it only as a
+    // `queued_command` attachment (and a `queue-operation` remove, reason `absorbed_mid_turn`), never as a `user` line.
+    // Without this the chat never showed it, and the app's optimistic bubble waited forever for its echo.
+    if (line.type === 'attachment' && line.attachment?.type === 'queued_command') {
+      const a = line.attachment;
+      if (typeof a.prompt !== 'string' || (a.commandMode && a.commandMode !== 'prompt')) return [];
+      return this.ingest({ type: 'user', uuid: line.uuid, timestamp: a.timestamp ?? line.timestamp, message: { content: a.prompt } });
     }
 
     if (line.type === 'user' && !line.isMeta) {
@@ -271,6 +310,7 @@ export class TranscriptTracker {
           } else {
             out.push(this.push(withRich({ id, role: 'assistant', text: part.text, ts })));
           }
+          if (line.isApiErrorMessage) this.apiErrors.add(this.messages.at(-1)!.id);
           this.lastAssistantMsgId = msgId;
         } else if (part?.type === 'tool_use') {
           const name = String(part.name ?? 'tool');

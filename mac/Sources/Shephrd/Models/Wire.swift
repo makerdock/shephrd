@@ -381,6 +381,80 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     var prUrl: String?
     /// `text` split into markdown and validated rich UI blocks (RichUI.swift); nil when the text has none.
     var rich: [RichSegment]?
+    /// The Workspace agent's acknowledgment of a message you sent (its chat only). See `MessageAck`.
+    var ack: MessageAck?
+
+    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, ack }
+
+    init(id: String, role: ChatRole, text: String, ts: Double, tools: [ToolCall]? = nil, prUrl: String? = nil,
+         rich: [RichSegment]? = nil, ack: MessageAck? = nil) {
+        self.id = id; self.role = role; self.text = text; self.ts = ts
+        self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.ack = ack
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        role = try c.decode(ChatRole.self, forKey: .role)
+        text = try c.decode(String.self, forKey: .text)
+        ts = try c.decode(Double.self, forKey: .ts)
+        tools = try c.decodeIfPresent([ToolCall].self, forKey: .tools)
+        prUrl = try c.decodeIfPresent(String.self, forKey: .prUrl)
+        rich = try c.decodeIfPresent([RichSegment].self, forKey: .rich)
+        // An ack this build can't read must never cost the message itself.
+        ack = (try? c.decodeIfPresent(MessageAck.self, forKey: .ack)) ?? nil
+    }
+}
+
+/// `working` while the Workspace agent's turn on your message runs ("Seen"), `done` once it ended (👍), `error` if it failed.
+enum AckState: String, LenientEnum {
+    case working, done, error, unknown
+    static let unknownCase = AckState.unknown
+}
+
+/// What the turn did: `replied` with text (no extra line), `sent` to Sessions, `started` Sessions, or `noted` (nothing visible).
+enum AckKind: String, LenientEnum {
+    case replied, sent, started, noted, unknown
+    static let unknownCase = AckKind.unknown
+}
+
+/// A Session the turn acted on: its tab id when known, and its name.
+struct AckTarget: Decodable, Hashable, Sendable {
+    var ref: String?
+    var label: String
+}
+
+/// `ChatMessage.ack` (packages/shared `MessageAck`): how the Workspace agent handled one of your messages.
+struct MessageAck: Decodable, Hashable, Sendable {
+    var state: AckState
+    var kind: AckKind?
+    @DefaultEmpty var targets: [AckTarget]
+    var error: String?
+
+    init(state: AckState, kind: AckKind?, targets: [AckTarget] = [], error: String? = nil) {
+        self.state = state; self.kind = kind; self.targets = targets; self.error = error
+    }
+
+    private enum Keys: String, CodingKey { case state, kind, targets, error }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        state = try c.decode(AckState.self, forKey: .state)
+        kind = try c.decodeIfPresent(AckKind.self, forKey: .kind)
+        _targets = (try? c.decodeIfPresent(DefaultEmpty<AckTarget>.self, forKey: .targets)) ?? DefaultEmpty()
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+
+    /// The compact line under your message when the turn wrote no text: "Sent to", "Started", "Noted". Nil otherwise.
+    var lineVerb: String? {
+        guard state == .done else { return nil }
+        switch kind {
+        case .sent: return targets.isEmpty ? "Sent" : "Sent to"
+        case .started: return targets.isEmpty ? "Started a session" : "Started"
+        case .noted: return "Noted"
+        default: return nil
+        }
+    }
 }
 
 enum ChannelContent: Decodable, Hashable, Sendable {

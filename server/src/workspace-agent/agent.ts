@@ -83,6 +83,7 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     '- The user may paste screenshot paths; Shephrd attaches those images to their message so you can see them.',
     '- You may read anything, and run shell commands without asking (gh, git fetch, scripts, checks).',
     '- The app shows your tool calls.',
+    '- After acting on a message from the user (forwarding it with `send_to_session`, starting a Session), reply with at least one short line saying what you did. A message answered only with tool calls looks ignored.',
     '',
     '## Reminders: check back later on your own',
     'Routines wait for a condition; reminders wait for a time. `add_reminder` with a `when` ("3d", "tomorrow 9am", "every weekday at 10am") and a `task` for your future self, and Shephrd sends you `[reminder] <title>: <task>` when it comes due.',
