@@ -315,6 +315,7 @@ struct StatusDot: View {
 /// that sends to that agent. A header keeps the todo in view (status, its current todo, branch or PR, progress);
 /// **Plan** opens its waves, todos and PRs.
 struct SessionView: View {
+    @Environment(MobileStore.self) private var store
     let orchestrator: Orchestrator
     @State private var showPlan = false
 

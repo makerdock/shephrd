@@ -1,0 +1,54 @@
+{
+  "session_id": "ee6abcf6-d1ac-4d90-be68-0f91ae36ea13",
+  "transcript_path": "/Users/me/.claude/projects/x/ee6abcf6.jsonl",
+  "cwd": "/Users/me/code/app",
+  "permission_mode": "default",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "AskUserQuestion",
+  "tool_use_id": "toolu_01ABC",
+  "tool_input": {
+    "questions": [
+      {
+        "question": "cua isn't installed. How should I get it?",
+        "header": "cua install",
+        "options": [
+          {
+            "label": "Install with the script (Recommended)",
+            "description": "curl -fsSL https://cua.ai/install.sh | sh"
+          },
+          {
+            "label": "Install with pip",
+            "description": "pip install cua-agent"
+          },
+          {
+            "label": "Use the desktop app's computer use",
+            "description": "Skip cua and drive the Mac through Claude's own tools"
+          },
+          {
+            "label": "Skip the APNs key",
+            "description": "Leave push notifications off for now"
+          }
+        ],
+        "multiSelect": false
+      },
+      {
+        "question": "Which checks should run after?",
+        "header": "Checks",
+        "options": [
+          {
+            "label": "Lint",
+            "description": "npm run lint"
+          },
+          {
+            "label": "Tests",
+            "description": "npm test"
+          },
+          {
+            "label": "iOS build"
+          }
+        ],
+        "multiSelect": true
+      }
+    ]
+  }
+}

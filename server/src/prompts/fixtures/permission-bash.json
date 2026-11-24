@@ -1,0 +1,14 @@
+{
+  "session_id": "ee6abcf6-d1ac-4d90-be68-0f91ae36ea13",
+  "transcript_path": "/Users/me/.claude/projects/x/ee6abcf6.jsonl",
+  "cwd": "/Users/me/code/app",
+  "permission_mode": "default",
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "Bash",
+  "tool_input": { "command": "touch made-by-test.txt", "description": "Create empty file made-by-test.txt" },
+  "permission_suggestions": [
+    { "type": "addRules", "rules": [{ "toolName": "Bash", "ruleContent": "touch *" }], "behavior": "allow", "destination": "localSettings" },
+    { "type": "setMode", "mode": "bypassPermissions", "destination": "session" },
+    { "type": "setMode", "mode": "auto", "destination": "session" }
+  ]
+}

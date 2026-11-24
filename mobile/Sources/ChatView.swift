@@ -42,6 +42,13 @@ struct ChatView: View {
         }
     }
 
+    /// The prompt this Session's Lead is waiting on (`Orchestrator.pendingPrompt`), unless just answered here.
+    private var heldPrompt: PendingPrompt? {
+        guard case .session(let tabId) = chat, let o = store.workspace(workspaceId)?.orchestrators.first(where: { $0.id == tabId }),
+              let p = store.pendingPrompt(of: o), p.paneId == o.leadPaneId else { return nil }
+        return p
+    }
+
     private var emptyText: String {
         switch chat {
         case .workspaceAgent: return "No messages yet. Say what you want done; the Workspace agent starts a Session for it."
@@ -78,6 +85,17 @@ struct ChatView: View {
                     ForEach(shown) { m in MessageView(message: m, workspaceId: target == nil ? workspaceId : nil).id(m.id) }
                     ForEach(Array(pending.enumerated()), id: \.offset) { _, text in
                         UserBubble(text: text, pending: true)
+                    }
+                    // A Session's AskUserQuestion or permission prompt, held by the plugin's hook: answer it here.
+                    if let prompt = heldPrompt {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label(prompt.kind == .permission ? "\(agentName) needs your permission" : "\(agentName) is asking you",
+                                  systemImage: "exclamationmark.bubble.fill")
+                                .font(.footnote.weight(.semibold)).foregroundStyle(Theme.needs)
+                            PendingPromptCard(prompt: prompt)
+                        }
+                        .padding(14).card()
+                        .id(prompt.id)
                     }
                     if working {
                         HStack(spacing: 8) {

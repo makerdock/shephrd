@@ -38,6 +38,9 @@ final class MobileStore {
     var replySeed: [String: String] = [:]
     /// A choice picked under a chat message, by decision request id, until the server's copy of the message shows it.
     private(set) var decisionPicks: [String: String] = [:]
+    /// Hook-held prompts (`PendingPrompt`) being answered, and those answered here, hidden until the state drops them.
+    private(set) var answeringPrompts: Set<String> = []
+    private(set) var answeredPrompts: Set<String> = []
     /// The agents' standups by Workspace id (the Overview page: `GET /api/standups`, then `standups` events).
     private(set) var standups: [String: [Standup]] = [:]
     /// A `GET /api/standups` is in flight.
@@ -256,6 +259,36 @@ final class MobileStore {
         } catch {
             return error.localizedDescription
         }
+    }
+
+    /// Answers a Session's hook-held AskUserQuestion or permission prompt (`POST /api/prompts/:id/answer`, the one
+    /// prompt route on the LAN: by id, only while it waits, no keys). Its card leaves the inbox at once. Returns the error
+    /// to show, or nil; a 409 (answered in the terminal, timed out) also hides it.
+    func answerPrompt(_ prompt: PendingPrompt, _ answer: PendingPromptAnswer) async -> String? {
+        guard let client else { return "Not connected to your Mac." }
+        answeringPrompts.insert(prompt.id)
+        defer { answeringPrompts.remove(prompt.id) }
+        do {
+            try await client.answerPrompt(id: prompt.id, answer: answer)
+        } catch LanClient.Failure.http(409, _) {
+            hidePrompt(prompt)
+            return "It's no longer waiting: it was answered in the terminal or timed out."
+        } catch {
+            return error.localizedDescription
+        }
+        hidePrompt(prompt)
+        return nil
+    }
+
+    private func hidePrompt(_ prompt: PendingPrompt) {
+        answeredPrompts.insert(prompt.id)
+        for ws in attention.keys { attention[ws]?.removeAll { $0.prompt?.id == prompt.id } }
+    }
+
+    /// The prompt a Session is waiting on, unless it was just answered here.
+    func pendingPrompt(of o: Orchestrator) -> PendingPrompt? {
+        guard let p = o.pendingPrompt, !answeredPrompts.contains(p.id) else { return nil }
+        return p
     }
 
     /// Opens an artifact by id in the viewer, reading its Workspace's list first when it isn't loaded.

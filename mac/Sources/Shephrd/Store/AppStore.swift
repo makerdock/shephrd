@@ -56,6 +56,9 @@ final class AppStore {
     var prompts: [String: PanePrompt] = [:]
     /// Panes whose prompt answer is in flight (the card shows a spinner).
     var answering: Set<String> = []
+    /// Hook-captured prompts (`PendingPrompt`) being answered, and those answered here, hidden until the state drops them.
+    var answeringPrompts: Set<String> = []
+    var answeredPrompts: Set<String> = []
     @ObservationIgnored var answeredAt: [String: Date] = [:]
     var workers: [String: [WorkerContent]] = [:]
     /// Live PR status by URL (`GET /prs`, and every `attention` list's PRs): the chat's PR cards and chip popovers.

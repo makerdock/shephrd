@@ -640,6 +640,8 @@ export interface AttentionItem {
    * the images in its delivered artifact. The apps show the first three as thumbnails, "+N", and a viewer.
    */
   media?: AttentionMedia[] | null;
+  /** A `blocked` card for a hook-captured prompt (id `prompt:<id>`): answer it with `POST /api/prompts/:id/answer`. */
+  prompt?: PendingPrompt | null;
 }
 
 /**
@@ -791,4 +793,65 @@ export interface StandupPr {
   number: number | null;
   state: AttentionPr['state'];
   checks: AttentionPr['checks'];
+}
+
+// ---- Pending prompts: Claude Code's AskUserQuestion and permission requests, answered from the app ----------------
+
+/**
+ * One choice on a pending prompt. `n` is its 1-based number (what the terminal menu shows). On a permission prompt
+ * `effect` says what it does: `allow` once, `allow-always` (adds the rules Claude Code suggested, `PendingPrompt.alwaysRule`;
+ * the apps draw it apart), or `deny`.
+ */
+export interface PendingPromptOption {
+  n: number;
+  label: string;
+  description: string | null;
+  effect?: 'allow' | 'allow-always' | 'deny';
+}
+
+/** One question of an AskUserQuestion call (it asks 1–4 at once). */
+export interface PendingPromptQuestion {
+  /** The short chip label Claude gave it, e.g. "Framework". */
+  header: string | null;
+  question: string;
+  options: PendingPromptOption[];
+  multiSelect: boolean;
+}
+
+/**
+ * A prompt a Claude Code Session is waiting on, captured by the shephrd plugin's hooks as structured data (never read
+ * off the screen): `question` = an AskUserQuestion call (PreToolUse), `permission` = a tool permission request
+ * (PermissionRequest). The hook holds the prompt open while the app answers (`POST /api/prompts/:id/answer`); when no
+ * answer comes before `expiresAt` it lets the normal terminal prompt show instead. `title`, `body`, `options` and
+ * `multiSelect` are the first question's (or the permission's); `questions` has every question.
+ */
+export interface PendingPrompt {
+  id: string;
+  paneId: string;
+  kind: 'question' | 'permission';
+  title: string;
+  body: string;
+  options: PendingPromptOption[];
+  multiSelect: boolean;
+  questions: PendingPromptQuestion[];
+  /** Permission: the tool asking (`Bash`, `Edit`, `mcp__x__y`); null for a question. */
+  tool: string | null;
+  /** Permission: exactly what it wants to run or touch (the command, the file path, the URL), or the input as JSON. */
+  command: string | null;
+  /** Permission: what "Yes, and don't ask again" adds, e.g. `Bash(npm run lint:*)`; null when Claude Code suggested nothing. */
+  alwaysRule: string | null;
+  /** Every prompt takes typed text: a question's own answer ("Type something"), or a permission's "No, and tell Claude…". */
+  freeText: boolean;
+  createdAt: number;
+  expiresAt: number;
+}
+
+/**
+ * `POST /api/prompts/:id/answer`. Either `cancel` (Esc: a question is dismissed, a permission denied and the turn
+ * stopped), or one answer per question in order: `choices` (option numbers; one unless `multiSelect`) or `text`.
+ * A permission takes one answer.
+ */
+export interface PendingPromptAnswer {
+  cancel?: boolean;
+  answers?: { choices?: number[]; text?: string }[];
 }

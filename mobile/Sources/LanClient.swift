@@ -148,6 +148,12 @@ final class LanClient: @unchecked Sendable {
         _ = try await send(Ok.self, "POST", "api/attention/outcome", body: body)
     }
 
+    /// `POST /api/prompts/:id/answer`: answers a Session's hook-held AskUserQuestion or permission prompt (no keys are
+    /// sent). Returns once its hook took the answer; `Failure.http(409, …)` when it is no longer waiting.
+    func answerPrompt(id: String, answer: PendingPromptAnswer) async throws {
+        _ = try await send(Ok.self, "POST", "api/prompts/\(id)/answer", body: answer)
+    }
+
     /// `GET /api/standups`: one standup per active agent across every Workspace (the Overview page). The Mac waits at
     /// most ~8 s for regenerations (inside this session's 15 s timeout); the rest arrive as SSE `standups` events.
     func standups() async throws -> [Standup] { try await send([Standup].self, "GET", "api/standups") }

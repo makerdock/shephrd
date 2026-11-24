@@ -12,7 +12,7 @@ export type * from './lan.ts';
 export type * from './workspaces.ts';
 export type * from './artifacts.ts';
 import type { RichSegment } from './rich-ui.ts';
-import type { AgentLevel, ClosedSession, ListItemFields, MessageDecision, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
+import type { AgentLevel, ClosedSession, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 
@@ -104,6 +104,11 @@ export interface Orchestrator extends ListItemFields {
    * "Needs you" shows a Project's finished/PR cards only in `ready-for-review` and `idle`.
    */
   phase?: SessionPhase;
+  /**
+   * The AskUserQuestion or permission prompt its Lead (or a Worker) is waiting on, captured by the plugin's hooks; absent
+   * or null when none. Its own Needs-you card and the inline block in its chat answer it (`POST /api/prompts/:id/answer`).
+   */
+  pendingPrompt?: PendingPrompt | null;
 }
 
 // ---- Status checks ------------------------------------------------------------

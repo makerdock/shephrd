@@ -93,7 +93,10 @@ struct ChatView: View {
                             AgentApprovalCard(workspaceId: ws, approval: approval)
                         }
                         ForEach(trailingCards, id: \.self) { card in ChatCardView(card: card) }
-                        if blocked {
+                        // A prompt the plugin's hooks hold open answers without the screen; else the screen-read card.
+                        if let pending = store.pendingPrompt(paneId: paneId) {
+                            PendingPromptBlock(prompt: pending, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
+                        } else if blocked {
                             PromptCard(paneId: paneId, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
                         }
                         Color.clear.frame(height: 1).id("chat-bottom")
