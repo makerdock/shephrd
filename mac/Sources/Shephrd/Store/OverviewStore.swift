@@ -35,11 +35,12 @@ extension AppStore {
         }
     }
 
-    /// Every card, waiting-on-you first, then the most recently active (the server's order within a Workspace).
+    /// Every card, waiting-on-you first, then blocked, then the most recently active (the server's order within a Workspace).
     var allStandups: [Standup] {
         workspaces.flatMap { standups[$0.id] ?? [] }
             .sorted { a, b in
                 if a.needsYou != b.needsYou { return a.needsYou }
+                if (a.blocked != nil) != (b.blocked != nil) { return a.blocked != nil }
                 return a.lastActiveAt > b.lastActiveAt
             }
     }
@@ -47,6 +48,23 @@ extension AppStore {
     /// "Needs you" across every open Workspace, newest first.
     var overviewNeedsYou: [AttentionItem] {
         workspaces.flatMap { attentionItems($0.id) }.sorted { $0.at > $1.at }
+    }
+
+    /// The Overview's "Needs you": each Workspace with something waiting, the one with the newest item first.
+    var overviewNeedsYouGroups: [OverviewNeedsYouGroup] {
+        workspaces.compactMap { ws -> OverviewNeedsYouGroup? in
+            let items = attentionItems(ws.id)
+            guard let newest = items.map(\.at).max() else { return nil }
+            return OverviewNeedsYouGroup(workspace: ws, count: items.count, newest: newest)
+        }
+        .sorted { $0.newest > $1.newest }
+    }
+
+    /// A Workspace's agent tab (the Overview's project headers, and a reply started from its Needs-you card).
+    func openWorkspaceAgentTab(_ workspaceId: String) {
+        guard workspaces.contains(where: { $0.id == workspaceId }) else { return }
+        select(workspace: workspaceId)
+        tabByWorkspace[workspaceId] = .workspaceAgent
     }
 
     /// A standup card's tap: its Session's tab, or the Workspace agent's tab.
@@ -68,4 +86,12 @@ extension AppStore {
             tabByWorkspace[item.workspaceId] = .workspaceAgent
         }
     }
+}
+
+/// One Workspace in the Overview's "Needs you": its card is `NeedsYouView(workspace:)`, as in the right panel.
+struct OverviewNeedsYouGroup: Identifiable {
+    var workspace: Workspace
+    var count: Int
+    var newest: Double
+    var id: String { workspace.id }
 }

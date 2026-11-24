@@ -1,241 +1,208 @@
 import AppKit
 import SwiftUI
 
-/// The Overview page (the sidebar's "Overview"): "Needs you" across every Workspace on top (compact rows, "See all"
-/// past `compactCount`), then the agents' standups in a horizontally scrolling row — one card per active agent,
-/// paged with the arrow buttons or ←/→. Click a row or card to open its Session's tab (or the Workspace agent's).
+/// The Overview page (the sidebar's "Overview"), one vertical page: "Needs you" across every Workspace on top, then the
+/// agents' standups as a compact list. Needs you is the right panel's own card (`NeedsYouView`: one paged card per
+/// Workspace, the same buttons), grouped under each Workspace's logo and name in an adaptive grid. Standups are one
+/// row per active agent (`StandupRow`: logo, Session chip, one-line status, PRs, status, last active), waiting on you
+/// first and then the most recent; click a row to open its detail (Done / Doing / Blocked, branch), ↗ opens its tab.
+/// No horizontal carousel (it replaced the PR #15 card strip, docs/screens/overview/).
 struct OverviewView: View {
     @Environment(AppStore.self) private var store
-    @State private var showAll = false
-    @State private var page: String?
-    @FocusState private var focused: Bool
+    @Environment(\.renderingSnapshot) private var snapshot
+    /// Standup rows that are open, by `Standup.id`. `--render-overview` starts one open.
+    @State private var expanded: Set<String>
 
-    static let compactCount = 5
-    static let cardWidth: CGFloat = 320
+    /// A Needs-you card is never narrower than this, so it lays out as it does in the right panel.
+    static let cardMinWidth: CGFloat = 320
+
+    init(expanded: Set<String> = []) {
+        _expanded = State(initialValue: expanded)
+    }
 
     var body: some View {
-        let items = store.overviewNeedsYou
-        let cards = store.allStandups
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                needsYou(items)
-                standups(cards)
-            }
-            .padding(.horizontal, 28)
-            .padding(.vertical, 24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        let content = VStack(alignment: .leading, spacing: 30) {
+            needsYou(store.overviewNeedsYouGroups)
+            standups(store.allStandups)
         }
-        .scrollIndicators(.automatic)
+        .padding(.horizontal, 28)
+        .padding(.vertical, 24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        Group {
+            // ImageRenderer can't draw an NSScrollView: the snapshot draws the page whole.
+            if snapshot { content } else { ScrollView { content }.scrollIndicators(.automatic) }
+        }
         .background(Theme.surface)
         .task { await store.loadStandups() }
+        .onChange(of: store.replyTo) { old, new in
+            // The card's summary starts a reply in that Workspace agent's chat: go there, so the composer is in view.
+            if let ws = new.keys.first(where: { new[$0] != nil && new[$0] != old[$0] }) { store.openWorkspaceAgentTab(ws) }
+        }
     }
 
     // MARK: Needs you
 
-    @ViewBuilder private func needsYou(_ items: [AttentionItem]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    @ViewBuilder private func needsYou(_ groups: [OverviewNeedsYouGroup]) -> some View {
+        let total = groups.reduce(0) { $0 + $1.count }
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Text("Needs you").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-                if !items.isEmpty { AttentionBadge(count: items.count) }
+                if total > 0 { AttentionBadge(count: total) }
                 Spacer()
-                if items.count > Self.compactCount {
-                    Button(showAll ? "Show fewer" : "See all \(items.count)") { showAll.toggle() }
-                        .buttonStyle(.plain).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.accent)
-                }
             }
-            if items.isEmpty {
-                Text("Nothing is waiting on you.").font(Theme.font(13)).foregroundStyle(Theme.text)
-                    .padding(.vertical, 6)
+            if groups.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle").font(.system(size: 12)).foregroundStyle(Theme.ok.opacity(0.8))
+                    Text("Nothing is waiting on you.").font(Theme.font(13)).foregroundStyle(Theme.text)
+                    Spacer()
+                }
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.ink1))
             } else {
-                VStack(spacing: 0) {
-                    let shown = showAll ? items : Array(items.prefix(Self.compactCount))
-                    ForEach(Array(shown.enumerated()), id: \.element.id) { i, item in
-                        if i > 0 { Rectangle().fill(Theme.lineFaint).frame(height: 1) }
-                        OverviewNeedsYouRow(item: item)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.cardMinWidth), spacing: 18, alignment: .top)],
+                          alignment: .leading, spacing: 22) {
+                    ForEach(groups) { g in
+                        VStack(alignment: .leading, spacing: 8) {
+                            OverviewProjectHeader(workspace: g.workspace, detail: "\(g.count) waiting")
+                            NeedsYouView(workspace: g.workspace)
+                        }
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.canvas))
-                .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line))
             }
         }
     }
 
     // MARK: Standups
 
-    @ViewBuilder private func standups(_ cards: [Standup]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    @ViewBuilder private func standups(_ list: [Standup]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Text("Standups").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-                Text("\(cards.count)").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                Text("\(list.count)").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
                 if store.loadingStandups { Spinner(size: 11) }
                 Spacer()
                 Button { Task { await store.loadStandups() } } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon)
+                        .frame(width: 22, height: 22).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).help("Refresh the standups")
-                pageButton("chevron.left", by: -1, cards: cards)
-                pageButton("chevron.right", by: 1, cards: cards)
             }
-            if cards.isEmpty {
+            if list.isEmpty {
                 Text(store.loadingStandups ? "Asking the agents…" : "No active agents right now.")
                     .font(Theme.font(13)).foregroundStyle(Theme.text).padding(.vertical, 6)
             } else {
-                ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(cards) { s in
-                            StandupCard(standup: s, workspace: store.workspaces.first { $0.id == s.workspaceId })
-                                .frame(width: Self.cardWidth)
-                                .id(s.id)
+                VStack(spacing: 0) {
+                    ForEach(Array(list.enumerated()), id: \.element.id) { i, s in
+                        if i > 0 { Rectangle().fill(Theme.lineFaint).frame(height: 1) }
+                        StandupRow(standup: s, workspace: store.workspaces.first { $0.id == s.workspaceId },
+                                   expanded: expanded.contains(s.id)) {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                if expanded.contains(s.id) { expanded.remove(s.id) } else { expanded.insert(s.id) }
+                            }
                         }
                     }
-                    .scrollTargetLayout()
-                    .padding(.bottom, 6)
                 }
-                .scrollTargetBehavior(.viewAligned)
-                .scrollPosition(id: $page)
-                .scrollIndicators(.visible)
-                .focusable()
-                .focused($focused)
-                .focusEffectDisabled()
-                .onKeyPress(.leftArrow) { step(-1, cards); return .handled }
-                .onKeyPress(.rightArrow) { step(1, cards); return .handled }
+                .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.canvas))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
+                .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line))
             }
         }
     }
-
-    private func pageButton(_ system: String, by: Int, cards: [Standup]) -> some View {
-        Button { step(by, cards) } label: {
-            Image(systemName: system).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text)
-                .frame(width: 24, height: 22)
-                .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink2))
-        }
-        .buttonStyle(.plain)
-        .disabled(cards.count < 2)
-        .help(by < 0 ? "Previous standup (←)" : "Next standup (→)")
-    }
-
-    private func step(_ by: Int, _ cards: [Standup]) {
-        let ids = cards.map(\.id)
-        guard !ids.isEmpty else { return }
-        let i = page.flatMap { ids.firstIndex(of: $0) } ?? 0
-        let next = min(max(0, i + by), ids.count - 1)
-        withAnimation(.easeOut(duration: 0.2)) { page = ids[next] }
-    }
 }
 
-/// One compact "Needs you" row: kind glyph, Workspace · Session, the question or PR, age. Click opens it.
-struct OverviewNeedsYouRow: View {
+/// A Workspace's heading over its Needs-you card: logo, name, "2 waiting". Click opens its Workspace agent tab.
+struct OverviewProjectHeader: View {
     @Environment(AppStore.self) private var store
-    var item: AttentionItem
+    var workspace: Workspace
+    var detail: String
 
     var body: some View {
-        Button { store.openOverviewItem(item) } label: {
-            HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(color).frame(width: 16)
-                Text(where_).font(Theme.font(12, .medium)).foregroundStyle(Theme.text).lineLimit(1)
-                    .frame(width: 190, alignment: .leading)
-                Text(title).font(Theme.font(13)).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.tail)
-                if let n = item.pr?.number { Pill(text: "#\(n)", size: 11) }
-                Spacer(minLength: 8)
-                Text(Fmt.ago(item.at)).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+        Button { store.openWorkspaceAgentTab(workspace.id) } label: {
+            HStack(spacing: 8) {
+                WorkspaceLogoView(workspace: workspace, size: 18)
+                Text(workspace.displayName).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                Text(detail).font(Theme.font(12)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12).padding(.vertical, 9)
             .contentShape(Rectangle())
         }
-        .buttonStyle(RowButtonStyle())
+        .buttonStyle(.plain)
+        .help("Open \(workspace.displayName)")
     }
-
-    private var where_: String {
-        let ws = store.workspaces.first { $0.id == item.workspaceId }?.displayName ?? ""
-        let session = item.orchestratorId.flatMap(store.orchestrator).map(\.displayName) ?? "Workspace agent"
-        return ws.isEmpty ? session : "\(ws) · \(session)"
-    }
-
-    private var title: String { item.kind == .blocked ? store.question(of: item) : item.title }
-
-    private var icon: String {
-        switch item.kind {
-        case .approval: return "hand.raised.fill"
-        case .blocked: return "exclamationmark.bubble.fill"
-        case .pr: return "arrow.triangle.pull"
-        case .done: return "questionmark.bubble.fill"
-        case .plan, .ops, .answer: return NeedsYouCard.outcomeSymbol(item.kind)
-        case .unknown: return "circle.fill"
-        }
-    }
-
-    private var color: Color { item.kind == .pr || item.kind == .plan ? Theme.accent : item.kind == .answer ? Theme.ok : Theme.warning }
 }
 
-/// One agent's standup: who (Workspace · Session chip, branch), status and last active, then Done / Doing / Blocked,
-/// and its PR chips. Click opens the Session's tab (or the Workspace agent's).
-struct StandupCard: View {
+/// One agent's standup as a compact row: Workspace logo, Session chip (accent for the Workspace agent), what it is
+/// doing in one line, PR chips, status, last active, ↗ (opens its tab). Click the row to show the detail: Done since
+/// last standup, Doing now, Blocked / needs you, branch, and "From facts" when `source == "facts"`.
+struct StandupRow: View {
     @Environment(AppStore.self) private var store
     var standup: Standup
     var workspace: Workspace?
+    var expanded: Bool
+    var toggle: () -> Void
 
     var body: some View {
-        Button { store.openStandup(standup) } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                header
-                section("Done since last standup", lines: standup.done, empty: "Nothing finished yet")
-                section("Doing now", lines: [standup.doing], empty: "")
-                if let b = standup.blocked {
-                    section("Blocked / needs you", lines: [b], empty: "", tint: Theme.warning)
-                }
-                if !standup.prs.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(standup.prs, id: \.url) { pr in prChip(pr) }
-                    }
-                }
-                Spacer(minLength: 0)
-                footer
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 260, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.canvas))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(standup.needsYou ? Theme.warning.opacity(0.5) : Theme.line))
-            .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: toggle) { summary.contentShape(Rectangle()) }
+                .buttonStyle(RowButtonStyle())
+                .help(expanded ? "Hide the standup" : "Show the standup")
+            if expanded { detail.transition(.opacity) }
         }
-        .buttonStyle(.plain)
-        .help(standup.orchestratorId == nil ? "Open the Workspace agent" : "Open \(standup.name)")
+        .background(expanded ? Theme.ink1 : .clear)
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            // The Workspace's logo (or its monogram), as in the sidebar.
-            if let workspace {
-                WorkspaceLogoView(workspace: workspace, size: 20)
-            } else {
-                RoundedRectangle(cornerRadius: 5).fill(Theme.ink5).frame(width: 20, height: 20)
+    private var summary: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                .rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 10)
+            Group {
+                if let workspace {
+                    WorkspaceLogoView(workspace: workspace, size: 18)
+                } else {
+                    RoundedRectangle(cornerRadius: 5).fill(Theme.ink5).frame(width: 18, height: 18)
+                }
             }
-            VStack(alignment: .leading, spacing: 2) {
+            .help(workspace?.displayName ?? standup.workspaceId)
+            Pill(text: standup.name, fill: standup.isWorkspaceAgent ? Theme.accent.opacity(0.18) : Theme.ink3, size: 11.5)
+                .fixedSize()
+            Text(standup.doing).font(Theme.font(13)).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(standup.prs.prefix(3), id: \.url) { pr in StandupPRChip(pr: pr) }
+            StandupStatusLabel(standup: standup).frame(width: 82, alignment: .leading)
+            Text(Fmt.duration(since: standup.lastActiveAt)).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).monospacedDigit()
+                .frame(width: 30, alignment: .trailing)
+                .help("Active \(Fmt.ago(standup.lastActiveAt))")
+            Button { store.openStandup(standup) } label: {
+                Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).foregroundStyle(Theme.text)
+                    .frame(width: 22, height: 22).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(standup.isWorkspaceAgent ? "Open the Workspace agent" : "Open \(standup.name)")
+        }
+        .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 8)
+    }
+
+    private var detail: some View {
+        HStack(alignment: .top, spacing: 24) {
+            section("Done since last standup", lines: standup.done, empty: "Nothing finished yet")
+            section("Doing now", lines: [standup.doing], empty: "")
+            if let b = standup.blocked {
+                section("Blocked / needs you", lines: [b], empty: "", tint: Theme.warning)
+            }
+            VStack(alignment: .trailing, spacing: 6) {
                 Text(workspace?.displayName ?? standup.workspaceId).font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(1)
-                HStack(spacing: 6) {
-                    Pill(text: standup.name, fill: standup.isWorkspaceAgent ? Theme.accent.opacity(0.18) : Theme.ink3, size: 11.5)
-                    if let b = standup.branch { Text(b).font(Theme.mono(10.5)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle) }
+                if let b = standup.branch {
+                    Text(b).font(Theme.mono(10.5)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle)
+                }
+                if standup.source == "facts" {
+                    Text("From facts").font(Theme.font(10.5)).foregroundStyle(Theme.textFaint)
+                        .help("The summary model didn't answer; this standup is built from the agent's facts")
                 }
             }
-            Spacer(minLength: 4)
-            statusLabel
+            .frame(maxWidth: 180, alignment: .trailing)
         }
-    }
-
-    private var statusLabel: some View {
-        let (text, color): (String, Color) = {
-            if standup.needsYou { return ("Needs you", Theme.warning) }
-            switch standup.status {
-            case "working", "starting": return ("Working", Theme.accent)
-            case "blocked", "waiting": return ("Waiting", Theme.warning)
-            case "error": return ("Error", Theme.destructive)
-            case "done": return ("Done", Theme.ok)
-            default: return ("Idle", Theme.textFaint)
-            }
-        }()
-        return HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(text).font(Theme.font(11.5, .medium)).foregroundStyle(color)
-        }
+        // In line with the Session chip: chevron (10) + gap (10) + logo (18) + gap (10).
+        .padding(.leading, 12 + 48).padding(.trailing, 16).padding(.top, 2).padding(.bottom, 14)
     }
 
     @ViewBuilder private func section(_ title: String, lines: [String], empty: String, tint: Color = Theme.textStrong) -> some View {
@@ -252,11 +219,39 @@ struct StandupCard: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
 
-    private func prChip(_ pr: StandupPr) -> some View {
+/// "● Working": a standup's status ("Needs you" when it waits on you).
+struct StandupStatusLabel: View {
+    var standup: Standup
+
+    var body: some View {
+        let (text, color): (String, Color) = {
+            if standup.needsYou { return ("Needs you", Theme.warning) }
+            switch standup.status {
+            case "working", "starting": return ("Working", Theme.accent)
+            case "blocked", "waiting": return ("Waiting", Theme.warning)
+            case "error": return ("Error", Theme.destructive)
+            case "done": return ("Done", Theme.ok)
+            default: return ("Idle", Theme.textFaint)
+            }
+        }()
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(text).font(Theme.font(11.5, .medium)).foregroundStyle(color).lineLimit(1)
+        }
+    }
+}
+
+/// A standup's PR as a chip: merged purple, failing checks red, draft grey, else green. Click opens the PR.
+struct StandupPRChip: View {
+    var pr: StandupPr
+
+    var body: some View {
         let color: Color = pr.state == "merged" ? Theme.merged : pr.checks == "failing" ? Theme.destructive : pr.state == "draft" ? Theme.textFaint : Theme.ok
-        return Button {
+        Button {
             if let u = URL(string: pr.url) { NSWorkspace.shared.open(u) }
         } label: {
             Pill(text: pr.number.map { "#\($0)" } ?? "PR", fill: color.opacity(0.15), color: color, size: 11) {
@@ -264,17 +259,7 @@ struct StandupCard: View {
             }
         }
         .buttonStyle(.plain)
+        .fixedSize()
         .help("Open the pull request")
-    }
-
-    private var footer: some View {
-        HStack(spacing: 6) {
-            Text("Active \(Fmt.ago(standup.lastActiveAt))").font(Theme.font(11)).foregroundStyle(Theme.textFaint)
-            Spacer()
-            if standup.source == "facts" {
-                Text("From facts").font(Theme.font(10.5)).foregroundStyle(Theme.textFaint)
-                    .help("The summary model didn't answer; this card is built from the agent's facts")
-            }
-        }
     }
 }
