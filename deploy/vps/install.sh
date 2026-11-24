@@ -118,7 +118,7 @@ APT_UPDATED=0
 apt_update() { [ "$APT_UPDATED" -eq 1 ] || { apt-get update -qq; APT_UPDATED=1; }; }
 missing=()
 for pkg in git curl ca-certificates gnupg build-essential openssl unattended-upgrades ufw; do
-  dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed' || missing+=("$pkg")
+  [ "$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null)" = "install ok installed" ] || missing+=("$pkg")
 done
 if [ "${#missing[@]}" -gt 0 ]; then
   apt_update
@@ -420,19 +420,21 @@ esac
 
 # ---- 9. plugins --------------------------------------------------------------------------------------------------------
 step "Plugins"
-if as_user claude plugin marketplace list 2>/dev/null | grep -q 'shephrd'; then
+# Never `cmd | grep -q` here: with pipefail, grep quitting early SIGPIPEs cmd and the check fails at random.
+has() { grep -q -- "$1" <<<"$2"; }
+if has 'shephrd' "$(as_user claude plugin marketplace list 2>/dev/null)"; then
   ok "Claude Code marketplace 'shephrd'"
 else
   as_user claude plugin marketplace add "$REPO" >/dev/null
   did "Claude Code marketplace 'shephrd' added"
 fi
-if as_user claude plugin list 2>/dev/null | grep -q 'shephrd@shephrd'; then
+if has 'shephrd@shephrd' "$(as_user claude plugin list 2>/dev/null)"; then
   ok "Claude Code plugin shephrd@shephrd"
 else
   as_user claude plugin install shephrd@shephrd >/dev/null
   did "Claude Code plugin shephrd@shephrd installed"
 fi
-if as_user herdr plugin list 2>/dev/null | grep -q "$REPO/plugins/herdr"; then
+if has "local:$REPO/plugins/herdr" "$(as_user herdr plugin list 2>/dev/null)"; then
   ok "herdr plugin linked"
 else
   as_user herdr plugin link "$REPO/plugins/herdr" >/dev/null
@@ -447,7 +449,7 @@ fi
 step "Firewall (ufw)"
 ufw_before="$(ufw status verbose 2>/dev/null || true)"
 # Every change below is guarded, so a re-run doesn't even reload the rules.
-ufw_has() { ufw status | grep -qE "$1"; }
+ufw_has() { grep -qE -- "$1" <<<"$(ufw status)"; }
 ufw_allow() { # ufw_allow <status regex> <ufw allow args...>
   local pattern="$1"
   shift
