@@ -584,6 +584,27 @@ path straight into the text, for the Workspace agent and Sessions alike.
 Same-origin URLs (`/api/media?path=`, `/api/artifacts/…`) are fetched from the server, with the token on the LAN.
 `https://` URLs load directly. The apps show three thumbnails and "+N"; a click or tap opens a full-size viewer.
 
+### Chat images that outlive their Sessions
+
+Agents show screenshots in chat as markdown images of local paths (`![Before](/tmp/claude-502/…/scratchpad/before.png)`).
+Those files go away: a Session's scratchpad and worktree are deleted when it closes, and macOS cleans `/tmp`. So the
+server keeps a copy (`server/src/media/chat-media.ts`):
+
+- **Persist on sight.** Every transcript tracker (Claude Code, OpenCode, Codex, Devin) passes each message through
+  `withChatMedia`. A markdown image of a local image file (outside code) is copied into the content-addressed store,
+  `<dataDir>/media/<sha256 prefix>.<ext>`, the first time it is seen, and the message's `text` then names
+  `/api/media?path=<stored copy>&from=<original path>`. `from` keeps the path the agent wrote (the apps caption with it);
+  the agent's transcript file is never rewritten. An index (`chat_media` in `shephrd.db`: path, size, mtime → copy)
+  remembers each copy, so once the original is gone the newest copy of that path is used.
+- **Backfill.** Once per data dir (marker `<dataDir>/media/.chat-backfill-v1`), 15 s after start, the server stores the
+  images still on disk that Claude Code and Codex transcripts from the last 30 days name.
+- **Limits.** Only png/jpg/jpeg/gif/webp/heic files whose first bytes are that image type, at most 20 MB, whose real path
+  (symlinks resolved) is under the home folder, `/tmp` or `/private/tmp`. Files already in `<dataDir>/media` or
+  `<dataDir>/uploads` are left as they are. `/api/media` itself is unchanged: on the LAN it serves only what it already
+  served, now including the stored copies (they are under the data dir).
+- **Truly gone.** A path that was never stored and no longer exists stays as written; the Mac and iPhone draw one small
+  "Image no longer available · <file name>" line instead of a thumbnail-sized box.
+
 ### Card text: short Needs-you cards
 
 Every Needs-you card is short: its title, at most two plain sentences (`AttentionItem.headline`), the key link (a

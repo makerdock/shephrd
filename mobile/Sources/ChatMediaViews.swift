@@ -6,7 +6,8 @@ import UIKit
 // Images and videos inline in the phone's chat, split by the Mac's own parser (`ChatMediaParser`,
 // mac/Sources/Shephrd/Models/ChatMedia.swift, compiled in here). Local files come from the Mac through
 // `GET /api/media?path=` (token-gated, read-only, and only for files under Shephrd's data dir or `/tmp/claude-*`; anything
-// else is a 404 and shows as "Not available"), fetched through the Needs-you media's `PhoneMediaCache` (Media.swift). Each tile is a fixed full-width 16:10 box (the size isn't known before the
+// else is a 404 and shows as a small "Image no longer available" line). Chat images the server stored are
+// `/api/media?path=<stored copy>&from=<original>` (server/src/media/chat-media.ts), so they outlive their Session, fetched through the Needs-you media's `PhoneMediaCache` (Media.swift). Each tile is a fixed full-width 16:10 box (the size isn't known before the
 // bytes arrive), so a thumbnail arriving never re-lays out the list. Tap opens `ChatMediaViewer`.
 
 /// Chat thumbnails by source and size (full width, so larger than the Needs-you strip's), decoded off the main thread
@@ -94,6 +95,25 @@ struct MediaTile: View {
     private let maxPixel = 1200
 
     var body: some View {
+        if failed && image == nil {
+            // Gone (its Session closed before the server stored a copy): one small line with the file name, not an
+            // empty full-width box.
+            HStack(spacing: 6) {
+                Image(systemName: "photo").font(.caption)
+                Text("Image no longer available").font(.footnote)
+                Text(media.fileName).font(.footnote).foregroundStyle(Theme.text3.opacity(0.8)).lineLimit(1).truncationMode(.middle)
+            }
+            .foregroundStyle(Theme.text3)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
+            .accessibilityElement(children: .combine)
+        } else {
+            tile
+        }
+    }
+
+    private var tile: some View {
         VStack(alignment: .leading, spacing: 5) {
             Button(action: open) {
                 Color.clear
@@ -102,8 +122,6 @@ struct MediaTile: View {
                     .overlay {
                         if let image {
                             Image(uiImage: image).resizable().scaledToFit()
-                        } else if failed {
-                            Label("Not available", systemImage: "photo").font(.footnote).foregroundStyle(Theme.text3)
                         } else {
                             ProgressView()
                         }
