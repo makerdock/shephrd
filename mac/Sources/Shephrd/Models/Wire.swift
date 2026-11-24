@@ -1530,6 +1530,104 @@ struct StandupPr: Codable, Hashable, Sendable {
     var checks: String?
 }
 
+// MARK: - Calls (a live voice call with a Workspace's agent; `packages/shared` `Call*`, docs/API.md "Calls")
+
+/// `POST /api/calls`.
+struct CallStartRequest: Codable, Hashable, Sendable {
+    var workspaceId: String
+}
+
+/// One call: `POST /api/calls` (201) or `GET /api/calls/:id` (without `clientSecret`).
+struct CallSession: Codable, Hashable, Sendable, Identifiable {
+    /// `call_xxxxxxxx`.
+    var id: String
+    var workspaceId: String
+    var workspaceName: String
+    /// `openai`.
+    var provider: String
+    /// `gpt-realtime-2.1`.
+    var model: String
+    /// `marin`.
+    var voice: String
+    /// Short-lived OpenAI client secret (`ek_…`) for this call only. Never the API key. Absent from `GET /calls/:id`.
+    var clientSecret: String?
+    /// When the client secret stops working (ms epoch).
+    var expiresAt: Double
+    /// The realtime WebSocket, opened with `Authorization: Bearer <clientSecret>`.
+    var url: String
+    /// ms epoch.
+    var startedAt: Double
+    /// Hard cap; the device ends the call at this length (1800).
+    var maxDurationSec: Int
+    /// The call screen's right rail ("On this call").
+    var rail: CallRail
+}
+
+struct CallRail: Codable, Hashable, Sendable {
+    /// This Workspace's open Needs-you cards.
+    @DefaultEmpty var needsYou: [CallRailItem] = []
+    /// The Workspace's open PRs.
+    @DefaultEmpty var prs: [StandupPr] = []
+}
+
+struct CallRailItem: Codable, Hashable, Sendable, Identifiable {
+    /// The Needs-you card id.
+    var id: String
+    var title: String
+    var detail: String?
+}
+
+/// `POST /api/calls/:id/tool`: a realtime function call, run on the server.
+struct CallToolRequest: Codable, Hashable, Sendable {
+    /// The realtime function call's `call_id`.
+    var callId: String
+    var name: String
+    /// The arguments JSON text exactly as the model sent it.
+    var arguments: String
+}
+
+/// Always 200: `output` goes back to the model as `function_call_output`.
+struct CallToolResult: Codable, Hashable, Sendable {
+    var output: String
+    /// Set when the tool did something the user should see on the rail.
+    var action: CallAction?
+}
+
+struct CallAction: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var label: String
+    /// `done` or `failed`.
+    var status: String
+    /// ms epoch.
+    var at: Double
+}
+
+struct CallTranscriptLine: Codable, Hashable, Sendable {
+    /// `user` or `agent`.
+    var who: String
+    var text: String
+    /// ms epoch.
+    var at: Double
+}
+
+/// `POST /api/calls/:id/end`.
+struct CallEndRequest: Codable, Hashable, Sendable {
+    var transcript: [CallTranscriptLine]
+    /// `user`, `timeout` or `error`.
+    var reason: String?
+}
+
+struct CallEndResult: Codable, Hashable, Sendable {
+    var ended: Bool
+    var summaryPosted: Bool
+}
+
+/// A calls route's error body: `no-key` (503), `provider-error` (502), `not-found` (404), `expired` (410).
+struct CallError: Codable, Hashable, Sendable {
+    var error: String
+    var message: String
+}
+
 struct NewTabResult: Codable, Hashable, Sendable {
     var tabId: String
     var paneId: String

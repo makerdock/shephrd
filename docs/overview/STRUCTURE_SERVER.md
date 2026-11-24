@@ -294,7 +294,7 @@ reach Composio.
 
 | File | Purpose |
 |---|---|
-| `src/composio/settings.ts` | `<dataDir>/composio.json` (0600): `apiKey` (set from the Mac), `userId` (made once), `sessionWorkspaces`, the cached Composio `session` (`id`, `mcpUrl`, `keyHash`, `userId`). `parseEnvFile`, `envFilePath` (`SHEPHRD_ENV_FILE` or `<dataDir>/.env`), `composioEnv` (`COMPOSIO_API_KEY` / `COMPOSIO_USER_ID` from the process env, then the env file, read on every call), `apiKey()` (process env → app key → env file), `userId()`. |
+| `src/composio/settings.ts` | `<dataDir>/composio.json` (0600): `apiKey` (set from the Mac), `userId` (made once), `sessionWorkspaces`, the cached Composio `session` (`id`, `mcpUrl`, `keyHash`, `userId`). `parseEnvFile`, `envFilePath` (`SHEPHRD_ENV_FILE` or `<dataDir>/.env`; both re-exported from `secrets/env.ts`), `composioEnv` (`COMPOSIO_API_KEY` / `COMPOSIO_USER_ID` from the process env, then the env file, read on every call), `apiKey()` (process env → app key → env file), `userId()`. |
 | `src/composio/client.ts` | `ComposioClient`: v3.1 REST with `x-api-key`: `verify`, `createSession`, `getSession`, `link`, `toolkits` (the session's catalog: search, slugs filter, cursor; https logos only), `connections`, `deleteConnection`; `ComposioError` (status + redacted message, never the key). `COMPOSIO_BASE_URL` overrides the host. |
 | `src/composio/service.ts` | `Composio` (+ the `composio` singleton): `setKey` (verified first), `clearKey`, `onKeyChange`, `setSessions`/`sessionsEnabled`, `session()` (reused while key and user id match; one lookup in flight), `connect(slug)`, `toolkits`, `disconnect(toolkit)` (every connection of that app, this user's only), `connections()` (one row per app, with name and logo), `status(workspaces)`. `FEATURED_APPS`. |
 | `src/composio/agent-tools.ts` | The Workspace agent's `connect_app {app}` (catalog search → `pickToolkit` → sign-in link, or "already connected" / "no connection needed") and `list_apps {search?}`. |
@@ -303,6 +303,27 @@ reach Composio.
 | `src/composio/routes.ts` | `composioRouter`: `/composio` status, `/composio/toolkits`, key, connect, `DELETE /composio/apps/:toolkit`, the per-Workspace switch, and `/composio/mcp` (caller by `X-Shephrd-Agent` or `X-Shephrd-Pane`). `setAgentApprover`, registered by the workspace-agent routes (which also set `composio.onKeyChange` to stop running agents): a Workspace agent's outward call → `WorkspaceAgent.approveOutward`. |
 | `src/composio/agent-config.ts` | `composioMcpServer(workspaceId)`: the Workspace agent's `mcpServers.composio` (local proxy URL, `X-Shephrd-Agent`), only with a key. |
 | `src/composio/composio.test.ts` | Gate, settings (0600, env, `~/.shephrd/.env`), service (catalog, connect, disconnect, session reuse), agent tools, the LAN allowlist, and the proxy end to end through `http/guard.ts`, with Composio faked. |
+
+## Calls (calls/)
+
+Live voice calls with a Workspace's agent (OpenAI Realtime), started from its standup card. Routes and rules: docs/API.md
+"Calls". The device streams audio straight to OpenAI with a short-lived client secret; the server mints it, builds the
+call's context and runs its tools. No SDK: one injectable `fetch`, so tests never reach OpenAI.
+
+| File | Purpose |
+|---|---|
+| `src/calls/provider.ts` | `VoiceProvider` (`id`, `model`, `voice`, `url`, `mint({apiKey, instructions, tools})` → `{clientSecret, expiresAt}`), `RealtimeToolSchema`, `ProviderError` (status + a message safe to show), `scrubKey`. Another provider is one more file behind it. |
+| `src/calls/openai.ts` | `openaiProvider({fetch?, baseUrl?})`: `POST /v1/realtime/client_secrets` with `mintBody` (model `gpt-realtime-2.1`, instructions, tools, voice `marin`, PCM16 24 kHz, `semantic_vad`, `gpt-4o-mini-transcribe`, `expires_after` 600 s; the device sends no `session.update`, so all of it is baked in). Errors scrubbed of the key and redacted. `openaiKey()`: `OPENAI_API_KEY` from env, then `~/.shephrd/.env`. |
+| `src/calls/context.ts` | Pure: `callInstructions` (talk briefly, confirm before every write, hand long work to the Workspace agent, plus a snapshot: Needs-you cards with ids and choices, Sessions, `describeFacts` of the standup facts), `callRail` / `railItem` / `openPrs`, `describeCards`, `cardChoices`, `describeSessions`. |
+| `src/calls/tools.ts` | `CALL_TOOLS` (JSON Schema: `project_state`, `read_session`, `send_to_session`, `answer_card`, `ask_workspace_agent`) and `runTool(deps, call)`: writes refuse without `confirmed: true`; `answer_card` only for hook-held prompts, outcome decisions and chat decisions; never throws (a failure is an output and a failed `CallAction`). `ToolDeps` is injected. `resolveSession` (`findSession`, then a unique loose name match), `parseArgs`. |
+| `src/calls/calls.ts` | `Calls` (in-memory `Map`): `start` (context + mint; `CallFailure` 404/503/502; registers the key with `redact.ts`; the secret is returned once, never stored), `get`, `tool` (410 after the 30-min cap + 1 min), `end` (summary into the Workspace agent chat, once), `prune` (drops calls 30 min after their cap). One usage line per call. `callSummary`, `cleanTranscript`, `MAX_CALL_SEC`. |
+| `src/calls/routes.ts` | `callsRouter(calls)`: `POST /calls` (201), `GET /calls/:id`, `POST /calls/:id/tool`, `POST /calls/:id/end`; errors as `CallError`. Mounted by `workspaceAgentRouter`, which wires `CallDeps` to its own `WorkspaceAgents`, `Attention`, standup facts (`workspaceFacts`), `readAgentText`, `sendToSession`, `pendingPrompts` and `replyToDecision`. |
+| `src/calls/calls.test.ts` | Mint with a mocked fetch (body shape, header-only key, errors scrubbed), env key lookup, start/get (no-key, not-found, provider-error, rail, instructions), tools (confirm rule, routing, prompt/outcome/decision answers, refusals, no merge/close), routes over HTTP (201, GET without secret, 410 after the cap, end summary once, usage line, abandoned calls), and that no response body or log line ever contains the fake key. |
+
+`src/secrets/env.ts` (shared): `parseEnvFile`, `envFilePath` (`SHEPHRD_ENV_FILE` or `<dataDir>/.env`), `readEnvFile(names)`,
+`envValue(name)` (process env, then the env file). Composio (`composio/settings.ts`) re-exports the first two.
+`workspace-agent/scope.ts` `findSession(orchestrators, ref)`: the Session a ref names, used by the Workspace agent's
+tools and by a call's.
 
 ## Phone access (lan/)
 
