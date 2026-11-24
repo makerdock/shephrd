@@ -94,7 +94,7 @@ agent `cat`s the file) it is redacted like a typed token.
 | POST | `/mcp/secret/:id/close` | The tool call was interrupted: the card goes. |
 | POST | `/secrets/:id/answer` `SecretAnswer` | The app's answer: `{value}` or `{cancel: true}`. Returns `SecretAnswerResult {ok, saved?, cancelled?, name, path?}` (never the value) once the file is written. 409 when it is no longer open (answered, timed out, the agent stopped), 400 a bad value, 403 when the file stopped being safe. On the LAN too (below). |
 
-The card: `kind: 'blocked'`, id `secret:<id>`, `secret: SecretRequest {id, name, why, target, replaces, who, paneId,
+The card: `kind: 'blocked'`, id `vault:<id>`, `secret: SecretRequest {id, name, why, target, replaces, who, paneId,
 orchestratorId, workspaceId, createdAt, expiresAt}`, no options or actions. The notification title is `Secret · <who>
 needs <name>`.
 

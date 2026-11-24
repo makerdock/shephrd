@@ -27,7 +27,7 @@ import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
  *
  * - `approval`: the Workspace agent is waiting on your answer.
  * - `blocked`: a Project, Session or Worker is blocked (with the parsed question and its options when available).
- *   Also an agent's `request_secret` (`secret:<id>`, with `secret`): a paste field for an API key (secrets/).
+ *   Also an agent's `request_secret` (`vault:<id>`, with `secret`): a paste field for an API key (secrets/).
  * - `pr`: an open PR from a request in the ledger or a Project's plan: title, +/−, checks, author (`gh pr view`).
  * - `plan` / `ops` / `answer`: a Session delivered its non-PR outcome (`report_to_workspace` `delivered`): the plan to
  *   approve or send back, the ops step to do or result to check (Done / Retry), the answer to read (Got it). One per

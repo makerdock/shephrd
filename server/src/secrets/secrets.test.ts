@@ -176,7 +176,9 @@ describe('request_secret end to end', () => {
   it('a Session asks, the card shows on the Mac, Save writes the file, and the agent hears only {saved: true}', async () => {
     const call = callPlugin(localPort, { name: 'OPENAI_API_KEY', why: 'To call the OpenAI API from the summariser.' });
     const card = await cardShows('OPENAI_API_KEY');
-    assert.equal(card.id, `secret:${card.secret!.id}`);
+    assert.equal(card.id, `vault:${card.secret!.id}`);
+    // The card as the apps get it, after render-side redaction: its id and request id survive intact.
+    assert.ok(frames.some((f) => f.includes(`"id":"${card.id}"`)), 'card id intact in the attention event');
     assert.equal(card.kind, 'blocked');
     assert.equal(card.secret!.who, 'Payments');
     assert.equal(card.secret!.target, path.join(worktree, '.env'), "default: the Session worktree's .env");

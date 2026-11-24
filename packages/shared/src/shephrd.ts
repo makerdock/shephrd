@@ -666,7 +666,7 @@ export interface AttentionItem {
   /** A `blocked` card for a hook-captured prompt (id `prompt:<id>`): answer it with `POST /api/prompts/:id/answer`. */
   prompt?: PendingPrompt | null;
   /**
-   * A `blocked` card for an agent's `request_secret` (id `secret:<id>`): a secure paste field, answered with
+   * A `blocked` card for an agent's `request_secret` (id `vault:<id>`): a secure paste field, answered with
    * `POST /api/secrets/:id/answer`. The value goes straight into `target` and never comes back on any wire.
    */
   secret?: SecretRequest | null;

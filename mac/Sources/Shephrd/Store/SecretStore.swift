@@ -5,7 +5,7 @@ extension AppStore {
     /// the request body: never stored, logged or shown. Returns nil when done (the card goes at once), else what went
     /// wrong to show on the card (a 409 hides it too: the agent stopped waiting).
     func answerSecret(_ request: SecretRequest, value: String?) async -> String? {
-        let card = "secret:\(request.id)"
+        let card = "vault:\(request.id)"
         if demo {
             hideOptimistically(card)
             toast = value == nil ? "Cancelled (demo)" : "Saved \(request.name) (demo)"

@@ -12,6 +12,7 @@
     "purge:secrets": "node --disable-warning=ExperimentalWarning scripts/purge-secrets.ts",
     "cloud:snapshot": "node --disable-warning=ExperimentalWarning scripts/cloud-snapshot.ts",
     "qa:prompts": "node --disable-warning=ExperimentalWarning scripts/qa-prompts.ts",
+    "qa:secrets": "node --disable-warning=ExperimentalWarning scripts/qa-secrets.ts",
     "demo:artifacts": "node --disable-warning=ExperimentalWarning scripts/demo-artifacts.ts"
   },
   "dependencies": {

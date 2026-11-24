@@ -85,10 +85,13 @@ function whoOf(c: SecretCaller): string {
   return c.level === 'worker' ? `A Worker of ${c.orchestrator.name}` : c.orchestrator.name;
 }
 
-/** A request as its Needs-you card (`secret:<id>`, kind `blocked`). Carries no value: there is none to carry. */
+/**
+ * A request as its Needs-you card (`vault:<id>`, kind `blocked`). Carries no value: there is none to carry. Not
+ * `secret:<id>`: render-side redaction reads `secret:<uuid>` as a credential and would blank the id.
+ */
 export function secretCard(r: SecretRequest): AttentionItem {
   return {
-    id: `secret:${r.id}`,
+    id: `vault:${r.id}`,
     workspaceId: r.workspaceId,
     kind: 'blocked',
     title: `${r.who} needs ${r.name}`,

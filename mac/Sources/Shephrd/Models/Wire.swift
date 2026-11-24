@@ -1332,7 +1332,7 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var media: [AttentionMedia]?
     /// A `blocked` card for a hook-captured prompt (id `prompt:<id>`): answered with `POST /api/prompts/:id/answer`.
     var prompt: PendingPrompt?
-    /// A `blocked` card for an agent's `request_secret` (id `secret:<id>`): a secure paste field, saved with
+    /// A `blocked` card for an agent's `request_secret` (id `vault:<id>`): a secure paste field, saved with
     /// `POST /api/secrets/:id/answer`. The value goes into `secret.target` and never comes back on any wire.
     var secret: SecretRequest?
 
