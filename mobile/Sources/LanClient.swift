@@ -322,6 +322,12 @@ final class LanClient: @unchecked Sendable {
         try await send(CallToolResult.self, "POST", "api/calls/\(callId)/tool", body: body, timeout: 60)
     }
 
+    /// `POST /api/calls/:id/resume`: the socket dropped; a fresh client secret for the same call, seeded with the
+    /// transcript so far. Throws on a refusal (`expired` 410 once the call ended or hit its cap, `no-key`, `provider-error`).
+    func resumeCall(_ callId: String, _ body: CallResumeRequest) async throws -> CallSession {
+        try await send(CallSession.self, "POST", "api/calls/\(callId)/resume", body: body, timeout: 30)
+    }
+
     /// `POST /api/calls/:id/end`: the transcript; the Mac posts the call's summary into the Workspace agent chat.
     func endCall(_ callId: String, _ body: CallEndRequest) async throws -> CallEndResult {
         try await send(CallEndResult.self, "POST", "api/calls/\(callId)/end", body: body, timeout: 60)

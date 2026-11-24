@@ -1632,6 +1632,12 @@ struct CallEndRequest: Codable, Hashable, Sendable {
     var reason: String?
 }
 
+/// `POST /api/calls/:id/resume`: the transcript so far, for a fresh client secret after the socket dropped. Answers
+/// `CallSession` (same id, `startedAt` and cap; a new `clientSecret`).
+struct CallResumeRequest: Codable, Hashable, Sendable {
+    var transcript: [CallTranscriptLine]
+}
+
 struct CallEndResult: Codable, Hashable, Sendable {
     var ended: Bool
     var summaryPosted: Bool

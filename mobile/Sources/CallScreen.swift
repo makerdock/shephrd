@@ -11,6 +11,10 @@ import SwiftUI
 /// `AVRoutePickerView`) picks the speaker, the receiver, AirPods or a headset. Mute and End go through
 /// `CallController`, which sends them as CallKit actions so the lock screen and the Dynamic Island agree. When the call is over (or never
 /// started: no key, no mic, no Mac), the screen says so in one plain line and offers Open chat / Done.
+///
+/// Hold and reconnect (#115): the header subtitle says "On hold" while the call is held (a phone call, Siri),
+/// "Paused · tap to resume" when an interruption ended without the system's go-ahead (a button under the orb takes it
+/// off hold), and "Reconnecting…" while a dropped socket reconnects.
 struct CallScreen: View {
     let controller: CallController
     /// Closes the call screen and opens the Workspace agent chat in the app.
@@ -79,6 +83,17 @@ private struct LiveCallView: View {
             CallHeader(name: controller.workspaceName, elapsed: call.elapsed, phase: phaseLabel, onChat: { chatOpen = true })
             Spacer(minLength: 8)
             CallOrb(state: orb, size: 160)
+            if controller.needsTapToResume {
+                Button { controller.tapToResume() } label: {
+                    Label("Paused · tap to resume", systemImage: "play.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.text)
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .background(Theme.surface2, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 12)
+            }
             // The caption names whose line is below it (always the agent's); the call's phase is in the header.
             Text("Workspace agent".uppercased())
                 .font(.caption.weight(.semibold)).tracking(1.2).foregroundStyle(Theme.text3)
@@ -107,10 +122,14 @@ private struct LiveCallView: View {
         }
     }
 
-    private var orb: OrbState { CallOrb.state(call.phase, muted: call.isMuted) }
+    /// Held reads as muted (breathing); reconnecting is `.connecting` in the engine, so the orb shows connecting.
+    private var orb: OrbState { CallOrb.state(call.phase, muted: call.isMuted || call.isHeld) }
 
     /// The call's phase, in the header subtitle ("Workspace agent · 00:14 · Listening").
     private var phaseLabel: String {
+        if call.isReconnecting { return "Reconnecting…" }
+        if controller.needsTapToResume { return "Paused · tap to resume" }
+        if call.isHeld { return "On hold" }
         if call.isMuted { return "Muted" }
         switch call.phase {
         case .connecting, .idle: return "Joining"

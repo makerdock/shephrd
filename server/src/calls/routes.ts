@@ -11,6 +11,8 @@ import { CallFailure, type Calls } from './calls.ts';
  *   503 `no-key`, 502 `provider-error`, 404 `not-found`, 429 `budget` (today's spend cap is reached).
  * - `GET /calls/:id` → the `CallSession` without `clientSecret`; 404 unknown.
  * - `POST /calls/:id/tool` `CallToolRequest` → 200 `CallToolResult` (even when the tool failed); 404 unknown, 410 ended.
+ * - `POST /calls/:id/resume` `CallResumeRequest` → 200 `CallSession` with a fresh `clientSecret` (the socket dropped);
+ *   404 unknown, 410 ended or past its cap, 503 `no-key`, 502 `provider-error`.
  * - `POST /calls/:id/end` `CallEndRequest` → `CallEndResult`; 404 unknown.
  *
  * Errors never carry the API key: provider messages are scrubbed in `openai.ts`/`calls.ts`, and every JSON body goes
@@ -48,6 +50,14 @@ export function callsRouter(calls: Calls) {
   r.post('/calls/:id/tool', async (req, res) => {
     try {
       res.json(await calls.tool(req.params.id, req.body));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.post('/calls/:id/resume', async (req, res) => {
+    try {
+      res.json(await calls.resume(req.params.id, req.body));
     } catch (err) {
       fail(res, err);
     }

@@ -22,8 +22,18 @@ import UIKit
 /// over HFP, the route button on the call screen, and the proximity sensor on only while the output is the built-in
 /// receiver (off on every exit path). A route change (AirPods out → the receiver) keeps the call going.
 ///
-/// An audio interruption (Siri, an alarm, another app) or a media-services reset ends the call cleanly with reason
-/// `error`. Locking the phone does not: `UIBackgroundModes: audio` (project.yml) keeps the call running.
+/// Hold and resume (#115): an interruption holds the call rather than ending it (`RealtimeCall.hold()`: no mic, no
+/// playback, nothing sent; the timer and the 30-min cap keep counting). Two sources, never double-handled:
+/// - CallKit's `CXSetHeldCallAction` ("Hold & accept" for a phone call): held until CallKit un-holds; the audio
+///   comes back on `didActivate`. While CallKit holds the call, audio-session interruptions are ignored.
+/// - `AVAudioSession` interruptions (Siri, an alarm, another app's audio): `.began` holds; `.ended` with
+///   `.shouldResume` resumes, without it the call stays held and the screen shows "Paused · tap to resume".
+/// A media-services reset rebuilds the audio engine (`replaceAudio`) and goes on. Locking the phone does not
+/// interrupt: `UIBackgroundModes: audio` (project.yml) keeps the call running.
+///
+/// Reconnect (#115): a dropped socket (a network change) shows "Reconnecting…" while the engine asks
+/// `POST /api/calls/:id/resume` with the transcript so far for a fresh secret and reopens; one retry, then the call
+/// ends with a plain line.
 @MainActor @Observable
 final class CallController: Identifiable {
     enum Stage: Equatable {
@@ -50,6 +60,9 @@ final class CallController: Identifiable {
     private(set) var endNote: String?
     /// The demo call (`-callFixture`): no Mac, no key, no network.
     let isDemo: Bool
+    /// Held after an interruption that ended without `.shouldResume` (or a resume whose audio couldn't start): the
+    /// screen shows "Paused · tap to resume" and `tapToResume()` takes it off hold.
+    private(set) var needsTapToResume = false
     /// Whether this call goes through CallKit. Real calls do; the demo only with `-callFixture callkit`. Turns off when
     /// CallKit refuses the call for a reason other than another call being up (the call then runs in the app).
     private(set) var usesCallKit: Bool
@@ -64,6 +77,10 @@ final class CallController: Identifiable {
     /// An End was asked of CallKit and hasn't been performed yet: a second tap (or the screen closing) waits for it.
     @ObservationIgnored private var endRequested = false
     @ObservationIgnored private let router = CallAudioRouter()
+    /// CallKit holds the call (`CXSetHeldCallAction`); it alone un-holds it.
+    @ObservationIgnored private var heldByCallKit = false
+    /// An audio-session interruption began and hasn't ended.
+    @ObservationIgnored private var heldByInterruption = false
 
     /// What the call is about (a Needs-you card's title, from the notification's "Call about this"): the call opens there.
     @ObservationIgnored private var topic: String?
@@ -132,6 +149,16 @@ final class CallController: Identifiable {
         call.toolHandler = { name, arguments, toolCallId in
             await Self.runTool(client: client, callId: callId, request: CallToolRequest(callId: toolCallId, name: name, arguments: arguments))
         }
+        // The socket dropped: a fresh secret for the same call, seeded with what was said so far. Nil = this attempt
+        // failed (the engine retries once, then ends the call).
+        call.reconnectHandler = { [weak self, weak call] in
+            guard let call else { return nil }
+            let body = CallResumeRequest(transcript: Self.wireTranscript(call.transcript))
+            guard let resumed = try? await client.resumeCall(callId, body),
+                  let secret = resumed.clientSecret, let url = URL(string: resumed.url) else { return nil }
+            self?.session = resumed
+            return RealtimeCallConfig(url: url, clientSecret: secret, maxDuration: TimeInterval(resumed.maxDurationSec))
+        }
         run(call)
     }
 
@@ -158,6 +185,8 @@ final class CallController: Identifiable {
         observeAudioSession()
         router.start()
         call.start()
+        // CallKit (or an interruption) held the call while it was being minted.
+        if heldByCallKit || heldByInterruption { call.hold() }
         if usesCallKit {
             bridge.reportConnecting()
             // CallKit may have activated the audio session while the call was being minted.
@@ -195,8 +224,9 @@ final class CallController: Identifiable {
         bridge.onStart = { [weak self] in self?.stage == .starting }
         bridge.onSetMuted = { [weak self] muted in self?.call?.setMuted(muted) }
         bridge.onEnd = { [weak self] in self?.endNow() }
-        // Hold and resume arrive in #115: nil keeps the call unholdable and fails the action.
-        bridge.onSetHeld = nil
+        // Hold and resume (#115): "Hold & accept" for a phone call holds ours; un-hold resumes (the audio comes back on
+        // `didActivate`). Set before the start action, so the call is reported holdable.
+        bridge.onSetHeld = { [weak self] held in self?.setHeldByCallKit(held) ?? false }
         bridge.onActivate = { [weak self] in
             guard let self else { return }
             self.audioActivated = true
@@ -249,6 +279,48 @@ final class CallController: Identifiable {
         }
     }
 
+    /// "Paused · tap to resume": takes the call off hold. With CallKit holding it, asks CallKit to un-hold (refused
+    /// while the other call is up).
+    func tapToResume() {
+        guard stage == .live else { return }
+        if heldByCallKit, usesCallKit, bridge.callUUID != nil {
+            Task { await CallKitBridge.shared.requestHeld(false) }
+            return
+        }
+        needsTapToResume = false
+        heldByInterruption = false
+        applyHold()
+    }
+
+    // MARK: Hold
+
+    /// CallKit's `CXSetHeldCallAction`. False fails the action (the call is over).
+    private func setHeldByCallKit(_ held: Bool) -> Bool {
+        switch stage {
+        case .live, .starting: break
+        default: return false
+        }
+        heldByCallKit = held
+        // CallKit is the authority while it holds: an interruption that began meanwhile is its business.
+        if !held {
+            heldByInterruption = false
+            needsTapToResume = false
+        }
+        applyHold()
+        return true
+    }
+
+    /// Holds the engine while anything holds the call; resumes it when nothing does. A resume whose audio can't
+    /// start leaves it held, with "tap to resume".
+    private func applyHold() {
+        guard let call, stage == .live else { return }
+        if heldByCallKit || heldByInterruption || needsTapToResume {
+            call.hold()
+        } else if call.isHeld, !call.resume() {
+            needsTapToResume = true
+        }
+    }
+
     /// Ends the call now (CallKit's end action, or the End button without CallKit). Idempotent.
     private func endNow() {
         switch stage {
@@ -278,10 +350,7 @@ final class CallController: Identifiable {
         if endNote == nil, let failure { endNote = failure }
         stage = .ended(summaryPosted: nil)
         guard !isDemo, let client, let session, let call else { return }
-        let transcript = call.transcript.map {
-            CallTranscriptLine(who: $0.who == .user ? "user" : "agent", text: $0.text, at: ($0.at.timeIntervalSince1970 * 1000).rounded())
-        }
-        let body = CallEndRequest(transcript: transcript, reason: reason.rawValue)
+        let body = CallEndRequest(transcript: Self.wireTranscript(call.transcript), reason: reason.rawValue)
         Task { [weak self] in
             let posted = (try? await client.endCall(session.id, body))?.summaryPosted ?? false
             self?.stage = .ended(summaryPosted: posted)
@@ -290,25 +359,47 @@ final class CallController: Identifiable {
 
     // MARK: Audio session
 
-    /// Another app took the audio (a phone call, Siri) or the media services restarted: end the call cleanly, with
-    /// reason `error`, rather than leave a call that can't hear or speak.
+    /// Another app took the audio (Siri, an alarm, another app's audio): hold the call, and resume when it ends with
+    /// `.shouldResume` (else "Paused · tap to resume"). The media services restarted: rebuild the audio engine and go on.
+    /// Earlier (before #115) both ended the call; now neither does.
     private func observeAudioSession() {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-            let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            guard raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) == .began else { return }
-            MainActor.assumeIsolated { self?.interrupt("The call ended: another app took the audio.") }
+            let info = note.userInfo
+            guard let raw = info?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            let options = AVAudioSession.InterruptionOptions(rawValue: (info?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0)
+            MainActor.assumeIsolated { self?.interruption(type, shouldResume: options.contains(.shouldResume)) }
         })
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.interrupt("The call ended: the phone's audio restarted.") }
+            MainActor.assumeIsolated { self?.mediaServicesReset() }
         })
     }
 
-    private func interrupt(_ note: String) {
+    private func interruption(_ type: AVAudioSession.InterruptionType, shouldResume: Bool) {
         guard stage == .live, !isDemo else { return }
-        endReasonOverride = .error
-        endNote = note
-        call?.end()
+        // Under CallKit's hold, the interruption is the same event (a phone call): CallKit's un-hold resumes us.
+        guard !heldByCallKit else { heldByInterruption = false; return }
+        switch type {
+        case .began:
+            heldByInterruption = true
+        case .ended:
+            guard heldByInterruption else { return }
+            heldByInterruption = false
+            if !shouldResume { needsTapToResume = true }
+        @unknown default:
+            return
+        }
+        applyHold()
+    }
+
+    /// The media services restarted: every audio object is dead. A fresh engine in the same activation mode; the
+    /// call, its socket and its transcript go on (held stays held).
+    private func mediaServicesReset() {
+        guard stage == .live, !isDemo, let call else { return }
+        try? EngineRealtimeAudio.configureSession()
+        call.replaceAudio(EngineRealtimeAudio(activation: call.audioActivation))
+        router.update()
     }
 
     private func removeObservers() {
@@ -317,6 +408,11 @@ final class CallController: Identifiable {
     }
 
     // MARK: Helpers
+
+    /// The engine's transcript as the wire's lines (`/end`, `/resume`).
+    private static func wireTranscript(_ lines: [RealtimeLine]) -> [CallTranscriptLine] {
+        lines.map { CallTranscriptLine(who: $0.who == .user ? "user" : "agent", text: $0.text, at: ($0.at.timeIntervalSince1970 * 1000).rounded()) }
+    }
 
     /// One tool run on the Mac. A failed request still answers the model (it must get a `function_call_output`).
     private nonisolated static func runTool(client: LanClient, callId: String, request: CallToolRequest) async -> RealtimeToolOutcome {

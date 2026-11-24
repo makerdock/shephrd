@@ -1,4 +1,4 @@
-import type { AttentionItem, CallRail, CallRailItem, Orchestrator, StandupPr } from '@shephrd/shared';
+import type { AttentionItem, CallAction, CallRail, CallRailItem, CallTranscriptLine, Orchestrator, StandupPr } from '@shephrd/shared';
 import { redact } from '../redact.ts';
 import { describeFacts, type WorkspaceFacts } from '../workspace-agent/standups.ts';
 
@@ -12,6 +12,9 @@ import { describeFacts, type WorkspaceFacts } from '../workspace-agent/standups.
 /** The snapshot's share of the instructions, in characters (the facts' activity lines are what grows). */
 const MAX_FACTS = 7000;
 const MAX_CARDS = 12;
+/** A resumed call's share of the instructions: its most recent lines, in characters. */
+const MAX_SO_FAR = 6000;
+const MAX_SO_FAR_LINES = 40;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -81,6 +84,27 @@ export interface CallContextInput {
   now: number;
   /** What the user called about (a Needs-you card's title, from the notification action): the call starts there. */
   topic?: string;
+  /** Set when the call resumes after its connection dropped (`POST /calls/:id/resume`): what was said so far. */
+  transcript?: CallTranscriptLine[];
+  /** With `transcript`: what the call's tools already did. */
+  actions?: CallAction[];
+}
+
+/**
+ * The call so far, for a resumed session: its most recent lines (oldest first, older ones dropped first), then what
+ * was already done, so the model neither repeats itself nor redoes a write.
+ */
+export function describeSoFar(transcript: CallTranscriptLine[], actions: CallAction[] = []): string {
+  const lines: string[] = [];
+  let used = 0;
+  for (const l of [...transcript].reverse().slice(0, MAX_SO_FAR_LINES)) {
+    const line = `${l.who === 'user' ? 'User' : 'You'}: ${clip(oneLine(l.text), 400)}`;
+    if (used + line.length > MAX_SO_FAR) break;
+    used += line.length;
+    lines.unshift(line);
+  }
+  const done = actions.map((a) => `- ${a.status === 'done' ? 'done' : 'failed'}: ${a.label}`);
+  return [lines.length ? lines.join('\n') : 'Nothing was said yet.', ...(done.length ? ['', 'Already done on this call (don\'t do these again):', ...done] : [])].join('\n');
 }
 
 /** The realtime session's instructions. */
@@ -96,7 +120,9 @@ export function callInstructions(c: CallContextInput): string {
       '- While a tool runs, say a few words ("One second, checking") rather than going silent.',
       '- If you don\'t know, say so. Never invent work, PRs or numbers.',
       '',
-      ...(c.topic ? ['# Why they called', `The user called about: ${c.topic}. Start there: open the call by saying in a sentence where that stands, then ask what they want to do.`, ''] : []),
+      ...(c.topic
+        ? ['# Why they called', c.transcript ? `The user called about: ${c.topic}.` : `The user called about: ${c.topic}. Start there: open the call by saying in a sentence where that stands, then ask what they want to do.`, '']
+        : []),
       '# Doing things: always confirm first',
       '- send_to_session, answer_card and ask_workspace_agent change things. Before calling one, read back exactly what you will do ("I\'ll tell Share links: rebase on main. Okay?") and wait for the user to clearly say yes.',
       '- Only after that yes, call the tool with confirmed: true. If they say no, hesitate or change it, don\'t call it. Never set confirmed: true without a spoken yes for that exact action.',
@@ -113,6 +139,14 @@ export function callInstructions(c: CallContextInput): string {
       '',
       '## What each agent is doing',
       facts || 'No agent is active in this Workspace.',
+      ...(c.transcript
+        ? [
+            '',
+            '# The call so far',
+            'The connection dropped for a moment and this is the same call, picked up again. Don\'t greet the user or start over: carry on from the last line below. If you were in the middle of an answer, say in a few words that you got cut off and finish it briefly. If the user was waiting on a yes for an action, ask again before you do it.',
+            describeSoFar(c.transcript, c.actions),
+          ]
+        : []),
     ].join('\n'),
   );
 }

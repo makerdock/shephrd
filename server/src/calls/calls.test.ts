@@ -661,3 +661,129 @@ describe('calls: daily spend cap', () => {
     assert.match(body.message, /SHEPHRD_CALL_DAILY_CAP_USD/);
   });
 });
+
+// ---- resume after a dropped socket (#115) ---------------------------------------------------------------------------
+
+describe('calls: resume', () => {
+  const said = [
+    { who: 'user', text: "What's blocked?", at: 1 },
+    { who: 'agent', text: 'Billing fix is waiting on you to pick a plan.', at: 2 },
+    { who: 'user', text: 'Tell share links to rebase on main.', at: 3 },
+  ];
+
+  it('mints a fresh secret for the same call, seeded with the transcript and the actions so far, same tools', async () => {
+    const clock = { t: 1_000_000 };
+    const { calls, spy } = setup({ clock });
+    const s = await calls.start('w1');
+    await calls.tool(s.id, { callId: 'fc_1', name: 'send_to_session', arguments: JSON.stringify({ session: 'Share links', message: 'rebase on main', confirmed: true }) });
+    clock.t += 90_000;
+    const r = await calls.resume(s.id, { transcript: [...said, { who: 'system', text: 'ignored', at: 4 }] as never });
+    assert.equal(r.id, s.id, 'the same call');
+    assert.equal(r.startedAt, s.startedAt, 'the cap still counts from the first start');
+    assert.equal(r.maxDurationSec, MAX_CALL_SEC);
+    assert.equal(r.clientSecret, SECRET);
+    assert.equal(spy.mints.length, 2);
+    const seeded = spy.mints[1]!.instructions;
+    assert.equal(spy.mints[1]!.apiKey, KEY);
+    assert.match(seeded, /# The call so far/);
+    assert.match(seeded, /Don't greet the user or start over/);
+    assert.match(seeded, /User: Tell share links to rebase on main\./);
+    assert.match(seeded, /You: Billing fix is waiting on you/);
+    assert.match(seeded, /done: Sent to Share links: rebase on main/, 'the model must not redo a write');
+    assert.ok(!seeded.includes('ignored'));
+    assert.ok(!spy.mints[0]!.instructions.includes('# The call so far'), 'a fresh call has no "so far"');
+    // The call goes on: tools still run, and GET still leaves the secret out.
+    assert.ok(!('clientSecret' in calls.get(s.id)));
+    assert.ok(spy.logs.some((l) => l.includes(`${s.id} resumed after a dropped connection (1m30s in)`)));
+    assert.ok(spy.logs.every((l) => !l.includes(SECRET)), 'the secret is never logged');
+  });
+
+  it('an ended call, one past its cap, or an unknown one is refused; nothing is minted', async () => {
+    const clock = { t: 1_000_000 };
+    const { calls, spy } = setup({ clock });
+    const a = await calls.start('w1');
+    await calls.end(a.id, { transcript: [] });
+    await assert.rejects(calls.resume(a.id, { transcript: [] }), (e: { status: number; code: string }) => e.status === 410 && e.code === 'expired');
+    const b = await calls.start('w1');
+    clock.t += MAX_CALL_SEC * 1000;
+    await assert.rejects(calls.resume(b.id, { transcript: [] }), (e: { status: number }) => e.status === 410);
+    await assert.rejects(calls.resume('call_ffffffff', { transcript: [] }), (e: { status: number }) => e.status === 404);
+    assert.equal(spy.mints.length, 2, 'only the two starts minted');
+  });
+
+  it('no key → 503; a provider failure → 502 scrubbed of the key', async () => {
+    let key: string | null = KEY;
+    let fail: Error | null = null;
+    const { calls, deps } = setup({
+      provider: (s) => {
+        const p = fakeProvider(s);
+        return { ...p, mint: async (input) => (fail ? Promise.reject(fail) : p.mint(input)) };
+      },
+    });
+    deps.apiKey = () => key;
+    const s = await calls.start('w1');
+    key = null;
+    await assert.rejects(calls.resume(s.id, { transcript: [] }), (e: { status: number; code: string }) => e.status === 503 && e.code === 'no-key');
+    key = KEY;
+    fail = new ProviderError(`OpenAI refused the call (500): ${KEY}`, 500);
+    await assert.rejects(calls.resume(s.id, { transcript: [] }), (e: { status: number; message: string }) => e.status === 502 && !e.message.includes(KEY));
+    // A refused resume leaves the call usable: a later one works.
+    fail = null;
+    assert.equal((await calls.resume(s.id, { transcript: [] })).clientSecret, SECRET);
+  });
+
+  it('keeps the call\'s topic (without "start there") and is never refused for budget; its minutes still count', async () => {
+    const clock = { t: 1_000_000 };
+    const { calls, spy } = setup({ clock, cap: 1 });
+    const s = await calls.start('w1', 'Approve the Share links PR merge');
+    // 13 minutes in: $1.04 of a $1.00 cap. A new call is refused, the open one's resume is not.
+    clock.t += 13 * 60_000;
+    await assert.rejects(calls.start('w1'), (e: { code: string }) => e.code === 'budget');
+    const r = await calls.resume(s.id, { transcript: said as never });
+    assert.equal(r.id, s.id);
+    const seeded = spy.mints.at(-1)!.instructions;
+    assert.match(seeded, /The user called about: Approve the Share links PR merge\./);
+    assert.ok(!/Approve the Share links PR merge\. Start there/.test(seeded), 'a resumed call doesn\'t open on the topic again');
+    assert.match(spy.mints[0]!.instructions, /Start there/);
+    // The call's cost runs from its first start, across the resume, to its end.
+    clock.t += 2 * 60_000;
+    assert.ok(Math.abs(calls.spentToday() - callCostUsd(15 * 60_000)) < 1e-9);
+    await calls.end(s.id, { transcript: said as never });
+    assert.ok(Math.abs(calls.spentToday() - callCostUsd(15 * 60_000)) < 1e-9, 'billed once, for the whole call');
+    assert.ok(spy.logs.some((l) => l.includes(`${s.id} ended (user) after 15m00s`)));
+  });
+
+  it('the seed keeps the most recent lines when the call is long', () => {
+    const many = Array.from({ length: 200 }, (_, i) => ({ who: (i % 2 ? 'agent' : 'user') as 'user' | 'agent', text: `line ${i} ${'x'.repeat(100)}`, at: i }));
+    const text = callInstructions({ workspaceName: 'shephrd', facts: FACTS, cards: [], sessions: [], now: 0, transcript: many });
+    assert.match(text, /line 199 /);
+    assert.ok(!text.includes('line 0 '), 'the oldest lines go first');
+  });
+
+  it('POST /calls/:id/resume over the router: 200 with the secret, 410 after the end', async () => {
+    const { calls } = setup();
+    const app = express();
+    app.use(express.json());
+    app.use(redactJsonBodies);
+    app.use('/api', callsRouter(calls));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((r) => server.once('listening', r));
+    const port = (server.address() as { port: number }).port;
+    const post = (p: string, body: unknown) =>
+      fetch(`http://127.0.0.1:${port}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: (await r.json()) as Record<string, unknown> }));
+    try {
+      const s = (await post('/api/calls', { workspaceId: 'w1' })).json as unknown as CallSession;
+      const r = await post(`/api/calls/${s.id}/resume`, { transcript: said });
+      assert.equal(r.status, 200);
+      assert.equal(r.json.id, s.id);
+      assert.equal(r.json.clientSecret, SECRET);
+      await post(`/api/calls/${s.id}/end`, { transcript: said });
+      const gone = await post(`/api/calls/${s.id}/resume`, { transcript: said });
+      assert.equal(gone.status, 410);
+      assert.equal(gone.json.error, 'expired');
+      assert.equal((await post('/api/calls/call_ffffffff/resume', { transcript: [] })).status, 404);
+    } finally {
+      server.close();
+    }
+  });
+});
