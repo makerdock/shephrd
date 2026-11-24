@@ -14,9 +14,12 @@ import { normalizeSnapshot } from './model.ts';
 
 export class HerdrError extends Error {
   code: string;
-  constructor(code: string, message: string) {
+  /** For `code: 'socket'`: node's errno (`ENOENT`, `ECONNREFUSED`, …), when it gave one. */
+  errno?: string;
+  constructor(code: string, message: string, errno?: string) {
     super(message);
     this.code = code;
+    if (errno) this.errno = errno;
   }
 }
 
@@ -26,10 +29,12 @@ export function request<T = unknown>(
   method: string,
   params: Record<string, unknown> = {},
   timeoutMs = 10_000,
+  /** Another herdr socket than Shephrd's own (tests, an isolated herdr session). */
+  socketPath = config.herdrSocket,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const id = `shephrd:${++seq}`;
-    const sock = net.createConnection(config.herdrSocket);
+    const sock = net.createConnection(socketPath);
     let buf = '';
     let settled = false;
     const finish = (fn: () => void) => {
@@ -63,11 +68,26 @@ export function request<T = unknown>(
         }
       }
     });
-    sock.on('error', (err) => finish(() => reject(new HerdrError('socket', err.message))));
+    sock.on('error', (err: NodeJS.ErrnoException) => finish(() => reject(new HerdrError('socket', err.message, err.code))));
     sock.on('close', () =>
       finish(() => reject(new HerdrError('closed', `herdr closed the connection during ${method}`))),
     );
   });
+}
+
+/** herdr's `ping` reply: proof a live server is answering on the socket. */
+export interface HerdrPong {
+  type: 'pong';
+  version: string;
+  protocol: number;
+}
+
+/**
+ * `ping`: whether a herdr server answers on the socket. A socket error carries node's errno (`HerdrError.errno`:
+ * `ENOENT`, `ECONNREFUSED`), which `herdr/autostart.ts` reads to tell "no server" from "a server that isn't answering".
+ */
+export async function ping(timeoutMs = 2000, socketPath = config.herdrSocket): Promise<HerdrPong> {
+  return request<HerdrPong>('ping', {}, timeoutMs, socketPath);
 }
 
 export async function getSnapshot(): Promise<HerdrSnapshot> {
@@ -171,8 +191,18 @@ export class HerdrWatcher extends EventEmitter {
   private sock: net.Socket | null = null;
   private stopped = false;
   private retryMs = 1000;
+  private retryTimer: NodeJS.Timeout | null = null;
 
   start() {
+    this.connect();
+  }
+
+  /** Reconnect now instead of after the backoff (herdr was just started). No-op while connected or connecting. */
+  kick() {
+    if (this.stopped || this.sock) return;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.retryMs = 1000;
     this.connect();
   }
 
@@ -225,7 +255,10 @@ export class HerdrWatcher extends EventEmitter {
       this.sock = null;
       this.emit('disconnected');
       if (this.stopped) return;
-      setTimeout(() => this.connect(), this.retryMs);
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        this.connect();
+      }, this.retryMs);
       this.retryMs = Math.min(this.retryMs * 2, 15_000);
     };
     sock.on('error', retry);

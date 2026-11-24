@@ -10,6 +10,7 @@ import type {
   CloseCheck,
   FeedPost,
   FleetState,
+  HerdrStart,
   KnownWorkspace,
   OpenWorkspaceResult,
   Orchestrator,
@@ -24,6 +25,7 @@ import { config } from './config.ts';
 import { HerdrWatcher, createWorkspace, getSnapshot } from './herdr/client.ts';
 import { UNKNOWN_AGENT_KIND, buildWorkspaces, ideasWorkspaceIds } from './herdr/model.ts';
 import type { HerdrSnapshot } from './herdr/types.ts';
+import type { HerdrAutostart } from './herdr/autostart.ts';
 import { addPost } from './feed/store.ts';
 import { updateFor, type LastCheck, type Update } from './feed/updates.ts';
 import { StalledGate, UPDATE_TEXT_TIMEOUT_MS, stalledPrompt, updatePrompt, updateText, wakeLabel } from './pa/wake.ts';
@@ -73,7 +75,7 @@ export class Fleet extends EventEmitter implements CheckSource {
     this.state.laya = s;
     this.publishState();
   });
-  state: FleetState = { herdrConnected: false, herdrVersion: null, workspaces: [], laya: this.laya.status(), updatedAt: Date.now() };
+  state: FleetState = { herdrConnected: false, herdrVersion: null, herdrStart: null, workspaces: [], laya: this.laya.status(), updatedAt: Date.now() };
   /** The Status check loop (triage/); its latest Verdict per Orchestrator is copied onto `state`. */
   readonly statusChecks = new StatusChecks(this, this.laya, (v) => this.applyVerdict(v));
   /** The last herdr snapshot, raw; the audit compares the model against it. */
@@ -141,7 +143,20 @@ export class Fleet extends EventEmitter implements CheckSource {
     this.pa = pa;
   }
 
+  /** Starts herdr when no herdr server answers (herdr/autostart.ts). Set before `start()`; null leaves herdr to you. */
+  herdrAutostart: HerdrAutostart | null = null;
+
   start() {
+    const autostart = this.herdrAutostart;
+    // Once Shephrd has started herdr, connect now rather than after the watcher's backoff.
+    const ensureHerdr = (reason: 'startup' | 'reconnect') =>
+      void autostart?.ensure(reason).then((r) => r === 'started' && this.watcher.kick());
+    autostart?.on('status', (s: HerdrStart | null) => {
+      this.state.herdrStart = s;
+      this.publishState();
+    });
+    this.state.herdrStart = autostart?.status ?? null;
+    ensureHerdr('startup');
     this.watcher.on('connected', () => {
       this.state.herdrConnected = true;
       this.scheduleRefresh(0);
@@ -149,6 +164,8 @@ export class Fleet extends EventEmitter implements CheckSource {
     this.watcher.on('disconnected', () => {
       this.state.herdrConnected = false;
       this.publishState();
+      // herdr went away (or never came up): start it again, rate-limited inside `ensure`.
+      ensureHerdr('reconnect');
     });
     this.watcher.on('change', () => this.scheduleRefresh(config.snapshotDebounceMs));
     this.watcher.start();

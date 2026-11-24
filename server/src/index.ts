@@ -5,6 +5,7 @@ import path from 'node:path';
 import express from 'express';
 import { config } from './config.ts';
 import { Fleet } from './fleet.ts';
+import { HerdrAutostart } from './herdr/autostart.ts';
 import { localOnly } from './http/guard.ts';
 import { apiRouter } from './http/routes.ts';
 import { LanListener } from './lan/listener.ts';
@@ -21,6 +22,8 @@ import { ideasHome } from './ideas/home.ts';
 import { ideasRouter } from './ideas/routes.ts';
 
 const fleet = new Fleet();
+// No herdr server answering? Start one (detached, outlives this process), and again if it dies, at most every 5 min.
+fleet.herdrAutostart = new HerdrAutostart({ socketPath: config.herdrSocket, bin: config.herdrBin, enabled: config.herdrAutostart });
 // How chats are being read (transcripts vs screen fallbacks), one line every 5 minutes; live at GET /api/stats/transcripts.
 setInterval(() => console.log(stats.summary()), 5 * 60_000).unref();
 fleet.setMaxListeners(100);
