@@ -9,7 +9,8 @@ import SwiftUI
 ///
 /// Thumbnails are lazy (`.task` on a tile, so only the card on screen loads), decoded off the main thread already
 /// downscaled (`MediaDecode.thumbnail`, 320 px), and cached in `MediaCache` by URL. Local files come from
-/// `GET /api/media` on the localhost server; `https://` media loads directly.
+/// `GET /api/media` on the active server; `https://` media loads directly. On a remote server a video is downloaded
+/// through `APIClient.fetch` first (`RemoteMediaFile`, ChatMediaViews.swift): AVFoundation can't send the token or pin.
 
 /// Decoded thumbnails and full images by URL, and in-flight loads so a URL is fetched once.
 @MainActor
@@ -30,21 +31,24 @@ final class MediaCache {
     func store(_ image: NSImage, for url: URL) { thumbs.setObject(image, forKey: url.absoluteString as NSString) }
 
     /// A ≤ 320 px thumbnail: an image decoded downscaled, a video's first frame.
-    func thumbnail(_ media: AttentionMedia, url: URL) async -> NSImage? {
+    /// `api`: the active server's client, so media on a remote server is read with its token over the pinned session.
+    func thumbnail(_ media: AttentionMedia, url: URL, api: APIClient = APIClient()) async -> NSImage? {
         let key = url.absoluteString
         if let hit = thumbs.object(forKey: key as NSString) { return hit }
         if let task = loading[key] { return await task.value }
         let video = media.isVideo
+        // A remote server's video, as a temp file AVFoundation can open (a same-origin URL there needs the token).
+        let videoURL = video ? await RemoteMediaFile.shared.local(url, api: api) : nil
         let task = Task.detached(priority: .utility) { () -> NSImage? in
             let cg: CGImage?
             if video {
-                let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+                guard let videoURL else { return nil }
+                let gen = AVAssetImageGenerator(asset: AVURLAsset(url: videoURL))
                 gen.appliesPreferredTrackTransform = true
                 gen.maximumSize = CGSize(width: 320, height: 320)
                 cg = try? await gen.image(at: .zero).image
             } else {
-                guard let (data, response) = try? await URLSession.shared.data(from: url),
-                      (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true else { return nil }
+                guard let (data, response) = try? await api.fetch(url), (200..<300).contains(response.statusCode) else { return nil }
                 cg = MediaDecode.thumbnail(data, maxPixel: 320)
             }
             return cg.map { NSImage(cgImage: $0, size: NSSize(width: $0.width / 2, height: $0.height / 2)) }
@@ -57,9 +61,9 @@ final class MediaCache {
     }
 
     /// The full image for the viewer (not cached: one at a time).
-    func full(_ url: URL) async -> NSImage? {
+    func full(_ url: URL, api: APIClient = APIClient()) async -> NSImage? {
         await Task.detached(priority: .userInitiated) { () -> NSImage? in
-            guard let (data, _) = try? await URLSession.shared.data(from: url), let cg = MediaDecode.full(data) else { return nil }
+            guard let (data, _) = try? await api.fetch(url), let cg = MediaDecode.full(data) else { return nil }
             return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         }.value
     }
@@ -146,7 +150,7 @@ struct MediaThumb: View {
         .task(id: media.url) {
             guard let url = store.mediaURL(media) else { missing = true; return }
             if let hit = MediaCache.shared.cached(url) { image = hit; return }
-            image = await MediaCache.shared.thumbnail(media, url: url)
+            image = await MediaCache.shared.thumbnail(media, url: url, api: store.api)
             missing = image == nil
         }
     }
@@ -223,12 +227,14 @@ struct MediaViewer: View {
         missing = false
         guard let url = store.mediaURL(m) else { missing = true; return }
         if m.isVideo {
-            let p = AVPlayer(url: url)
+            // Moved on (← / →) while a remote video downloaded: that load's task is cancelled, so don't start it.
+            guard let file = await RemoteMediaFile.shared.local(url, api: store.api), !Task.isCancelled else { return }
+            let p = AVPlayer(url: file)
             p.isMuted = true
             player = p
             p.play()
         } else {
-            image = await MediaCache.shared.full(url)
+            image = await MediaCache.shared.full(url, api: store.api)
             missing = image == nil
         }
     }

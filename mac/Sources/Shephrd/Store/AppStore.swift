@@ -32,8 +32,13 @@ enum Connection: Equatable {
 @MainActor
 final class AppStore {
     let demo: Bool
-    let api = APIClient()
+    /// The servers this Mac can drive and which one is active (`Store/Connections.swift`).
+    let connections: ConnectionStore
+    /// The active server's client. Swapped by `switchServer(to:)`; read it at call time, never keep a copy.
+    private(set) var api: APIClient
     @ObservationIgnored private var stream: EventStream?
+    /// Moves on every server switch: anything that finishes for an older generation is dropped.
+    @ObservationIgnored private(set) var serverGeneration = 0
 
     // MARK: Server state
     var state: FleetState?
@@ -183,15 +188,28 @@ final class AppStore {
     var pending: [String: [ChatMessage]] = [:]
     /// Workspaces archived from the sidebar, by `archiveKey` (the root path, which outlives herdr's ids). Kept in
     /// UserDefaults; sending a message to an archived Workspace's agent unarchives it.
-    var archivedWorkspaceKeys: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "archivedWorkspaces") ?? [])
+    var archivedWorkspaceKeys: Set<String> = []
     /// When you last had each Workspace open (ms, by `archiveKey`). Activity after it is unread.
-    var lastViewedAt: [String: Double] = (UserDefaults.standard.dictionary(forKey: "workspaceLastViewedAt") as? [String: Double]) ?? [:]
+    var lastViewedAt: [String: Double] = [:]
     /// When you last unarchived a Workspace (ms, by `archiveKey`). It is not auto-archived again until it has new activity.
-    var keptAt: [String: Double] = (UserDefaults.standard.dictionary(forKey: "workspaceKeptAt") as? [String: Double]) ?? [:]
+    var keptAt: [String: Double] = [:]
+    /// Where the three above are kept: `UserDefaults.standard` in the app; an off-screen render passes a scratch suite so
+    /// it never writes the app's preferences (`--render-server-switcher`).
+    @ObservationIgnored let prefs: UserDefaults
 
-    init(demo: Bool) {
+    init(demo: Bool, connections: ConnectionStore? = nil, prefs: UserDefaults = .standard) {
         self.demo = demo
+        self.prefs = prefs
+        archivedWorkspaceKeys = Set(prefs.stringArray(forKey: "archivedWorkspaces") ?? [])
+        lastViewedAt = (prefs.dictionary(forKey: "workspaceLastViewedAt") as? [String: Double]) ?? [:]
+        keptAt = (prefs.dictionary(forKey: "workspaceKeptAt") as? [String: Double]) ?? [:]
+        // Demo mode never talks to a server, so it doesn't read the saved connections (or the Keychain).
+        let connections = connections ?? (demo ? ConnectionStore(defaults: UserDefaults(suiteName: "dev.shephrd.demo") ?? .standard,
+                                                                 vault: MemoryVault()) : ConnectionStore())
+        self.connections = connections
+        api = demo ? APIClient() : connections.api(for: connections.active)
         trackChips()
+        if !demo { api = clientWatchingAuth(api, id: connections.activeId) }
     }
 
     // MARK: - Lifecycle
@@ -211,6 +229,13 @@ final class AppStore {
             return
         }
         MacNotifications.shared.store = self
+        connectServer()
+    }
+
+    /// Reads the active server's state and audit and opens its event stream. Events and replies are tagged with the
+    /// generation they started in, so nothing from a server that was switched away from lands in the store.
+    private func connectServer() {
+        let generation = serverGeneration
         Task { await loadState() }
         auditPoll = Task { [weak self] in
             while !Task.isCancelled {
@@ -221,13 +246,21 @@ final class AppStore {
         let stream = EventStream(api: api)
         self.stream = stream
         stream.start(
-            onPayload: { [weak self] data in self?.receive(data) },
-            onStatus: { [weak self] status in self?.streamStatus(status) }
+            onPayload: { [weak self] data in
+                guard let self, self.serverGeneration == generation else { return }
+                self.receive(data)
+            },
+            onStatus: { [weak self] status in
+                guard let self, self.serverGeneration == generation else { return }
+                self.streamStatus(status)
+            }
         )
     }
 
     private func streamStatus(_ status: EventStream.Status) {
         switch status {
+        case .unauthorized:
+            serverUnauthorized(connections.activeId)
         case .connecting:
             if case .offline = connection { return } // keep the banner up while retrying
             connection = .connecting
@@ -477,7 +510,7 @@ final class AppStore {
         let now = max(Date().timeIntervalSince1970 * 1000, latestActivity(ws))
         if let seen = lastViewedAt[key], seen >= latestActivity(ws), now - seen < 60_000 { return } // Skip no-op writes.
         lastViewedAt[key] = now
-        UserDefaults.standard.set(lastViewedAt, forKey: "workspaceLastViewedAt")
+        prefs.set(lastViewedAt, forKey: "workspaceLastViewedAt")
     }
 
     /// A Workspace seen for the first time counts as read up to its current activity.
@@ -487,7 +520,7 @@ final class AppStore {
             lastViewedAt[Self.archiveKey(ws)] = latestActivity(ws)
             changed = true
         }
-        if changed { UserDefaults.standard.set(lastViewedAt, forKey: "workspaceLastViewedAt") }
+        if changed { prefs.set(lastViewedAt, forKey: "workspaceLastViewedAt") }
     }
 
     static func archiveKey(_ ws: Workspace) -> String { ws.root ?? ws.id }
@@ -553,13 +586,13 @@ final class AppStore {
     func unarchive(_ ws: Workspace) {
         setArchived(ws, false)
         keptAt[Self.archiveKey(ws)] = Date().timeIntervalSince1970 * 1000
-        UserDefaults.standard.set(keptAt, forKey: "workspaceKeptAt")
+        prefs.set(keptAt, forKey: "workspaceKeptAt")
     }
 
     private func setArchived(_ ws: Workspace, _ archived: Bool) {
         let key = Self.archiveKey(ws)
         if archived { archivedWorkspaceKeys.insert(key) } else { archivedWorkspaceKeys.remove(key) }
-        UserDefaults.standard.set(Array(archivedWorkspaceKeys).sorted(), forKey: "archivedWorkspaces")
+        prefs.set(Array(archivedWorkspaceKeys).sorted(), forKey: "archivedWorkspaces")
     }
 
     func select(tab: TabSelection) {
@@ -580,8 +613,10 @@ final class AppStore {
 
     /// `GET /state` once at launch, so the UI fills before the first SSE event (and so the self-check sees raw JSON).
     func loadState() async {
+        let generation = serverGeneration
         do {
             let data = try await api.raw("GET", "state")
+            guard generation == serverGeneration else { return }
             do {
                 let s = try JSONDecoder().decode(FleetState.self, from: data)
                 recordSkipped(type: "GET /state")
@@ -919,7 +954,142 @@ final class AppStore {
             selfCheck?.ok = false
         }
         if case .offline = connection { return }
+        // A request a server switch cancelled (its session was invalidated) isn't worth a toast.
+        if (error as? URLError)?.code == .cancelled { return }
         toast = error.localizedDescription
+    }
+}
+
+// MARK: - Server connections
+
+extension AppStore {
+    /// `api` with its 401 hook pointed at `id`'s connection.
+    fileprivate func clientWatchingAuth(_ client: APIClient, id: String) -> APIClient {
+        var client = client
+        client.onUnauthorized = { [weak self] in
+            Task { @MainActor in self?.serverUnauthorized(id) }
+        }
+        return client
+    }
+
+    /// A remote server refused the token: mark the connection "needs re-pairing", stop the stream, and say so once.
+    func serverUnauthorized(_ id: String) {
+        guard id == connections.activeId, connections.connection(id)?.isRemote == true else { return }
+        let already = connections.connection(id)?.needsRepair == true
+        connections.setNeedsRepair(id)
+        stream?.stop()
+        stream = nil
+        auditPoll?.cancel()
+        connection = .offline(reason: "\(connections.active.name) refused this Mac's token (expired or revoked). Pair it again.")
+        if !already { toast = "\(connections.active.name) needs pairing again" }
+    }
+
+    /// Makes `id` the active server: stops the old stream and in-flight requests, clears every piece of server state
+    /// and selection (so nothing from the previous server shows), and connects to the new one. Choosing the server that
+    /// is already active and online does nothing unless `force` (a re-pairing, whose new token must be picked up).
+    func switchServer(to id: String, force: Bool = false) {
+        guard !demo, let target = connections.connection(id) else { return }
+        guard force || id != connections.activeId || connection != .online else { return }
+        stream?.stop()
+        stream = nil
+        auditPoll?.cancel()
+        auditDebounce?.cancel()
+        serverGeneration += 1
+        // In-flight requests to the old server fail as cancelled (and are dropped) instead of landing here later.
+        api.session.invalidateAndCancel()
+        connections.activate(id)
+        resetServerState()
+        api = clientWatchingAuth(connections.api(for: target), id: id)
+        connectServer()
+    }
+
+    /// Redeems a `shephrd://pair` link (from outside, or pasted in the switcher), keeps the connection, and switches to it.
+    /// Returns the error to show, nil on success.
+    @discardableResult
+    func pair(_ link: ServerPairLink) async -> String? {
+        if demo { return "Pairing isn't available in demo mode" }
+        do {
+            let (c, token) = try await ServerPairing.redeem(link)
+            guard connections.add(c, token: token) else { return "Couldn't save the token in the Keychain" }
+            switchServer(to: c.id, force: true)
+            toast = "Connected to \(c.name)"
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Forgets a paired server; when it was active, This Mac becomes active.
+    func removeServer(_ id: String) {
+        let wasActive = id == connections.activeId
+        connections.remove(id)
+        if wasActive { switchServer(to: ServerConnection.localId) }
+    }
+
+    /// Everything that came from a server, back to how a fresh launch starts. UI preferences kept in UserDefaults
+    /// (archived Workspaces, last-viewed times, the editor) stay.
+    private func resetServerState() {
+        state = nil
+        connection = .connecting
+        transcripts = [:]
+        transcriptPages = [:]
+        transcriptSessions = [:]
+        loadingOlder = []
+        terminals = [:]
+        plans = [:]
+        meetings = []
+        alignments = [:]
+        prompts = [:]
+        answering = []
+        answeredAt = [:]
+        workers = [:]
+        prStatus = [:]
+        prStatusAt = [:]
+        artifacts = [:]
+        viewingArtifact = nil
+        artifactsLoadedAt = [:]
+        lastStateJSON = nil
+        rawWorkspaceCounts = nil
+        decodeFailures = []
+        decodeFailureCount = 0
+        selfCheck = nil
+        audit = nil
+        auditProblem = nil
+        showCoverage = false
+        workspaceAgents = [:]
+        attention = [:]
+        attentionCurrent = [:]
+        dismissedAttention = []
+        optimisticHidden = [:]
+        requests = [:]
+        replyDrafts = [:]
+        answeredPrompts = []
+        answeringPrompts = []
+        needsYouFocus = nil
+        chatFocus = [:]
+        answeringApproval = []
+        composerPrefill = [:]
+        tabClose = nil
+        standups = [:]
+        loadingStandups = false
+        showOverview = false
+        selectedWorkspaceId = nil
+        tabByWorkspace = [:]
+        voice = nil
+        chatPaneByOrchestrator = [:]
+        showPalette = false
+        showBooking = false
+        showPlaybook = false
+        playbooks = [:]
+        subagentsFor = nil
+        subagentSelection = nil
+        pendingURL = nil
+        mediaViewer = nil
+        logoImages = [:]
+        logoLoads = []
+        mergeProgress = [:]
+        pending = [:]
+        chipEpoch &+= 1
     }
 }
 

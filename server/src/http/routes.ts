@@ -32,6 +32,7 @@ import { redactJsonBodies, sseFrame } from './redact-out.ts';
 import { cloudActed } from '../cloud/session.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { stats } from '../transcripts/stats.ts';
+import { serverIdentity, serverRoute } from '../server-info.ts';
 
 /** Keys the UI may send to a blocked agent (approval menus, interrupts). */
 /** Harnesses a tab opened from the app can start. */
@@ -65,6 +66,10 @@ export function apiRouter(fleet: Fleet) {
   r.get('/state', (_req, res) => {
     res.json(fleet.state);
   });
+
+  // Which server this is (`ServerInfo`): a stable id from <dataDir>/server-id, name, host, versions. Also on the LAN
+  // (both scopes). Made here, at startup, so the background `herdr --version` has answered by the first request.
+  r.get('/server', serverRoute(serverIdentity()));
 
   // Server-Sent Events: state snapshots, new transcript messages, feed posts.
   r.get('/events', (req: Request, res: Response) => {

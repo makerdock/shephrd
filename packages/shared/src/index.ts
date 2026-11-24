@@ -9,6 +9,7 @@ export type * from './shephrd.ts';
 export type * from './playbook.ts';
 export type * from './rich-ui.ts';
 export type * from './lan.ts';
+export type * from './server.ts';
 export type * from './workspaces.ts';
 export type * from './artifacts.ts';
 import type { RichSegment } from './rich-ui.ts';

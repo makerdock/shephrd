@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { PaAgent, WorkspaceLogo, WorkspaceLogoKind } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { db, parseJson } from '../store/db.ts';
-import { SEARCH_PATH, execPrompt } from '../pa/acpx.ts';
+import { SEARCH_PATH, execPrompt, which } from '../pa/acpx.ts';
 import { backgroundHarness } from '../pa/settings.ts';
 import { LOGO_TYPES, MAX_LOGO_BYTES, discoverLogos, insideRoot } from './logo-discovery.ts';
 import { type LogoGround, logoGround } from './logo-ground.ts';
@@ -29,6 +29,11 @@ import { remoteRepo } from './profile.ts';
 export const RETRY_MS = 24 * 60 * 60_000;
 const TIMEOUT_SECONDS = 150;
 const NORMALIZED_PX = 256;
+/**
+ * Off macOS, without ImageMagick, a PNG or JPEG this small is served as found instead of a 256 px PNG; anything else
+ * (SVG, ICNS, ICO, WebP, or a bigger file) gets no logo, and clients draw a monogram.
+ */
+export const ORIGINAL_FALLBACK_BYTES = 1024 * 1024;
 /** The cheapest model that explores well; Codex runs on its default. */
 const MODEL: Record<PaAgent, string | null> = { claude: 'haiku', codex: null };
 
@@ -128,6 +133,19 @@ export interface LogoDeps {
   /** Write a PNG of at most 256 px a side from `src` to `dest`; false when it can't. */
   normalize(src: string, dest: string): Promise<boolean>;
   now(): number;
+  /** `process.platform`: off macOS only a small PNG/JPEG is kept when it can't be normalised (`keepOriginal`). */
+  platform: NodeJS.Platform;
+}
+
+/**
+ * Whether a logo that couldn't be made into a 256 px PNG is still kept, served as found. On macOS (`sips`) any raster
+ * is; an SVG or ICNS never is, since clients can't draw those reliably. Elsewhere (a Linux box without ImageMagick) only
+ * a PNG or JPEG of at most `ORIGINAL_FALLBACK_BYTES`.
+ */
+export function keepOriginal(ext: string, bytes: number, platform: NodeJS.Platform): boolean {
+  if (ext === '.svg' || ext === '.icns') return false;
+  if (platform === 'darwin') return true;
+  return ['.png', '.jpg', '.jpeg'].includes(ext) && bytes <= ORIGINAL_FALLBACK_BYTES;
 }
 
 export class LogoFetcher {
@@ -280,18 +298,19 @@ export class LogoFetcher {
 
   /**
    * Copy `src` in as `<id><ext>` and make `<id>-256.png`. A raster that can't be normalised is still kept (served as
-   * is); an SVG or ICNS that can't be is skipped, since clients can't draw those reliably.
+   * is); an SVG or ICNS that can't be is skipped, since clients can't draw those reliably. Off macOS, only a small
+   * PNG/JPEG is kept that way (`keepOriginal`).
    */
   private async store(id: string, src: string, ext: string): Promise<{ file: string; png: string | null; ground: LogoGround } | null> {
     const file = `${id}${ext}`;
     const png = `${id}-256.png`;
-    // Temp names keep the extension: sips reads the format from it.
+    // Temp names keep the extension: sips (and ImageMagick) read the format from it.
     const tmpFile = path.join(this.dir, `.${id}.tmp${ext}`);
     const tmpPng = path.join(this.dir, `.${id}-256.tmp.png`);
     try {
       fs.copyFileSync(src, tmpFile);
       const ok = await this.deps.normalize(tmpFile, tmpPng);
-      if (!ok && (ext === '.svg' || ext === '.icns')) {
+      if (!ok && !keepOriginal(ext, fs.statSync(tmpFile).size, this.deps.platform)) {
         fs.rmSync(tmpFile, { force: true });
         return null;
       }
@@ -365,10 +384,26 @@ const defaultDeps: LogoDeps = {
     const bytes = Buffer.from(await img.arrayBuffer());
     return bytes.length <= MAX_LOGO_BYTES ? { bytes, ext } : null;
   },
-  /** macOS `sips` renders SVG, ICNS, ICO, WebP and the rest; longest side 256 px. */
+  /**
+   * macOS `sips` renders SVG, ICNS, ICO, WebP and the rest; longest side 256 px. Elsewhere ImageMagick (`magick` v7 or
+   * `convert` v6, from PATH) does the same, first frame only; without it, false (`keepOriginal` decides).
+   */
   async normalize(src, dest) {
-    const out = await run('/usr/bin/sips', ['-s', 'format', 'png', '-Z', String(NORMALIZED_PX), src, '--out', dest], 20_000);
+    const cmd = normalizeCommand(process.platform, src, dest);
+    if (!cmd) return false;
+    const out = await run(cmd[0]!, cmd.slice(1), 20_000);
     return out !== null && fs.existsSync(dest) && fs.statSync(dest).size > 0;
   },
   now: () => Date.now(),
+  platform: process.platform,
 };
+
+/** The command that writes a ≤256 px PNG of `src` to `dest` on this platform, or null when there is no tool. */
+export function normalizeCommand(platform: NodeJS.Platform, src: string, dest: string, find: (bin: string) => string | null = which): string[] | null {
+  const px = String(NORMALIZED_PX);
+  if (platform === 'darwin') return ['/usr/bin/sips', '-s', 'format', 'png', '-Z', px, src, '--out', dest];
+  const magick = find('magick') ?? find('convert');
+  if (!magick) return null;
+  // `-background none` before the read keeps an SVG transparent; `[0]` takes an ICO's first frame.
+  return [magick, '-background', 'none', `${src}[0]`, '-resize', `${px}x${px}`, `png:${dest}`];
+}

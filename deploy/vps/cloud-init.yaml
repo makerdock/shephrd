@@ -1,0 +1,23 @@
+#cloud-config
+# Shephrd + herdr on a fresh Ubuntu 24.04 VPS (Hetzner, DigitalOcean, EC2, …): paste this as the server's user-data.
+#
+# It holds NO secrets, on purpose: the provider's metadata service keeps user-data readable from the box. It only
+# downloads deploy/vps/install.sh and runs it without a terminal, which installs everything that needs no secret and
+# stops before cloning the private repo. Then SSH in and finish (it asks for the GitHub PAT, the `claude setup-token`
+# token and a Tailscale auth key, without echo):
+#
+#   ssh -t root@<box> 'REPOS="owner/a owner/b" bash /usr/local/sbin/shephrd-install'
+#
+# INSTALL_URL must be readable without a token. While makerdock/shephrd is private, the raw GitHub URL below 404s:
+# host install.sh somewhere you control (a gist, a bucket) and put that URL here, or skip cloud-init and copy it up
+# yourself:  scp deploy/vps/install.sh root@<box>:/usr/local/sbin/shephrd-install
+write_files:
+  - path: /etc/shephrd-install.env
+    permissions: "0644"
+    content: |
+      INSTALL_URL=https://raw.githubusercontent.com/makerdock/shephrd/main/deploy/vps/install.sh
+      # Settings for this first run (see install.sh's header), e.g. SHEPHRD_REF=main or TAILSCALE_SSH=1.
+      # REPOS needs GitHub auth, so pass it on the SSH run instead.
+runcmd:
+  - [bash, -c, 'set -a; . /etc/shephrd-install.env; set +a; curl -fsSL "$INSTALL_URL" -o /usr/local/sbin/shephrd-install && chmod 755 /usr/local/sbin/shephrd-install && /usr/local/sbin/shephrd-install </dev/null >/var/log/shephrd-install.log 2>&1']
+final_message: "Shephrd: base install done (log: /var/log/shephrd-install.log). SSH in and run: sudo bash /usr/local/sbin/shephrd-install"

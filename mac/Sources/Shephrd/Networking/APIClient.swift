@@ -2,6 +2,11 @@ import Foundation
 
 /// Thin async/await client over the Shephrd HTTP API (docs/API.md).
 /// Every non-GET request carries `X-Shephrd: 1`, which the server's guard requires on writes.
+///
+/// One client per server connection (`ServerConnection`, `Store/Connections.swift`): "This Mac" is
+/// `http://127.0.0.1:4848/api` with no token; a remote server is its LAN listener's `<url>/api`, every request carries
+/// `Authorization: Bearer <token>`, and the session pins the listener's certificate (`PinningDelegate`, `Pinning.swift`).
+/// No request sets `Origin` (the LAN listener refuses one), and `Host` is the URL's own host.
 struct APIClient: Sendable {
     /// `http://127.0.0.1:4848/api`, or `SHEPHRD_URL` (e.g. `http://127.0.0.1:4900/api`) when set.
     static var defaultBaseURL: URL {
@@ -12,6 +17,60 @@ struct APIClient: Sendable {
 
     var baseURL: URL = APIClient.defaultBaseURL
     var session: URLSession = .shared
+    /// The device token for a remote server (`Authorization: Bearer`); nil for This Mac.
+    var token: String?
+    /// The remote listener's certificate SHA-256 (hex) that `session` pins; `EventStream` builds its session with it too.
+    var fingerprint: String?
+    /// The connection is a remote server: its session always pins (an `https` URL without a fingerprint is refused).
+    var isRemote = false
+    /// Called when a remote server answers 401 (the token expired or was revoked), so the store can mark the connection
+    /// "needs re-pairing" instead of retrying.
+    var onUnauthorized: (@Sendable () -> Void)?
+
+    init() {}
+
+    /// A client for one server. `session` nil builds one: pinned for a remote server, a plain one for This Mac.
+    init(baseURL: URL, token: String?, fingerprint: String?, isRemote: Bool, session: URLSession? = nil) {
+        self.baseURL = baseURL
+        self.token = token
+        self.fingerprint = fingerprint
+        self.isRemote = isRemote
+        self.session = session ?? APIClient.makeSession(fingerprint: fingerprint, pinned: isRemote, configuration: .default)
+    }
+
+    /// A session for a server: with `pinned`, it accepts only the certificate whose SHA-256 is `fingerprint` (none at
+    /// all when it is nil, so plain HTTP still works and any TLS is refused).
+    static func makeSession(fingerprint: String?, pinned: Bool, configuration: URLSessionConfiguration) -> URLSession {
+        guard pinned else { return URLSession(configuration: configuration) }
+        return URLSession(configuration: configuration, delegate: PinningDelegate(fingerprint: fingerprint), delegateQueue: nil)
+    }
+
+    /// Adds the bearer token (remote servers only).
+    func authorize(_ req: inout URLRequest) {
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    }
+
+    /// `url` is on this client's server (same scheme, host and port), so it gets the token and the pinned session.
+    func isSameOrigin(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == baseURL.scheme?.lowercased() && url.host?.lowercased() == baseURL.host?.lowercased()
+            && (url.port ?? Self.defaultPort(url.scheme)) == (baseURL.port ?? Self.defaultPort(baseURL.scheme))
+    }
+
+    private static func defaultPort(_ scheme: String?) -> Int { scheme?.lowercased() == "https" ? 443 : 80 }
+
+    /// A GET of any URL: one on this server goes through the API session with the token; anything else (`https://`
+    /// media on the web) through the shared session, never with the token.
+    func fetch(_ url: URL, timeout: TimeInterval = APIClient.slowTimeout) async throws -> (Data, HTTPURLResponse) {
+        var req = URLRequest(url: url)
+        req.timeoutInterval = timeout
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let mine = isSameOrigin(url)
+        if mine { authorize(&req) }
+        let (data, response) = try await (mine ? session : .shared).data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if mine && http.statusCode == 401 && isRemote { onUnauthorized?() }
+        return (data, http)
+    }
 
     enum APIError: LocalizedError {
         case http(status: Int, body: String)
@@ -40,6 +99,7 @@ struct APIClient: Sendable {
         req.httpMethod = method
         req.timeoutInterval = timeout
         if method != "GET" && method != "HEAD" { req.setValue("1", forHTTPHeaderField: "X-Shephrd") }
+        authorize(&req)
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try? JSONEncoder().encode(AnyEncodable(body))
@@ -68,6 +128,7 @@ struct APIClient: Sendable {
              timeout: TimeInterval = APIClient.timeout) async throws -> Data {
         let (data, response) = try await session.data(for: request(method, path, query: query, body: body, timeout: timeout))
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            if http.statusCode == 401 && isRemote { onUnauthorized?() }
             throw APIError.http(status: http.statusCode, body: String(data: data, encoding: .utf8) ?? "")
         }
         return data

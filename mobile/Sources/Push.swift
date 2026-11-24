@@ -85,7 +85,9 @@ extension MobileStore {
     func registerPush() async {
         guard let client, let token = deviceToken else { return }
         do {
-            push = try await client.push(LanPushRequest(token: token, environment: Push.environment))
+            // Per server: `connect()` calls this for each one switched to; an answer from a server switched away from is dropped.
+            let reply = try await client.push(LanPushRequest(token: token, environment: Push.environment))
+            if isCurrent(client) { push = reply }
         } catch {
             NSLog("[shephrd] push registration with the Mac failed: %@", error.localizedDescription)
         }
@@ -97,8 +99,10 @@ extension MobileStore {
         let before = push
         push = LanPush(registered: before?.registered ?? false, muted: muted, configured: before?.configured ?? false)
         do {
-            push = try await client.push(LanPushRequest(muted: muted))
+            let reply = try await client.push(LanPushRequest(muted: muted))
+            if isCurrent(client) { push = reply }
         } catch {
+            guard isCurrent(client) else { return }
             push = before
             fail(error)
         }

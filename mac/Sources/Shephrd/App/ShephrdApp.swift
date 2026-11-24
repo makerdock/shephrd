@@ -13,6 +13,8 @@ import SwiftUI
 /// `--render-outcome-cards <dir>` renders the Needs-you card for each Session outcome (pr, plan, ops, answer), then exits.
 /// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
 /// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
+/// `--render-server-switcher <dir> [--pair <shephrd://pair link>]` pairs a scratch connection store with a remote server (or
+/// uses fixtures without `--pair`) and renders the switcher, its menu rows, Phone access and Add Workspace on it, then exits.
 /// `--render-rich <dir>` renders the rich agent UI fixtures (`RichDemo`) off screen to PNGs, then exits.
 /// `--render-media <dir>` renders inline chat images and videos and the full-size viewer off screen (own fixtures), then exits.
 /// `--render-decisions <dir>` renders a decision's buttons under its chat message, open and picked (own fixtures), then exits.
@@ -48,6 +50,10 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-outcome-cards"), i + 1 < args.count { OutcomeCardsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-phone-access"), i + 1 < args.count { PhoneAccessSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-server-switcher"), i + 1 < args.count {
+            let pair = args.firstIndex(of: "--pair").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+            ServerSwitcherSnapshot.renderAndExit(to: args[i + 1], pair: pair)
+        }
         if let i = args.firstIndex(of: "--render-logo-sheet"), i + 2 < args.count {
             LogoSheetSnapshot.renderAndExit(sheet: args[i + 1], to: args[i + 2])
         }
@@ -85,7 +91,7 @@ struct ShephrdApp: App {
                             Task { try? await Task.sleep(for: .seconds(2)); store.openArtifact(id) }
                         }
                     }
-                    // shephrd:// from outside (the herdr plugin's "Open in Shephrd").
+                    // shephrd:// from outside (the herdr plugin's "Open in Shephrd", a `shephrd://pair` link).
                     .onOpenURL { store.open($0) }
                     // Every link inside the app: file paths, @mentions, PR links, shephrd:// routes.
                     .environment(\.openURL, OpenURLAction { url in
@@ -146,12 +152,14 @@ struct ShephrdApp: App {
                 }
             }
         }
-        Settings { SettingsView().preferredColorScheme(.dark) }
+        // The store too: Settings → Phone talks to the active server (`AppStore.api`).
+        Settings { SettingsView().environment(store).preferredColorScheme(.dark) }
     }
 }
 
 /// Settings (⌘,): the editor file links open in, this Mac's Needs-you notifications, and phone access over the same Wi-Fi.
 struct SettingsView: View {
+    @Environment(AppStore.self) private var store
     @AppStorage("editor") private var editor = Links.Editor.auto.rawValue
     @AppStorage(MacNotifications.mutedKey) private var notificationsMuted = false
 
@@ -160,6 +168,10 @@ struct SettingsView: View {
             Form {
                 Picker("Open file links in", selection: $editor) {
                     ForEach(Links.Editor.allCases) { e in Text(e.label).tag(e.rawValue) }
+                }
+                if store.isRemote {
+                    Text("File links open only for This Mac. \(store.serverName)'s files are on that box.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 // This Mac only: the phone has its own switch (and the server stops pushing to it while it is off).
                 Toggle("Notify me when something needs me", isOn: Binding(get: { !notificationsMuted }, set: { notificationsMuted = !$0 }))

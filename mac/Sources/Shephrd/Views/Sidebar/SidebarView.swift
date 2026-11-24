@@ -18,6 +18,11 @@ struct SidebarView: View {
                         .accessibilityLabel("Shephrd")
                 }
 
+            // Which server the whole window shows (This Mac, or a paired remote box); `ServerSwitcher.swift`.
+            ServerSwitcher()
+                .padding(.horizontal, 10)
+                .padding(.bottom, 6)
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     OverviewRow()

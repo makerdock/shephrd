@@ -50,17 +50,16 @@ extension AppStore {
         }
     }
 
-    /// The viewer's fetch: the artifact's files from the local server (GETs need no `X-Shephrd` header).
-    nonisolated static func artifactFetch(base: URL) -> ArtifactSchemeHandler.Fetch {
+    /// The viewer's fetch: the artifact's files from the active server (GETs need no `X-Shephrd` header). It goes
+    /// through `api.fetch`, so a remote server gets the bearer token over the pinned session, and no `Origin` (WebKit
+    /// never loads the server URL itself: the scheme handler hands it these bytes).
+    nonisolated static func artifactFetch(api: APIClient) -> ArtifactSchemeHandler.Fetch {
         { path in
+            let base = api.baseURL
             guard let url = URL(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/" + path) else {
                 throw URLError(.badURL)
             }
-            var req = URLRequest(url: url)
-            req.cachePolicy = .reloadIgnoringLocalCacheData
-            let (data, response) = try await URLSession.shared.data(for: req)
-            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-            return (data, http)
+            return try await api.fetch(url)
         }
     }
 
@@ -88,7 +87,9 @@ extension AppStore {
     }
 
     /// The artifact's page on the local server, for "Open in Browser" (served there under the same CSP and sandbox).
+    /// Nil on a remote server: a browser can't send its token.
     func artifactBrowserURL(_ a: Artifact) -> URL? {
-        URL(string: api.baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/artifacts/\(a.id)/")
+        guard !isRemote else { return nil }
+        return URL(string: api.baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/artifacts/\(a.id)/")
     }
 }

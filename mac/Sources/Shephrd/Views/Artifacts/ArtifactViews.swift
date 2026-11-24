@@ -87,9 +87,9 @@ final class ArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     var findMissed = false
     @ObservationIgnored private var observers: [NSKeyValueObservation] = []
 
-    init(artifact: Artifact, base: URL) {
+    init(artifact: Artifact, api: APIClient) {
         self.artifact = artifact
-        handler = ArtifactSchemeHandler(artifactId: artifact.id, fetch: AppStore.artifactFetch(base: base))
+        handler = ArtifactSchemeHandler(artifactId: artifact.id, fetch: AppStore.artifactFetch(api: api))
         webView = WKWebView(frame: .zero, configuration: ArtifactWeb.configuration(handler: handler))
         super.init()
         webView.navigationDelegate = self
@@ -166,8 +166,8 @@ struct ArtifactViewer: View {
     @State private var quick = ArtifactQuickActions()
     @FocusState private var findFocused: Bool
 
-    init(artifact: Artifact, base: URL) {
-        _browser = State(initialValue: ArtifactBrowser(artifact: artifact, base: base))
+    init(artifact: Artifact, api: APIClient) {
+        _browser = State(initialValue: ArtifactBrowser(artifact: artifact, api: api))
     }
 
     var body: some View {
@@ -239,7 +239,8 @@ struct ArtifactViewer: View {
             Divider()
             Button { toggleFind() } label: { Label("Find in Page", systemImage: "magnifyingglass") }
             Button { save() } label: { Label("Save HTML…", systemImage: "square.and.arrow.down") }
-            Button { openInBrowser() } label: { Label("Open in Safari", systemImage: "safari") }
+            // A browser can't send a remote server's bearer token (it would get a 401), so only for This Mac.
+            if !store.isRemote { Button { openInBrowser() } label: { Label("Open in Safari", systemImage: "safari") } }
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textStrong)
                 .frame(width: 28, height: 24).contentShape(Rectangle())
@@ -317,7 +318,7 @@ struct ArtifactViewer: View {
         guard panel.runModal() == .OK, let dest = panel.url else { return }
         Task {
             do {
-                let (data, response) = try await AppStore.artifactFetch(base: store.api.baseURL)("artifacts/\(a.id)/")
+                let (data, response) = try await AppStore.artifactFetch(api: store.api)("artifacts/\(a.id)/")
                 guard (200..<300).contains(response.statusCode) else { throw URLError(.badServerResponse) }
                 try data.write(to: dest)
                 store.toast = "Saved \(dest.lastPathComponent)"

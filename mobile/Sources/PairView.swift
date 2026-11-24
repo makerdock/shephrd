@@ -25,7 +25,7 @@ struct PairView: View {
                     Section {
                         VStack(spacing: 8) {
                             AppMarkTile(size: 84).padding(.bottom, 12)
-                            Text("Pair with your Mac").font(.title.weight(.bold)).foregroundStyle(Theme.text)
+                            Text(store.connection == nil ? "Pair with your Mac" : "Pair another server").font(.title.weight(.bold)).foregroundStyle(Theme.text)
                             Text(store.pendingLink == nil
                                  ? "On the Mac: Shephrd → Settings → Phone → turn it on → Pair a phone. Then scan the QR code with the Camera app, or paste the link below."
                                  : "Your phone follows this Mac's Workspaces and talks to their Workspace agents.")
@@ -39,6 +39,9 @@ struct PairView: View {
 
                     if let link = store.pendingLink {
                         Section {
+                            if let name = link.name {
+                                LabeledContent("Server") { Text(name).font(.subheadline).foregroundStyle(Theme.text) }
+                            }
                             LabeledContent("Mac") { Text(link.url.absoluteString).font(.subheadline.monospaced()).foregroundStyle(Theme.text2) }
                             LabeledContent("Code") { Text(link.code).font(.subheadline.monospaced()).tracking(0.6).foregroundStyle(Theme.text) }
                             LabeledContent("Certificate") {
@@ -97,6 +100,8 @@ struct PairView: View {
                     } footer: {
                         VStack(alignment: .leading, spacing: 8) {
                             if let failure { Text(failure).foregroundStyle(Theme.destructive) }
+                            // A Mac (full-access) link pasted here: say why Pair stays off.
+                            if failure == nil, let refusal = pastedRefusal { Text(refusal).foregroundStyle(Theme.destructive) }
                             Text("The connection is pinned to your Mac's certificate. The phone reads your Workspaces and messages the Workspace agent; closing and spawning stay on the Mac, and merging a PR always asks you to confirm.")
                         }
                     }
@@ -131,6 +136,11 @@ struct PairView: View {
                             Button("Use a different link") { store.pendingLink = nil }
                                 .font(.callout.weight(.medium)).tint(Theme.accent)
                                 .frame(minHeight: 44)
+                        } else if store.addingServer {
+                            // Pairing another server from the Servers menu: back to the active one.
+                            Button("Cancel") { store.addingServer = false }
+                                .font(.callout.weight(.medium)).tint(Theme.accent)
+                                .frame(minHeight: 44)
                         }
                     }
                     .padding(.horizontal, Theme.Space.margin).padding(.top, 8).padding(.bottom, 4)
@@ -148,6 +158,12 @@ struct PairView: View {
         let fp = fingerprint.lowercased().filter(\.isHexDigit)
         if url.scheme == "https" && fp.count != 64 { return nil }
         return PairLink(url: url, code: code, fingerprint: fp.isEmpty ? nil : fp)
+    }
+
+    private var pastedRefusal: String? {
+        let trimmed = linkText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let url = URL(string: trimmed) else { return nil }
+        return PairLink.refusal(url)
     }
 
     private func pair() async {

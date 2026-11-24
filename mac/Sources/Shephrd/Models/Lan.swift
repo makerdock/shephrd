@@ -3,7 +3,15 @@ import Foundation
 // Swift mirrors of packages/shared/src/lan.ts: phone access over the same Wi-Fi (docs/API.md "Phone access (LAN)").
 // Compiled into both the Mac app and the iOS app (mobile/project.yml), like Wire.swift and RichUI.swift.
 
-/// A paired phone. Only a hash of its token is stored on the Mac.
+/// What a device token may reach on the LAN listener (`LanScope` in lan.ts): `phone`, the narrow allowlist, or
+/// `full`, every `/api` route but `PUT /api/lan` (a Mac driving a remote server; 14-day token, audit-logged writes).
+/// Kept as a string so an unknown value never fails a whole `LanStatus`; nil (an older server) reads as `phone`.
+enum LanScope {
+    static let phone = "phone"
+    static let full = "full"
+}
+
+/// A paired device (a phone, or a Mac with a full-scope token). Only a hash of its token is stored on the server.
 struct LanDevice: Codable, Hashable, Identifiable, Sendable {
     var id: String
     var name: String
@@ -11,17 +19,24 @@ struct LanDevice: Codable, Hashable, Identifiable, Sendable {
     var lastSeenAt: Double?
     var expiresAt: Double
     var revokedAt: Double?
+    /// `LanScope.phone` or `LanScope.full`; nil from a server older than device scopes.
+    var scope: String?
+
+    var isFullScope: Bool { scope == LanScope.full }
 
     func isActive(now: Date = Date()) -> Bool {
         revokedAt == nil && expiresAt > now.timeIntervalSince1970 * 1000
     }
 }
 
-/// The open pairing: a single-use code (5 minutes) and the `shephrd-mobile://pair?…` link its QR code holds.
+/// The open pairing: a single-use code (5 minutes) and the link its QR code holds: `shephrd-mobile://pair?url&code&fp&name`
+/// for a phone code, `shephrd://pair?…` (same parameters) for a full-scope one (the Mac app).
 struct LanPairing: Codable, Hashable, Sendable {
     var code: String
     var expiresAt: Double
     var link: String
+    /// The scope the code redeems into (nil from an older server: phone).
+    var scope: String?
 
     /// `ABCDE-FGHJK`.
     var displayCode: String { code.count == 10 ? "\(code.prefix(5))-\(code.suffix(5))" : code }
@@ -40,10 +55,24 @@ struct LanStatus: Codable, Hashable, Sendable {
     var pairing: LanPairing?
     @DefaultEmpty var devices: [LanDevice] = []
     @DefaultEmpty var allowlist: [String] = []
+    /// Optional so an older server (no `remote`) still decodes.
+    var remote: LanRemote?
+}
+
+/// `LanStatus.remote`: how a server on a remote box is reached (Tailscale).
+struct LanRemote: Codable, Hashable, Sendable {
+    /// The bound address when it came from `SHEPHRD_REMOTE_HOST` or Tailscale, not the LAN.
+    var host: String?
+    @DefaultEmpty var hostnames: [String] = []
 }
 
 struct LanSettingsRequest: Encodable, Sendable {
     var enabled: Bool
+}
+
+/// `POST /api/lan/pairing`: `scope` defaults to phone when nil.
+struct LanPairingRequest: Encodable, Sendable {
+    var scope: String?
 }
 
 /// `POST /lan/pair` on the LAN listener.
@@ -56,6 +85,23 @@ struct LanPairResponse: Codable, Hashable, Sendable {
     var token: String
     var deviceId: String
     var expiresAt: Double
+    var scope: String?
+    /// Which server the device paired with; nil from a server older than `GET /api/server`.
+    var server: ServerInfo?
+}
+
+/// `GET /api/server` (packages/shared/src/server.ts): which Shephrd server this is. `id` is a UUID kept in the server's
+/// data dir, stable across restarts and IP changes, so a connection can be matched to its server by it.
+struct ServerInfo: Codable, Hashable, Sendable {
+    var id: String
+    /// `SHEPHRD_SERVER_NAME`, else the hostname.
+    var name: String
+    var hostname: String
+    /// `darwin` or `linux` (`process.platform`).
+    var os: String
+    var version: String
+    /// nil when herdr is missing on the server.
+    var herdrVersion: String?
 }
 
 /// `GET /api/lan/me` on the LAN listener.
@@ -63,6 +109,7 @@ struct LanMe: Codable, Hashable, Sendable {
     var deviceId: String
     var name: String
     var expiresAt: Double
+    var scope: String?
     var push: LanPush?
 }
 

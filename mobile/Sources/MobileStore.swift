@@ -5,7 +5,15 @@ import Observation
 /// with backoff. The Workspace agent's chat is `GET /workspaces/:id/agent` plus `messages` events for pane `agent:<id>`.
 @MainActor @Observable
 final class MobileStore {
-    private(set) var connection: Connection?
+    /// Every paired server and which one is active (Keychain, `ConnectionStore`). Everything below is the active one's.
+    private(set) var servers = ConnectionList()
+    /// The active server's pairing; nil shows the pair screen.
+    var connection: Connection? { servers.active }
+    /// The Servers menu's "Pair another server": the pair screen over a paired phone, with a Cancel.
+    var addingServer = false
+    /// Bumped on every connect to a server: the home view is keyed on it, so switching servers rebuilds the whole UI
+    /// (selection, navigation stacks, sheets) rather than carrying any of it over.
+    private(set) var serverGeneration = 0
     /// Per Workspace: where its loaded chat starts (server pages, newest first).
     var chatPages: [String: TranscriptPage] = [:]
     var loadingOlder: Set<String> = []
@@ -65,11 +73,14 @@ final class MobileStore {
     var push: LanPush?
 
     init() {
-        if let saved = ConnectionStore.load() {
-            connection = saved
-            connect()
-        }
+        // An install from before several servers has its one pairing moved into the list here (no re-pair).
+        servers = ConnectionStore.load()
+        connect()
     }
+
+    /// Whether `client` is still the active server's: a request that started before a switch lands after it, and its
+    /// answer belongs to the old server, so it is dropped rather than shown.
+    func isCurrent(_ client: LanClient) -> Bool { client === self.client }
 
     var workspaces: [Workspace] { state?.workspaces ?? [] }
 
@@ -78,31 +89,81 @@ final class MobileStore {
     // MARK: Pairing
 
     func open(_ url: URL) {
-        if let link = PairLink(url) { pendingLink = link }
+        if let link = PairLink(url) {
+            pendingLink = link
+        } else if let refusal = PairLink.refusal(url) {
+            error = refusal
+        }
     }
 
+    /// Redeems a pairing link and makes that server the active one (adding it, or replacing its earlier pairing).
     func pair(_ link: PairLink, deviceName: String) async throws {
         let unpaired = LanClient(base: link.url, fingerprint: link.fingerprint, token: nil)
+        defer { unpaired.invalidate() }
         let reply = try await unpaired.pair(code: link.code, deviceName: deviceName)
-        let c = Connection(url: link.url, fingerprint: link.fingerprint, token: reply.token, deviceId: reply.deviceId, expiresAt: reply.expiresAt)
-        connection = c
+        // A full-scope token drives the whole server; the phone only ever holds a phone-scope one.
+        if reply.scope == LanScope.full { throw PairRefused(errorDescription: PairLink.fullScopeRefusal) }
+        let c = Connection(url: link.url, fingerprint: link.fingerprint, token: reply.token, deviceId: reply.deviceId,
+                           expiresAt: reply.expiresAt, server: reply.server, name: link.name)
         pendingLink = nil
-        error = ConnectionStore.save(c) ? nil : "Couldn't save the pairing in the Keychain; you'll need to pair again after quitting."
+        addingServer = false
+        disconnect()
+        servers.add(c)
+        let saved = ConnectionStore.save(servers)
 
+        connect()
+        // After `connect()`, which clears the last server's error.
+        if !saved { error = "Couldn't save the pairing in the Keychain; you'll need to pair again after quitting." }
+    }
+
+    /// Forgets the active server's pairing (its Keychain entry); revoking it on the server is the Mac's job. Moves to
+    /// another paired server if there is one, else the pair screen.
+    func unpair() {
+        guard let id = connection?.id else { return }
+        unpair(id)
+    }
+
+    /// Forgets one server's pairing. The active one: as `unpair()`. Another: only the list changes.
+    func unpair(_ id: String) {
+        let wasActive = id == connection?.id
+        if wasActive { disconnect() }
+        servers.remove(id)
+        ConnectionStore.save(servers)
+        if wasActive { connect() }
+    }
+
+    /// Makes another paired server the active one: the whole UI follows it, with nothing kept from the last one.
+    func switchServer(to id: String) {
+        guard id != connection?.id, servers.connections.contains(where: { $0.id == id }) else { return }
+        disconnect()
+        servers.activate(id)
+        ConnectionStore.save(servers)
         connect()
     }
 
-    func unpair() {
+    /// Stops the active server's stream and every request in flight, and clears everything read from it.
+    private func disconnect() {
         stream?.cancel()
         stream = nil
+        client?.invalidate()
         client = nil
-        ConnectionStore.clear()
-        connection = nil
         state = nil
         chats = [:]
+        chatPages = [:]
+        loadingOlder = []
         agents = [:]
+        sending = [:]
+        sendingQuotes = [:]
+        answeringPrompts = []
+        answeredPrompts = []
+        merges = [:]
+        terminals = [:]
+        sessionPanes = [:]
+        decisionPicks = [:]
         attention = [:]
+        loadingAttention = []
         standups = [:]
+        loadingStandups = false
         focus = nil
         cardFocus = nil
         replySeed = [:]
@@ -111,6 +172,7 @@ final class MobileStore {
         viewingArtifact = nil
         push = nil
         live = false
+        error = nil
     }
 
     // MARK: Live state
@@ -119,12 +181,15 @@ final class MobileStore {
         guard let connection else { return }
         let client = LanClient(connection)
         self.client = client
+        serverGeneration += 1
         stream?.cancel()
+        if connection.server == nil { identify(connection.id, client) }
         stream = Task { [weak self] in
             var delay: UInt64 = 1
             while !Task.isCancelled {
                 do {
                     let s = try await client.state()
+                    guard self?.isCurrent(client) == true else { return }
                     self?.state = s
                     self?.error = nil
                     // Every (re)connect re-reads "Needs you": `attention` events only say what changed while the stream was up.
@@ -132,23 +197,36 @@ final class MobileStore {
                     // The Mac may have forgotten the token (a new pairing, a dead token): tell it again.
                     Task { await self?.registerPush() }
                     for try await ev in client.events() {
+                        guard self?.isCurrent(client) == true else { return }
                         self?.live = true
                         delay = 1
                         self?.apply(ev)
                     }
                 } catch LanClient.Failure.unauthorized {
+                    guard self?.isCurrent(client) == true else { return }
                     self?.live = false
                     self?.error = LanClient.Failure.unauthorized.errorDescription
                     return
                 } catch is CancellationError {
                     return
                 } catch {
+                    guard self?.isCurrent(client) == true else { return }
                     self?.error = "Can't reach your Mac: \(error.localizedDescription)"
                 }
                 self?.live = false
                 try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
                 delay = min(delay * 2, 15)
             }
+        }
+    }
+
+    /// A pairing from before servers had an id (an older install's, or an older server's): ask the server which it is,
+    /// to name it and to merge it with another pairing of the same server. Best effort; asked again on the next connect.
+    private func identify(_ id: String, _ client: LanClient) {
+        Task { [weak self] in
+            guard let info = try? await client.server(), let self else { return }
+            self.servers.setServer(info, for: id)
+            ConnectionStore.save(self.servers)
         }
     }
 
@@ -167,10 +245,12 @@ final class MobileStore {
     func refresh() async {
         guard let client else { return }
         do {
-            state = try await client.state()
+            let s = try await client.state()
+            guard isCurrent(client) else { return }
+            state = s
             error = nil
         } catch {
-            fail(error)
+            if isCurrent(client) { fail(error) }
         }
     }
 
@@ -249,6 +329,7 @@ final class MobileStore {
             Task { [weak self] in
                 // A failed read leaves the feed unknown (nil), not empty, so the next `state` event tries again.
                 let items = try? await client.attention(id)
+                guard self?.isCurrent(client) == true else { return }
                 self?.loadingAttention.remove(id)
                 if let items { self?.attention[id] = items }
             }
@@ -257,7 +338,7 @@ final class MobileStore {
 
     /// Reads one Workspace's feed now and waits for it (a tapped notification's card).
     func loadAttentionNow(_ id: String) async {
-        guard let client, let items = try? await client.attention(id) else { return }
+        guard let client, let items = try? await client.attention(id), isCurrent(client) else { return }
         attention[id] = items
     }
 
@@ -267,8 +348,9 @@ final class MobileStore {
         guard let client else { return "Not connected to your Mac." }
         do {
             try await client.decideOutcome(id: item.id, decision: decision, note: note)
+            guard isCurrent(client) else { return nil }
             attention[item.workspaceId]?.removeAll { $0.id == item.id }
-            if let items = try? await client.attention(item.workspaceId) { attention[item.workspaceId] = items }
+            if let items = try? await client.attention(item.workspaceId), isCurrent(client) { attention[item.workspaceId] = items }
             return nil
         } catch {
             return error.localizedDescription
@@ -399,12 +481,13 @@ final class MobileStore {
     func loadStandups() async {
         guard let client, !loadingStandups else { return }
         loadingStandups = true
-        defer { loadingStandups = false }
+        defer { if isCurrent(client) { loadingStandups = false } }
         do {
             let list = try await client.standups()
+            guard isCurrent(client) else { return }
             standups = Dictionary(list.map { ($0.workspaceId, $0) }, uniquingKeysWith: { a, _ in a })
         } catch LanClient.Failure.unauthorized {
-            error = LanClient.Failure.unauthorized.errorDescription
+            if isCurrent(client) { error = LanClient.Failure.unauthorized.errorDescription }
         } catch {
             // Keep the last cards; a failed refresh isn't worth a banner.
         }
@@ -415,7 +498,7 @@ final class MobileStore {
         guard let client else { return }
         async let cards: Void = loadStandups()
         for ws in workspaces {
-            if let items = try? await client.attention(ws.id) { attention[ws.id] = items }
+            if let items = try? await client.attention(ws.id), isCurrent(client) { attention[ws.id] = items }
         }
         await cards
     }
@@ -447,6 +530,7 @@ final class MobileStore {
         guard let client else { return }
         do {
             let reply = try await client.workspaceAgent(workspaceId, limit: Self.chatPageSize, before: nil)
+            guard isCurrent(client) else { return }
             agents[workspaceId] = reply.agent
             guard case .transcript(_, let messages) = reply.content else {
                 chats[workspaceId] = []
@@ -461,7 +545,7 @@ final class MobileStore {
                 upsert(workspaceId, messages)
             }
         } catch {
-            fail(error)
+            if isCurrent(client) { fail(error) }
         }
     }
 
@@ -474,13 +558,14 @@ final class MobileStore {
     func loadOlder(_ workspaceId: String) async {
         guard let client, let page = chatPages[workspaceId], page.hasMore, let cursor = page.cursor, !loadingOlder.contains(workspaceId) else { return }
         loadingOlder.insert(workspaceId)
-        defer { loadingOlder.remove(workspaceId) }
+        defer { if isCurrent(client) { loadingOlder.remove(workspaceId) } }
         do {
             let reply = try await client.workspaceAgent(workspaceId, limit: Self.chatPageSize, before: cursor)
+            guard isCurrent(client) else { return }
             if case .transcript(_, let messages) = reply.content { upsert(workspaceId, messages) }
             chatPages[workspaceId] = reply.page ?? TranscriptPage(cursor: nil, hasMore: false)
         } catch {
-            fail(error)
+            if isCurrent(client) { fail(error) }
         }
     }
 
@@ -493,7 +578,7 @@ final class MobileStore {
         guard let client else { return }
         let key = target.key
         do {
-            guard let (content, page) = try await sessionPage(target, client: client, before: nil) else { return }
+            guard let (content, page) = try await sessionPage(target, client: client, before: nil), isCurrent(client) else { return }
             guard case .transcript(_, let messages) = content else {
                 if case .terminal(let text) = content, terminals[key] != text { terminals[key] = text }
                 if chats[key] == nil { chats[key] = [] }
@@ -509,9 +594,9 @@ final class MobileStore {
                 upsert(key, messages)
             }
         } catch LanClient.Failure.http(404, _) where target.isClosed {
-            chats[key] = [] // no transcript was kept for it: the page says so
+            if isCurrent(client) { chats[key] = [] } // no transcript was kept for it: the page says so
         } catch {
-            fail(error)
+            if isCurrent(client) { fail(error) }
         }
     }
 
@@ -521,13 +606,13 @@ final class MobileStore {
         let key = target.key
         guard let client, let page = chatPages[key], page.hasMore, let cursor = page.cursor, !loadingOlder.contains(key) else { return }
         loadingOlder.insert(key)
-        defer { loadingOlder.remove(key) }
+        defer { if isCurrent(client) { loadingOlder.remove(key) } }
         do {
-            guard let (content, next) = try await sessionPage(target, client: client, before: cursor) else { return }
+            guard let (content, next) = try await sessionPage(target, client: client, before: cursor), isCurrent(client) else { return }
             if case .transcript(_, let messages) = content { upsert(key, messages) }
             chatPages[key] = next ?? TranscriptPage(cursor: nil, hasMore: false)
         } catch {
-            fail(error)
+            if isCurrent(client) { fail(error) }
         }
     }
 
@@ -537,7 +622,7 @@ final class MobileStore {
             return nil
         case .session(let tabId):
             let chat = try await client.sessionChat(tabId, limit: Self.chatPageSize, before: before)
-            sessionPanes[chat.paneId] = target.key
+            if isCurrent(client) { sessionPanes[chat.paneId] = target.key }
             return (chat.content, chat.page)
         case .closed(let id):
             let r = try await client.closedContent(id, limit: Self.chatPageSize, before: before)
@@ -566,6 +651,8 @@ final class MobileStore {
                 try await client.sendToSession(tabId, text: text, attachments: attachments)
                 return true
             } catch {
+                // A failure from the server we just switched away from: its state is gone, nothing to undo.
+                guard isCurrent(client) else { return false }
                 sending[target.key]?.removeAll { $0 == shown }
                 fail(error)
                 return false
@@ -585,9 +672,10 @@ final class MobileStore {
     func loadArtifacts(_ workspaceId: String) async {
         guard let client else { return }
         do {
-            artifacts[workspaceId] = try await client.artifacts(workspaceId)
+            let list = try await client.artifacts(workspaceId)
+            if isCurrent(client) { artifacts[workspaceId] = list }
         } catch {
-            fail(error)
+            if isCurrent(client) { fail(error) }
         }
     }
 
@@ -611,7 +699,8 @@ final class MobileStore {
     func openWorkspace(root: String) async throws -> String {
         guard let client else { throw LanClient.Failure.http(0, "Not connected") }
         let result = try await client.openWorkspace(root: root)
-        state = try await client.state()
+        let s = try await client.state()
+        if isCurrent(client) { state = s }
         return result.workspaceId
     }
 
@@ -636,6 +725,8 @@ final class MobileStore {
             try await client.sendToWorkspaceAgent(workspaceId, text: text, attachments: attachments)
             return true
         } catch {
+            // A failure from the server we just switched away from: its state is gone, nothing to undo.
+            guard isCurrent(client) else { return false }
             sending[workspaceId]?.removeAll { $0 == shown }
             fail(error)
             return false
@@ -647,6 +738,11 @@ final class MobileStore {
         guard let client else { throw LanClient.Failure.http(0, "Not connected") }
         return try await client.upload(workspaceId, data: data, contentType: contentType, progress: progress)
     }
+}
+
+/// A pairing the server accepted but the phone won't keep (a full-scope token).
+struct PairRefused: LocalizedError {
+    var errorDescription: String?
 }
 
 /// Whose chat a `ChatView` shows. `key` is where it is kept in `MobileStore.chats` (a Workspace agent's under its

@@ -23,10 +23,11 @@ struct RootView: View {
     @Environment(MobileStore.self) private var store
 
     var body: some View {
-        if store.connection == nil || store.pendingLink != nil {
+        if store.connection == nil || store.pendingLink != nil || store.addingServer {
             PairView()
         } else {
-            ProjectsHome().modifier(ArtifactViewerPresenter())
+            // Keyed on the connection: switching servers starts the home over (selection, stacks, sheets).
+            ProjectsHome().id(store.serverGeneration).modifier(ArtifactViewerPresenter())
         }
     }
 }

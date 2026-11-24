@@ -76,6 +76,16 @@ final class LanClient: @unchecked Sendable {
 
     func me() async throws -> LanMe { try await send(LanMe.self, "GET", "api/lan/me") }
 
+    /// `GET /api/server`: which server this is (on the phone's allowlist), for a pairing made before servers had an id.
+    func server() async throws -> ServerInfo { try await send(ServerInfo.self, "GET", "api/server") }
+
+    /// Cancels every request in flight, the event stream included, and retires the sessions: switching servers or
+    /// unpairing leaves nothing of the old connection running. The client can't be used afterwards.
+    func invalidate() {
+        session.invalidateAndCancel()
+        streamSession.invalidateAndCancel()
+    }
+
     /// `POST /api/lan/push`: this phone's APNs token and mute switch (only what is set changes).
     func push(_ body: LanPushRequest) async throws -> LanPush { try await send(LanPush.self, "POST", "api/lan/push", body: body) }
 

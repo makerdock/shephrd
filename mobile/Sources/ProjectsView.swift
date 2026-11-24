@@ -387,7 +387,7 @@ struct ModeSwitch: View {
     }
 }
 
-/// The ⋯ menu: all projects as a list, this pairing, and unpair.
+/// The ⋯ menu: all projects as a list, this pairing, the Servers (switch, pair another, unpair one), and unpair.
 struct ConnectionMenu: View {
     @Environment(MobileStore.self) private var store
     var showAll: Binding<Bool>?
@@ -409,8 +409,11 @@ struct ConnectionMenu: View {
                     Text("Paired until \(Date(timeIntervalSince1970: c.expiresAt / 1000).formatted(date: .abbreviated, time: .omitted))")
                 }
             }
+            ServersSection()
             Section { PushToggle() }
-            Button("Unpair this phone", role: .destructive) { store.unpair() }
+            // With several servers, say which one goes: only the active one is forgotten.
+            Button(store.servers.connections.count > 1 ? "Unpair \(store.connection?.displayName ?? "this server")" : "Unpair this phone",
+                   role: .destructive) { store.unpair() }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 16, weight: .bold))
@@ -418,6 +421,34 @@ struct ConnectionMenu: View {
                 .frame(width: 36, height: 36)
                 .background(drawsCircle ? Theme.surface2 : .clear, in: Circle())
                 .accessibilityLabel("More")
+        }
+    }
+}
+
+/// The menu's "Servers": every paired server (the active one ticked; tap another to switch to it), pair another, and
+/// unpair one. Unpairing forgets it on this phone only; revoking it on the server is the Mac's job.
+private struct ServersSection: View {
+    @Environment(MobileStore.self) private var store
+
+    var body: some View {
+        let list = store.servers.connections
+        let activeId = store.connection?.id
+        Section("Servers") {
+            ForEach(list, id: \.id) { c in
+                Button {
+                    store.switchServer(to: c.id)
+                } label: {
+                    if c.id == activeId { Label(c.displayName, systemImage: "checkmark") } else { Text(c.displayName) }
+                }
+            }
+            Button("Pair another server", systemImage: "plus") { store.addingServer = true }
+            if list.count > 1 {
+                Menu("Unpair a server", systemImage: "minus.circle") {
+                    ForEach(list, id: \.id) { c in
+                        Button(c.displayName, role: .destructive) { store.unpair(c.id) }
+                    }
+                }
+            }
         }
     }
 }

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The `shephrd` command on a box running the server: `shephrd pair --scope full|phone [--name X]`.
+# Link it onto PATH (deploy/vps/install.sh does: ln -s <repo>/scripts/shephrd ~/.local/bin/shephrd); it finds the repo
+# through the link. Subcommands map to the repo's scripts; anything else prints the usage.
+set -euo pipefail
+
+# Resolve symlinks by hand (macOS has no `readlink -f` before 12.3).
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  dir="$(cd -P "$(dirname "$src")" && pwd)"
+  src="$(readlink "$src")"
+  [[ "$src" != /* ]] && src="$dir/$src"
+done
+repo="$(cd -P "$(dirname "$src")/.." && pwd)"
+
+usage() {
+  cat <<USAGE
+Usage: shephrd <command> [options]
+
+Commands:
+  pair [--scope phone|full] [--name X] [--port N] [--json]
+        Open a pairing code on the server running here and print its QR code and link.
+        phone (default): the iPhone app. full: the Mac app, full control of this server.
+USAGE
+}
+
+cmd="${1:-}"
+case "$cmd" in
+  pair)
+    shift
+    exec node --disable-warning=ExperimentalWarning "$repo/scripts/pair.ts" "$@"
+    ;;
+  -h|--help|help|"")
+    usage
+    ;;
+  *)
+    echo "shephrd: unknown command '$cmd'" >&2
+    usage >&2
+    exit 1
+    ;;
+esac

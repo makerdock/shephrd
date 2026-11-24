@@ -4,6 +4,8 @@ import SwiftUI
 /// Sidebar → "Reopen or add a Workspace…": reopen a repo that had a Workspace (`GET /workspaces/known`), or open one on
 /// any existing git repo inside home (`POST /workspaces`). Nothing is cloned or created; the server checks the path
 /// (server/src/workspaces/open.ts) and says why when it refuses. The phone's "+" tile uses the same two routes.
+/// On a remote server the repos are on that box, so there is no file panel: type a path there (`~` is its home), or
+/// reopen one from its known list.
 struct AddWorkspaceSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -11,7 +13,8 @@ struct AddWorkspaceSheet: View {
     @State private var path = ""
     @State private var busy: String?
     @State private var error: String?
-    private let api = APIClient()
+    /// The active server's client (the sheet works on whichever server the switcher has selected).
+    private var api: APIClient { store.api }
     /// Off-screen renders pass the list in (`--render-add-workspace`), since `.task` doesn't run there.
     private let snapshot: Bool
 
@@ -22,7 +25,12 @@ struct AddWorkspaceSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Reopen or add a Workspace").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Reopen or add a Workspace").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
+                if store.isRemote {
+                    Text("On \(store.serverName)").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                }
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Reopen").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
@@ -52,12 +60,16 @@ struct AddWorkspaceSheet: View {
                 Text("Add a repo").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                 HStack {
                     TextField("~/code/my-repo", text: $path).textFieldStyle(.roundedBorder).onSubmit { open(path) }
-                    Button("Choose…") { choose() }
+                    // A file panel only browses this Mac's disk.
+                    if !store.isRemote { Button("Choose…") { choose() } }
                     Button(busy == path && !path.isEmpty ? "Opening…" : "Open") { open(path) }
                         .disabled(path.trimmingCharacters(in: .whitespaces).isEmpty || busy != nil)
                 }
-                Text("An existing git repo inside your home folder. Shephrd doesn't clone or create repos.")
+                Text(store.isRemote
+                     ? "A path on \(store.serverName): an existing git repo inside its home folder (~ is the server's home). Shephrd doesn't clone or create repos."
+                     : "An existing git repo inside your home folder. Shephrd doesn't clone or create repos.")
                     .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let error {

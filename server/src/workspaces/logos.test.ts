@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { TEMPLATE_DEFAULTS, classify, discoverLogos, imageSize } from './logo-discovery.ts';
 import { decodePng, logoGround } from './logo-ground.ts';
 import { logoRouter } from './logo-routes.ts';
-import { LogoFetcher, RETRY_MS, type LogoDeps, readCandidates, readRecord, shouldFetch } from './logos.ts';
+import { LogoFetcher, ORIGINAL_FALLBACK_BYTES, RETRY_MS, type LogoDeps, keepOriginal, normalizeCommand, readCandidates, readRecord, shouldFetch } from './logos.ts';
 
 // Fixture repos are built in a temp dir per test, so nothing logo-shaped is ever committed to this repo (the scan of
 // shephrd itself must not find them).
@@ -427,6 +427,44 @@ describe('logo trigger', () => {
     await f.idle();
     assert.equal(readRecord(w.id)?.source, 'logo.svg');
     assert.equal(readRecord(w.id)?.root, w.root);
+  });
+});
+
+describe('logo normalising off macOS', () => {
+  it('uses sips on macOS, ImageMagick from PATH elsewhere (magick v7, then convert v6), else nothing', () => {
+    const none = () => null;
+    assert.equal(normalizeCommand('darwin', 'a.svg', 'b.png', none)![0], '/usr/bin/sips');
+    const v7 = normalizeCommand('linux', 'a.svg', 'b.png', (bin) => (bin === 'magick' ? '/usr/bin/magick' : '/usr/bin/convert'))!;
+    assert.deepEqual(v7, ['/usr/bin/magick', '-background', 'none', 'a.svg[0]', '-resize', '256x256', 'png:b.png']);
+    assert.equal(normalizeCommand('linux', 'a.svg', 'b.png', (bin) => (bin === 'convert' ? '/usr/bin/convert' : null))![0], '/usr/bin/convert');
+    assert.equal(normalizeCommand('linux', 'a.svg', 'b.png', none), null);
+  });
+
+  it('keeps an unnormalised original: any raster on macOS; only a small PNG/JPEG elsewhere', () => {
+    for (const ext of ['.svg', '.icns']) for (const p of ['darwin', 'linux'] as const) assert.equal(keepOriginal(ext, 10, p), false, `${ext} ${p}`);
+    for (const ext of ['.png', '.ico', '.webp']) assert.equal(keepOriginal(ext, 4 * 1024 * 1024, 'darwin'), true, ext);
+    for (const ext of ['.png', '.jpg', '.jpeg']) assert.equal(keepOriginal(ext, ORIGINAL_FALLBACK_BYTES, 'linux'), true, ext);
+    assert.equal(keepOriginal('.png', ORIGINAL_FALLBACK_BYTES + 1, 'linux'), false);
+    for (const ext of ['.ico', '.webp', '.gif']) assert.equal(keepOriginal(ext, 100, 'linux'), false, ext);
+  });
+
+  it('on Linux without ImageMagick: a small PNG is kept as found, an SVG or a large PNG gives no logo, nothing throws', async () => {
+    const dir = path.join(tmp, `logos-${++n}`);
+    const deps: Partial<LogoDeps> = { agent: async () => [], github: async () => null, avatar: async () => null, normalize: async () => false, now: () => 1, platform: 'linux' };
+    const f = new LogoFetcher(() => {}, deps, dir);
+    const small = { id: 'wLinuxPng', root: repo({ 'logo.png': png(128, 128) }) };
+    const svg = { id: 'wLinuxSvg', root: repo({ 'public/logo.svg': SVG }) };
+    const big = { id: 'wLinuxBig', root: repo({ 'logo.png': Buffer.concat([png(512, 512), Buffer.alloc(ORIGINAL_FALLBACK_BYTES)]) }) };
+    f.observe([small, svg, big], () => true);
+    await f.idle();
+    const kept = f.logo(small.id, small.root)!;
+    assert.equal(kept.status, 'found');
+    assert.equal(f.file(small.id, small.root)!.type, 'image/png');
+    assert.ok(f.file(small.id, small.root)!.file.endsWith(`${small.id}.png`), 'the original, no -256.png');
+    for (const w of [svg, big]) {
+      assert.equal(f.logo(w.id, w.root)!.status, 'none', w.id);
+      assert.equal(f.file(w.id, w.root), null, w.id);
+    }
   });
 });
 
