@@ -86,6 +86,12 @@ and `ShephrdEvent` (`plan`, `meetings`, `alignment`), which is part of `ServerEv
 `Workspace` gained `workspaceAgentId`; `TabAgentKind` gained `opencode`. The Mac app mirrors these as Codable structs
 (`mac/`, see STRUCTURE_MAC.md), so change both sides together. The routes are in `docs/API.md`.
 
+`SlackSummary` / `SlackSummaryGroup` / `SlackSummaryItem` / `SlackSummaryState` / `SlackSummaryReason` (`slack.ts`): the
+Overview's Slack card (`GET /api/slack-summary`): the window's start (the earlier of local midnight and 12 h ago), its
+state (`ready` / `no-composio` / `not-connected` / `error`), and conversations newest first, each with `{who, gist, at,
+permalink, mention}` lines newest first. `ShephrdEvent` gained `slack-summary` `{summary}`. Swift mirror:
+`mac/Sources/Shephrd/Models/SlackSummary.swift` (shared into the iPhone app).
+
 `Standup` / `StandupPr`: one project's (Workspace's) standup for the Overview page (`GET /api/standups`), written about
 the project as a whole: `done` (last 24 h: merged PRs and delivered work), `doing`, `blocked` (needs you), `next` (string
 lists), plus `needsYou`, `agents` (how many it was built from), its in-repo PRs, `lastActiveAt`, `generatedAt` and

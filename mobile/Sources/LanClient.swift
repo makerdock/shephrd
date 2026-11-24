@@ -303,6 +303,14 @@ final class LanClient: @unchecked Sendable {
         try await send([Standup].self, "GET", "api/standups", query: [URLQueryItem(name: "workspaceId", value: workspaceId)])
     }
 
+    /// `GET /api/slack-summary` (on the LAN allowlist, read-only): the Overview's Slack card, cached on the server.
+    func slackSummary() async throws -> SlackSummary { try await send(SlackSummary.self, "GET", "api/slack-summary") }
+
+    /// `POST /api/slack-summary/refresh`: reads Slack again (at most once a minute; reads only), waiting up to ~25 s.
+    func refreshSlackSummary() async throws -> SlackSummary {
+        try await send(SlackSummary.self, "POST", "api/slack-summary/refresh", timeout: 40)
+    }
+
     /// `GET /api/workspaces/known`: repos that had a Workspace and aren't open now.
     /// `GET /api/composio`: which outside apps are connected through Composio. No key; disconnecting, the key and the
     /// per-Workspace switches stay on the Mac (Settings → Apps).

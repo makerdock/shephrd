@@ -12,7 +12,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | GET | `/state` | `FleetState`. `herdrConnected` is whether herdr's event stream is up; `herdrStart` (`HerdrStart \| null`) is set while the server starts herdr itself because none answered (`starting`), or after that failed (`failed`, with `message`), and null otherwise (`server/src/herdr/autostart.ts`). `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. Each Workspace carries `scheduled: ScheduledItems` (its active reminders and routines, see "Scheduled" below; always present, empty by default), so the app gets it live with every `state` event. A Workspace with a repo folder also carries `logo?: WorkspaceLogo` (see `/workspaces/:id/logo`). |
 | GET | `/server` | `ServerInfo` `{id, name, hostname, os, version, herdrVersion}`: which server this is, so a client holding several connections tells them apart. `id` is a random UUID made once in `<dataDir>/server-id` (0600): stable across restarts and IP changes. `name` = `SHEPHRD_SERVER_NAME`, else the hostname. `os` = `process.platform` (`darwin`, `linux`). `version` = the root `package.json` version (not a git SHA). `herdrVersion` = `herdr --version` (asked once at startup in the background, 3 s timeout, cached; the first request waits for it at most that long), null without herdr. Also on the LAN (both scopes), and in `LanPairResponse.server`. Code: `server/src/server-info.ts`. |
 | GET | `/audit` | Coverage: `{ok, herdr, shown, missing[{paneId, reason}], notes[], transcripts{paneId: ok\|pending\|missing\|terminal}}`; every herdr agent placed or explained. |
-| GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `state-patch`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). `standups` `{workspaceId, standups}` replaces one Workspace's standup card after a rewrite (`standups` holds that one card, or is empty when the Workspace has nothing to report). `notify` `{notification: AttentionNotification}` is sent once per new Needs-you card (see "Needs-you notifications"). `state-patch` `{workspaces: WorkspacePatch[], updatedAt}`: only Workspaces' fields changed (same Workspaces, same order, same herdr and Laya fields), so each `WorkspacePatch` `{id, …fields}` carries just its top-level fields that changed, replaced whole (`null` = the field went away, absent = unchanged); apply it to the last `state`. Anything else changing sends a whole `state`, and so does the first change after 5 minutes, as a resync point (`server/src/state-patch.ts`). `messages` carries only messages that are new or changed since the last event (a message's `ack` changing re-sends it), never the whole thread again. |
+| GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `state-patch`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). `standups` `{workspaceId, standups}` replaces one Workspace's standup card after a rewrite (`standups` holds that one card, or is empty when the Workspace has nothing to report). `slack-summary` `{summary: SlackSummary}` replaces the Overview's Slack card when a read starts (`refreshing: true`) or finishes (see "Slack summary"). `notify` `{notification: AttentionNotification}` is sent once per new Needs-you card (see "Needs-you notifications"). `state-patch` `{workspaces: WorkspacePatch[], updatedAt}`: only Workspaces' fields changed (same Workspaces, same order, same herdr and Laya fields), so each `WorkspacePatch` `{id, …fields}` carries just its top-level fields that changed, replaced whole (`null` = the field went away, absent = unchanged); apply it to the last `state`. Anything else changing sends a whole `state`, and so does the first change after 5 minutes, as a resync point (`server/src/state-patch.ts`). `messages` carries only messages that are new or changed since the last event (a message's `ack` changing re-sends it), never the whole thread again. |
 
 ## Agents (any level: Workspace agent, Project agent, Worker)
 
@@ -843,6 +843,32 @@ SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane sta
   `SHEPHRD_CLOUD_AUTO_SUSPEND_MIN` (10), `SHEPHRD_CLOUD_CLAUDE_SECRET` / `SHEPHRD_CLOUD_GH_SECRET` (Instabox Secret names,
   `CLAUDE_CODE_OAUTH_TOKEN` / `GH_TOKEN`). Token values are never passed by Shephrd.
 
+## Slack summary
+
+The Overview's Slack card: what happened in the user's Slack since **whichever is earlier of local midnight today and
+12 hours ago** (at 9 AM: since 9 PM yesterday; at 6 PM: since midnight; the server's time zone), grouped by
+conversation, **newest first**. Wire types: `packages/shared/src/slack.ts`. Code: `server/src/slack/`. Read through
+Composio (below) with the user's own Slack connection; **reads only**: the server runs `SLACK_TEST_AUTH` (once per
+connection) and `SLACK_SEARCH_MESSAGES` (sorted by time, ≤ 3 pages of 100, stopping at the window's start) and no other
+Slack tool. It never posts, reacts or marks anything read.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/api/slack-summary` | | `SlackSummary` from the cache; starts a background read when it is older than 15 min (or not `ready`). The result follows as SSE `slack-summary` |
+| POST | `/api/slack-summary/refresh` | | `SlackSummary` after reading Slack again, waiting up to 25 s (`refreshing: true` if it's still going). At most one read a minute, however often it's pressed; within that it answers from the cache |
+
+`SlackSummary`: `state` (`ready`; `no-composio`: no Composio API key; `not-connected`: no ACTIVE Slack connection, so
+the app offers "Connect Slack" through `POST /api/composio/connect {toolkit: "slack"}`; `error`: the last read failed,
+`error` says why and `groups` keeps the last good summary), `windowStart`, `generatedAt` (null before the first read),
+`refreshing`, `source` (`model`, or `facts` when the summary model didn't answer and the lines are the messages' own),
+`team`, and `groups`: one `SlackSummaryGroup` per conversation that matters (DMs and group DMs, conversations that
+mention the user, threads the user posted in or started, and up to 5 busy channels with ≥ 2 messages from others; at
+most 10), ordered by `lastActivityAt`, newest first. Each has `channel` (`#name`, or the other people's names), `kind`
+(`channel`/`dm`/`group-dm`), `reasons` (`dm`/`mention`/`thread`/`active`), `messages` (in the window) and `items`
+(newest first, ≤ 4): `{who, gist, at, permalink, mention}`. One Haiku turn writes the gists (only when the messages
+changed); `who`, `at` and `permalink` always come from Slack's data. The server refreshes on its own every 15 min while
+Composio is set up. Message text is never logged, and the summary is redacted (`redact.ts`) before it is served.
+
 ## Composio (outside apps)
 
 The Workspace agent, and the Sessions of Workspaces that turn it on, can act in **any** of Composio's 1,800+ apps
@@ -962,6 +988,8 @@ and reports `tls: false`.
 | GET | `/api/workspaces/:id/attention/snoozed` | The snoozed cards for the "Snoozed (n)" row. |
 | GET | `/api/media?path=` | A local image or video, under the same rule as on localhost (data dir, `/tmp/claude-*`, or an image under the worktree and screenshot roots). Read-only. |
 | GET | `/api/standups[?workspaceId=]` | The projects' standups (`Standup[]`, one per Workspace, the Overview page). Read-only; live through the SSE `standups` event. |
+| GET | `/api/slack-summary` | The Overview's Slack card (`SlackSummary`, see "Slack summary"). Read-only. |
+| POST | `/api/slack-summary/refresh` | Reads Slack again for that card (at most once a minute; Composio's Slack read tools only). Nothing is posted, reacted to or marked read in Slack. |
 | GET | `/api/server` | `ServerInfo`: which server this is (`id` stable across restarts and IP changes). Read-only. |
 | GET | `/api/composio` | Composio's connected apps (`ComposioStatus`), read-only: no key. |
 | GET | `/api/composio/toolkits` | Composio's catalog, searched (`ComposioToolkitPage`). Read-only. |

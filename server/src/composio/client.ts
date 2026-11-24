@@ -138,6 +138,23 @@ export class ComposioClient {
     };
   }
 
+  /**
+   * Runs one tool as `userId` (`POST /tools/execute/:slug`, the latest tool version) and returns its `data`. Composio
+   * answers 200 with `successful: false` when the tool itself failed (a missing connection, Slack's own error): that
+   * throws too, with Composio's message (redacted). Callers decide which tools they may run (`slack/summary.ts` runs
+   * only read tools).
+   */
+  async execute<T = unknown>(slug: string, userId: string, args: Record<string, unknown>, timeoutMs = 30_000): Promise<T> {
+    const r = await this.call<{ data?: T; successful?: boolean; error?: string | null }>(
+      'POST',
+      `/tools/execute/${encodeURIComponent(slug)}`,
+      { user_id: userId, arguments: args, version: 'latest' },
+      timeoutMs,
+    );
+    if (r.successful === false) throw new ComposioError(502, `${slug} failed: ${String(r.error ?? 'unknown error').slice(0, 300)}`);
+    return (r.data ?? {}) as T;
+  }
+
   /** Deletes a connected account (Composio stops using it; the app's own grant is left to the provider). */
   async deleteConnection(id: string): Promise<void> {
     await this.call('DELETE', `/connected_accounts/${encodeURIComponent(id)}`);

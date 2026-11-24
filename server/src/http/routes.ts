@@ -14,6 +14,7 @@ import { promptRouter } from '../prompts/routes.ts';
 import { secretRequests } from '../secrets/requests.ts';
 import { secretRouter } from '../secrets/routes.ts';
 import { composioRouter } from '../composio/routes.ts';
+import { slackSummaryRouter } from '../slack/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
 import { RootError } from '../workspaces/open.ts';
 import { startProject } from '../hierarchy/projects.ts';
@@ -368,6 +369,7 @@ export function apiRouter(fleet: Fleet) {
   r.use(secretRouter(fleet, secretRequests));
   // Composio: settings, connect links, and the MCP proxy agents use (composio/).
   r.use(composioRouter(fleet, pendingPrompts));
+  r.use(slackSummaryRouter(fleet));
   r.use(workspaceAgentRouter(fleet, prompts));
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));
