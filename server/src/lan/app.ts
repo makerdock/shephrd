@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import type { LanDevice, LanMe, LanPairResponse } from '@shephrd/shared';
 import type { LanDevices } from './devices.ts';
@@ -14,8 +15,11 @@ import { RateLimiter, type Pairing } from './pairing.ts';
  *    rate-limited per address and overall.
  * 3. Everything else, GETs included, needs `Authorization: Bearer <token>` (401 otherwise, before any routing,
  *    so an unpaired caller can't even learn which routes exist).
- * 4. Then only `LAN_ALLOWLIST` reaches the API router (the same router instance as the localhost listener, so no
- *    state is duplicated); anything else is 404.
+ * 4. Then the device's scope decides. `phone`: only `LAN_ALLOWLIST` reaches the API router (the same router instance
+ *    as the localhost listener, so no state is duplicated); anything else is 404. `full` (a Mac driving a remote
+ *    server): every `/api` route, the `/api/lan` management router included, except `isDeniedForFull` (403). Every
+ *    full-scope request that is not GET/HEAD is first appended to the audit log (device, method, path, time; never the
+ *    body, the query or a token); if that write fails the request is refused.
  */
 
 export type AllowedRoute = { method: 'GET' | 'POST'; path: string; pattern: RegExp };
@@ -77,6 +81,35 @@ export function isAllowed(method: string, path: string): boolean {
   return LAN_ALLOWLIST.some((r) => r.method === method && r.pattern.test(path));
 }
 
+/**
+ * How Express could read a path, for the full scope's denylist: decoded, lower case (Express routes
+ * case-insensitively), repeated slashes collapsed and trailing ones dropped. A path that can't be decoded is null.
+ */
+function canonicalPath(path: string): string | null {
+  let p: string;
+  try {
+    p = decodeURIComponent(path);
+  } catch {
+    return null;
+  }
+  return p.toLowerCase().replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
+}
+
+/**
+ * The full scope's denylist: anything that changes the listener's own settings. Today that is `PUT /api/lan`, which
+ * turns the LAN listener off (or on): a remote caller must not switch off its own access. Every other write to
+ * `/api/lan` itself is refused as well, so a settings route added there later starts out denied. Matches
+ * case-insensitively (and refuses a path that can't be decoded), so `/api/LAN/` can't slip past it.
+ */
+export function isDeniedForFull(method: string, path: string): boolean {
+  const p = canonicalPath(path);
+  if (p == null) return true;
+  return p === '/api/lan' && method !== 'GET' && method !== 'HEAD';
+}
+
+/** Any `/api` path, matched the way Express mounts `/api` (case-insensitively). */
+const API_PATH = /^\/api(?:\/|$)/i;
+
 function hostname(hostHeader: string | undefined): string {
   if (!hostHeader) return '';
   return hostHeader.startsWith('[') ? hostHeader.slice(0, hostHeader.indexOf(']') + 1) : hostHeader.split(':')[0]!;
@@ -91,6 +124,10 @@ export type LanApp = {
 export function createLanApp(opts: {
   /** The API router, mounted at `/api` behind the allowlist. */
   api: RequestHandler;
+  /** The `/api/lan` management router (`lanRouter`), served to full-scope devices only. */
+  manage?: RequestHandler;
+  /** Append-only JSONL log of full-scope writes (`<dataDir>/remote-audit.jsonl`). No log, no full-scope writes. */
+  auditFile?: string;
   devices: LanDevices;
   pairing: Pairing;
   /** The hostname the phone must use (the bound LAN IP). */
@@ -128,9 +165,10 @@ export function createLanApp(opts: {
     }
     const code = typeof req.body?.code === 'string' ? req.body.code : '';
     const deviceName = typeof req.body?.deviceName === 'string' ? req.body.deviceName : '';
-    if (!code || !pairing.redeem(code)) return void res.status(401).json({ error: 'wrong or expired pairing code' });
-    const { device, token } = devices.issue(deviceName);
-    const body: LanPairResponse = { token, deviceId: device.id, expiresAt: device.expiresAt };
+    const scope = code ? pairing.take(code) : null;
+    if (!scope) return void res.status(401).json({ error: 'wrong or expired pairing code' });
+    const { device, token } = devices.issue(deviceName, scope);
+    const body: LanPairResponse = { token, deviceId: device.id, expiresAt: device.expiresAt, scope: device.scope };
     res.json(body);
   });
 
@@ -151,15 +189,46 @@ export function createLanApp(opts: {
   });
 
   app.use((req: Request, res: Response, next: NextFunction) => {
-    if (!isAllowed(req.method, req.path)) return void res.status(404).json({ error: 'not available over Wi-Fi' });
+    const device = res.locals.device as LanDevice;
+    if (device.scope !== 'full') {
+      if (!isAllowed(req.method, req.path)) return void res.status(404).json({ error: 'not available over Wi-Fi' });
+      return next();
+    }
+    if (!API_PATH.test(req.path)) return void res.status(404).json({ error: 'not found' });
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      if (!audit(device, req.method, req.path)) return void res.status(503).json({ error: 'audit log unavailable' });
+    }
+    if (isDeniedForFull(req.method, req.path)) return void res.status(403).json({ error: 'not available remotely' });
     next();
   });
 
+  /** One JSONL line per full-scope write. Never the body, the query string or the token. False when it can't be written. */
+  function audit(d: LanDevice, method: string, path: string): boolean {
+    if (!opts.auditFile) return false;
+    const line = JSON.stringify({ at: new Date(now()).toISOString(), deviceId: d.id, name: d.name, method, path });
+    try {
+      fs.appendFileSync(opts.auditFile, line + '\n', { mode: 0o600 });
+      return true;
+    } catch (err) {
+      console.error('[shephrd] LAN: audit log write failed:', (err as Error).message);
+      return false;
+    }
+  }
+
   app.get('/api/lan/me', (_req, res) => {
     const d = res.locals.device as LanDevice;
-    const body: LanMe = { deviceId: d.id, name: d.name, expiresAt: d.expiresAt };
+    const body: LanMe = { deviceId: d.id, name: d.name, expiresAt: d.expiresAt, scope: d.scope };
     res.json(body);
   });
+
+  // The management routes (pair a phone, revoke a device, read the status), for full-scope devices only; `PUT /api/lan`
+  // never gets here (isDeniedForFull). A phone can't reach `/api/lan` past the allowlist anyway; this is the second lock.
+  const manage = opts.manage;
+  if (manage) {
+    app.use('/api/lan', (req: Request, res: Response, next: NextFunction) =>
+      (res.locals.device as LanDevice).scope === 'full' ? manage(req, res, next) : next(),
+    );
+  }
 
   app.use('/api', opts.api);
 

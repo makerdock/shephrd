@@ -8,7 +8,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { RequestHandler } from 'express';
 import type { DatabaseSync } from 'node:sqlite';
-import type { LanPairing, LanStatus } from '@shephrd/shared';
+import type { LanPairing, LanScope, LanStatus } from '@shephrd/shared';
 import { createLanApp, LAN_ALLOWLIST, type LanApp } from './app.ts';
 import { LanDevices } from './devices.ts';
 import { Pairing } from './pairing.ts';
@@ -119,12 +119,29 @@ export class LanListener {
   /** Serializes start/stop so a quick on-off-on can't leave two listeners. */
   private chain: Promise<unknown> = Promise.resolve();
 
-  constructor(opts: { api: RequestHandler; db: DatabaseSync; dir: string; localPort: number }) {
+  constructor(opts: {
+    api: RequestHandler;
+    db: DatabaseSync;
+    dir: string;
+    localPort: number;
+    /** The `/api/lan` management router for this listener (`lanRouter`), served to full-scope devices only. */
+    manage?: (lan: LanListener) => RequestHandler;
+    /** Where full-scope writes are logged (JSONL); `<dir>/../remote-audit.jsonl` when not given. */
+    auditFile?: string;
+  }) {
     this.dir = opts.dir;
     this.localPort = opts.localPort;
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     this.devices = new LanDevices(opts.db);
-    this.lanApp = createLanApp({ api: opts.api, devices: this.devices, pairing: this.pairing, host: () => (this.server ? this.host : null), hostnames: () => (this.server ? this.hostnames : []) });
+    this.lanApp = createLanApp({
+      api: opts.api,
+      manage: opts.manage?.(this),
+      auditFile: opts.auditFile ?? path.join(path.dirname(this.dir), 'remote-audit.jsonl'),
+      devices: this.devices,
+      pairing: this.pairing,
+      host: () => (this.server ? this.host : null),
+      hostnames: () => (this.server ? this.hostnames : []),
+    });
     this.enabled = process.env.SHEPHRD_LAN === '1' || this.readSettings().enabled === true;
   }
 
@@ -146,9 +163,9 @@ export class LanListener {
     return next;
   }
 
-  startPairing(): LanPairing {
+  startPairing(scope: LanScope = 'phone'): LanPairing {
     if (!this.server) throw new Error('turn on phone access first');
-    this.pairing.start();
+    this.pairing.start(scope);
     return this.currentPairing()!;
   }
 
@@ -188,7 +205,7 @@ export class LanListener {
     if (!p || !this.server) return null;
     const q = new URLSearchParams({ url: this.url(), code: p.code });
     if (this.tls) q.set('fp', this.tls.fingerprint);
-    return { code: p.code, expiresAt: p.expiresAt, link: `shephrd-mobile://pair?${q}` };
+    return { code: p.code, expiresAt: p.expiresAt, link: `shephrd-mobile://pair?${q}`, scope: p.scope };
   }
 
   private async start() {

@@ -25,6 +25,7 @@ app.disable('x-powered-by');
 app.use(localOnly);
 // One API router instance, shared with the opt-in LAN listener (phone access), which reaches it only through its own
 // token check and route allowlist (lan/app.ts). Its management routes live on this listener only.
+// (Since device scopes: full-scope LAN devices get the management router as well; see `manage` below.)
 const api = apiRouter(fleet);
 // Every store has created its tables by now (on import). Redact secrets written before redaction existed, once.
 try {
@@ -33,7 +34,16 @@ try {
 } catch (err) {
   console.error('[shephrd] secret purge failed:', (err as Error).message);
 }
-const lan = new LanListener({ api, db, dir: path.join(config.dataDir, 'lan'), localPort: config.port });
+// Full-scope devices (a Mac driving this server remotely) get the management router over the LAN too, minus
+// `PUT /api/lan`; their writes are logged to <dataDir>/remote-audit.jsonl.
+const lan = new LanListener({
+  api,
+  db,
+  dir: path.join(config.dataDir, 'lan'),
+  localPort: config.port,
+  manage: lanRouter,
+  auditFile: path.join(config.dataDir, 'remote-audit.jsonl'),
+});
 app.use('/api/lan', lanRouter(lan));
 app.use('/api', api);
 

@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
+import type { LanScope } from '@shephrd/shared';
 
 /**
  * The pairing secret the Mac shows. One at a time: starting a new one replaces the old. It is 10 Crockford base32
  * characters (50 bits), single use, valid for 5 minutes, and burnt after 10 wrong guesses, on top of the per-address
- * rate limit in `RateLimiter`. Only its hash is kept in memory, compared in constant time.
+ * rate limit in `RateLimiter`. Only its hash is kept in memory, compared in constant time. A code carries the scope
+ * (`phone` | `full`) of the device it redeems into.
  */
 
 /** Crockford base32: no I, L, O or U, so a code read off the screen can't be mistyped into another valid one. */
@@ -28,20 +30,20 @@ export function formatCode(code: string): string {
 
 export class Pairing {
   private now: () => number;
-  private open: { hash: Buffer; code: string; expiresAt: number; failures: number } | null = null;
+  private open: { hash: Buffer; code: string; expiresAt: number; failures: number; scope: LanScope } | null = null;
 
   constructor(opts: { now?: () => number } = {}) {
     this.now = opts.now ?? Date.now;
   }
 
   /** A fresh code; the previous one stops working. */
-  start(): { code: string; expiresAt: number } {
+  start(scope: LanScope = 'phone'): { code: string; expiresAt: number; scope: LanScope } {
     let code = '';
     const bytes = crypto.randomBytes(10);
     for (const b of bytes) code += ALPHABET[b & 31];
     const expiresAt = this.now() + PAIRING_TTL_MS;
-    this.open = { hash: sha256(code), code, expiresAt, failures: 0 };
-    return { code, expiresAt };
+    this.open = { hash: sha256(code), code, expiresAt, failures: 0, scope };
+    return { code, expiresAt, scope };
   }
 
   cancel() {
@@ -49,30 +51,35 @@ export class Pairing {
   }
 
   /** The open code, for the Mac to show; null when none or expired. */
-  current(): { code: string; expiresAt: number } | null {
+  current(): { code: string; expiresAt: number; scope: LanScope } | null {
     if (!this.open) return null;
     if (this.now() >= this.open.expiresAt) {
       this.open = null;
       return null;
     }
-    return { code: this.open.code, expiresAt: this.open.expiresAt };
+    return { code: this.open.code, expiresAt: this.open.expiresAt, scope: this.open.scope };
   }
 
   /** True once for the right code (it is then used up). A wrong guess counts toward burning the code. */
   redeem(input: string): boolean {
+    return this.take(input) !== null;
+  }
+
+  /** `redeem`, returning the scope of the code it used up (null for a wrong or expired code). */
+  take(input: string): LanScope | null {
     const open = this.open;
     if (!open || this.now() >= open.expiresAt) {
       this.open = null;
-      return false;
+      return null;
     }
     const ok = crypto.timingSafeEqual(sha256(normalizeCode(input)), open.hash);
     if (ok) {
       this.open = null;
-      return true;
+      return open.scope;
     }
     open.failures += 1;
     if (open.failures >= PAIRING_MAX_FAILURES) this.open = null;
-    return false;
+    return null;
   }
 }
 

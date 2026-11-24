@@ -415,8 +415,9 @@ and reports `tls: false`.
 2. `POST /lan/pair` is the only route without a token (below).
 3. Everything else, GETs included, needs `Authorization: Bearer <token>` → else **401** with `WWW-Authenticate: Bearer`,
    before any routing.
-4. Only these reach the API (the same router instance as localhost); anything else → **404**. Matching is exact and
-   case-sensitive (Express itself routes case-insensitively, so the allowlist must not):
+4. The token's **scope** decides what it reaches (see "Device scopes" below). A `phone` token (every token paired from
+   the Mac's Settings → Phone) reaches only these (the same router instance as localhost); anything else → **404**.
+   Matching is exact and case-sensitive (Express itself routes case-insensitively, so the allowlist must not):
 
 | Method | Path | Same as on localhost |
 |---|---|---|
@@ -428,7 +429,7 @@ and reports `tls: false`.
 | GET | `/api/workspaces/:id/logo` | The Workspace's logo PNG (the row icon in the phone's Workspace list) |
 | GET | `/api/artifacts?workspace=` | `Artifact[]` |
 | GET | `/api/artifacts/:id` and `/api/artifacts/:id/<file>` | An artifact's page and files, under its CSP. The file part is plain segments only: no `.`/`..`, no dotfile, no encoded `.`, `/` or `\` (else 404 before the API). |
-| GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt}` for the calling token |
+| GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt, scope}` for the calling token |
 | GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
 | POST | `/api/workspaces` `{root}` | Opens a Workspace on an existing git repo under home (checks above; never clones or creates) |
 | GET | `/api/workspaces/:id/attention` | "Needs you" for one Workspace: `AttentionItem[]` (404 for an unknown id). Live through the SSE `attention` event. Its writes (`/api/attention/dismiss`, `/api/attention/merge`, answering a prompt) are not on the LAN. |
@@ -439,24 +440,42 @@ and reports `tls: false`.
 The three writes are a message to the Workspace agent, opening a Workspace on a repo that already exists under the
 Mac user's home, and a decision on a delivered outcome (which passes the user's note to its Session, as a chat message
 would). Not on the LAN: closing, merging, discarding, spawning Sessions, typing into agents, keys, approvals, the
-playbook, the PA, MCP routes (publishing artifacts included), and every `/api/lan` management route below.
+playbook, the PA, MCP routes (publishing artifacts included), and every `/api/lan` management route below (for a
+phone token; a full-scope token reaches these, see "Device scopes").
 
-**Pairing.** `POST /lan/pair` `LanPairRequest` `{code, deviceName}` → `LanPairResponse` `{token, deviceId, expiresAt}`; a
+**Pairing.** `POST /lan/pair` `LanPairRequest` `{code, deviceName}` → `LanPairResponse` `{token, deviceId, expiresAt, scope}`
+(the device gets the scope its code was opened with); a
 wrong, used or expired code → 401; more than 5 attempts per minute from one address, or 20 overall → 429 with
 `Retry-After: 60`. The code is 10 Crockford base32 characters (50 bits; case, dashes and spaces ignored, O→0, I/L→1),
 single use, valid 5 minutes, one at a time, and burnt after 10 wrong guesses. It is compared by SHA-256 in constant time.
 
 **Tokens.** `<deviceId>.<secret>` (16 hex `.` 43 base64url). The server stores only SHA-256(secret) (`lan_devices` in
-`shephrd.db`) and compares in constant time. Tokens expire after 30 days (`SHEPHRD_LAN_TOKEN_DAYS`). Revoking is final and
-also ends the device's open event stream.
+`shephrd.db`) and compares in constant time. Tokens expire after 30 days (`SHEPHRD_LAN_TOKEN_DAYS`); full-scope tokens after
+14 days (or `SHEPHRD_LAN_TOKEN_DAYS` if that is shorter). Revoking is final and also ends the device's open event stream.
 
-Management, on the **localhost** listener only (behind the guard; writes need `X-Shephrd: 1`):
+**Device scopes.** Every device has a `scope` (`LanScope`, column `lan_devices.scope`; devices paired before scopes read
+as `phone`):
+
+- `phone`: the allowlist above, unchanged.
+- `full`: for a Mac driving a remote server. Every `/api` route, **including the `/api/lan` management routes below**
+  (served on the LAN to full-scope devices only, so a remote Mac can pair a phone or revoke a device), except a denylist →
+  **403**: any write to `/api/lan` itself (`PUT /api/lan` turns the listener off; a remote caller must not switch off its
+  own access, and any later settings route there starts out denied). The denylist matches case-insensitively, decoded,
+  with repeated and trailing slashes ignored. Anything outside `/api` → 404. Host, Origin, preflight and bearer checks are
+  the same as for a phone; the CSRF defence is the refused `Origin` plus the bearer token (no `X-Shephrd` on the LAN).
+- A full-scope code can only be opened from localhost (a shell on the box) or by an already-paired full-scope device.
+- **Audit log.** Every full-scope request that is not GET/HEAD (refused ones included) is appended, before it runs, to
+  `<dataDir>/remote-audit.jsonl` (0600), one JSON object per line: `{at (ISO time), deviceId, name, method, path}`. Never
+  the body, the query string or the token. If the line can't be written, the request is refused with 503.
+
+Management, on the **localhost** listener (behind the guard; writes need `X-Shephrd: 1`), and on the LAN listener for
+full-scope devices only (minus `PUT /api/lan`, see "Device scopes"):
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/api/lan` | | `LanStatus`: `enabled`, `listening`, `url`, `host`, `port`, `tls`, `fingerprint`, `error`, `pairing` (`{code, expiresAt, link}` or null), `devices[]` (`LanDevice`, newest first, revoked/expired included), `allowlist[]`, `remote` (`LanRemote` `{host, hostnames}`: the bound address when it came from `SHEPHRD_REMOTE_HOST` or Tailscale, else null; the `SHEPHRD_REMOTE_HOSTNAMES`) |
+| GET | `/api/lan` | | `LanStatus`: `enabled`, `listening`, `url`, `host`, `port`, `tls`, `fingerprint`, `error`, `pairing` (`{code, expiresAt, link, scope}` or null), `devices[]` (`LanDevice` with `scope`, newest first, revoked/expired included), `allowlist[]` (the phone scope's), `remote` (`LanRemote` `{host, hostnames}`: the bound address when it came from `SHEPHRD_REMOTE_HOST` or Tailscale, else null; the `SHEPHRD_REMOTE_HOSTNAMES`) |
 | PUT | `/api/lan` | `{enabled}` | `LanStatus`. Persisted in `<dataDir>/lan/settings.json`; turning it off closes every LAN connection. |
-| POST | `/api/lan/pairing` | | `LanStatus` with a fresh `pairing` (the old code stops working). 409 while not listening. `link` = `shephrd-mobile://pair?url=<https://ip:port>&code=<code>&fp=<sha-256 hex>`, the QR code's content. |
+| POST | `/api/lan/pairing` | `LanPairingRequest` `{scope?: 'phone'\|'full'}` (default `phone`; anything else → 400) | `LanStatus` with a fresh `pairing` of that scope (the old code stops working). 409 while not listening. `link` = `shephrd-mobile://pair?url=<https://ip:port>&code=<code>&fp=<sha-256 hex>`, the QR code's content. |
 | DELETE | `/api/lan/pairing` | | `LanStatus`; cancels the open code. |
 | POST | `/api/lan/devices/:id/revoke` | | `LanStatus`; 404 for an unknown device. |
 
