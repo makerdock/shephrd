@@ -35,7 +35,10 @@ struct AttentionCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .named))
                     .font(.caption).foregroundStyle(Theme.text3)
-                if item.delivery == nil, !summary.isEmpty {
+                if let secret = item.secret {
+                    // An agent's `request_secret`: a secure paste field instead of the summary and footer.
+                    SecretRequestCard(request: secret).id(secret.id)
+                } else if item.delivery == nil, !summary.isEmpty {
                     // As on the Mac, the summary is a way in: tap it to answer in the chat.
                     Button(action: reply) {
                         Text(summary)
@@ -62,7 +65,7 @@ struct AttentionCard: View {
                 }
             }
             .padding(14)
-            if item.delivery == nil && !(item.chat?.isDecision ?? false) { footer }
+            if item.delivery == nil && !(item.chat?.isDecision ?? false) && item.secret == nil { footer }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(radius: Theme.Radius.group)
@@ -142,7 +145,9 @@ struct AttentionCard: View {
     static func kindLabel(_ item: AttentionItem) -> String {
         switch item.kind {
         case .approval: return item.chat?.isDecision == true ? "Decide" : "Workspace agent asks"
-        case .blocked: return item.title.split(separator: ":").first.map { "\($0) asks" } ?? "Blocked"
+        case .blocked:
+            if item.secret != nil { return "API key requested" }
+            return item.title.split(separator: ":").first.map { "\($0) asks" } ?? "Blocked"
         case .pr: return "Review"
         case .done: return "Done"
         case .plan: return "Review plan"

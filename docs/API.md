@@ -66,6 +66,38 @@ expiresAt}`), and it sets `needsYou`. It also gets its own Needs-you card: `kind
 `prompt` set, and `options` mirrored as `{key: n, label, description}`. That card takes the place of the screen-parsed
 blocked card, which stays for prompts no hook holds (folder trust, Codex, Devin, OpenCode, a hook that timed out).
 
+### Secret requests (`request_secret`: an agent asks for an API key)
+
+An agent that needs an API key calls `request_secret {name, why, target?}` (the plugin's MCP tool, or the headless
+Workspace agent's own tool) instead of asking for it in chat. The user pastes it on a Needs-you card (Mac and iPhone,
+with the usual push) and the server writes `NAME=value` into the env file. The agent gets back only `{saved: true, name,
+path}` or `{cancelled: true, name, reason?}` (`reason`: `timed out` after 15 minutes, `asked again`). The value is never
+kept on the request, so it can't reach a card, an SSE event, a push, a log, the database, memory or the recall index;
+it is also registered with `redact.ts` as a literal for the life of the process, so if it shows up in any text later (the
+agent `cat`s the file) it is redacted like a typed token.
+
+- `name`: `^[A-Z][A-Z0-9_]*$`. `why`: required, one line, shown on the card.
+- `target`: absolute, `~/…`, or relative to the caller's base: a Session's worktree, a Project's git top level, or
+  Shephrd's data dir (`~/.shephrd`) for the Workspace agent. Default `<base>/.env`. It must be an env file by name (`.env`,
+  `.env.local`, `name.env`), its folder must exist, its real path (symlinks resolved; the file itself must not be a
+  symlink) must be inside Shephrd's data dir, a Workspace's checkout or a Session's worktree (never `~` or `/` itself),
+  not inside `.git`, and, inside a git work tree, gitignored and untracked. Anything else is refused before a card shows
+  (400/403, the tool returns the error). The same checks run again at write time.
+- Writing: the `NAME=` line (also `export NAME=`) is replaced and later duplicates dropped, or one is appended; every
+  other line is kept. The value is trimmed and must be one line (≤ 16 KB); it is written bare when safe, else quoted.
+  The file is written through a temp file and renamed, mode 600.
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/mcp/secret` `{name, why, target?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, pollMs}`. Errors as above. |
+| POST | `/mcp/secret/:id/poll` | Waits up to 20 s: `{pending: true}`, or `{result}` (the tool result above). A request not polled for 60 s is dropped with its card. |
+| POST | `/mcp/secret/:id/close` | The tool call was interrupted: the card goes. |
+| POST | `/secrets/:id/answer` `SecretAnswer` | The app's answer: `{value}` or `{cancel: true}`. Returns `SecretAnswerResult {ok, saved?, cancelled?, name, path?}` (never the value) once the file is written. 409 when it is no longer open (answered, timed out, the agent stopped), 400 a bad value, 403 when the file stopped being safe. On the LAN too (below). |
+
+The card: `kind: 'blocked'`, id `secret:<id>`, `secret: SecretRequest {id, name, why, target, replaces, who, paneId,
+orchestratorId, workspaceId, createdAt, expiresAt}`, no options or actions. The notification title is `Secret · <who>
+needs <name>`.
+
 ## Harnesses
 
 A tab or Session runs one of four harnesses (`TabAgentKind`: `claude`, `codex`, `opencode`, `devin`), chosen by the app's
@@ -628,6 +660,7 @@ and reports `tls: false`.
 | GET | `/api/workspaces/:id/attention` | "Needs you" for one Workspace: `AttentionItem[]` (404 for an unknown id). Live through the SSE `attention` event. Its Dismiss (`/api/attention/dismiss`) and answering a screen-parsed prompt are not on the LAN; Merge is (below); a hook-held prompt is answered with `/api/prompts/:id/answer`. |
 | POST | `/api/attention/outcome` `{id, decision, note?}` | A decision on a delivered plan/ops/answer card (Approve / Request changes, Done / Retry, Got it), as on the Mac. Also Got it on a chat answer card (`outcome:<id>`, or `answers:<id>` for a folded burst). A decision card's quick reply is a plain message to the Workspace agent (above), not a new route. |
 | POST | `/api/prompts/:id/answer` `PendingPromptAnswer` | Answers a Session's hook-held AskUserQuestion or permission prompt, by id, only while its hook is still waiting (409 otherwise), with option numbers or text. It sends no keys and reaches no other pane. The screen-typing routes (`/agents/:paneId/prompt*`, `/keys`) stay off the LAN. | |
+| POST | `/api/secrets/:id/answer` `SecretAnswer` | Saves (or cancels) an agent's `request_secret`, by id, only while it is open (409 otherwise), into the file the request already names: the body has no path. The reply never carries the value. | |
 | POST | `/api/attention/merge` `{id, url}` | A card's Merge, after the phone's explicit confirm tap: the same route and checks as the Mac's (above). The phone always sends `url`, so only the PR its confirm named can merge, and only when it is open, not a draft, without conflicts and not failing checks. |
 | GET | `/api/media?path=` | A local image or video, under the same rule as on localhost (data dir, `/tmp/claude-*`, or an image under the worktree and screenshot roots). Read-only. |
 | GET | `/api/standups[?workspaceId=]` | The projects' standups (`Standup[]`, one per Workspace, the Overview page). Read-only; live through the SSE `standups` event. |

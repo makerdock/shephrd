@@ -89,6 +89,11 @@ Workspace agent only (403 for anyone else): `answer_question {question, answer, 
 asks for, on the user's "Needs you" card (docs/API.md "Chat cards"). `skills/shephrd-workspace/SKILL.md` ("Questions
 and decisions") says when to call them: every factual answer, every ask for a decision, never small talk.
 
+`request_secret {name, why, target?}` (any level) → `POST /api/mcp/secret`, then `POST /api/mcp/secret/:id/poll` in a
+loop (closing it if the call is interrupted): an API key the user pastes on a Needs-you card, written by the server into
+the env file (default `.env` at the caller's worktree root). The tool result is only `{saved: true, name, path}` or
+`{cancelled: true}`; the value never passes through the plugin (docs/API.md "Secret requests").
+
 ## Prompt hook (`claude-code/hooks/prompt.mjs`)
 
 Blocking, unlike `activity.mjs`. On PreToolUse for `AskUserQuestion` and on every PermissionRequest it POSTs the hook input

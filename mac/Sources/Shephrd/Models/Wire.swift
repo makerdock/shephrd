@@ -1332,6 +1332,9 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var media: [AttentionMedia]?
     /// A `blocked` card for a hook-captured prompt (id `prompt:<id>`): answered with `POST /api/prompts/:id/answer`.
     var prompt: PendingPrompt?
+    /// A `blocked` card for an agent's `request_secret` (id `secret:<id>`): a secure paste field, saved with
+    /// `POST /api/secrets/:id/answer`. The value goes into `secret.target` and never comes back on any wire.
+    var secret: SecretRequest?
 
     /// A decision the Workspace agent asked for in chat: its buttons send a chat reply, not the approval route.
     var isChatDecision: Bool { chat?.isDecision == true }
@@ -1423,6 +1426,38 @@ enum PanePrompt: Decodable, Hashable, Sendable {
     }
 
     var parsed: ParsedPrompt? { if case .ready(let p) = self { return p } else { return nil } }
+}
+
+/// An agent asked for an API key or other secret (`SecretRequest` in packages/shared, server `secrets/`): the user pastes
+/// it on the card and the server writes `name=value` into `target`. The agent only hears `{saved: true, name, path}`.
+struct SecretRequest: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    /// The env var name, e.g. `OPENAI_API_KEY`.
+    var name: String
+    var why: String
+    /// The env file it goes into (absolute, gitignored).
+    var target: String
+    /// The file already sets `name`: Save replaces that line.
+    var replaces: Bool = false
+    /// "Workspace agent", or the Session / Project name.
+    var who: String
+    var paneId: String?
+    var orchestratorId: String?
+    var workspaceId: String
+    var createdAt: Double
+    var expiresAt: Double
+
+    /// The target with the home folder as `~`.
+    var displayTarget: String {
+        let home = NSHomeDirectory()
+        return target.hasPrefix(home + "/") ? "~" + target.dropFirst(home.count) : target
+    }
+}
+
+/// `POST /api/secrets/:id/answer`: the pasted value, or `cancel`.
+struct SecretAnswer: Encodable, Sendable {
+    var value: String?
+    var cancel: Bool?
 }
 
 /// A prompt a Claude Code Session is waiting on, captured by the shephrd plugin's hooks as structured data

@@ -58,6 +58,8 @@ final class MobileStore {
     /// Hook-held prompts (`PendingPrompt`) being answered, and those answered here, hidden until the state drops them.
     private(set) var answeringPrompts: Set<String> = []
     private(set) var answeredPrompts: Set<String> = []
+    /// `request_secret` cards being saved or cancelled (a spinner on the card); never holds a value.
+    private(set) var savingSecrets: Set<String> = []
     /// A card's Merge after its confirm tap, by PR URL (a PR can be on more than one card): merging, merged, or the error.
     private(set) var merges: [String: CardMerge] = [:]
     /// Each project's standup by Workspace id (the Overview page: `GET /api/standups`, then `standups` events).
@@ -156,6 +158,7 @@ final class MobileStore {
         sendingQuotes = [:]
         answeringPrompts = []
         answeredPrompts = []
+        savingSecrets = []
         merges = [:]
         terminals = [:]
         sessionPanes = [:]
@@ -374,6 +377,36 @@ final class MobileStore {
         }
         hidePrompt(prompt)
         return nil
+    }
+
+    /// Saves a pasted secret (or cancels the request: `value` nil) with `POST /api/secrets/:id/answer`. The card leaves
+    /// the inbox at once. Returns the error to show, or nil; a 409 (the agent stopped waiting) hides it too.
+    func answerSecret(_ request: SecretRequest, value: String?) async -> String? {
+        guard let client else { return "Not connected to your Mac." }
+        savingSecrets.insert(request.id)
+        defer { savingSecrets.remove(request.id) }
+        do {
+            try await client.answerSecret(id: request.id, answer: value.map { SecretAnswer(value: $0) } ?? SecretAnswer(cancel: true))
+        } catch LanClient.Failure.http(409, _) {
+            hideSecret(request)
+            return nil
+        } catch LanClient.Failure.http(_, let body) {
+            return Self.serverError(body) ?? "Couldn't save it."
+        } catch {
+            return error.localizedDescription
+        }
+        hideSecret(request)
+        return nil
+    }
+
+    private func hideSecret(_ request: SecretRequest) {
+        for ws in attention.keys { attention[ws]?.removeAll { $0.secret?.id == request.id } }
+    }
+
+    /// The server's `{error}` text from an error body.
+    static func serverError(_ body: String) -> String? {
+        guard let data = body.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return obj["error"] as? String
     }
 
     private func hidePrompt(_ prompt: PendingPrompt) {
