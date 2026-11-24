@@ -73,26 +73,63 @@ extension View {
 struct ReplyQuote: View {
     let ref: ReplyRef
     var onTap: ((ReplyRef) -> Void)?
+    /// Takes all the width it is offered (`ReplyStack`, when the quote is cut to the bubble's width), so its leading
+    /// edge lines up with the bubble's instead of stopping wherever the truncated text ends.
+    var fills = false
 
     var body: some View {
         Button { onTap?(ref) } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
+                // The accent rule is its own capsule, inset from the strip's corners: clipped to the strip's 12 pt
+                // corners, a 2.5 pt rule at its very edge was cut into a curved sliver.
+                Capsule().fill(Theme.accent.opacity(0.7)).frame(width: 2.5).padding(.vertical, 1)
                 Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent)
                 Text(ref.quote).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1).truncationMode(.tail)
             }
-            .padding(.leading, 10).padding(.trailing, 12).padding(.vertical, 6)
-            .background(alignment: .leading) {
-                ZStack(alignment: .leading) {
-                    Theme.surface1
-                    Theme.accent.frame(width: 2.5)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: fills ? .infinity : nil, alignment: .leading)
+            .padding(.leading, 7).padding(.trailing, 12).padding(.vertical, 6)
+            // The Mac's `ReplyQuoteView`: a quiet strip one step above the background, with the bubble's corner family.
+            .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(onTap == nil)
         .accessibilityLabel("Replying to: \(ref.quote)")
         .accessibilityHint("Shows the original message")
+    }
+}
+
+/// A reply's quote stacked over its bubble, trailing-aligned, the quote no wider than the bubble: a long quote
+/// truncates at the bubble's leading edge instead of sticking out past it. A short bubble ("ok") still leaves the quote
+/// `minQuoteWidth` to be readable. Subviews: the quote, then the bubble.
+struct ReplyStack: Layout {
+    var spacing: CGFloat = 6
+    var minQuoteWidth: CGFloat = 160
+
+    private func sizes(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (quote: CGSize, bubble: CGSize) {
+        guard subviews.count == 2 else { return (.zero, .zero) }
+        let bubble = subviews[1].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        let room = proposal.width ?? .infinity
+        let width = min(room, max(bubble.width, minQuoteWidth))
+        // The quote's own width when it fits, else exactly the bubble's (it truncates and, with `fills`, spans it).
+        let ideal = subviews[0].sizeThatFits(.unspecified)
+        let w = min(ideal.width, width)
+        let quote = subviews[0].sizeThatFits(ProposedViewSize(width: w, height: nil))
+        return (CGSize(width: w, height: quote.height), bubble)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let s = sizes(proposal, subviews)
+        return CGSize(width: max(s.quote.width, s.bubble.width), height: s.quote.height + spacing + s.bubble.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let s = sizes(ProposedViewSize(width: bounds.width, height: nil), subviews)
+        subviews[0].place(at: CGPoint(x: bounds.maxX, y: bounds.minY), anchor: .topTrailing, proposal: ProposedViewSize(s.quote))
+        subviews[1].place(at: CGPoint(x: bounds.maxX, y: bounds.minY + s.quote.height + spacing), anchor: .topTrailing,
+                          proposal: ProposedViewSize(s.bubble))
     }
 }
 

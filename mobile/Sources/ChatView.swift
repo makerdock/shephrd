@@ -64,6 +64,8 @@ struct ChatView: View {
         // Everything loaded: the chat loads from the server a page at a time (`MobileStore.loadChat` / `loadOlder`).
         let shown = all
         let pending = store.sending[key] ?? []
+        // Your messages that end a group show a small time under them (ChatTime.swift).
+        let timed = ChatTime.timed(shown) { ReportRow.notice(for: $0) != nil }
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
@@ -85,7 +87,7 @@ struct ChatView: View {
                             .font(.callout).foregroundStyle(Theme.text2).padding(.top, 40)
                     }
                     ForEach(shown) { m in
-                        MessageView(message: m, workspaceId: target == nil ? workspaceId : nil) { ref in showReplied(ref, proxy: proxy) }
+                        MessageView(message: m, workspaceId: target == nil ? workspaceId : nil, showsTime: timed.contains(m.id)) { ref in showReplied(ref, proxy: proxy) }
                             .replyable(!chat.isClosed && ReportRow.notice(for: m) == nil, text: m.text) {
                                 store.startReply(to: m, in: key, author: m.role == .user ? "You" : agentName)
                                 focused = true
@@ -317,6 +319,8 @@ struct ChatView: View {
 struct MessageView: View {
     let message: ChatMessage
     var workspaceId: String? = nil
+    /// Show the time under your bubble: the last of a group of yours (`ChatTime.timed`).
+    var showsTime = false
     /// A reply's quote was tapped (ChatView scrolls to the original).
     var onQuote: ((ReplyRef) -> Void)? = nil
 
@@ -326,7 +330,8 @@ struct MessageView: View {
             // as on the Mac: never your bubble with the raw text.
             ReportRow(message: message, notice: notice)
         } else if message.role == .user {
-            UserBubble(text: message.text, pending: false, ack: message.ack, replyTo: message.replyTo, onQuote: onQuote)
+            UserBubble(text: message.text, pending: false, ack: message.ack, replyTo: message.replyTo, onQuote: onQuote,
+                       time: showsTime ? message.ts : nil)
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 // Agent replies aren't bubbles: full-width text under a byline with the app mark.
@@ -354,12 +359,14 @@ struct MessageView: View {
 struct UserBubble: View {
     let text: String
     let pending: Bool
-    /// How the Workspace agent handled it (server-decided, `MessageAck`): a reaction on the bubble (… / 👍 / !), and for
+    /// How the Workspace agent handled it (server-decided, `MessageAck`): a reaction on the bubble once it settles (👍 / !; while it runs, "Seen" in the footer), and for
     /// a turn that answered with tool calls only, one line saying what it did ("👍 Sent to Feedback tool").
     var ack: MessageAck? = nil
     /// The message this one replies to: its quote shows above the bubble.
     var replyTo: ReplyRef? = nil
     var onQuote: ((ReplyRef) -> Void)? = nil
+    /// When it was sent, shown small under the bubble (the last of a group only); nil shows none.
+    var time: Double? = nil
 
     var body: some View {
         // Images and videos you named show under the bubble, not as long paths (ChatMediaViews.swift).
@@ -369,52 +376,91 @@ struct UserBubble: View {
             if case .text(let t) = s { return ChatMediaParser.removingBare(t, media) } else { return nil }
         }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         VStack(alignment: .trailing, spacing: 6) {
-            if let replyTo {
-                ReplyQuote(ref: replyTo, onTap: onQuote).padding(.leading, 56).opacity(pending ? 0.55 : 1)
-            }
-            if !words.isEmpty {
-                HStack {
+            if let replyTo, !words.isEmpty {
+                // The quote sits over the bubble, trailing-aligned and no wider than it (Reply.swift `ReplyStack`).
+                HStack(spacing: 0) {
                     Spacer(minLength: 56)
-                    Text(MarkdownText.inline(words))
-                        .font(.callout)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(Theme.bubble, in: UnevenRoundedRectangle(
-                            topLeadingRadius: Theme.Radius.bubble, bottomLeadingRadius: Theme.Radius.bubble,
-                            bottomTrailingRadius: Theme.Radius.bubbleTail, topTrailingRadius: Theme.Radius.bubble, style: .continuous))
-                        .foregroundStyle(Theme.onBubble)
-                        .opacity(pending ? 0.55 : 1)
-                        .overlay(alignment: .bottomLeading) {
-                            if let ack { AckReaction(ack: ack).offset(x: -10, y: 10) }
-                        }
+                    ReplyStack {
+                        ReplyQuote(ref: replyTo, onTap: onQuote, fills: true).opacity(pending ? 0.55 : 1)
+                        bubble(words)
+                    }
+                }
+            } else if let replyTo {
+                ReplyQuote(ref: replyTo, onTap: onQuote).padding(.leading, 56).opacity(pending ? 0.55 : 1)
+            } else if !words.isEmpty {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 56)
+                    bubble(words)
                 }
             }
             if !media.isEmpty {
                 MediaGroup(items: media, siblings: media.filter { $0.kind == .image }).padding(.leading, 56)
             }
-            if let ack, let status = Self.status(ack) {
-                Text(status).font(.caption).foregroundStyle(ack.state == .error ? Palette.destructive : Theme.text3)
-                    .multilineTextAlignment(.trailing)
+            // "👍 Sent to …", for a turn that answered with tool calls only (the Mac's `AckLine`).
+            if let ack, let line = Self.line(ack) {
+                Text(line).font(.caption).foregroundStyle(Theme.text2).multilineTextAlignment(.trailing)
             }
+            footer
         }
         .padding(.bottom, ack == nil ? 0 : 4)
     }
 
-    /// The words under the bubble: "Seen" while the turn runs, the error, or the tools-only line. Nil for a text reply.
+    /// One small, muted line under the bubble, as the Mac's "You · 2m ago · Seen": the time (the last of a group
+    /// only), then while the turn runs a spinner and "Seen", or why it failed.
+    @ViewBuilder private var footer: some View {
+        let state = ack.flatMap(Self.status)
+        if time != nil || state != nil {
+            HStack(spacing: 4) {
+                if let time { Text(ChatTime.label(time)) }
+                if time != nil && state != nil { Text("·") }
+                if ack?.state == .working { ProgressView().controlSize(.mini).tint(Theme.text3) }
+                if let state { Text(state).foregroundStyle(ack?.state == .error ? Palette.destructive : Theme.text3) }
+            }
+            .font(.caption).foregroundStyle(Theme.text3).lineLimit(2).multilineTextAlignment(.trailing)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func bubble(_ words: String) -> some View {
+        Text(MarkdownText.inline(words))
+            .font(.callout)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(Theme.bubble, in: UnevenRoundedRectangle(
+                topLeadingRadius: Theme.Radius.bubble, bottomLeadingRadius: Theme.Radius.bubble,
+                bottomTrailingRadius: Theme.Radius.bubbleTail, topTrailingRadius: Theme.Radius.bubble, style: .continuous))
+            .foregroundStyle(Theme.onBubble)
+            .opacity(pending ? 0.55 : 1)
+            .overlay(alignment: .bottomLeading) {
+                // Only a settled turn gets a reaction (👍 / !). While it runs, "Seen" under the bubble says
+                // so: a "…" chip on the corner read as a More button on a phone.
+                if let ack, AckReaction.shows(ack) { AckReaction(ack: ack).offset(x: -8, y: 8) }
+            }
+    }
+
+    /// The words in the footer: "Seen" while the turn runs, or the error. Nil once it is done.
     static func status(_ ack: MessageAck) -> String? {
         switch ack.state {
         case .working: return "Seen"
         case .error: return "Didn't finish: \(ack.error ?? "the turn failed")"
-        default:
-            guard let verb = ack.lineVerb else { return nil }
-            let names = ack.targets.map(\.label)
-            return names.isEmpty ? "👍 \(verb)" : "👍 \(verb) \(names.joined(separator: ", "))"
+        default: return nil
         }
+    }
+
+    /// The tools-only line ("👍 Sent to Feedback tool") for a turn that wrote no text. Nil otherwise.
+    static func line(_ ack: MessageAck) -> String? {
+        guard let verb = ack.lineVerb else { return nil }
+        let names = ack.targets.map(\.label)
+        return names.isEmpty ? "👍 \(verb)" : "👍 \(verb) \(names.joined(separator: ", "))"
     }
 }
 
 /// The reaction badge on your bubble's corner.
 struct AckReaction: View {
     let ack: MessageAck
+
+    /// A reaction for a settled turn only: 👍 when it is done, ! when it failed. A running one has none.
+    static func shows(_ ack: MessageAck) -> Bool { ack.state == .done || ack.state == .error }
+
     var body: some View {
         Group {
             switch ack.state {
@@ -424,8 +470,10 @@ struct AckReaction: View {
             }
         }
         .frame(minWidth: 24, minHeight: 22)
-        .background(Color(.tertiarySystemBackground), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color(.separator)))
+        .padding(.horizontal, 2)
+        // The theme's raised surface and hairline, as the Mac's `AckBadge` (not the system grey, off-palette here).
+        .background(Theme.surface3, in: Capsule())
+        .overlay(Capsule().strokeBorder(ack.state == .error ? Palette.destructive.opacity(0.6) : Theme.line, lineWidth: 1))
         .accessibilityLabel(ack.state == .working ? "Seen" : ack.state == .error ? "Didn't finish" : "Handled")
     }
 }
@@ -450,6 +498,12 @@ struct ReportRow: View {
 
     private var reminder: Bool { notice.kind == .reminder }
 
+    /// The folded row's one line: the Session's name (or the reminder's title) in bold, then the summary.
+    static func line(lead: String?, summary: String) -> Text {
+        guard let lead, !lead.isEmpty else { return Text(summary).foregroundStyle(Theme.text2) }
+        return Text("\(Text(lead).fontWeight(.semibold).foregroundStyle(Theme.text))  \(Text(summary).foregroundStyle(Theme.text2))")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
@@ -458,12 +512,16 @@ struct ReportRow: View {
                 HStack(spacing: 8) {
                     Image(systemName: reminder ? "bell.fill" : "arrow.turn.down.right").font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(reminder ? Theme.accent : Theme.text3)
-                    if let lead = reminder ? (notice.title ?? "Reminder") : notice.name {
-                        Text(lead).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1).layoutPriority(1)
-                    }
-                    Text(notice.summary).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(Date(timeIntervalSince1970: message.ts / 1000), style: .time).font(.footnote).foregroundStyle(Theme.text3)
+                    // The name and the summary as one line of text that truncates at its end, as the Mac reads
+                    // ("↳ name summary"). Two `Text`s with the name at a higher layout priority let a long Session name
+                    // take the whole row: the summary shrank to a clipped letter, and the time wrapped one glyph per
+                    // line into a column, which made the row about 100 pt tall.
+                    Self.line(lead: reminder ? (notice.title ?? "Reminder") : notice.name, summary: notice.summary)
+                        .font(.footnote).lineLimit(1).truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    // The time never shrinks or wraps: it keeps its width and the line gives way.
+                    Text(ChatTime.label(message.ts)).font(.caption).monospacedDigit()
+                        .foregroundStyle(Theme.text3).lineLimit(1).fixedSize()
                 }
                 .padding(.horizontal, 12)
                 .frame(minHeight: 36)
