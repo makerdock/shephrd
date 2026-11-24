@@ -1052,6 +1052,8 @@ export interface PendingPromptAnswer {
 /** `POST /api/calls`: start a call with this Workspace's agent context. */
 export interface CallStartRequest {
   workspaceId: string;
+  /** What the user is calling about (a Needs-you card's title, from the notification action): the call opens there. */
+  topic?: string;
 }
 
 /**
@@ -1145,9 +1147,12 @@ export interface CallEndResult {
   summaryPosted: boolean;
 }
 
-export type CallErrorCode = 'no-key' | 'provider-error' | 'not-found' | 'expired';
+export type CallErrorCode = 'no-key' | 'provider-error' | 'not-found' | 'expired' | 'budget';
 
-/** A calls route's error body: 503 `no-key`, 502 `provider-error`, 404 `not-found`, 410 `expired`. Never carries a key. */
+/**
+ * A calls route's error body: 503 `no-key`, 502 `provider-error`, 404 `not-found`, 410 `expired`, 429 `budget`
+ * (today's estimated call spend reached `SHEPHRD_CALL_DAILY_CAP_USD`; `message` says so plainly). Never carries a key.
+ */
 export interface CallError {
   error: CallErrorCode;
   message: string;

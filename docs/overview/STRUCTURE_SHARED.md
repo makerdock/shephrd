@@ -95,7 +95,8 @@ Workspace's one card, or empty). Mirrored in the Mac's `Models/Wire.swift`, whic
 `CallStartRequest` / `CallSession` / `CallRail` / `CallRailItem` / `CallToolRequest` / `CallToolResult` / `CallAction` /
 `CallTranscriptLine` / `CallEndRequest` / `CallEndResult` / `CallErrorCode` / `CallError`: a live voice call with a
 Workspace's agent (docs/API.md "Calls"). `CallSession.clientSecret` is the short-lived OpenAI secret (`ek_…`), returned
-only by `POST /api/calls`, never the API key. Mirrored in the Mac's `Models/Wire.swift` (same names; string unions are
+only by `POST /api/calls`, never the API key. `CallStartRequest.topic` is an optional opening topic; `CallErrorCode`
+`budget` (429) is the daily spend cap. Mirrored in the Mac's `Models/Wire.swift` (same names; string unions are
 `String`, ms epochs `Double`).
 
 ## playbook.ts

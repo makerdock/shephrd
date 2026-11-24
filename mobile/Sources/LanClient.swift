@@ -302,9 +302,10 @@ final class LanClient: @unchecked Sendable {
     // MARK: Calls (docs/API.md "Calls"; on the LAN allowlist)
 
     /// `POST /api/calls`: a voice call with a Workspace's agent. The Mac mints a short-lived client secret for this call
-    /// (never its OpenAI key). A refusal (`no-key` 503, `provider-error` 502, `not-found` 404) throws `CallRefused`.
-    func startCall(workspaceId: String) async throws -> CallSession {
-        let (data, response) = try await session.data(for: request("POST", "api/calls", body: CallStartRequest(workspaceId: workspaceId), timeout: 30))
+    /// (never its OpenAI key). A refusal (`no-key` 503, `provider-error` 502, `not-found` 404, `budget` 429) throws
+    /// `CallRefused`. `topic`: what the call is about (a Needs-you card's title); the call opens there.
+    func startCall(workspaceId: String, topic: String? = nil) async throws -> CallSession {
+        let (data, response) = try await session.data(for: request("POST", "api/calls", body: CallStartRequest(workspaceId: workspaceId, topic: topic), timeout: 30))
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             if http.statusCode == 401 && token != nil { throw Failure.unauthorized }
             if let e = try? JSONDecoder().decode(CallError.self, from: data) { throw CallRefused(status: http.statusCode, error: e) }

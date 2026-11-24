@@ -328,6 +328,8 @@ struct ProjectPage: View {
                 }
                 .accessibilityElement(children: .combine)
             }
+            // A call with this Workspace's agent (CallIntents.swift).
+            ToolbarItem(placement: .topBarTrailing) { CallWorkspaceButton(workspaceId: workspaceId) }
             ToolbarItem(placement: .topBarTrailing) { ConnectionMenu(showAll: $showAll, inToolbar: true) }
         }
     }

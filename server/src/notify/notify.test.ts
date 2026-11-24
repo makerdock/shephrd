@@ -117,8 +117,9 @@ describe('notification text', () => {
 
   it('puts the card id in the APNs payload for the deep link', () => {
     const [n] = cardsOf(card('blocked:p1'));
-    const p = apnsPayload(n!) as { aps: { alert: { title: string } }; cardId: string; workspaceId: string };
+    const p = apnsPayload(n!) as { aps: { alert: { title: string }; category: string }; cardId: string; workspaceId: string };
     assert.equal(p.cardId, 'blocked:p1');
+    assert.equal(p.aps.category, 'NEEDS_YOU', 'the phone shows "Call about this" on it');
     assert.equal(p.workspaceId, 'w1');
     assert.equal(p.aps.alert.title, n!.title);
   });

@@ -22,10 +22,16 @@ export function wireNotifications(fleet: Fleet, devices: LanDevices, apns = new 
   return notifier;
 }
 
+/**
+ * The iPhone's Needs-you notification category (`mobile/Sources/Push.swift` registers it): it carries the "Call about
+ * this" action, which starts a call with the card as its opening topic.
+ */
+export const NEEDS_YOU_CATEGORY = 'NEEDS_YOU';
+
 /** The APNs payload: the alert, plus the card to open on tap. */
 export function apnsPayload(n: AttentionNotification): object {
   return {
-    aps: { alert: { title: n.title, body: n.body }, sound: 'default', 'thread-id': n.workspaceId },
+    aps: { alert: { title: n.title, body: n.body }, sound: 'default', 'thread-id': n.workspaceId, category: NEEDS_YOU_CATEGORY },
     cardId: n.cardId,
     workspaceId: n.workspaceId,
   };

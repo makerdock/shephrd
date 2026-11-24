@@ -79,6 +79,8 @@ export interface CallContextInput {
   cards: AttentionItem[];
   sessions: Orchestrator[];
   now: number;
+  /** What the user called about (a Needs-you card's title, from the notification action): the call starts there. */
+  topic?: string;
 }
 
 /** The realtime session's instructions. */
@@ -94,6 +96,7 @@ export function callInstructions(c: CallContextInput): string {
       '- While a tool runs, say a few words ("One second, checking") rather than going silent.',
       '- If you don\'t know, say so. Never invent work, PRs or numbers.',
       '',
+      ...(c.topic ? ['# Why they called', `The user called about: ${c.topic}. Start there: open the call by saying in a sentence where that stands, then ask what they want to do.`, ''] : []),
       '# Doing things: always confirm first',
       '- send_to_session, answer_card and ask_workspace_agent change things. Before calling one, read back exactly what you will do ("I\'ll tell Share links: rebase on main. Okay?") and wait for the user to clearly say yes.',
       '- Only after that yes, call the tool with confirmed: true. If they say no, hesitate or change it, don\'t call it. Never set confirmed: true without a spoken yes for that exact action.',

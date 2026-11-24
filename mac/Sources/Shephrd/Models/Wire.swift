@@ -1548,6 +1548,8 @@ struct StandupPr: Codable, Hashable, Sendable {
 /// `POST /api/calls`.
 struct CallStartRequest: Codable, Hashable, Sendable {
     var workspaceId: String
+    /// What the user is calling about (a Needs-you card's title): the call opens there.
+    var topic: String? = nil
 }
 
 /// One call: `POST /api/calls` (201) or `GET /api/calls/:id` (without `clientSecret`).
@@ -1635,7 +1637,8 @@ struct CallEndResult: Codable, Hashable, Sendable {
     var summaryPosted: Bool
 }
 
-/// A calls route's error body: `no-key` (503), `provider-error` (502), `not-found` (404), `expired` (410).
+/// A calls route's error body: `no-key` (503), `provider-error` (502), `not-found` (404), `expired` (410), `budget` (429:
+/// today's call spend cap is reached; `message` says so plainly).
 struct CallError: Codable, Hashable, Sendable {
     var error: String
     var message: String
