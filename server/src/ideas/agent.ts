@@ -164,7 +164,7 @@ async function startOnce(fleet: Pick<Fleet, 'sync'>, id: string, opts: { descrip
   const tab = await createTab(workspaceId, root, idea.name.slice(0, 48));
   try {
     await stampPane(tab.paneId, { [ROLE_TOKEN]: IDEAS_ROLE, [IDEA_TOKEN]: id });
-    await startWhenShellReady(tab.paneId, 'claude', freeAgentName('claude', await getSnapshot()), launchArgs('claude'));
+    await startWhenShellReady(tab.paneId, 'claude', freeAgentName('claude', await getSnapshot()), launchArgs('claude', workspaceId, { cwd: root, paneId: tab.paneId }));
   } catch (err) {
     await closeTab(tab.tabId).catch(() => {});
     throw err;
