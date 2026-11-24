@@ -11,8 +11,10 @@ import { config } from '../config.ts';
  *
  * - `GET /media?path=<absolute or ~/ path>` serves one local image or video, and only when its real path (symlinks
  *   resolved) is a regular file with an image/video extension under the data dir (Session worktrees live there,
- *   `<dataDir>/worktrees`) or a `/tmp/claude-*` scratch dir. Anything else is a 404, so the route can't read arbitrary
- *   files. It is behind `guard.ts` like every API route, and on the phone's LAN allowlist (read-only, token-gated).
+ *   `<dataDir>/worktrees`) or a `/tmp/claude-*` scratch dir, or an image (never a video) under one of `IMAGE_ROOTS`
+ *   (Session worktrees and the screenshot folders Sessions link). Anything else is a 404, so the route can't read
+ *   arbitrary files. It is behind `guard.ts` like every API route, and on the phone's LAN allowlist (read-only,
+ *   token-gated).
  * - `importMedia`: a `report_to_workspace` `media` path in the agent's own checkout is copied into
  *   `<dataDir>/media/<hash>.<ext>`, so it is servable and outlives the worktree.
  * - `prBodyMedia`: the images and videos linked in a PR body (GitHub hosts only, so no badges or tracking pixels), with
@@ -50,8 +52,28 @@ export function expandPath(raw: string, home = os.homedir()): string | null {
   return path.isAbsolute(p) ? path.normalize(p) : null;
 }
 
+/**
+ * Folders outside the data dir whose images (not videos) may be served: Session worktrees (herdr's, and Shephrd's own
+ * when `SHEPHRD_DATA_DIR` moves the data dir away from `~/.shephrd`) and the screenshot folders Sessions link in reports
+ * and PR bodies (`~/Downloads`, CleanShot's media folder).
+ */
+export const imageRoots = (home = os.homedir()): string[] => [
+  path.join(home, '.shephrd', 'worktrees'),
+  path.join(home, '.herdr', 'worktrees'),
+  path.join(home, 'Downloads'),
+  path.join(home, 'Library', 'Application Support', 'CleanShot', 'media'),
+];
+
+const realOrNull = (p: string) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+};
+
 /** The real path of a local media file the route may serve, or null (not media, not a file, or outside the roots). */
-export function servablePath(raw: string, dataDir = config.dataDir): string | null {
+export function servablePath(raw: string, dataDir = config.dataDir, roots = imageRoots()): string | null {
   if (!raw || raw.includes('\0')) return null;
   const abs = expandPath(raw);
   if (!abs || !MEDIA_TYPES[path.extname(abs).toLowerCase()]) return null;
@@ -70,7 +92,15 @@ export function servablePath(raw: string, dataDir = config.dataDir): string | nu
   } catch {
     data = path.resolve(dataDir);
   }
-  return isInside(real, data) || SCRATCH.test(real) ? real : null;
+  if (isInside(real, data) || SCRATCH.test(real)) return real;
+  // Both sides are real paths, so a symlink inside a root that leads out of it is refused.
+  if (mediaKind(real) !== 'image') return null;
+  return roots.some((r) => {
+    const root = realOrNull(r);
+    return !!root && isInside(real, root);
+  })
+    ? real
+    : null;
 }
 
 /** The same-origin URL a local file is served at. */
@@ -183,7 +213,21 @@ export function prBodyMedia(body: string, repo: string | null, head: string | nu
     }
     if (!GITHUB_HOSTS.test(url)) return;
     // A `github.com/<repo>/blob/<ref>/<path>` link is a page; its raw file is on raw.githubusercontent.com.
-    url = url.replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/blob\/([^?#]+)(?:\?raw=true)?$/i, 'https://raw.githubusercontent.com/$1/$2');
+    url = url.replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:blob|raw)\/([^?#]+)(?:\?raw=true)?$/i, 'https://raw.githubusercontent.com/$1/$2');
+    // An absolute link to a file on this PR's own head branch is a repo path too, so the card can show the Session's
+    // worktree copy: a private repo's raw URL is a 404 without a token.
+    if (!repoPath && repo && head) {
+      const own = `https://raw.githubusercontent.com/${repo}/${head}/`;
+      if (url.toLowerCase().startsWith(own.toLowerCase())) {
+        let rel: string | null = null;
+        try {
+          rel = decodeURIComponent(url.slice(own.length).split(/[?#]/)[0]!);
+        } catch {
+          rel = null;
+        }
+        if (rel && !rel.startsWith('/') && !rel.split('/').includes('..')) repoPath = rel;
+      }
+    }
     const kind = mediaKind(url) ?? kindHint ?? (ATTACHMENT.test(url) ? 'video' : null);
     if (!kind || seen.has(url)) return;
     seen.add(url);

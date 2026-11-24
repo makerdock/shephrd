@@ -77,17 +77,34 @@ struct MediaStrip: View {
     }
 }
 
+/// One tile, 64 pt tall and as wide as the image's aspect ratio asks (44–96 pt, so three always fit the row): a phone
+/// screenshot isn't cropped to a sliver of its middle. A file that won't load (its worktree was removed) says so instead
+/// of a blank tile.
 struct MediaThumb: View {
     @Environment(MobileStore.self) private var store
     let media: AttentionMedia
     var more = 0
     @State private var image: UIImage?
+    @State private var missing = false
+
+    private static let height: CGFloat = 64
 
     var body: some View {
+        let shown = image ?? PhoneMediaCache.shared.cached(media.url)
+        let aspect: CGFloat? = shown.map { $0.size.width / max($0.size.height, 1) }
+            ?? media.width.flatMap { w in media.height.map { CGFloat(w) / CGFloat(max($0, 1)) } }
+        let width = aspect.map { min(96, max(44, (Self.height * $0).rounded())) } ?? 96
         ZStack {
             RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surface2)
-            if let image = image ?? PhoneMediaCache.shared.cached(media.url) {
-                Image(uiImage: image).resizable().scaledToFill().frame(width: 96, height: 64).clipped()
+            if let image = shown {
+                Image(uiImage: image).resizable().scaledToFill().frame(width: width, height: Self.height).clipped()
+            } else if missing {
+                VStack(spacing: 2) {
+                    Image(systemName: "photo").font(.footnote)
+                    // Under "+N" the count says enough.
+                    if more == 0 { Text("No longer available").font(.system(size: 9)).multilineTextAlignment(.center).lineLimit(2) }
+                }
+                .foregroundStyle(Theme.text3).padding(.horizontal, 4)
             } else {
                 Image(systemName: media.isVideo ? "film" : "photo").foregroundStyle(Theme.text3)
             }
@@ -97,9 +114,13 @@ struct MediaThumb: View {
                 Text("+\(more)").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
             }
         }
-        .frame(width: 96, height: 64)
+        .frame(width: width, height: Self.height)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .task(id: media.url) { image = await PhoneMediaCache.shared.thumbnail(media, store: store) }
+        .task(id: media.url) {
+            image = await PhoneMediaCache.shared.thumbnail(media, store: store)
+            // A local video has no thumbnail until it is opened; that isn't a missing file.
+            missing = image == nil && !(media.isVideo && media.isLocal)
+        }
     }
 }
 
@@ -144,11 +165,21 @@ struct MediaPage: View {
     let active: Bool
     @State private var image: UIImage?
     @State private var player: AVPlayer?
+    @State private var missing = false
 
     var body: some View {
         ZStack {
             Color.black
-            if media.isVideo {
+            if missing {
+                VStack(spacing: 8) {
+                    Image(systemName: "photo").font(.title)
+                    Text(media.isVideo ? "This recording is no longer available" : "This image is no longer available").font(.subheadline.weight(.medium))
+                    Text("Its file was removed, or it is on a private repo's branch.").font(.footnote).foregroundStyle(.white.opacity(0.5))
+                }
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white.opacity(0.75))
+                .padding(24)
+            } else if media.isVideo {
                 if let player { VideoPlayer(player: player) } else { ProgressView().tint(.white) }
             } else if let image {
                 Image(uiImage: image).resizable().scaledToFit()
@@ -164,9 +195,13 @@ struct MediaPage: View {
                     p.isMuted = true
                     player = p
                 }
+                missing = player == nil
                 player?.play()
-            } else if image == nil, let data = await PhoneMediaCache.shared.data(media, store: store) {
-                image = await Task.detached(priority: .userInitiated) { MediaDecode.full(data).map { UIImage(cgImage: $0) } }.value
+            } else if image == nil {
+                if let data = await PhoneMediaCache.shared.data(media, store: store) {
+                    image = await Task.detached(priority: .userInitiated) { MediaDecode.full(data).map { UIImage(cgImage: $0) } }.value
+                }
+                missing = image == nil
             }
         }
     }

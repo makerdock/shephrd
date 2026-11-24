@@ -108,7 +108,8 @@ export function apiRouter(fleet: Fleet) {
 
   // A Workspace's logo and "Refetch logo" (`workspaces/logo-routes.ts`).
   r.use(logoRouter(fleet));
-  // QA media on cards and in chat: image/video files under the data dir or a /tmp/claude-* scratch dir only (media.ts).
+  // QA media on cards and in chat: image/video files under the data dir or a /tmp/claude-* scratch dir, and images under
+  // the Session worktree and screenshot roots, only (media.ts).
   r.use(mediaRouter());
 
   r.get('/agents/:paneId/content', async (req, res) => {

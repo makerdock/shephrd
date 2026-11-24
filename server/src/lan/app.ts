@@ -45,7 +45,7 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * list and view HTML artifacts (read-only), and read the agents' standups (the Overview page; read-only, each
  * Workspace's cards built from its own facts).
  * view the QA media on cards and in chat (`/api/media`, read-only: image and video files under the data dir or a
- * `/tmp/claude-*` scratch dir), and decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
+ * `/tmp/claude-*` scratch dir, and images under the Session worktree and screenshot roots), and decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
  * Register this device's APNs token and mute its pushes (`/lan/push`: answered here, about the calling device only).
  * Nothing here merges, discards or spawns: the feed's Merge, Dismiss and Answer stay on the Mac. (An approved plan or a
  * finished ops task then closes the way any delivered Session does: reversibly, never with unsaved work.)
@@ -69,7 +69,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // request and passed to its Session, as a message would be. Nothing merges, discards or force-closes.
   route('POST', '/api/attention/outcome'),
   route('GET', '/api/standups'),
-  // QA media on cards and inline in chat (read-only): only image/video files under the data dir or /tmp/claude-* (media.ts).
+  // QA media on cards and inline in chat (read-only): only image/video files under the data dir or /tmp/claude-*, and images
+  // under the Session worktree and screenshot roots (media.ts).
   route('GET', '/api/media'),
   // The calling device's push notifications: its APNs token and mute switch. Handled in this app, never by the API router.
   route('POST', '/api/lan/push'),
