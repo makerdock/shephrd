@@ -34,6 +34,8 @@ struct OverviewPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 header
+                // Ideas, below the Overview as on the Mac's sidebar (IdeasList.swift).
+                IdeasEntryRow()
                 needsYou(groups)
                 standups(cards)
             }
@@ -76,6 +78,8 @@ struct OverviewPage: View {
             switch route {
             case .needsYou: InboxView(workspaceId: nil, closable: false) { _ in }
             case .project(let id): InboxView(workspaceId: id, closable: false) { _ in }
+            case .ideas: IdeasList()
+            case .idea(let id): IdeaPage(ideaId: id)
             }
         }
     }
@@ -107,7 +111,9 @@ struct OverviewPage: View {
     // MARK: Needs you
 
     @ViewBuilder private func needsYou(_ groups: [InboxView.Group]) -> some View {
-        let total = groups.reduce(0) { $0 + $1.items.count }
+        // The idea checklist's cards (#90) join the deck after the projects' (and "See all" lists them as "Ideas").
+        let ideaCards = store.ideaCards
+        let total = groups.reduce(0) { $0 + $1.items.count } + ideaCards.count
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 SectionHeader(title: "Needs you", count: total)
@@ -118,7 +124,7 @@ struct OverviewPage: View {
                     }
                 }
             }
-            if groups.isEmpty {
+            if groups.isEmpty && ideaCards.isEmpty {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle").foregroundStyle(Theme.done)
                     Text("Nothing needs you right now.").font(.subheadline).foregroundStyle(Theme.text2)
@@ -130,7 +136,7 @@ struct OverviewPage: View {
                 // The inbox's own grouping (InboxView.groups): the project with the newest item first.
                 // One deck of the Mac's cards across every project, each card naming its project; "See all" lists them
                 // by project.
-                NeedsYouDeck(items: groups.flatMap(\.items), showsProject: true, focusId: focus?.cardId)
+                NeedsYouDeck(items: groups.flatMap(\.items) + ideaCards, showsProject: true, focusId: focus?.cardId)
             }
             // Snoozed cards across every project, folded (SnoozeViews.swift).
             SnoozedSection(showsProject: true)
@@ -178,6 +184,9 @@ enum OverviewRoute: Hashable {
     case needsYou
     /// One project's "Needs you" (a group's "See all N").
     case project(String)
+    /// Every idea (IdeasList.swift), and one idea's page (IdeaPage.swift).
+    case ideas
+    case idea(String)
 }
 
 /// The bar's first tile, pinned left of the projects: opens the Overview, with the total "Needs you" count.

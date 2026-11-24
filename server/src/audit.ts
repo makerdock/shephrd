@@ -1,5 +1,5 @@
 import type { FleetState } from '@shephrd/shared';
-import { hasParentStamp } from './herdr/model.ts';
+import { hasParentStamp, ideasWorkspaceIds } from './herdr/model.ts';
 import type { HerdrSnapshot } from './herdr/types.ts';
 
 /**
@@ -11,6 +11,9 @@ import type { HerdrSnapshot } from './herdr/types.ts';
  * - stamped, parent pane alive → that Orchestrator's `spawned` (a Worker);
  * - anything else is reported with why: a stamped agent whose parent is gone, or an unstamped agent in a worktree
  *   workspace. Those are only counted (`Workspace.unattributed`), so the app can't open them.
+ *
+ * The hidden `Ideas` herdr workspace (idea planning agents, ideas/agent.ts) is deliberately not a Workspace: it and its
+ * agents are left out of both sides (`ideas` counts them).
  */
 
 export interface AuditMissing {
@@ -32,6 +35,8 @@ export interface Audit {
   ok: boolean;
   checkedAt: number;
   herdr: { workspaces: number; tabs: number; agents: number };
+  /** Agents in the hidden `Ideas` workspace: idea planning agents, shown on the Ideas page, not as a Workspace. */
+  ideas?: { workspaces: number; agents: number };
   shown: { workspaces: number; orchestrators: number; agents: number; workers: number };
   missing: AuditMissing[];
   notes: string[];
@@ -53,6 +58,7 @@ export function audit(snap: HerdrSnapshot | null, state: FleetState, transcriptO
     };
   }
   const paneById = new Map(snap.panes.map((p) => [p.pane_id, p]));
+  const ideas = ideasWorkspaceIds(snap);
   const wsById = new Map(snap.workspaces.map((w) => [w.workspace_id, w]));
   const shownWs = new Set(state.workspaces.map((w) => w.id));
   const orchestrators = state.workspaces.flatMap((w) => w.orchestrators);
@@ -62,14 +68,14 @@ export function audit(snap: HerdrSnapshot | null, state: FleetState, transcriptO
   const notes: string[] = [];
 
   for (const ws of snap.workspaces) {
-    if (!ws.worktree?.is_linked_worktree && !shownWs.has(ws.workspace_id)) {
+    if (!ws.worktree?.is_linked_worktree && !shownWs.has(ws.workspace_id) && !ideas.has(ws.workspace_id)) {
       notes.push(`Workspace ${ws.workspace_id} “${ws.label}” is a primary workspace but isn't shown.`);
     }
   }
 
   for (const a of snap.agents) {
     const base = { paneId: a.pane_id, workspaceId: a.workspace_id, tabId: a.tab_id, kind: a.agent };
-    if (memberPanes.has(a.pane_id) || workerPanes.has(a.pane_id)) continue;
+    if (memberPanes.has(a.pane_id) || workerPanes.has(a.pane_id) || ideas.has(a.workspace_id)) continue;
     const ws = wsById.get(a.workspace_id);
     if (hasParentStamp(a, paneById.get(a.pane_id))) missing.push({ ...base, reason: 'parent-gone' });
     else if (ws?.worktree?.is_linked_worktree) missing.push({ ...base, reason: 'unattributed-worktree' });
@@ -97,6 +103,7 @@ export function audit(snap: HerdrSnapshot | null, state: FleetState, transcriptO
     ok,
     checkedAt: now,
     herdr: { workspaces: snap.workspaces.length, tabs: snap.tabs.length, agents: snap.agents.length },
+    ideas: { workspaces: ideas.size, agents: snap.agents.filter((a) => ideas.has(a.workspace_id)).length },
     shown: { workspaces: state.workspaces.length, orchestrators: orchestrators.length, agents: shownAgents, workers: workerPanes.size },
     missing,
     notes,

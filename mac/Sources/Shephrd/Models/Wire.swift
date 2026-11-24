@@ -314,9 +314,19 @@ struct Monogram: Hashable, Sendable {
     }
 }
 
+/// Shephrd starting herdr itself because no herdr server answered (`HerdrStart` in packages/shared).
+struct HerdrStart: Codable, Hashable, Sendable {
+    /// `starting` while Shephrd waits for the new server to answer, `failed` when it didn't.
+    var state: String
+    var message: String?
+    var at: Double
+}
+
 struct FleetState: Codable, Hashable, Sendable {
     var herdrConnected: Bool
     var herdrVersion: String?
+    /// nil when Shephrd isn't starting herdr (it is up, or was never down); absent from older servers.
+    var herdrStart: HerdrStart? = nil
     @DefaultEmpty var workspaces: [Workspace] = []
     var updatedAt: Double?
 
@@ -1368,6 +1378,9 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     /// A `blocked` card for an agent's `request_secret` (id `vault:<id>`): a secure paste field, saved with
     /// `POST /api/secrets/:id/answer`. The value goes into `secret.target` and never comes back on any wire.
     var secret: SecretRequest?
+    /// An idea card (no Workspace: `workspaceId` is "ideas", id `idea:<ideaId>:<item>`): its `options` are answered with
+    /// `POST /api/ideas/:id/answer {item, choice, note?}`; approve / request-changes / retry also via `/attention/outcome`.
+    var ideaId: String?
     /// The card's body: at most two short plain sentences (server card-text.ts: the agent's own headline, else written
     /// by Haiku, else the summary's first sentence). Nil from an older server: `cardHeadline` falls back the same way.
     var headline: String? = nil
@@ -2206,10 +2219,12 @@ enum ServerEvent: Decodable, Sendable {
     case standups(workspaceId: String, standups: [Standup])
     /// A Needs-you card appeared for the first time: the Mac posts a notification (`Notifications.swift`).
     case notify(AttentionNotification)
+    /// Every idea, whole, after any of them changed (`Ideas.swift`; `GET /api/ideas` gives the same list on connect).
+    case ideas([Idea])
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, request, artifact, standups, notification }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, request, artifact, standups, notification, ideas }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -2239,6 +2254,7 @@ enum ServerEvent: Decodable, Sendable {
         case "standups":
             self = .standups(workspaceId: try c.decode(String.self, forKey: .workspaceId), standups: DecodeIssues.list(c, .standups))
         case "notify": self = .notify(try c.decode(AttentionNotification.self, forKey: .notification))
+        case "ideas": self = .ideas(DecodeIssues.list(c, .ideas))
         default: self = .unknown(type)
         }
     }

@@ -17,7 +17,7 @@ PA's `send_revive_request` tool both send it, so it lives here once. Keep its te
 | `WorkspaceProfile` | `Workspace.profile`: what the Workspace profiler read from the repo in the background: `state` (`syncing`, `profiling`, `ready`, `failed`), the project's `name` as people write it, a one-line `description`, the `github` `owner/repo`, `logoUrl` (same-origin, or null; mirrors `Workspace.logo.url`), the `sha` it was read at and the latest `sync`. Absent when the Workspace is never profiled. |
 | `WorkspaceLogo` / `WorkspaceLogoKind` | `Workspace.logo` (server `workspaces/logos.ts`): `status` (`pending`, `fetching`, `found`, `none`, `failed`), `url` (`/api/workspaces/:id/logo?v=<foundAt>`, a 256 px PNG; null until found), `kind` (`app-icon` › `logo` › `favicon` › `readme` › `manifest` › `agent` › `social` › `github`), `kind` also `manual` (a per-Workspace override), `source` (repo-relative path, `github:<owner>` or `override:<file>`), `ground` (`dark` / `light` / null: the tile a transparent logo needs), `foundAt`, `attemptedAt`, `error`. Absent for a Workspace with no profilable root. With no logo, clients draw a monogram (Swift `Monogram` in `Wire.swift`). |
 | `WorkspaceSync` | One sync of a Workspace's checkout with its remote at app start: `head` after it, `branch`, `upstream`, `ahead` / `behind`, `pulled` (commits fast-forwarded), and `note` (why it wasn't fetched or pulled). |
-| `FleetState` | Everything in the sidebar and rail, plus the herdr connection flag and Laya's status. |
+| `FleetState` | Everything in the sidebar and rail, plus the herdr connection flag, `herdrStart` (Shephrd starting herdr itself, `HerdrStart`: `starting` / `failed` + message; null otherwise) and Laya's status. |
 | `ChatMessage` / `ToolCall` | Transcript entries. `role: 'tool'` groups consecutive tool calls. |
 | `ReplyRef` | `ChatMessage.replyTo`: the message one of yours replies to (`id`: a message id or a Needs-you item id; `quote`: one line, ≤ 140 chars). Derived by the server from the reply header in your text; see docs/API.md "Replies". Swift mirror `ReplyRef` in `Wire.swift`. |
 | `ChatNotice` | `ChatMessage.notice`: a user turn Shephrd wrote, parsed on the server (`server/src/transcripts/notice.ts`): `kind` (`report` / `reminder` / `compaction` / `shephrd`), the one-line `summary`, `body` (the text without its tag), `name` / `tabId` (the Session it is about), `title` (a reminder's or a `[shephrd]` prompt's). Both apps draw the turn as a chip from it (`SystemChips.swift`), never as your bubble. |
@@ -206,3 +206,20 @@ actions"): `ArtifactAction` (`label`, `prompt`; on `Artifact.suggestedActions` a
 Needs-you notifications (docs/API.md "Needs-you notifications"): `AttentionNotification` (`cardId`, `workspaceId`, `kind`,
 `title`, `body`, `orchestratorId`, `at`) in `shephrd.ts`, and `ShephrdEvent` gained `notify` `{notification}`. Swift
 mirrors: `AttentionNotification` and `ServerEvent.notify` in `Wire.swift`; `LanPush` / `LanPushRequest` in `Lan.swift`.
+
+## ideas.ts
+
+Ideas (docs/API.md "Ideas"), re-exported from `index.ts`: `IdeaItemId` (`prd` | `flows` | `screens` | `brand`, in that
+order), `IdeaItemStatus` (`todo` | `working` | `review` | `done` | `failed`; `done` ⇔ checked in IDEA.md), `IdeaProgress`,
+`IdeaItem` (`id`, `label`, `status`, `files` idea-relative, `artifactId?`, `detail?`, `progress?`, `paneId?`, `media?`
+image URLs under `/api/ideas/:id/files/`), `IdeaBrandOption` (`n` 1-based, `name`, `tagline`, `logoUrl`, `palette`),
+`IdeaEstimate` (`logos`, `screens`, `images`, `secondsPerImage`, `usdPerImageApi`, `billing`: `chatgpt-plan` | `api-key`),
+`Idea` (`id` = folder name (a note's `note-<8 hex>`), `name`, `pitch`, `root` (null for a note), `stage?` (`IdeaStage`:
+`note` | `active` | `graduated`, #96), the four `items`, `done` 0..4, `agentPaneId?`, `brandOptions?`,
+`brandChoice?`, `estimate?`, `graduatedTo?` `{workspaceId, root, at}`, `createdAt`/`updatedAt` ISO), `NewIdeaRequest`
+(`description`, `name?`, `attachments?`), `NewIdeaResult` (`idea`, `agentError?`), `StartIdeaAgentRequest` (`restart?`),
+`StartIdeaAgentResult` (`paneId`, `tabId`, `started`), `NewIdeaNoteRequest` (`title`, `note?`) and
+`UpdateIdeaNoteRequest` (`title?`, `note?`) for note ideas (#96), `GraduateIdeaPreview` (`destination`, `ready`, `reason`) and
+`GraduateIdeaResult` (`idea`, `root`, `workspaceId`, `card`, `error`) for `GET`/`POST /api/ideas/:id/graduate`. `ServerEvent` gained `ideas` `{ideas: Idea[]}`. Swift mirrors:
+`mac/…/Models/Ideas.swift` (same names; `IdeaPaletteColor`, `IdeaGraduation` for the inline objects) and
+`ServerEvent.ideas` in `Wire.swift`, both compiled into `mobile/`. Tests: `mac/Tests/ShephrdTests/IdeaDecodingTests.swift`, `IdeaNotesTests.swift`.

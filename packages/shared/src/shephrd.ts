@@ -767,6 +767,12 @@ export interface AttentionItem {
    */
   secret?: SecretRequest | null;
   /**
+   * Set on an idea card (ideas/pipeline.ts), which belongs to no Workspace: `workspaceId` is then `"ideas"` and the id
+   * `idea:<ideaId>:<item>`. `options` are its choices, answered with `POST /api/ideas/:id/answer {item, choice, note?}`
+   * (`actions` approve / request-changes / retry also work through `POST /attention/outcome`).
+   */
+  ideaId?: string | null;
+  /**
    * The card's body: at most two short plain-English sentences (≤ 140 chars) saying what happened and what to decide
    * (card-text.ts). The agent's own `headline` when it sent one, else written once by Haiku and cached per card, else the
    * first sentence of `summary`. The apps show it over the key link and the buttons, and put `summary`, the delivery's

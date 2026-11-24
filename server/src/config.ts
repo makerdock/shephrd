@@ -9,6 +9,10 @@ export const config = {
   port: Number(process.env.SHEPHRD_PORT ?? 4848),
   herdrSocket:
     process.env.HERDR_SOCKET_PATH ?? path.join(home, '.config', 'herdr', 'herdr.sock'),
+  /** Start a headless herdr when none answers on `herdrSocket` (herdr/autostart.ts). `SHEPHRD_HERDR_AUTOSTART=0` turns it off. */
+  herdrAutostart: process.env.SHEPHRD_HERDR_AUTOSTART !== '0',
+  /** The herdr binary autostart runs; launchd's PATH (scripts/install-launchd.sh) includes Homebrew's bin. */
+  herdrBin: process.env.HERDR_BIN ?? 'herdr',
   claudeProjectsDir: path.join(home, '.claude', 'projects'),
   dataDir: process.env.SHEPHRD_DATA_DIR ?? path.join(home, '.shephrd'),
   /** Built PWA served in production. */

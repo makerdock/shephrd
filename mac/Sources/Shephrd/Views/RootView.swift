@@ -13,8 +13,11 @@ struct RootView: View {
                 .frame(width: Theme.sidebarWidth)
             Rectangle().fill(Theme.line).frame(width: 1)
             VStack(spacing: 0) {
-                if store.showOverview { OverviewHeader() } else { TabStripView() }
+                if let idea = store.selectedIdea { IdeaHeader(idea: idea) } else if store.showOverview { OverviewHeader() } else { TabStripView() }
                 if case .offline(let reason) = store.connection { OfflineBanner(reason: reason) }
+                else if store.connection == .online, let state = store.state, !state.herdrConnected {
+                    HerdrBanner(start: state.herdrStart)
+                }
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -53,7 +56,10 @@ struct RootView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if store.showOverview && store.state != nil {
+        // An idea's page (the sidebar's Ideas section) covers the Overview and the selected Workspace.
+        if let idea = store.selectedIdea {
+            IdeaView(idea: idea).id(idea.id)
+        } else if store.showOverview && store.state != nil {
             OverviewView()
         } else if let ws = store.selectedWorkspace {
             switch store.selectedTab {
@@ -147,6 +153,31 @@ struct OfflineBanner: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
         .background(Theme.warning.opacity(0.08))
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+}
+
+/// The server is up but herdr isn't answering: "Starting herdr…" while the server starts it
+/// (server/src/herdr/autostart.ts), else that herdr isn't running and why. Gone once herdr answers.
+struct HerdrBanner: View {
+    var start: HerdrStart?
+    var body: some View {
+        let starting = start?.state == "starting"
+        HStack(spacing: 10) {
+            if starting {
+                ProgressView().controlSize(.small)
+                Text("Starting herdr…").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+            } else {
+                Circle().fill(Theme.warning).frame(width: 7, height: 7)
+                Text("herdr isn't running").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text(start?.message ?? "Waiting for it to come back…").font(Theme.font(13)).foregroundStyle(Theme.text)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .background((starting ? Theme.textFaint : Theme.warning).opacity(0.08))
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import express from 'express';
 import { config } from './config.ts';
 import { Fleet } from './fleet.ts';
+import { HerdrAutostart } from './herdr/autostart.ts';
 import { localOnly } from './http/guard.ts';
 import { apiRouter } from './http/routes.ts';
 import { LanListener } from './lan/listener.ts';
@@ -16,8 +17,13 @@ import { describePurge, runPurgeOnce } from './store/purge-secrets.ts';
 import { startCloud } from './cloud/session.ts';
 import { backfillChatMedia } from './media/chat-media.ts';
 import { stats } from './transcripts/stats.ts';
+import { ideaAgentPanes } from './herdr/model.ts';
+import { ideasHome } from './ideas/home.ts';
+import { ideasRouter } from './ideas/routes.ts';
 
 const fleet = new Fleet();
+// No herdr server answering? Start one (detached, outlives this process), and again if it dies, at most every 5 min.
+fleet.herdrAutostart = new HerdrAutostart({ socketPath: config.herdrSocket, bin: config.herdrBin, enabled: config.herdrAutostart });
 // How chats are being read (transcripts vs screen fallbacks), one line every 5 minutes; live at GET /api/stats/transcripts.
 setInterval(() => console.log(stats.summary()), 5 * 60_000).unref();
 fleet.setMaxListeners(100);
@@ -32,6 +38,12 @@ app.use(localOnly);
 // token check and route allowlist (lan/app.ts). Its management routes live on this listener only.
 // (Since device scopes: full-scope LAN devices get the management router as well; see `manage` below.)
 const api = apiRouter(fleet);
+// Ideas (ideas/): the ideas folder's IDEA.md ideas and their planning agents. On the same router, so the LAN allowlist
+// and the body parsers and redaction above apply; a change on disk or in the store goes out as the SSE `ideas` event.
+api.use(ideasRouter(fleet));
+ideasHome.agentPanes = () => (fleet.snapshot ? ideaAgentPanes(fleet.snapshot) : new Map());
+ideasHome.on('ideas', (ideas) => fleet.emit('event', { type: 'ideas', ideas }));
+ideasHome.start();
 // Every store has created its tables by now (on import). Redact secrets written before redaction existed, once.
 try {
   const purged = runPurgeOnce(db, config.dataDir);

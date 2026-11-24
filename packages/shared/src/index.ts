@@ -13,7 +13,9 @@ export type * from './server.ts';
 export type * from './workspaces.ts';
 export type * from './artifacts.ts';
 export type * from './composio.ts';
+export type * from './ideas.ts';
 import type { RichSegment } from './rich-ui.ts';
+import type { Idea } from './ideas.ts';
 import type { AgentLevel, ClosedSession, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
@@ -307,9 +309,22 @@ export interface WorkspaceSync {
   syncedAt: number;
 }
 
+/**
+ * Shephrd starting herdr itself because no herdr server answered on its socket (server/src/herdr/autostart.ts).
+ * `starting` while it waits for the new server to answer; `failed` when it didn't (`message` says why, in plain words).
+ */
+export interface HerdrStart {
+  state: 'starting' | 'failed';
+  message: string | null;
+  /** When this attempt began, ms since epoch. */
+  at: number;
+}
+
 export interface FleetState {
   herdrConnected: boolean;
   herdrVersion: string | null;
+  /** Shephrd's own attempt to start herdr; null when it isn't starting one (herdr is up, or was never down). */
+  herdrStart?: HerdrStart | null;
   workspaces: Workspace[];
   /** Status checks fall back to facts only while this is not `ready`. */
   laya: LayaStatus;
@@ -702,6 +717,8 @@ export type ServerEvent =
   | { type: 'pa-message'; message: PaMessage }
   /** Streamed text appended to the PA message `id` while its reply is in flight. */
   | { type: 'pa-delta'; id: string; text: string }
+  /** Every idea, whole, whenever one changed (`GET /api/ideas` gives the same list on connect). */
+  | { type: 'ideas'; ideas: Idea[] }
   | ShephrdEvent;
 
 // ---- PA -----------------------------------------------------------------------

@@ -33,6 +33,9 @@ import { composio } from '../composio/service.ts';
 import { connectAppTool, listAppsTool } from '../composio/agent-tools.ts';
 import type { Approval } from '../composio/proxy.ts';
 import type { GateVerdict } from '../composio/gate.ts';
+import { IDEA_TOOL_HELP, newIdea } from '../ideas/agent.ts';
+import { GRADUATE_TOOL_HELP, graduateDeps, graduateIdea } from '../ideas/graduate.ts';
+import { JOT_IDEA_HELP, jotIdea } from '../ideas/notes.ts';
 
 /**
  * When to pick which harness for a Session (`spawn_session` `harness`). All four read the Session brief and outcome
@@ -535,6 +538,46 @@ export class WorkspaceAgent {
             return text(JSON.stringify(s));
           },
         ),
+        tool(
+          'start_idea_from_description',
+          IDEA_TOOL_HELP,
+          {
+            description: z.string().describe("The idea in the user's words: what it is, who it is for, anything they said about it."),
+            name: z.string().optional().describe('Its name, only when the user gave one.'),
+          },
+          async (a) => {
+            try {
+              const out = await newIdea(this.fleet, a);
+              return text(JSON.stringify({ id: out.idea.id, name: out.idea.name, root: out.idea.root, agentPaneId: out.idea.agentPaneId ?? null, agentError: out.agentError ?? null }));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        tool(
+          'jot_idea',
+          JOT_IDEA_HELP,
+          {
+            title: z.string().describe('The idea in a few words.'),
+            note: z.string().optional().describe("Anything else the user said about it, in their words."),
+          },
+          async (a) => {
+            try {
+              const idea = jotIdea(a);
+              return text(JSON.stringify({ id: idea.id, name: idea.name, stage: idea.stage }));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        tool('graduate_idea', GRADUATE_TOOL_HELP, { id: z.string().describe('The idea id (its folder name).') }, async (a) => {
+          try {
+            const out = await graduateIdea(graduateDeps(this.fleet), a.id);
+            return text(JSON.stringify({ id: out.idea.id, root: out.root, workspaceId: out.workspaceId, card: out.card, error: out.error }));
+          } catch (err) {
+            return text((err as Error).message);
+          }
+        }),
         tool(
           'send_to_session',
           'Send a refined prompt to an existing Session or Project agent (it is typed into its pane, prefixed "[from the Workspace agent]").',

@@ -60,6 +60,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const agents = new WorkspaceAgents(fleet, emit);
   fleet.workspaceAgentState = (id) => agents.state(id);
   fleet.startWorkspaceAgent = (id) => agents.get(id).send(KICKOFF);
+  fleet.sendToWorkspaceAgent = (id, text) => agents.get(id).send(text);
   // Outward Composio calls of a Workspace agent wait on its own approval card (composio/proxy.ts).
   setAgentApprover((id) => (v, signal) => agents.get(id).approveOutward(v, signal));
   // A key set or removed in the app: running agents stop, and pick the Composio tools up (or drop them) on their next turn.

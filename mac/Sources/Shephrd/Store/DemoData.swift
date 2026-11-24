@@ -30,6 +30,8 @@ enum DemoData {
         ))
         store.workers["wA:share"] = shareWorkers()
         store.workspaceAgents["wA"] = agentState()
+        // The sidebar's Ideas section and an idea page (IdeaSnapshot.swift).
+        IdeaFixtures.load(into: store)
         store.attention["wA"] = attentionItems()
         // Open on the PR card, the one shaped like the design reference.
         store.attentionCurrent["wA"] = "pr:Capacitr-Inc/capacitr-app#2477"

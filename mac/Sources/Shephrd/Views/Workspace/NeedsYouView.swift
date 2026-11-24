@@ -9,18 +9,25 @@ import SwiftUI
 /// (`OutcomeDetail`, `OutcomeActions` in OutcomeCard.swift).
 struct NeedsYouView: View {
     @Environment(AppStore.self) private var store
-    var workspace: Workspace
+    /// A Workspace's id, or `IdeaCards.scope` for the idea cards (#90: Overview's Ideas group).
+    var workspaceId: String
+
+    init(workspace: Workspace) { workspaceId = workspace.id }
+
+    /// The paged card for a feed that isn't a Workspace's: `IdeaCards.scope`.
+    init(scope: String) { workspaceId = scope }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             stack
-            // Snoozed cards (SnoozeViews.swift): a collapsed row under the stack.
-            SnoozedRow(workspaceId: workspace.id)
+            // Snoozed cards (SnoozeViews.swift): a collapsed row under the stack. Not for the idea cards: the server
+            // snoozes only a Workspace's cards.
+            if workspaceId != IdeaCards.scope { SnoozedRow(workspaceId: workspaceId) }
         }
     }
 
     @ViewBuilder private var stack: some View {
-        let items = store.attentionItems(workspace.id)
+        let items = store.attentionItems(workspaceId)
         if items.isEmpty {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.circle").font(.system(size: 12)).foregroundStyle(Theme.ok.opacity(0.8))
@@ -30,7 +37,7 @@ struct NeedsYouView: View {
             .padding(.horizontal, 14).padding(.vertical, 12)
             .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.ink1))
         } else {
-            let index = min(store.currentAttentionIndex(workspace.id), items.count - 1)
+            let index = min(store.currentAttentionIndex(workspaceId), items.count - 1)
             NeedsYouCard(item: items[index], index: index, count: items.count)
                 .id(items[index].id)
         }
@@ -48,6 +55,10 @@ struct NeedsYouCard: View {
     @State var mergeArmed = false
     /// `--render-outcome-cards`: open the outcome card's note field (Request changes / Retry) for the snapshot.
     var outcomeNoting: OutcomeDecisionKind? = nil
+    /// ↑/↓ page the feed (`pageAttention`). Off where the card isn't one page of its feed: the idea page's own cards.
+    var paging = true
+    /// `--render-idea-cards`: an idea card's note field open, with this draft.
+    var ideaNote: String? = nil
     /// `--render-card-fixtures`: start with Details open, for the snapshot.
     var detailsOpen = false
 
@@ -70,7 +81,8 @@ struct NeedsYouCard: View {
                     AnswerGroupList(item: item, entries: group)
                 } else if !headline.isEmpty {
                     // Two short plain lines (the server's `headline`); the long summary is under Details.
-                    Button { store.startReply(to: item) } label: {
+                    // An idea card's headline opens its idea (there is no Workspace agent to reply to).
+                    Button { if item.isIdeaCard { store.openIdeaCard(item) } else { store.startReply(to: item) } } label: {
                         Text(headline).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
                             .multilineTextAlignment(.leading)
                             .lineLimit(3)
@@ -78,7 +90,7 @@ struct NeedsYouCard: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(.plain)
-                    .help("Reply to this in the Workspace agent's chat")
+                    .help(item.isIdeaCard ? "Open the idea" : "Reply to this in the Workspace agent's chat")
                 }
                 if item.group == nil, let refs = item.chat?.refs, !refs.isEmpty { ChatRefChips(refs: refs) }
                 if let pr = item.pr { PRMiniCard(pr: pr) }
@@ -88,7 +100,11 @@ struct NeedsYouCard: View {
                     CardDetailsDisclosure(item: item, open: detailsOpen)
                     if let check = item.check, !check.isEmpty { CardCheckLine(text: check) }
                 }
-                if item.prompt == nil, !item.options.isEmpty && (item.kind == .approval || item.kind == .blocked) {
+                if item.isIdeaCard {
+                    // An idea checklist card (#90): its choices go to `/api/ideas/:id/answer`, Redirect / Request
+                    // changes open a note field (IdeaCardViews.swift).
+                    IdeaCardChoices(item: item, kindLabel: kindLabel, noting: ideaNote != nil, note: ideaNote ?? "")
+                } else if item.prompt == nil, !item.options.isEmpty && (item.kind == .approval || item.kind == .blocked) {
                     options
                 }
             }
@@ -122,6 +138,8 @@ struct NeedsYouCard: View {
         }
         // An agent's `request_secret`: who asks, and for which key.
         if let s = item.secret { return "\(s.who) needs \(s.name)" }
+        // An idea card: "<idea>: <what>", so a list mixing ideas reads by idea.
+        if item.isIdeaCard { return IdeaCards.displayTitle(item, ideaName: store.idea(of: item)?.name) }
         // A chat answer's title is the user's question as is.
         if item.delivery != nil, item.chat == nil, let r = item.title.range(of: ": ") { return String(item.title[r.upperBound...]) }
         return item.kind == .blocked ? store.question(of: item) : item.title
@@ -133,6 +151,7 @@ struct NeedsYouCard: View {
     private var showsShortText: Bool { item.prompt == nil && item.secret == nil && !(item.group.map { $0.count > 1 } ?? false) }
 
     private var kindLabel: String {
+        if item.isIdeaCard { return "Idea · " + IdeaCards.itemLabel(item.ideaItem ?? "") }
         switch item.kind {
         case .approval:
             // A Session's decision (`report_to_workspace` with choices) names the Session.
@@ -176,15 +195,22 @@ struct NeedsYouCard: View {
             Text("Needs you").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
             Text("\(index + 1)/\(count)").font(Theme.font(12)).foregroundStyle(Theme.textFaint).monospacedDigit()
             Spacer(minLength: 4)
-            iconButton("chevron.up", "Previous") { store.pageAttention(item.workspaceId, by: -1) }.disabled(count < 2)
-            iconButton("chevron.down", "Next") { store.pageAttention(item.workspaceId, by: 1) }.disabled(count < 2)
-            // Snooze (1 hour … next week, or a custom time): a small clock, so the footer stays as it is.
-            SnoozeMenu(item: item)
+            if paging {
+                iconButton("chevron.up", "Previous") { store.pageAttention(item.workspaceId, by: -1) }.disabled(count < 2)
+                iconButton("chevron.down", "Next") { store.pageAttention(item.workspaceId, by: 1) }.disabled(count < 2)
+            }
+            // Snooze (1 hour … next week, or a custom time): a small clock, so the footer stays as it is. Not on an
+            // idea card: the server snoozes only a Workspace's cards.
+            if !item.isIdeaCard { SnoozeMenu(item: item) }
             if snapshot {
                 Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
                     .frame(width: 22, height: 22)
             } else {
             Menu {
+                if item.isIdeaCard {
+                    // No Dismiss: an idea card closes when its item is answered (the server has no dismiss for it).
+                    Button("Open the idea") { store.openIdeaCard(item) }
+                } else {
                 Button("Reply") { store.startReply(to: item) }
                 if store.canOpenSession(item) { Button(store.openLabel(item)) { store.openAttention(item) } }
                 if let url = item.pr?.url, let u = URL(string: url) { Button("Open the pull request") { NSWorkspace.shared.open(u) } }
@@ -195,6 +221,7 @@ struct NeedsYouCard: View {
                 }
                 Divider()
                 Button("Dismiss") { store.dismiss(item) }
+                }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
                     .frame(width: 22, height: 22)
@@ -203,7 +230,7 @@ struct NeedsYouCard: View {
             .menuIndicator(.hidden)
             .fixedSize()
             }
-            iconButton("xmark", "Dismiss") { store.dismiss(item) }
+            if !item.isIdeaCard { iconButton("xmark", "Dismiss") { store.dismiss(item) } }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
@@ -241,17 +268,7 @@ struct NeedsYouCard: View {
             }
             ForEach(Array(item.options.enumerated()), id: \.offset) { i, opt in
                 Button { store.answer(item, optionIndex: i) } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(opt.label).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
-                        if let d = opt.description {
-                            Text(d).font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink2))
-                    .contentShape(Rectangle())
+                    NeedsYouOptionLabel(option: opt)
                 }
                 .buttonStyle(RowButtonStyle())
                 .disabled(sending)
@@ -261,7 +278,9 @@ struct NeedsYouCard: View {
     }
 
     @ViewBuilder private var footer: some View {
-        if item.delivery != nil {
+        if item.isIdeaCard {
+            IdeaCardFooter(item: item)
+        } else if item.delivery != nil {
             VStack(alignment: .leading, spacing: 10) {
                 // An answer whose refs name a PR: Merge sits above its decisions.
                 if item.pr != nil {
@@ -330,6 +349,25 @@ struct NeedsYouCard: View {
             .buttonStyle(.plain)
             .help(store.openLabel(item))
         }
+    }
+}
+
+/// One option button's face on a card: its label, and its description as a second line.
+struct NeedsYouOptionLabel: View {
+    var option: PromptOption
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(option.label).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
+            if let d = option.description {
+                Text(d).font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink2))
+        .contentShape(Rectangle())
     }
 }
 

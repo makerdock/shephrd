@@ -321,9 +321,16 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/attention/fix', '/api/attention/pr-dismiss', '/api/attention/snooze', '/api/attention/unsnooze', '/api/composio/connect', '/api/calls', '/api/calls/:id/tool', '/api/calls/:id/end', '/api/lan/push'],
-      "thirteen writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, a pasted secret an agent asked for, a card's confirmed Merge, a card's Fix conflicts / Fix checks (its own Session, a fixed message), dismissing a merged or closed PR's card, a Composio sign-in link (it changes nothing until the user signs in on Composio's page), a voice call's start, tool and end (its tools only do what this list already allows, after a spoken yes), and the calling device's own push settings",
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/attention/fix', '/api/attention/pr-dismiss', '/api/attention/snooze', '/api/attention/unsnooze', '/api/composio/connect', '/api/calls', '/api/calls/:id/tool', '/api/calls/:id/end', '/api/lan/push', '/api/ideas', '/api/ideas/uploads', '/api/ideas/notes', '/api/ideas/:id/start', '/api/ideas/:id/agent', '/api/ideas/:id/messages', '/api/ideas/:id/answer', '/api/ideas/:id/pipeline', '/api/ideas/:id/graduate'],
+      "twenty-seven writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, a pasted secret an agent asked for, a card's confirmed Merge, a card's Fix conflicts / Fix checks (its own Session, a fixed message), dismissing a merged or closed PR's card, snoozing and unsnoozing a card, a voice call's start, tool and end (its tools only do what this list already allows, after a spoken yes), a Composio sign-in link (it changes nothing until the user signs in on Composio's page), the calling device's own push settings, and for ideas: a new idea from a description (a new folder in the ideas folder, never a Workspace), an image for it, starting its planning agent, a message to that agent, answering an idea card, and graduating a 4/4 idea to a Workspace; and note ideas (#96): jotting one (no folder) and starting its checklist",
     );
+    // Note ideas (#96): editing and deleting a note are the only PATCH and DELETE over Wi-Fi (a folder idea is refused).
+    assert.deepEqual(
+      LAN_ALLOWLIST.filter((r) => r.method === 'PATCH' || r.method === 'DELETE').map((r) => `${r.method} ${r.path}`),
+      ['PATCH /api/ideas/:id', 'DELETE /api/ideas/:id'],
+    );
+    assert.ok(isAllowed('DELETE', '/api/ideas/note-0a1b2c3d'));
+    assert.ok(!isAllowed('DELETE', '/api/ideas/a/files/x.png'));
     assert.ok(isAllowed('GET', '/api/sessions/wA:t1/chat'), 'tab ids carry a colon');
     assert.ok(!isAllowed('POST', '/api/sessions/t1/close'), 'closing stays on the Mac');
     assert.ok(!isAllowed('POST', '/api/closed-sessions/c1/reopen'), 'reopening is asked of the Workspace agent');
@@ -406,6 +413,39 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('POST', '/api/artifact-actions'));
     assert.ok(!isAllowed('POST', '/api/artifact-actions/art-0123456789ab/x'));
     assert.ok(!isAllowed('POST', '/api/Artifact-actions/art-0123456789ab'));
+  });
+
+  it('ideas: list, read, start, upload, files, agent and chat by idea id, nothing wider', () => {
+    for (const [m, p] of [
+      ['GET', '/api/ideas'],
+      ['POST', '/api/ideas'],
+      ['POST', '/api/ideas/uploads'],
+      ['GET', '/api/ideas/streamer-reaction-extension'],
+      ['GET', '/api/ideas/my-idea/files/docs/PRD.md'],
+      ['GET', '/api/ideas/my-idea/files/design/brand/logo-1.png'],
+      ['POST', '/api/ideas/my-idea/agent'],
+      ['GET', '/api/ideas/my-idea/chat'],
+      ['POST', '/api/ideas/my-idea/messages'],
+      ['GET', '/api/ideas/my-idea/graduate'],
+      ['POST', '/api/ideas/my-idea/graduate'],
+    ] as const) assert.ok(isAllowed(m, p), `${m} ${p}`);
+    for (const [m, p] of [
+      ['GET', '/api/ideas/my-idea/files'],
+      ['GET', '/api/ideas/my-idea/files/../../x.png'],
+      ['GET', '/api/ideas/my-idea/files/docs/%2e%2e/x.md'],
+      ['GET', '/api/ideas/my-idea/files/docs%2fPRD.md'],
+      ['GET', '/api/ideas/my-idea/files/.git/config'],
+      ['GET', '/api/ideas/my-idea/files/docs/.env'],
+      ['POST', '/api/ideas/my-idea/files/docs/PRD.md'],
+      ['GET', '/api/ideas/my-idea/agent'],
+      ['POST', '/api/ideas/my-idea'],
+      ['POST', '/api/ideas/a/b/agent'],
+      ['GET', '/api/Ideas'],
+      ['GET', '/api/ideas/uploads/x'],
+      ['POST', '/api/mcp/ideas'],
+      ['POST', '/api/ideas/a/b/graduate'],
+      ['POST', '/api/ideas/my-idea/graduate/x'],
+    ] as const) assert.ok(!isAllowed(m, p), `${m} ${p}`);
   });
 
   it('revoking a device turns its token away and ends its live stream', async () => {
