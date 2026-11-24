@@ -185,9 +185,14 @@ struct MessageView: View, Equatable {
     var body: some View {
         switch message.role {
         case .user:
-            // Pasted image paths show as previews, not as long paths.
-            let images = Links.imagePaths(in: message.text)
-            let text = images.isEmpty ? message.text : Links.removingImagePaths(message.text, images)
+            // Pasted image paths show as previews, not as long paths. Images and videos the message names are drawn
+            // under the bubble (ChatMediaViews.swift), and the bubble keeps the words.
+            let segments = MediaText.segments(message.text)
+            let media = segments.flatMap { s -> [ChatMedia] in if case .media(let m) = s { return m } else { return [] } }
+            let text = segments.compactMap { s -> String? in
+                if case .text(let t) = s { return ChatMediaParser.removingBare(t, media) } else { return nil }
+            }
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
             VStack(alignment: .trailing, spacing: 6) {
                 if !text.isEmpty {
                     MarkdownText(text: text)
@@ -199,11 +204,9 @@ struct MessageView: View, Equatable {
                         }
                         .frame(maxWidth: 460, alignment: .trailing)
                 }
-                if !images.isEmpty {
-                    HStack(spacing: 8) {
-                        ForEach(images.map(\.path), id: \.self) { ImagePreview(path: $0) }
-                    }
-                    .frame(maxWidth: 460, alignment: .trailing)
+                if !media.isEmpty {
+                    MediaGroupView(items: media, siblings: media.filter { $0.kind == .image })
+                        .frame(maxWidth: MediaLayout.maxWidth, alignment: .trailing)
                 }
                 HStack(spacing: 4) {
                     AgoText(prefix: "You · ", ts: message.ts)
@@ -224,7 +227,8 @@ struct MessageView: View, Equatable {
                 if let rich = message.rich, !rich.isEmpty {
                     RichMessageView(segments: rich)
                 } else if !message.text.isEmpty {
-                    MarkdownText(text: message.text, workspaceId: workspaceId).frame(maxWidth: 620, alignment: .leading)
+                    // Markdown, with any images and videos it names drawn inline (ChatMediaViews.swift).
+                    MediaText(text: message.text, workspaceId: workspaceId)
                 }
                 ForEach(prLinks, id: \.self) { url in PRCard(url: url, orchestratorId: orchestratorId) }
                 ForEach(store.demoCards[message.id] ?? [], id: \.self) { card in ChatCardView(card: card) }

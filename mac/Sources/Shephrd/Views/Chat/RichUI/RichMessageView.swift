@@ -27,7 +27,7 @@ struct RichSegmentView: View {
         switch segment {
         case .markdown(let text):
             let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !t.isEmpty { MarkdownText(text: t).frame(maxWidth: 620, alignment: .leading) }
+            if !t.isEmpty { MediaText(text: t) }
         case .ui(let nodes, _):
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in

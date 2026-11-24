@@ -1,0 +1,260 @@
+import AVKit
+import ImageIO
+import SwiftUI
+import UIKit
+
+// Images and videos inline in the phone's chat, split by the Mac's own parser (`ChatMediaParser`,
+// mac/Sources/Shephrd/Models/ChatMedia.swift, compiled in here). Local files come from the Mac through
+// `GET /api/media?path=` (token-gated, read-only, and only for files under Shephrd's data dir or `/tmp/claude-*`; anything
+// else is a 404 and shows as "Not available"), fetched through the Needs-you media's `PhoneMediaCache` (Media.swift). Each tile is a fixed full-width 16:10 box (the size isn't known before the
+// bytes arrive), so a thumbnail arriving never re-lays out the list. Tap opens `ChatMediaViewer`.
+
+/// Chat thumbnails by source and size (full width, so larger than the Needs-you strip's), decoded off the main thread
+/// with `MediaDecode`. The bytes come through `PhoneMediaCache.data` (Media.swift): the Mac's `/api/media` with the
+/// device token and pin, or `https://` directly.
+@MainActor
+final class ChatMediaCache {
+    static let shared = ChatMediaCache()
+    private let images = NSCache<NSString, UIImage>()
+    init() { images.countLimit = 200 }
+
+    func cached(_ m: ChatMedia, maxPixel: Int) -> UIImage? { images.object(forKey: "\(m.src)|\(maxPixel)" as NSString) }
+
+    func image(_ m: ChatMedia, maxPixel: Int, store: MobileStore) async -> UIImage? {
+        if let hit = cached(m, maxPixel: maxPixel) { return hit }
+        guard let a = m.attention, let data = await PhoneMediaCache.shared.data(a, store: store) else { return nil }
+        let img = await Task.detached(priority: .utility) { MediaDecode.thumbnail(data, maxPixel: maxPixel).map { UIImage(cgImage: $0) } }.value
+        if let img { images.setObject(img, forKey: "\(m.src)|\(maxPixel)" as NSString) }
+        return img
+    }
+}
+
+/// A message's markdown with its media inline, in reading order.
+struct MediaText: View {
+    let text: String
+
+    var body: some View {
+        let segments = Self.segments(text)
+        if segments.count == 1, case .text(let t) = segments[0] {
+            MarkdownText(text: t)
+        } else {
+            let images = segments.flatMap { s -> [ChatMedia] in if case .media(let m) = s { return m.filter { $0.kind == .image } } else { return [] } }
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, s in
+                    switch s {
+                    case .text(let t): MarkdownText(text: t)
+                    case .media(let items): MediaGroup(items: items, siblings: images)
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor private static var cache: [String: [ChatMediaSegment]] = [:]
+
+    /// Split once per message text. No disk check here (the files are on the Mac); the route answers 404 instead.
+    @MainActor static func segments(_ text: String) -> [ChatMediaSegment] {
+        if let hit = cache[text] { return hit }
+        let out = ChatMediaParser.segments(text)
+        if cache.count > 2000 { cache.removeAll() }
+        cache[text] = out
+        return out
+    }
+}
+
+/// A run of media, one under another at full width. `siblings` are the message's images, for paging in the viewer.
+struct MediaGroup: View {
+    let items: [ChatMedia]
+    let siblings: [ChatMedia]
+    @State private var viewing: ChatMedia?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(items) { m in
+                switch m.kind {
+                case .image: MediaTile(media: m) { viewing = m }
+                case .video: VideoTile(media: m)
+                }
+            }
+        }
+        .fullScreenCover(item: $viewing) { m in
+            ChatMediaViewer(items: siblings.isEmpty ? [m] : siblings, selection: m.src)
+        }
+    }
+}
+
+private let tileAspect: CGFloat = 10.0 / 16.0
+
+struct MediaTile: View {
+    @Environment(MobileStore.self) private var store
+    let media: ChatMedia
+    let open: () -> Void
+    @State private var image: UIImage?
+    @State private var failed = false
+    private let maxPixel = 1200
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Button(action: open) {
+                Color.clear
+                    .aspectRatio(1 / tileAspect, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .overlay {
+                        if let image {
+                            Image(uiImage: image).resizable().scaledToFit()
+                        } else if failed {
+                            Label("Not available", systemImage: "photo").font(.footnote).foregroundStyle(Theme.text3)
+                        } else {
+                            ProgressView()
+                        }
+                    }
+                    .background(Theme.surface2)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
+            }
+            .buttonStyle(.plain)
+            .disabled(image == nil)
+            .accessibilityLabel(media.alt.isEmpty ? "Image" : media.alt)
+            Text(media.caption).font(.caption2).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
+        }
+        .task(id: media.src) {
+            if image == nil { image = ChatMediaCache.shared.cached(media, maxPixel: maxPixel) }
+            guard image == nil else { return }
+            image = await ChatMediaCache.shared.image(media, maxPixel: maxPixel, store: store)
+            failed = image == nil
+        }
+    }
+}
+
+/// An inline muted player with controls, in a fixed 16:9 box.
+struct VideoTile: View {
+    @Environment(MobileStore.self) private var store
+    let media: ChatMedia
+    @State private var player: AVPlayer?
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Color.black
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .overlay {
+                    if let player {
+                        VideoPlayer(player: player)
+                    } else if failed {
+                        Label("Not available", systemImage: "video").font(.footnote).foregroundStyle(.white.opacity(0.7))
+                    } else {
+                        ProgressView().tint(.white)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            Text(media.caption).font(.caption2).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
+        }
+        .task(id: media.src) {
+            guard player == nil else { return }
+            guard let a = media.attention, let file = await PhoneMediaCache.shared.playable(a, store: store) else { failed = true; return }
+            let p = AVPlayer(url: file)
+            p.isMuted = true
+            player = p
+        }
+        .onDisappear { player?.pause() }
+    }
+}
+
+/// Full screen: swipe between the message's images, pinch or double-tap to zoom, Done to close.
+struct ChatMediaViewer: View {
+    @Environment(\.dismiss) private var dismiss
+    let items: [ChatMedia]
+    @State var selection: String
+
+    var body: some View {
+        let index = items.firstIndex { $0.src == selection } ?? 0
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+            TabView(selection: $selection) {
+                ForEach(items) { m in
+                    ViewerPage(media: m).tag(m.src)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: items.count > 1 ? .automatic : .never))
+            .ignoresSafeArea()
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(items[index].caption).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                    if items.count > 1 { Text("\(index + 1) of \(items.count)").font(.caption).foregroundStyle(.white.opacity(0.6)) }
+                }
+                Spacer()
+                Button("Done") { dismiss() }.font(.body.weight(.semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18).padding(.vertical, 10)
+            .background(.black.opacity(0.4))
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct ViewerPage: View {
+    @Environment(MobileStore.self) private var store
+    let media: ChatMedia
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image { ZoomableImage(image: image) } else { ProgressView().tint(.white) }
+        }
+        .task(id: media.src) {
+            image = ChatMediaCache.shared.cached(media, maxPixel: 1200)
+            if let full = await ChatMediaCache.shared.image(media, maxPixel: 4096, store: store) { image = full }
+        }
+    }
+}
+
+/// `UIScrollView` zoom: pinch, double-tap to toggle 1× and 2.5×, image centred.
+private struct ZoomableImage: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> UIScrollView {
+        let s = UIScrollView()
+        s.minimumZoomScale = 1
+        s.maximumZoomScale = 6
+        s.showsVerticalScrollIndicator = false
+        s.showsHorizontalScrollIndicator = false
+        s.delegate = context.coordinator
+        let iv = UIImageView(image: image)
+        iv.contentMode = .scaleAspectFit
+        iv.translatesAutoresizingMaskIntoConstraints = false
+        s.addSubview(iv)
+        NSLayoutConstraint.activate([
+            iv.widthAnchor.constraint(equalTo: s.frameLayoutGuide.widthAnchor),
+            iv.heightAnchor.constraint(equalTo: s.frameLayoutGuide.heightAnchor),
+            iv.leadingAnchor.constraint(equalTo: s.contentLayoutGuide.leadingAnchor),
+            iv.trailingAnchor.constraint(equalTo: s.contentLayoutGuide.trailingAnchor),
+            iv.topAnchor.constraint(equalTo: s.contentLayoutGuide.topAnchor),
+            iv.bottomAnchor.constraint(equalTo: s.contentLayoutGuide.bottomAnchor),
+        ])
+        context.coordinator.imageView = iv
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTap(_:)))
+        tap.numberOfTapsRequired = 2
+        s.addGestureRecognizer(tap)
+        return s
+    }
+
+    func updateUIView(_ s: UIScrollView, context: Context) {
+        if context.coordinator.imageView?.image !== image { context.coordinator.imageView?.image = image }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        weak var imageView: UIImageView?
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+        @objc func doubleTap(_ g: UITapGestureRecognizer) {
+            guard let s = g.view as? UIScrollView else { return }
+            if s.zoomScale > 1.01 { s.setZoomScale(1, animated: true); return }
+            let p = g.location(in: imageView)
+            let w = s.bounds.width / 2.5, h = s.bounds.height / 2.5
+            s.zoom(to: CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h), animated: true)
+        }
+    }
+}
