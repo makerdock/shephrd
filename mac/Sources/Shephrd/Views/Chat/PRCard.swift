@@ -178,6 +178,13 @@ enum MergeProgress: Equatable {
     case failed(String)
 }
 
+/// A refused or failed merge as the card shows it (`AppStore.mergeFailures`): one plain line, and `gh`'s own words for
+/// a Details disclosure only.
+struct MergeFailure: Equatable {
+    var message: String
+    var detail: String?
+}
+
 /// What `MergeControl` shows: the store's progress wins over the local armed flag, and a failure shows until it is re-armed.
 enum MergeControlPhase: Equatable {
     case idle, confirming, merging, merged
@@ -321,21 +328,44 @@ struct MergeControl: View {
     private func cancel() { armed = false }
 }
 
-/// The failed merge's error, full width on the card above its buttons (the button row has no room for it).
+/// The failed merge's error, full width on the card above its buttons (the button row has no room for it): one plain
+/// line ("Can't merge: it conflicts with main."), with what `gh` said behind a Details toggle, never on the card itself.
 struct MergeErrorLine: View {
     @Environment(AppStore.self) private var store
     var item: AttentionItem?
+    @State private var showDetail = false
 
     var body: some View {
-        if let item, case .failed(let error)? = store.mergeProgress[AppStore.mergeKey(item)] {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10.5)).foregroundStyle(Theme.destructive)
-                Text("Couldn't merge: \(error)").font(Theme.font(12)).foregroundStyle(Theme.destructive)
-                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        if let item, let failure = failure(item) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10.5)).foregroundStyle(Theme.warning)
+                    Text(failure.message).font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    if failure.detail != nil {
+                        Button(showDetail ? "Hide details" : "Details") { showDetail.toggle() }
+                            .buttonStyle(.plain)
+                            .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+                            .fixedSize()
+                    }
+                }
+                if showDetail, let detail = failure.detail {
+                    Text(detail).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.text)
+                        .lineLimit(8).fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
+    }
+
+    /// The store's failure; a bare `.failed` (a snapshot, an older path) shows its text as the line.
+    private func failure(_ item: AttentionItem) -> MergeFailure? {
+        let key = AppStore.mergeKey(item)
+        if let f = store.mergeFailures[key] { return f }
+        if case .failed(let error)? = store.mergeProgress[key] { return MergeFailure(message: error, detail: nil) }
+        return nil
     }
 }
 

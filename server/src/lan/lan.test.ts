@@ -130,8 +130,14 @@ const FORBIDDEN: [string, string][] = [
   ['GET', '/api/workspaces/known/x'],
   // `GET /api/workspaces/:id/logo` is allowlisted (the phone's project icons); its refetch is not.
   ['POST', '/api/workspaces/w1/logo/refetch'],
-  // "Needs you" is read-only on the LAN: its writes (dismiss, merge) stay on the Mac, and only one Workspace at a time.
+  // "Needs you" on the LAN: its general Dismiss stays on the Mac, and only one Workspace at a time.
   ['POST', '/api/attention/dismiss'],
+  ['POST', '/api/attention/pr-status'],
+  ['GET', '/api/attention/x/pr-status'],
+  ['GET', '/api/attention/pr-status/x'],
+  ['GET', '/api/attention/fix'],
+  ['POST', '/api/attention/fix/x'],
+  ['POST', '/api/Attention/pr-dismiss'],
   ['POST', '/api/workspaces/w1/attention'],
   ['GET', '/api/workspaces/w1/attention/x'],
   ['GET', '/api/workspaces/attention'],
@@ -167,6 +173,9 @@ const ALLOWED: [string, string][] = [
   ['POST', '/api/workspaces'],
   ['GET', '/api/workspaces/w1/attention'],
   ['POST', '/api/attention/merge'],
+  ['GET', '/api/attention/pr-status?id=pr%3Ahttps%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1'],
+  ['POST', '/api/attention/fix'],
+  ['POST', '/api/attention/pr-dismiss'],
   ['GET', '/api/standups'],
   ['GET', '/api/standups?workspaceId=w1'],
   ['GET', '/api/server'],
@@ -252,7 +261,7 @@ describe('LAN listener', () => {
       const r = await request(port, method, path, { ...auth(token), ...(method === 'POST' ? { body: { text: 'hi' } } : {}) });
       assert.equal(r.status, 200, `${method} ${path}`);
     }
-    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'POST /api/workspaces/w1/uploads', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'POST /api/attention/merge', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server']);
+    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'POST /api/workspaces/w1/uploads', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'POST /api/attention/merge', 'GET /api/attention/pr-status?id=pr%3Ahttps%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1', 'POST /api/attention/fix', 'POST /api/attention/pr-dismiss', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server']);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
     assert.deepEqual(me.body, {
       deviceId,
@@ -298,8 +307,8 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/composio/connect', '/api/lan/push'],
-      "eleven writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, a pasted secret an agent asked for, a card's confirmed Merge, a Composio sign-in link (it changes nothing until the user signs in on Composio's page), and the calling device's own push settings",
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/attention/fix', '/api/attention/pr-dismiss', '/api/composio/connect', '/api/lan/push'],
+      "thirteen writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, a pasted secret an agent asked for, a card's confirmed Merge, a card's Fix conflicts / Fix checks (its own Session, a fixed message), dismissing a merged or closed PR's card, a Composio sign-in link (it changes nothing until the user signs in on Composio's page), and the calling device's own push settings",
     );
     assert.ok(isAllowed('GET', '/api/sessions/wA:t1/chat'), 'tab ids carry a colon');
     assert.ok(!isAllowed('POST', '/api/sessions/t1/close'), 'closing stays on the Mac');

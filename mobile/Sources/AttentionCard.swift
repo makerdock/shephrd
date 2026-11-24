@@ -11,9 +11,12 @@ import SwiftUI
 /// `cardHeadline`, the key link and the buttons, with the rest behind a collapsed "Details" and a "⚠ Check" line
 /// (`CardExtras`, CardDetails.swift) right above the buttons. Any card with a PR (a PR card, a Session's blocked or done
 /// card, a decision or answer whose refs name one) has the Merge quick action under it (`CardMergeRow`: two taps, through
-/// the allowlisted `/api/attention/merge`), or why it can't be merged. Dismiss isn't on the LAN allowlist.
+/// the allowlisted `/api/attention/merge`), or why it can't be merged. The card reads its PR again when it comes into view
+/// (`/api/attention/pr-status`): a PR merged or closed elsewhere shows "✓ Merged" with Dismiss (`/api/attention/pr-dismiss`,
+/// such cards only), and a conflicting one "Fix conflicts". Any other card's Dismiss stays on the Mac.
 struct AttentionCard: View {
     @Environment(MobileStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
     let item: AttentionItem
     let index: Int
     let count: Int
@@ -80,6 +83,12 @@ struct AttentionCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(radius: Theme.Radius.group)
         .sensoryFeedback(.impact(weight: .light), trigger: tapped)
+        // Its PR as GitHub has it now, each time the card comes into view and when the app comes back to the front: a
+        // PR merged elsewhere flips to "✓ Merged" + Dismiss, a conflicting one to "Fix conflicts".
+        .task(id: item.id) { await store.refreshCardPr(item) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await store.refreshCardPr(item, force: true) } }
+        }
     }
 
     private var headline: String { item.cardHeadline }

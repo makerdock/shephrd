@@ -111,6 +111,13 @@ Since the feature/bug Sessions change: `WorkKind` (`feature` | `bug`) on `Sessio
 `head` (the branch it merges from), `checkCounts` (`{passing, failing, pending}`, null without checks; `checks` summarises
 it), and `updatedAt` (ms epoch). Mirrored in `mac/Sources/Shephrd/Models/Wire.swift`.
 
+Live PR status on Needs-you cards: `AttentionPr.mergeState` (GitHub's `mergeStateStatus`; `DIRTY` counts as conflicts) and
+`readAt` (when the server last read it). `AttentionPrStatus` (`{item}`, `GET /attention/pr-status?id=`: the card with its PR
+read again, ≤ 15 s old), `AttentionMergeError` (`{error, detail, item}`, a refused or failed `POST /attention/merge`: one
+plain line, `gh`'s words for Details only, the card read again), `AttentionFixProblem` (`conflicts` | `checks`) and
+`AttentionFixResult` (`POST /attention/fix`). A card whose `mergeBlocker` is `merged` / `closed` always has `dismiss`. All
+mirrored in `Wire.swift`.
+
 Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{everyMs}` | `cron` `{expr}`, discriminated by
 `kind`), `Reminder` (a time-triggered check-in; `builtin: 'health'` is the per-Workspace Session health check), and
 `ScheduledItems` (`{reminders, routines}`, what `GET /workspaces/:id/scheduled` returns), in `shephrd.ts` next to `Routine`.
