@@ -3,7 +3,8 @@ import UIKit
 import WebKit
 
 // HTML artifacts on the phone: the project page's Artifacts segment, the chips under an agent reply that cites one, and
-// the full-screen in-app browser (back/forward, reload, find, share the HTML). The sandbox is the Mac app's
+// the full-screen in-app browser (its suggested quick actions in the bottom bar; back/forward, reload, find and share
+// the HTML in the bar's ⋯ menu). The sandbox is the Mac app's
 // `Models/ArtifactWeb.swift`, compiled in here: each artifact loads from its own `shephrd-artifact://<id>/` origin through
 // a native fetch that adds the device token, so the page never sees the token or the Mac.
 
@@ -189,7 +190,8 @@ final class PhoneArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 }
 
-/// The full-screen viewer.
+/// The full-screen viewer. The bottom bar shows the artifact's suggested quick actions; back, forward, find, reload and
+/// share sit in its ⋯ menu.
 struct PhoneArtifactViewer: View {
     @Environment(\.dismiss) private var dismiss
     @State private var browser: PhoneArtifactBrowser
@@ -201,7 +203,7 @@ struct PhoneArtifactViewer: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                PhoneWebView(webView: browser.webView).ignoresSafeArea(edges: .bottom)
+                PhoneWebView(webView: browser.webView)
                 if let f = browser.failure {
                     ContentUnavailableView {
                         Label("Couldn't load it", systemImage: "wifi.exclamationmark")
@@ -213,33 +215,113 @@ struct PhoneArtifactViewer: View {
                     .background(Theme.bg)
                 }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                PhoneArtifactActionBar(artifact: browser.artifact) { moreMenu }
+            }
             .background(Theme.bg)
             .navigationTitle(browser.artifact.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(Theme.bg, for: .navigationBar, .bottomBar)
+            .toolbarBackground(Theme.bg, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    if let file = browser.exportFile {
-                        ShareLink(item: file) { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Share HTML")
-                    }
-                }
-                ToolbarItemGroup(placement: .bottomBar) {
-                    Button { browser.webView.goBack() } label: { Image(systemName: "chevron.left") }
-                        .disabled(!browser.canGoBack).accessibilityLabel("Back")
-                    Spacer()
-                    Button { browser.webView.goForward() } label: { Image(systemName: "chevron.right") }
-                        .disabled(!browser.canGoForward).accessibilityLabel("Forward")
-                    Spacer()
-                    Button { browser.find() } label: { Image(systemName: "magnifyingglass") }.accessibilityLabel("Find in page")
-                    Spacer()
-                    Button { if browser.loading { browser.webView.stopLoading() } else { browser.reload() } } label: {
-                        Image(systemName: browser.loading ? "xmark" : "arrow.clockwise")
-                    }
-                    .accessibilityLabel(browser.loading ? "Stop" : "Reload")
-                }
             }
         }
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            Button { browser.webView.goBack() } label: { Label("Back", systemImage: "chevron.left") }
+                .disabled(!browser.canGoBack)
+            Button { browser.webView.goForward() } label: { Label("Forward", systemImage: "chevron.right") }
+                .disabled(!browser.canGoForward)
+            Button { if browser.loading { browser.webView.stopLoading() } else { browser.reload() } } label: {
+                Label(browser.loading ? "Stop" : "Reload", systemImage: browser.loading ? "xmark" : "arrow.clockwise")
+            }
+            Divider()
+            Button { browser.find() } label: { Label("Find in Page", systemImage: "magnifyingglass") }
+            if let file = browser.exportFile {
+                ShareLink(item: file) { Label("Share HTML", systemImage: "square.and.arrow.up") }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Theme.text)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("More")
+    }
+}
+
+/// The viewer's bottom bar: the artifact's 2–4 suggested actions as capsules (scrolling sideways when they don't fit),
+/// then the ⋯ menu. A tap sends the action's prompt to the artifact's owner, through the Mac; the bar says where it went.
+struct PhoneArtifactActionBar<More: View>: View {
+    @Environment(MobileStore.self) private var store
+    let artifact: Artifact
+    @ViewBuilder var more: () -> More
+    @State private var actions: [ArtifactAction]? = nil
+    @State private var sending: Int? = nil
+    @State private var sent: Int? = nil
+    @State private var note: String? = nil
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(Theme.line).frame(height: Theme.hairline)
+            if let note {
+                Text(note).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Theme.Space.margin).padding(.top, 8)
+                    .transition(.opacity)
+            }
+            HStack(spacing: 4) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if let actions {
+                            ForEach(Array(actions.enumerated()), id: \.offset) { i, a in button(a, index: i) }
+                        } else {
+                            ProgressView().controlSize(.small).accessibilityLabel("Suggesting actions")
+                        }
+                    }
+                    .padding(.leading, Theme.Space.margin)
+                    .padding(.vertical, 8)
+                }
+                more()
+            }
+            .padding(.trailing, 6)
+        }
+        .background(Theme.bg)
+        .task(id: "\(artifact.id)@\(artifact.version)") {
+            actions = nil
+            sent = nil
+            note = nil
+            actions = await store.artifactActions(artifact)
+        }
+    }
+
+    private func button(_ a: ArtifactAction, index i: Int) -> some View {
+        Button {
+            guard sending == nil else { return }
+            sending = i
+            Task {
+                do {
+                    let name = try await store.runArtifactAction(artifact, index: i)
+                    sent = i
+                    withAnimation { note = "Sent “\(a.label)” to \(name)" }
+                } catch {
+                    withAnimation { note = "Couldn't send: \(error.localizedDescription)" }
+                }
+                sending = nil
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if sending == i { ProgressView().controlSize(.mini) }
+                else if sent == i { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
+                Text(a.label).lineLimit(1)
+            }
+        }
+        .buttonStyle(CapsuleButtonStyle(filled: i == 0, height: 34))
+        .disabled(sending != nil)
+        .accessibilityHint(a.prompt)
     }
 }
 

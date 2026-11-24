@@ -42,7 +42,7 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * The routes a paired phone can use: read Workspaces, Sessions and plans, read and write the Workspace agent chat, and
  * attach images to that chat (`/uploads`: an image file into the data dir, nothing else), open a Workspace on an existing repo under home (list the reopenable ones, open one; workspaces/open.ts checks the
  * path), read one Workspace's "Needs you" feed (the Mac's card; scoped to that Workspace's id, 404 for an unknown one),
- * list and view HTML artifacts (read-only), and read the agents' standups (the Overview page; read-only, each
+ * list and view HTML artifacts (read-only) and run one of an artifact's quick actions (by index), and read the agents' standups (the Overview page; read-only, each
  * Workspace's cards built from its own facts).
  * view the QA media on cards and in chat (`/api/media`, read-only: image and video files under the data dir or a
  * `/tmp/claude-*` scratch dir, and images under the Session worktree and screenshot roots), and decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
@@ -71,6 +71,10 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/artifacts'),
   route('GET', '/api/artifacts/:id'),
   subtree('GET', '/api/artifacts/:id'),
+  // An artifact's quick actions: read them, and run one by index. The body is `{index, version}`, never text: the
+  // server sends the action's own prompt to the artifact's owner, so the phone can only replay what the artifact offers.
+  route('GET', '/api/artifact-actions/:id'),
+  route('POST', '/api/artifact-actions/:id'),
   route('GET', '/api/lan/me'),
   route('GET', '/api/workspaces/known'),
   route('POST', '/api/workspaces'),

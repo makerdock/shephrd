@@ -12,6 +12,9 @@ import { listRequests, memoriesOf, newRequest, recall, remember, requestForSessi
 import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes.ts';
 import { getArtifact } from '../artifacts/store.ts';
 import { publishAndAnnounce, publisherFor } from '../artifacts/routes.ts';
+import { ArtifactSuggestions, SUGGEST_MODEL, artifactActionRouter } from '../artifacts/actions.ts';
+import { promptAgent } from '../herdr/client.ts';
+import { askHaiku } from './cheap-model.ts';
 import { wireReports } from './reports.ts';
 import { recordAnswer, recordDecision, replyToDecision } from './chat-ask.ts';
 import { decorate, watchDecisions } from './chat-decisions.ts';
@@ -57,6 +60,16 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   fleet.sessionPhase = (o) => attention.phase(o);
   fleet.closedSessions = (id) => listClosed(id);
   fleet.scheduled = (id) => scheduledItems(id);
+  // Artifact quick actions (artifacts/actions.ts): here, because a tap may go to the Workspace agent.
+  r.use(
+    artifactActionRouter({
+      suggestions: new ArtifactSuggestions((prompt) => askHaiku(prompt, SUGGEST_MODEL)),
+      orchestrator: (id) => fleet.state.workspaces.flatMap((w) => w.orchestrators).find((o) => o.id === id && o.level === 'project'),
+      toSession: (paneId, text) => promptAgent(paneId, text),
+      toWorkspaceAgent: (workspaceId, text) => agents.get(workspaceId).send(text),
+      hasWorkspace: (id) => fleet.state.workspaces.some((w) => w.id === id),
+    }),
+  );
   // The built-in Session health check (health.ts): classify every active Session, wake the agent only with changes.
   setBuiltinHandler('health', async (rm) => {
     const out = await runHealthCheck(rm.workspaceId, {
@@ -615,7 +628,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
           // for it as an artifact, so the card opens it inline and it outlives the worktree.
           const source = d.path ? { path: d.path, cwd: typeof body.cwd === 'string' ? body.cwd : undefined } : { content: body.content as string, format: 'markdown' };
           const title = `${d.outcome === 'plan' ? 'Plan' : d.outcome === 'ops' ? 'Ops' : 'Answer'}: ${o.name}`;
-          const out = publishAndAnnounce(fleet, { title, kind: d.outcome === 'plan' ? 'plan' : 'report', summary: d.summary.slice(0, 200), ...source }, publisherFor(fleet, caller));
+          const out = publishAndAnnounce(fleet, { title, kind: d.outcome === 'plan' ? 'plan' : 'report', summary: d.summary.slice(0, 200), suggestedActions: body.suggestedActions, ...source }, publisherFor(fleet, caller));
           d.artifactId = out.artifact.id;
         }
         if (!reqRec) {

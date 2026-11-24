@@ -72,7 +72,15 @@ struct ShephrdApp: App {
                     .environment(store)
                     .frame(minWidth: 1180, minHeight: 720)
                     .preferredColorScheme(.dark)
-                    .onAppear { store.start() }
+                    .onAppear {
+                        store.start()
+                        // Screenshot helper: `--artifact <art-…>` opens that artifact's viewer once the Workspaces load.
+                        let args = ProcessInfo.processInfo.arguments
+                        if let i = args.firstIndex(of: "--artifact"), i + 1 < args.count {
+                            let id = args[i + 1]
+                            Task { try? await Task.sleep(for: .seconds(2)); store.openArtifact(id) }
+                        }
+                    }
                     // shephrd:// from outside (the herdr plugin's "Open in Shephrd").
                     .onOpenURL { store.open($0) }
                     // Every link inside the app: file paths, @mentions, PR links, shephrd:// routes.

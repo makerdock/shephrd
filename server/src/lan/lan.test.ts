@@ -283,8 +283,8 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/workspaces', '/api/attention/outcome', '/api/lan/push'],
-      "six writes: a message to the Workspace agent or to a Session, an image for such a message, opening a Workspace on an existing repo, a decision on a delivered outcome, and the calling device's own push settings",
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/lan/push'],
+      "seven writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, and the calling device's own push settings",
     );
     assert.ok(isAllowed('GET', '/api/sessions/wA:t1/chat'), 'tab ids carry a colon');
     assert.ok(!isAllowed('POST', '/api/sessions/t1/close'), 'closing stays on the Mac');
@@ -341,6 +341,14 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('POST', '/api/mcp/artifacts'), 'publishing stays on the Mac');
     assert.ok(!isAllowed('GET', '/api/mcp/artifacts'));
     assert.deepEqual(hits, [], 'no refused path reached the API');
+  });
+
+  it('artifact quick actions: read and run one by id, nothing wider', () => {
+    assert.ok(isAllowed('GET', '/api/artifact-actions/art-0123456789ab'));
+    assert.ok(isAllowed('POST', '/api/artifact-actions/art-0123456789ab'));
+    assert.ok(!isAllowed('POST', '/api/artifact-actions'));
+    assert.ok(!isAllowed('POST', '/api/artifact-actions/art-0123456789ab/x'));
+    assert.ok(!isAllowed('POST', '/api/Artifact-actions/art-0123456789ab'));
   });
 
   it('revoking a device turns its token away and ends its live stream', async () => {

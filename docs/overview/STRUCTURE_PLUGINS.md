@@ -62,6 +62,7 @@ other tool with an `isError` saying it isn't available in a box; `activity.mjs` 
 `report_to_workspace` takes `status: 'delivered'` for a plan/ops/answer Session's outcome, with `outcome`, `artifactId`,
 `path`, `content`, `link`, `details` and `command` (docs/API.md "Session outcomes"); locally it also sends `cwd` so a
 `path` resolves in the agent's checkout. From a box, where `publish_artifact` isn't available, a plan goes as `content`.
+With `path`/`content` it also takes `suggestedActions`, passed to the artifact the server publishes for it.
 
 `report_to_workspace` also takes `media` (`[{path | url, kind?, caption?, width?, height?}]`): QA screenshots and
 recordings for the user's card. `skills/shephrd-project/SKILL.md` ("Attach your QA media") asks Sessions to send them
@@ -95,7 +96,9 @@ and decisions") says when to call them: every factual answer, every ask for a de
   change the skill in the same commit.
 - Both skills carry the same "HTML artifacts (the in-app browser)" section (when to publish, self-contained only, ids
   become chips). The headless Workspace agent's in-process tool shares its description (`ARTIFACT_TOOL_HELP`,
-  `server/src/artifacts/routes.ts`) with the plugin's; keep the three in step.
+  `server/src/artifacts/routes.ts`) with the plugin's; keep the three in step. The same goes for `suggestedActions`:
+  `ACTIONS_HELP` in `shephrd-mcp.mjs` and `ARTIFACT_ACTIONS_HELP` in `routes.ts` say the same thing, and both skills'
+  sections tell agents to fill them in (2–4 artifact-specific `{label, prompt}`, no plain approve/reject on a plan).
 - Both skills end with the same "Rich UI in chat" section: the ```` ```ui ```` block format, the component catalog
   (`packages/shared/src/rich-ui.ts`), when to use it and one example. When the catalog changes, change both copies and the
   short version in `role()` (`server/src/workspace-agent/agent.ts`) in the same commit. OpenCode gets the same skills

@@ -1547,6 +1547,8 @@ struct Artifact: Codable, Hashable, Identifiable, Sendable {
     var createdAt: Double
     var updatedAt: Double
     var path: String
+    /// Quick actions the publisher supplied for this version (nil when it gave none: the server then generates some).
+    var suggestedActions: [ArtifactAction]?
 
     var updatedDate: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
 
@@ -1574,6 +1576,43 @@ struct Artifact: Codable, Hashable, Identifiable, Sendable {
         case .other, .unknown: return "Page"
         }
     }
+}
+
+/// A quick action on an artifact: a button in the viewer's bar that sends `prompt` to the artifact's owner (its Session,
+/// or the Workspace agent). `ArtifactAction` in packages/shared/src/artifacts.ts.
+struct ArtifactAction: Codable, Hashable, Sendable {
+    var label: String
+    var prompt: String
+}
+
+/// Where an artifact's actions came from (`ArtifactActionsSource`). `nothing` is the wire's `none`.
+enum ArtifactActionsSource: String, LenientEnum {
+    case publisher, generated
+    case nothing = "none"
+    case unknown
+    static let unknownCase = ArtifactActionsSource.unknown
+}
+
+/// `GET /artifact-actions/:id`: the quick actions for the artifact's current version (2–4, or none).
+struct ArtifactActions: Codable, Sendable {
+    var artifactId: String
+    var version: Int
+    var source: ArtifactActionsSource
+    var actions: [ArtifactAction]
+}
+
+/// `POST /artifact-actions/:id`: run action `index` of `version` (409 once the artifact was republished).
+struct RunArtifactActionRequest: Codable, Sendable {
+    var index: Int
+    var version: Int
+}
+
+struct RunArtifactActionResult: Codable, Sendable {
+    /// `session` or `workspace-agent`.
+    var sentTo: String
+    var orchestratorId: String?
+    /// Who got it ("Speed plan", "Workspace agent"), for the toast.
+    var name: String
 }
 
 enum ServerEvent: Decodable, Sendable {

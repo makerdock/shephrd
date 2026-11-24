@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Artifact, ArtifactFormat, ArtifactKind, PublishArtifactRequest } from '@shephrd/shared';
+import type { Artifact, ArtifactAction, ArtifactFormat, ArtifactKind, PublishArtifactRequest } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { db, parseJson } from '../store/db.ts';
 import { markdownPage } from './markdown.ts';
@@ -180,6 +180,35 @@ function stage(req: PublishArtifactRequest, pub: Publisher, title: string, dest:
   return { format: 'html', files: files.length, bytes };
 }
 
+/** Quick actions (`actions.ts`): at most 4, short labels, prompts of a sentence or two; `text` clips what the model reads. */
+export const ACTION_LIMITS = { count: 4, label: 40, prompt: 600, text: 6000 };
+
+/** One line of action text with whitespace collapsed, or null when empty or over `max`. */
+export const cleanActionText = (v: unknown, max: number): string | null => {
+  if (typeof v !== 'string') return null;
+  const s = v.replace(/\s+/g, ' ').trim();
+  return s && s.length <= max ? s : null;
+};
+
+/**
+ * A publish body's `suggestedActions`: undefined when absent, else 1–4 `{label, prompt}` (labels ≤ 40 characters,
+ * prompts ≤ 600, duplicate labels dropped). Throws `ArtifactError(400)` on anything malformed, so the agent hears why.
+ */
+export function readSuggestedActions(raw: unknown): ArtifactAction[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw)) throw new ArtifactError(400, 'suggestedActions is a list of {label, prompt}');
+  if (raw.length > ACTION_LIMITS.count) throw new ArtifactError(400, `at most ${ACTION_LIMITS.count} suggestedActions`);
+  const out: ArtifactAction[] = [];
+  for (const a of raw) {
+    const label = cleanActionText((a as ArtifactAction)?.label, ACTION_LIMITS.label);
+    const prompt = cleanActionText((a as ArtifactAction)?.prompt, ACTION_LIMITS.prompt);
+    if (!label) throw new ArtifactError(400, `each suggested action needs a label of 1–${ACTION_LIMITS.label} characters`);
+    if (!prompt) throw new ArtifactError(400, `each suggested action needs a prompt of 1–${ACTION_LIMITS.prompt} characters`);
+    if (!out.some((o) => o.label.toLowerCase() === label.toLowerCase())) out.push({ label, prompt });
+  }
+  return out.length ? out : undefined;
+}
+
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** Validate a publish body; throws `ArtifactError(400)`. */
@@ -205,6 +234,8 @@ export function readPublish(body: unknown): PublishArtifactRequest {
   if (str('summary')) out.summary = clip(str('summary')!.trim(), LIMITS.summary);
   if (str('id')) out.id = str('id')!.trim();
   if (str('cwd')) out.cwd = str('cwd');
+  const actions = readSuggestedActions(b.suggestedActions);
+  if (actions) out.suggestedActions = actions;
   return out;
 }
 
@@ -250,6 +281,8 @@ export function publishArtifact(req: PublishArtifactRequest, pub: Publisher, now
     updatedAt: now,
     path: `/api/artifacts/${id}/`,
   };
+  // Actions belong to the content they were written for: a republish without them falls back to generated ones.
+  if (req.suggestedActions?.length) artifact.suggestedActions = req.suggestedActions;
   db.prepare('INSERT OR REPLACE INTO artifacts (id, workspace_id, orchestrator_id, updated_at, json) VALUES (?, ?, ?, ?, ?)').run(
     id,
     artifact.workspaceId,
