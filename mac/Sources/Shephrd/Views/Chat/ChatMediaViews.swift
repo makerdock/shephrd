@@ -228,22 +228,31 @@ struct ChatMediaThumb: View {
         let pixels = ChatMediaCache.shared.pixelSize(media, api: api)
         size = MediaLayout.size(pixels: pixels)
         maxPixel = Int(max(size.width, size.height) * 2)
-        _image = State(initialValue: ChatMediaCache.shared.cached(media, maxPixel: maxPixel, api: api))
+        let cached = ChatMediaCache.shared.cached(media, maxPixel: maxPixel, api: api)
+        _image = State(initialValue: cached)
+        // A file already gone from this Mac shows its placeholder from the first frame, not a big empty box first.
+        let gone = cached == nil && api == nil && !media.isRemote
+            && media.localPath.map { !FileManager.default.fileExists(atPath: $0) } == true
+        _missing = State(initialValue: gone)
     }
 
     var body: some View {
+        if missing && image == nil {
+            MissingMediaChip(media: media)
+                .help(media.originalPath ?? media.localPath ?? media.src)
+                .contextMenu { MediaMenu(media: media) }
+        } else {
+            thumb
+        }
+    }
+
+    private var thumb: some View {
         VStack(alignment: .leading, spacing: 5) {
             Button(action: { if !missing { open() } }) {
                 ZStack {
                     RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2)
                     if let image {
                         Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-                    } else if missing {
-                        VStack(spacing: 6) {
-                            Image(systemName: "photo").font(.system(size: 18))
-                            Text("Image not found").font(Theme.font(11.5))
-                        }
-                        .foregroundStyle(Theme.textFaint)
                     }
                 }
                 .frame(width: size.width, height: size.height)
@@ -252,15 +261,36 @@ struct ChatMediaThumb: View {
                 .contentShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
             }
             .buttonStyle(.plain)
-            .help(api == nil ? (media.localPath ?? media.src) : media.src)
+            .help(api == nil ? (media.originalPath ?? media.localPath ?? media.src) : media.src)
             .contextMenu { MediaMenu(media: media) }
             MediaCaption(text: media.caption, width: size.width)
         }
         .task(id: media.src) {
-            guard image == nil else { return }
+            guard image == nil, !missing else { return }
             image = await ChatMediaCache.shared.image(media, maxPixel: maxPixel, api: api)
             missing = image == nil
         }
+    }
+}
+
+/// An image whose file is gone (its Session closed before the server stored a copy): one small line with the file name,
+/// not a thumbnail-sized empty box.
+struct MissingMediaChip: View {
+    var media: ChatMedia
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "photo").font(.system(size: 11))
+            Text("Image no longer available").font(Theme.font(11.5))
+            Text(media.fileName).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint.opacity(0.8))
+                .lineLimit(1).truncationMode(.middle)
+        }
+        .foregroundStyle(Theme.textFaint)
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).stroke(Theme.line, lineWidth: 1))
+        .frame(maxWidth: 420, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -553,8 +583,17 @@ final class ViewerScrollView: NSScrollView {
         setMagnification(min(maxMagnification, max(minMagnification, magnification * f)), centeredAt: c)
     }
 
+    /// True when a window point is on the dark area around the image rather than the image itself. The scroll view
+    /// fills nearly the whole overlay, so a backdrop click usually lands here, not on the SwiftUI backdrop behind it.
+    func isBackground(_ locationInWindow: NSPoint) -> Bool {
+        guard let doc = documentView else { return true }
+        return !doc.bounds.contains(doc.convert(locationInWindow, from: nil))
+    }
+
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 {
+        if event.clickCount == 1, isBackground(event.locationInWindow) {
+            onClose?()
+        } else if event.clickCount == 2 {
             if abs(magnification - 1) < 0.01 { fit() } else {
                 setMagnification(1, centeredAt: documentView?.convert(event.locationInWindow, from: nil) ?? .zero)
             }

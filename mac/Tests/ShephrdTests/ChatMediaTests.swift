@@ -126,4 +126,60 @@ final class ChatMediaAttentionTests: XCTestCase {
         XCTAssertEqual(texts(segs).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }, ["what's wrong with this screen?"])
         XCTAssertEqual(media(segs)[0].attention?.url, "/api/media?path=%2FUsers%2Fme%2F.shephrd%2Fuploads%2Fw13P%2F0a1b2c3d4e5f6789.jpg")
     }
+
+    /// The server swaps a chat image's local path for its stored copy and keeps the original in `from`
+    /// (server/src/media/chat-media.ts): drawn from the copy, captioned with what the agent wrote.
+    func testStoredChatImageRendersFromTheCopyWithTheOriginalCaption() {
+        let src = "/api/media?path=%2FUsers%2Fme%2F.shephrd%2Fmedia%2Fabc123.png&from=%2Ftmp%2Fclaude-502%2Fs%2Fscratchpad%2Fbefore%20shot.png"
+        let segs = ChatMediaParser.segments("![](\(src))\n\n![After](\(src))")
+        let m = segs.flatMap { s -> [ChatMedia] in if case .media(let m) = s { return m } else { return [] } }
+        XCTAssertEqual(m.count, 1, "the same source once")
+        XCTAssertEqual(m[0].kind, ChatMediaKind.image)
+        XCTAssertEqual(m[0].localPath, "/Users/me/.shephrd/media/abc123.png")
+        XCTAssertEqual(m[0].originalPath, "/tmp/claude-502/s/scratchpad/before shot.png")
+        XCTAssertEqual(m[0].caption, "/tmp/claude-502/s/scratchpad/before shot.png")
+        XCTAssertEqual(m[0].fileName, "before shot.png")
+        XCTAssertEqual(m[0].attention?.url, "/api/media?path=%2FUsers%2Fme%2F.shephrd%2Fmedia%2Fabc123.png")
+    }
+
+    func testFileNameForThePlaceholder() {
+        XCTAssertEqual(ChatMedia(src: "/tmp/pr70-shots/before.png", alt: "Before", kind: .image).fileName, "before.png")
+        XCTAssertNil(ChatMedia(src: "/tmp/pr70-shots/before.png", alt: "", kind: .image).originalPath)
+        XCTAssertEqual(ChatMedia(src: "https://example.com/a/b.png?x=1", alt: "", kind: .image).fileName, "b.png")
+    }
+}
+
+/// Full-size viewer: a click outside the image closes it, a click on the image doesn't.
+final class ChatMediaViewerTests: XCTestCase {
+    /// An 800×600 viewer with a 200×100 image centred at 100%, as the overlay lays it out.
+    private func viewer() -> ViewerScrollView {
+        let v = ViewerScrollView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        v.contentView = CenteringClipView()
+        v.allowsMagnification = true
+        v.documentView = NSImageView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        v.tile()
+        v.contentView.scroll(to: v.contentView.constrainBoundsRect(v.contentView.bounds).origin)
+        return v
+    }
+
+    private func click(_ p: NSPoint) -> NSEvent {
+        NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                           context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+
+    func testViewerClickOnTheBackdropClosesIt() {
+        let v = viewer()
+        var closed = 0
+        v.onClose = { closed += 1 }
+        v.mouseDown(with: click(NSPoint(x: 20, y: 20)))
+        XCTAssertEqual(closed, 1)
+    }
+
+    func testViewerTellsTheImageFromTheBackdrop() {
+        let v = viewer()
+        XCTAssertFalse(v.isBackground(NSPoint(x: 400, y: 300)), "the image's centre")
+        XCTAssertTrue(v.isBackground(NSPoint(x: 20, y: 20)), "a corner of the dark area")
+        XCTAssertTrue(v.isBackground(NSPoint(x: 400, y: 580)), "above the image")
+        XCTAssertTrue(v.isBackground(NSPoint(x: 780, y: 300)), "beside the image")
+    }
 }

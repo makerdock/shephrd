@@ -229,6 +229,22 @@ final class LanClient: @unchecked Sendable {
         _ = try await send(Ok.self, "POST", "api/ideas/\(id)/answer", body: answer, timeout: 45)
     }
 
+    /// `GET /api/workspaces/:id/attention/snoozed`: that Workspace's snoozed cards ("Snoozed (n)"). Live via SSE `attention` `snoozed`.
+    func snoozedAttention(_ workspaceId: String) async throws -> [AttentionItem] {
+        try await send([AttentionItem].self, "GET", "api/workspaces/\(workspaceId)/attention/snoozed")
+    }
+
+    /// `POST /api/attention/snooze` (on the LAN allowlist): hide a card until `until` (epoch ms) or until it changes.
+    func snoozeAttention(id: String, until: Double) async throws -> AttentionSnoozeResult {
+        struct Body: Encodable { var id: String; var until: Double }
+        return try await send(AttentionSnoozeResult.self, "POST", "api/attention/snooze", body: Body(id: id, until: until))
+    }
+
+    /// `POST /api/attention/unsnooze` (on the LAN allowlist): bring a snoozed card back now.
+    func unsnoozeAttention(id: String) async throws {
+        _ = try await send(Ok.self, "POST", "api/attention/unsnooze", body: ["id": id])
+    }
+
     /// `POST /api/attention/outcome`: decide on a delivered plan/ops/answer card.
     func decideOutcome(id: String, decision: OutcomeDecisionKind, note: String?) async throws {
         var body = ["id": id, "decision": decision.rawValue]
@@ -251,8 +267,32 @@ final class LanClient: @unchecked Sendable {
     /// `POST /api/attention/merge` (on the LAN allowlist): squash-merge a card's PR after the confirm tap. `url` pins the
     /// PR the confirm showed; the Mac refuses any other, and any PR that is a draft, conflicting or failing checks.
     /// `gh pr merge` can take a while, so this waits longer than the session's 15 s.
+    /// A refusal or `gh` failure throws `MergeRefused` (`AttentionMergeError`: one plain line, `gh`'s words for Details,
+    /// the card read again).
     func mergeAttention(id: String, url: String) async throws {
-        _ = try await send(Ok.self, "POST", "api/attention/merge", body: ["id": id, "url": url], timeout: 75)
+        let (data, response) = try await session.data(for: request("POST", "api/attention/merge", body: ["id": id, "url": url], timeout: 75))
+        guard let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) else { return }
+        if http.statusCode == 401 && token != nil { throw Failure.unauthorized }
+        if let e = try? JSONDecoder().decode(AttentionMergeError.self, from: data) { throw MergeRefused(error: e) }
+        throw Failure.http(http.statusCode, String(decoding: data, as: UTF8.self))
+    }
+
+    /// `POST /api/attention/merge` answered with a refusal the card can show (`AttentionMergeError`).
+    struct MergeRefused: Error { let error: AttentionMergeError }
+
+    /// `GET /api/attention/pr-status?id=` (on the LAN allowlist): the card again with its PR read fresh (≤ 15 s old).
+    func attentionPrStatus(id: String) async throws -> AttentionItem {
+        try await send(AttentionPrStatus.self, "GET", "api/attention/pr-status", query: [URLQueryItem(name: "id", value: id)], timeout: 30).item
+    }
+
+    /// `POST /api/attention/fix` (on the LAN allowlist): "Fix conflicts" / "Fix checks"; a closed Session is reopened.
+    func fixAttention(id: String, problem: AttentionFixProblem) async throws -> AttentionFixResult {
+        try await send(AttentionFixResult.self, "POST", "api/attention/fix", body: ["id": id, "problem": problem.rawValue], timeout: 60)
+    }
+
+    /// `POST /api/attention/pr-dismiss` (on the LAN allowlist): dismiss a "✓ Merged" / "Closed" card, and no other.
+    func dismissSettledAttention(id: String) async throws {
+        _ = try await send(Ok.self, "POST", "api/attention/pr-dismiss", body: ["id": id])
     }
 
     /// `GET /api/standups`: one standup per project (Workspace folder) across every Workspace (the Overview page). The Mac waits at

@@ -72,15 +72,19 @@ struct ChatDecisionRowDetail: View {
     @Environment(MobileStore.self) private var store
     let item: AttentionItem
     let chat: ChatQuestion
+    /// Shows the two-line headline; off where the card already shows it (`AttentionCard`).
+    var showsHeadline = true
     var onOpen: () -> Void
     @State private var sent: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let c = chat.context {
-                Text(c).font(.subheadline).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            // The context itself is under Details (`CardExtras`); the card shows its short headline.
+            if showsHeadline, !item.cardHeadline.isEmpty {
+                Text(item.cardHeadline).font(.subheadline).foregroundStyle(Theme.text).lineLimit(3).fixedSize(horizontal: false, vertical: true)
             }
             if !chat.refs.isEmpty { ChatRefRow(workspaceId: item.workspaceId, refs: chat.refs) }
+            CardExtras(item: item)
             // Wraps onto the next line rather than squeezing or clipping several choices on one row.
             FlowRow(spacing: 8) {
                 // Only the headless Workspace agent takes chat messages from the phone; a herdr tab's decision opens it.

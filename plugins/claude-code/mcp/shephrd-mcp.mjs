@@ -249,6 +249,11 @@ const TOOLS = [
       properties: {
         status: { type: 'string', enum: ['started', 'progress', 'blocked', 'pr-opened', 'delivered', 'done'] },
         summary: { type: 'string', description: 'One to three sentences: what happened, where (branch, PR). For `delivered`: the plan summary, the ops result, or the answer itself.' },
+        headline: {
+          type: 'string',
+          description:
+            'The "Needs you" card headline (`delivered`, or with `choices`): one or two short sentences a busy person can act on, 140 characters at most; no IDs, hashes or tool names unless needed to decide ("Build 25 is uploaded; it reaches TestFlight in about 15 min. Check the app once it does."). `summary` and `details` go under the card\'s collapsed Details.',
+        },
         needs: { type: 'string', description: 'What you need from the user, if anything.' },
         question: { type: 'string', description: 'With `choices`: what the user has to decide, in a line ("Which cache for sessions?"). Defaults to `needs`.' },
         choices: CHOICES,
@@ -311,6 +316,7 @@ const TOOLS = [
       properties: {
         question: { type: 'string', description: 'What to decide, in a line.' },
         context: { type: 'string', description: 'One or two lines the user needs to decide.' },
+        headline: { type: 'string', description: 'The card headline: one or two short sentences a busy person can act on (≤ 140 chars); no IDs, hashes or tool names unless needed to decide. `context` goes under Details.' },
         choices: CHOICES,
         refs: { type: 'array', items: REF },
       },

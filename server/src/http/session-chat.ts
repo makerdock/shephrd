@@ -6,6 +6,7 @@ import { addPost } from '../feed/store.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { closedContent } from '../workspace-agent/archive.ts';
 import { markActed } from '../workspace-agent/phase.ts';
+import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
 
 /**
@@ -27,6 +28,8 @@ function sessionTab(fleet: Fleet, id: string): Orchestrator | undefined {
 /** Types `text` into an Orchestrator's Lead agent and logs it in the Group chat as yours (`/orchestrators/:id/message`). */
 export async function messageLead(fleet: Fleet, o: Orchestrator, text: string): Promise<void> {
   await promptAgent(o.leadPaneId, text);
+  // A reply in the Session's own chat answers a decision it asked, in your own words or a tapped choice (chat-ask.ts).
+  replyToDecision(fleet, o.workspaceId, text, o.leadPaneId, o.level === 'project');
   markActed(o.id);
   const post = addPost({ workspaceId: o.workspaceId, kind: 'message', paneId: o.leadPaneId, orchestratorId: o.id, author: 'You', role: 'you', text, detail: null });
   fleet.emit('event', { type: 'feed', post });

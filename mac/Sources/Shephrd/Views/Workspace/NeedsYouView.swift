@@ -3,7 +3,8 @@ import SwiftUI
 
 /// "Needs you": the top of the Workspace agent tab's right column. One dark rounded card at a time from
 /// `GET /workspaces/:id/attention` (live via `attention` events): header with "1/N", ↑/↓ paging, a ⋯ menu and ×;
-/// title, age, summary (click to reply); a nested PR card; footer actions (split Dismiss, Merge / options / Open).
+/// title, age, the two-line headline (click to reply); a nested PR card; the collapsed Details and a "⚠ Check" line
+/// (CardDetails.swift); footer actions (split Dismiss, Merge / options / Open).
 /// A delivered plan/ops/answer outcome (`item.delivery`) shows its own detail and decision buttons instead
 /// (`OutcomeDetail`, `OutcomeActions` in OutcomeCard.swift).
 struct NeedsYouView: View {
@@ -17,6 +18,15 @@ struct NeedsYouView: View {
     init(scope: String) { workspaceId = scope }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            stack
+            // Snoozed cards (SnoozeViews.swift): a collapsed row under the stack. Not for the idea cards: the server
+            // snoozes only a Workspace's cards.
+            if workspaceId != IdeaCards.scope { SnoozedRow(workspaceId: workspaceId) }
+        }
+    }
+
+    @ViewBuilder private var stack: some View {
         let items = store.attentionItems(workspaceId)
         if items.isEmpty {
             HStack(spacing: 8) {
@@ -49,6 +59,8 @@ struct NeedsYouCard: View {
     var paging = true
     /// `--render-idea-cards`: an idea card's note field open, with this draft.
     var ideaNote: String? = nil
+    /// `--render-card-fixtures`: start with Details open, for the snapshot.
+    var detailsOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -67,12 +79,13 @@ struct NeedsYouCard: View {
                     SecretRequestView(request: secret).id(secret.id)
                 } else if let group = item.group, group.count > 1 {
                     AnswerGroupList(item: item, entries: group)
-                } else if !summary.isEmpty {
-                    // An idea card's summary opens its idea (there is no Workspace agent to reply to).
+                } else if !headline.isEmpty {
+                    // Two short plain lines (the server's `headline`); the long summary is under Details.
+                    // An idea card's headline opens its idea (there is no Workspace agent to reply to).
                     Button { if item.isIdeaCard { store.openIdeaCard(item) } else { store.startReply(to: item) } } label: {
-                        Text(summary).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
+                        Text(headline).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
                             .multilineTextAlignment(.leading)
-                            .lineLimit(item.kind == .answer ? 16 : (snapshot ? 6 : 8))
+                            .lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -83,6 +96,10 @@ struct NeedsYouCard: View {
                 if let pr = item.pr { PRMiniCard(pr: pr) }
                 if let media = item.media, !media.isEmpty { MediaStrip(media: media) }
                 if let d = item.delivery { OutcomeDetail(delivery: d) }
+                if showsShortText {
+                    CardDetailsDisclosure(item: item, open: detailsOpen)
+                    if let check = item.check, !check.isEmpty { CardCheckLine(text: check) }
+                }
                 if item.isIdeaCard {
                     // An idea checklist card (#90): its choices go to `/api/ideas/:id/answer`, Redirect / Request
                     // changes open a note field (IdeaCardViews.swift).
@@ -100,6 +117,13 @@ struct NeedsYouCard: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.accent, lineWidth: 2).opacity(focused ? 1 : 0))
         .shadow(color: focused ? Theme.accent.opacity(0.45) : .black.opacity(0.25), radius: focused ? 14 : 10, y: 4)
         .animation(.easeOut(duration: 0.35), value: focused)
+        // Its PR as GitHub has it now, each time the card comes into view and when the app comes to the front: a PR
+        // merged elsewhere flips to "✓ Merged", a conflicting one to "Fix conflicts" (`GET /attention/pr-status`).
+        .task(id: item.id) { if !snapshot { await store.refreshCardPr(item) } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard !snapshot else { return }
+            Task { await store.refreshCardPr(item, force: true) }
+        }
     }
 
     private var focused: Bool { store.needsYouFocus?.cardId == item.id }
@@ -121,7 +145,10 @@ struct NeedsYouCard: View {
         return item.kind == .blocked ? store.question(of: item) : item.title
     }
 
-    private var summary: String { item.summary.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var headline: String { item.cardHeadline }
+
+    /// Details and the check line: not on a prompt, secret or folded-answers card (they have their own body).
+    private var showsShortText: Bool { item.prompt == nil && item.secret == nil && !(item.group.map { $0.count > 1 } ?? false) }
 
     private var kindLabel: String {
         if item.isIdeaCard { return "Idea · " + IdeaCards.itemLabel(item.ideaItem ?? "") }
@@ -172,6 +199,9 @@ struct NeedsYouCard: View {
                 iconButton("chevron.up", "Previous") { store.pageAttention(item.workspaceId, by: -1) }.disabled(count < 2)
                 iconButton("chevron.down", "Next") { store.pageAttention(item.workspaceId, by: 1) }.disabled(count < 2)
             }
+            // Snooze (1 hour … next week, or a custom time): a small clock, so the footer stays as it is. Not on an
+            // idea card: the server snoozes only a Workspace's cards.
+            if !item.isIdeaCard { SnoozeMenu(item: item) }
             if snapshot {
                 Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
                     .frame(width: 22, height: 22)
@@ -182,8 +212,13 @@ struct NeedsYouCard: View {
                     Button("Open the idea") { store.openIdeaCard(item) }
                 } else {
                 Button("Reply") { store.startReply(to: item) }
-                if item.orchestratorId != nil { Button("Open its tab") { store.openAttention(item) } }
+                if store.canOpenSession(item) { Button(store.openLabel(item)) { store.openAttention(item) } }
                 if let url = item.pr?.url, let u = URL(string: url) { Button("Open the pull request") { NSWorkspace.shared.open(u) } }
+                Menu("Snooze") {
+                    ForEach(SnoozePreset.allCases) { p in
+                        Button(p.label) { store.snooze(item, until: p.date()) }
+                    }
+                }
                 Divider()
                 Button("Dismiss") { store.dismiss(item) }
                 }
@@ -263,34 +298,57 @@ struct NeedsYouCard: View {
         }
     }
 
+    /// The footer at any width: one row when it fits; then Dismiss as an icon (its menu keeps every action); then two rows
+    /// (Open and Dismiss, then Merge or Fix checks). Labels never wrap (the narrow Overview sidebar crushed them letter
+    /// by letter).
     private var prFooter: some View {
         VStack(alignment: .leading, spacing: 10) {
             MergeErrorLine(item: item)
-            HStack(spacing: 8) {
-                if item.chat != nil { ShowInChatButton(item: item) }
-                if item.orchestratorId != nil, item.kind != .done, !mergeArmed, item.chat == nil {
-                    Button { store.openAttention(item) } label: {
-                        Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).foregroundStyle(Theme.text)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Open its tab")
-                }
-                Spacer()
-                if !mergeArmed { DismissSplitButton(item: item) }
-                // Any card with a PR: Merge (two taps), or why not as a muted chip.
-                if item.pr != nil { CardMergeSlot(item: item, armed: $mergeArmed) }
-                if item.pr == nil || !(item.canMerge || store.mergeProgress[AppStore.mergeKey(item)] != nil),
-                   item.kind == .done || (item.kind == .pr && item.actions.contains("open")) {
-                    Button { store.openAttention(item) } label: {
-                        Text("Open").font(Theme.font(13, .semibold)).foregroundStyle(Theme.page)
-                            .padding(.horizontal, 16).padding(.vertical, 7)
-                            .background(Capsule().fill(Theme.textStrong))
-                    }
-                    .buttonStyle(.plain)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { leadingActions; Spacer(minLength: 4); dismissButton(compact: false); trailingActions }
+                HStack(spacing: 8) { leadingActions; Spacer(minLength: 4); dismissButton(compact: true); trailingActions }
+                VStack(alignment: .trailing, spacing: 8) {
+                    HStack(spacing: 8) { leadingActions; Spacer(minLength: 4); dismissButton(compact: true) }
+                    HStack(spacing: 8) { Spacer(minLength: 0); trailingActions }
                 }
             }
         }
         .padding(.horizontal, 14).padding(.bottom, 14)
+    }
+
+    /// Show in chat, or the small Open icon (only when it goes somewhere: a live tab or a closed one's transcript).
+    @ViewBuilder private var leadingActions: some View {
+        if item.chat != nil { ShowInChatButton(item: item) }
+        if store.canOpenSession(item), item.kind != .done, !mergeArmed, item.chat == nil {
+            Button { store.openAttention(item) } label: {
+                Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).foregroundStyle(Theme.text)
+            }
+            .buttonStyle(.plain)
+            .help(store.openLabel(item))
+        }
+    }
+
+    @ViewBuilder private func dismissButton(compact: Bool) -> some View {
+        if !mergeArmed { DismissSplitButton(item: item, compact: compact) }
+    }
+
+    /// Any card with a PR: Merge (two taps), Fix checks, or a lock; then Open when there is no Merge.
+    @ViewBuilder private var trailingActions: some View {
+        // Any card with a PR: Merge (two taps), or why not as a muted chip.
+        if item.pr != nil { CardMergeSlot(item: item, armed: $mergeArmed) }
+        // A merged or closed PR's card: its ✓ and Dismiss are the actions, no primary Open.
+        if !item.prSettled, item.pr == nil || !(item.canMerge || store.mergeProgress[AppStore.mergeKey(item)] != nil),
+           item.kind == .done || (item.kind == .pr && item.actions.contains("open")),
+           store.canOpenSession(item) || item.pr != nil {
+            Button { store.openAttention(item) } label: {
+                Text("Open").font(Theme.font(13, .semibold)).foregroundStyle(Theme.page).lineLimit(1)
+                    .padding(.horizontal, 16).padding(.vertical, 7)
+                    .background(Capsule().fill(Theme.textStrong))
+                    .fixedSize()
+            }
+            .buttonStyle(.plain)
+            .help(store.openLabel(item))
+        }
     }
 }
 
@@ -314,20 +372,31 @@ struct NeedsYouOptionLabel: View {
 }
 
 /// "Dismiss ▾": the button dismisses; the chevron holds Dismiss, Open session and Close session.
+/// `compact`: an × in place of the word, for a narrow card.
 struct DismissSplitButton: View {
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var snapshot
     var item: AttentionItem
+    var compact = false
 
     var body: some View {
         let isSession = item.orchestratorId.flatMap(store.orchestrator)?.session != nil
         HStack(spacing: 0) {
             Button { store.dismiss(item) } label: {
-                Text("Dismiss").font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
-                    .padding(.leading, 13).padding(.trailing, 9).padding(.vertical, 7)
-                    .contentShape(Rectangle())
+                Group {
+                    if compact {
+                        Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold)).padding(.vertical, 2)
+                    } else {
+                        Text("Dismiss").font(Theme.font(13, .medium)).lineLimit(1)
+                    }
+                }
+                .foregroundStyle(Theme.textStrong)
+                .padding(.leading, compact ? 11 : 13).padding(.trailing, 9).padding(.vertical, 7)
+                .contentShape(Rectangle())
+                .fixedSize()
             }
             .buttonStyle(.plain)
+            .help("Dismiss")
             Rectangle().fill(Theme.line).frame(width: 1, height: 16)
             if snapshot {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.text)
@@ -335,7 +404,7 @@ struct DismissSplitButton: View {
             } else {
             Menu {
                 Button("Dismiss") { store.dismiss(item) }
-                if item.orchestratorId != nil { Button(isSession ? "Open session" : "Open its tab") { store.openAttention(item) } }
+                if store.canOpenSession(item) { Button(store.openLabel(item)) { store.openAttention(item) } }
                 if isSession || item.actions.contains("close") { Button("Close session") { store.closeSession(item) } }
             } label: {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.text)

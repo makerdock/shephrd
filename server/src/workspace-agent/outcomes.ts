@@ -1,6 +1,7 @@
 import { OUTCOME_DECISIONS, SESSION_OUTCOMES, sessionOutcome } from '@shephrd/shared';
 import type { OutcomeDecision, OutcomeDecisionKind, OutcomeDelivery, RequestRecord, SessionOutcome } from '@shephrd/shared';
 import { SECRET_LINE } from '../secrets/help.ts';
+import { readHeadline } from './card-text.ts';
 
 /**
  * Session outcomes: what a Session ends in, declared by the Workspace agent at `spawn_session` (`SessionOutcome` in
@@ -21,12 +22,19 @@ export type NonPrOutcome = Exclude<SessionOutcome, 'pr'>;
 /** How a plan/ops/answer Session approaches its work. Goes before the refined prompt (a `pr` Session gets `KIND_BRIEF`). */
 export const OUTCOME_BRIEF: Record<NonPrOutcome, string> = {
   plan:
-    'Outcome: plan. Your deliverable is a plan or design doc for the user to approve or reject, not code. Read the code you need, then write the plan: the goal, the approach and why, what changes where (files, types, routes), the risks and open questions, and how it would be verified. Do not change code, push or open a PR. Publish it with the shephrd tool `publish_artifact` (kind `plan`; HTML or Markdown), then deliver it with `report_to_workspace` status `delivered`, `outcome: "plan"`, its `artifactId` and a 2–3 sentence `summary`. Then stop and wait: the user approves it or sends changes back; for changes, revise, republish over the same id, and deliver again.',
+    'Outcome: plan. Your deliverable is a plan or design doc for the user to approve or reject, not code. Read the code you need, then write the plan: the goal, the approach and why, what changes where (files, types, routes), the risks and open questions, and how it would be verified. Do not change code, push or open a PR. Publish it with the shephrd tool `publish_artifact` (kind `plan`; HTML or Markdown), then deliver it with `report_to_workspace` status `delivered`, `outcome: "plan"`, its `artifactId`, a `headline` (what the plan does and what to decide, in a line) and a 2–3 sentence `summary`. Then stop and wait: the user approves it or sends changes back; for changes, revise, republish over the same id, and deliver again.',
   ops:
-    'Outcome: ops. Your deliverable is an action done and verified (a TestFlight upload, a deploy, a cloud test, a cleanup), not a PR. Say in a line what you will do and how you will verify it, do it, then verify it for real (the build shows up in TestFlight, the deploy answers, the test passed). Open a PR only if the work also needed a code change. Deliver with `report_to_workspace` status `delivered`, `outcome: "ops"`, a `summary`, `details` (version, build number, what you checked) and `link` (the TestFlight, deploy or run URL) when there is one. If the last step has to be the user\'s (a 2FA prompt, a credential, a click in a console), deliver with `command` set to the exact step or command and wait for them.',
+    'Outcome: ops. Your deliverable is an action done and verified (a TestFlight upload, a deploy, a cloud test, a cleanup), not a PR. Say in a line what you will do and how you will verify it, do it, then verify it for real (the build shows up in TestFlight, the deploy answers, the test passed). Open a PR only if the work also needed a code change. Deliver with `report_to_workspace` status `delivered`, `outcome: "ops"`, a `headline` (the result and anything the user must check, in plain words: "Build 25 is uploaded; check TestFlight in about 15 min."), a `summary`, `details` (version, build number, what you checked) and `link` (the TestFlight, deploy or run URL) when there is one. If the last step has to be the user\'s (a 2FA prompt, a credential, a click in a console), deliver with `command` set to the exact step or command and wait for them.',
   answer:
-    'Outcome: answer. Your deliverable is an answer or a research report, not code. Investigate (code, docs, data, the web), with evidence: file paths, links, numbers. Do not change code or open a PR. Deliver with `report_to_workspace` status `delivered`, `outcome: "answer"`, and `summary` set to the answer itself in a few plain sentences. For a longer report, also publish it with `publish_artifact` (kind `report`) and pass its `artifactId`.',
+    'Outcome: answer. Your deliverable is an answer or a research report, not code. Investigate (code, docs, data, the web), with evidence: file paths, links, numbers. Do not change code or open a PR. Deliver with `report_to_workspace` status `delivered`, `outcome: "answer"`, a `headline` (the answer in one short line) and `summary` set to the answer itself in a few plain sentences. For a longer report, also publish it with `publish_artifact` (kind `report`) and pass its `artifactId`.',
 };
+
+/**
+ * How an agent writes the text on a "Needs you" card (`headline` on `report_to_workspace` and `ask_decision`). The card
+ * shows the headline, the key link and the buttons; the long `summary` / `details` go under a collapsed Details.
+ */
+export const HEADLINE_RULE =
+  'card headline: one or two short sentences a busy person can act on; no IDs, hashes or tool names unless needed to decide';
 
 /** The line every Session's footer ends its "report back" sentence with, by outcome. */
 const DELIVER_LINE: Record<SessionOutcome, string> = {
@@ -41,7 +49,8 @@ const DELIVER_LINE: Record<SessionOutcome, string> = {
  * `choices`), the recommended one marked. They show as buttons under its message and on the user's "Needs you" card.
  */
 export const DECISION_LINE =
-  'Before you ask the user to decide something, research it: come back with 2–4 concrete options, mark the one you recommend (`recommended: true`, with a one-line reason as its `description`), and send them as `choices` with the `question` on `report_to_workspace` (status `blocked`). The user picks with one tap; the pick arrives in your chat as `Re: <question> (approval ask:<id>) — <choice>`.';
+  'Before you ask the user to decide something, research it: come back with 2–4 concrete options, mark the one you recommend (`recommended: true`, with a one-line reason as its `description`), and send them as `choices` with the `question` on `report_to_workspace` (status `blocked`). The user picks with one tap; the pick arrives in your chat as `Re: <question> (approval ask:<id>) — <choice>`. ' +
+  `Whenever a report puts a card in front of the user (\`delivered\`, or \`choices\`), also send \`headline\`, the ${HEADLINE_RULE} (140 characters at most); everything else goes in \`summary\` / \`details\`, which the card keeps under Details.`;
 
 /** The footer for a Session in its own worktree. `pr` is the original wording. */
 export function outcomeFooter(outcome: SessionOutcome): string {
@@ -94,6 +103,7 @@ export function readDelivery(body: Record<string, unknown>, declared: SessionOut
     link: str(body.link, 2000),
     details: str(body.details, 2000),
     command: str(body.command, 2000),
+    headline: readHeadline(body.headline),
     orchestratorId,
     deliveredAt: now,
   };

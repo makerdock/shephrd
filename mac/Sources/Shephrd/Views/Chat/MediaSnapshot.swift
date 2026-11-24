@@ -4,7 +4,9 @@ import SwiftUI
 /// `--render-media <dir>`: inline chat media off screen with `ImageRenderer`, then exits. No window, no server. It draws
 /// its own fixture images into `<dir>/fixtures/` (a Mac-sized and an iPhone-sized mock screen) and renders:
 /// - `media-before.png`: the reply as plain markdown (what the chat drew before: the alt text alone).
-/// - `media-chat.png`: the same thread with media inline (markdown images, a bare path, a video, a pasted image).
+/// - `media-chat.png`: the same thread with media inline (markdown images, a bare path, a video, a pasted image), then
+///   an image the server stored (drawn from its copy, captioned with the original path) and one already gone (the small
+///   "Image no longer available" line).
 /// - `media-viewer.png`: the full-size viewer on the first image.
 @MainActor
 enum MediaSnapshot {
@@ -35,9 +37,23 @@ enum MediaSnapshot {
 
         Which one should I build?
         """
+        // A chat image the server stored before its Session closed (`/api/media?path=<copy>&from=<original>`,
+        // server/src/media/chat-media.ts), and one whose file was gone before it could be stored.
+        let stored = "/api/media?path=" + (pasted.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
+            + "&from=%2Ftmp%2Fpr70-shots%2Fbefore.png"
+        let closed = """
+        The Session that took these has closed. Before:
+
+        ![](\(stored))
+
+        After (deleted before Shephrd could keep a copy):
+
+        ![After](/tmp/pr70-shots-gone/after.png)
+        """
         let messages = [
             ChatMessage(id: "m1", role: .user, text: "The Overview shows images as text, see \(pasted)", ts: now - 120_000, tools: nil, prUrl: nil),
             ChatMessage(id: "m2", role: .assistant, text: reply, ts: now - 60_000, tools: nil, prUrl: nil),
+            ChatMessage(id: "m3", role: .assistant, text: closed, ts: now - 30_000, tools: nil, prUrl: nil),
         ]
         for m in messages { warm(MediaText.segments(m.text)) }
 

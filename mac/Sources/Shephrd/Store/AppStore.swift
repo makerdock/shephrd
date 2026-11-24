@@ -61,6 +61,8 @@ final class AppStore {
     var prompts: [String: PanePrompt] = [:]
     /// Panes whose prompt answer is in flight (the card shows a spinner).
     var answering: Set<String> = []
+    /// Needs-you cards whose "Fix conflicts" / "Fix checks" is being sent (`AppStore.fix`), by card id.
+    var fixing: Set<String> = []
     /// Hook-captured prompts (`PendingPrompt`) being answered, and those answered here, hidden until the state drops them.
     var answeringPrompts: Set<String> = []
     var answeredPrompts: Set<String> = []
@@ -106,6 +108,8 @@ final class AppStore {
     var workspaceAgents: [String: WorkspaceAgentState] = [:]
     /// Per Workspace: the Needs-you items, server-sorted (`GET /attention`, then `attention` events).
     var attention: [String: [AttentionItem]] = [:]
+    /// Per Workspace: the snoozed Needs-you cards (SSE `attention` `snoozed`, `GET /attention/snoozed`), soonest first.
+    var attentionSnoozed: [String: [AttentionItem]] = [:]
     /// Per Workspace: the id of the Needs-you item on top of the stack (kept by id when the list changes).
     var attentionCurrent: [String: String] = [:]
     /// Items dismissed here, hidden until the server's next list drops them.
@@ -193,6 +197,10 @@ final class AppStore {
     @ObservationIgnored var logoLoads: Set<String> = []
     /// The inline merge on PR cards (Needs you, chat): merging, merged or the error, by `AppStore.mergeKey`.
     var mergeProgress: [String: MergeProgress] = [:]
+    /// A refused or failed merge's plain line and `gh`'s words (Details), by `AppStore.mergeKey`.
+    var mergeFailures: [String: MergeFailure] = [:]
+    /// When each card last asked for its PR's live status (`refreshCardPr`), by card id: at most every few seconds.
+    @ObservationIgnored var prStatusAskedAt: [String: Date] = [:]
     /// Messages you sent that the transcript hasn't echoed yet, by pane.
     var pending: [String: [ChatMessage]] = [:]
     /// Workspaces archived from the sidebar, by `archiveKey` (the root path, which outlives herdr's ids). Kept in
@@ -392,8 +400,9 @@ final class AppStore {
         case .workspaceAgent(let a):
             workspaceAgents[a.workspaceId] = a
             if a.status == .idle || a.status == .waiting { scheduleRequests(workspaceId: a.workspaceId) }
-        case .attention(let wsId, let items):
+        case .attention(let wsId, let items, let snoozed):
             setAttention(items, for: wsId)
+            if let snoozed { attentionSnoozed[wsId] = snoozed }
         case .request(let r):
             var list = requests[r.workspaceId] ?? []
             if let i = list.firstIndex(where: { $0.id == r.id }) { list[i] = r } else { list.insert(r, at: 0) }
@@ -1074,6 +1083,7 @@ extension AppStore {
         showCoverage = false
         workspaceAgents = [:]
         attention = [:]
+        attentionSnoozed = [:]
         attentionCurrent = [:]
         dismissedAttention = []
         optimisticHidden = [:]
@@ -1107,6 +1117,8 @@ extension AppStore {
         logoImages = [:]
         logoLoads = []
         mergeProgress = [:]
+        mergeFailures = [:]
+        prStatusAskedAt = [:]
         pending = [:]
         chipEpoch &+= 1
     }

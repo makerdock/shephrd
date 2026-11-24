@@ -3,8 +3,9 @@ import SwiftUI
 
 /// `--render-overview <dir>`: the Overview page off screen with `ImageRenderer` on the demo fixtures plus the standup
 /// and cross-project "Needs you" fixtures below, then exits. No window, no server.
-/// - `overview.png`: the page at a typical window width (1180 pt content): Updates in two columns, Needs you on the right.
+/// - `overview.png`: the page at a typical window width (1180 pt content): Updates in a two-column masonry grid, Needs you on the right.
 /// - `overview-wide.png`: a wide window (1480 pt).
+/// - `overview-wide-hidden.png`: the wide window with the sidebar hidden: the masonry grid goes three columns.
 /// - `overview-clear.png`: nothing needs you: the sidebar stays and shows All clear.
 /// - `overview-narrow.png`: a narrow width (760 pt): one column of updates, the sidebar folded into "Needs you N".
 /// - `overview-narrow-open.png`: the same with that button pressed: the sidebar over the updates.
@@ -39,7 +40,29 @@ enum OverviewSnapshot {
                     done: ["Gate rules plan approved"], doing: [], blocked: [],
                     next: ["Wave 2 once the verdict table lands"],
                     lastActiveAt: ago(26 * 60), generatedAt: ago(20), source: "facts"),
+            // Three more, long and short, so the masonry grid has cards of mixed heights to pack.
+            Standup(id: "wD", workspaceId: "wD", agents: 3,
+                    done: ["Slim boot trims the simulator to 1.1 GB", "Metro lanes lease ports per worktree",
+                           "Build cache hits on a clean checkout", "Device claims expire after an idle hour"],
+                    doing: ["Android emulator slimming, 2 of 4 todos merged"], blocked: [],
+                    next: ["Release 0.4 once the emulator work lands"],
+                    lastActiveAt: ago(40), generatedAt: ago(30), source: "model"),
+            Standup(id: "wE", workspaceId: "wE", agents: 1,
+                    done: [], doing: ["Docs site: the API reference pages"], blocked: [], next: [],
+                    lastActiveAt: ago(90), generatedAt: ago(60), source: "facts"),
+            Standup(id: "wF", workspaceId: "wF", agents: 2,
+                    done: ["Invoice PDFs render the tax lines", "Stripe webhooks retry with backoff"],
+                    doing: ["Proration for mid-cycle plan changes", "Dunning emails: the third reminder"],
+                    blocked: [],
+                    next: ["Ship proration behind a flag", "Backfill invoices for October"],
+                    lastActiveAt: ago(3 * 60), generatedAt: ago(2 * 60), source: "model"),
         ]
+    }
+
+    /// Two demo Workspaces only the render adds, so six projects fill the grid.
+    static func moreWorkspaces() -> [Workspace] {
+        [Workspace(id: "wE", name: "docs-site", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil),
+         Workspace(id: "wF", name: "billing-service", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil)]
     }
 
     /// A Needs-you item in each of two more Workspaces, so the page shows grouping by project.
@@ -65,6 +88,7 @@ enum OverviewSnapshot {
         DemoData.load(into: store)
         store.connection = .demo
         store.showOverview = true
+        store.state?.workspaces += moreWorkspaces()
         for item in moreAttention() { store.attention[item.workspaceId, default: []].append(item) }
         store.standups = Dictionary(standups().map { ($0.workspaceId, $0) }, uniquingKeysWith: { a, _ in a })
         // The sidebar's dragged width and hidden flag are user prefs: render with the defaults, never touching them.
@@ -73,6 +97,8 @@ enum OverviewSnapshot {
         var ok = true
         ok = write(OverviewView(renderColumn: closed), store: store, width: 1180, to: url, "overview.png") && ok
         ok = write(OverviewView(renderColumn: closed), store: store, width: 1480, to: url, "overview-wide.png") && ok
+        let hidden = DetailColumn(width: .constant(0), hidden: .constant(true), narrowOpen: .constant(false))
+        ok = write(OverviewView(renderColumn: hidden), store: store, width: 1480, to: url, "overview-wide-hidden.png") && ok
         ok = write(OverviewView(renderColumn: closed), store: store, width: 760, to: url, "overview-narrow.png") && ok
         ok = write(OverviewView(renderColumn: open), store: store, width: 760, to: url, "overview-narrow-open.png") && ok
         let attention = store.attention

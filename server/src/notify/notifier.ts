@@ -9,6 +9,8 @@ import type { AttentionItem, AttentionNotification } from '@shephrd/shared';
  *   existed (the server restarted, or the app reconnected), and notifying for them would be a burst of old news.
  * - A card that goes away and comes back within `graceMs` (a blocked card hidden while its Session briefly works, a
  *   list rebuilt mid-refresh) is the same card, not a new one.
+ * - A snoozed card (the event's `snoozed`) is forgotten while it sleeps, and notifies once when it wakes; one you
+ *   unsnoozed yourself (`quiet`) comes back without a notification.
  * - A grouped answer card (`group`) counts each answer in it as its own card, by the answer's own id, so folding or
  *   unfolding answers never notifies twice and every new answer notifies once.
  */
@@ -29,7 +31,7 @@ export class Notifier {
   }
 
   /** A Workspace's new visible list (`attention` event): the notifications for its cards that are new. */
-  observe(workspaceId: string, items: AttentionItem[]): AttentionNotification[] {
+  observe(workspaceId: string, items: AttentionItem[], extra: { snoozed?: AttentionItem[]; quiet?: string[] } = {}): AttentionNotification[] {
     const cards = items.flatMap(cardsOf);
     const ids = new Set(cards.map((c) => c.cardId));
     const at = this.now();
@@ -38,6 +40,13 @@ export class Notifier {
       this.seen.set(workspaceId, { present: ids, gone: new Map() });
       return [];
     }
+    // A snoozed card is forgotten, so it notifies once when it wakes (however soon). One you unsnoozed yourself
+    // (`quiet`) comes back silently.
+    for (const c of (extra.snoozed ?? []).flatMap(cardsOf)) {
+      prev.present.delete(c.cardId);
+      prev.gone.delete(c.cardId);
+    }
+    for (const id of extra.quiet ?? []) prev.present.add(id);
     for (const [id, goneAt] of prev.gone) if (at - goneAt >= this.graceMs) prev.gone.delete(id);
     const out: AttentionNotification[] = [];
     const notified = new Set<string>();
@@ -94,7 +103,8 @@ export function cardsOf(item: AttentionItem): AttentionNotification[] {
       ...base,
       cardId: item.id,
       title: subject ? `${kindLabel(item)} · ${subject}` : kindLabel(item),
-      body: oneLine(item.summary || item.title, 180),
+      // The card's short headline (card-text.ts) when it has one: the push reads like the card.
+      body: oneLine(item.headline || item.summary || item.title, 180),
       at: item.at,
     },
   ];

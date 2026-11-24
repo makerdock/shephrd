@@ -2,6 +2,7 @@
 // client gets validated segments and none re-parses. Only assistant text is parsed: user, system and tool messages
 // never carry rich UI.
 import type { ChatMessage, RichSegment } from '@shephrd/shared';
+import { withChatMedia } from '../media/chat-media.ts';
 import { parseRich } from './parse.ts';
 import { TABLE_HINT } from './upgrade.ts';
 
@@ -25,11 +26,14 @@ function richFor(text: string, streaming: boolean): RichSegment[] | undefined {
 }
 
 /**
- * Sets (or clears) `msg.rich` from `msg.text`, in place, and returns `msg`. Call it whenever an assistant message's
+ * Points the message's local markdown images at their stored copies (`withChatMedia`, media/chat-media.ts: every role,
+ * since every tracker passes its messages through here), then sets (or clears) `msg.rich` from `msg.text`, in place,
+ * and returns `msg`. Call it whenever an assistant message's
  * text is created or changes. `streaming` means the message may still be arriving, so an unterminated ```ui block
  * at the end is `pending` rather than `invalid`. Deterministic for the same text and flag.
  */
 export function withRich(msg: ChatMessage, opts: { streaming?: boolean } = {}): ChatMessage {
+  withChatMedia(msg);
   const rich = msg.role === 'assistant' && mightBeRich(msg.text) ? richFor(msg.text, !!opts.streaming) : undefined;
   if (rich) msg.rich = rich;
   else delete msg.rich;

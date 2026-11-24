@@ -905,6 +905,9 @@ struct OutcomeDelivery: Codable, Hashable, Sendable {
     var media: [AttentionMedia]? = nil
     var orchestratorId: String?
     var deliveredAt: Double
+    /// The card's text as the Session wrote it (`report_to_workspace` `headline`, ≤ 140 chars); `summary` and
+    /// `details` go under the card's Details.
+    var headline: String? = nil
 }
 
 /// The user's call on a delivery (`OutcomeDecisionKind`), sent with `POST /attention/outcome`.
@@ -971,6 +974,8 @@ struct ChatAnchor: Codable, Hashable, Sendable {
     var paneId: String
     var at: Double
     var messageId: String?
+    /// The Session or Project tab whose chat it was asked in (nil for the Workspace agent's own chat).
+    var orchestratorId: String?
 }
 
 /// One quick-reply button on a decision card and under its chat message. `reply` is what it sends in chat (default:
@@ -995,6 +1000,8 @@ struct ChatQuestion: Codable, Hashable, Sendable {
     @DefaultEmpty var choices: [ChatChoice] = []
     var context: String?
     var chosen: String?
+    /// `decision`: the card's short text as the agent wrote it (`ask_decision` `headline`); `context` goes under Details.
+    var headline: String? = nil
 
     var isDecision: Bool { kind == "decision" }
 }
@@ -1049,6 +1056,10 @@ struct AttentionPr: Codable, Hashable, Sendable {
     var checks: String?
     var reviewDecision: String?
     var mergeable: Bool?
+    /// GitHub's `mergeStateStatus` (`CLEAN`, `DIRTY` = conflicts, `BEHIND`, `BLOCKED`, …); nil when not read.
+    var mergeState: String? = nil
+    /// When the server last read it from GitHub, ms epoch.
+    var readAt: Double? = nil
     /// The branch it merges into.
     var base: String?
     /// The branch it merges from.
@@ -1326,8 +1337,12 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var title: String
     var summary: String
     var at: Double
+    /// The live tab the card is about and its pane, checked against the fleet by the server every time it sends the
+    /// list: never a closed tab (server card-targets.ts).
     var orchestratorId: String?
     var paneId: String?
+    /// Its Session is closed and not reopened: the `ClosedSession.id` whose transcript Open shows, with Reopen.
+    var closedId: String?
     var requestId: String?
     /// The card's PR: a PR card's, a Session's open PR on its blocked/done card, or the first PR in a chat card's refs.
     var pr: AttentionPr?
@@ -1356,6 +1371,50 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     /// An idea card (no Workspace: `workspaceId` is "ideas", id `idea:<ideaId>:<item>`): its `options` are answered with
     /// `POST /api/ideas/:id/answer {item, choice, note?}`; approve / request-changes / retry also via `/attention/outcome`.
     var ideaId: String?
+    /// The card's body: at most two short plain sentences (server card-text.ts: the agent's own headline, else written
+    /// by Haiku, else the summary's first sentence). Nil from an older server: `cardHeadline` falls back the same way.
+    var headline: String? = nil
+    /// One short line for something the agent didn't verify or the user must check, shown as "⚠ Check: …" above the
+    /// buttons. Nil when there's nothing to check.
+    var check: String? = nil
+    /// Set only on a card in the snoozed list (SSE `attention` `snoozed`, `GET /workspaces/:id/attention/snoozed`).
+    var snooze: AttentionSnooze? = nil
+
+    /// The card's two short lines: `headline`, else the summary's first sentence (≤ 140 chars).
+    var cardHeadline: String {
+        if let h = headline?.trimmingCharacters(in: .whitespacesAndNewlines), !h.isEmpty { return h }
+        return Self.firstSentence(summary)
+    }
+
+    /// What the card keeps under its collapsed Details, in order, each once: the full summary (unless the headline
+    /// already says it), the delivery's summary and details, a decision's context.
+    var cardDetails: [String] {
+        let head = Self.squash(cardHeadline)
+        var out: [String] = []
+        for t in [summary, delivery?.summary, delivery?.details, chat?.context] {
+            guard let t = t?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { continue }
+            let k = Self.squash(t)
+            if k == head || out.contains(where: { Self.squash($0) == k }) { continue }
+            out.append(t)
+        }
+        return out
+    }
+
+    /// The text up to its first sentence end (". " before a capital, so "0.1.0" stays whole), at most 140 characters.
+    static func firstSentence(_ text: String, max: Int = 140) -> String {
+        let t = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        var end = t.endIndex
+        if let r = t.range(of: "[.!?](?=\\s+[\"'(]?[A-Z0-9])", options: .regularExpression) { end = r.upperBound }
+        let first = String(t[..<end])
+        guard first.count > max else { return first }
+        let cut = String(first.prefix(max - 1))
+        let word = cut.range(of: " ", options: .backwards).map { String(cut[..<$0.lowerBound]) } ?? cut
+        return (word.count > max * 6 / 10 ? word : cut) + "…"
+    }
+
+    private static func squash(_ s: String) -> String {
+        s.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
 
     /// A decision the Workspace agent asked for in chat: its buttons send a chat reply, not the approval route.
     var isChatDecision: Bool { chat?.isDecision == true }
@@ -1370,6 +1429,28 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     /// The card offers the Merge quick action on its PR (`POST /attention/merge`, two taps: Merge, then Confirm).
     var canMerge: Bool { pr != nil && actions.contains("merge") }
 
+    /// Merge is held back only by failing checks, which the card's PR row already shows as its status pill: the footer
+    /// offers "Fix checks" (the Session is asked to look into them) or stays quiet, never "checks failing" a second time.
+    var blockedByChecks: Bool { mergeBlocker == "checks failing" }
+
+    /// The PR is finished: merged, or closed without merging. The card shows "✓ Merged" / "Closed" and Dismiss.
+    var prSettled: Bool {
+        mergeBlocker == "merged" || mergeBlocker == "closed" || pr?.state == "merged" || pr?.state == "closed"
+    }
+
+    /// The PR conflicts with its base: the card offers "Fix conflicts" (`POST /attention/fix`).
+    var blockedByConflicts: Bool { mergeBlocker == "conflicts" }
+
+    /// What "Fix conflicts" / "Fix checks" asks for, when this card's PR has that problem.
+    var fixProblem: AttentionFixProblem? {
+        blockedByConflicts ? .conflicts : blockedByChecks ? .checks : nil
+    }
+
+    /// What the card's Session is sent by "Fix checks".
+    var fixChecksPrompt: String {
+        "Look into the failing checks\(pr.map { " on \($0.url)" } ?? ""): find why they fail, fix it, push, and tell me when they're green."
+    }
+
     /// "#12" for the merge confirm ("Squash-merge #12?"), else "this PR".
     var prLabel: String { pr?.number.map { "#\($0)" } ?? "this PR" }
 
@@ -1377,6 +1458,46 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var decisions: [OutcomeDecisionKind] {
         actions.compactMap { OutcomeDecisionKind(rawValue: $0) }.filter { $0 != .unknown }
     }
+}
+
+/// `GET /attention/pr-status?id=`: the card again with its PR read fresh (`AttentionPrStatus` in packages/shared).
+struct AttentionPrStatus: Codable, Sendable {
+    var item: AttentionItem
+}
+
+/// A refused or failed Merge (`POST /attention/merge`, 400; `AttentionMergeError`): one plain line for the card, what
+/// `gh` said (Details only), and the card read again right after.
+struct AttentionMergeError: Codable, Sendable {
+    var error: String
+    var detail: String?
+    var item: AttentionItem?
+}
+
+/// A snoozed card (`AttentionSnooze` in packages/shared): hidden from Needs you, badges and pushes until `until`
+/// (epoch ms), or until the thing behind it changes, whichever comes first.
+struct AttentionSnooze: Codable, Hashable, Sendable {
+    var until: Double
+    /// When it was snoozed.
+    var at: Double
+}
+
+/// `POST /attention/snooze` and `POST /attention/unsnooze` answer this (`AttentionSnoozeResult`): the snooze now in
+/// force, or nil after an unsnooze.
+struct AttentionSnoozeResult: Codable, Sendable {
+    var ok: Bool
+    var snooze: AttentionSnooze?
+}
+
+/// What "Fix conflicts" / "Fix checks" asks the card's Session to fix (`POST /attention/fix`).
+enum AttentionFixProblem: String, Codable, Sendable {
+    case conflicts, checks
+}
+
+/// `POST /attention/fix`'s answer: the tab the message went to, and whether a closed Session was reopened for it.
+struct AttentionFixResult: Codable, Sendable {
+    var ok: Bool
+    var sentTo: String
+    var reopened: Bool
 }
 
 /// One project's standup for the Overview page (`Standup` in packages/shared, `GET /api/standups`, SSE `standups`):
@@ -1979,7 +2100,8 @@ enum ServerEvent: Decodable, Sendable {
     case meetings([Meeting])
     case alignment(Alignment)
     case workspaceAgent(WorkspaceAgentState)
-    case attention(workspaceId: String, items: [AttentionItem])
+    /// `items` is the visible list; `snoozed` the Workspace's snoozed cards (nil from a server without snooze).
+    case attention(workspaceId: String, items: [AttentionItem], snoozed: [AttentionItem]?)
     case request(RequestRecord)
     /// A playbook change was recorded (`workspaceId` nil for the global playbook): the open Playbook sheet re-reads it.
     case playbook(workspaceId: String?)
@@ -1994,7 +2116,7 @@ enum ServerEvent: Decodable, Sendable {
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request, artifact, standups, notification, ideas }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, request, artifact, standups, notification, ideas }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -2016,7 +2138,8 @@ enum ServerEvent: Decodable, Sendable {
         case "alignment": self = .alignment(try c.decode(Alignment.self, forKey: .alignment))
         case "workspace-agent": self = .workspaceAgent(try c.decode(WorkspaceAgentState.self, forKey: .agent))
         case "attention":
-            self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items))
+            self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items),
+                              snoozed: c.contains(.snoozed) ? DecodeIssues.list(c, .snoozed) : nil)
         case "request": self = .request(try c.decode(RequestRecord.self, forKey: .request))
         case "playbook": self = .playbook(workspaceId: try c.decodeIfPresent(String.self, forKey: .workspaceId))
         case "artifact": self = .artifact(try c.decode(Artifact.self, forKey: .artifact))

@@ -59,8 +59,11 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * Answer a Session's hook-captured prompt (`/prompts/:id/answer`: AskUserQuestion or a permission, by id, while it waits).
  * Paste an API key an agent asked for (`/secrets/:id/answer`: by id, while it waits, into the file it already names).
  * Squash-merge a card's PR after an explicit confirm on the phone (`/attention/merge`: that card's PR only, gated like
- * the Mac's). Nothing else here merges, and nothing discards or spawns: the feed's Dismiss, and answering a
- * screen-parsed prompt, stay on the Mac. (An approved plan or a finished ops task then closes the way any delivered
+ * the Mac's). Re-read a card's PR when it comes into view (`/attention/pr-status`), ask its Session to fix
+ * conflicts or checks (`/attention/fix`, reopening a closed one), and dismiss a merged or closed PR's card
+ * (`/attention/pr-dismiss`). Snooze a card or bring it back (`/attention/snooze`, `/attention/unsnooze`, and the
+ * snoozed list). Nothing else here merges, and nothing discards or spawns: the feed's general Dismiss, and
+ * answering a screen-parsed prompt, stay on the Mac. (An approved plan or a finished ops task then closes the way any delivered
  * Session does: reversibly, never with unsaved work.)
  */
 export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
@@ -104,6 +107,19 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // merge path). It merges only the card's own PR (`url` must match it), in the Workspace's repo, and only when it is
   // open, not a draft, without conflicts and not failing checks (merge-gate.ts). Dismiss, close and discard stay on the Mac.
   route('POST', '/api/attention/merge'),
+  // A card with a PR came into view: that card with its PR read again (read-only; at most one `gh pr view` per PR every
+  // 15 s however often it is asked, and only for a PR in the Workspace's repo).
+  route('GET', '/api/attention/pr-status'),
+  // "Fix conflicts" / "Fix checks": the card's own Session is sent a fixed message naming its PR (no free text), or the
+  // closed one is reopened (reversible) to receive it. Nothing merges or discards.
+  route('POST', '/api/attention/fix'),
+  // Dismiss a card whose PR is merged or closed, and no other card (the feed's general Dismiss stays on the Mac).
+  route('POST', '/api/attention/pr-dismiss'),
+  // Snooze a card until a time, or bring it back (reversible: the card returns on its own when its time is up or it
+  // changes). Nothing merges, discards or reaches a Session.
+  route('POST', '/api/attention/snooze'),
+  route('POST', '/api/attention/unsnooze'),
+  route('GET', '/api/workspaces/:id/attention/snoozed'),
   route('GET', '/api/standups'),
   // Composio (composio/): the connected apps and the catalog (read-only), and a sign-in link for one app, which the
   // phone opens in Safari. A link changes nothing until the user signs in on Composio's page. No key, no disconnect, no

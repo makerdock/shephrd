@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Agent, AgentStatus, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent } from '@shephrd/shared';
+import type { Agent, AgentStatus, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
 import type { PromptParser } from '../prompts/parse.ts';
@@ -10,16 +10,21 @@ import type { WorkspaceAgents } from './agent.ts';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
 import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
-import { gateMerge, mergeBlocker, mergeChoice, pickCardPr, prRefUrls } from './merge-gate.ts';
-import { asksUser, markDone, phaseOf, showsCards, stillRunning } from './phase.ts';
+import { fixPrompt, friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
+import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
 import { closeSession, sendToSession, unsaved } from './sessions.ts';
-import { applyDecision, autoCloseReason, awaitingUser, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
-import { wasReopened } from './archive.ts';
+import { applyDecision, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
+import { closedTab, reopenSession, wasReopened } from './archive.ts';
+import { deliverWhenReady } from '../herdr/client.ts';
+import { systemTurn } from '../transcripts/notice.ts';
+import { closedForGood, retarget, type TargetSources } from './card-targets.ts';
 import { learnDecision, learnOutcome } from '../memory/learn.ts';
 import { artifactMedia, mediaUrl, mergeMedia, prBodyMedia, servablePath, type PrMedia } from '../media/media.ts';
 import { artifactDir, getArtifact } from '../artifacts/store.ts';
 import path from 'node:path';
 import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
+import { CardText, HEADLINE_MAX } from './card-text.ts';
+import { deleteSnooze, expireSnoozes, getSnooze, saveSnooze, snoozesFor, splitSnoozed, validUntil, wakeSession } from './snooze.ts';
 
 /**
  * "Needs you": the right column of the Workspace agent tab. Rebuilt whenever the fleet changes (debounced) and every
@@ -41,6 +46,17 @@ import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
  *
  * Dismissals are stored with a fingerprint (the PR's head state, the reply's text), so the same thing stays dismissed
  * but a new turn or a new PR state shows again.
+ *
+ * Kept current (card-targets.ts): every card's tab and pane are checked against the live fleet whenever the list is
+ * built, served, or the fleet changes, so a card follows a reopened Session and opens a closed one's transcript instead
+ * of a pane that is gone. A delivered outcome whose Session closed as done (`closeReady`) leaves. The list is rebuilt
+ * when you message a Session (`onActed`), when a card's agent writes to its transcript (`messages`), and on any fleet
+ * change (a turn end, a prompt answered in the terminal, a tab closing or reopening, a report).
+ *
+ * Snoozed (snooze.ts, `POST /attention/snooze`): a snoozed card is left out of the list (so out of badges and pushes)
+ * and published as the event's `snoozed` list instead, until its time is up or the thing behind it changes. The same
+ * re-evaluation hooks wake it early: messaging its Session (`onActed`), its Session reporting (`reported`), and a
+ * rebuild that finds a new question, delivery or PR state.
  */
 
 const run = promisify(execFile);
@@ -51,9 +67,16 @@ db.exec(`
     id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, json TEXT NOT NULL, at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS attention_dismissed (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS attention_settled (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, json TEXT NOT NULL, at INTEGER NOT NULL);
 `);
 
 const prCache = new Map<string, { at: number; pr: AttentionPr | null }>();
+/** The `gh pr view` running for each PR, so a burst of reads (cards coming into view on two apps) makes one call. */
+const prInflight = new Map<string, Promise<AttentionPr | null>>();
+/** How fresh a card's PR is when it comes into view (`GET /attention/pr-status?id=`). */
+export const PR_STATUS_MAX_AGE_MS = 15_000;
+/** How long a "✓ Merged" / "Closed" card stays if you never dismiss it. */
+const SETTLED_TTL_MS = 24 * 60 * 60_000;
 
 /**
  * Idea cards (ideas/pipeline.ts): "Needs you" for ideas, which belong to no Workspace. They are published by the
@@ -83,6 +106,8 @@ const ASK: Record<'blocked' | 'pr' | 'done', string> = {
 };
 
 function situation(kind: keyof typeof ASK, key: string, context: string, onReady: () => void): string | null {
+  // v2: short, decision-first situations (≤ 140 chars); the longer v1 texts are written again.
+  key = `v2|${key}`;
   const hit = situations.get(key);
   if (hit && hit !== 'pending') return hit;
   if (hit === 'pending') return null;
@@ -92,7 +117,7 @@ function situation(kind: keyof typeof ASK, key: string, context: string, onReady
     try {
       const q = query({
         prompt:
-          `Write the situation for a "Needs you" card about a coding agent. Exactly two short sentences in plain words, like texting a smart friend: ${ASK[kind]} Keep names, files and PR numbers exact. Use only what the context says. No preamble, no markdown, no lists.\n\n` +
+          `Write the situation for a "Needs you" card about a coding agent, read by a busy person deciding what to do. One or two short sentences in plain words, ${HEADLINE_MAX} characters at most in all, like texting a smart friend: ${ASK[kind]} Name a PR by its number; no commit hashes, branch names, file paths, IDs or tool names unless the user needs them to decide. Use only what the context says. No preamble, no markdown, no lists.\n\n` +
           context,
         options: { model: 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [], env: headlessEnv() },
       });
@@ -135,12 +160,24 @@ const prMediaCache = new Map<string, PrMedia[]>();
 /** The QA media a PR's body shows (empty until `prInfo` has read it). */
 export const prMedia = (url: string): PrMedia[] => prMediaCache.get(url) ?? [];
 
-export async function prInfo(url: string): Promise<AttentionPr | null> {
+/**
+ * A PR's status from `gh pr view`, cached: at most `maxAgeMs` old (90 s for the feed; `PR_STATUS_MAX_AGE_MS` when a
+ * card comes into view). Concurrent reads of one PR share one `gh` call.
+ */
+export async function prInfo(url: string, maxAgeMs = PR_TTL_MS): Promise<AttentionPr | null> {
   const hit = prCache.get(url);
-  if (hit && Date.now() - hit.at < PR_TTL_MS) return hit.pr;
+  if (hit && Date.now() - hit.at < maxAgeMs) return hit.pr;
+  const running = prInflight.get(url);
+  if (running) return running;
+  const read = readPr(url).finally(() => prInflight.delete(url));
+  prInflight.set(url, read);
+  return read;
+}
+
+async function readPr(url: string): Promise<AttentionPr | null> {
   let pr: AttentionPr | null = null;
   try {
-    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRepository,headRepositoryOwner,baseRefName,headRefName,updatedAt,body'], {
+    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,headRepository,headRepositoryOwner,baseRefName,headRefName,updatedAt,body'], {
       timeout: 15_000,
       env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' },
     });
@@ -164,6 +201,8 @@ export async function prInfo(url: string): Promise<AttentionPr | null> {
       checks: checks.length ? (failing ? 'failing' : pending ? 'pending' : 'passing') : null,
       reviewDecision: j.reviewDecision || null,
       mergeable: j.mergeable === 'MERGEABLE' ? true : j.mergeable === 'CONFLICTING' ? false : null,
+      mergeState: typeof j.mergeStateStatus === 'string' && j.mergeStateStatus ? j.mergeStateStatus : null,
+      readAt: Date.now(),
       base: j.baseRefName ?? null,
       head: j.headRefName ?? null,
       checkCounts: checks.length ? { passing: checks.length - failingCount - pendingCount, failing: failingCount, pending: pendingCount } : null,
@@ -218,6 +257,20 @@ export async function mergePr(ref: string, cwd?: string): Promise<{ merged: bool
   }
 }
 
+/**
+ * A refused or failed card Merge, as `POST /attention/merge` answers it (`AttentionMergeError`): one plain line, `gh`'s
+ * own words for Details, and the card with its PR read again.
+ */
+export class MergeError extends Error {
+  detail: string | null;
+  item: AttentionItem | null;
+  constructor(message: string, detail: string | null, item: AttentionItem | null) {
+    super(message);
+    this.detail = detail;
+    this.item = item;
+  }
+}
+
 function foreignReason(url: string, scope: ReadonlySet<string>): string {
   const mine = scope.size ? [...scope].join(' or ') : 'unknown (no GitHub remote)';
   return `Refused: ${url} is in ${prRepo(url) ?? 'another repo'}, not this Workspace's repo (${mine}). Merge it from its own Workspace.`;
@@ -242,6 +295,10 @@ export class Attention {
   private last = new Map<string, string>();
   private timer: NodeJS.Timeout | null = null;
   private items = new Map<string, AttentionItem[]>();
+  /** Each Workspace's snoozed cards (snooze.ts), soonest to wake first. */
+  private snoozedItems = new Map<string, AttentionItem[]>();
+  /** Rebuilds when the next snooze is up, so a card wakes on time rather than on the next minute tick. */
+  private wakeTimer: NodeJS.Timeout | null = null;
   /**
    * An agent chat's messages, by pane (`agent:<workspaceId>` for the headless Workspace agent): set by routes.ts so a
    * chat card can find the message it links back to (`ChatAnchor.messageId`).
@@ -249,6 +306,8 @@ export class Attention {
   chatMessages: ((paneId: string) => Promise<ChatMessage[]>) | null = null;
   /** Whether each Orchestrator had an open PR at the last rebuild (for `phase`, which the fleet engine reads synchronously). */
   private openPr = new Map<string, boolean>();
+  /** Each card's headline and check line (card-text.ts); a written headline landing rebuilds. */
+  private cardText = new CardText(() => this.soon());
 
   /** A Project's phase for `/state` (Fleet calls this on every snapshot). */
   phase(o: Orchestrator) {
@@ -261,7 +320,16 @@ export class Attention {
     this.prompts = prompts;
     this.emit = emit;
     fleet.on('event', (ev: ServerEvent) => {
+      if (ev.type === 'state' || ev.type === 'state-patch') this.retargetAll();
       if (ev.type === 'state' || ev.type === 'state-patch' || ev.type === 'workspace-agent' || ev.type === 'request' || ev.type === 'plan') this.soon();
+      // A card's agent said something (a commit, a push, a PR, an answer): its card may have changed.
+      if (ev.type === 'messages' && ev.paneIds.some((p) => this.cardPanes.has(p))) this.soon();
+    });
+    // You (or the Workspace agent) sent a Session something: its cards wait for its next turn, now rather than later.
+    onActed((orchestratorId) => {
+      // Messaging a Session wakes its snoozed cards: they come back with its next turn.
+      wakeSession(orchestratorId);
+      this.soon();
     });
     fleet.on('agent-status', (e: { orchestrator: Orchestrator; agent: Agent; from: AgentStatus; to: AgentStatus }) => this.onStatus(e));
     setInterval(() => this.soon(), 60_000);
@@ -269,8 +337,120 @@ export class Attention {
     this.soon();
   }
 
+  /** The list as served: each card's tab and pane checked against the fleet right now, not as of the last rebuild. */
   list(workspaceId: string): AttentionItem[] {
-    return this.items.get(workspaceId) ?? [];
+    const items = this.items.get(workspaceId) ?? [];
+    const src = this.targets(workspaceId);
+    return items.map((i) => retarget(i, src));
+  }
+
+  /** Lead and Worker panes of the cards up now: a transcript change in one of them re-evaluates "Needs you". */
+  private cardPanes = new Set<string>();
+
+  /** What `card-targets.ts` checks a Workspace's cards against: its live tabs, the closed-tab archive and the ledger. */
+  private targets(workspaceId: string): TargetSources {
+    const ws = this.fleet.state.workspaces.find((w) => w.id === workspaceId);
+    return { orchestrators: ws?.orchestrators ?? [], closedTab, request: getRequest };
+  }
+
+  /**
+   * The fleet changed (a tab closed or reopened): re-point every card at once and push the lists that changed, without
+   * waiting for the slower rebuild (PR reads, summaries) that follows.
+   */
+  private retargetAll() {
+    for (const [wsId, items] of this.items) {
+      const src = this.targets(wsId);
+      const next = items.map((i) => retarget(i, src));
+      if (next.every((i, n) => i === items[n])) continue;
+      this.items.set(wsId, next);
+      this.publish(wsId, next);
+    }
+  }
+
+  private publish(workspaceId: string, items: AttentionItem[], quiet: string[] = []) {
+    // Snoozed cards' panes count too: a transcript change in one of them may wake it.
+    const all = [...this.items.values(), ...this.snoozedItems.values()].flat();
+    this.cardPanes = new Set(all.flatMap((i) => (i.paneId ? [i.paneId] : [])));
+    for (const o of this.fleet.orchestrators()) if (all.some((i) => i.orchestratorId === o.id)) this.cardPanes.add(o.leadPaneId);
+    const snoozed = this.snoozedItems.get(workspaceId) ?? [];
+    const json = JSON.stringify({ items, snoozed });
+    if (this.last.get(workspaceId) === json) return;
+    this.last.set(workspaceId, json);
+    this.emit({ type: 'attention', workspaceId, items, snoozed, ...(quiet.length ? { quiet } : {}) });
+  }
+
+  /** A Workspace's snoozed cards (`GET /workspaces/:id/attention/snoozed`), retargeted like the list. */
+  listSnoozed(workspaceId: string): AttentionItem[] {
+    const src = this.targets(workspaceId);
+    return (this.snoozedItems.get(workspaceId) ?? []).map((i) => retarget(i, src));
+  }
+
+  /**
+   * `POST /attention/snooze {id, until}`: hide a card until `until`. A card already snoozed gets the new time. It leaves
+   * the list (and is pushed) at once.
+   */
+  snooze(id: string, until: number): { until: number; at: number } {
+    const bad = validUntil(until);
+    if (bad) throw new OutcomeError(400, bad);
+    for (const [ws, list] of this.items) {
+      const item = list.find((i) => i.id === id);
+      if (!item) continue;
+      const snooze = saveSnooze(item, until);
+      this.items.set(ws, list.filter((i) => i.id !== id));
+      const snoozed = [...(this.snoozedItems.get(ws) ?? []), { ...item, snooze }].sort((a, b) => a.snooze!.until - b.snooze!.until);
+      this.snoozedItems.set(ws, snoozed);
+      this.publish(ws, this.items.get(ws)!);
+      this.armWake();
+      return snooze;
+    }
+    for (const [ws, list] of this.snoozedItems) {
+      const item = list.find((i) => i.id === id);
+      if (!item) continue;
+      const { snooze: _old, ...plain } = item;
+      const snooze = saveSnooze(plain, until, getSnooze(id)?.at ?? Date.now());
+      this.snoozedItems.set(ws, list.map((i) => (i.id === id ? { ...i, snooze } : i)).sort((a, b) => a.snooze!.until - b.snooze!.until));
+      this.publish(ws, this.items.get(ws) ?? []);
+      this.armWake();
+      return snooze;
+    }
+    throw new OutcomeError(404, 'no such item');
+  }
+
+  /** `POST /attention/unsnooze {id}`: bring a snoozed card back now, without a notification (you asked for it). */
+  unsnooze(id: string): boolean {
+    const had = deleteSnooze(id);
+    for (const [ws, list] of this.snoozedItems) {
+      const item = list.find((i) => i.id === id);
+      if (!item) continue;
+      const { snooze: _s, ...plain } = item;
+      this.snoozedItems.set(ws, list.filter((i) => i.id !== id));
+      const next = [...(this.items.get(ws) ?? []), plain];
+      this.items.set(ws, next);
+      this.publish(ws, next, [id]);
+      this.soon();
+      return true;
+    }
+    if (had) this.soon();
+    return had;
+  }
+
+  /** A Session reported (`/mcp/report`): its snoozed cards wake, since what's behind them moved. */
+  reported(orchestratorId: string) {
+    if (wakeSession(orchestratorId).length) this.soon();
+  }
+
+  /** Rebuild when the soonest snooze is up. */
+  private armWake() {
+    if (this.wakeTimer) clearTimeout(this.wakeTimer);
+    this.wakeTimer = null;
+    const next = Math.min(...[...this.snoozedItems.values()].flat().map((i) => i.snooze?.until ?? Infinity));
+    if (!Number.isFinite(next)) return;
+    // Capped so a long snooze re-arms instead of overflowing setTimeout (and the minute tick covers it anyway).
+    this.wakeTimer = setTimeout(() => {
+      this.wakeTimer = null;
+      this.soon();
+    }, Math.min(Math.max(next - Date.now(), 0) + 50, 60 * 60_000));
+    this.wakeTimer.unref?.();
   }
 
   soon() {
@@ -408,6 +588,15 @@ export class Attention {
       if (!item) continue;
       db.prepare(`INSERT OR REPLACE INTO attention_dismissed (id, fingerprint, at) VALUES (?, ?, ?)`).run(id, this.fingerprint(item), Date.now());
       if (item.kind === 'done') db.prepare(`DELETE FROM attention_done WHERE id = ?`).run(id);
+      db.prepare(`DELETE FROM attention_settled WHERE id = ?`).run(id);
+      deleteSnooze(id);
+      // Gone from the list now, not on the next rebuild (which may wait on `gh`).
+      const ws = [...this.items.entries()].find(([, l]) => l.includes(item))?.[0];
+      if (ws) {
+        const next = this.items.get(ws)!.filter((i) => i.id !== id);
+        this.items.set(ws, next);
+        this.publish(ws, next);
+      }
       this.soon();
       return true;
     }
@@ -424,28 +613,140 @@ export class Attention {
    * Session auto-closes as any merged one does.
    */
   async merge(id: string, url?: string | null): Promise<string> {
-    const item = [...this.items.values()].flat().find((i) => i.id === id);
-    if (!item?.pr) throw new Error('not a PR item');
+    const item = this.find(id);
+    if (!item?.pr) throw new MergeError('This card has no PR to merge.', null, null);
     const prUrl = item.pr.url;
-    if (url && url !== prUrl) throw new Error(`That card's PR is ${prUrl}, not ${url}.`);
-    const ws = [...this.items.entries()].find(([, list]) => list.includes(item))?.[0];
-    const root = this.fleet.state.workspaces.find((w) => w.id === ws)?.root ?? null;
+    if (url && url !== prUrl) throw new MergeError("This card's PR changed. Look at it again before merging.", `That card's PR is ${prUrl}, not ${url}.`, item);
+    const root = this.fleet.state.workspaces.find((w) => w.id === item.workspaceId)?.root ?? null;
     const scope = await workspaceRepos(root);
-    if (!prInScope(prUrl, scope)) throw new Error(foreignReason(prUrl, scope));
-    prCache.delete(prUrl);
-    const pr = await prInfo(prUrl);
-    if (!pr) throw new Error('gh could not read that PR.');
+    if (!prInScope(prUrl, scope)) throw new MergeError("Can't merge: that PR isn't in this Workspace's repo.", foreignReason(prUrl, scope), item);
+    const pr = await prInfo(prUrl, 0);
+    if (pr) this.applyPr(pr);
+    if (!pr) throw new MergeError(friendlyMergeError(null, ''), 'gh could not read that PR.', this.find(id));
     if (pr.state === 'merged') {
       this.resolveMerged(item, pr);
       return 'already merged';
     }
-    const blocker = mergeBlocker(pr);
-    if (blocker) throw new Error(`It can't be merged: ${blocker}.`);
+    if (mergeBlocker(pr)) throw new MergeError(friendlyMergeError(pr, ''), null, this.find(id));
     const method = process.env.SHEPHRD_MERGE_METHOD ?? 'squash';
-    const { stdout, stderr } = await run('gh', ['pr', 'merge', prUrl, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
+    let out: { stdout: string; stderr: string };
+    try {
+      out = await run('gh', ['pr', 'merge', prUrl, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
+    } catch (err) {
+      // Read it again at once: the card shows what is true now (conflicts, merged elsewhere), not what it showed.
+      const e = err as Error & { stderr?: string };
+      const raw = `${e.stderr || ''}\n${e.message}`.trim();
+      const fresh = await prInfo(prUrl, 0);
+      if (fresh) this.applyPr(fresh);
+      if (fresh?.state === 'merged') {
+        this.resolveMerged(item, fresh);
+        return 'already merged';
+      }
+      throw new MergeError(friendlyMergeError(fresh, raw), mergeDetail(raw), this.find(id));
+    }
+    this.mergedHere.add(prUrl);
     prCache.delete(prUrl);
     this.resolveMerged(item, pr);
-    return (stdout || stderr).trim();
+    return (out.stdout || out.stderr).trim();
+  }
+
+  /** PRs merged from a card here: their cards just go, with no "✓ Merged" card left to dismiss. */
+  private mergedHere = new Set<string>();
+
+  /** A card by id, from the lists as last built (not retargeted). */
+  private find(id: string): AttentionItem | null {
+    for (const list of this.items.values()) {
+      const hit = list.find((i) => i.id === id);
+      if (hit) return retarget(hit, this.targets(hit.workspaceId));
+    }
+    return null;
+  }
+
+  /**
+   * `GET /attention/pr-status?id=`: a card came into view (or the app came to the front). Its PR is read again when the
+   * last read is older than `PR_STATUS_MAX_AGE_MS` (one `gh` call per PR however many apps ask), every card with that
+   * PR is updated, and the lists that changed are pushed. Refused for a PR outside the Workspace's repo.
+   */
+  async prStatus(id: string, maxAgeMs = PR_STATUS_MAX_AGE_MS): Promise<AttentionItem> {
+    const item = this.find(id);
+    if (!item) throw new OutcomeError(404, 'no such item');
+    if (!item.pr) throw new OutcomeError(400, 'this card has no PR');
+    const root = this.fleet.state.workspaces.find((w) => w.id === item.workspaceId)?.root ?? null;
+    const scope = await workspaceRepos(root);
+    if (!prInScope(item.pr.url, scope)) throw new OutcomeError(403, foreignReason(item.pr.url, scope));
+    const pr = await prInfo(item.pr.url, maxAgeMs);
+    if (pr) this.applyPr(pr);
+    return this.find(id) ?? item;
+  }
+
+  /**
+   * Put a fresh read of a PR on every card that carries it, and push the lists that changed. A card whose PR just
+   * merged or closed (and wasn't merged from a card here) is kept as a "✓ Merged" / "Closed" card until dismissed.
+   */
+  private applyPr(pr: AttentionPr) {
+    for (const [wsId, list] of this.items) {
+      let changed = false;
+      const next = list.map((i) => {
+        if (i.pr?.url !== pr.url || JSON.stringify({ ...i.pr, readAt: 0 }) === JSON.stringify({ ...pr, readAt: 0 })) return i;
+        changed = true;
+        const updated = gateMerge({ ...i, pr, actions: [...i.actions] });
+        if (settled(pr) && !settled(i.pr)) this.settle(updated);
+        return updated;
+      });
+      if (!changed) continue;
+      this.items.set(wsId, next);
+      this.publish(wsId, next);
+    }
+  }
+
+  /** Keep a card whose PR merged or closed elsewhere, so it can say so and be dismissed (`attention_settled`). */
+  private settle(item: AttentionItem) {
+    if (!item.pr || this.mergedHere.has(item.pr.url)) return;
+    db.prepare(`INSERT OR REPLACE INTO attention_settled (id, workspace_id, json, at) VALUES (?, ?, ?, ?)`).run(item.id, item.workspaceId, JSON.stringify(item), Date.now());
+  }
+
+  /**
+   * `POST /attention/fix`: "Fix conflicts" / "Fix checks" on a card. Its live Session is sent `fixPrompt`; a closed one
+   * is reopened (same agent conversation, same worktree) and gets it once its agent is ready. Refused when the PR is
+   * merged or closed, outside the Workspace's repo, or the card has no Session.
+   */
+  async fix(id: string, problem: AttentionFixProblem): Promise<AttentionFixResult> {
+    const item = this.find(id);
+    if (!item) throw new OutcomeError(404, 'no such item');
+    if (!item.pr) throw new OutcomeError(400, 'this card has no PR');
+    const root = this.fleet.state.workspaces.find((w) => w.id === item.workspaceId)?.root ?? null;
+    const scope = await workspaceRepos(root);
+    if (!prInScope(item.pr.url, scope)) throw new OutcomeError(403, foreignReason(item.pr.url, scope));
+    const pr = (await prInfo(item.pr.url, PR_STATUS_MAX_AGE_MS)) ?? item.pr;
+    if (settled(pr)) throw new OutcomeError(409, `The PR is already ${pr.state}.`);
+    const prompt = fixPrompt(problem, pr);
+    const t = retarget(item, this.targets(item.workspaceId));
+    const o = t.orchestratorId ? this.fleet.orchestrators().find((x) => x.id === t.orchestratorId) : undefined;
+    const what = problem === 'conflicts' ? 'resolve the conflicts on' : 'fix the failing checks on';
+    if (o) {
+      await sendToSession(o, prompt, null);
+      this.agents.get(item.workspaceId).report(`The user asked ${o.name} to ${what} ${pr.url} from the Needs-you card.`);
+      this.soon();
+      return { ok: true, sentTo: o.id, reopened: false };
+    }
+    if (!t.closedId) throw new OutcomeError(409, 'This card has no Session to send it to.');
+    const out = await reopenSession(this.fleet, t.closedId);
+    deliverWhenReady(out.paneId, systemTurn('from the Workspace agent', prompt));
+    markActed(out.tabId);
+    this.agents.get(item.workspaceId).report(`The user reopened a closed Session (now tab ${out.tabId}) to ${what} ${pr.url} from the Needs-you card.`);
+    this.soon();
+    return { ok: true, sentTo: out.tabId, reopened: true };
+  }
+
+  /**
+   * Dismiss a card whose PR is merged or closed: the phone's Dismiss (`POST /attention/pr-dismiss`). Any other card is
+   * refused, so the LAN can clear finished PRs and nothing else; the Mac's Dismiss is `/attention/dismiss`.
+   */
+  dismissSettled(id: string): boolean {
+    const item = this.find(id);
+    if (!item) return false;
+    if (!settled(item.pr)) throw new OutcomeError(400, 'only a merged or closed PR card can be dismissed here');
+    return this.dismiss(id);
   }
 
   /** A chat card whose PR was just merged from it: acknowledge the answer, or answer the decision with its merge choice. */
@@ -565,7 +866,8 @@ export class Attention {
     const owner = (r: RequestRecord) => {
       const pane = r.chat!.anchor.paneId;
       const o = pane.startsWith('agent:') ? undefined : orchestrators.find((x) => x.leadPaneId === pane);
-      return { orchestratorId: o?.id ?? null, paneId: o?.leadPaneId ?? null };
+      // Its tab is gone: keep the tab it was asked in, which card-targets.ts follows (reopened) or points at its transcript.
+      return { orchestratorId: o?.id ?? r.chat!.anchor.orchestratorId ?? null, paneId: o?.leadPaneId ?? null };
     };
     const out = pending
       .filter((r) => r.chat?.kind === 'answer')
@@ -619,6 +921,21 @@ export class Attention {
   private async rebuild() {
     let phasesChanged = false;
     for (const ws of this.fleet.state.workspaces) {
+      // One Workspace failing (a gh hiccup, a bad row) must not leave every other Workspace's cards stale.
+      try {
+        if (await this.rebuildWorkspace(ws)) phasesChanged = true;
+      } catch (err) {
+        console.error(`[attention] rebuild ${ws.id} failed:`, (err as Error).message);
+      }
+    }
+    if (phasesChanged) this.fleet.publishStateSoon();
+  }
+
+  /** One Workspace's cards. Returns whether any of its Projects changed phase. */
+  private async rebuildWorkspace(ws: Fleet['state']['workspaces'][number]): Promise<boolean> {
+    let phasesChanged = false;
+    const targets = this.targets(ws.id);
+    {
       const items: AttentionItem[] = [];
       // Phase first: it decides which of a Project's cards belong here at all.
       const phase = new Map<string, ReturnType<typeof phaseOf>>();
@@ -679,6 +996,7 @@ export class Attention {
           kind: 'blocked',
           title: prompt?.question ? `${who}: ${prompt.question}` : `${who} is waiting on you`,
           summary: written ?? fallback,
+          headline: written,
           at: lead?.lastActivityAt ?? Date.now(),
           orchestratorId: o.id,
           paneId: blockedPane,
@@ -718,6 +1036,7 @@ export class Attention {
           workspaceId: ws.id,
           kind: 'pr',
           title: `Review ${req ? req.text : pr.title}`,
+          headline: reply,
           summary: reply ?? `${pr.state === 'draft' ? 'Draft' : 'Open'} · checks ${pr.checks ?? 'none'} · ${pr.reviewDecision ? pr.reviewDecision.toLowerCase().replace(/_/g, ' ') : 'not reviewed yet'}.`,
           at: src.at,
           orchestratorId: o?.id ?? null,
@@ -735,6 +1054,8 @@ export class Attention {
         if (r.chat || !d || !awaitingUser(r) || r.status === 'cancelled') continue;
         const oid = d.orchestratorId ?? r.sessions.at(-1)?.orchestratorId ?? null;
         const o = oid ? ws.orchestrators.find((x) => x.id === oid) : undefined;
+        // Its Session closed as done (an ops result, an answer, an approved plan): delivered work never needs you.
+        if (!o && oid && closeReady(r) && closedForGood(oid, targets)) continue;
         const name = o?.name ?? r.sessions.find((x) => x.orchestratorId === oid)?.label ?? r.text;
         items.push({
           id: `outcome:${r.id}`,
@@ -743,12 +1064,13 @@ export class Attention {
           title: deliveryTitle(d, name),
           summary: d.summary,
           at: d.deliveredAt,
-          orchestratorId: o?.id ?? null,
+          // card-targets.ts follows a reopened Session, or points Open at the closed one's transcript.
+          orchestratorId: o?.id ?? oid,
           paneId: o?.leadPaneId ?? null,
           requestId: r.id,
           pr: null,
           options: [],
-          actions: [...decisionsFor(d), ...(o ? (['open'] as const) : []), 'dismiss'],
+          actions: [...decisionsFor(d), 'open', 'dismiss'],
           delivery: d,
         });
       }
@@ -776,13 +1098,17 @@ export class Attention {
         // A finished Session that has since got blocked is covered by its blocked card; a PR card it opened is merged into this one below.
         if (items.some((i) => i.orchestratorId === item.orchestratorId && (i.kind === 'blocked' || i.kind === 'approval'))) continue;
         const o = item.orchestratorId ? ws.orchestrators.find((x) => x.id === item.orchestratorId) : undefined;
-        if (item.orchestratorId && !o) continue;
+        if (item.orchestratorId && !o) {
+          // Its Session closed: the question went with it (a reopened one asks again on its next turn).
+          if (closedForGood(item.orchestratorId, targets)) db.prepare(`DELETE FROM attention_done WHERE id = ?`).run(item.id);
+          continue;
+        }
         if (!shows(item.orchestratorId)) continue;
         const pr = o ? await this.prFor(o) : null;
         if (o) {
           const raw = item.summary;
           const written = situation('done', `done|${item.id}|${raw.length}|${raw.slice(0, 40)}`, `${await this.contextFor(o, o.leadPaneId, 'none')}\n\nIts closing reply: ${raw}${pr ? `\nOpen PR: ${pr.repo}#${pr.number} "${pr.title}", checks ${pr.checks ?? 'none'}` : ''}`, () => this.soon());
-          item = { ...item, summary: written ?? summarise(raw, 300) };
+          item = { ...item, summary: written ?? summarise(raw, 300), headline: written };
         }
         if (pr) {
           item.pr = pr;
@@ -794,22 +1120,45 @@ export class Attention {
         items.push(item);
       }
 
+      // A card whose PR merged or closed since the last build (outside a card's Merge) stays as "✓ Merged" / "Closed".
+      for (const p of this.items.get(ws.id) ?? []) {
+        if (!p.pr || settled(p.pr) || items.some((i) => i.id === p.id && i.pr?.url === p.pr!.url)) continue;
+        const fresh = await prInfo(p.pr.url);
+        if (fresh && settled(fresh)) this.settle(gateMerge({ ...p, pr: fresh, actions: [...p.actions] }));
+      }
+      db.prepare(`DELETE FROM attention_settled WHERE workspace_id = ? AND at < ?`).run(ws.id, Date.now() - SETTLED_TTL_MS);
+      for (const row of db.prepare(`SELECT json FROM attention_settled WHERE workspace_id = ?`).all(ws.id) as { json: string }[]) {
+        const kept = JSON.parse(row.json) as AttentionItem;
+        const at = items.findIndex((i) => i.id === kept.id);
+        // The live card wins while it still has a PR (a reopened PR, a new question); else the kept one takes its place.
+        if (at >= 0 && items[at]!.pr) continue;
+        if (at >= 0) items.splice(at, 1, kept);
+        else items.push(kept);
+      }
+
       for (const item of items) {
         // Every card with a PR: Merge when it can be merged, else the reason (merge-gate.ts).
         gateMerge(item);
         const media = this.mediaFor(item, ws.orchestrators);
         if (media.length) item.media = media;
+        // The card's two short lines and its "⚠ Check" line (card-text.ts). A blocked / PR / done card's situation is
+        // already short (or still being written): no second model call for it.
+        this.cardText.apply(item, { generate: item.kind !== 'blocked' && item.kind !== 'pr' && item.kind !== 'done' });
       }
 
       const order = { approval: 0, blocked: 1, plan: 2, ops: 2, pr: 3, answer: 4, done: 5 } as const;
-      if (phasesChanged) this.fleet.publishStateSoon();
-      const visible = items.filter((i) => !this.dismissed(i)).sort((a, b) => order[a.kind] - order[b.kind] || b.at - a.at);
-      const json = JSON.stringify(visible);
+      const listed = items
+        .filter((i) => !this.dismissed(i))
+        .map((i) => retarget(i, targets))
+        .sort((a, b) => order[a.kind] - order[b.kind] || b.at - a.at);
+      // Snoozed cards (snooze.ts) leave the list until their time is up or they change; the rest show.
+      expireSnoozes();
+      const { visible, snoozed } = splitSnoozed(listed, snoozesFor(ws.id));
       this.items.set(ws.id, visible);
-      if (this.last.get(ws.id) !== json) {
-        this.last.set(ws.id, json);
-        this.emit({ type: 'attention', workspaceId: ws.id, items: visible });
-      }
+      this.snoozedItems.set(ws.id, snoozed);
+      this.publish(ws.id, visible);
+      this.armWake();
     }
+    return phasesChanged;
   }
 }

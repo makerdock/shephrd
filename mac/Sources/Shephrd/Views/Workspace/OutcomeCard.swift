@@ -6,7 +6,8 @@ import SwiftUI
 /// - plan: "Review plan" with the plan one click away (the artifact viewer), Approve / Request changes;
 /// - ops: "Needs you to act" with the exact step to run, or the result link, each with a copy button, Done / Retry;
 /// - answer: the answer itself, Got it (archives it).
-/// `OutcomeDetail` goes in the card's body, `OutcomeActions` in its footer.
+/// `OutcomeDetail` goes in the card's body, `OutcomeActions` in its footer. The delivery's `details` and a file `path`
+/// are not here: they sit under the card's collapsed Details (`CardDetailsDisclosure`, CardDetails.swift).
 struct OutcomeDetail: View {
     @Environment(AppStore.self) private var store
     var delivery: OutcomeDelivery
@@ -19,14 +20,8 @@ struct OutcomeDetail: View {
             if let link = delivery.link {
                 CopyBlock(label: delivery.outcome == .ops ? "Result" : "Link", text: link, mono: false, url: URL(string: link))
             }
-            if let details = delivery.details {
-                Text(details).font(Theme.font(12)).foregroundStyle(Theme.text)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             if let id = delivery.artifactId {
                 ArtifactLinkRow(id: id, title: store.artifact(id)?.title, verb: delivery.outcome == .plan ? "Open the plan" : "Open the report")
-            } else if let path = delivery.path {
-                Text(path).font(Theme.mono(11.5)).foregroundStyle(Theme.textFaint).lineLimit(2).truncationMode(.middle)
             }
         }
     }
@@ -147,12 +142,12 @@ struct OutcomeActions: View {
                 HStack(spacing: 8) {
                     if item.chat != nil {
                         ShowInChatButton(item: item)
-                    } else if item.orchestratorId != nil {
+                    } else if store.canOpenSession(item) {
                         Button { store.openAttention(item) } label: {
                             Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).foregroundStyle(Theme.text)
                         }
                         .buttonStyle(.plain)
-                        .help("Open its tab")
+                        .help(store.openLabel(item))
                     }
                     Spacer()
                     if decisions.count > 1, let second = decisions.last {

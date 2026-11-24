@@ -44,12 +44,27 @@ struct ChatMedia: Hashable, Identifiable, Sendable {
         return AttentionMedia(kind: kind, url: "/api/media?path=" + q, caption: caption)
     }
 
-    /// The small caption under the thumbnail: the alt text, else the path (home as `~`) or the URL.
+    /// The path the agent wrote, when the server swapped it for its stored copy: the `from` of a
+    /// `/api/media?path=<stored>&from=<original>` URL (server/src/media/chat-media.ts). Nil otherwise.
+    var originalPath: String? {
+        guard src.hasPrefix("/api/media?") || src.hasPrefix("api/media?") else { return nil }
+        return URLComponents(string: src)?.queryItems?.first { $0.name == "from" }?.value
+    }
+
+    /// The small caption under the thumbnail: the alt text, else the path as the agent wrote it (home as `~`) or the URL.
     var caption: String {
         if !alt.isEmpty { return alt }
-        guard let p = localPath else { return src }
+        guard let p = originalPath.map({ ($0 as NSString).expandingTildeInPath }) ?? localPath else { return src }
         let home = NSHomeDirectory()
         return p.hasPrefix(home + "/") ? "~" + p.dropFirst(home.count) : p
+    }
+
+    /// The file name, for the "no longer available" placeholder: of the original path, else the file or URL.
+    var fileName: String {
+        if let p = originalPath ?? localPath { return (p as NSString).lastPathComponent }
+        let path = URLComponents(string: src)?.path ?? src
+        let name = (path as NSString).lastPathComponent
+        return name.isEmpty ? src : name
     }
 }
 

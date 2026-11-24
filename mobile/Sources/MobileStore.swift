@@ -44,6 +44,8 @@ final class MobileStore {
     var pendingLink: PairLink?
     /// "Needs you" by Workspace id, as the Mac's card has it (`GET …/attention` once per Workspace, then `attention` events).
     private(set) var attention: [String: [AttentionItem]] = [:]
+    /// Snoozed cards by Workspace id (SSE `attention` `snoozed`, `GET …/attention/snoozed`), soonest to wake first.
+    private(set) var snoozed: [String: [AttentionItem]] = [:]
     @ObservationIgnored private var loadingAttention = Set<String>()
     /// Where the inbox asked to go: the project page switches to `mode` and the Todo list scrolls to the Session. Cleared
     /// by whichever view acts on it.
@@ -65,6 +67,12 @@ final class MobileStore {
     private(set) var savingSecrets: Set<String> = []
     /// A card's Merge after its confirm tap, by PR URL (a PR can be on more than one card): merging, merged, or the error.
     private(set) var merges: [String: CardMerge] = [:]
+    /// A refused or failed merge's plain line and `gh`'s words (Details only), by PR URL.
+    private(set) var mergeFailures: [String: CardMergeFailure] = [:]
+    /// Cards whose "Fix conflicts" / "Fix checks" is being sent, by card id.
+    private(set) var fixing: Set<String> = []
+    /// When each card last asked for its PR's live status, by card id (at most every few seconds).
+    @ObservationIgnored private var prStatusAskedAt: [String: Date] = [:]
     /// Each project's standup by Workspace id (the Overview page: `GET /api/standups`, then `standups` events).
     private(set) var standups: [String: Standup] = [:]
     /// A `GET /api/standups` is in flight.
@@ -173,6 +181,7 @@ final class MobileStore {
         sessionPanes = [:]
         decisionPicks = [:]
         attention = [:]
+        snoozed = [:]
         loadingAttention = []
         standups = [:]
         loadingStandups = false
@@ -281,8 +290,9 @@ final class MobileStore {
         case .statePatch(let patches, let updatedAt):
             // Only the changed fields of the Workspaces that changed (the Mac's `state-patch`); a whole state comes first.
             if let current = state { setState(current.applying(patches, updatedAt: updatedAt)) }
-        case .attention(let workspaceId, let items):
+        case .attention(let workspaceId, let items, let snoozedItems):
             attention[workspaceId] = items
+            if let snoozedItems { snoozed[workspaceId] = snoozedItems }
         case .standups(let workspaceId, let list):
             standups[workspaceId] = list.first
         case .workspaceAgent(let a):
@@ -387,7 +397,41 @@ final class MobileStore {
                 guard self?.isCurrent(client) == true else { return }
                 self?.loadingAttention.remove(id)
                 if let items { self?.attention[id] = items }
+                if let s = try? await client.snoozedAttention(id), self?.isCurrent(client) == true { self?.snoozed[id] = s }
             }
+        }
+    }
+
+    /// Snoozed cards of open Workspaces, soonest to wake first (`workspaceId` narrows it to one).
+    func snoozedItems(_ workspaceId: String? = nil) -> [AttentionItem] {
+        workspaces.filter { workspaceId == nil || $0.id == workspaceId }
+            .flatMap { snoozed[$0.id] ?? [] }
+            .sorted { ($0.snooze?.until ?? 0) < ($1.snooze?.until ?? 0) }
+    }
+
+    /// Snooze a card (`POST /api/attention/snooze`): gone from the deck at once, listed under "Snoozed (n)".
+    func snooze(_ item: AttentionItem, until: Date) async {
+        guard let client else { return }
+        let ms = until.timeIntervalSince1970 * 1000
+        let (beforeItems, beforeSnoozed) = (attention[item.workspaceId], snoozed[item.workspaceId])
+        var s = item
+        s.snooze = AttentionSnooze(until: ms, at: Date().timeIntervalSince1970 * 1000)
+        attention[item.workspaceId]?.removeAll { $0.id == item.id }
+        snoozed[item.workspaceId] = ((snoozed[item.workspaceId] ?? []).filter { $0.id != item.id } + [s]).sorted { ($0.snooze?.until ?? 0) < ($1.snooze?.until ?? 0) }
+        do { _ = try await client.snoozeAttention(id: item.id, until: ms) } catch {
+            if isCurrent(client) { attention[item.workspaceId] = beforeItems; snoozed[item.workspaceId] = beforeSnoozed }
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Bring a snoozed card back now (`POST /api/attention/unsnooze`); the server pushes the list with it.
+    func unsnooze(_ item: AttentionItem) async {
+        guard let client else { return }
+        let before = snoozed[item.workspaceId]
+        snoozed[item.workspaceId]?.removeAll { $0.id == item.id }
+        do { try await client.unsnoozeAttention(id: item.id) } catch {
+            if isCurrent(client) { snoozed[item.workspaceId] = before }
+            self.error = error.localizedDescription
         }
     }
 
@@ -479,21 +523,88 @@ final class MobileStore {
         guard let url = item.pr?.url, merges[url] != .merging else { return }
         guard let client else { merges[url] = .failed("Not connected to your Mac."); return }
         merges[url] = .merging
+        mergeFailures[url] = nil
         do {
             try await client.mergeAttention(id: item.id, url: url)
             merges[url] = .merged
             try? await Task.sleep(for: .seconds(1.5))
             if let items = try? await client.attention(item.workspaceId) { attention[item.workspaceId] = items }
+        } catch let refused as LanClient.MergeRefused {
+            // One plain line on the card, `gh`'s words under Details, and the card as GitHub sees it now: a conflicting
+            // PR shows Fix conflicts, a merged one ✓ Merged, instead of Retry merge.
+            let e = refused.error
+            if let fresh = e.item { replaceAttentionItem(fresh) }
+            if e.item?.prSettled == true {
+                merges[url] = nil
+                return
+            }
+            mergeFailures[url] = CardMergeFailure(message: e.error, detail: e.detail)
+            merges[url] = (e.item.map(\.canMerge) ?? true) ? .failed(e.error) : nil
         } catch LanClient.Failure.http(_, let message) {
-            merges[url] = .failed(message)
+            mergeFailures[url] = CardMergeFailure(message: "Couldn't merge. Try again.", detail: message.isEmpty ? nil : message)
+            merges[url] = .failed("Couldn't merge. Try again.")
         } catch {
-            merges[url] = .failed(error.localizedDescription)
+            mergeFailures[url] = CardMergeFailure(message: "Couldn't reach your Mac. Try again.", detail: error.localizedDescription)
+            merges[url] = .failed("Couldn't reach your Mac. Try again.")
         }
     }
 
     /// Clears a failed merge so the card offers Merge again.
     func clearMerge(_ item: AttentionItem) {
         if let url = item.pr?.url, case .failed? = merges[url] { merges[url] = nil }
+    }
+
+    #if DEBUG
+    /// `-cardFixtures pr-conflicts`: a refused merge on the card, with no server.
+    func showMergeFailure(_ f: CardMergeFailure, for url: String) { mergeFailures[url] = f }
+    #endif
+
+    /// One card as the Mac sent it again (`pr-status`, a merge refusal), in place.
+    func replaceAttentionItem(_ item: AttentionItem) {
+        guard var list = attention[item.workspaceId], let i = list.firstIndex(where: { $0.id == item.id }) else { return }
+        list[i] = item
+        attention[item.workspaceId] = list
+    }
+
+    /// A card with a PR came into view, or the app came to the front: the Mac reads the PR again (a read ≤ 15 s old,
+    /// pushed to every app) and the card shows it. At most every 5 s per card unless `force`.
+    func refreshCardPr(_ item: AttentionItem, force: Bool = false) async {
+        guard let client, item.pr != nil else { return }
+        let now = Date()
+        if !force, let at = prStatusAskedAt[item.id], now.timeIntervalSince(at) < 5 { return }
+        prStatusAskedAt[item.id] = now
+        guard let fresh = try? await client.attentionPrStatus(id: item.id), isCurrent(client) else { return }
+        replaceAttentionItem(fresh)
+        if fresh.prSettled, let url = fresh.pr?.url { mergeFailures[url] = nil }
+    }
+
+    /// "Fix conflicts" / "Fix checks" (`POST /api/attention/fix`): the card's Session is asked to fix its PR; a closed
+    /// one is reopened for it. Returns nil when sent, else the error to show.
+    func fix(_ item: AttentionItem) async -> String? {
+        guard let problem = item.fixProblem else { return nil }
+        guard let client else { return "Not connected to your Mac." }
+        fixing.insert(item.id)
+        defer { fixing.remove(item.id) }
+        do {
+            _ = try await client.fixAttention(id: item.id, problem: problem)
+            return nil
+        } catch LanClient.Failure.http(_, let message) {
+            await refreshCardPr(item, force: true)
+            return message
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Dismiss a "✓ Merged" / "Closed" card (`POST /api/attention/pr-dismiss`; other cards' Dismiss stays on the Mac).
+    func dismissSettled(_ item: AttentionItem) async {
+        guard let client, item.prSettled else { return }
+        let before = attention[item.workspaceId]
+        attention[item.workspaceId]?.removeAll { $0.id == item.id }
+        do { try await client.dismissSettledAttention(id: item.id) } catch {
+            if isCurrent(client) { attention[item.workspaceId] = before }
+            self.error = error.localizedDescription
+        }
     }
 
     /// Opens an artifact by id in the viewer, reading its Workspace's list first when it isn't loaded.

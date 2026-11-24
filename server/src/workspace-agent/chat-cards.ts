@@ -1,5 +1,6 @@
 import type { AttentionItem, ChatAnchor, ChatCard, ChatChoice, ChatMessage, ChatRef, MessageDecision, RequestRecord } from '@shephrd/shared';
 import { OutcomeError } from './outcomes.ts';
+import { readHeadline } from './card-text.ts';
 
 /**
  * Chat cards: the questions the Workspace agent answers and the decisions it asks for in its own chat, tracked like any
@@ -56,6 +57,8 @@ export interface AnswerInput {
 export interface DecisionInput {
   question: string;
   context: string | null;
+  /** The card's short text (`headline`, ≤ 140 chars), when the agent wrote one. */
+  headline: string | null;
   choices: ChatChoice[];
   refs: ChatRef[];
 }
@@ -90,7 +93,7 @@ export function readDecision(body: Record<string, unknown>): DecisionInput {
     else choices.push(choice);
   }
   choices.forEach((c, i) => (c.key = `c${i + 1}`));
-  return { question, context: str(body.context, 1000), choices, refs: readRefs(body.refs) };
+  return { question, context: str(body.context, 1000), headline: readHeadline(body.headline), choices, refs: readRefs(body.refs) };
 }
 
 // ---- Refs ----------------------------------------------------------------------------------
@@ -142,7 +145,7 @@ export function answerRecord(base: RequestRecord, input: AnswerInput, refs: Chat
 /** The ledger request for a decision: in `review` until the user picks. No outcome (no Session delivers it). */
 export function decisionRecord(base: RequestRecord, input: DecisionInput, refs: ChatRef[], anchor: ChatAnchor): RequestRecord {
   base.status = 'review';
-  base.chat = { kind: 'decision', question: input.question, refs, anchor, choices: input.choices, context: input.context, chosen: null };
+  base.chat = { kind: 'decision', question: input.question, refs, anchor, choices: input.choices, context: input.context, headline: input.headline, chosen: null };
   return base;
 }
 
@@ -223,9 +226,12 @@ const TAGGED = /\((?:approval|answer) ask:(req_[\w-]+)\)\s*[—-]\s*([\s\S]*)$/;
  * - an untagged message that is exactly one choice's label or reply ("merge", "Not now.") answers the newest pending
  *   decision that has that choice, among those asked in the chat it was sent to (`paneId`, when given): "merge" to
  *   the Workspace agent never answers a Session's question.
+ * - with `ownWords` (a message typed into a Session's own chat, `paneId` its Lead), any other message answers the
+ *   newest decision that Session asked, as `reply`: you answered it in your own words, so its card goes. The
+ *   Workspace agent's chat never does this: you talk to it about everything.
  * Anything else answers nothing: the agent reads it and can `update_request` the decision itself.
  */
-export function matchReply(text: string, pending: readonly RequestRecord[], paneId?: string): { requestId: string; chosen: string } | null {
+export function matchReply(text: string, pending: readonly RequestRecord[], paneId?: string, ownWords = false): { requestId: string; chosen: string } | null {
   const decisions = pending.filter((r) => r.chat?.kind === 'decision' && pendingChat(r));
   const pick = (r: RequestRecord, said: string): string | null => {
     const n = norm(said);
@@ -242,6 +248,7 @@ export function matchReply(text: string, pending: readonly RequestRecord[], pane
     const key = pick(r, text);
     if (key) return { requestId: r.id, chosen: key };
   }
+  if (ownWords && paneId && !paneId.startsWith('agent:') && newestFirst[0] && text.trim()) return { requestId: newestFirst[0].id, chosen: 'reply' };
   return null;
 }
 

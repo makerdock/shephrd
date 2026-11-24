@@ -5,7 +5,8 @@ import SwiftUI
 /// Needs you is the right panel's own card (`NeedsYouView`: one paged card per Workspace, the same buttons), grouped
 /// under each Workspace's logo and name, in its own scrolling column. Updates are one `ProjectStandupCard` per
 /// Workspace (folder): the project's rolled-up Done / Doing / Needs you / Next, written about the project as a whole;
-/// projects waiting on you first, then the most recent. Its header opens the Workspace agent tab. No horizontal
+/// projects waiting on you first, then the most recent, in a masonry grid (`MasonryLayout`: equal columns, natural
+/// heights, each card in the shortest column). Its header opens the Workspace agent tab. No horizontal
 /// carousel (it replaced the PR #15 card strip, docs/screens/overview/).
 ///
 /// The two columns are a `ChatDetailSplit` (the Workspace agent tab's split, `layout.overview.*`): the sidebar is
@@ -14,6 +15,7 @@ import SwiftUI
 struct OverviewView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var snapshot
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The sidebar's width and visibility (`layout.overview.*`); the updates take the rest.
     private var detailPrefs = DetailColumnPrefs("overview")
@@ -25,8 +27,11 @@ struct OverviewView: View {
 
     /// A Needs-you card is never narrower than this, so it lays out as it does in the right panel.
     static let cardMinWidth: CGFloat = 320
-    /// Updates go two columns when each standup card gets at least this much.
+    /// Updates are a masonry grid (`MasonryLayout`): as many columns as give each standup card at least this much,
+    /// up to `standupMaxColumns`.
     static let standupMinWidth: CGFloat = 360
+    static let standupMaxColumns = 4
+    static let standupSpacing: CGFloat = 18
     static let pagePadding: CGFloat = 28
 
     var body: some View {
@@ -45,7 +50,7 @@ struct OverviewView: View {
         // (`startReply(to:)` opens the tab itself now: the Workspace agent's, or the Session's the card came from.)
     }
 
-    /// The updates column's width, for the 1- or 2-column grid.
+    /// The updates column's width, for the masonry grid's column count.
     private func mainWidth(column: DetailColumn, total: CGFloat) -> CGFloat {
         guard !ChatDetailLayout.isNarrow(total: total), !column.hidden.wrappedValue else { return total }
         return total - ChatDetailLayout.detailWidth(stored: column.width.wrappedValue, total: total) - 1
@@ -55,18 +60,22 @@ struct OverviewView: View {
 
     @ViewBuilder private func updates(_ list: [Standup], column: DetailColumn, total: CGFloat) -> some View {
         let inner = mainWidth(column: column, total: total) - Self.pagePadding * 2
-        let columns = inner >= Self.standupMinWidth * 2 + 18 ? 2 : 1
+        let masonry = MasonryLayout(minColumnWidth: Self.standupMinWidth, maxColumns: Self.standupMaxColumns,
+                                    spacing: Self.standupSpacing, rowSpacing: Self.standupSpacing)
         let content = VStack(alignment: .leading, spacing: 14) {
             if list.isEmpty {
                 Text(store.loadingStandups ? "Asking the agents…" : "No active projects right now.")
                     .font(Theme.font(13)).foregroundStyle(Theme.text).padding(.vertical, 6)
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .top), count: columns),
-                          alignment: .leading, spacing: 18) {
+                // Pinterest-style: equal columns, natural heights, each card into the shortest column, so the
+                // waiting-on-you and newest projects read left to right across the top. A change in the column count
+                // (window or sidebar resize) slides the cards to their new places; within a count they just reflow.
+                masonry {
                     ForEach(list) { s in
                         ProjectStandupCard(standup: s, workspace: store.workspaces.first { $0.id == s.workspaceId })
                     }
                 }
+                .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: masonry.columnCount(for: inner))
             }
         }
         .padding(.horizontal, Self.pagePadding)

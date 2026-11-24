@@ -28,6 +28,9 @@ targets:
         group: Shared
       - path: ../mac/Sources/Shephrd/Models/MediaDecode.swift
         group: Shared
+      # Snooze quick picks and the "until" label (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/Snooze.swift
+        group: Shared
       - path: ../mac/Sources/Shephrd/Models/RichUI.swift
         group: Shared
       # Shephrd's own turns (reports, reminders, compaction) as chat chips, and the compact quick reply (Foundation only).
@@ -51,11 +54,17 @@ targets:
       # Where a tapped notification lands (Foundation only; tested in the Mac's test target).
       - path: ../mac/Sources/Shephrd/Models/CardFocus.swift
         group: Shared
+      # The wordy Needs-you fixture cards, for `-cardFixtures` screenshots (Foundation only; the Mac renders them too).
+      - path: ../mac/Sources/Shephrd/Models/CardFixtures.swift
+        group: Shared
       # When a chat transcript is at its end, for the "jump to the newest message" button (SwiftUI only).
       - path: ../mac/Sources/Shephrd/Views/Components/ScrollBottom.swift
         group: Shared
       # The wrapping row of prompt and decision buttons (a SwiftUI Layout, no Theme).
       - path: ../mac/Sources/Shephrd/Views/Components/FlowRow.swift
+        group: Shared
+      # The Overview's masonry grid of standup cards (a SwiftUI Layout, no Theme).
+      - path: ../mac/Sources/Shephrd/Views/Components/MasonryLayout.swift
         group: Shared
       # The logo mark (a SwiftUI Shape) is shared with the Mac app too.
       - path: ../mac/Sources/Shephrd/Views/Components/ShephrdMark.swift

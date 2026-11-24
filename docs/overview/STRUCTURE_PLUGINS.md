@@ -77,6 +77,9 @@ other tool with an `isError` saying it isn't available in a box; `activity.mjs` 
 `path`, `content`, `link`, `details` and `command` (docs/API.md "Session outcomes"); locally it also sends `cwd` so a
 `path` resolves in the agent's checkout. From a box, where `publish_artifact` isn't available, a plan goes as `content`.
 With `path`/`content` it also takes `suggestedActions`, passed to the artifact the server publishes for it.
+`report_to_workspace` (with `delivered` or `choices`) and `ask_decision` take `headline`: the card headline, one or two
+short sentences a busy person can act on, no IDs, hashes or tool names unless needed to decide (≤ 140 chars; docs/API.md
+"Card text"). Both skills say so; the long `summary` / `details` / `context` go under the card's Details.
 
 `report_to_workspace` also takes `media` (`[{path | url, kind?, caption?, width?, height?}]`): QA screenshots and
 recordings for the user's card. `skills/shephrd-project/SKILL.md` ("Attach your QA media") asks Sessions to send them

@@ -111,6 +111,18 @@ Since the feature/bug Sessions change: `WorkKind` (`feature` | `bug`) on `Sessio
 `head` (the branch it merges from), `checkCounts` (`{passing, failing, pending}`, null without checks; `checks` summarises
 it), and `updatedAt` (ms epoch). Mirrored in `mac/Sources/Shephrd/Models/Wire.swift`.
 
+Live PR status on Needs-you cards: `AttentionPr.mergeState` (GitHub's `mergeStateStatus`; `DIRTY` counts as conflicts) and
+`readAt` (when the server last read it). `AttentionPrStatus` (`{item}`, `GET /attention/pr-status?id=`: the card with its PR
+read again, ≤ 15 s old), `AttentionMergeError` (`{error, detail, item}`, a refused or failed `POST /attention/merge`: one
+plain line, `gh`'s words for Details only, the card read again), `AttentionFixProblem` (`conflicts` | `checks`) and
+`AttentionFixResult` (`POST /attention/fix`). A card whose `mergeBlocker` is `merged` / `closed` always has `dismiss`. All
+mirrored in `Wire.swift`.
+
+Snooze: `AttentionSnooze` (`{until, at}`, set as `AttentionItem.snooze` only on a card in the snoozed list),
+`AttentionSnoozeRequest` (`POST /attention/snooze {id, until}`), `AttentionSnoozeResult` (`{ok, snooze}`), and the
+`attention` event's optional `snoozed` (the snoozed cards) and `quiet` (ids you unsnoozed yourself: no notification).
+Mirrored in `Wire.swift` and the iPhone's models.
+
 Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{everyMs}` | `cron` `{expr}`, discriminated by
 `kind`), `Reminder` (a time-triggered check-in; `builtin: 'health'` is the per-Workspace Session health check), and
 `ScheduledItems` (`{reminders, routines}`, what `GET /workspaces/:id/scheduled` returns), in `shephrd.ts` next to `Routine`.
@@ -153,9 +165,14 @@ Media (docs/API.md "Media on cards"): `AttentionMedia` (`kind` image | video, `u
 `AttentionMedia` in `Wire.swift`. The decoder both apps use is `Models/MediaDecode.swift` (ImageIO, downscaled
 thumbnails off the main thread).
 
+Card text (docs/API.md "Card text"): `AttentionItem.headline` (the card's ≤ 2 short sentences) and `AttentionItem.check`
+(the "⚠ Check" line), filled by server `card-text.ts`; the agent-written `OutcomeDelivery.headline`, `ChatCard.headline`
+and `AskDecisionRequest.headline`. Swift mirrors in `Wire.swift`, plus `AttentionItem.cardHeadline` (headline, else the
+summary's first sentence) and `cardDetails` (what goes under Details), which both apps use.
+
 Chat cards (docs/API.md "Chat cards"), types in `shephrd.ts`: `ChatCard` (on `RequestRecord.chat` and
 `AttentionItem.chat`: `kind` `answer` | `decision`, `question`, `refs`, `anchor`, and for a decision `choices`,
-`context`, `chosen`), `ChatRef` (a PR, Session, artifact or link chip), `ChatAnchor` (the chat pane, time and message a
+`context`, `chosen`), `ChatRef` (a PR, Session, artifact or link chip), `ChatAnchor` (the chat pane, time, the tab it was asked in (`orchestratorId`) and message a
 card links back to), `ChatChoice` (a quick reply: `key`, `label`, `reply?`, `description?`, `recommended?`), `DecisionChoiceInput` (a choice as an agent sends it), `MessageDecision` (`ChatMessage.decision`: a decision's buttons under the message that asked it, `open` / `chosen`), `AttentionGroupEntry` (one answer folded
 into `AttentionItem.group`), and the tool bodies `AnswerQuestionRequest` / `AskDecisionRequest`. Swift mirrors in
 `Wire.swift`: `ChatQuestion` (= `ChatCard`; Swift's `ChatCard` is the chat's inline card), `ChatCardRef` (= `ChatRef`;

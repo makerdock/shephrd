@@ -48,7 +48,9 @@ export async function recordDecision(fleet: Fleet, workspaceId: string, body: Re
   const { repo, sessions } = await context(fleet, workspaceId);
   const refs = collectRefs(`${input.question}\n${input.context ?? ''}`, input.refs, repo, sessions);
   const existing = sameDecision(listChatRequests(workspaceId), input.question);
-  const r = decisionRecord(existing ?? newRequest(workspaceId, input.question, null), input, refs, { paneId, at: Date.now(), messageId: null });
+  // The tab it was asked in (a Session, or a herdr Workspace agent tab), so its card follows that tab (card-targets.ts).
+  const asker = paneId.startsWith('agent:') ? null : (fleet.state.workspaces.find((w) => w.id === workspaceId)?.orchestrators.find((o) => o.leadPaneId === paneId)?.id ?? null);
+  const r = decisionRecord(existing ?? newRequest(workspaceId, input.question, null), input, refs, { paneId, at: Date.now(), messageId: null, orchestratorId: asker });
   saveRequest(r);
   emitRequest(fleet, r);
   return { requestId: r.id, card: cardId(r), refs: refs.length, ...(existing ? { updated: true } : {}) };
@@ -59,9 +61,11 @@ export async function recordDecision(fleet: Fleet, workspaceId: string, body: Re
  * decision (a quick-reply button under the message or on the card, a Reply to the card, or exactly one of the choices
  * of a decision asked in that chat, typed out), record the pick so the card goes away and the chat's buttons collapse.
  * The message still goes to the agent as typed. Returns the request it resolved, if any.
+ *
+ * `ownWords`: the message was typed into a Session's own chat (`matchReply`): any reply there answers its open decision.
  */
-export function replyToDecision(fleet: Fleet, workspaceId: string, text: string, paneId: string): string | null {
-  const hit = matchReply(text, listChatRequests(workspaceId, 50), paneId);
+export function replyToDecision(fleet: Fleet, workspaceId: string, text: string, paneId: string, ownWords = false): string | null {
+  const hit = matchReply(text, listChatRequests(workspaceId, 50), paneId, ownWords);
   if (!hit) return null;
   const r = getRequest(hit.requestId);
   if (!r) return null;

@@ -1,5 +1,5 @@
 import express, { type Request, type Response } from 'express';
-import type { ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
+import type { AttentionMergeError, AttentionPrStatus, AttentionSnoozeResult, ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
 import { pendingPrompts } from '../prompts/pending.ts';
@@ -10,7 +10,7 @@ import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { setAgentApprover } from '../composio/routes.ts';
 import { composio } from '../composio/service.ts';
-import { Attention, prInfo } from './attention.ts';
+import { Attention, MergeError, prInfo } from './attention.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
 import { learnOutcome, learnPlaybookChange } from '../memory/learn.ts';
 import { startConsolidation } from '../memory/consolidate.ts';
@@ -255,6 +255,30 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     res.json(attention.list(w.id));
   });
 
+  // Snoozed cards (snooze.ts): the "Snoozed (n)" row. Live through SSE `attention` `snoozed`. Also on the LAN.
+  r.get('/workspaces/:id/attention/snoozed', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    res.json(attention.listSnoozed(w.id));
+  });
+
+  // Snooze a card until `until` (epoch ms): gone from the list, badges and pushes until then or until it changes.
+  r.post('/attention/snooze', (req, res) => {
+    try {
+      const snooze = attention.snooze(String(req.body?.id ?? ''), Number(req.body?.until));
+      const body: AttentionSnoozeResult = { ok: true, snooze };
+      res.json(body);
+    } catch (err) {
+      res.status(err instanceof OutcomeError ? err.status : 500).json({ error: (err as Error).message });
+    }
+  });
+
+  r.post('/attention/unsnooze', (req, res) => {
+    if (!attention.unsnooze(String(req.body?.id ?? ''))) return void res.status(404).json({ error: 'not snoozed' });
+    const body: AttentionSnoozeResult = { ok: true, snooze: null };
+    res.json(body);
+  });
+
   r.post('/attention/dismiss', (req, res) => {
     if (!attention.dismiss(String(req.body?.id ?? ''))) return void res.status(404).json({ error: 'no such item' });
     res.json({ ok: true });
@@ -274,12 +298,50 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
 
   // Merge a card's PR (you confirmed it on the card). Also on the LAN for a paired phone (lan/app.ts): `url` pins the PR
   // the confirm showed, and the PR is re-read and refused unless it is open, not a draft, without conflicts and not failing.
+  // A refusal or a `gh` failure answers `AttentionMergeError`: one plain line, `gh`'s words under `detail`, and the card
+  // with its PR read again, so the card shows what is true now.
   r.post('/attention/merge', async (req, res) => {
     const url = typeof req.body?.url === 'string' ? req.body.url : null;
     try {
       res.json({ ok: true, output: await attention.merge(String(req.body?.id ?? ''), url) });
     } catch (err) {
-      res.status(400).json({ error: (err as Error).message });
+      const body: AttentionMergeError =
+        err instanceof MergeError ? { error: err.message, detail: err.detail, item: err.item } : { error: "Couldn't merge. Try again.", detail: (err as Error).message.slice(0, 1200), item: null };
+      res.status(400).json(body);
+    }
+  });
+
+  // A card with a PR came into view, or the app came to the front: the card with its PR read fresh (≤ 15 s old, one
+  // `gh` call per PR at a time), and every list that changed is pushed as SSE `attention`. Also on the LAN.
+  r.get('/attention/pr-status', async (req, res) => {
+    const id = typeof req.query.id === 'string' ? req.query.id : '';
+    if (!id) return void res.status(400).json({ error: 'id is required' });
+    try {
+      const body: AttentionPrStatus = { item: await attention.prStatus(id) };
+      res.json(body);
+    } catch (err) {
+      res.status(err instanceof OutcomeError ? err.status : 500).json({ error: (err as Error).message });
+    }
+  });
+
+  // "Fix conflicts" / "Fix checks": the card's Session is asked to fix its PR; a closed one is reopened first. Also on the LAN.
+  r.post('/attention/fix', async (req, res) => {
+    const { id, problem } = req.body ?? {};
+    if (typeof id !== 'string' || (problem !== 'conflicts' && problem !== 'checks')) return void res.status(400).json({ error: 'id and problem (conflicts, checks) are required' });
+    try {
+      res.json(await attention.fix(id, problem));
+    } catch (err) {
+      res.status(err instanceof OutcomeError ? err.status : 500).json({ error: (err as Error).message });
+    }
+  });
+
+  // Dismiss a "✓ Merged" / "Closed" card, and nothing else (the phone's Dismiss; the Mac uses /attention/dismiss).
+  r.post('/attention/pr-dismiss', (req, res) => {
+    try {
+      if (!attention.dismissSettled(String(req.body?.id ?? ''))) return void res.status(404).json({ error: 'no such item' });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(err instanceof OutcomeError ? err.status : 500).json({ error: (err as Error).message });
     }
   });
 
@@ -621,7 +683,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         const question = [body.question, needs, summary].find((x): x is string => typeof x === 'string' && !!x.trim())!;
         const context = typeof body.context === 'string' ? body.context : question === summary ? null : summary;
         const callerPane = typeof pane === 'string' && pane ? pane : o.leadPaneId;
-        const card = await recordDecision(fleet, o.workspaceId, { question, context, choices: body.choices, refs: body.refs }, callerPane);
+        const card = await recordDecision(fleet, o.workspaceId, { question, context, headline: body.headline, choices: body.choices, refs: body.refs }, callerPane);
         decisionCard = card.card;
         asked = ` It asked the user to decide (card ${card.card}, buttons in its chat); their pick goes straight to the Session, so don't ask again.`;
       }
@@ -668,6 +730,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         attention.soon();
         delivered = ` Delivered ${d.outcome}${d.artifactId ? ` ${d.artifactId}` : ''}${d.link ? ` ${d.link}` : ''}${d.details ? ` (${d.details.slice(0, 200)})` : ''}${d.command ? `; the user must run: ${d.command.slice(0, 300)}` : ''}. It is on the user's "Needs you" card.`;
       }
+      // A new report wakes the Session's snoozed cards (what's behind them moved).
+      attention.reported(o.id);
       const text = `"${o.name}" (${o.id}) reports [${typeof status === 'string' ? status : 'update'}]: ${summary.trim()}${typeof needs === 'string' && needs.trim() ? ` — needs: ${needs.trim()}` : ''}${delivered}${asked}`;
       remember({ kind: 'report', ref: o.id, workspaceId: o.workspaceId, text });
       agents.get(o.workspaceId).report(`${text}${reqRec ? ` (request ${reqRec.id})` : ''}`);

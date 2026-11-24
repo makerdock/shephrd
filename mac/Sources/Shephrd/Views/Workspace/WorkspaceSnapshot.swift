@@ -27,6 +27,7 @@ enum WorkspaceSnapshot {
                 if case .transcript(_, let messages)? = a.content { store.merge(messages, into: AppStore.agentPane(workspaceId)) }
             }
             store.attention[workspaceId] = loaded.attention
+            store.attentionSnoozed[workspaceId] = loaded.snoozed
             store.requests[workspaceId] = loaded.requests
             loadThumbnails(loaded.attention, store: store)
         }
@@ -47,6 +48,13 @@ enum WorkspaceSnapshot {
         ok = write(todos, size: ProposedViewSize(width: Theme.rightPanelWidth, height: nil), store: store, to: url.appendingPathComponent("todos-\(safe).png")) && ok
         let cards = AllCardsSnapshot(workspace: ws).frame(width: 380)
         ok = write(cards, size: ProposedViewSize(width: 380, height: nil), store: store, to: url.appendingPathComponent("needs-you-\(safe).png")) && ok
+        // Needs you as the sidebar shows it (the card, then "Snoozed (n)" folded), and the snoozed list opened.
+        let stack = NeedsYouView(workspace: ws).padding(16).frame(width: 360).background(Theme.canvas)
+        ok = write(stack, size: ProposedViewSize(width: 360, height: nil), store: store, to: url.appendingPathComponent("needs-you-stack-\(safe).png")) && ok
+        if !store.snoozedItems(ws.id).isEmpty {
+            let snoozed = SnoozedRow(workspaceId: ws.id, open: true).padding(16).frame(width: 360).background(Theme.canvas)
+            ok = write(snoozed, size: ProposedViewSize(width: 360, height: nil), store: store, to: url.appendingPathComponent("snoozed-\(safe).png")) && ok
+        }
         let scheduled = ScheduledList(workspace: ws).padding(16).frame(width: 380).background(Theme.canvas)
         ok = write(scheduled, size: ProposedViewSize(width: 380, height: nil), store: store, to: url.appendingPathComponent("scheduled-\(safe).png")) && ok
         exit(ok ? 0 : 1)
@@ -85,6 +93,7 @@ enum WorkspaceSnapshot {
         var agent: WorkspaceAgentContent?
         var attention: [AttentionItem] = []
         var requests: [RequestRecord] = []
+        var snoozed: [AttentionItem] = []
         var error: String?
     }
 
@@ -98,6 +107,7 @@ enum WorkspaceSnapshot {
                 out.agent = try await api.workspaceAgent(workspaceId)
                 out.attention = try await api.attention(workspaceId)
                 out.requests = (try? await api.requests(workspaceId)) ?? []
+                out.snoozed = (try? await api.snoozedAttention(workspaceId)) ?? []
             } catch { out.error = error.localizedDescription }
             done.signal()
         }

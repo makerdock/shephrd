@@ -198,7 +198,12 @@ export interface WorkerContent {
 /** Events Shephrd adds to `/api/events`. */
 export type ShephrdEvent =
   | { type: 'workspace-agent'; agent: WorkspaceAgentState }
-  | { type: 'attention'; workspaceId: string; items: AttentionItem[] }
+  /**
+   * `items` is the visible list (badges and pushes count it). `snoozed` is the Workspace's snoozed cards, each with
+   * `snooze` set, for the "Snoozed (n)" row; absent from older servers. `quiet` names cards that came back because you
+   * unsnoozed them yourself, so no notification is sent for them.
+   */
+  | { type: 'attention'; workspaceId: string; items: AttentionItem[]; snoozed?: AttentionItem[]; quiet?: string[] }
   | { type: 'request'; request: RequestRecord }
   | { type: 'plan'; plan: ProjectPlan }
   | { type: 'meetings'; meetings: Meeting[] }
@@ -266,6 +271,11 @@ export type SessionOutcome = 'pr' | 'plan' | 'ops' | 'answer';
 export interface OutcomeDelivery {
   outcome: Exclude<SessionOutcome, 'pr'>;
   summary: string;
+  /**
+   * The card's text as the Session wrote it (`report_to_workspace` `headline`): one or two short plain sentences, at
+   * most 140 characters, no IDs or hashes. The card shows it and keeps `summary` / `details` under Details.
+   */
+  headline?: string | null;
   artifactId?: string | null;
   path?: string | null;
   link?: string | null;
@@ -291,6 +301,64 @@ export interface OutcomeDecision {
   /** Request changes / retry: what to change, in the user's words. */
   note: string | null;
   at: number;
+}
+
+/**
+ * `GET /attention/pr-status?id=`: the card again, with its PR read fresh from GitHub (at most ~15 s old, one read per PR
+ * at a time). Every other card with the same PR is updated too, and the lists that changed are pushed as SSE `attention`.
+ */
+export interface AttentionPrStatus {
+  item: AttentionItem;
+}
+
+/**
+ * A refused or failed Merge (`POST /attention/merge`, 400): `error` is one short plain line for the card ("Can't merge:
+ * it conflicts with main"); `detail` is what `gh` said, for a Details disclosure only; `item` is the card with its PR
+ * read again right after the failure (null when the card is gone).
+ */
+export interface AttentionMergeError {
+  error: string;
+  detail: string | null;
+  item: AttentionItem | null;
+}
+
+/**
+ * A snoozed card (`AttentionItem.snooze`): hidden from "Needs you", badges and pushes until `until` (epoch ms), or until
+ * the thing behind it changes (a new report or question from its Session, its PR's state, checks or review, or you
+ * message the Session), whichever comes first. Then it comes back with one notification.
+ */
+export interface AttentionSnooze {
+  until: number;
+  /** When it was snoozed. */
+  at: number;
+}
+
+/** `POST /attention/snooze {id, until}`: snooze a card until `until` (epoch ms, in the future, at most 30 days out). */
+export interface AttentionSnoozeRequest {
+  id: string;
+  until: number;
+}
+
+/** `POST /attention/snooze` and `POST /attention/unsnooze` answer this. */
+export interface AttentionSnoozeResult {
+  ok: true;
+  /** The snooze now in force, or null after an unsnooze. */
+  snooze: AttentionSnooze | null;
+}
+
+/** What "Fix conflicts" / "Fix checks" asks the card's Session to fix (`POST /attention/fix`). */
+export type AttentionFixProblem = 'conflicts' | 'checks';
+
+/**
+ * `POST /attention/fix {id, problem}`: the card's Session is asked to fix its PR (bring the base in and resolve, or make
+ * the checks green), and to report when it is mergeable. A closed Session is reopened first and gets the message when
+ * its agent is ready. → `{ok, sentTo, reopened}`.
+ */
+export interface AttentionFixResult {
+  ok: true;
+  /** The tab the message went to (the reopened one's new tab when `reopened`). */
+  sentTo: string;
+  reopened: boolean;
 }
 
 /** `POST /attention/outcome`: decide on a plan/ops/answer card. */
@@ -413,6 +481,11 @@ export interface ChatAnchor {
   paneId: string;
   at: number;
   messageId?: string | null;
+  /**
+   * The Session or Project tab whose chat it was asked in (null for the Workspace agent's own chat), so its card follows
+   * that Session when it is reopened under a new tab, or opens its transcript once it is closed.
+   */
+  orchestratorId?: string | null;
 }
 
 /**
@@ -448,6 +521,8 @@ export interface ChatCard {
   choices?: ChatChoice[];
   /** `decision`: the context under the question, in a line or two. */
   context?: string | null;
+  /** `decision`: the card's short text as the agent wrote it (`ask_decision` `headline`, ≤ 140 chars); `context` goes under Details. */
+  headline?: string | null;
   /** `decision`: the `key` the user picked, or `reply` when they answered in their own words. */
   chosen?: string | null;
 }
@@ -464,6 +539,8 @@ export interface AnswerQuestionRequest {
 export interface AskDecisionRequest {
   question: string;
   context?: string | null;
+  /** One or two short plain sentences a busy person can act on (≤ 140 chars); the card shows it over `context`. */
+  headline?: string | null;
   /** Up to 4 quick replies, the recommended one first. Leave it empty when the answer is open-ended. */
   choices?: DecisionChoiceInput[];
   refs?: ChatRef[];
@@ -563,6 +640,13 @@ export interface AttentionPr {
   checks: 'passing' | 'failing' | 'pending' | null;
   reviewDecision: string | null;
   mergeable: boolean | null;
+  /**
+   * GitHub's `mergeStateStatus`, as read: `CLEAN`, `DIRTY` (conflicts), `BEHIND`, `BLOCKED` (branch rules, e.g. a
+   * required review), `UNSTABLE` (non-required checks failing), `DRAFT`, `HAS_HOOKS`, `UNKNOWN`. Null when not read.
+   */
+  mergeState?: string | null;
+  /** When the server last read this from GitHub, ms epoch (`GET /attention/pr-status?id=` reads it again when stale). */
+  readAt?: number | null;
   /** The branch it merges into (`main`). */
   base?: string | null;
   /** The branch it merges from. */
@@ -625,8 +709,18 @@ export interface AttentionItem {
   title: string;
   summary: string;
   at: number;
+  /**
+   * The live Session or Project tab the card is about, and its pane (`paneId`: its Lead, or the Worker that is blocked).
+   * Checked against the fleet every time the list is served: a card never names a closed tab or a pane that is gone. A
+   * Session reopened under a new tab id is followed to it (`closed_sessions.reopened_as`, then its request's sessions).
+   */
   orchestratorId: string | null;
   paneId: string | null;
+  /**
+   * Set when the card's Session is closed and not reopened (`orchestratorId` and `paneId` are null then): the
+   * `ClosedSession.id` whose transcript "Open" shows (`GET /closed-sessions/:id/content`) and that Reopen brings back.
+   */
+  closedId?: string | null;
   requestId: string | null;
   /**
    * The card's PR: a PR card's, a Session's open PR on its blocked or done card, or the first PR among a chat
@@ -636,7 +730,9 @@ export interface AttentionItem {
   /**
    * Set when the card has a `pr`: null when Merge is offered (`actions` has `merge`: open, not a draft, no conflicts,
    * checks not failing), else why not ("draft", "conflicts", "checks failing", "merged", "closed"), which the apps show
-   * as a muted chip in place of the button (merge-gate.ts).
+   * as a muted chip in place of the button (merge-gate.ts). "merged" / "closed": the card shows "✓ Merged" / "Closed"
+   * and its `actions` always have `dismiss`; such a card stays (kept server side, `attention_settled`) until dismissed.
+   * "conflicts": the card offers "Fix conflicts" (`POST /attention/fix`).
    */
   mergeBlocker?: string | null;
   /** For `blocked`/`approval`: the choices, answered via `/agents/:paneId/prompt/answer` or `/workspaces/:id/agent/approval`. */
@@ -676,6 +772,20 @@ export interface AttentionItem {
    * (`actions` approve / request-changes / retry also work through `POST /attention/outcome`).
    */
   ideaId?: string | null;
+  /**
+   * The card's body: at most two short plain-English sentences (≤ 140 chars) saying what happened and what to decide
+   * (card-text.ts). The agent's own `headline` when it sent one, else written once by Haiku and cached per card, else the
+   * first sentence of `summary`. The apps show it over the key link and the buttons, and put `summary`, the delivery's
+   * `details` and the rest under a collapsed "Details". Absent on a prompt or secret card (they have their own body).
+   */
+  headline?: string | null;
+  /**
+   * One short line (≤ 100 chars) for something the agent says it did not verify or the user must check or do ("Check the
+   * TestFlight app for build 25."), shown as "⚠ Check: …" above the buttons. Null when there is nothing to check.
+   */
+  check?: string | null;
+  /** Set only on a card in the snoozed list (SSE `attention` `snoozed`, `GET /workspaces/:id/attention/snoozed`). */
+  snooze?: AttentionSnooze | null;
 }
 
 /**
