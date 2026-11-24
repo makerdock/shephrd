@@ -1,0 +1,285 @@
+/* The QA mockups' own pieces; every other token and part is the redesign's (design/stageshow/mobile/src/mobile.css).
+   Every value is an iOS point. */
+
+.sm {
+  /* Chat / Todo / Artifacts: the 34pt track with three equal segments */
+  .qa-seg {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    height: 34px;
+    margin: 2px 16px 0;
+    padding: 2px;
+    border-radius: 10px;
+    background: var(--surface1);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+  }
+  .qa-seg__opt {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 8px;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--text2);
+  }
+  .qa-seg__opt[data-on] {
+    background: var(--surface3);
+    font-weight: 600;
+    color: var(--text);
+  }
+  .qa-p {
+    margin-top: 10px !important;
+  }
+
+  /* The bar: as tall as its tiles plus the home indicator's inset, never more */
+  .qa-bar {
+    display: flex;
+    flex: none;
+    padding: 10px 0 30px;
+    background: var(--chrome);
+    box-shadow: 0 -0.5px 0 var(--line);
+  }
+  .qa-bar__rule {
+    flex: none;
+    width: 0.5px;
+    margin: 4px 0 18px;
+    background: var(--line);
+  }
+  .qa-bar__track {
+    display: flex;
+    flex: 1;
+  }
+  .qa-tile {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding-top: 4px;
+  }
+  .qa-tile--pinned {
+    flex: none;
+    width: 88px;
+  }
+  .qa-tile__icon {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+  }
+  .qa-tile__icon--overview,
+  .qa-tile__add {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: var(--surface2);
+    color: var(--text2);
+  }
+  .qa-tile[data-on] .qa-tile__icon {
+    box-shadow: 0 0 0 2px var(--chrome), 0 0 0 4px var(--accent);
+  }
+  .qa-tile[data-on] .qa-tile__icon--overview {
+    color: var(--text);
+  }
+  .qa-tile__name {
+    font-size: 12px;
+    color: var(--text2);
+  }
+  .qa-tile[data-on] .qa-tile__name {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .qa-badge {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    display: grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--needs);
+    box-shadow: 0 0 0 2px var(--chrome);
+    color: #241703;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  /* The Overview and inbox list */
+  .qa-scroll {
+    gap: 0;
+    padding: 8px 16px 16px;
+  }
+  .qa-scroll > * {
+    flex: none;
+  }
+  .qa-live {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--text2);
+  }
+  .qa-sec__head {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text2);
+  }
+  .qa-sec__head b {
+    font-weight: 500;
+    color: var(--text3);
+  }
+  .qa-sec__head--gap {
+    margin-top: 24px;
+  }
+  .qa-link {
+    color: var(--accent);
+  }
+  .qa-proj {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text2);
+  }
+  .qa-foot {
+    margin: 14px 4px 0;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--text3);
+  }
+
+  /* The Needs-you card: the Mac right panel's card at phone width */
+  .qa-card {
+    overflow: hidden;
+    border-radius: 14px;
+    background: var(--surface1);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+  }
+  .qa-card__head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 40px;
+    padding: 0 14px;
+    border-bottom: 0.5px solid var(--line);
+  }
+  .qa-kind {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: 2px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .qa-kind[data-tone='review'] {
+    color: var(--review);
+  }
+  .qa-chip {
+    overflow: hidden;
+    padding: 2px 8px;
+    border-radius: 11px;
+    background: var(--surface2);
+    color: var(--text2);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .qa-chip--mono {
+    flex: none;
+    font-family: var(--mono);
+  }
+  .qa-card__age {
+    flex: none;
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--text3);
+  }
+  .qa-card__body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 14px 14px;
+  }
+  .qa-card__title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 20px;
+  }
+  .qa-card__actions {
+    display: flex;
+    gap: 8px;
+  }
+  .qa-btn {
+    display: grid;
+    place-items: center;
+    height: 32px;
+    padding: 0 16px;
+    border-radius: 16px;
+    background: var(--surface2);
+    color: var(--accent);
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .qa-btn--fill {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .qa-standup {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 64px;
+    padding: 10px 14px;
+  }
+  .qa-standup + .qa-standup::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 58px;
+    height: 0.5px;
+    background: var(--line);
+  }
+  .qa-standup__body {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .qa-standup__name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .qa-standup__doing {
+    overflow: hidden;
+    font-size: 13px;
+    color: var(--text2);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .qa-standup__ago {
+    align-self: flex-start;
+    font-size: 12px;
+    color: var(--text3);
+  }
+}

@@ -2,7 +2,7 @@
 // Serves fixtures/*.json on 127.0.0.1:4877 over plain HTTP. Any Bearer token is accepted; any pairing code works.
 // Never touches the real server (4848/4849) or any Shephrd data dir.
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,6 +31,7 @@ const state = rebase(load('state.json'));
 const agents = rebase(load('agents.json'));
 const known = rebase(load('known.json'));
 const lan = rebase(load('lan.json'));
+const overview = rebase(load('overview.json'));
 state.updatedAt = Date.now();
 
 // ---- SSE ----
@@ -50,8 +51,16 @@ async function readBody(req) {
   for await (const chunk of req) s += chunk;
   try { return s ? JSON.parse(s) : {}; } catch { return null; }
 }
+const MEDIA_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', mp4: 'video/mp4', mov: 'video/quicktime', m4v: 'video/x-m4v', webm: 'video/webm' };
 const findOrch = (id) => state.workspaces.flatMap((w) => w.orchestrators).find((o) => o.id === id);
 let seq = 0;
+
+// Lines of the user's message that carry an image or video (a markdown image or a bare path), repeated in the reply so
+// the agent side of inline chat media can be checked too.
+function mediaEcho(text) {
+  const lines = text.split('\n').filter((l) => /!\[[^\]]*\]\(|(?:^|\s)(?:\/|~\/)\S+\.(?:png|jpe?g|gif|webp|heic|mp4|mov|m4v|webm)\b/i.test(l));
+  return lines.length ? `\n\nHere is what you sent:\n\n${lines.join('\n\n')}` : '';
+}
 
 function fakeReply(wsId, text) {
   const a = agents[wsId];
@@ -67,7 +76,7 @@ function fakeReply(wsId, text) {
   setTimeout(() => {
     const reply = {
       id: `live-a${++seq}`, role: 'assistant', ts: Date.now(),
-      text: `On it. I've passed that to the right Session and I'll report back here when it moves.\n\n- Workspace: **${ws.name}**\n- Sessions open: ${ws.orchestrators.filter((o) => !o.completedAt).length}`,
+      text: `On it. I've passed that to the right Session and I'll report back here when it moves.\n\n- Workspace: **${ws.name}**\n- Sessions open: ${ws.orchestrators.filter((o) => !o.completedAt).length}${mediaEcho(text)}`,
       tools: [{ name: 'message_project', state: 'ok' }],
     };
     a.content.messages.push(reply);
@@ -126,6 +135,23 @@ const server = createServer(async (req, res) => {
     const o = findOrch(decodeURIComponent(r[1]));
     return o?.plan ? json(res, 200, o.plan) : json(res, 404, { error: 'No plan reported yet' });
   }
+  // QA media (`/api/media?path=`), with the real server's rule (server/src/media/media.ts): only image and video files
+  // under a /tmp/claude-* scratch dir; anything else is a 404.
+  if (m === 'GET' && path === '/api/media') {
+    const file = url.searchParams.get('path') ?? '';
+    const type = MEDIA_TYPES[file.split('.').pop()?.toLowerCase() ?? ''];
+    if (!type || !/^\/(?:private\/)?tmp\/claude-[^/]+\//.test(file) || file.includes('..') || !existsSync(file) || !statSync(file).isFile()) {
+      return json(res, 404, { error: 'Not found' });
+    }
+    res.writeHead(200, { 'Content-Type': type });
+    return res.end(readFileSync(file));
+  }
+  // The Overview's feeds (fixtures/overview.json): "Needs you" per Workspace, standups, artifacts.
+  if (m === 'GET' && (r = path.match(/^\/api\/workspaces\/([^/]+)\/attention$/))) {
+    return json(res, 200, overview.attention[decodeURIComponent(r[1])] ?? []);
+  }
+  if (m === 'GET' && path === '/api/standups') return json(res, 200, overview.standups);
+  if (m === 'GET' && path === '/api/artifacts') return json(res, 200, overview.artifacts[url.searchParams.get('workspace')] ?? []);
   if (m === 'GET' && path === '/api/workspaces/known') return json(res, 200, known);
   if (m === 'POST' && path === '/api/workspaces') {
     const body = await readBody(req);
