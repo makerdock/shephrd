@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { CallAction, CallEndRequest, CallEndResult, CallErrorCode, CallSession, CallToolRequest, CallToolResult, CallTranscriptLine } from '@shephrd/shared';
+import type { CallAction, CallEndRequest, CallEndResult, CallErrorCode, CallResumeRequest, CallSession, CallToolRequest, CallToolResult, CallTranscriptLine } from '@shephrd/shared';
 import { addLiteralSecret, redact } from '../redact.ts';
 import type { WorkspaceFacts } from '../workspace-agent/standups.ts';
 import { callInstructions, callRail } from './context.ts';
@@ -15,6 +15,10 @@ import { CALL_TOOLS, parseArgs, runTool, type ToolDeps } from './tools.ts';
  *   in. The secret goes back to the device once, in that response, and is never stored here; the API key never
  *   leaves this process (registered with `redact.ts` too, so no log, body or event can carry it).
  * - `tool`: runs one realtime function call on the server and records it (count, and the rail's actions).
+ * - `resume`: the device's socket dropped (a network change): a fresh client secret for a new realtime session of the
+ *   same call (same id, start, cap and topic), its instructions seeded with the transcript so far and the actions
+ *   already taken (`context.ts` "The call so far"), and the same tools. Not a new call for the spend cap (no `budget`
+ *   check), but its minutes keep counting: the call's cost runs from its first start to its end.
  * - `end`: posts a short summary (what the user said, what was done) into the Workspace agent chat, so the text agent
  *   knows what was decided, and logs one usage line (duration, tool calls; no secret). Idempotent.
  * - Spend: each call's estimated cost (`spend.ts`, length × a per-minute rate) counts toward today's total; past
@@ -62,6 +66,8 @@ interface CallRecord {
   tools: number;
   actions: CallAction[];
   endedAt: number | null;
+  /** The opening topic (`cleanTopic`), kept so a resumed session still knows why the user called. */
+  topic: string | null;
 }
 
 const newId = () => `call_${randomBytes(4).toString('hex')}`;
@@ -195,32 +201,9 @@ export class Calls {
       this.log(`[calls] refused for workspace ${ws.id}: today's spend ~${usd(spent)} reached the ${usd(cap)} cap`);
       throw new CallFailure(429, 'budget', `Today's call budget is used up (about ${usd(spent)} of ${usd(cap)}). It resets at midnight; raise SHEPHRD_CALL_DAILY_CAP_USD in ~/.shephrd/.env to allow more.`);
     }
-    const key = this.deps.apiKey();
-    if (!key) throw new CallFailure(503, 'no-key', 'Calls need an OpenAI API key: add OPENAI_API_KEY to ~/.shephrd/.env.');
-    // From here on, the key is scrubbed from everything `redact` sees (logs, bodies, events).
-    addLiteralSecret(key);
     const now = this.now();
-    const empty: WorkspaceFacts = { workspaceId: ws.id, agents: [], requests: [] };
-    // A call still starts when a fact source fails: the model can call project_state later.
-    const facts = await this.deps.facts(ws.id).catch(() => empty);
-    const cards = (() => {
-      try {
-        return this.deps.attention(ws.id);
-      } catch {
-        return [];
-      }
-    })();
-    const sessions = this.deps.sessions(ws.id);
     const opening = cleanTopic(topic);
-    const instructions = callInstructions({ workspaceName: ws.name, facts, cards, sessions, now, ...(opening ? { topic: opening } : {}) });
-    let minted;
-    try {
-      minted = await this.deps.provider.mint({ apiKey: key, instructions, tools: CALL_TOOLS });
-    } catch (err) {
-      const msg = redact(scrubKey(err instanceof ProviderError ? err.message : `Couldn't start the call: ${(err as Error).message ?? String(err)}`, key));
-      this.log(`[calls] mint failed for workspace ${ws.id}: ${msg}`);
-      throw new CallFailure(502, 'provider-error', msg);
-    }
+    const minted = await this.mint(ws, now, { topic: opening });
     const session: Omit<CallSession, 'clientSecret'> = {
       id: newId(),
       workspaceId: ws.id,
@@ -232,11 +215,67 @@ export class Calls {
       url: this.deps.provider.url,
       startedAt: now,
       maxDurationSec: MAX_CALL_SEC,
-      rail: callRail(facts, cards),
+      rail: minted.rail,
     };
-    this.calls.set(session.id, { session, tools: 0, actions: [], endedAt: null });
+    this.calls.set(session.id, { session, tools: 0, actions: [], endedAt: null, topic: opening });
     this.log(`[calls] ${session.id} started for workspace ${ws.id} (${session.model}, ${session.voice})${opening ? ' with a topic' : ''}`);
     return { ...session, clientSecret: minted.clientSecret };
+  }
+
+  /**
+   * `POST /calls/:id/resume`: the same call on a fresh client secret, after the device's socket dropped. Throws
+   * `CallFailure` (404 not-found, 410 expired when ended or past its cap, 503 no-key, 502 provider-error). No
+   * `budget` refusal: it isn't a new call, and its minutes already count toward today's spend.
+   */
+  async resume(id: string, body: Partial<CallResumeRequest> | null | undefined): Promise<CallSession> {
+    const c = this.record(id);
+    const now = this.now();
+    if (c.endedAt !== null || now >= this.capAt(c)) throw new CallFailure(410, 'expired', 'This call has ended.');
+    const ws = this.deps.workspace(c.session.workspaceId);
+    if (!ws) throw new CallFailure(404, 'not-found', 'No such Workspace.');
+    const minted = await this.mint(ws, now, { topic: c.topic, transcript: cleanTranscript(body?.transcript), actions: c.actions });
+    // A late end (the device gave up while this mint ran) wins: don't hand out a secret for an ended call.
+    if (c.endedAt !== null) throw new CallFailure(410, 'expired', 'This call has ended.');
+    c.session = { ...c.session, workspaceName: ws.name, expiresAt: minted.expiresAt, rail: minted.rail };
+    this.log(`[calls] ${c.session.id} resumed after a dropped connection (${duration(now - c.session.startedAt)} in)`);
+    return { ...c.session, clientSecret: minted.clientSecret };
+  }
+
+  /**
+   * The Workspace's call context (its standup facts, Needs-you cards and Sessions), and a client secret minted with
+   * it baked in. `extra` carries the opening topic, and for a resumed call the transcript and actions so far. Throws
+   * `CallFailure` (503 no-key, 502 provider-error).
+   */
+  private async mint(ws: { id: string; name: string }, now: number, extra: { topic: string | null; transcript?: CallTranscriptLine[]; actions?: CallAction[] }) {
+    const key = this.deps.apiKey();
+    if (!key) throw new CallFailure(503, 'no-key', 'Calls need an OpenAI API key: add OPENAI_API_KEY to ~/.shephrd/.env.');
+    // From here on, the key is scrubbed from everything `redact` sees (logs, bodies, events).
+    addLiteralSecret(key);
+    const empty: WorkspaceFacts = { workspaceId: ws.id, agents: [], requests: [] };
+    // A call still starts when a fact source fails: the model can call project_state later.
+    const facts = await this.deps.facts(ws.id).catch(() => empty);
+    const cards = (() => {
+      try {
+        return this.deps.attention(ws.id);
+      } catch {
+        return [];
+      }
+    })();
+    const sessions = this.deps.sessions(ws.id);
+    const instructions = callInstructions({
+      workspaceName: ws.name, facts, cards, sessions, now,
+      ...(extra.topic ? { topic: extra.topic } : {}),
+      ...(extra.transcript ? { transcript: extra.transcript, actions: extra.actions ?? [] } : {}),
+    });
+    let minted;
+    try {
+      minted = await this.deps.provider.mint({ apiKey: key, instructions, tools: CALL_TOOLS });
+    } catch (err) {
+      const msg = redact(scrubKey(err instanceof ProviderError ? err.message : `Couldn't start the call: ${(err as Error).message ?? String(err)}`, key));
+      this.log(`[calls] mint failed for workspace ${ws.id}: ${msg}`);
+      throw new CallFailure(502, 'provider-error', msg);
+    }
+    return { ...minted, rail: callRail(facts, cards) };
   }
 
   /** `GET /calls/:id`: the call without its client secret (it is never stored). */

@@ -64,6 +64,11 @@ final class FakeRealtimeAudio: RealtimeAudio {
     private(set) var stopped = false
     private(set) var played: [Data] = []
     private(set) var stopPlaybackCount = 0
+    /// How many times `start` / `stop` ran (hold and resume stop and start the audio).
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
+    /// True between a `start` and a `stop`.
+    var isRunning: Bool { onMicChunk != nil }
     /// What `stopPlayback()` reports as heard.
     var heardMs = 0
     /// Thrown by `start` when set (a missing mic).
@@ -83,6 +88,7 @@ final class FakeRealtimeAudio: RealtimeAudio {
     func start(onMicChunk: @escaping (Data) -> Void) throws {
         if let startError { throw startError }
         started = true
+        startCount += 1
         self.onMicChunk = onMicChunk
     }
 
@@ -111,6 +117,7 @@ final class FakeRealtimeAudio: RealtimeAudio {
 
     func stop() {
         stopped = true
+        stopCount += 1
         playing = false
         onMicChunk = nil
     }

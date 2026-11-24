@@ -907,7 +907,7 @@ same permission card as its PermissionRequest hook (`PendingPrompt`, tool `Compo
 Tap a project's standup card → a voice call with that Workspace's agent context: its Sessions, plans, PRs and
 Needs-you cards. Provider: OpenAI Realtime (`gpt-realtime-2.1`, voice `marin`). Wire types: `Call*` in
 `packages/shared/src/shephrd.ts` (Swift mirrors in `mac/Sources/Shephrd/Models/Wire.swift`). Code: `server/src/calls/`.
-All four routes are on the phone's LAN allowlist; `guard.ts` is unchanged.
+All five routes are on the phone's LAN allowlist; `guard.ts` is unchanged.
 
 **The key**: `OPENAI_API_KEY` in the server's env, else in **`~/.shephrd/.env`** (`<dataDir>/.env` or `SHEPHRD_ENV_FILE`,
 read on every call, so a key saved with `request_secret` works without a restart). It is only ever sent to OpenAI in an
@@ -925,6 +925,7 @@ detection and `gpt-4o-mini-transcribe` input transcription (so the user's transc
 | POST | `/api/calls` | `CallStartRequest` `{workspaceId, topic?}` | 201 `CallSession` (with `clientSecret`, `url` = `wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1`, `expiresAt`, `maxDurationSec` 1800, `rail`); `CallError` 503 `no-key`, 502 `provider-error`, 404 `not-found`, 429 `budget` |
 | GET | `/api/calls/:id` | | `CallSession` without `clientSecret` (it is never stored); 404 `not-found` |
 | POST | `/api/calls/:id/tool` | `CallToolRequest` `{callId, name, arguments}` (the model's arguments JSON text as sent) | 200 `CallToolResult` `{output, action?}`, even when the tool failed or refused (the device sends `output` back as `function_call_output`); 404 unknown call, 410 `expired` (ended, or past the cap + 1 min) |
+| POST | `/api/calls/:id/resume` | `CallResumeRequest` `{transcript}` (the call so far) | 200 `CallSession` for the same call (same `id`, `startedAt`, cap) with a fresh `clientSecret`, `expiresAt` and `rail`; 404 unknown call, 410 `expired` (ended, or past the cap), 503 `no-key`, 502 `provider-error` |
 | POST | `/api/calls/:id/end` | `CallEndRequest` `{transcript, reason?}` | `CallEndResult` `{ended: true, summaryPosted}`; a second end is a no-op (`summaryPosted: false`) |
 
 `topic` (optional, at most 300 characters, one line) is what the user called about, e.g. a Needs-you card's title from
@@ -958,6 +959,16 @@ and `prs` (its open PRs, `StandupPr`). `action` on a tool result is what the rai
 Every write needs `confirmed: true`; without it nothing happens and the model is told to read the action back and wait
 for a spoken yes. `merge_pr` and `close_session` are not tools on a call. A session is matched by id, Lead pane, branch,
 request id or name (`findSession`), then by a name that contains the spoken words when exactly one does.
+
+**Hold and reconnect** (the iPhone, #115): an interruption (a phone call via CallKit's hold, Siri, an alarm) holds the
+call on the device: no mic, no playback, nothing sent, so the realtime session sits idle and the timer and the cap keep
+counting; nothing reaches the server. A dropped socket (a network change) calls `POST /api/calls/:id/resume` with the
+transcript so far: the server mints a new secret for a new realtime session whose instructions carry the call's topic
+(without "start there") and "The call so far" (the most recent lines, about 6000 characters, plus the actions already
+taken, so the model neither greets again nor redoes a write), and the same tools. A resume isn't a new call for the
+daily cap (no `budget` refusal), but its minutes count: the call's cost runs from its first start to its end. The
+device tries once, retries once after a short backoff, then ends the call with a plain line. One
+`[calls] call_… resumed after a dropped connection (2m10s in)` line per resume; the secret is never logged.
 
 **Ending**: the summary (duration, how it ended, the estimated cost ("Estimated cost: $0.34."), what was done, the user's last lines, the last thing said; no model
 call) is posted into the Workspace agent chat so the text agent knows what was decided. A call with nothing said or

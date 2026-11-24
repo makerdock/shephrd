@@ -58,7 +58,8 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * Read and message a Session's own Lead agent (its chat, opened from the todo list), and read a closed one's transcript.
  * Answer a Session's hook-captured prompt (`/prompts/:id/answer`: AskUserQuestion or a permission, by id, while it waits).
  * Paste an API key an agent asked for (`/secrets/:id/answer`: by id, while it waits, into the file it already names).
- * Start, read, use and end a voice call with a Workspace's agent (`/calls`, `/calls/:id`, `/calls/:id/tool`, `/calls/:id/end`).
+ * Start, read, use, resume (after a dropped socket) and end a voice call with a Workspace's agent (`/calls`, `/calls/:id`,
+ * `/calls/:id/tool`, `/calls/:id/resume`, `/calls/:id/end`).
  * Squash-merge a card's PR after an explicit confirm on the phone (`/attention/merge`: that card's PR only, gated like
  * the Mac's). Re-read a card's PR when it comes into view (`/attention/pr-status`), ask its Session to fix
  * conflicts or checks (`/attention/fix`, reopening a closed one), and dismiss a merged or closed PR's card
@@ -140,6 +141,9 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('POST', '/api/calls'),
   route('GET', '/api/calls/:id'),
   route('POST', '/api/calls/:id/tool'),
+  // Resume: the phone's socket dropped (a network change); a fresh client secret for the same call, seeded with what
+  // was said so far. Same call, same tools, same cap.
+  route('POST', '/api/calls/:id/resume'),
   route('POST', '/api/calls/:id/end'),
   // The calling device's push notifications: its APNs token and mute switch. Handled in this app, never by the API router.
   route('POST', '/api/lan/push'),

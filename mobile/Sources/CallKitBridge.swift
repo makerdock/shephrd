@@ -16,8 +16,10 @@ import UIKit
 /// (`EngineRealtimeAudio.configureSession()`), never `setActive` yourself; `onActivate` / `onDeactivate` start and stop
 /// the engine (`RealtimeCall.audioSessionActivated()` / `audioSessionDeactivated()`).
 ///
-/// Holding (`CXSetHeldCallAction`) is forwarded to `onSetHeld`; with no handler (today) the action fails and the call
-/// isn't holdable (`supportsHolding` follows whether a handler is set). Hold and resume land in #115.
+/// Holding (`CXSetHeldCallAction`) is forwarded to `onSetHeld`; with no handler the action fails and the call isn't
+/// holdable (`supportsHolding` follows whether a handler is set). Since #115 `CallController` sets one: "Hold & accept"
+/// for a phone call holds ours (the system then deactivates the audio session), and un-holding resumes it (the audio
+/// comes back on `didActivate`). `requestHeld` asks for the same action from the app ("tap to resume").
 @MainActor
 final class CallKitBridge: NSObject {
     static let shared = CallKitBridge()
@@ -104,6 +106,19 @@ final class CallKitBridge: NSObject {
         guard let uuid = callUUID else { return false }
         do {
             try await controller.request(CXTransaction(action: CXSetMutedCallAction(call: uuid, muted: muted)))
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Hold or un-hold through CallKit (the call screen's "tap to resume" while CallKit holds the call). False when
+    /// there's no call or the system refused (another call is still up).
+    @discardableResult
+    func requestHeld(_ onHold: Bool) async -> Bool {
+        guard let uuid = callUUID else { return false }
+        do {
+            try await controller.request(CXTransaction(action: CXSetHeldCallAction(call: uuid, onHold: onHold)))
             return true
         } catch {
             return false

@@ -42,6 +42,16 @@ struct RealtimeActionItem: Identifiable, Equatable {
 /// One live call. Drive it with `start()`, `setMuted`, `sendText`, `end()`; render `phase`, `transcript`,
 /// `liveUserText`, `liveAgentText`, `actions` and `elapsed`.
 ///
+/// Hold (`hold()` / `resume()`, #115): a phone call, Siri or an alarm takes the audio. The mic and the playback stop
+/// and nothing is sent, so the session sits idle (the server's VAD hears silence); the socket stays open and the timer
+/// and the cap keep counting. `replaceAudio` swaps in a fresh audio engine (the media services were reset).
+///
+/// Reconnect (#115): with a `reconnectHandler` set, a socket that drops after the session was up doesn't end the call.
+/// `isReconnecting` turns on, the handler mints a new config (the apps: `POST /api/calls/:id/resume`, a new secret
+/// seeded with the transcript), and the engine reopens the transport with it, keeping its transcript and actions. One
+/// try, then one retry after `reconnectBackoff`; an attempt that doesn't come up within `reconnectTimeout` counts as
+/// failed. Both failed → the call fails with a plain line. Without a handler (the Mac), a drop fails the call as before.
+///
 /// Orb mapping for the UIs: connecting → `connecting`, listening/userSpeaking → `listening`, agentSpeaking →
 /// `composing`, thinking/runningTool → `searching`, muted → `breathing`.
 @MainActor
@@ -67,20 +77,39 @@ final class RealtimeCall: ObservableObject {
     /// Tool actions taken, for the rail.
     @Published private(set) var actions: [RealtimeActionItem] = []
     @Published private(set) var elapsed: TimeInterval = 0
+    /// On hold (`hold()`): no mic, no playback, nothing sent; the session and the timer go on.
+    @Published private(set) var isHeld = false
+    /// The socket dropped and the call is reconnecting (`reconnectHandler`); `phase` is `.connecting` meanwhile.
+    @Published private(set) var isReconnecting = false
 
     /// Runs a tool the model called (`POST /api/calls/:id/tool` in the apps). Nil → the model hears the tool is unavailable.
     var toolHandler: ((_ name: String, _ argumentsJSON: String, _ callId: String) async -> RealtimeToolOutcome)?
     var onEnded: ((_ reason: EndReason) -> Void)?
     /// The session is up (`session.created`): the call is connected. CallKit's `reportOutgoingCall(connectedAt:)`.
     var onSessionStarted: (() -> Void)?
+    /// Mints the config for a new session of this call after the socket dropped (a fresh secret; the apps send the
+    /// transcript so far). Nil from it = this attempt failed. Nil handler = a drop fails the call.
+    var reconnectHandler: (() async -> RealtimeCallConfig?)?
+    /// A reconnected session is up (not `onSessionStarted`: the call was already connected).
+    var onReconnected: (() -> Void)?
+    /// The wait before the one retry.
+    var reconnectBackoff: TimeInterval = 2
+    /// How long an attempt may take to bring the session up before it counts as failed.
+    var reconnectTimeout: TimeInterval = 15
+    /// One try plus one retry.
+    static let maxReconnectAttempts = 2
+    /// What the call says when it couldn't reconnect.
+    static let reconnectFailedMessage = "The call dropped and couldn't reconnect. Call again when you're back online."
 
     /// Who turns the audio on. `.immediate` (the default): the audio starts when the session is up. `.external`
     /// (CallKit): it starts only once both the session is up and `audioSessionActivated()` was called. Set before `start()`.
     var audioActivation: RealtimeAudioActivation = .immediate
 
-    let config: RealtimeCallConfig
+    /// The current session's config; a reconnect replaces it with the freshly minted one.
+    private(set) var config: RealtimeCallConfig
     private let transport: RealtimeTransport
-    private let audio: RealtimeAudio
+    /// Replaced by `replaceAudio` (a media-services reset).
+    private var audio: RealtimeAudio
     private let clock: () -> Date
 
     private var startedAt: Date?
@@ -88,6 +117,10 @@ final class RealtimeCall: ObservableObject {
     /// Bumped on every start/end so callbacks from an old connection are dropped.
     private var connection = 0
     private var micStarted = false
+    /// The session came up at least once: from then on a dropped socket reconnects (with a handler).
+    private var hasConnected = false
+    private var reconnectAttempt = 0
+    private var reconnectTask: Task<Void, Never>?
     /// `.external` only: the system activated the audio session (CallKit's `didActivate`) and hasn't taken it back.
     private(set) var audioSessionActive = false
     /// The scripted events of `RealtimeCall.demo()`; cancelled when the call ends.
@@ -119,12 +152,22 @@ final class RealtimeCall: ObservableObject {
 
     func start() {
         guard phase == .idle else { return }
-        connection += 1
-        let conn = connection
         phase = .connecting
         startedAt = clock()
         elapsed = 0
         audio.onPlaybackIdle = { [weak self] in self?.playbackIdle() }
+        openTransport()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            Self.onMain { self?.tick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    /// Opens the socket for `config` as a new connection (callbacks from older ones are dropped).
+    private func openTransport() {
+        connection += 1
+        let conn = connection
         transport.connect(
             url: config.url,
             bearer: config.clientSecret,
@@ -134,11 +177,6 @@ final class RealtimeCall: ObservableObject {
             onClose: { [weak self] reason in
                 Self.onMain { self?.transportClosed(reason, connection: conn) }
             })
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            Self.onMain { self?.tick() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
     }
 
     /// Muted: the mic's audio is dropped (the socket stays open) and any half-heard input is cleared.
@@ -166,6 +204,55 @@ final class RealtimeCall: ObservableObject {
     }
 
     func end() { finish(.user) }
+
+    // MARK: Hold
+
+    /// Puts the call on hold (CallKit's hold, an audio interruption): stops the mic and the playback, and sends
+    /// nothing, so the session sits idle. The socket stays open; the timer and the cap keep counting. Idempotent.
+    func hold() {
+        guard phase != .idle, !isOver, !isHeld else { return }
+        isHeld = true
+        // Drop the agent's queued audio (the user can't hear it now). Its transcript still lands as its line.
+        if audio.isPlaying || audioItemId != nil { _ = audio.stopPlayback() }
+        audioItemId = nil
+        if micStarted {
+            audio.stop()
+            micStarted = false
+        }
+        liveUserText = ""
+        if runningTools.isEmpty, phase == .userSpeaking || phase == .agentSpeaking { phase = .listening }
+    }
+
+    /// Takes the call off hold: the audio starts again (with `.external` activation, once the system activates the
+    /// session: CallKit's `didActivate` after an un-hold). False when the audio couldn't start: the call stays held
+    /// (the screen offers "tap to resume").
+    @discardableResult
+    func resume() -> Bool {
+        guard isHeld, !isOver else { return false }
+        isHeld = false
+        guard isLive else { return true }   // still connecting: the audio starts when the session is up
+        do {
+            try startAudio()
+            return true
+        } catch {
+            isHeld = true
+            return false
+        }
+    }
+
+    /// Swaps in a fresh audio engine (the media services were reset, so the old one is dead) and starts it unless
+    /// the call is held. The transcript, the socket and the timer are untouched.
+    func replaceAudio(_ newAudio: RealtimeAudio) {
+        guard !isOver else { return }
+        audio.onPlaybackIdle = nil
+        audio.stop()
+        micStarted = false
+        audioItemId = nil
+        audio = newAudio
+        audio.onPlaybackIdle = { [weak self] in self?.playbackIdle() }
+        if phase == .agentSpeaking, !responseActive, runningTools.isEmpty { phase = .listening }
+        if isLive { startMic() }
+    }
 
     // MARK: Timer
 
@@ -198,11 +285,20 @@ final class RealtimeCall: ObservableObject {
         case "session.created", "session.updated":
             guard phase == .connecting else { return }
             phase = .listening
-            onSessionStarted?()
+            if isReconnecting {
+                isReconnecting = false
+                reconnectAttempt = 0
+                reconnectTask?.cancel()
+                reconnectTask = nil
+                onReconnected?()
+            } else {
+                hasConnected = true
+                onSessionStarted?()
+            }
             startMic()
 
         case "input_audio_buffer.speech_started":
-            guard isLive, !isMuted else { return }
+            guard isLive, !isMuted, !isHeld else { return }
             interruptAgent()
             liveUserText = ""
             if runningTools.isEmpty { phase = .userSpeaking }
@@ -224,7 +320,8 @@ final class RealtimeCall: ObservableObject {
             if isLive, runningTools.isEmpty, phase != .agentSpeaking { phase = .thinking }
 
         case "response.output_audio.delta":
-            guard isLive, let b64 = body["delta"] as? String, let pcm = Data(base64Encoded: b64) else { return }
+            // On hold the agent's audio is dropped (its transcript still arrives).
+            guard isLive, !isHeld, let b64 = body["delta"] as? String, let pcm = Data(base64Encoded: b64) else { return }
             let itemId = body["item_id"] as? String
             if itemId != audioItemId {
                 audioItemId = itemId
@@ -370,21 +467,27 @@ final class RealtimeCall: ObservableObject {
     }
 
     private func startMic() {
-        guard !micStarted else { return }
-        guard audioActivation == .immediate || audioSessionActive else { return }
-        let conn = connection
         do {
-            try audio.start(onMicChunk: { [weak self] chunk in
-                Self.onMain { self?.micChunk(chunk, connection: conn) }
-            })
-            micStarted = true
+            try startAudio()
         } catch {
             fail((error as? LocalizedError)?.errorDescription ?? "The microphone isn't available.")
         }
     }
 
-    private func micChunk(_ chunk: Data, connection conn: Int) {
-        guard conn == connection, isLive, !isMuted, !chunk.isEmpty else { return }
+    /// Starts the mic and the speaker, unless already on, held, or (`.external`) the system hasn't activated the
+    /// session. The mic tap isn't tied to a connection: a reconnect keeps the audio running, and `micChunk` drops
+    /// chunks while the call isn't live.
+    private func startAudio() throws {
+        guard !micStarted, !isHeld else { return }
+        guard audioActivation == .immediate || audioSessionActive else { return }
+        try audio.start(onMicChunk: { [weak self] chunk in
+            Self.onMain { self?.micChunk(chunk) }
+        })
+        micStarted = true
+    }
+
+    private func micChunk(_ chunk: Data) {
+        guard isLive, !isHeld, !isMuted, !chunk.isEmpty else { return }
         send(RealtimeEvents.appendAudio(chunk))
     }
 
@@ -392,7 +495,72 @@ final class RealtimeCall: ObservableObject {
 
     private func transportClosed(_ reason: String?, connection conn: Int) {
         guard conn == connection, !isOver else { return }
+        if isReconnecting { reconnectAttemptFailed(); return }
+        if hasConnected, reconnectHandler != nil { beginReconnect(); return }
         fail(reason ?? "The call ended.")
+    }
+
+    // MARK: Reconnect
+
+    /// The socket dropped mid-call: keep everything said and done, stop the agent's audio (the mic keeps running,
+    /// its chunks are dropped until the new session is up), and try to reconnect.
+    private func beginReconnect() {
+        isReconnecting = true
+        reconnectAttempt = 0
+        dropConnection()
+        attemptReconnect(after: 0)
+    }
+
+    /// Forgets the dead connection: its callbacks are dropped, half-said lines are kept, in-flight responses and tool
+    /// runs are gone with it (the new session hears what was done from the server's record).
+    private func dropConnection() {
+        connection += 1
+        transport.close()
+        commitLiveAgent()
+        let heard = liveUserText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !heard.isEmpty { transcript.append(RealtimeLine(id: UUID(), who: .user, text: heard, at: clock())) }
+        liveUserText = ""
+        if audio.isPlaying || audioItemId != nil { _ = audio.stopPlayback() }
+        audioItemId = nil
+        runningTools = [:]
+        responseActive = false
+        owesResponse = false
+        phase = .connecting
+    }
+
+    private func attemptReconnect(after delay: TimeInterval) {
+        reconnectAttempt += 1
+        let attempt = reconnectAttempt
+        let timeout = reconnectTimeout
+        reconnectTask?.cancel()
+        reconnectTask = Task { @MainActor [weak self] in
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            guard let self, !Task.isCancelled, self.isReconnecting, !self.isOver, attempt == self.reconnectAttempt else { return }
+            guard let handler = self.reconnectHandler, let config = await handler() else {
+                guard !Task.isCancelled, attempt == self.reconnectAttempt else { return }
+                self.reconnectAttemptFailed()
+                return
+            }
+            guard !Task.isCancelled, self.isReconnecting, !self.isOver, attempt == self.reconnectAttempt else { return }
+            self.config = config
+            self.openTransport()
+            let conn = self.connection
+            try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+            guard !Task.isCancelled, conn == self.connection, self.isReconnecting, self.phase == .connecting else { return }
+            self.reconnectAttemptFailed()
+        }
+    }
+
+    /// An attempt failed (no config, the new socket dropped, or it timed out): retry once, then give up.
+    private func reconnectAttemptFailed() {
+        guard isReconnecting, !isOver else { return }
+        connection += 1
+        transport.close()
+        if reconnectAttempt < Self.maxReconnectAttempts {
+            attemptReconnect(after: reconnectBackoff)
+        } else {
+            fail(Self.reconnectFailedMessage)
+        }
     }
 
     private func fail(_ message: String) {
@@ -411,6 +579,9 @@ final class RealtimeCall: ObservableObject {
 
     private func teardown() {
         connection += 1
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        isReconnecting = false
         demoScript?.cancel()
         demoScript = nil
         timer?.invalidate()

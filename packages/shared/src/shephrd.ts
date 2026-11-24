@@ -1141,6 +1141,17 @@ export interface CallEndRequest {
   reason?: 'user' | 'timeout' | 'error';
 }
 
+/**
+ * `POST /api/calls/:id/resume`: the device's socket dropped (a network change) and it wants the same call back. The
+ * server mints a fresh client secret for a new realtime session whose instructions carry this transcript, so the model
+ * carries on where it left off. Answers the `CallSession` again (same id, `startedAt` and cap; a new `clientSecret`,
+ * `expiresAt` and rail), or `CallError` 404 `not-found`, 410 `expired` (ended or past its cap), 503 `no-key`, 502
+ * `provider-error`.
+ */
+export interface CallResumeRequest {
+  transcript: CallTranscriptLine[];
+}
+
 export interface CallEndResult {
   ended: true;
   /** A summary went into the Workspace agent chat (false when the call was already ended, or the post failed). */
