@@ -45,6 +45,7 @@ struct ChatView: View {
     /// The ↓ button: to the newest row through the scroll position (it reaches rows the lazy stack hasn't built, which
     /// `ScrollViewProxy.scrollTo` didn't on the phone), cleared first so the same id still moves, then onto the marker.
     private func jumpToBottom(_ proxy: ScrollViewProxy, last: String?) {
+        bottom.follow()
         Task { @MainActor in
             if let last {
                 scrollAnchor = nil
@@ -53,6 +54,9 @@ struct ChatView: View {
             }
             try? await Task.sleep(for: .milliseconds(250))
             withAnimation(.snappy) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+            // At the end: let go of the row, or the scroll position holds it in place as a reply streams in and the chat
+            // stops following (measured on the phone, which shares this route).
+            scrollAnchor = nil
         }
     }
 
@@ -112,40 +116,58 @@ struct ChatView: View {
                 }
                 .scrollIndicators(.automatic)
                 // Opens at the newest message; an older page loading above keeps the rows you're reading in place.
-                .defaultScrollAnchor(.bottom)
+                .opensAtBottom()
                 .scrollPosition(id: $scrollAnchor)
                 .measuresScrollViewport($bottom)
+                // While following, a streaming reply growing the content keeps the end in view; scrolled up, nothing
+                // moves (ScrollBottom.swift).
+                .followsScrollBottom($bottom)
+                // A mouse wheel over the chat is a scroll by hand even when the scroll view reports no phase for it.
+                .reportsWheelScrolls($bottom)
                 // Keep scrolled text inside the chat: without this it draws up over the header line and down behind the composer.
                 .clipped()
                 // Open at the newest message, and follow new ones and a new question.
                 .onAppear { proxy.scrollTo("chat-bottom", anchor: .bottom) }
                 // A new message follows you down only when you're at the bottom (or it's your own); scrolled up, it's
                 // counted on the ↓ button instead of pulling you away from what you're reading.
+                // "At the bottom" is `bottom.following`: off from your first scroll up, even a few points; your own
+                // message turns it back on.
                 .onChange(of: messages.last?.id) {
-                    guard bottom.atBottom() || messages.last?.role == .user else { return }
-                    withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                    if messages.last?.role == .user {
+                        bottom.follow()
+                        scrollAnchor = nil
+                        withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                    } else if bottom.following {
+                        // Following: no row to hold in place (`scrollPosition(id:)` keeps its row where it is as the
+                        // content grows), so the end stays in view.
+                        scrollAnchor = nil
+                        proxy.scrollTo("chat-bottom", anchor: .bottom)
+                    }
                 }
                 // Scrolled up: a round ↓ at the bottom right of the transcript with the count of new messages.
                 .overlay(alignment: .bottomTrailing) {
-                    if !bottom.atBottom() {
+                    if !bottom.following {
                         JumpToBottomButton(newCount: countWhenLeft.map { n in messages.dropFirst(n).filter { $0.role != .user }.count } ?? 0) {
                             jumpToBottom(proxy, last: ChatItem.build(messages).last?.id)
                         }
                         .padding(.trailing, 16 + scrollGutter).padding(.bottom, 14)
                     }
                 }
-                .animation(.snappy, value: bottom.atBottom())
-                .onChange(of: bottom.atBottom()) { _, now in countWhenLeft = now ? nil : messages.count }
-                .onChange(of: blocked) { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } }
-                .onChange(of: approval?.id) { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } }
+                .animation(.snappy, value: bottom.following)
+                .onChange(of: bottom.following) { _, now in countWhenLeft = now ? nil : messages.count }
+                // A new question at the end: shown when you're following; scrolled up, the ↓ button takes you there.
+                .onChange(of: blocked) { if bottom.following { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } } }
+                .onChange(of: approval?.id) { if bottom.following { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } } }
                 // A chat card's "Show in chat": scroll to its message (ChatCardViews.swift).
                 .onChange(of: store.chatFocus[paneId]) { _, focus in
                     guard let focus, let id = ChatItem.scrollTarget(ChatItem.build(messages), messages: messages, focus: focus) else { return }
+                    bottom.stopFollowing()
                     withAnimation { proxy.scrollTo(id, anchor: .center) }
                 }
                 .onAppear {
                     // Opened by "Show in chat": land on the message, not the bottom.
                     guard let focus = store.chatFocus[paneId], let id = ChatItem.scrollTarget(ChatItem.build(messages), messages: messages, focus: focus) else { return }
+                    bottom.stopFollowing()
                     DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
                 }
             }
@@ -492,5 +514,50 @@ struct FlowRow: Layout {
             x += size.width + spacing
             rowH = max(rowH, size.height)
         }
+    }
+}
+
+private extension View {
+    /// Opens the chat at its end, and a short chat sits at the bottom. On macOS 15 and later only for the first offset
+    /// and the alignment, not for size changes: a bottom anchor for size changes kept the distance to the end as a reply
+    /// streamed in, so the text you had scrolled up to read slid away under you (measured: +187pt in one update, 15pt
+    /// above the end). Following the end is `followsScrollBottom`'s job, and only while you're following.
+    @ViewBuilder func opensAtBottom() -> some View {
+        if #available(macOS 15, *) {
+            defaultScrollAnchor(.bottom, for: .initialOffset).defaultScrollAnchor(.bottom, for: .alignment)
+        } else {
+            defaultScrollAnchor(.bottom)
+        }
+    }
+}
+
+private extension View {
+    /// Mouse-wheel and trackpad scrolls over this view, reported to `ScrollBottomState.userScrolled`: a wheel up pauses
+    /// following at once. A local event monitor, so the scroll view still gets every event.
+    func reportsWheelScrolls(_ state: Binding<ScrollBottomState>) -> some View {
+        modifier(WheelScrollReporter(state: state))
+    }
+}
+
+private struct WheelScrollReporter: ViewModifier {
+    @Binding var state: ScrollBottomState
+    @State private var hovering = false
+    @State private var monitor: Any?
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering = $0 }
+            .onAppear {
+                guard monitor == nil else { return }
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+                    // Positive is toward the top (older messages), whichever way "natural scrolling" is set.
+                    if hovering, abs(event.scrollingDeltaY) > 0.5 { state.userScrolled(up: event.scrollingDeltaY > 0) }
+                    return event
+                }
+            }
+            .onDisappear {
+                if let monitor { NSEvent.removeMonitor(monitor) }
+                monitor = nil
+            }
     }
 }

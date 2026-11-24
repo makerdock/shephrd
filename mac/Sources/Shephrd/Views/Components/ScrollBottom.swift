@@ -11,13 +11,80 @@ import SwiftUI
 /// guessed), measured ~300pt off at the very bottom. Not `onScrollVisibilityChange`
 /// either: inside the pager's horizontal scroll view it never reported the marker as visible. A marker the lazy stack
 /// has thrown away (scrolled far up) isn't at the bottom (`onDisappear`).
+///
+/// It also holds whether the chat **follows** new output down (`following`). That is the reader's intent, not where the
+/// view happens to be: deciding it from the position at the moment a message lands (within 24pt) pulled a reader who had
+/// just started scrolling up back down, over and over while a reply streamed in. So: any scroll up by hand pauses
+/// following at once, even 10pt from the end; scrolling back down to within `followSlack` of the end, the ↓ button, or
+/// sending a message resumes it. While paused nothing moves the offset; while following, growth is followed.
+///
+/// "By hand" is the scroll phase (`userScrolling`), or on the Mac a scroll-wheel event over the chat: not the offset
+/// alone, which the lazy stack moves on its own as it re-estimates rows (measured: −538pt while the content grew 11k).
 struct ScrollBottomState {
     static let space = "chatScroll"
+    /// How close to the end a scroll back down has to come to follow again.
+    static let followSlack: CGFloat = 60
     var height: CGFloat = 0
     var markerTop: CGFloat = 0
     var markerBuilt = true
+    /// New output scrolls the chat to its end. Off from the first scroll up until the reader comes back to the end.
+    var following = true
+    /// The last scroll by hand was toward the end, so arriving near the end resumes following.
+    var movedDown = false
+    /// A finger or trackpad is on the scroll view, or it's still coasting from one.
+    var userScrolling = false
+    /// Scrolls by hand are being reported (`followsScrollBottom` on iOS 18 / macOS 15, or the Mac's wheel monitor).
+    /// Without them, following falls back to the position alone.
+    var tracksIntent = false
     /// Within `slack` of the scroll view's bottom edge counts as the bottom.
     func atBottom(slack: CGFloat = 24) -> Bool { markerBuilt && markerTop <= height + slack }
+
+    /// The bottom marker moved (or was built again): resume following when a scroll down has brought it near, or the
+    /// chat is right at its end with nobody scrolling it (the keyboard's scroll to the end, a jump to it).
+    mutating func markerMoved() {
+        if !tracksIntent { following = atBottom(slack: Self.followSlack); return }
+        if !following && (movedDown && atBottom(slack: Self.followSlack) || !userScrolling && atBottom(slack: 1)) { following = true }
+    }
+
+    /// The reader scrolled by hand: up pauses following at once, down may resume it near the end.
+    mutating func userScrolled(up: Bool) {
+        tracksIntent = true
+        if up {
+            following = false
+            movedDown = false
+        } else {
+            movedDown = true
+            markerMoved()
+        }
+    }
+
+    /// Resume following and scroll to the end: the ↓ button, or a message you sent.
+    mutating func follow() {
+        following = true
+        movedDown = false
+    }
+
+    /// Stop following without a scroll by hand: a jump up to a message ("Show in chat", a reply's quote).
+    mutating func stopFollowing() {
+        following = false
+        movedDown = false
+    }
+
+    /// The scroll offset moved from `old` to `new`. It counts as the reader's only while they're scrolling
+    /// (`userScrolling`): the lazy stack moves it on its own as it re-estimates rows.
+    mutating func scrolled(from old: CGFloat, to new: CGFloat) {
+        tracksIntent = true
+        let dy = new - old
+        if userScrolling, abs(dy) > 0.5 { userScrolled(up: dy < 0) }
+    }
+
+    /// The scroll phase changed: whether a finger or trackpad is moving it. When that ends near the end after a scroll
+    /// down, following resumes.
+    mutating func phaseChanged(userScrolling now: Bool) {
+        tracksIntent = true
+        userScrolling = now
+        if !now { markerMoved() }
+    }
 }
 
 extension View {
@@ -32,10 +99,39 @@ extension View {
         onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(ScrollBottomState.space)).minY } action: {
             state.wrappedValue.markerTop = $0
             state.wrappedValue.markerBuilt = true
+            state.wrappedValue.markerMoved()
         }
         // Built again (a lazy stack rebuilds it while the chat loads) at a position it already reported: `onGeometryChange`
         // doesn't fire for an unchanged value, so say so here.
-        .onAppear { state.wrappedValue.markerBuilt = true }
-        .onDisappear { state.wrappedValue.markerBuilt = false }
+        .onAppear { state.wrappedValue.markerBuilt = true; state.wrappedValue.markerMoved() }
+        .onDisappear { state.wrappedValue.markerBuilt = false; state.wrappedValue.markerMoved() }
+    }
+
+    /// On the chat's `ScrollView`: keeps `following` from scrolls by hand (the scroll phase and offset,
+    /// `ScrollBottomState.scrolled`), and while following keeps the end in view as the content grows (a streaming reply,
+    /// a new row) with a bottom anchor for size changes. Paused, there is no anchor: growth below leaves what you're
+    /// reading where it is. Before iOS 18 / macOS 15 there is no scroll phase or geometry to read: following is then the
+    /// position alone (`markerMoved`).
+    func followsScrollBottom(_ state: Binding<ScrollBottomState>) -> some View {
+        modifier(FollowsScrollBottom(state: state))
+    }
+}
+
+private struct FollowsScrollBottom: ViewModifier {
+    @Binding var state: ScrollBottomState
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, macOS 15, *) {
+            content
+                .defaultScrollAnchor(state.following ? .bottom : nil, for: .sizeChanges)
+                .onScrollPhaseChange { _, phase in
+                    state.phaseChanged(userScrolling: phase == .interacting || phase == .decelerating || phase == .tracking)
+                }
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { old, new in
+                    state.scrolled(from: old, to: new)
+                }
+        } else {
+            content
+        }
     }
 }
