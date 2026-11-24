@@ -307,7 +307,7 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/attention/fix', '/api/attention/pr-dismiss', '/api/composio/connect', '/api/lan/push'],
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/attention/fix', '/api/attention/pr-dismiss', '/api/attention/snooze', '/api/attention/unsnooze', '/api/composio/connect', '/api/lan/push'],
       "thirteen writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, a pasted secret an agent asked for, a card's confirmed Merge, a card's Fix conflicts / Fix checks (its own Session, a fixed message), dismissing a merged or closed PR's card, a Composio sign-in link (it changes nothing until the user signs in on Composio's page), and the calling device's own push settings",
     );
     assert.ok(isAllowed('GET', '/api/sessions/wA:t1/chat'), 'tab ids carry a colon');

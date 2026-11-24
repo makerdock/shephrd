@@ -24,6 +24,7 @@ import { artifactDir, getArtifact } from '../artifacts/store.ts';
 import path from 'node:path';
 import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
 import { CardText, HEADLINE_MAX } from './card-text.ts';
+import { deleteSnooze, expireSnoozes, getSnooze, saveSnooze, snoozesFor, splitSnoozed, validUntil, wakeSession } from './snooze.ts';
 
 /**
  * "Needs you": the right column of the Workspace agent tab. Rebuilt whenever the fleet changes (debounced) and every
@@ -51,6 +52,11 @@ import { CardText, HEADLINE_MAX } from './card-text.ts';
  * of a pane that is gone. A delivered outcome whose Session closed as done (`closeReady`) leaves. The list is rebuilt
  * when you message a Session (`onActed`), when a card's agent writes to its transcript (`messages`), and on any fleet
  * change (a turn end, a prompt answered in the terminal, a tab closing or reopening, a report).
+ *
+ * Snoozed (snooze.ts, `POST /attention/snooze`): a snoozed card is left out of the list (so out of badges and pushes)
+ * and published as the event's `snoozed` list instead, until its time is up or the thing behind it changes. The same
+ * re-evaluation hooks wake it early: messaging its Session (`onActed`), its Session reporting (`reported`), and a
+ * rebuild that finds a new question, delivery or PR state.
  */
 
 const run = promisify(execFile);
@@ -280,6 +286,10 @@ export class Attention {
   private last = new Map<string, string>();
   private timer: NodeJS.Timeout | null = null;
   private items = new Map<string, AttentionItem[]>();
+  /** Each Workspace's snoozed cards (snooze.ts), soonest to wake first. */
+  private snoozedItems = new Map<string, AttentionItem[]>();
+  /** Rebuilds when the next snooze is up, so a card wakes on time rather than on the next minute tick. */
+  private wakeTimer: NodeJS.Timeout | null = null;
   /**
    * An agent chat's messages, by pane (`agent:<workspaceId>` for the headless Workspace agent): set by routes.ts so a
    * chat card can find the message it links back to (`ChatAnchor.messageId`).
@@ -307,7 +317,11 @@ export class Attention {
       if (ev.type === 'messages' && ev.paneIds.some((p) => this.cardPanes.has(p))) this.soon();
     });
     // You (or the Workspace agent) sent a Session something: its cards wait for its next turn, now rather than later.
-    onActed(() => this.soon());
+    onActed((orchestratorId) => {
+      // Messaging a Session wakes its snoozed cards: they come back with its next turn.
+      wakeSession(orchestratorId);
+      this.soon();
+    });
     fleet.on('agent-status', (e: { orchestrator: Orchestrator; agent: Agent; from: AgentStatus; to: AgentStatus }) => this.onStatus(e));
     setInterval(() => this.soon(), 60_000);
     // The old `[sweep]` of stuck Sessions is gone: the Session health check (health.ts, a built-in reminder) replaced it.
@@ -344,13 +358,90 @@ export class Attention {
     }
   }
 
-  private publish(workspaceId: string, items: AttentionItem[]) {
-    this.cardPanes = new Set([...this.items.values()].flat().flatMap((i) => (i.paneId ? [i.paneId] : [])));
-    for (const o of this.fleet.orchestrators()) if ([...this.items.values()].flat().some((i) => i.orchestratorId === o.id)) this.cardPanes.add(o.leadPaneId);
-    const json = JSON.stringify(items);
+  private publish(workspaceId: string, items: AttentionItem[], quiet: string[] = []) {
+    // Snoozed cards' panes count too: a transcript change in one of them may wake it.
+    const all = [...this.items.values(), ...this.snoozedItems.values()].flat();
+    this.cardPanes = new Set(all.flatMap((i) => (i.paneId ? [i.paneId] : [])));
+    for (const o of this.fleet.orchestrators()) if (all.some((i) => i.orchestratorId === o.id)) this.cardPanes.add(o.leadPaneId);
+    const snoozed = this.snoozedItems.get(workspaceId) ?? [];
+    const json = JSON.stringify({ items, snoozed });
     if (this.last.get(workspaceId) === json) return;
     this.last.set(workspaceId, json);
-    this.emit({ type: 'attention', workspaceId, items });
+    this.emit({ type: 'attention', workspaceId, items, snoozed, ...(quiet.length ? { quiet } : {}) });
+  }
+
+  /** A Workspace's snoozed cards (`GET /workspaces/:id/attention/snoozed`), retargeted like the list. */
+  listSnoozed(workspaceId: string): AttentionItem[] {
+    const src = this.targets(workspaceId);
+    return (this.snoozedItems.get(workspaceId) ?? []).map((i) => retarget(i, src));
+  }
+
+  /**
+   * `POST /attention/snooze {id, until}`: hide a card until `until`. A card already snoozed gets the new time. It leaves
+   * the list (and is pushed) at once.
+   */
+  snooze(id: string, until: number): { until: number; at: number } {
+    const bad = validUntil(until);
+    if (bad) throw new OutcomeError(400, bad);
+    for (const [ws, list] of this.items) {
+      const item = list.find((i) => i.id === id);
+      if (!item) continue;
+      const snooze = saveSnooze(item, until);
+      this.items.set(ws, list.filter((i) => i.id !== id));
+      const snoozed = [...(this.snoozedItems.get(ws) ?? []), { ...item, snooze }].sort((a, b) => a.snooze!.until - b.snooze!.until);
+      this.snoozedItems.set(ws, snoozed);
+      this.publish(ws, this.items.get(ws)!);
+      this.armWake();
+      return snooze;
+    }
+    for (const [ws, list] of this.snoozedItems) {
+      const item = list.find((i) => i.id === id);
+      if (!item) continue;
+      const { snooze: _old, ...plain } = item;
+      const snooze = saveSnooze(plain, until, getSnooze(id)?.at ?? Date.now());
+      this.snoozedItems.set(ws, list.map((i) => (i.id === id ? { ...i, snooze } : i)).sort((a, b) => a.snooze!.until - b.snooze!.until));
+      this.publish(ws, this.items.get(ws) ?? []);
+      this.armWake();
+      return snooze;
+    }
+    throw new OutcomeError(404, 'no such item');
+  }
+
+  /** `POST /attention/unsnooze {id}`: bring a snoozed card back now, without a notification (you asked for it). */
+  unsnooze(id: string): boolean {
+    const had = deleteSnooze(id);
+    for (const [ws, list] of this.snoozedItems) {
+      const item = list.find((i) => i.id === id);
+      if (!item) continue;
+      const { snooze: _s, ...plain } = item;
+      this.snoozedItems.set(ws, list.filter((i) => i.id !== id));
+      const next = [...(this.items.get(ws) ?? []), plain];
+      this.items.set(ws, next);
+      this.publish(ws, next, [id]);
+      this.soon();
+      return true;
+    }
+    if (had) this.soon();
+    return had;
+  }
+
+  /** A Session reported (`/mcp/report`): its snoozed cards wake, since what's behind them moved. */
+  reported(orchestratorId: string) {
+    if (wakeSession(orchestratorId).length) this.soon();
+  }
+
+  /** Rebuild when the soonest snooze is up. */
+  private armWake() {
+    if (this.wakeTimer) clearTimeout(this.wakeTimer);
+    this.wakeTimer = null;
+    const next = Math.min(...[...this.snoozedItems.values()].flat().map((i) => i.snooze?.until ?? Infinity));
+    if (!Number.isFinite(next)) return;
+    // Capped so a long snooze re-arms instead of overflowing setTimeout (and the minute tick covers it anyway).
+    this.wakeTimer = setTimeout(() => {
+      this.wakeTimer = null;
+      this.soon();
+    }, Math.min(Math.max(next - Date.now(), 0) + 50, 60 * 60_000));
+    this.wakeTimer.unref?.();
   }
 
   soon() {
@@ -489,6 +580,7 @@ export class Attention {
       db.prepare(`INSERT OR REPLACE INTO attention_dismissed (id, fingerprint, at) VALUES (?, ?, ?)`).run(id, this.fingerprint(item), Date.now());
       if (item.kind === 'done') db.prepare(`DELETE FROM attention_done WHERE id = ?`).run(id);
       db.prepare(`DELETE FROM attention_settled WHERE id = ?`).run(id);
+      deleteSnooze(id);
       // Gone from the list now, not on the next rebuild (which may wait on `gh`).
       const ws = [...this.items.entries()].find(([, l]) => l.includes(item))?.[0];
       if (ws) {
@@ -1036,12 +1128,17 @@ export class Attention {
       }
 
       const order = { approval: 0, blocked: 1, plan: 2, ops: 2, pr: 3, answer: 4, done: 5 } as const;
-      const visible = items
+      const listed = items
         .filter((i) => !this.dismissed(i))
         .map((i) => retarget(i, targets))
         .sort((a, b) => order[a.kind] - order[b.kind] || b.at - a.at);
+      // Snoozed cards (snooze.ts) leave the list until their time is up or they change; the rest show.
+      expireSnoozes();
+      const { visible, snoozed } = splitSnoozed(listed, snoozesFor(ws.id));
       this.items.set(ws.id, visible);
+      this.snoozedItems.set(ws.id, snoozed);
       this.publish(ws.id, visible);
+      this.armWake();
     }
     return phasesChanged;
   }

@@ -44,6 +44,8 @@ final class MobileStore {
     var pendingLink: PairLink?
     /// "Needs you" by Workspace id, as the Mac's card has it (`GET …/attention` once per Workspace, then `attention` events).
     private(set) var attention: [String: [AttentionItem]] = [:]
+    /// Snoozed cards by Workspace id (SSE `attention` `snoozed`, `GET …/attention/snoozed`), soonest to wake first.
+    private(set) var snoozed: [String: [AttentionItem]] = [:]
     @ObservationIgnored private var loadingAttention = Set<String>()
     /// Where the inbox asked to go: the project page switches to `mode` and the Todo list scrolls to the Session. Cleared
     /// by whichever view acts on it.
@@ -170,6 +172,7 @@ final class MobileStore {
         sessionPanes = [:]
         decisionPicks = [:]
         attention = [:]
+        snoozed = [:]
         loadingAttention = []
         standups = [:]
         loadingStandups = false
@@ -272,8 +275,9 @@ final class MobileStore {
         case .statePatch(let patches, let updatedAt):
             // Only the changed fields of the Workspaces that changed (the Mac's `state-patch`); a whole state comes first.
             if let current = state { setState(current.applying(patches, updatedAt: updatedAt)) }
-        case .attention(let workspaceId, let items):
+        case .attention(let workspaceId, let items, let snoozedItems):
             attention[workspaceId] = items
+            if let snoozedItems { snoozed[workspaceId] = snoozedItems }
         case .standups(let workspaceId, let list):
             standups[workspaceId] = list.first
         case .workspaceAgent(let a):
@@ -341,7 +345,41 @@ final class MobileStore {
                 guard self?.isCurrent(client) == true else { return }
                 self?.loadingAttention.remove(id)
                 if let items { self?.attention[id] = items }
+                if let s = try? await client.snoozedAttention(id), self?.isCurrent(client) == true { self?.snoozed[id] = s }
             }
+        }
+    }
+
+    /// Snoozed cards of open Workspaces, soonest to wake first (`workspaceId` narrows it to one).
+    func snoozedItems(_ workspaceId: String? = nil) -> [AttentionItem] {
+        workspaces.filter { workspaceId == nil || $0.id == workspaceId }
+            .flatMap { snoozed[$0.id] ?? [] }
+            .sorted { ($0.snooze?.until ?? 0) < ($1.snooze?.until ?? 0) }
+    }
+
+    /// Snooze a card (`POST /api/attention/snooze`): gone from the deck at once, listed under "Snoozed (n)".
+    func snooze(_ item: AttentionItem, until: Date) async {
+        guard let client else { return }
+        let ms = until.timeIntervalSince1970 * 1000
+        let (beforeItems, beforeSnoozed) = (attention[item.workspaceId], snoozed[item.workspaceId])
+        var s = item
+        s.snooze = AttentionSnooze(until: ms, at: Date().timeIntervalSince1970 * 1000)
+        attention[item.workspaceId]?.removeAll { $0.id == item.id }
+        snoozed[item.workspaceId] = ((snoozed[item.workspaceId] ?? []).filter { $0.id != item.id } + [s]).sorted { ($0.snooze?.until ?? 0) < ($1.snooze?.until ?? 0) }
+        do { _ = try await client.snoozeAttention(id: item.id, until: ms) } catch {
+            if isCurrent(client) { attention[item.workspaceId] = beforeItems; snoozed[item.workspaceId] = beforeSnoozed }
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Bring a snoozed card back now (`POST /api/attention/unsnooze`); the server pushes the list with it.
+    func unsnooze(_ item: AttentionItem) async {
+        guard let client else { return }
+        let before = snoozed[item.workspaceId]
+        snoozed[item.workspaceId]?.removeAll { $0.id == item.id }
+        do { try await client.unsnoozeAttention(id: item.id) } catch {
+            if isCurrent(client) { snoozed[item.workspaceId] = before }
+            self.error = error.localizedDescription
         }
     }
 

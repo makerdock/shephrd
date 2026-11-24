@@ -152,6 +152,22 @@ final class LanClient: @unchecked Sendable {
         try await send([AttentionItem].self, "GET", "api/workspaces/\(workspaceId)/attention")
     }
 
+    /// `GET /api/workspaces/:id/attention/snoozed`: that Workspace's snoozed cards ("Snoozed (n)"). Live via SSE `attention` `snoozed`.
+    func snoozedAttention(_ workspaceId: String) async throws -> [AttentionItem] {
+        try await send([AttentionItem].self, "GET", "api/workspaces/\(workspaceId)/attention/snoozed")
+    }
+
+    /// `POST /api/attention/snooze` (on the LAN allowlist): hide a card until `until` (epoch ms) or until it changes.
+    func snoozeAttention(id: String, until: Double) async throws -> AttentionSnoozeResult {
+        struct Body: Encodable { var id: String; var until: Double }
+        return try await send(AttentionSnoozeResult.self, "POST", "api/attention/snooze", body: Body(id: id, until: until))
+    }
+
+    /// `POST /api/attention/unsnooze` (on the LAN allowlist): bring a snoozed card back now.
+    func unsnoozeAttention(id: String) async throws {
+        _ = try await send(Ok.self, "POST", "api/attention/unsnooze", body: ["id": id])
+    }
+
     /// `POST /api/attention/outcome`: decide on a delivered plan/ops/answer card.
     func decideOutcome(id: String, decision: OutcomeDecisionKind, note: String?) async throws {
         var body = ["id": id, "decision": decision.rawValue]

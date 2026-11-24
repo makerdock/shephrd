@@ -115,6 +115,8 @@ struct OverviewPage: View {
                 // by project.
                 NeedsYouDeck(items: groups.flatMap(\.items), showsProject: true, focusId: focus?.cardId)
             }
+            // Snoozed cards across every project, folded (SnoozeViews.swift).
+            SnoozedSection(showsProject: true)
         }
         .padding(.horizontal, Theme.Space.margin)
     }

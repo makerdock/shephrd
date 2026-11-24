@@ -14,7 +14,7 @@ export function wireNotifications(fleet: Fleet, devices: LanDevices, apns = new 
   const notifier = new Notifier();
   fleet.on('event', (ev: ServerEvent) => {
     if (ev.type !== 'attention') return;
-    for (const n of notifier.observe(ev.workspaceId, ev.items)) {
+    for (const n of notifier.observe(ev.workspaceId, ev.items, { snoozed: ev.snoozed, quiet: ev.quiet })) {
       fleet.emit('event', { type: 'notify', notification: n } satisfies ServerEvent);
       void pushAll(n, devices, apns);
     }
