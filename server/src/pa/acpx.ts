@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { PaAgent } from '@shephrd/shared';
+import { headlessEnv } from '../workspace-agent/scope.ts';
 
 /**
  * Thin child-process driver for acpx (the Agent Client Protocol CLI). acpx is expected on PATH;
@@ -109,6 +110,11 @@ function globalArgs(t: Omit<AcpxTarget, 'session'>): string[] {
   ];
 }
 
+/** The environment of every `acpx` run: `headlessEnv()` with the full `SEARCH_PATH`. */
+export function acpxEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string | undefined> {
+  return { ...headlessEnv(env), PATH: SEARCH_PATH };
+}
+
 interface RunResult {
   code: number | null;
   stderr: string;
@@ -116,7 +122,11 @@ interface RunResult {
 
 function run(args: string[], opts: { stdin?: string; onLine?: (line: string) => void; killAfterMs: number }): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn('acpx', args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PATH: SEARCH_PATH } });
+    // Without the herdr pane identity (`headlessEnv`): these are the server's own Claude runs (Workspace profiles and
+    // logo runs in each repo, the prompt parser, the PA). A server started inside a herdr pane passed `HERDR_PANE_ID`
+    // on, and herdr's Claude hook then bound each run's headless session to that pane: the primary checkout's tab
+    // showed capacitr-app's profile run, its transcript was refused as headless, and the pane fell back to screen reads.
+    const child = spawn('acpx', args, { stdio: ['pipe', 'pipe', 'pipe'], env: acpxEnv() });
     let stderr = '';
     let buf = '';
     const timer = setTimeout(() => child.kill('SIGTERM'), opts.killAfterMs);

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import type {
+  FallbackReason,
   Agent,
   AgentStatus,
   ChannelContent,
@@ -19,13 +20,15 @@ import type {
   Workspace,
 } from '@shephrd/shared';
 import { config } from './config.ts';
-import { HerdrWatcher, createWorkspace, getSnapshot, readPane } from './herdr/client.ts';
-import { buildWorkspaces } from './herdr/model.ts';
+import { HerdrWatcher, createWorkspace, getSnapshot } from './herdr/client.ts';
+import { UNKNOWN_AGENT_KIND, buildWorkspaces } from './herdr/model.ts';
 import type { HerdrSnapshot } from './herdr/types.ts';
 import { addPost } from './feed/store.ts';
 import { updateFor, type LastCheck, type Update } from './feed/updates.ts';
 import { StalledGate, UPDATE_TEXT_TIMEOUT_MS, stalledPrompt, updatePrompt, updateText, wakeLabel } from './pa/wake.ts';
-import { getTracker, pruneTrackers, type TranscriptTracker } from './transcripts/claude.ts';
+import { getTracker, isHeadlessTranscript, locateTranscript, pruneTrackers, type TranscriptTracker } from './transcripts/claude.ts';
+import { stats } from './transcripts/stats.ts';
+import { ScreenCache } from './herdr/screen-cache.ts';
 import { StatePublisher } from './state-patch.ts';
 import { dropOpencodeTracker, getOpencodeTracker, opencodePanes, type OpencodeTracker } from './transcripts/opencode.ts';
 import { syncProjectItem } from './store/list-items.ts';
@@ -167,6 +170,35 @@ export class Fleet extends EventEmitter implements CheckSource {
     if (agent.agent === 'claude' && agent.sessionId) return getTracker(agent.sessionId, agent.cwd, { pane: true });
     if (agent.agent === 'opencode' && agent.paneId) return getOpencodeTracker(agent.paneId, agent.sessionId, agent.cwd);
     return null;
+  }
+
+  /** Screen reads for agents read from their screen (`herdr/screen-cache.ts`). */
+  private screens = new ScreenCache();
+
+  /** Why an agent's chat comes from its screen, not a transcript (`FallbackReason`). */
+  private fallbackReason(kind: string | undefined, sessionId: string | null, cwd: string): FallbackReason {
+    if (!kind || kind === UNKNOWN_AGENT_KIND) return 'not-an-agent';
+    if (kind === 'opencode') return 'opencode-not-found';
+    if (kind !== 'claude') return 'no-transcript-harness';
+    if (!sessionId) return 'no-session';
+    const file = locateTranscript(sessionId, cwd);
+    if (!file) return 'transcript-not-found';
+    return isHeadlessTranscript(file) ? 'headless-refused' : 'transcript-not-found';
+  }
+
+  /**
+   * The last `lines` of a pane's screen, for an agent with no transcript to read: counted as a fallback (with why) and
+   * read through the screen cache, keyed on herdr's view of the pane, so an unchanged screen isn't read again.
+   */
+  private async screenOf(paneId: string, lines: number, ch?: { kind: string; sessionId: string | null; cwd: string }): Promise<string> {
+    const h = this.herdrAgent(paneId);
+    const kind = ch?.kind ?? h?.agent;
+    const sessionId = ch?.sessionId ?? h?.agent_session?.value ?? null;
+    const cwd = ch?.cwd ?? h?.cwd ?? '';
+    stats.fallback(paneId, this.fallbackReason(kind, sessionId, cwd), sessionId, cwd || null);
+    const pane = this.snapshot?.panes.find((p) => p.pane_id === paneId);
+    const signal = `${pane?.revision ?? ''}:${h?.state_change_seq ?? ''}:${h?.agent_status ?? ''}:${h?.terminal_title_stripped ?? ''}`;
+    return this.screens.get(paneId, lines, signal);
   }
 
   /** Whether an agent's conversation can be read (`audit.ts` explains the states). */
@@ -324,7 +356,7 @@ export class Fleet extends EventEmitter implements CheckSource {
     if (!ch) return null;
     const tracker = this.trackerFor({ agent: ch.kind, sessionId: ch.sessionId, cwd: ch.cwd, paneId: ch.paneId });
     if (tracker) return tracker.lastAssistantText();
-    const screen = await readPane(paneId, 60).catch(() => '');
+    const screen = await this.screenOf(paneId, 60, { kind: ch.kind, sessionId: ch.sessionId, cwd: ch.cwd }).catch(() => '');
     return screen.trimEnd().split('\n').slice(-15).join('\n') || null;
   }
 
@@ -438,7 +470,7 @@ export class Fleet extends EventEmitter implements CheckSource {
         const lead = o.agents[0];
         detail =
           lead?.status === 'blocked'
-            ? (await readPane(o.leadPaneId, 40)).trimEnd().split('\n').slice(-18).join('\n') || null
+            ? (await this.screenOf(o.leadPaneId, 40)).trimEnd().split('\n').slice(-18).join('\n') || null
             : await this.lastMessage(o.leadPaneId);
       } catch (err) {
         console.error('[fleet] reading what needs you failed:', (err as Error).message);
@@ -654,7 +686,7 @@ export class Fleet extends EventEmitter implements CheckSource {
       this.primed.add(tracker);
       return { mode: 'transcript', sessionId: tracker.sessionId, messages: tracker.messages };
     }
-    return { mode: 'terminal', text: await readPane(paneId, 300) };
+    return { mode: 'terminal', text: await this.screenOf(paneId, 300, ch) };
   }
 }
 

@@ -43,6 +43,8 @@ export interface HerdrPane {
   cwd: string;
   agent_status: AgentStatus;
   tokens?: HerdrTokens | null;
+  /** Bumped by herdr when the pane's state changes (the screen cache's change signal; not every output line). */
+  revision?: number;
 }
 
 export interface HerdrRect {
@@ -73,6 +75,8 @@ export interface HerdrAgent {
   tab_id: string;
   workspace_id: string;
   terminal_title_stripped?: string;
+  /** Bumped on each agent state change (the screen cache's change signal). */
+  state_change_seq?: number;
   tokens?: HerdrTokens | null;
   /** Name set with `herdr agent rename`; null or absent when unnamed. */
   name?: string | null;

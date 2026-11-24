@@ -5,6 +5,7 @@ import type { ChatMessage, ToolCall } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { withRich } from '../rich-ui/attach.ts';
 import { resultText, toolDetail, trimOutput } from './tool-detail.ts';
+import { stats } from './stats.ts';
 
 /**
  * Reads Claude Code session transcripts (`~/.claude/projects/<cwd-slug>/<session>.jsonl`)
@@ -144,9 +145,13 @@ export class TranscriptTracker {
 
   /** Read anything appended since last call. Returns messages that were added or changed. */
   refresh(): Promise<ChatMessage[]> {
-    this.reading ??= this.readNew().finally(() => {
-      this.reading = null;
-    });
+    if (!this.reading) {
+      const from = this.offset;
+      this.reading = this.readNew().finally(() => {
+        stats.transcriptPoll(Math.max(0, this.offset - from));
+        this.reading = null;
+      });
+    }
     return this.reading;
   }
 
@@ -385,6 +390,7 @@ export function getTracker(sessionId: string, cwd?: string, opts: { pane?: boole
   const tracker = new TranscriptTracker(sessionId, file);
   tracker.usedAt = Date.now();
   trackers.set(sessionId, tracker);
+  stats.trackerCreated();
   return tracker;
 }
 

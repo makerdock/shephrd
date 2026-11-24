@@ -28,6 +28,8 @@ struct ChatView: View {
     /// Extra room on the right, outside the content, where the scroller sits (so it never overlaps cards).
     var scrollGutter: CGFloat = 0
     var onMic: (() -> Void)? = nil
+    /// The row the scroll position is kept on (`scrollPosition(id:)`), so a page prepended above doesn't move it.
+    @State private var scrollAnchor: String?
 
     private var agent: Agent? { orchestrator?.agents.first { $0.paneId == paneId } }
 
@@ -45,14 +47,24 @@ struct ChatView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
+                    // Lazy, rows straight in the stack (no wrapper view around them): only the rows on screen are built
+                    // and laid out. The Workspace agent's thread runs to hundreds of reports, tool cards and UI blocks.
+                    LazyVStack(alignment: .leading, spacing: 22) {
+                        if store.hasOlder(paneId) {
+                            OlderMessagesRow(paneId: paneId)
+                        }
                         if messages.isEmpty, let ws = agentWorkspaceId {
                             WorkspaceAgentEmptyChat(workspaceId: ws, paneId: paneId)
                         } else if messages.isEmpty {
                             NoTranscriptView(paneId: paneId, agent: agent)
                         }
-                        TranscriptView(messages: messages, orchestrator: orchestrator, working: working)
-                            .equatable()
+                        let items = ChatItem.build(messages)
+                        let lastWork = items.last { if case .work = $0 { return true } else { return false } }?.id
+                        ForEach(items) { item in
+                            TranscriptRow(item: item, orchestratorId: orchestrator?.id, workspaceId: orchestrator?.workspaceId,
+                                          live: working && item.id == lastWork && items.last?.id == item.id,
+                                          open: working && item.id == lastWork)
+                        }
                         if let ws = agentWorkspaceId, let wsAgent {
                             AgentActivityRow(workspaceId: ws, state: wsAgent)
                         }
@@ -65,6 +77,7 @@ struct ChatView: View {
                         }
                         Color.clear.frame(height: 1).id("chat-bottom")
                     }
+                    .scrollTargetLayout()
                     .padding(.top, 24)
                     .frame(maxWidth: maxWidth, alignment: .leading)
                     .padding(.horizontal, horizontalPadding)
@@ -73,6 +86,9 @@ struct ChatView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .scrollIndicators(.automatic)
+                // Opens at the newest message; an older page loading above keeps the rows you're reading in place.
+                .defaultScrollAnchor(.bottom)
+                .scrollPosition(id: $scrollAnchor)
                 // Keep scrolled text inside the chat: without this it draws up over the header line and down behind the composer.
                 .clipped()
                 // Open at the newest message, and follow new ones and a new question.
@@ -123,6 +139,24 @@ struct ChatView: View {
                 await store.loadContent(paneId: paneId)
             }
         }
+    }
+}
+
+/// The top of a chat with older messages on the server: loads the page before when it scrolls into view.
+struct OlderMessagesRow: View {
+    @Environment(AppStore.self) private var store
+    var paneId: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Spinner(size: 11, color: Theme.textFaint)
+            Text("Loading earlier messages…").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .onAppear { Task { await store.loadOlder(paneId: paneId) } }
+        // A page that ends still on screen (short pages) asks for the next one.
+        .onChange(of: store.transcriptPages[paneId]?.cursor) { Task { await store.loadOlder(paneId: paneId) } }
     }
 }
 
