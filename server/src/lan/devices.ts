@@ -1,14 +1,19 @@
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import type { LanDevice } from '@shephrd/shared';
+import type { LanDevice, LanScope } from '@shephrd/shared';
 
 /**
  * Paired phones and their bearer tokens. A token is `<deviceId>.<secret>`; only sha256(secret) is stored, and it is
  * compared with `timingSafeEqual`, so neither a database leak nor response timing gives a usable token away.
  * A token expires (`ttlMs`, 30 days by default) and can be revoked from the Mac; both are final (pair again).
+ *
+ * Each device has a scope (`lan/app.ts` enforces it): `phone`, the narrow allowlist, or `full`, every `/api` route but a
+ * short denylist, for a Mac driving a remote server. A full token is close to a shell on the box, so it lives
+ * `FULL_TTL_MS` (14 days), or less when `SHEPHRD_LAN_TOKEN_DAYS` is shorter. Rows from before scopes existed read as `phone`.
  */
 
 const DEFAULT_TTL_MS = 30 * 24 * 60 * 60_000;
+export const FULL_TTL_MS = 14 * 24 * 60 * 60_000;
 /** `lastSeenAt` is written at most this often per device, so a polling phone doesn't write on every request. */
 const SEEN_WRITE_MS = 60_000;
 
@@ -20,6 +25,7 @@ type Row = {
   last_seen_at: number | null;
   expires_at: number;
   revoked_at: number | null;
+  scope: string;
 };
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest();
@@ -33,11 +39,13 @@ export class LanDevices {
   private db: DatabaseSync;
   private now: () => number;
   private ttlMs: number;
+  private fullTtlMs: number;
 
-  constructor(db: DatabaseSync, opts: { now?: () => number; ttlMs?: number } = {}) {
+  constructor(db: DatabaseSync, opts: { now?: () => number; ttlMs?: number; fullTtlMs?: number } = {}) {
     this.db = db;
     this.now = opts.now ?? Date.now;
     this.ttlMs = opts.ttlMs ?? tokenTtlMs();
+    this.fullTtlMs = opts.fullTtlMs ?? Math.min(FULL_TTL_MS, tokenTtlMs());
     db.exec(`CREATE TABLE IF NOT EXISTS lan_devices (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -45,19 +53,24 @@ export class LanDevices {
       created_at INTEGER NOT NULL,
       last_seen_at INTEGER,
       expires_at INTEGER NOT NULL,
-      revoked_at INTEGER
+      revoked_at INTEGER,
+      scope TEXT NOT NULL DEFAULT 'phone'
     )`);
+    // Databases made before scopes: add the column once; every existing row becomes a phone.
+    const columns = db.prepare(`PRAGMA table_info(lan_devices)`).all() as unknown as { name: string }[];
+    if (!columns.some((c) => c.name === 'scope')) db.exec(`ALTER TABLE lan_devices ADD COLUMN scope TEXT NOT NULL DEFAULT 'phone'`);
   }
 
   /** A new device and its token. The token is returned once and never stored. */
-  issue(name: string): { device: LanDevice; token: string } {
+  issue(name: string, scope: LanScope = 'phone'): { device: LanDevice; token: string } {
     const id = crypto.randomBytes(8).toString('hex');
     const secret = crypto.randomBytes(32).toString('base64url');
     const at = this.now();
-    const clean = name.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 64) || 'Phone';
+    const clean = name.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 64) || (scope === 'full' ? 'Mac' : 'Phone');
+    const ttl = scope === 'full' ? this.fullTtlMs : this.ttlMs;
     this.db
-      .prepare(`INSERT INTO lan_devices (id, name, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`)
-      .run(id, clean, sha256(secret).toString('hex'), at, at + this.ttlMs);
+      .prepare(`INSERT INTO lan_devices (id, name, token_hash, created_at, expires_at, scope) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(id, clean, sha256(secret).toString('hex'), at, at + ttl, scope);
     return { device: this.get(id)!, token: `${id}.${secret}` };
   }
 
@@ -113,5 +126,7 @@ function toDevice(r: Row): LanDevice {
     lastSeenAt: r.last_seen_at,
     expiresAt: r.expires_at,
     revokedAt: r.revoked_at,
+    // Anything but an explicit 'full' is a phone: the narrow scope is the safe reading of an odd value.
+    scope: r.scope === 'full' ? 'full' : 'phone',
   };
 }

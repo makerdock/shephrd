@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, describe, it } from 'node:test';
 import express, { type Request, type Response } from 'express';
 import { localOnly } from '../http/guard.ts';
-import { createLanApp, isAllowed, LAN_ALLOWLIST } from './app.ts';
-import { LanDevices } from './devices.ts';
-import { detectBindHost, detectLanHost, remoteHostnames } from './listener.ts';
+import type { LanScope } from '@shephrd/shared';
+import { createLanApp, isAllowed, isDeniedForFull, LAN_ALLOWLIST } from './app.ts';
+import { FULL_TTL_MS, LanDevices } from './devices.ts';
+import { detectBindHost, detectLanHost, remoteHostnames, type LanListener } from './listener.ts';
 import { normalizeCode, Pairing, PAIRING_MAX_FAILURES, PAIRING_TTL_MS } from './pairing.ts';
+import { lanRouter } from './routes.ts';
 
 // ---- helpers --------------------------------------------------------------------------------------------------
 
@@ -218,7 +224,7 @@ describe('LAN listener', () => {
     }
     assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'GET /api/orchestrators/t1/plan', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'GET /api/standups', 'GET /api/standups?workspaceId=w1']);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
-    assert.deepEqual(me.body, { deviceId, name: 'Utkarsh iPhone', expiresAt: clock + 60 * 60_000 });
+    assert.deepEqual(me.body, { deviceId, name: 'Utkarsh iPhone', expiresAt: clock + 60 * 60_000, scope: 'phone' });
 
     hits.length = 0;
     for (const [method, path] of FORBIDDEN) {
@@ -325,6 +331,224 @@ describe('LAN listener', () => {
     const statuses: number[] = [];
     for (let i = 0; i < 7; i++) statuses.push((await pair('ZZZZZZZZZZ')).status);
     assert.deepEqual(statuses, [401, 401, 401, 401, 401, 429, 429]);
+  });
+});
+
+// ---- device scopes (phone | full) ---------------------------------------------------------------------------
+
+describe('LAN device scopes', () => {
+  let clock = 5_000_000;
+  const now = () => clock;
+  const db = new DatabaseSync(':memory:');
+  const devices = new LanDevices(db, { now, ttlMs: 60 * 60_000 });
+  const pairing = new Pairing({ now });
+  const hits: string[] = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-lan-scopes-'));
+  const auditFile = path.join(dir, 'remote-audit.jsonl');
+  const settings: boolean[] = [];
+  // The real management router over a stand-in listener: what `lanRouter` calls, recorded.
+  let lan!: ReturnType<typeof createLanApp>;
+  const listener = {
+    pairing,
+    status: () => ({ pairing: pairing.current(), devices: devices.list() }),
+    setEnabled: async (on: boolean) => void settings.push(on),
+    startPairing: (scope: LanScope = 'phone') => pairing.start(scope),
+    revoke: (id: string) => {
+      const d = devices.revoke(id);
+      lan.endDevice(id);
+      return d;
+    },
+  } as unknown as LanListener;
+  lan = createLanApp({ api: stubApi(hits), manage: lanRouter(listener), auditFile, devices, pairing, host: () => '127.0.0.1', now });
+  let server: http.Server;
+  let port: number;
+  let phone: string;
+  let full: string;
+  let fullId: string;
+
+  before(async () => {
+    server = await listen(lan.app);
+    port = (server.address() as AddressInfo).port;
+  });
+  after(() => {
+    server.closeAllConnections();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const auth = (t: string) => ({ headers: { authorization: `Bearer ${t}` } });
+  const pairAs = async (scope: LanScope, deviceName: string) => {
+    const { code } = pairing.start(scope);
+    const r = await request(port, 'POST', '/lan/pair', { body: { code, deviceName } });
+    assert.equal(r.status, 200);
+    return r.body as { token: string; deviceId: string; expiresAt: number; scope: LanScope };
+  };
+  const auditLines = () =>
+    fs.existsSync(auditFile) ? fs.readFileSync(auditFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+
+  it('a code redeems into a device of its scope; full tokens live 14 days, phones keep their TTL', async () => {
+    const p = await pairAs('phone', 'iPhone');
+    assert.equal(p.scope, 'phone');
+    assert.equal(p.expiresAt, clock + 60 * 60_000);
+    phone = p.token;
+    const f = await pairAs('full', 'MacBook');
+    assert.equal(f.scope, 'full');
+    assert.equal(f.expiresAt, clock + FULL_TTL_MS);
+    assert.equal(FULL_TTL_MS, 14 * 24 * 60 * 60_000);
+    full = f.token;
+    fullId = f.deviceId;
+    assert.equal(devices.get(fullId)!.scope, 'full');
+    const me = await request(port, 'GET', '/api/lan/me', auth(full));
+    assert.deepEqual(me.body, { deviceId: fullId, name: 'MacBook', expiresAt: clock + FULL_TTL_MS, scope: 'full' });
+    assert.equal((await request(port, 'GET', '/api/lan/me', auth(phone))).body.scope, 'phone');
+  });
+
+  it('a phone token gets 404 on a full-only route; a full token reaches it', async () => {
+    for (const [method, p] of [
+      ['POST', '/api/workspaces/w1/tabs'],
+      ['POST', '/api/orchestrators/t1/close'],
+      ['POST', '/api/agents/p1/keys'],
+      ['GET', '/api/lan'],
+      ['POST', '/api/lan/pairing'],
+    ] as [string, string][]) {
+      hits.length = 0;
+      assert.equal((await request(port, method, p, { ...auth(phone), body: {} })).status, 404, `phone ${method} ${p}`);
+      assert.deepEqual(hits, []);
+    }
+    hits.length = 0;
+    assert.equal((await request(port, 'POST', '/api/workspaces/w1/tabs', { ...auth(full), body: { name: 'x' } })).status, 200);
+    assert.equal((await request(port, 'POST', '/api/orchestrators/t1/close', { ...auth(full), body: {} })).status, 200);
+    assert.equal((await request(port, 'GET', '/api/agents/p1/screen', auth(full))).status, 200);
+    assert.deepEqual(hits, ['POST /api/workspaces/w1/tabs', 'POST /api/orchestrators/t1/close', 'GET /api/agents/p1/screen']);
+    // Nothing outside /api, even with a full token.
+    assert.equal((await request(port, 'GET', '/', auth(full))).status, 404);
+    assert.equal((await request(port, 'GET', '/state', auth(full))).status, 404);
+  });
+
+  it('a full token is refused PUT /api/lan in every spelling, and the listener setting never changes', async () => {
+    for (const p of ['/api/lan', '/api/lan/', '/api/LAN', '/api//lan', '/api/l%61n', '/api/Lan//']) {
+      const r = await request(port, 'PUT', p, { ...auth(full), body: { enabled: false } });
+      assert.equal(r.status, 403, p);
+    }
+    for (const m of ['POST', 'PATCH', 'DELETE']) assert.equal((await request(port, m, '/api/lan', { ...auth(full), body: {} })).status, 403, m);
+    assert.deepEqual(settings, []);
+    assert.ok(isDeniedForFull('PUT', '/api/lan'));
+    assert.ok(isDeniedForFull('PUT', '/api/%ZZ'), 'an undecodable path is refused');
+    assert.ok(!isDeniedForFull('GET', '/api/lan'));
+    assert.ok(!isDeniedForFull('POST', '/api/lan/pairing'));
+    // Reading the status is fine.
+    const status = await request(port, 'GET', '/api/lan', auth(full));
+    assert.equal(status.status, 200);
+    assert.ok(Array.isArray(status.body.devices));
+  });
+
+  it('a full token can open a pairing code of either scope, and a bad scope is refused', async () => {
+    let r = await request(port, 'POST', '/api/lan/pairing', { ...auth(full), body: { scope: 'phone' } });
+    assert.equal(r.status, 200);
+    assert.equal(pairing.current()!.scope, 'phone');
+    const code = pairing.current()!.code;
+    const p = await request(port, 'POST', '/lan/pair', { body: { code, deviceName: 'Second iPhone' } });
+    assert.equal(p.body.scope, 'phone');
+    r = await request(port, 'POST', '/api/lan/pairing', { ...auth(full), body: {} });
+    assert.equal(pairing.current()!.scope, 'phone', 'phone by default');
+    r = await request(port, 'POST', '/api/lan/pairing', { ...auth(full), body: { scope: 'full' } });
+    assert.equal(pairing.current()!.scope, 'full');
+    r = await request(port, 'POST', '/api/lan/pairing', { ...auth(full), body: { scope: 'root' } });
+    assert.equal(r.status, 400);
+    assert.equal((await request(port, 'DELETE', '/api/lan/pairing', auth(full))).status, 200);
+    assert.equal(pairing.current(), null);
+  });
+
+  it('Origin is refused and a wrong Host is 403 for both scopes', async () => {
+    for (const t of [phone, full]) {
+      const h = { authorization: `Bearer ${t}` };
+      assert.equal((await request(port, 'GET', '/api/state', { headers: { ...h, origin: 'http://127.0.0.1' } })).status, 403);
+      assert.equal((await request(port, 'POST', '/api/lan/pairing', { headers: { ...h, origin: 'https://evil.example' }, body: {} })).status, 403);
+      assert.equal((await request(port, 'GET', '/api/state', { host: 'evil.example:4849', headers: h })).status, 403);
+      assert.equal((await request(port, 'OPTIONS', '/api/state', { headers: h })).status, 403);
+    }
+  });
+
+  it('logs full-scope writes only: device, method, path and time, never the body, query or token', async () => {
+    fs.rmSync(auditFile, { force: true });
+    await request(port, 'GET', '/api/state', auth(full));
+    await request(port, 'POST', '/api/workspaces/w1/agent/messages', { ...auth(phone), body: { text: 'phone says hi' } });
+    await request(port, 'POST', '/api/pa/messages?secret=q', { ...auth(full), body: { text: 'top secret body' } });
+    await request(port, 'PUT', '/api/lan', { ...auth(full), body: { enabled: false } });
+    const lines = auditLines();
+    assert.deepEqual(
+      lines.map((l) => `${l.method} ${l.path}`),
+      ['POST /api/pa/messages', 'PUT /api/lan'],
+      'GETs and phone writes are not logged; a refused write is',
+    );
+    assert.deepEqual(Object.keys(lines[0]).sort(), ['at', 'deviceId', 'method', 'name', 'path']);
+    assert.equal(lines[0].deviceId, fullId);
+    assert.equal(lines[0].name, 'MacBook');
+    assert.equal(lines[0].at, new Date(clock).toISOString());
+    const raw = fs.readFileSync(auditFile, 'utf8');
+    for (const leak of ['top secret body', 'secret=q', full.split('.')[1]!]) assert.ok(!raw.includes(leak), leak);
+    assert.equal(fs.statSync(auditFile).mode & 0o777, 0o600);
+  });
+
+  it('a full-scope write is refused when the audit log cannot be written', async () => {
+    const noLog = createLanApp({ api: stubApi([]), devices, pairing, host: () => '127.0.0.1', now });
+    const s = await listen(noLog.app);
+    const p = (s.address() as AddressInfo).port;
+    try {
+      assert.equal((await request(p, 'POST', '/api/pa/messages', { ...auth(full), body: {} })).status, 503);
+      assert.equal((await request(p, 'GET', '/api/state', auth(full))).status, 200);
+    } finally {
+      s.closeAllConnections();
+      s.close();
+    }
+  });
+
+  it("revoke ends a full device's open SSE stream, through the management route", async () => {
+    const other = await pairAs('full', 'Other Mac');
+    const ended = new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port, path: '/api/events', headers: { host: `127.0.0.1:${port}`, authorization: `Bearer ${full}` } },
+        (res) => {
+          res.once('data', () => {
+            void request(port, 'POST', `/api/lan/devices/${fullId}/revoke`, { ...auth(other.token), body: {} });
+          });
+          res.on('end', () => resolve(res.statusCode!));
+          res.resume();
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(await ended, 200);
+    assert.ok(devices.get(fullId)!.revokedAt);
+    assert.equal((await request(port, 'GET', '/api/state', auth(full))).status, 401);
+  });
+});
+
+describe('device scope migration', () => {
+  it('adds the scope column once; rows from before scopes read as phone', () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`CREATE TABLE lan_devices (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL, created_at INTEGER NOT NULL,
+      last_seen_at INTEGER, expires_at INTEGER NOT NULL, revoked_at INTEGER
+    )`);
+    db.prepare(`INSERT INTO lan_devices (id, name, token_hash, created_at, expires_at) VALUES ('0123456789abcdef', 'Old iPhone', 'x', 1, 2)`).run();
+    const d = new LanDevices(db);
+    assert.equal(d.get('0123456789abcdef')!.scope, 'phone');
+    new LanDevices(db); // a second start doesn't try to add it again
+    const { device } = d.issue('Mac', 'full');
+    assert.equal(device.scope, 'full');
+    assert.equal(d.issue('Phone').device.scope, 'phone');
+  });
+});
+
+// ---- guard.ts is untouched -----------------------------------------------------------------------------------
+
+describe('localhost guard file', () => {
+  it('is byte-for-byte what main shipped (the LAN work must never loosen it)', () => {
+    const file = new URL('../http/guard.ts', import.meta.url);
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    assert.equal(hash, 'bd9e7e43d2dc1ffc1c0010f0e60c327f14fc9bc768be63cb397043ff246db84d');
   });
 });
 

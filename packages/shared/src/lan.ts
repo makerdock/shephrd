@@ -5,7 +5,15 @@
  * The localhost listener (127.0.0.1:4848) and its guard are unchanged. See docs/API.md "Phone access (LAN)".
  */
 
-/** A paired phone. Only a hash of its token is stored. */
+/**
+ * What a device token may reach on the LAN listener. `phone`: the narrow allowlist (the iPhone app). `full`: every
+ * `/api` route, the `/api/lan` management routes included, except a denylist (`PUT /api/lan`: a remote caller can't
+ * switch off its own access); for a Mac driving a remote server. Full tokens expire in 14 days, and every full-scope
+ * write is appended to `<dataDir>/remote-audit.jsonl`.
+ */
+export type LanScope = 'phone' | 'full';
+
+/** A paired device (a phone, or a Mac with a full-scope token). Only a hash of its token is stored. */
 export interface LanDevice {
   id: string;
   name: string;
@@ -15,6 +23,8 @@ export interface LanDevice {
   expiresAt: number;
   /** Set when revoked from the Mac; a revoked device never comes back (pair again). */
   revokedAt: number | null;
+  /** Devices paired before scopes existed read as `phone`. */
+  scope: LanScope;
 }
 
 /** The pairing secret the Mac shows (as a QR code and as text). Single use; expires after 5 minutes. */
@@ -24,6 +34,8 @@ export interface LanPairing {
   expiresAt: number;
   /** `shephrd-mobile://pair?url=<LAN URL>&code=<code>&fp=<sha-256 of the cert, hex>`: what the QR code holds. */
   link: string;
+  /** The scope the code redeems into. */
+  scope: LanScope;
 }
 
 /** `GET /api/lan` (localhost only): everything the Mac's Phone access settings show. */
@@ -66,6 +78,14 @@ export interface LanSettingsRequest {
   enabled: boolean;
 }
 
+/**
+ * `POST /api/lan/pairing`: open a pairing code (replacing any open one). `scope` defaults to `phone`. On localhost
+ * either scope; over the LAN only a full-scope device can reach this route, and it may open either scope too.
+ */
+export interface LanPairingRequest {
+  scope?: LanScope;
+}
+
 /** `POST /lan/pair` on the LAN listener: the only route that needs no token. */
 export interface LanPairRequest {
   code: string;
@@ -78,6 +98,7 @@ export interface LanPairResponse {
   token: string;
   deviceId: string;
   expiresAt: number;
+  scope: LanScope;
 }
 
 /** `GET /api/lan/me` on the LAN listener: the calling device. */
@@ -85,4 +106,5 @@ export interface LanMe {
   deviceId: string;
   name: string;
   expiresAt: number;
+  scope: LanScope;
 }

@@ -3,7 +3,15 @@ import Foundation
 // Swift mirrors of packages/shared/src/lan.ts: phone access over the same Wi-Fi (docs/API.md "Phone access (LAN)").
 // Compiled into both the Mac app and the iOS app (mobile/project.yml), like Wire.swift and RichUI.swift.
 
-/// A paired phone. Only a hash of its token is stored on the Mac.
+/// What a device token may reach on the LAN listener (`LanScope` in lan.ts): `phone`, the narrow allowlist, or
+/// `full`, every `/api` route but `PUT /api/lan` (a Mac driving a remote server; 14-day token, audit-logged writes).
+/// Kept as a string so an unknown value never fails a whole `LanStatus`; nil (an older server) reads as `phone`.
+enum LanScope {
+    static let phone = "phone"
+    static let full = "full"
+}
+
+/// A paired device (a phone, or a Mac with a full-scope token). Only a hash of its token is stored on the server.
 struct LanDevice: Codable, Hashable, Identifiable, Sendable {
     var id: String
     var name: String
@@ -11,6 +19,10 @@ struct LanDevice: Codable, Hashable, Identifiable, Sendable {
     var lastSeenAt: Double?
     var expiresAt: Double
     var revokedAt: Double?
+    /// `LanScope.phone` or `LanScope.full`; nil from a server older than device scopes.
+    var scope: String?
+
+    var isFullScope: Bool { scope == LanScope.full }
 
     func isActive(now: Date = Date()) -> Bool {
         revokedAt == nil && expiresAt > now.timeIntervalSince1970 * 1000
@@ -22,6 +34,8 @@ struct LanPairing: Codable, Hashable, Sendable {
     var code: String
     var expiresAt: Double
     var link: String
+    /// The scope the code redeems into (nil from an older server: phone).
+    var scope: String?
 
     /// `ABCDE-FGHJK`.
     var displayCode: String { code.count == 10 ? "\(code.prefix(5))-\(code.suffix(5))" : code }
@@ -55,6 +69,11 @@ struct LanSettingsRequest: Encodable, Sendable {
     var enabled: Bool
 }
 
+/// `POST /api/lan/pairing`: `scope` defaults to phone when nil.
+struct LanPairingRequest: Encodable, Sendable {
+    var scope: String?
+}
+
 /// `POST /lan/pair` on the LAN listener.
 struct LanPairRequest: Encodable, Sendable {
     var code: String
@@ -65,6 +84,7 @@ struct LanPairResponse: Codable, Hashable, Sendable {
     var token: String
     var deviceId: String
     var expiresAt: Double
+    var scope: String?
 }
 
 /// `GET /api/lan/me` on the LAN listener.
@@ -72,4 +92,5 @@ struct LanMe: Codable, Hashable, Sendable {
     var deviceId: String
     var name: String
     var expiresAt: Double
+    var scope: String?
 }
