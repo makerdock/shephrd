@@ -76,6 +76,8 @@ final class CallControllerTests: XCTestCase {
         XCTAssertFalse(message.contains("stack"))
         XCTAssertFalse(message.contains("500"))
         XCTAssertEqual(CallController.startErrorMessage(URLError(.cannotConnectToHost)), "The call couldn't start: the Shephrd server isn't answering.")
+        // An older server without the call routes answers 404 (no CallError body): say so, not "try again".
+        XCTAssertEqual(CallController.startErrorMessage(APIClient.APIError.http(status: 404, body: "Cannot POST /api/calls")), CallController.callsMissingMessage)
     }
 
     func testClock() {

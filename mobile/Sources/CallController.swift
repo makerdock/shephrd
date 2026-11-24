@@ -432,6 +432,9 @@ final class CallController: Identifiable {
         }
     }
 
+    /// A server without the call routes (an older Shephrd on the Mac) answers 404.
+    static let callsMissingMessage = "Calls aren't available on your Mac's Shephrd yet. Update Shephrd on your Mac, then try again."
+
     /// One plain line for a failed `POST /api/calls`: never a code, a status or a stack.
     static func message(for error: Error) -> String {
         if let refused = error as? LanClient.CallRefused {
@@ -445,6 +448,10 @@ final class CallController: Identifiable {
             }
         }
         if case LanClient.Failure.unauthorized = error { return LanClient.Failure.unauthorized.errorDescription ?? "" }
+        // The Mac answered, but without the call routes: its Shephrd predates calls (the phone's listener answers 404
+        // for any route it doesn't have). Not a Wi-Fi problem, so don't say it is.
+        if case LanClient.Failure.http(404, _) = error { return callsMissingMessage }
+        if case LanClient.Failure.http = error { return "The Mac couldn't start the call. Try again in a moment." }
         return "Couldn't reach your Mac. Check that the phone is on the same Wi-Fi."
     }
 
