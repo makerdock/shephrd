@@ -18,8 +18,8 @@ Your Workspaces, their Sessions and the Workspace agent's chat on your phone, ov
 Every Workspace ("project") is a page: swipe sideways, or tap its icon in the bottom bar, to move between them. The bar
 shows three projects at a time and scrolls sideways (snapping to whole tiles) to the rest; "+" is last. Each page
 has **Chat** (the Workspace agent) and **Todo** (its Sessions and their plans) at the top; the app remembers the project
-and, per project, which of the two you last looked at. A dot on an icon means something is waiting on you. Long-press a project in the bar and drag it sideways to reorder; the order is kept on this phone, new projects go
-at the end.
+and, per project, which of the two you last looked at. A dot on an icon means something is waiting on you. To reorder the bar, long-press a project and pick **Reorder Projects**: the tiles wiggle, drag them where you want
+them, then tap **Done** (or anywhere above the bar). The order is kept on this phone; new projects go at the end.
 
 | "+" at the end of the bar | Bring back / New project | A refused path | Brought back | New project in the slider |
 |---|---|---|---|---|
