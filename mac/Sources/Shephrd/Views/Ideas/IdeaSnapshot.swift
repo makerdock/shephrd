@@ -89,6 +89,33 @@ enum IdeaFixtures {
         }
     }
 
+    /// The fixture idea's open cards (#90): the logo pick (3 logos as media, 4 choices + Request changes) and Screens
+    /// in review (Approve / Approve + generate mockups / Redirect), as the server's `ideas/pipeline.ts` makes them.
+    static func cards() -> [AttentionItem] {
+        let now = Date().timeIntervalSince1970 * 1000
+        let names = ["Facecam", "Side Eye", "Hot Take"]
+        let taglines = ["React to anything", "Your browser has opinions", "A co-host for every tab"]
+        var brand = AttentionItem(
+            id: "idea:\(reactionId):brand", workspaceId: IdeaCards.scope, kind: .approval, title: "Pick a logo · Streamer Reaction",
+            summary: (1...3).map { "\($0). \(names[$0 - 1]) — \(taglines[$0 - 1])" }.joined(separator: "\n"), at: now - 3 * 60_000,
+            orchestratorId: nil, paneId: nil, requestId: nil, pr: nil,
+            options: (1...3).map { PromptOption(key: String($0), label: "\($0): \(names[$0 - 1])", description: taglines[$0 - 1]) }
+                + [PromptOption(key: "reroll", label: "Re-roll", description: "Draw 3 new directions: 3 images · ~3 min · ChatGPT plan quota")],
+            actions: ["request-changes"])
+        brand.media = (1...3).map { AttentionMedia(kind: "image", url: logoURL($0), caption: "\($0): \(names[$0 - 1])", source: "artifact") }
+        brand.ideaId = reactionId
+        var screens = AttentionItem(
+            id: "idea:\(reactionId):screens", workspaceId: IdeaCards.scope, kind: .approval, title: "Screens ready · Streamer Reaction",
+            summary: "8 screens in docs/SCREENS.md: onboarding, the facecam overlay, reactions, settings.", at: now - 12 * 60_000,
+            orchestratorId: nil, paneId: nil, requestId: nil, pr: nil,
+            options: [PromptOption(key: "approve", label: "Approve", description: "Recommended — checks Screens off"),
+                      PromptOption(key: "approve-mockups", label: "Approve + generate mockups", description: "One mockup per screen: 8 images · ~6 min · ChatGPT plan quota"),
+                      PromptOption(key: "redirect", label: "Redirect", description: "Send a note back; the agent revises it")],
+            actions: ["approve", "request-changes"])
+        screens.ideaId = reactionId
+        return [brand, screens]
+    }
+
     /// The planning agent's chat on the fixture idea.
     static func chat() -> [ChatMessage] {
         let now = Date().timeIntervalSince1970 * 1000
@@ -182,6 +209,39 @@ enum IdeaSnapshot {
         }
         .background(Theme.surface)
         ok = write(fresh, store: store, width: 1240, height: 640, to: out, "idea-no-agent.png") && ok
+        exit(ok ? 0 : 1)
+    }
+
+    /// `--render-idea-cards <dir>` (#90): the idea cards on the demo fixtures — the logo pick with its 3 logos and 4
+    /// choices alone (and with Request changes' note open), in Overview's Needs-you sidebar, and on top of the idea page.
+    static func renderIdeaCardsAndExit(to dir: String) -> Never {
+        let out = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let store = AppStore(demo: true)
+        DemoData.load(into: store)
+        store.connection = .demo
+        IdeaFixtures.load(into: store)
+        let cards = IdeaFixtures.cards()
+        store.attention[IdeaCards.scope] = cards
+        // The card's thumbnails read the media cache by URL: put the drawn logos there.
+        for m in cards.flatMap({ $0.media ?? [] }) {
+            if let url = store.mediaURL(m), let image = store.logoImages[m.url] { MediaCache.shared.store(image, for: url) }
+        }
+        let brand = cards[0]
+        var ok = write(NeedsYouCard(item: brand, index: 0, count: cards.count).padding(18).background(Theme.canvas),
+                       store: store, width: 400, height: nil, to: out, "idea-card-brand.png")
+        ok = write(NeedsYouCard(item: brand, index: 0, count: cards.count, ideaNote: "Rounder marks, and try a purple for Hot Take.")
+                    .padding(18).background(Theme.canvas),
+                   store: store, width: 400, height: nil, to: out, "idea-card-brand-note.png") && ok
+        store.showOverview = true
+        let closed = DetailColumn(width: .constant(0), hidden: .constant(false), narrowOpen: .constant(false))
+        ok = write(OverviewView(renderColumn: closed), store: store, width: 1180, height: 960, to: out, "idea-cards-overview.png") && ok
+        store.openIdea(IdeaFixtures.reactionId)
+        let page = VStack(spacing: 0) {
+            if let idea = store.selectedIdea { IdeaHeader(idea: idea); IdeaView(idea: idea) }
+        }
+        .background(Theme.surface)
+        ok = write(page, store: store, width: 1240, height: 1900, to: out, "idea-cards-page.png") && ok
         exit(ok ? 0 : 1)
     }
 

@@ -42,12 +42,25 @@ struct InboxView: View {
 
     var body: some View {
         let groups = Self.groups(store, only: workspaceId)
+        // The idea checklist's cards (#90) belong to no project: their own group, in the all-projects inbox only.
+        let ideaCards = workspaceId == nil ? store.ideaCards : []
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
-                if groups.isEmpty {
+                if groups.isEmpty && ideaCards.isEmpty {
                     ContentUnavailableView("Nothing needs you", systemImage: "checkmark.circle",
                                            description: Text("Questions, PRs to review and blocked Sessions show up here."))
                         .padding(.top, 40)
+                }
+                if !ideaCards.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "lightbulb.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.needs)
+                                .frame(width: 22, height: 22)
+                                .background(Theme.needs.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            SectionHeader(title: "Ideas", count: ideaCards.count)
+                        }
+                        NeedsYouDeck(items: ideaCards, onGo: onGo)
+                    }
                 }
                 ForEach(groups, id: \.workspace.id) { g in
                     VStack(alignment: .leading, spacing: 8) {
@@ -61,7 +74,7 @@ struct InboxView: View {
                         NeedsYouDeck(items: g.items, onGo: onGo)
                     }
                 }
-                if !groups.isEmpty {
+                if !groups.isEmpty || !ideaCards.isEmpty {
                     Text("Dismiss and answering a prompt stay on your Mac. Merge a PR, and decide plans, ops results and answers, here.")
                         .font(.footnote).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity)
@@ -76,6 +89,9 @@ struct InboxView: View {
         .toolbar {
             if closable { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.tint(Theme.accent) } }
         }
+        // An idea card's Open idea pushes `OverviewRoute.idea`: the Overview's stack has the destination; this sheet's
+        // own stack needs it too.
+        .modifier(IdeaRouteDestination(enabled: closable))
     }
 
     struct Group { var workspace: Workspace; var items: [AttentionItem] }
@@ -86,6 +102,21 @@ struct InboxView: View {
             .map { Group(workspace: $0, items: store.needsYou($0.id)) }
             .filter { !$0.items.isEmpty }
             .sorted { ($0.items.first?.at ?? 0) > ($1.items.first?.at ?? 0) }
+    }
+}
+
+/// `OverviewRoute.idea` in a stack that isn't the Overview's (the inbox sheet), so an idea card's Open idea lands.
+struct IdeaRouteDestination: ViewModifier {
+    var enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.navigationDestination(for: OverviewRoute.self) { route in
+                if case .idea(let id) = route { IdeaPage(ideaId: id) }
+            }
+        } else {
+            content
+        }
     }
 }
 

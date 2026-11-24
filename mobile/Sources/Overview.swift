@@ -94,7 +94,9 @@ struct OverviewPage: View {
     // MARK: Needs you
 
     @ViewBuilder private func needsYou(_ groups: [InboxView.Group]) -> some View {
-        let total = groups.reduce(0) { $0 + $1.items.count }
+        // The idea checklist's cards (#90) join the deck after the projects' (and "See all" lists them as "Ideas").
+        let ideaCards = store.ideaCards
+        let total = groups.reduce(0) { $0 + $1.items.count } + ideaCards.count
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 SectionHeader(title: "Needs you", count: total)
@@ -105,7 +107,7 @@ struct OverviewPage: View {
                     }
                 }
             }
-            if groups.isEmpty {
+            if groups.isEmpty && ideaCards.isEmpty {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle").foregroundStyle(Theme.done)
                     Text("Nothing needs you right now.").font(.subheadline).foregroundStyle(Theme.text2)
@@ -117,7 +119,7 @@ struct OverviewPage: View {
                 // The inbox's own grouping (InboxView.groups): the project with the newest item first.
                 // One deck of the Mac's cards across every project, each card naming its project; "See all" lists them
                 // by project.
-                NeedsYouDeck(items: groups.flatMap(\.items), showsProject: true, focusId: focus?.cardId)
+                NeedsYouDeck(items: groups.flatMap(\.items) + ideaCards, showsProject: true, focusId: focus?.cardId)
             }
         }
         .padding(.horizontal, Theme.Space.margin)

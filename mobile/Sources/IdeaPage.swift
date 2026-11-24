@@ -20,6 +20,7 @@ struct IdeaPage: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         header(idea)
+                        cards(idea)
                         agent(idea)
                         checklist(idea)
                         if !idea.brandOptions.isEmpty { branding(idea) }
@@ -74,6 +75,20 @@ struct IdeaPage: View {
                 Text(idea.pitch).font(.body).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             }
             Text(idea.root).font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.head)
+        }
+    }
+
+    // MARK: Idea cards (#90)
+
+    /// This idea's open approval cards, answered right here (the Needs-you card, `AttentionCard`, without Open idea).
+    @ViewBuilder private func cards(_ idea: Idea) -> some View {
+        let cards = store.ideaCards(for: idea.id)
+        if !cards.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(cards.enumerated()), id: \.element.id) { i, card in
+                    AttentionCard(item: card, index: i, count: cards.count, onOpen: {}, onReply: {}, onIdeaPage: true)
+                }
+            }
         }
     }
 
