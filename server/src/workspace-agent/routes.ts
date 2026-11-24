@@ -1,5 +1,5 @@
 import express, { type Request, type Response } from 'express';
-import type { AttentionMergeError, AttentionPrStatus, ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
+import type { AttentionMergeError, AttentionPrStatus, AttentionSnoozeResult, ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
 import { pendingPrompts } from '../prompts/pending.ts';
@@ -252,6 +252,30 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const w = ws(req, res);
     if (!w) return;
     res.json(attention.list(w.id));
+  });
+
+  // Snoozed cards (snooze.ts): the "Snoozed (n)" row. Live through SSE `attention` `snoozed`. Also on the LAN.
+  r.get('/workspaces/:id/attention/snoozed', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    res.json(attention.listSnoozed(w.id));
+  });
+
+  // Snooze a card until `until` (epoch ms): gone from the list, badges and pushes until then or until it changes.
+  r.post('/attention/snooze', (req, res) => {
+    try {
+      const snooze = attention.snooze(String(req.body?.id ?? ''), Number(req.body?.until));
+      const body: AttentionSnoozeResult = { ok: true, snooze };
+      res.json(body);
+    } catch (err) {
+      res.status(err instanceof OutcomeError ? err.status : 500).json({ error: (err as Error).message });
+    }
+  });
+
+  r.post('/attention/unsnooze', (req, res) => {
+    if (!attention.unsnooze(String(req.body?.id ?? ''))) return void res.status(404).json({ error: 'not snoozed' });
+    const body: AttentionSnoozeResult = { ok: true, snooze: null };
+    res.json(body);
   });
 
   r.post('/attention/dismiss', (req, res) => {
@@ -705,6 +729,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         attention.soon();
         delivered = ` Delivered ${d.outcome}${d.artifactId ? ` ${d.artifactId}` : ''}${d.link ? ` ${d.link}` : ''}${d.details ? ` (${d.details.slice(0, 200)})` : ''}${d.command ? `; the user must run: ${d.command.slice(0, 300)}` : ''}. It is on the user's "Needs you" card.`;
       }
+      // A new report wakes the Session's snoozed cards (what's behind them moved).
+      attention.reported(o.id);
       const text = `"${o.name}" (${o.id}) reports [${typeof status === 'string' ? status : 'update'}]: ${summary.trim()}${typeof needs === 'string' && needs.trim() ? ` — needs: ${needs.trim()}` : ''}${delivered}${asked}`;
       remember({ kind: 'report', ref: o.id, workspaceId: o.workspaceId, text });
       agents.get(o.workspaceId).report(`${text}${reqRec ? ` (request ${reqRec.id})` : ''}`);

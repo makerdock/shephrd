@@ -1374,6 +1374,8 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     /// One short line for something the agent didn't verify or the user must check, shown as "⚠ Check: …" above the
     /// buttons. Nil when there's nothing to check.
     var check: String? = nil
+    /// Set only on a card in the snoozed list (SSE `attention` `snoozed`, `GET /workspaces/:id/attention/snoozed`).
+    var snooze: AttentionSnooze? = nil
 
     /// The card's two short lines: `headline`, else the summary's first sentence (≤ 140 chars).
     var cardHeadline: String {
@@ -1466,6 +1468,21 @@ struct AttentionMergeError: Codable, Sendable {
     var error: String
     var detail: String?
     var item: AttentionItem?
+}
+
+/// A snoozed card (`AttentionSnooze` in packages/shared): hidden from Needs you, badges and pushes until `until`
+/// (epoch ms), or until the thing behind it changes, whichever comes first.
+struct AttentionSnooze: Codable, Hashable, Sendable {
+    var until: Double
+    /// When it was snoozed.
+    var at: Double
+}
+
+/// `POST /attention/snooze` and `POST /attention/unsnooze` answer this (`AttentionSnoozeResult`): the snooze now in
+/// force, or nil after an unsnooze.
+struct AttentionSnoozeResult: Codable, Sendable {
+    var ok: Bool
+    var snooze: AttentionSnooze?
 }
 
 /// What "Fix conflicts" / "Fix checks" asks the card's Session to fix (`POST /attention/fix`).
@@ -2080,7 +2097,8 @@ enum ServerEvent: Decodable, Sendable {
     case meetings([Meeting])
     case alignment(Alignment)
     case workspaceAgent(WorkspaceAgentState)
-    case attention(workspaceId: String, items: [AttentionItem])
+    /// `items` is the visible list; `snoozed` the Workspace's snoozed cards (nil from a server without snooze).
+    case attention(workspaceId: String, items: [AttentionItem], snoozed: [AttentionItem]?)
     case request(RequestRecord)
     /// A playbook change was recorded (`workspaceId` nil for the global playbook): the open Playbook sheet re-reads it.
     case playbook(workspaceId: String?)
@@ -2093,7 +2111,7 @@ enum ServerEvent: Decodable, Sendable {
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request, artifact, standups, notification }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, request, artifact, standups, notification }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -2115,7 +2133,8 @@ enum ServerEvent: Decodable, Sendable {
         case "alignment": self = .alignment(try c.decode(Alignment.self, forKey: .alignment))
         case "workspace-agent": self = .workspaceAgent(try c.decode(WorkspaceAgentState.self, forKey: .agent))
         case "attention":
-            self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items))
+            self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items),
+                              snoozed: c.contains(.snoozed) ? DecodeIssues.list(c, .snoozed) : nil)
         case "request": self = .request(try c.decode(RequestRecord.self, forKey: .request))
         case "playbook": self = .playbook(workspaceId: try c.decodeIfPresent(String.self, forKey: .workspaceId))
         case "artifact": self = .artifact(try c.decode(Artifact.self, forKey: .artifact))

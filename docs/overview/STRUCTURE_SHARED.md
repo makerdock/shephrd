@@ -118,6 +118,11 @@ plain line, `gh`'s words for Details only, the card read again), `AttentionFixPr
 `AttentionFixResult` (`POST /attention/fix`). A card whose `mergeBlocker` is `merged` / `closed` always has `dismiss`. All
 mirrored in `Wire.swift`.
 
+Snooze: `AttentionSnooze` (`{until, at}`, set as `AttentionItem.snooze` only on a card in the snoozed list),
+`AttentionSnoozeRequest` (`POST /attention/snooze {id, until}`), `AttentionSnoozeResult` (`{ok, snooze}`), and the
+`attention` event's optional `snoozed` (the snoozed cards) and `quiet` (ids you unsnoozed yourself: no notification).
+Mirrored in `Wire.swift` and the iPhone's models.
+
 Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{everyMs}` | `cron` `{expr}`, discriminated by
 `kind`), `Reminder` (a time-triggered check-in; `builtin: 'health'` is the per-Workspace Session health check), and
 `ScheduledItems` (`{reminders, routines}`, what `GET /workspaces/:id/scheduled` returns), in `shephrd.ts` next to `Routine`.

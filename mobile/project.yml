@@ -28,6 +28,9 @@ targets:
         group: Shared
       - path: ../mac/Sources/Shephrd/Models/MediaDecode.swift
         group: Shared
+      # Snooze quick picks and the "until" label (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/Snooze.swift
+        group: Shared
       - path: ../mac/Sources/Shephrd/Models/RichUI.swift
         group: Shared
       # Shephrd's own turns (reports, reminders, compaction) as chat chips, and the compact quick reply (Foundation only).

@@ -27,6 +27,8 @@ struct AttentionCard: View {
     /// Opens the Merge confirm from the start (screenshots only).
     var mergeArmed = false
     @State private var tapped = 0
+    /// "Custom…" on the Snooze menu: the date picker sheet (SnoozeViews.swift).
+    @State private var snoozeCustom = false
 
     var body: some View {
         let session = store.sessionName(item)
@@ -83,6 +85,11 @@ struct AttentionCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(radius: Theme.Radius.group)
         .sensoryFeedback(.impact(weight: .light), trigger: tapped)
+        // Long press: Snooze (the deck's sideways swipe pages, the page scrolls vertically).
+        .contextMenu {
+            Section("Snooze until") { SnoozeMenuItems(item: item, custom: $snoozeCustom) }
+        }
+        .sheet(isPresented: $snoozeCustom) { SnoozeCustomSheet(item: item) }
         // Its PR as GitHub has it now, each time the card comes into view and when the app comes back to the front: a
         // PR merged elsewhere flips to "✓ Merged" + Dismiss, a conflicting one to "Fix conflicts".
         .task(id: item.id) { await store.refreshCardPr(item) }
@@ -105,12 +112,15 @@ struct AttentionCard: View {
                     Text(ws.displayName).font(.footnote.weight(.medium)).foregroundStyle(Theme.text2).lineLimit(1)
                 }
             }
+            // Snooze: 1 hour … next week, or a custom time (SnoozeViews.swift).
+            SnoozeButton(item: item, custom: $snoozeCustom)
             Menu {
                 Button("Reply", systemImage: "arrowshape.turn.up.left", action: reply)
                 Button(item.closedId != nil ? "Open its transcript" : item.orchestratorId == nil ? "Open the chat" : "Open its Session", systemImage: "arrow.up.forward.square", action: open)
                 if let url = item.pr.flatMap({ URL(string: $0.url) }) {
                     Link(destination: url) { Label("Open the pull request", systemImage: "arrow.triangle.pull") }
                 }
+                Menu("Snooze", systemImage: "clock") { SnoozeMenuItems(item: item, custom: $snoozeCustom) }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text2)
                     .frame(width: 32, height: 28).contentShape(Rectangle())

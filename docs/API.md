@@ -176,6 +176,9 @@ checkboxes plus Submit when `multiSelect`). A permission's question is always `b
 | GET | `/recall?q=&workspaceId=&limit=` | Local long-term memory search (hybrid keyword + vector, recency and importance weighted; server `memory/`): `MemoryHit[]` (`kind` includes the distilled `preference` / `decision` / `fact` / `outcome`; optional `importance`). Without `workspaceId`, every Workspace. |
 | GET | `/workspaces/:id/attention` | "Needs you": `AttentionItem[]` for that one Workspace (404 for an unknown id). Live: SSE `attention` `{workspaceId, items}`. Also on the LAN (read-only). Every card's `orchestratorId` / `paneId` is checked against the live fleet when it is served and pushed: never a closed tab or a pane that is gone; see "Keeping Needs you current" below. |
 | POST | `/attention/dismiss` `{id}` | Dismiss an item (it returns if the thing behind it changes). Gone from the list (and pushed) at once. |
+| POST | `/attention/snooze` `{id, until}` | Snooze a card (`AttentionSnoozeRequest`; `until` in epoch ms, in the future, at most 30 days out). It leaves the list at once, so it is out of badges and pushes, and is listed in the SSE `attention` event's `snoozed` (each with `snooze {until, at}`). Snoozing a snoozed card changes its time. It comes back when `until` passes, or early when the thing behind it changes: its Session reports (`report_to_workspace`), you or the Workspace agent message the Session, a new question or delivery, or its PR's state, checks or review decision change. A woken card notifies once. Stored in SQLite (`attention_snoozed`), so it survives a restart. → `AttentionSnoozeResult` `{ok, snooze}`; 400 for a bad `until`, 404 for no such card. Also on the LAN. |
+| POST | `/attention/unsnooze` `{id}` | Bring a snoozed card back now. The event that pushes it names it in `quiet`, so no notification is sent. → `{ok, snooze: null}`; 404 when it isn't snoozed. Also on the LAN. |
+| GET | `/workspaces/:id/attention/snoozed` | That Workspace's snoozed cards, soonest to wake first (`AttentionItem[]`, each with `snooze`): the "Snoozed (n)" row at the bottom of Needs you. Live through SSE `attention` `snoozed`. Also on the LAN. |
 | GET | `/attention/pr-status?id=` | A card with a PR came into view (or the app came to the front): → `AttentionPrStatus` `{item}`, the card with its PR read again when the last read is older than 15 s (`gh pr view`: state, draft, `mergeable`, `mergeStateStatus`, checks). One `gh` call per PR at a time, however many apps ask. Every card with that PR is updated and each list that changed is pushed as SSE `attention`, so other open apps refresh too. A PR that merged or closed elsewhere turns its card into "✓ Merged" / "Closed" (`mergeBlocker` `merged` / `closed`, `actions` with `dismiss`), kept until dismissed (24 h at most). `id` is the card id (a query parameter: card ids hold `:` and `/`). 404 for no such card, 400 for a card without a PR, 403 for a PR outside the Workspace's repo. Also on the LAN. |
 | POST | `/attention/fix` `{id, problem}` | "Fix conflicts" (`problem: conflicts`) / "Fix checks" (`checks`) on a card with a PR: its Session is sent a fixed message naming the PR (conflicts: bring `origin/<base>` in, resolve, re-run lint and tests, push, report when MERGEABLE; checks: fix them, push, report when green). A closed Session is reopened first (same conversation and worktree) and gets it once its agent is ready. The Workspace agent is told. → `AttentionFixResult` `{ok, sentTo, reopened}`; 409 when the PR is already merged/closed or the card has no Session, 403 outside the Workspace's repo. Also on the LAN. |
 | POST | `/attention/pr-dismiss` `{id}` | Dismiss a card whose PR is merged or closed, and only such a card (400 for any other). The phone's Dismiss for "✓ Merged" / "Closed"; the Mac uses `/attention/dismiss`. Also on the LAN. |
@@ -443,6 +446,13 @@ The Mac app handles `shephrd://workspace/<id>`, `shephrd://orchestrator/<tabId>`
   push, a PR, a turn's text: SSE `messages`); any fleet change (a turn ending, a prompt answered in the terminal, a tab
   closing or reopening, a request or plan update). Plus the 60 s PR refresh. One Workspace's failed rebuild no longer
   leaves the others stale.
+- **Snoozed cards.** `workspace-agent/snooze.ts`. A snoozed card (`POST /attention/snooze`) is built like any other on
+  each rebuild, then left out of the list and published as `snoozed` while its `attention_snoozed` row holds. The row
+  keeps what the card looked like when snoozed (title, a `done` card's turn or the delivery's time, the PR's
+  `state:checks:review`); a rebuild that finds any of it changed deletes the row and the card shows again. A PR that
+  can't be read right now, or a blocked card whose question isn't parsed yet, is not a change. A report from its
+  Session (`/mcp/report`) or a message to it (`onActed`) deletes its rows outright. The feed re-arms a timer for the
+  soonest `until`, so a card wakes on time, not on the next minute tick.
 
 ## Needs-you notifications
 
@@ -451,7 +461,9 @@ has seen per Workspace and makes one `AttentionNotification` `{cardId, workspace
 at}` per **new** card id: never for a re-render of the same card, never for the cards in a Workspace's first list after
 the server starts (they already existed), and not for a card that went away and came back within 3 minutes (a blocked
 card hidden while its Session works for a moment). A grouped answer card counts each answer in it by its own id, so
-folding or unfolding answers never notifies twice. `title` is the kind and a short subject ("Decision · Postgres or
+folding or unfolding answers never notifies twice. A snoozed card (the event's `snoozed`) is forgotten while it sleeps, so it never
+pushes then and notifies exactly once when it wakes; one you unsnoozed yourself comes back named in the event's `quiet`
+and makes no notification. `title` is the kind and a short subject ("Decision · Postgres or
 SQLite?", "PR ready · Review …", "Blocked · …"), `body` one line. Each one goes out twice:
 
 - **Mac:** SSE `notify` `{notification}`. The app posts it with `UNUserNotificationCenter` (a banner even in front);
@@ -790,6 +802,9 @@ and reports `tls: false`.
 | GET | `/api/attention/pr-status?id=` | A card with a PR came into view: the same route as the Mac's (above). Read-only; at most one `gh pr view` per PR every 15 s; only a PR in the Workspace's repo. |
 | POST | `/api/attention/fix` `{id, problem}` | "Fix conflicts" / "Fix checks": the same route as the Mac's. Only the card's own Session, only a fixed message naming its PR; a closed one is reopened to receive it. Nothing merges or discards. |
 | POST | `/api/attention/pr-dismiss` `{id}` | Dismiss a "✓ Merged" / "Closed" card. Any other card is refused: the general Dismiss stays on the Mac. |
+| POST | `/api/attention/snooze` `{id, until}` | Snooze a card, as on the Mac (the phone's Snooze menu and swipe action). Reversible: it comes back on its own. |
+| POST | `/api/attention/unsnooze` `{id}` | Bring a snoozed card back now, as on the Mac. |
+| GET | `/api/workspaces/:id/attention/snoozed` | The snoozed cards for the "Snoozed (n)" row. |
 | GET | `/api/media?path=` | A local image or video, under the same rule as on localhost (data dir, `/tmp/claude-*`, or an image under the worktree and screenshot roots). Read-only. |
 | GET | `/api/standups[?workspaceId=]` | The projects' standups (`Standup[]`, one per Workspace, the Overview page). Read-only; live through the SSE `standups` event. |
 | GET | `/api/server` | `ServerInfo`: which server this is (`id` stable across restarts and IP changes). Read-only. |

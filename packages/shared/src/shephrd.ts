@@ -198,7 +198,12 @@ export interface WorkerContent {
 /** Events Shephrd adds to `/api/events`. */
 export type ShephrdEvent =
   | { type: 'workspace-agent'; agent: WorkspaceAgentState }
-  | { type: 'attention'; workspaceId: string; items: AttentionItem[] }
+  /**
+   * `items` is the visible list (badges and pushes count it). `snoozed` is the Workspace's snoozed cards, each with
+   * `snooze` set, for the "Snoozed (n)" row; absent from older servers. `quiet` names cards that came back because you
+   * unsnoozed them yourself, so no notification is sent for them.
+   */
+  | { type: 'attention'; workspaceId: string; items: AttentionItem[]; snoozed?: AttentionItem[]; quiet?: string[] }
   | { type: 'request'; request: RequestRecord }
   | { type: 'plan'; plan: ProjectPlan }
   | { type: 'meetings'; meetings: Meeting[] }
@@ -315,6 +320,30 @@ export interface AttentionMergeError {
   error: string;
   detail: string | null;
   item: AttentionItem | null;
+}
+
+/**
+ * A snoozed card (`AttentionItem.snooze`): hidden from "Needs you", badges and pushes until `until` (epoch ms), or until
+ * the thing behind it changes (a new report or question from its Session, its PR's state, checks or review, or you
+ * message the Session), whichever comes first. Then it comes back with one notification.
+ */
+export interface AttentionSnooze {
+  until: number;
+  /** When it was snoozed. */
+  at: number;
+}
+
+/** `POST /attention/snooze {id, until}`: snooze a card until `until` (epoch ms, in the future, at most 30 days out). */
+export interface AttentionSnoozeRequest {
+  id: string;
+  until: number;
+}
+
+/** `POST /attention/snooze` and `POST /attention/unsnooze` answer this. */
+export interface AttentionSnoozeResult {
+  ok: true;
+  /** The snooze now in force, or null after an unsnooze. */
+  snooze: AttentionSnooze | null;
 }
 
 /** What "Fix conflicts" / "Fix checks" asks the card's Session to fix (`POST /attention/fix`). */
@@ -749,6 +778,8 @@ export interface AttentionItem {
    * TestFlight app for build 25."), shown as "⚠ Check: …" above the buttons. Null when there is nothing to check.
    */
   check?: string | null;
+  /** Set only on a card in the snoozed list (SSE `attention` `snoozed`, `GET /workspaces/:id/attention/snoozed`). */
+  snooze?: AttentionSnooze | null;
 }
 
 /**

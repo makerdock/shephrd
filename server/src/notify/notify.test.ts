@@ -195,3 +195,25 @@ describe('wireNotifications', () => {
     assert.deepEqual(seen.map((e) => (e.type === 'notify' ? e.notification.cardId : '')), ['b']);
   });
 });
+
+describe('Notifier and snoozed cards', () => {
+  it('sends nothing while a card is snoozed and one notification when it wakes, even within the grace', () => {
+    let now = 0;
+    const n = new Notifier({ now: () => now });
+    n.observe('w1', [card('a')]);
+    now = 1000;
+    assert.deepEqual(n.observe('w1', [], { snoozed: [card('a')] }), [], 'snoozed: no push');
+    now = 2000;
+    assert.deepEqual(n.observe('w1', [], { snoozed: [card('a')] }), []);
+    now = 3000;
+    assert.deepEqual(ids(n.observe('w1', [card('a')])), ['a'], 'woke: one notification');
+    assert.deepEqual(n.observe('w1', [card('a')]), [], 'once');
+  });
+
+  it('an unsnoozed card (quiet) comes back without a notification', () => {
+    const n = new Notifier({ now: () => 0 });
+    n.observe('w1', [card('a')]);
+    n.observe('w1', [], { snoozed: [card('a')] });
+    assert.deepEqual(n.observe('w1', [card('a')], { quiet: ['a'] }), []);
+  });
+});

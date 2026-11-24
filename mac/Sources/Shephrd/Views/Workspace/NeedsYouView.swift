@@ -12,6 +12,14 @@ struct NeedsYouView: View {
     var workspace: Workspace
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            stack
+            // Snoozed cards (SnoozeViews.swift): a collapsed row under the stack.
+            SnoozedRow(workspaceId: workspace.id)
+        }
+    }
+
+    @ViewBuilder private var stack: some View {
         let items = store.attentionItems(workspace.id)
         if items.isEmpty {
             HStack(spacing: 8) {
@@ -170,6 +178,8 @@ struct NeedsYouCard: View {
             Spacer(minLength: 4)
             iconButton("chevron.up", "Previous") { store.pageAttention(item.workspaceId, by: -1) }.disabled(count < 2)
             iconButton("chevron.down", "Next") { store.pageAttention(item.workspaceId, by: 1) }.disabled(count < 2)
+            // Snooze (1 hour … next week, or a custom time): a small clock, so the footer stays as it is.
+            SnoozeMenu(item: item)
             if snapshot {
                 Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
                     .frame(width: 22, height: 22)
@@ -178,6 +188,11 @@ struct NeedsYouCard: View {
                 Button("Reply") { store.startReply(to: item) }
                 if store.canOpenSession(item) { Button(store.openLabel(item)) { store.openAttention(item) } }
                 if let url = item.pr?.url, let u = URL(string: url) { Button("Open the pull request") { NSWorkspace.shared.open(u) } }
+                Menu("Snooze") {
+                    ForEach(SnoozePreset.allCases) { p in
+                        Button(p.label) { store.snooze(item, until: p.date()) }
+                    }
+                }
                 Divider()
                 Button("Dismiss") { store.dismiss(item) }
             } label: {
