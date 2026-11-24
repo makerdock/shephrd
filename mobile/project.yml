@@ -82,6 +82,13 @@ targets:
       # The in-app browser's sandbox (scheme handler + navigation rule), Foundation + WebKit only.
       - path: ../mac/Sources/Shephrd/Models/ArtifactWeb.swift
         group: Shared
+      # Shephrd's notification sound: `ShephrdSound` (UserNotifications only) and the chime itself, bundled as a resource
+      # so a push's `aps.sound: shephrd-notify.caf` plays it (assets/sound/compose-notification.mjs makes it).
+      - path: ../mac/Sources/Shephrd/Models/NotificationSound.swift
+        group: Shared
+      - path: ../mac/Resources/shephrd-notify.caf
+        group: Shared
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.shephrd.mobile
