@@ -305,3 +305,13 @@ final class ConnectionStore {
         defaults.set(activeId, forKey: Self.activeKey)
     }
 }
+
+// MARK: - Remote-aware UI
+
+extension AppStore {
+    /// The active server runs on another machine. Views read this (never the URL) to hide what only works next to the
+    /// server: Finder and editor actions, files read from disk, the file panel, "Open in Browser", the LAN toggle.
+    var isRemote: Bool { connections.active.isRemote }
+    /// The active server's name, for "on <name>" in remote-only copy.
+    var serverName: String { connections.active.name }
+}

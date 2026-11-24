@@ -5,7 +5,8 @@ import Foundation
 /// through `AppStore.open(_:)`:
 /// - `shephrd://workspace/<id>`, `shephrd://orchestrator/<tabId>`, `shephrd://agent/<paneId>` (its tab, or the Workers
 ///   sheet for a Worker), `shephrd://alignment/<id>` (voice mode), `shephrd://meeting/<id>` (its tab; Join when live)
-/// - `shephrd://file?path=<abs>&line=<n>`: opens the file in the chosen editor at that line
+/// - `shephrd://file?path=<abs>&line=<n>`: opens the file in the chosen editor at that line (This Mac only: on a remote
+///   server the file is on that box, so it says so instead; `applyLinks` doesn't make paths into links there)
 /// - `shephrd://pair?url&code&fp&name`: pairs this Mac with a remote server and switches to it (`ServerPairing`)
 /// - anything else (https PR links, …) opens in the default browser.
 enum Links {
@@ -180,6 +181,8 @@ extension AppStore {
         case "file":
             let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             if let path = q.first(where: { $0.name == "path" })?.value {
+                // The path names a file on the remote box, not here.
+                if isRemote { toast = "That file is on \(serverName), not this Mac"; return true }
                 Links.openFile(path, line: q.first(where: { $0.name == "line" })?.value.flatMap(Int.init))
             }
         case "pr":
@@ -265,7 +268,8 @@ extension AppStore {
         for m in Links.urlPattern.matches(in: plain, range: full) {
             if let u = URL(string: ns.substring(with: m.range)) { apply(m.range, u) }
         }
-        for m in Links.pathPattern.matches(in: plain, range: full) {
+        // A remote server's paths are on that box: no editor link (they stay plain text).
+        for m in isRemote ? [] : Links.pathPattern.matches(in: plain, range: full) {
             let path = ns.substring(with: m.range(at: 1))
             // Skip the path part of a URL ("https://x/y.ts" already matched above).
             if m.range.location >= 3, ns.substring(with: NSRange(location: m.range.location - 3, length: 3)) == "://" { continue }

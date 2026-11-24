@@ -4,7 +4,10 @@ import SwiftUI
 
 /// Settings → Phone: phone access over the same Wi-Fi (docs/API.md "Phone access (LAN)"). Off by default. Turning it on
 /// opens the server's LAN listener; "Pair a phone" shows a QR code (scan it with the iPhone camera, which opens the
-/// Shephrd app) and the same code as text; paired devices can be revoked here. Talks to `/api/lan` on localhost.
+/// Shephrd app) and the same code as text; paired devices can be revoked here. Talks to `/api/lan` on the active server
+/// (`store.api`). On a remote server the listener is how this Mac reaches it, so it is always on and managed on the box
+/// (the server refuses `PUT /api/lan` over the listener with 403): there is no toggle, the header names the server the
+/// phone will pair with, and this Mac's own full-scope device is marked and can't be revoked from here.
 struct PhoneAccessView: View {
     @Environment(AppStore.self) private var store
     @State private var status: LanStatus?
@@ -30,21 +33,19 @@ struct PhoneAccessView: View {
         }
         .frame(width: 520)
         .frame(minHeight: 260)
-        .task { if !snapshot { await load() } }
+        // Again on a server switch, so the sheet never shows the previous server's devices or code.
+        .task(id: store.connections.activeId) {
+            guard !snapshot else { return }
+            status = nil
+            await load()
+        }
         .onReceive(tick) { _ in if !snapshot { Task { await load() } } }
     }
 
     private var content: some View {
             VStack(alignment: .leading, spacing: 18) {
                 section(nil) {
-                    Toggle("Allow my phone on this Wi-Fi", isOn: Binding(
-                        get: { status?.enabled ?? false },
-                        set: { on in run { try await api.setLan(enabled: on) } }
-                    ))
-                    .toggleStyle(.switch)
-                    .disabled(status == nil || busy)
-                    Text("Off by default. Only phones you pair can connect, and they can only read your Workspaces and Sessions and talk to the Workspace agent.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if store.isRemote { remoteHeader } else { toggle }
                     if let s = status, s.enabled {
                         if s.listening, let url = s.url {
                             HStack { Text("Address"); Spacer(); Text(url).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
@@ -60,13 +61,15 @@ struct PhoneAccessView: View {
 
                 if let s = status, s.listening {
                     section("Pair a phone") {
-                        if let p = s.pairing {
+                        if let p = s.pairing, p.scope != LanScope.full {
                             HStack(alignment: .top, spacing: 16) {
                                 if let qr = QRCode.image(p.link) {
                                     Image(nsImage: qr).interpolation(.none).resizable().frame(width: 160, height: 160)
                                 }
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text("Scan with your iPhone camera, or enter this code in the Shephrd app:")
+                                    Text(store.isRemote
+                                         ? "Scan with your iPhone camera, or enter this code in the Shephrd app. The phone pairs with \(store.serverName)."
+                                         : "Scan with your iPhone camera, or enter this code in the Shephrd app:")
                                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                                     Text(p.displayCode).font(.system(size: 22, weight: .semibold, design: .monospaced)).textSelection(.enabled)
                                     Text("Expires \(Date(timeIntervalSince1970: p.expiresAt / 1000), style: .relative). Single use.")
@@ -81,6 +84,11 @@ struct PhoneAccessView: View {
                                 }
                             }
                         } else {
+                            if s.pairing?.scope == LanScope.full {
+                                // One code at a time: a phone code replaces the open Mac (full-scope) one.
+                                Text("A code for pairing a Mac is open. Pairing a phone replaces it.")
+                                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }
                             Button("Pair a phone…") { run { try await api.startLanPairing() } }.disabled(busy)
                         }
                     }
@@ -91,11 +99,12 @@ struct PhoneAccessView: View {
                         ForEach(s.devices) { d in
                             HStack {
                                 VStack(alignment: .leading) {
-                                    Text(d.name)
+                                    Text(isThisMac(d) ? "\(d.name) (this Mac)" : d.name)
                                     Text(deviceDetail(d)).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if d.isActive() {
+                                // Revoking this Mac's own token would cut it off from the server mid-request.
+                                if d.isActive(), !isThisMac(d) {
                                     Button("Revoke", role: .destructive) { run { try await api.revokeLanDevice(d.id) } }
                                 }
                             }
@@ -108,6 +117,33 @@ struct PhoneAccessView: View {
                 }
             }
             .padding(20)
+    }
+
+    /// This Mac's toggle for its own LAN listener.
+    @ViewBuilder private var toggle: some View {
+        Toggle("Allow my phone on this Wi-Fi", isOn: Binding(
+            get: { status?.enabled ?? false },
+            set: { on in run { try await api.setLan(enabled: on) } }
+        ))
+        .toggleStyle(.switch)
+        .disabled(status == nil || busy)
+        Text("Off by default. Only phones you pair can connect, and they can only read your Workspaces and Sessions and talk to the Workspace agent.")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A remote server's listener: always on, managed on the box.
+    @ViewBuilder private var remoteHeader: some View {
+        HStack {
+            Text("Phones pair with \(store.serverName)")
+            Spacer()
+            Text(store.connections.active.hostLabel).font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+        }
+        Text("Phone access is managed on \(store.serverName): its listener is how this Mac reaches it, so it stays on. Phones you pair here talk to that server and can only read its Workspaces and Sessions and talk to its Workspace agent.")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func isThisMac(_ d: LanDevice) -> Bool {
+        store.isRemote && d.id == store.connections.active.deviceId
     }
 
     private func section<C: View>(_ title: String?, @ViewBuilder _ content: () -> C) -> some View {
@@ -134,7 +170,7 @@ struct PhoneAccessView: View {
             status = try await api.lanStatus()
             error = nil
         } catch {
-            self.error = "Couldn't reach the Shephrd server: \(error.localizedDescription)"
+            self.error = "Couldn't reach \(store.isRemote ? store.serverName : "the Shephrd server"): \(error.localizedDescription)"
         }
     }
 

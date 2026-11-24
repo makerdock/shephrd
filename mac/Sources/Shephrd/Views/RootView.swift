@@ -100,7 +100,8 @@ struct EmptyFleetView: View {
                 Text("Connecting to Shephrd…").font(Theme.font(14)).foregroundStyle(Theme.text)
             } else if store.state == nil {
                 Text("No fleet yet").font(Theme.font(16, .semibold)).foregroundStyle(Theme.textStrong)
-                Text("Start the server to see your herdr workspaces.").font(Theme.font(13)).foregroundStyle(Theme.text)
+                Text(store.isRemote ? "Waiting for \(store.serverName) to answer." : "Start the server to see your herdr workspaces.")
+                    .font(Theme.font(13)).foregroundStyle(Theme.text)
             } else {
                 Text("No workspaces").font(Theme.font(16, .semibold)).foregroundStyle(Theme.textStrong)
                 Text("Open a repo in herdr and it shows up here.").font(Theme.font(13)).foregroundStyle(Theme.text)
@@ -110,19 +111,29 @@ struct EmptyFleetView: View {
     }
 }
 
-/// "Server offline" with the command that starts it.
+/// "Server offline" with the command that starts it; for a remote server, that the box is unreachable (it can't be
+/// started from here).
 struct OfflineBanner: View {
+    @Environment(AppStore.self) private var store
     var reason: String
     var body: some View {
         HStack(spacing: 10) {
             Circle().fill(Theme.warning).frame(width: 7, height: 7)
-            Text("Server offline").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-            Text("Start it with").font(Theme.font(13)).foregroundStyle(Theme.text)
-            Text("npm run dev").font(Theme.mono(12, .medium)).foregroundStyle(Theme.textStrong)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 4).fill(Theme.ink3))
-                .textSelection(.enabled)
-            Text("in the repo root. Retrying…").font(Theme.font(13)).foregroundStyle(Theme.text)
+            if store.isRemote && store.connections.active.needsRepair {
+                Text("\(store.serverName) refused this Mac").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Pair it again from the server switcher.").font(Theme.font(13)).foregroundStyle(Theme.text)
+            } else if store.isRemote {
+                Text("\(store.serverName) is unreachable").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Check that the box is up and this Mac is on its Tailscale network. Retrying…").font(Theme.font(13)).foregroundStyle(Theme.text)
+            } else {
+                Text("Server offline").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Start it with").font(Theme.font(13)).foregroundStyle(Theme.text)
+                Text("npm run dev").font(Theme.mono(12, .medium)).foregroundStyle(Theme.textStrong)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(Theme.ink3))
+                    .textSelection(.enabled)
+                Text("in the repo root. Retrying…").font(Theme.font(13)).foregroundStyle(Theme.text)
+            }
             Spacer()
             Text(reason).font(Theme.font(11)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: 280, alignment: .trailing)
