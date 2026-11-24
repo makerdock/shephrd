@@ -181,7 +181,8 @@ struct MediaViewer: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             ZStack {
-                Color.black
+                // A click on the black around the image closes the viewer; the image itself takes the hit first.
+                Color.black.contentShape(Rectangle()).onTapGesture(perform: onClose)
                 if m.isVideo, let player {
                     VideoPlayer(player: player)
                 } else if let image {
