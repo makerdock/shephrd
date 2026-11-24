@@ -163,6 +163,7 @@ struct ArtifactViewer: View {
     @Environment(\.dismiss) private var dismiss
     @State private var browser: ArtifactBrowser
     @State private var showFind = false
+    @State private var quick = ArtifactQuickActions()
     @FocusState private var findFocused: Bool
 
     init(artifact: Artifact, base: URL) {
@@ -200,15 +201,19 @@ struct ArtifactViewer: View {
                 Text([a.kindLabel, a.ownerName, a.version > 1 ? "v\(a.version)" : nil].compactMap { $0 }.joined(separator: " · "))
                     .font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(1)
             }
+            .frame(minWidth: 170, alignment: .leading)
             .padding(.leading, 4)
             Spacer(minLength: 12)
-            // What the AI suggests for this artifact; the generic browser controls live in the ⋯ menu.
-            ArtifactActionBar(artifact: a).layoutPriority(1)
-            moreMenu
+            // What the AI suggests for this artifact (as many as fit; all of them in the ⋯ menu), then the menu with
+            // the generic browser controls.
+            ArtifactActionBar(artifact: a, quick: quick).layoutPriority(1)
+            moreMenu.fixedSize()
             Button("Done") { dismiss() }
                 .keyboardShortcut(.cancelAction)
                 .padding(.leading, 6)
+                .fixedSize()
         }
+        .task(id: "\(a.id)@\(a.version)") { await quick.load(a, store: store) }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background { shortcuts }
@@ -217,6 +222,13 @@ struct ArtifactViewer: View {
     /// Back, forward, reload, find, save and open in Safari.
     private var moreMenu: some View {
         Menu {
+            if let actions = quick.actions, !actions.isEmpty {
+                Section("Suggested") {
+                    ForEach(Array(actions.enumerated()), id: \.offset) { i, action in
+                        Button(action.label) { quick.run(i, browser.artifact, store: store) }.disabled(quick.sending != nil)
+                    }
+                }
+            }
             Button { browser.webView.goBack() } label: { Label("Back", systemImage: "chevron.left") }
                 .disabled(!browser.canGoBack)
             Button { browser.webView.goForward() } label: { Label("Forward", systemImage: "chevron.right") }
@@ -236,7 +248,7 @@ struct ArtifactViewer: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("More: back, forward, reload, find, save, open in Safari")
+        .help("More: every suggested action, back, forward, reload, find, save, open in Safari")
     }
 
     /// The menu's keyboard shortcuts (⌘[ ⌘] ⌘R ⌘F ⌘S), which a closed menu doesn't handle: zero-size buttons behind the bar.
@@ -331,55 +343,72 @@ struct ArtifactViewer: View {
     }
 }
 
-/// The viewer's quick actions: 2–4 buttons the publisher (or the server's model) suggested for this artifact. A tap
-/// sends the action's prompt to the artifact's owner (`POST /artifact-actions/:id`). Nothing shows while they load
-/// beyond a small spinner, and nothing at all when there are none.
+/// The viewer's quick actions for one artifact version: loaded once (`GET /artifact-actions/:id`), run by index. Shared by
+/// the bar and the ⋯ menu.
+@MainActor
+@Observable
+final class ArtifactQuickActions {
+    /// nil while loading; empty when there are none.
+    var actions: [ArtifactAction]?
+    var sending: Int?
+    var sent: Int?
+
+    func load(_ a: Artifact, store: AppStore) async {
+        actions = nil
+        sent = nil
+        actions = await store.artifactActions(a)
+    }
+
+    func run(_ i: Int, _ a: Artifact, store: AppStore) {
+        guard sending == nil, let list = actions, list.indices.contains(i) else { return }
+        let action = list[i]
+        sending = i
+        Task {
+            if await store.runArtifactAction(a, index: i, label: action.label) { sent = i }
+            sending = nil
+        }
+    }
+}
+
+/// The viewer's quick actions: the 2–4 buttons the publisher (or the server's model) suggested for this artifact, as
+/// many as fit the toolbar (the ⋯ menu lists every one). A tap sends the action's prompt to the artifact's owner
+/// (`POST /artifact-actions/:id`). A small spinner while they load, nothing at all when there are none.
 struct ArtifactActionBar: View {
     @Environment(AppStore.self) private var store
     var artifact: Artifact
-    @State private var actions: [ArtifactAction]? = nil
-    @State private var sending: Int? = nil
-    @State private var sent: Int? = nil
+    var quick: ArtifactQuickActions
 
     var body: some View {
-        HStack(spacing: 6) {
-            if let actions {
-                ForEach(Array(actions.enumerated()), id: \.offset) { i, a in
-                    button(a, index: i)
+        if let actions = quick.actions {
+            // The longest prefix that fits, so the title and Done never get squeezed out.
+            ViewThatFits(in: .horizontal) {
+                ForEach((0...actions.count).reversed(), id: \.self) { n in
+                    HStack(spacing: 6) {
+                        ForEach(Array(actions.prefix(n).enumerated()), id: \.offset) { i, a in button(a, index: i) }
+                    }
                 }
-            } else {
-                Spinner(size: 10, color: Theme.textFaint).help("Suggesting actions…")
             }
-        }
-        .task(id: "\(artifact.id)@\(artifact.version)") {
-            actions = nil
-            sent = nil
-            actions = await store.artifactActions(artifact)
+        } else {
+            Spinner(size: 10, color: Theme.textFaint).help("Suggesting actions…")
         }
     }
 
     private func button(_ a: ArtifactAction, index i: Int) -> some View {
         let primary = i == 0
-        return Button {
-            guard sending == nil else { return }
-            sending = i
-            Task {
-                if await store.runArtifactAction(artifact, index: i, label: a.label) { sent = i }
-                sending = nil
-            }
-        } label: {
+        return Button { quick.run(i, artifact, store: store) } label: {
             HStack(spacing: 5) {
-                if sending == i { Spinner(size: 9, color: primary ? Theme.page : Theme.textStrong) }
-                else if sent == i { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
+                if quick.sending == i { Spinner(size: 9, color: primary ? Theme.page : Theme.textStrong) }
+                else if quick.sent == i { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
                 Text(a.label).font(Theme.font(12.5, primary ? .semibold : .medium)).lineLimit(1)
             }
             .foregroundStyle(primary ? Theme.page : Theme.textStrong)
             .padding(.horizontal, primary ? 13 : 11).padding(.vertical, 5)
             .background(Capsule().fill(primary ? Theme.textStrong : Theme.ink3))
             .contentShape(Capsule())
+            .fixedSize()
         }
         .buttonStyle(.plain)
-        .disabled(sending != nil)
+        .disabled(quick.sending != nil)
         .help(a.prompt)
     }
 }
