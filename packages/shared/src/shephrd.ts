@@ -207,7 +207,7 @@ export type ShephrdEvent =
   | { type: 'playbook'; workspaceId: string | null }
   /** An artifact was published or republished (artifacts.ts): upsert it by id. */
   | { type: 'artifact'; artifact: Artifact }
-  /** One Workspace's standups changed (a regeneration finished): replaces that Workspace's cards. */
+  /** One Workspace's standup changed (a regeneration finished): replaces that Workspace's card (`standups` holds it, or is empty when it has none). */
   | { type: 'standups'; workspaceId: string; standups: Standup[] }
   /** A Needs-you card appeared for the first time (server `notify/notifier.ts`): the Mac posts a notification for it. */
   | { type: 'notify'; notification: AttentionNotification };
@@ -758,39 +758,36 @@ export interface ScheduledItems {
   routines: Routine[];
 }
 
-// ---- Standups: one short update per active agent (the Overview page) ------------------------
+// ---- Standups: one short update per project (Workspace folder), the Overview page ------------------
 
 /**
- * One agent's standup in its own voice, for the Overview page's swipeable cards (`GET /api/standups`). One per active
- * agent: each Workspace agent that is running, and each live Project/Session. Built from facts the server already has
- * (plan todos and their `completedAt`, reports, PRs, Needs you, activity, the last reply) and summarised by one cheap
- * model call; cached per agent by a fingerprint of those facts (regenerated when they change, or every ~30 min).
- * `source: 'facts'` when the model call failed or hasn't finished: the three fields are then built from the facts alone.
+ * One project's standup for the Overview page (`GET /api/standups`): one per Workspace (folder) that has live agents
+ * or delivered work in the last 24 h, written about the project as a whole, not per Session. Built from the facts of
+ * every agent in the Workspace (the Workspace agent and each live Session: plan todos and their `completedAt`,
+ * reports, PRs, Needs you, activity, the last reply) plus the ledger's requests, and summarised by one cheap model
+ * call per Workspace; cached by a fingerprint of those facts (regenerated when they change, at most every ~2 min, and
+ * every ~30 min). `source: 'facts'` when the model call failed or hasn't finished: the lists are then built from the
+ * facts alone.
  */
 export interface Standup {
-  /** `agent:<workspaceId>` for the Workspace agent, else the Orchestrator (tab) id. Stable per agent. */
+  /** The Workspace id (one standup per Workspace). */
   id: string;
   workspaceId: string;
-  kind: 'workspace' | 'project';
-  /** The Project/Session's tab id; null for the Workspace agent. */
-  orchestratorId: string | null;
-  /** "Workspace agent", or the Project/Session name. */
-  name: string;
-  /** The Session's branch, when it has one. */
-  branch: string | null;
-  /** The lead's `AgentStatus`, or the Workspace agent's `WorkspaceAgentState.status`. */
-  status: string;
-  /** Something of this agent is waiting on the user right now. */
+  /** Something in this project is waiting on the user right now. */
   needsYou: boolean;
-  /** Done since the last standup (the last 24 h): short first-person lines, newest first. May be empty. */
+  /** Live agents it was built from (the Workspace agent and each live Session). */
+  agents: number;
+  /** Done since the last standup (the last 24 h): merged PRs and delivered work, short lines, newest first. */
   done: string[];
-  /** Doing now: one short first-person line. */
-  doing: string;
-  /** Blocked / needs you: one short line, or null when nothing is in the way. */
-  blocked: string | null;
-  /** Its PRs in this Workspace's repo (never another repo's). */
+  /** Doing now: what the project is in the middle of, short lines. May be empty. */
+  doing: string[];
+  /** Needs you / blocked: short lines. Empty when nothing is in the way. */
+  blocked: string[];
+  /** Next: what comes after, short lines. May be empty. */
+  next: string[];
+  /** Its agents' PRs in this Workspace's repo (never another repo's). */
   prs: StandupPr[];
-  /** Latest activity of the agent (ms epoch). */
+  /** Latest activity of any of its agents (ms epoch). */
   lastActiveAt: number;
   /** When these words were written (ms epoch). */
   generatedAt: number;

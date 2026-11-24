@@ -3,11 +3,10 @@ import SwiftUI
 /// The Overview page: the home screen, the first page of the pager, opened by the bar's pinned first tile
 /// (`OverviewTile`, which keeps the "Needs you" count). One vertical page, the Mac's Overview at phone width: on top,
 /// "Needs you" across every project, grouped under each project's icon (the inbox's own `InboxRow`s, the newest
-/// `perProject` = 2 of each, "See all N" pushes that project's inbox; "See all" pushes every project's); below, the
-/// agents' standups as a compact list, one `StandupListRow` per active agent (each Workspace agent and each live
-/// Session), waiting on you first and then the most recent. Tap a row for its detail (Done / Doing / Blocked, PRs,
-/// branch) and Open. No horizontal pager. Pull to refresh re-reads both; regenerated standups arrive live as SSE
-/// `standups` events.
+/// `perProject` = 2 of each, "See all N" pushes that project's inbox; "See all" pushes every project's); below, one
+/// standup per project (`ProjectStandupCard`: the project's rolled-up Done / Doing / Needs you / Next, written about the
+/// project as a whole), projects waiting on you first and then the most recent. Tap a card to open its project. No
+/// horizontal pager. Pull to refresh re-reads both; regenerated standups arrive live as SSE `standups` events.
 /// Since the swipeable cards: "Needs you" is one `NeedsYouDeck` of the Mac's cards across every project (each card
 /// names its project), not the per-project rows above; "See all" still lists them by project.
 struct OverviewPage: View {
@@ -16,7 +15,6 @@ struct OverviewPage: View {
     /// A tapped notification's card (`CardFocus`, from `ProjectsHome`): the deck swipes to it and outlines it, or
     /// "Already handled" shows when it's gone.
     var focus: CardFocus? = nil
-    @State private var expanded: Set<String> = []
     @State private var handled = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -81,7 +79,7 @@ struct OverviewPage: View {
 
     static func subtitle(_ store: MobileStore) -> String {
         let n = store.workspaces.count
-        let agents = store.allStandups.count
+        let agents = store.allStandups.reduce(0) { $0 + $1.agents }
         return "\(n) \(n == 1 ? "project" : "projects") · \(agents) active \(agents == 1 ? "agent" : "agents")"
     }
 
@@ -127,25 +125,17 @@ struct OverviewPage: View {
                 Spacer()
             }
             if cards.isEmpty {
-                Text(store.loadingStandups ? "Asking the agents…" : "No active agents right now.")
+                Text(store.loadingStandups ? "Asking the agents…" : "No active projects right now.")
                     .font(.subheadline).foregroundStyle(Theme.text2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
                     .card(radius: Theme.Radius.group)
             } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(cards.enumerated()), id: \.element.id) { i, s in
-                        if i > 0 { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
-                        StandupListRow(standup: s, workspace: store.workspace(s.workspaceId), expanded: expanded.contains(s.id)) {
-                            withAnimation(.snappy(duration: 0.22)) {
-                                if expanded.contains(s.id) { expanded.remove(s.id) } else { expanded.insert(s.id) }
-                            }
-                        } onOpen: {
-                            store.open(s)
-                        }
+                VStack(spacing: 12) {
+                    ForEach(cards) { s in
+                        ProjectStandupCard(standup: s, workspace: store.workspace(s.workspaceId)) { store.open(s) }
                     }
                 }
-                .card(radius: Theme.Radius.group)
             }
         }
         .padding(.horizontal, Theme.Space.margin)
@@ -156,115 +146,6 @@ enum OverviewRoute: Hashable {
     case needsYou
     /// One project's "Needs you" (a group's "See all N").
     case project(String)
-}
-
-/// One agent's standup as a list row: project icon, the Session name (or "Workspace agent") with its status dot, what it
-/// is doing in one line, and how long ago it was active. Tap to open the detail: Done since last standup, Doing now,
-/// Blocked / needs you, PR pills, branch, and Open (its Session in Todo, or the Workspace agent's Chat).
-struct StandupListRow: View {
-    let standup: Standup
-    let workspace: Workspace?
-    let expanded: Bool
-    var toggle: () -> Void
-    var onOpen: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                ProjectIcon(name: workspace?.displayName ?? standup.workspaceId, imageURL: workspace?.logoURL, ground: workspace?.logo?.ground, size: 30)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(standup.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                        Circle().fill(statusColor).frame(width: 7, height: 7)
-                            .accessibilityLabel(statusText)
-                        Spacer(minLength: 6)
-                        Text(Date(timeIntervalSince1970: standup.lastActiveAt / 1000), format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
-                            .font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
-                    }
-                    Text(standup.needsYou ? (standup.blocked ?? standup.doing) : standup.doing)
-                        .font(.footnote).foregroundStyle(standup.needsYou ? Theme.needs : Theme.text2)
-                        .lineLimit(expanded ? 3 : 1)
-                }
-            }
-            if expanded { detail.transition(.opacity) }
-        }
-        .padding(.vertical, 12).padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: toggle)
-        .accessibilityElement(children: expanded ? .contain : .combine)
-        .accessibilityHint(expanded ? "Hides the standup" : "Shows the standup")
-        .accessibilityAction(named: "Open", onOpen)
-    }
-
-    private var detail: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            section("Done since last standup", lines: standup.done, empty: "Nothing finished yet")
-            if standup.needsYou { section("Doing now", lines: [standup.doing], empty: "") }
-            if let b = standup.blocked, !standup.needsYou {
-                section("Blocked / needs you", lines: [b], empty: "", tint: Theme.needs)
-            }
-            HStack(spacing: 6) {
-                ForEach(standup.prs.prefix(3), id: \.url) { pr in
-                    if let n = pr.number { PRPill(number: n, state: Self.prState(pr.state)) }
-                }
-                if let branch = standup.branch {
-                    Text(branch).font(.caption2.monospaced()).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
-                }
-                Spacer(minLength: 8)
-                Button("Open", action: onOpen).buttonStyle(CapsuleButtonStyle(filled: true, height: 32))
-            }
-        }
-        .padding(.leading, 42)
-    }
-
-    /// A GitHub PR state (`open`, `draft`, `merged`, `closed`) as the plan's `PRState` the pill reads (open → review).
-    static func prState(_ s: String?) -> PRState {
-        switch s {
-        case "merged": return .merged
-        case "closed": return .closed
-        case "draft": return .draft
-        default: return .review
-        }
-    }
-
-    private var statusText: String {
-        if standup.needsYou { return "Needs you" }
-        switch standup.status {
-        case "working", "starting": return "Working"
-        case "blocked", "waiting": return "Waiting"
-        case "error": return "Error"
-        case "done": return "Done"
-        default: return "Idle"
-        }
-    }
-
-    private var statusColor: Color {
-        if standup.needsYou { return Theme.needs }
-        switch standup.status {
-        case "working", "starting": return Theme.working
-        case "blocked", "waiting": return Theme.needs
-        case "error": return Theme.destructive
-        case "done": return Theme.done
-        default: return Theme.idle
-        }
-    }
-
-    @ViewBuilder private func section(_ title: String, lines: [String], empty: String, tint: Color = Theme.text) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3).tracking(0.5)
-            if lines.isEmpty {
-                Text(empty).font(.footnote).foregroundStyle(Theme.text2)
-            } else {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        if lines.count > 1 { Text("•").foregroundStyle(Theme.text3) }
-                        Text(line).font(.footnote).foregroundStyle(tint).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// The bar's first tile, pinned left of the projects: opens the Overview, with the total "Needs you" count.

@@ -4,40 +4,38 @@ import SwiftUI
 /// `--render-overview <dir>`: the Overview page off screen with `ImageRenderer` on the demo fixtures plus the standup
 /// and cross-project "Needs you" fixtures below, then exits. No window, no server.
 /// - `overview.png`: the page at a typical window width (1180 pt content).
-/// - `overview-narrow.png`: the page at a narrow width (640 pt), where the Needs-you cards stack in one column.
-/// - `overview-expanded.png`: the same as `overview.png` with the first standup row open.
+/// - `overview-narrow.png`: the page at a narrow width (640 pt), where the Needs-you and standup cards stack in one column.
 @MainActor
 enum OverviewSnapshot {
     static let now = Date().timeIntervalSince1970 * 1000
     static func ago(_ minutes: Double) -> Double { now - minutes * 60_000 }
 
-    /// One standup per active agent, across the demo Workspaces (wA capacitr-app, wB capacitr-contracts, wC levanto-sage).
+    /// One standup per project, across the demo Workspaces (wA capacitr-app, wB capacitr-contracts, wC levanto-sage).
     static func standups() -> [Standup] {
-        func s(_ id: String, _ ws: String, _ kind: String = "project", orch: String?, _ name: String, branch: String? = nil, status: String,
-               needsYou: Bool = false, done: [String] = [], doing: String, blocked: String? = nil, prs: [StandupPr] = [], active: Double) -> Standup {
-            Standup(id: id, workspaceId: ws, kind: kind, orchestratorId: orch, name: name, branch: branch, status: status, needsYou: needsYou,
-                    done: done, doing: doing, blocked: blocked, prs: prs, lastActiveAt: ago(active), generatedAt: ago(1), source: "model")
-        }
         let gh = "https://github.com/Capacitr-Inc/capacitr-app/pull/"
         return [
-            s("st-coinbase", "wA", orch: "wA:coinbase", "Coinbase schema fix", branch: "fleet/coinbase-schema", status: "blocked", needsYou: true,
-              done: ["Added the nullable `venue_id` column and its index", "Fixed the writer so new rows carry the venue"],
-              doing: "Waiting on you: backfill the 41,208 old rows, or only fix new writes?",
-              blocked: "Backfill or new writes only: the migration can't run until you choose.",
-              prs: [StandupPr(url: gh + "2481", number: 2481, state: "draft", checks: "pending")], active: 18),
-            s("st-share", "wA", orch: "wA:share", "Share links staging", branch: "fleet/share-links", status: "working",
-              done: ["Wave 2 merged: the preview API and its cache"], doing: "Wave 3 of 4: two Workers on scan details and the PR review",
-              prs: [StandupPr(url: gh + "2477", number: 2477, state: "open", checks: "passing"),
-                    StandupPr(url: gh + "2479", number: 2479, state: "open", checks: "failing")], active: 1),
-            s("st-agent-a", "wA", "workspace", orch: nil, "Workspace agent", status: "working",
-              done: ["Closed Wallet connect retry", "Booked a review for wave 4"], doing: "Watching 5 Sessions; nothing new since 10:20", active: 9),
-            s("st-vault", "wB", orch: "wB:vault", "Vault upgrade", branch: "fleet/vault-v2", status: "working",
-              done: ["Storage layout diff is clean"], doing: "Writing the upgrade test against a mainnet fork", active: 6),
-            s("st-audit", "wB", orch: "wB:audit", "Audit fixes", branch: "fix/audit-m2", status: "working",
-              doing: "Fixing finding M-2: the reentrancy guard on withdraw", active: 3),
-            s("st-feed", "wA", orch: "wA:feed", "Feed ranking v2", branch: "fleet/feed-ranking-v2", status: "working",
-              done: ["Freshness score behind a flag"], doing: "Wave 2: ranking by freshness, 3 of 5 todos merged", active: 12),
-            s("st-gate", "wC", orch: "wC:gate", "Gate rules", status: "idle", doing: "Idle since its plan was approved", active: 26 * 60),
+            Standup(id: "wA", workspaceId: "wA", needsYou: true, agents: 4,
+                    done: ["Merged the share-link preview API and its cache (#2471)", "Wallet connect retry shipped and closed",
+                           "Feed freshness score landed behind a flag"],
+                    doing: ["Share links: scan details and the PR review, wave 3 of 4",
+                            "Feed ranking v2: ranking by freshness, 3 of 5 todos merged"],
+                    blocked: ["Coinbase venue fix: backfill the 41,208 old rows, or only fix new writes?",
+                              "#2479 has failing checks"],
+                    next: ["Review and merge #2477", "Share links wave 4: the public page"],
+                    prs: [StandupPr(url: gh + "2477", number: 2477, state: "open", checks: "passing"),
+                          StandupPr(url: gh + "2479", number: 2479, state: "open", checks: "failing"),
+                          StandupPr(url: gh + "2481", number: 2481, state: "draft", checks: "pending")],
+                    lastActiveAt: ago(1), generatedAt: ago(1), source: "model"),
+            Standup(id: "wB", workspaceId: "wB", needsYou: true, agents: 2,
+                    done: ["The vault's storage layout diff is clean"],
+                    doing: ["Upgrade test against a mainnet fork", "Audit finding M-2: the reentrancy guard on withdraw"],
+                    blocked: ["Deploy the upgrade to Sepolia first, or straight to mainnet?"],
+                    next: ["Deploy the vault upgrade"],
+                    lastActiveAt: ago(3), generatedAt: ago(2), source: "model"),
+            Standup(id: "wC", workspaceId: "wC", agents: 1,
+                    done: ["Gate rules plan approved"], doing: [], blocked: [],
+                    next: ["Wave 2 once the verdict table lands"],
+                    lastActiveAt: ago(26 * 60), generatedAt: ago(20), source: "facts"),
         ]
     }
 
@@ -65,13 +63,10 @@ enum OverviewSnapshot {
         store.connection = .demo
         store.showOverview = true
         for item in moreAttention() { store.attention[item.workspaceId, default: []].append(item) }
-        var by: [String: [Standup]] = [:]
-        for s in standups() { by[s.workspaceId, default: []].append(s) }
-        store.standups = by
+        store.standups = Dictionary(standups().map { ($0.workspaceId, $0) }, uniquingKeysWith: { a, _ in a })
         var ok = true
         ok = write(OverviewView(), store: store, width: 1180, to: url, "overview.png") && ok
         ok = write(OverviewView(), store: store, width: 640, to: url, "overview-narrow.png") && ok
-        ok = write(OverviewView(expanded: ["st-coinbase"]), store: store, width: 1180, to: url, "overview-expanded.png") && ok
         exit(ok ? 0 : 1)
     }
 

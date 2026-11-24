@@ -7,7 +7,9 @@ import {
   REFRESH_MS,
   type StandupFacts,
   type StandupWords,
+  type WorkspaceFacts,
   Standups,
+  byPriority,
   factsOnly,
   fingerprint,
   projectFacts,
@@ -15,6 +17,7 @@ import {
   reportText,
   describeFacts,
   workspaceAgentFacts,
+  workspaceRequests,
 } from './standups.ts';
 
 // Runs under `npm test` (a temp SHEPHRD_DATA_DIR). No model, no herdr, no gh: facts and the summariser are injected.
@@ -38,9 +41,9 @@ function facts(workspaceId: string, n: string, over: Partial<StandupFacts> = {})
     doneTodos: [],
     runningTodos: ['Build the route'],
     blockedTodos: [],
+    queuedTodos: [],
     prs: [],
     reports: [],
-    requests: [],
     activity: ['lead: Bash npm test'],
     lastReply: 'Working on the route.',
     lastActiveAt: T0,
@@ -48,17 +51,79 @@ function facts(workspaceId: string, n: string, over: Partial<StandupFacts> = {})
   };
 }
 
+/** A Workspace's facts: its agents and (by default) no requests. */
+const wsFacts = (workspaceId: string, agents: StandupFacts[], requests: WorkspaceFacts['requests'] = []): WorkspaceFacts => ({ workspaceId, agents, requests });
+
 /** A summariser that counts its calls and answers from the facts (or fails when `fail` is set). */
 function model(opts: { fail?: boolean; delayMs?: number } = {}) {
-  const calls: string[] = [];
-  const summarize = async (f: StandupFacts): Promise<StandupWords | null> => {
-    calls.push(f.id);
+  const calls: WorkspaceFacts[] = [];
+  const summarize = async (w: WorkspaceFacts): Promise<StandupWords | null> => {
+    calls.push(w);
     if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
     if (opts.fail) throw new Error('model down');
-    return { done: [`I shipped ${f.name}`], doing: `I'm on ${f.runningTodos[0] ?? 'nothing'}`, blocked: null };
+    return { done: [`Shipped ${w.agents.map((f) => f.name).join(' and ')}`], doing: w.agents.map((f) => f.runningTodos[0] ?? 'nothing'), blocked: [], next: ['Review the PRs'] };
   };
   return { calls, summarize };
 }
+
+describe('standups: one summary per Workspace', () => {
+  it('rolls every agent of the Workspace into one card with one model call', async () => {
+    const ws = wsId();
+    const m = model();
+    const s = new Standups({ summarize: m.summarize });
+    const agents = [
+      facts(ws, '1', { lastActiveAt: T0 - MIN, prs: [{ url: 'https://github.com/o/r/pull/3', number: 3, state: 'merged', checks: 'passing' }] }),
+      facts(ws, '2', { needsYou: true, prompt: 'Allow npm install?', lastActiveAt: T0, prs: [{ url: 'https://github.com/o/r/pull/3', number: 3, state: 'merged', checks: 'passing' }] }),
+      { ...facts(ws, 'a'), kind: 'workspace' as const, id: `agent:${ws}`, orchestratorId: null, name: 'Workspace agent', lastActiveAt: T0 - 5 * MIN },
+    ];
+    const r = await s.forWorkspace(wsFacts(ws, agents));
+    assert.equal(m.calls.length, 1, 'one model call for the whole Workspace');
+    assert.equal(m.calls[0]!.agents.length, 3, 'the model reads every agent');
+    const card = r.standup!;
+    assert.equal(card.id, ws);
+    assert.equal(card.source, 'model');
+    assert.equal(card.agents, 3);
+    assert.equal(card.needsYou, true, 'any agent waiting on you makes the project need you');
+    assert.equal(card.lastActiveAt, T0, 'the most recent agent');
+    assert.deepEqual(card.prs.map((p) => p.number), [3], 'PRs once each');
+    assert.deepEqual(card.next, ['Review the PRs']);
+  });
+
+  it('a Workspace with no live agents and no requests in the window has no card', async () => {
+    const ws = wsId();
+    const m = model();
+    const s = new Standups({ summarize: m.summarize });
+    await s.forWorkspace(wsFacts(ws, [facts(ws, '1')]));
+    const r = await s.forWorkspace(wsFacts(ws, []));
+    assert.equal(r.standup, null);
+    assert.equal(m.calls.length, 1);
+  });
+
+  it('a closed Session that merged still counts as done through the ledger', async () => {
+    const ws = wsId();
+    const s = new Standups({ summarize: async () => null });
+    const requests = workspaceRequests(
+      [
+        { id: 'r1', workspaceId: ws, text: 'Share links', status: 'done', prs: [{ url: 'https://github.com/me/app/pull/12', number: 12, title: null }], updatedAt: T0 - MIN, sessions: [], createdAt: T0 - 60 * MIN },
+        { id: 'r2', workspaceId: ws, text: 'Old work', status: 'done', prs: [], updatedAt: T0 - 3 * 24 * 60 * MIN, sessions: [], createdAt: 0 },
+        { id: 'r3', workspaceId: ws, text: 'Dropped', status: 'cancelled', prs: [], updatedAt: T0, sessions: [], createdAt: 0 },
+        { id: 'r4', workspaceId: ws, text: 'Foreign PR', status: 'done', prs: [{ url: 'https://github.com/other/repo/pull/9', number: 9, title: null }], updatedAt: T0, sessions: [], createdAt: 0 },
+      ] as never,
+      ws,
+      new Set(['me/app']),
+      T0,
+    );
+    assert.deepEqual(requests.map((r) => r.text), ['Foreign PR', 'Share links'], 'the window, no cancelled');
+    assert.deepEqual(requests.map((r) => r.prs), [[], [12]], "another repo's PR is dropped");
+    const r = await s.forWorkspace(wsFacts(ws, [], requests));
+    assert.ok(r.standup!.done.includes('Delivered: Share links (PR #12)'), JSON.stringify(r.standup));
+  });
+
+  it('orders waiting-on-you projects first, then the most recently active', () => {
+    const c = (id: string, needsYou: boolean, lastActiveAt: number) => ({ id, needsYou, lastActiveAt }) as Standup;
+    assert.deepEqual([c('a', false, 3), c('b', true, 1), c('c', false, 5)].sort(byPriority).map((x) => x.id), ['b', 'c', 'a']);
+  });
+});
 
 describe('standups: fingerprint caching', () => {
   it('reuses the stored words while the facts are unchanged, even as activity and times move', async () => {
@@ -66,31 +131,32 @@ describe('standups: fingerprint caching', () => {
     let now = T0;
     const m = model();
     const s = new Standups({ summarize: m.summarize, now: () => now });
-    const first = await s.forWorkspace(ws, [facts(ws, '1')]);
+    const first = await s.forWorkspace(wsFacts(ws, [facts(ws, '1'), facts(ws, '2')]));
     assert.equal(m.calls.length, 1);
-    assert.equal(first.standups[0]!.source, 'model');
-    assert.equal(first.standups[0]!.doing, "I'm on Build the route");
+    assert.equal(first.standup!.source, 'model');
+    assert.deepEqual(first.standup!.doing, ['Build the route', 'Build the route']);
 
     now += 10 * MIN;
-    const again = await s.forWorkspace(ws, [facts(ws, '1', { activity: ['lead: Edit a.ts', 'lead: Bash git commit'], lastActiveAt: now, status: 'working' })]);
-    assert.equal(m.calls.length, 1, 'activity lines and times are not in the fingerprint');
-    assert.equal(again.standups[0]!.lastActiveAt, now, 'live fields come from the current facts');
-    assert.equal(again.standups[0]!.generatedAt, T0);
+    // The agents come in another order, with new activity and times: still the same facts.
+    const again = await s.forWorkspace(wsFacts(ws, [facts(ws, '2', { activity: ['lead: Edit a.ts'], lastActiveAt: now }), facts(ws, '1')]));
+    assert.equal(m.calls.length, 1, 'activity lines, times and order are not in the fingerprint');
+    assert.equal(again.standup!.lastActiveAt, now, 'live fields come from the current facts');
+    assert.equal(again.standup!.generatedAt, T0);
   });
 
-  it('regenerates when the facts change, but not more than once per MIN_GAP_MS', async () => {
+  it("regenerates when any agent's facts change, but not more than once per MIN_GAP_MS", async () => {
     const ws = wsId();
     let now = T0;
     const m = model();
     const s = new Standups({ summarize: m.summarize, now: () => now });
-    await s.forWorkspace(ws, [facts(ws, '1')]);
+    await s.forWorkspace(wsFacts(ws, [facts(ws, '1'), facts(ws, '2')]));
     now += MIN_GAP_MS / 2;
-    await s.forWorkspace(ws, [facts(ws, '1', { runningTodos: ['Write the tests'] })]);
+    await s.forWorkspace(wsFacts(ws, [facts(ws, '1'), facts(ws, '2', { runningTodos: ['Write the tests'] })]));
     assert.equal(m.calls.length, 1, 'too soon: the stale words stay');
     now += MIN_GAP_MS;
-    const r = await s.forWorkspace(ws, [facts(ws, '1', { runningTodos: ['Write the tests'] })]);
+    const r = await s.forWorkspace(wsFacts(ws, [facts(ws, '1'), facts(ws, '2', { runningTodos: ['Write the tests'] })]));
     assert.equal(m.calls.length, 2);
-    assert.equal(r.standups[0]!.doing, "I'm on Write the tests");
+    assert.deepEqual(r.standup!.doing, ['Build the route', 'Write the tests']);
   });
 
   it('rewrites unchanged facts after REFRESH_MS', async () => {
@@ -98,23 +164,27 @@ describe('standups: fingerprint caching', () => {
     let now = T0;
     const m = model();
     const s = new Standups({ summarize: m.summarize, now: () => now });
-    await s.forWorkspace(ws, [facts(ws, '1')]);
+    await s.forWorkspace(wsFacts(ws, [facts(ws, '1')]));
     now += REFRESH_MS - MIN;
-    await s.forWorkspace(ws, [facts(ws, '1')]);
+    await s.forWorkspace(wsFacts(ws, [facts(ws, '1')]));
     assert.equal(m.calls.length, 1);
     now += 2 * MIN;
-    await s.forWorkspace(ws, [facts(ws, '1')]);
+    await s.forWorkspace(wsFacts(ws, [facts(ws, '1')]));
     assert.equal(m.calls.length, 2);
   });
 
   it('the fingerprint moves with what the words depend on', () => {
     const ws = 'wX';
-    const base = fingerprint(facts(ws, '1'));
-    assert.equal(fingerprint(facts(ws, '1', { activity: [], lastActiveAt: T0 + 5 * MIN })), base);
-    assert.notEqual(fingerprint(facts(ws, '1', { needsYou: true })), base);
-    assert.notEqual(fingerprint(facts(ws, '1', { doneTodos: [{ title: 'Schema', at: T0 }] })), base);
-    assert.notEqual(fingerprint(facts(ws, '1', { prs: [{ url: 'https://github.com/o/r/pull/1', number: 1, state: 'open', checks: 'failing' }] })), base);
-    assert.notEqual(fingerprint(facts(ws, '1', { reports: [{ text: '[pr-opened] #1', at: T0 }] })), base);
+    const fp = (over: Partial<StandupFacts>, requests: WorkspaceFacts['requests'] = []) => fingerprint(wsFacts(ws, [facts(ws, '1', over), facts(ws, '2')], requests));
+    const base = fp({});
+    assert.equal(fp({ activity: [], lastActiveAt: T0 + 5 * MIN }), base);
+    assert.notEqual(fp({ needsYou: true }), base);
+    assert.notEqual(fp({ doneTodos: [{ title: 'Schema', at: T0 }] }), base);
+    assert.notEqual(fp({ queuedTodos: ['Docs'] }), base);
+    assert.notEqual(fp({ prs: [{ url: 'https://github.com/o/r/pull/1', number: 1, state: 'open', checks: 'failing' }] }), base);
+    assert.notEqual(fp({ reports: [{ text: '[pr-opened] #1', at: T0 }] }), base);
+    assert.notEqual(fp({}, [{ text: 'Share links', status: 'done', prs: [12], delivered: null, at: T0 }]), base);
+    assert.notEqual(fingerprint(wsFacts(ws, [facts(ws, '1')])), base, 'an agent leaving changes it');
   });
 });
 
@@ -124,45 +194,54 @@ describe('standups: facts-only fallback', () => {
     let now = T0;
     const m = model({ fail: true });
     const s = new Standups({ summarize: m.summarize, now: () => now });
-    const f = facts(ws, '1', {
-      doneTodos: [{ title: 'Share token table', at: T0 - 60 * MIN }],
-      runningTodos: ['Public preview route (3 of 5 tests)'],
-      prs: [{ url: 'https://github.com/o/r/pull/7', number: 7, state: 'open', checks: 'failing' }],
-    });
-    const r = await s.forWorkspace(ws, [f]);
-    const card = r.standups[0]!;
+    const w = wsFacts(ws, [
+      facts(ws, '1', {
+        doneTodos: [{ title: 'Share token table', at: T0 - 60 * MIN }],
+        runningTodos: ['Public preview route (3 of 5 tests)'],
+        queuedTodos: ['Expiry job'],
+        prs: [{ url: 'https://github.com/o/r/pull/7', number: 7, state: 'open', checks: 'failing' }],
+      }),
+      facts(ws, '2', { runningTodos: [], status: 'idle', prs: [{ url: 'https://github.com/o/r/pull/8', number: 8, state: 'open', checks: 'passing' }] }),
+    ]);
+    const r = await s.forWorkspace(w);
+    const card = r.standup!;
     assert.equal(card.source, 'facts');
     assert.deepEqual(card.done, ['Finished Share token table']);
-    assert.equal(card.doing, 'Public preview route (3 of 5 tests)');
-    assert.equal(card.blocked, 'PR #7 has failing checks');
+    assert.deepEqual(card.doing, ['Public preview route (3 of 5 tests)']);
+    assert.deepEqual(card.blocked, ['PR #7 has failing checks']);
+    assert.deepEqual(card.next, ['Review and merge PR #8', 'Expiry job']);
     now += 5 * MIN;
-    await s.forWorkspace(ws, [f]);
+    await s.forWorkspace(w);
     assert.equal(m.calls.length, 1, 'same facts within REFRESH_MS: no retry');
   });
 
   it('answers with the facts-only card when the model is slower than the budget, then emits the model words', async () => {
     const ws = wsId();
-    const emitted: Standup[][] = [];
+    const emitted: (Standup | null)[] = [];
     const m = model({ delayMs: 60 });
-    const s = new Standups({ summarize: m.summarize, emit: (_w, list) => emitted.push(list) });
-    const r = await s.forWorkspace(ws, [facts(ws, '1')], { budgetMs: 5 });
-    assert.equal(r.standups[0]!.source, 'facts');
+    const s = new Standups({ summarize: m.summarize, emit: (_w, card) => emitted.push(card) });
+    const r = await s.forWorkspace(wsFacts(ws, [facts(ws, '1')]), { budgetMs: 5 });
+    assert.equal(r.standup!.source, 'facts');
     await new Promise((res) => setTimeout(res, 120));
     assert.equal(emitted.length, 1);
-    assert.equal(emitted[0]![0]!.source, 'model');
+    assert.equal(emitted[0]!.source, 'model');
   });
 
-  it('factsOnly: a prompt wins as the blocker; an idle agent with an open PR waits for review', () => {
-    assert.equal(factsOnly(facts('w', '1', { prompt: 'Allow npm install?', needsYou: true })).blocked, 'Allow npm install?');
-    const idle = factsOnly(facts('w', '1', { status: 'idle', runningTodos: [], prs: [{ url: 'u', number: 4, state: 'open', checks: 'passing' }] }));
-    assert.equal(idle.doing, 'Waiting for review on PR #4');
-    assert.equal(idle.blocked, null);
-    assert.equal(factsOnly(facts('w', '1', { status: 'idle', runningTodos: [] })).doing, 'Idle');
+  it('factsOnly: a prompt wins as the blocker; a waiting agent without one names who waits', () => {
+    assert.deepEqual(factsOnly(wsFacts('w', [facts('w', '1', { prompt: 'Allow npm install?', needsYou: true })])).blocked, ['Allow npm install?']);
+    assert.deepEqual(factsOnly(wsFacts('w', [facts('w', '1', { needsYou: true })])).blocked, ['Session 1 is waiting on you']);
+    const idle = factsOnly(wsFacts('w', [facts('w', '1', { status: 'idle', runningTodos: [] })]));
+    assert.deepEqual(idle, { done: [], doing: [], blocked: [], next: [] });
   });
 
-  it('readWords takes fenced JSON and refuses a reply without "doing"', () => {
-    assert.deepEqual(readWords('```json\n{"done":["Merged #3"],"doing":"Writing tests","blocked":"none"}\n```'), { done: ['Merged #3'], doing: 'Writing tests', blocked: null });
-    assert.equal(readWords('{"done":[]}'), null);
+  it('readWords takes fenced JSON, drops "none" lines and refuses a reply without the sections', () => {
+    assert.deepEqual(readWords('```json\n{"done":["Merged #3"],"doing":["Writing tests"],"blocked":["none"],"next":"Ship it"}\n```'), {
+      done: ['Merged #3'],
+      doing: ['Writing tests'],
+      blocked: [],
+      next: ['Ship it'],
+    });
+    assert.equal(readWords('{"summary":"x"}'), null);
     assert.equal(readWords('no json here'), null);
   });
 
@@ -172,26 +251,26 @@ describe('standups: facts-only fallback', () => {
 });
 
 describe('standups: scoping', () => {
-  it("never puts another Workspace's agent in a Workspace's cards", async () => {
+  it("never puts another Workspace's agent in a Workspace's card", async () => {
     const a = wsId();
     const b = wsId();
     const m = model();
     const s = new Standups({ summarize: m.summarize });
-    const r = await s.forWorkspace(a, [facts(a, '1'), facts(b, '2'), facts(a, '3', { orchestratorId: `${b}:t3`, id: `${b}:t3` }), { ...facts(a, 'x'), kind: 'workspace', id: `agent:${b}`, orchestratorId: null }]);
-    assert.deepEqual(r.standups.map((c) => c.id), [`${a}:t1`]);
-    assert.deepEqual(m.calls, [`${a}:t1`]);
+    const r = await s.forWorkspace(
+      wsFacts(a, [facts(a, '1'), facts(b, '2'), facts(a, '3', { orchestratorId: `${b}:t3`, id: `${b}:t3` }), { ...facts(a, 'x'), kind: 'workspace', id: `agent:${b}`, orchestratorId: null }]),
+    );
+    assert.equal(r.standup!.agents, 1);
+    assert.deepEqual(m.calls[0]!.agents.map((f) => f.id), [`${a}:t1`]);
   });
 
-  it("a cached row of another Workspace is never served", async () => {
+  it("a Workspace whose only agents are another Workspace's has no card", async () => {
     const a = wsId();
+    const b = wsId();
     const m = model();
     const s = new Standups({ summarize: m.summarize });
-    await s.forWorkspace(a, [facts(a, '1')]);
-    // Same id reported under another Workspace (a herdr id reused): its words are rebuilt, not borrowed.
-    const b = wsId();
-    const other = { ...facts(a, '1'), workspaceId: b };
-    const r = await s.forWorkspace(b, [other]);
-    assert.equal(r.standups.length, 0, `${a}'s tab ref is not ${b}'s`);
+    const r = await s.forWorkspace(wsFacts(b, [{ ...facts(a, '1'), workspaceId: b }]));
+    assert.equal(r.standup, null, `${a}'s tab ref is not ${b}'s`);
+    assert.equal(m.calls.length, 0);
   });
 
   it('projectFacts drops PRs outside the repo and redacts their links in text', async () => {
@@ -237,24 +316,26 @@ describe('standups: scoping', () => {
     assert.equal(f.branch, 'feat/overview');
   });
 
-  it("workspaceAgentFacts reads only its own Workspace's requests", async () => {
-    const a: WorkspaceAgentState = { workspaceId: 'wA', sessionId: 's', status: 'idle', approval: null, queued: 0, error: null, lastActivityAt: T0 };
-    const f = await workspaceAgentFacts(
-      a,
-      {
-        repos: new Set(['me/app']),
-        requests: () =>
-          [
-            { id: 'r1', workspaceId: 'wA', text: 'Build the overview', status: 'in-progress', prs: [], updatedAt: T0, sessions: [] },
-            { id: 'r2', workspaceId: 'wB', text: 'Secret other repo work', status: 'done', prs: [], updatedAt: T0, sessions: [] },
-          ] as never,
-        lastReply: async () => null,
-      },
+  it('workspaceAgentFacts reports its approval and what it is running', async () => {
+    const a: WorkspaceAgentState = { workspaceId: 'wA', sessionId: 's', status: 'working', approval: null, queued: 0, error: null, lastActivityAt: T0 };
+    const f = await workspaceAgentFacts(a, { repos: new Set(['me/app']), lastReply: async () => 'Spawned a Session for share links.' });
+    assert.equal(f.id, 'agent:wA');
+    assert.equal(f.stillRunning, 'working on a turn');
+    assert.equal(f.lastReply, 'Spawned a Session for share links.');
+  });
+
+  it("workspaceRequests reads only its own Workspace's requests", () => {
+    const reqs = workspaceRequests(
+      [
+        { id: 'r1', workspaceId: 'wA', text: 'Build the overview', status: 'in-progress', prs: [], updatedAt: T0, sessions: [] },
+        { id: 'r2', workspaceId: 'wB', text: 'Secret other repo work', status: 'done', prs: [], updatedAt: T0, sessions: [] },
+      ] as never,
+      'wA',
+      new Set(['me/app']),
       T0,
     );
-    assert.equal(f.id, 'agent:wA');
-    assert.deepEqual(f.requests.map((r) => r.text), ['Build the overview']);
-    assert.equal(factsOnly(f).doing, 'Supervising: Build the overview');
+    assert.deepEqual(reqs.map((r) => r.text), ['Build the overview']);
+    assert.deepEqual(factsOnly(wsFacts('wA', [], reqs)).doing, ['Build the overview']);
   });
 });
 
@@ -279,24 +360,23 @@ describe('standups: secret redaction (redact.ts)', () => {
       },
       T0,
     );
-    const all = JSON.stringify(f) + describeFacts(f);
+    const all = JSON.stringify(f) + describeFacts(wsFacts('wA', [f]));
     assert.ok(!all.includes(SECRET) && !all.includes(OAUTH), all);
     assert.ok(all.includes('[redacted]'));
   });
 
   it('a secret the model (or an old cache row) writes never leaves in a card', async () => {
     const ws = wsId();
-    const s = new Standups({ summarize: async () => ({ done: [`Rotated ${SECRET}`], doing: `export OPENAI_API_KEY=sk-${'Ab9'.repeat(16)}`, blocked: `token ${OAUTH}` }) });
-    const emitted: Standup[][] = [];
-    const s2 = new Standups({ summarize: async () => ({ done: [], doing: `pushing with ${SECRET}`, blocked: null }), emit: (_w, list) => emitted.push(list) });
-    const r = await s.forWorkspace(ws, [facts(ws, '1')]);
-    await s2.forWorkspace(wsId(), [], {});
+    const s = new Standups({ summarize: async () => ({ done: [`Rotated ${SECRET}`], doing: [`export OPENAI_API_KEY=sk-${'Ab9'.repeat(16)}`], blocked: [`token ${OAUTH}`], next: [] }) });
+    const emitted: (Standup | null)[] = [];
+    const s2 = new Standups({ summarize: async () => ({ done: [], doing: [`pushing with ${SECRET}`], blocked: [], next: [] }), emit: (_w, card) => emitted.push(card) });
+    const r = await s.forWorkspace(wsFacts(ws, [facts(ws, '1')]));
     const ws2 = wsId();
-    await s2.forWorkspace(ws2, [facts(ws2, '1')]);
+    await s2.forWorkspace(wsFacts(ws2, [facts(ws2, '1')]));
     await new Promise((res) => setTimeout(res, 20));
     assert.equal(emitted.length, 1, 'the SSE event went out');
-    const out = JSON.stringify(r.standups) + JSON.stringify(emitted);
+    const out = JSON.stringify(r.standup) + JSON.stringify(emitted);
     assert.ok(!out.includes(SECRET) && !out.includes(OAUTH) && !out.includes('Ab9Ab9Ab9'), out);
-    assert.equal(r.standups[0]!.source, 'model');
+    assert.equal(r.standup!.source, 'model');
   });
 });
