@@ -9,6 +9,7 @@ import { parseSettings } from '../pa/settings.ts';
 import { paToolsRouter } from '../pa/tools.ts';
 import { PromptParser } from '../prompts/parse.ts';
 import { PromptChanged, answerPrompt } from '../prompts/answer.ts';
+import { ScreenPromptError, stuckPrompts } from '../prompts/stuck.ts';
 import { pendingPrompts } from '../prompts/pending.ts';
 import { promptRouter } from '../prompts/routes.ts';
 import { secretRequests } from '../secrets/requests.ts';
@@ -200,6 +201,28 @@ export function apiRouter(fleet: Fleet) {
       res.json(out);
     } catch (err) {
       if (err instanceof PromptChanged) return void res.status(409).json({ error: err.message });
+      fail(res, err);
+    }
+  });
+
+  /**
+   * Answer a terminal prompt a stuck agent is waiting on (`ScreenPrompt`, prompts/stuck.ts), by its id: `{option}` (0-based)
+   * or `{text}` → `ScreenPromptAnswerResult`. Only a prompt Shephrd put on a card (a Workspace's Lead or Worker, an
+   * idea's agent) has an id here. 409 when it is gone or changed on screen, 400 for an answer that doesn't fit it.
+   * Also on the LAN allowlist, exact: it types only that prompt's own answer into that prompt's pane.
+   */
+  r.post('/screen-prompts/:id/answer', async (req, res) => {
+    const body = req.body ?? {};
+    const answer = { ...(typeof body.option === 'number' ? { option: body.option } : {}), ...(typeof body.text === 'string' ? { text: body.text.slice(0, 4000) } : {}) };
+    if (answer.option === undefined && answer.text === undefined) return void res.status(400).json({ error: 'send option (a number) or text' });
+    const p = stuckPrompts.get(req.params.id);
+    try {
+      const out = await stuckPrompts.answer(req.params.id, answer);
+      if (p) actedOn(p.paneId);
+      fleet.refreshNow?.();
+      res.json(out);
+    } catch (err) {
+      if (err instanceof ScreenPromptError) return void res.status(err.status).json({ error: err.message });
       fail(res, err);
     }
   });

@@ -5,6 +5,7 @@ import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
 import type { PromptParser } from '../prompts/parse.ts';
 import { promptCard } from '../prompts/pending.ts';
+import { stuckPrompts } from '../prompts/stuck.ts';
 import { secretCard, secretRequests } from '../secrets/requests.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { query } from '@anthropic-ai/claude-agent-sdk';
@@ -332,6 +333,10 @@ export class Attention {
       this.soon();
     });
     fleet.on('agent-status', (e: { orchestrator: Orchestrator; agent: Agent; from: AgentStatus; to: AgentStatus }) => this.onStatus(e));
+    // A screen prompt was answered or changed: its card follows now, not on the next state change.
+    stuckPrompts.onChange((pane) => {
+      if (this.stuckShown.has(pane)) this.soon();
+    });
     setInterval(() => this.soon(), 60_000);
     // The old `[sweep]` of stuck Sessions is gone: the Session health check (health.ts, a built-in reminder) replaced it.
     this.soon();
@@ -917,8 +922,13 @@ export class Attention {
     return !!row && row.fingerprint === this.fingerprint(i);
   }
 
+  /** Panes with a screen-prompt card (prompts/stuck.ts) in this rebuild and the last one. */
+  private stuckNow = new Set<string>();
+  private stuckShown = new Set<string>();
+
   private async rebuild() {
     let phasesChanged = false;
+    this.stuckNow = new Set();
     for (const ws of this.fleet.state.workspaces) {
       // One Workspace failing (a gh hiccup, a bad row) must not leave every other Workspace's cards stale.
       try {
@@ -927,6 +937,9 @@ export class Attention {
         console.error(`[attention] rebuild ${ws.id} failed:`, (err as Error).message);
       }
     }
+    // A pane no longer stuck (answered, moved on, closed): its prompt goes, so its id can't be answered any more.
+    for (const p of this.stuckShown) if (!this.stuckNow.has(p)) stuckPrompts.forget(p);
+    this.stuckShown = this.stuckNow;
     if (phasesChanged) this.fleet.publishStateSoon();
   }
 
@@ -983,17 +996,37 @@ export class Attention {
         }
         const blockedPane = lead?.status === 'blocked' ? lead.paneId : (o.spawned.find((w) => w.status === 'blocked')?.paneId ?? null);
         if (!blockedPane) continue;
-        const parsed = this.fleet.channel(blockedPane) ? await this.prompts.prompt(blockedPane).catch(() => null) : null;
-        const prompt = parsed?.status === 'ready' ? parsed.prompt : null;
         const who = blockedPane === lead?.paneId ? o.name : `A Worker of ${o.name}`;
-        const question = prompt?.question ?? 'waiting on you';
+        // The prompt read off its screen (prompts/screen.ts): a menu or y/n question with its options as buttons, else
+        // the screen's last lines and a reply box. No model call: the same screen always gives the same card.
+        const sp = await stuckPrompts.observe(blockedPane, `${who} · ${ws.name}`).catch(() => null);
+        if (sp) {
+          this.stuckNow.add(blockedPane);
+          items.push({
+            id: `blocked:${blockedPane}:${sp.id}`,
+            workspaceId: ws.id,
+            kind: 'blocked',
+            title: sp.question ? `${who}: ${sp.question}` : `${who} is stuck on its terminal`,
+            summary: sp.detail ?? (sp.kind === 'unknown' ? 'It is waiting on something Shephrd can\'t read as a choice. Its screen is below; type a reply or open it.' : ''),
+            at: sp.at,
+            orchestratorId: o.id,
+            paneId: blockedPane,
+            requestId: o.session?.requestId ?? null,
+            pr: await this.prFor(o),
+            options: sp.options,
+            actions: ['answer', 'open'],
+            screenPrompt: sp,
+          });
+          continue;
+        }
+        const question = 'waiting on you';
         const fallback = summarise((await this.fleet.lastMessage(blockedPane).catch(() => null)) ?? '', 300);
         const written = situation('blocked', `${blockedPane}|${question}`, await this.contextFor(o, blockedPane, question), () => this.soon());
         items.push({
           id: `blocked:${blockedPane}`,
           workspaceId: ws.id,
           kind: 'blocked',
-          title: prompt?.question ? `${who}: ${prompt.question}` : `${who} is waiting on you`,
+          title: `${who} is waiting on you`,
           summary: written ?? fallback,
           headline: written,
           at: lead?.lastActivityAt ?? Date.now(),
@@ -1001,8 +1034,8 @@ export class Attention {
           paneId: blockedPane,
           requestId: o.session?.requestId ?? null,
           pr: await this.prFor(o),
-          options: prompt?.options ?? [],
-          actions: prompt?.options.length ? ['answer', 'open'] : ['open'],
+          options: [],
+          actions: ['open'],
         });
       }
 

@@ -263,15 +263,22 @@ struct IdeaChecklistRow: View {
     /// A file (idea-relative) to open, or nil for the item's artifact.
     var open: (String?) -> Void
 
+    private var stuck: Bool { item.needsYou == true && item.status == .working }
+
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            IdeaItemStatusIcon(status: item.status).padding(.top, 1)
+            IdeaItemStatusIcon(status: item.status, needsYou: stuck).padding(.top, 1)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(item.label).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong)
-                    Text(Self.statusLabel(item.status)).font(Theme.font(11.5)).foregroundStyle(Self.statusColor(item.status))
+                    // Its agent is stuck on a terminal prompt: "Needs you", not "Working" (the card above answers it).
+                    Text(stuck ? "Needs you" : Self.statusLabel(item.status)).font(Theme.font(11.5))
+                        .foregroundStyle(stuck ? Theme.warning : Self.statusColor(item.status))
                 }
-                if let detail = item.detail, !detail.isEmpty {
+                if stuck {
+                    Text("Its agent is stuck on a prompt in its terminal. Answer it on the card above.")
+                        .font(Theme.font(12.5)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                } else if let detail = item.detail, !detail.isEmpty {
                     Text(detail).font(Theme.font(12.5)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                 }
                 if let p = item.progress {
@@ -334,14 +341,21 @@ struct IdeaChecklistRow: View {
 
 struct IdeaItemStatusIcon: View {
     var status: IdeaItemStatus
+    /// Its agent is stuck on a terminal prompt: an amber mark in place of the spinner.
+    var needsYou = false
     var body: some View {
         Group {
+            if needsYou {
+                Image(systemName: "exclamationmark.bubble.fill").foregroundStyle(Theme.warning)
+                    .accessibilityLabel("Needs you")
+            } else {
             switch status {
             case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.ok)
             case .working: Spinner(size: 13)
             case .review: Image(systemName: "eye.circle.fill").foregroundStyle(Theme.warning)
             case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Theme.destructive)
             case .todo, .unknown: Image(systemName: "circle").foregroundStyle(Theme.iconFaint)
+            }
             }
         }
         .font(.system(size: 14))

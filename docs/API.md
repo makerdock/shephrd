@@ -27,6 +27,42 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | POST | `/agents/:paneId/keys` `{keys[]}` | Raw keys (`pane.send_keys`, which works while blocked): Esc, interrupts. Use `/prompt/answer` for options. |
 | POST | `/agents/:paneId/focus` | Focuses the pane in the herdr TUI ("Open in herdr"). |
 
+### Screen prompts (an agent stuck on an interactive terminal prompt)
+
+When herdr reports an agent pane `blocked`, the server reads its visible screen and recognises the prompt it is stuck on,
+with no model call (`server/src/prompts/screen.ts`; recorded screens in `prompts/fixtures/screens/`):
+
+- a TUI menu: a cursor (`❯`, `›`, `❭`, `>`) on one of two or more options, numbered or not, usually over a footer like
+  "Enter to confirm · Esc to cancel". Known menus get a plain-English question: Claude Code's folder trust (2.1.331 draws
+  it unnumbered, "No, exit" first), Codex's folder trust and hook review, Claude Code's permission menu when no hook holds
+  it ("Do you want to proceed?": its one-line summary is the question, the command is `detail`);
+- a y/n question: a last line ending in `(y/n)`, `[Y/n]`, `(yes/no)` or npx's `(y)`;
+- anything else is `unknown`: the screen's last lines and a reply box.
+
+The prompt is a `ScreenPrompt` (packages/shared `shephrd.ts`) on a `blocked` card: `blocked:<pane>:<prompt id>` in its
+Workspace's feed (a Lead or Worker of a Project or Session), or `stuck:<ideaId>:<prompt id>` in the Ideas scope (an idea's
+planning agent or Codex job; the idea gets `Idea.needsYou` and its running item `IdeaItem.needsYou`, so the apps say "Needs
+you", not "Working"). One card per prompt: the id is the pane plus what the prompt asks (moving its cursor keeps it), and
+the card goes when the screen no longer shows it.
+
+- **Destructive.** A prompt that looks like deleting, force, `rm`, overwriting, credentials, `sudo`, or that grants
+  permission (a command, folder trust, hooks) has `destructive: true` and a `reason`. The apps show "Careful: <reason>.
+  Nothing is picked for you." and give no option a default look. Shephrd never answers such a prompt on its own.
+- **The only automatic answers** are the ones that existed before, now also for Claude Code's unnumbered menu: folder trust
+  ("Yes") and Codex's hook review ("Continue without trusting") on a pane Shephrd started for a folder it made (a Session's
+  worktree; an idea folder, checked by the pane's stamp and cwd). The idea pipeline also answers them later on, when such a
+  pane is found stuck on one after its start-up watch ended (a server restart). Any other trust screen is a card.
+- **Answering** re-reads the screen and refuses (409) when the prompt there is not that one; then it types the answer: a
+  menu option as ↑/↓ from the cursor then Enter (never a digit), a y/n as `y`/`n` then Enter, text then Enter. It re-reads
+  the screen for up to 5 s and says whether the agent moved on.
+
+| Method | Path | Does |
+|---|---|---|
+| POST | `/screen-prompts/:id/answer` `ScreenPromptAnswer` | `{option: n}` (0-based) or `{text}` → `ScreenPromptAnswerResult {ok, keys, movedOn, prompt}` (`prompt`: what is on screen now when it didn't move on). 409 when the prompt left the screen or changed; 400 for an answer that doesn't fit it (text for a menu, no such option). Only a prompt Shephrd put on a card has an id here. On the LAN too (below). |
+
+`GET /agents/:paneId/prompt` (the chat's blocked panel) answers a recognised menu or y/n question at once from the same
+parser, and asks the model only for other screens.
+
 ### Pending prompts (AskUserQuestion and permission requests, from the plugin's hooks)
 
 A Claude Code Session with the shephrd plugin hands its AskUserQuestion calls and tool permission requests to Shephrd as
@@ -1062,9 +1098,10 @@ and reports `tls: false`.
 | POST | `/api/lan/push` `LanPushRequest` `{token?, environment?, muted?}` | LAN only, answered by the LAN app (never the API router), about the calling device only: its APNs device token (hex; `null` forgets it), which gateway it is for (`sandbox` / `production`), and its mute switch. Only the fields sent change. → `LanPush` `{registered, muted, configured}`; 400 on a malformed field. A token another pairing of the same phone had moves to this one. |
 | GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
 | POST | `/api/workspaces` `{root}` | Opens a Workspace on an existing git repo under home (checks above; never clones or creates) |
-| GET | `/api/workspaces/:id/attention` | "Needs you" for one Workspace: `AttentionItem[]` (404 for an unknown id). Live through the SSE `attention` event. Its general Dismiss (`/api/attention/dismiss`) and answering a screen-parsed prompt are not on the LAN; Merge, the live PR status, Fix conflicts / Fix checks, and dismissing a merged or closed PR's card are (below); a hook-held prompt is answered with `/api/prompts/:id/answer`. |
+| GET | `/api/workspaces/:id/attention` | "Needs you" for one Workspace: `AttentionItem[]` (404 for an unknown id). Live through the SSE `attention` event. Its general Dismiss (`/api/attention/dismiss`) and raw keys to a pane are not on the LAN; a stuck agent's screen prompt is answered by id with `/api/screen-prompts/:id/answer`; Merge, the live PR status, Fix conflicts / Fix checks, and dismissing a merged or closed PR's card are (below); a hook-held prompt is answered with `/api/prompts/:id/answer`. |
 | POST | `/api/attention/outcome` `{id, decision, note?}` | A decision on a delivered plan/ops/answer card (Approve / Request changes, Done / Retry, Got it), as on the Mac. Also Got it on a chat answer card (`outcome:<id>`, or `answers:<id>` for a folded burst). A decision card's quick reply is a plain message to the Workspace agent (above), not a new route. |
 | POST | `/api/prompts/:id/answer` `PendingPromptAnswer` | Answers a Session's hook-held AskUserQuestion or permission prompt, by id, only while its hook is still waiting (409 otherwise), with option numbers or text. It sends no keys and reaches no other pane. The screen-typing routes (`/agents/:paneId/prompt*`, `/keys`) stay off the LAN. | |
+| POST | `/api/screen-prompts/:id/answer` `ScreenPromptAnswer` | Answers the terminal prompt a stuck agent is waiting on, by its card's prompt id (`ScreenPrompt.id`), only while that exact prompt is still on its screen (409 otherwise): an option index or text. The server types that prompt's own answer into that prompt's pane and nothing else; raw keys (`/agents/:paneId/keys`) and the pane-addressed `/agents/:paneId/prompt/answer` stay off the LAN. | |
 | POST | `/api/secrets/:id/answer` `SecretAnswer` | Saves (or cancels) an agent's `request_secret`, by id, only while it is open (409 otherwise), into the file the request already names: the body has no path. The reply never carries the value. | |
 | POST | `/api/attention/merge` `{id, url}` | A card's Merge, after the phone's explicit confirm tap: the same route and checks as the Mac's (above). The phone always sends `url`, so only the PR its confirm named can merge, and only when it is open, not a draft, without conflicts and not failing checks. |
 | GET | `/api/attention/pr-status?id=` | A card with a PR came into view: the same route as the Mac's (above). Read-only; at most one `gh pr view` per PR every 15 s; only a PR in the Workspace's repo. |

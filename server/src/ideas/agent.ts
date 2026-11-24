@@ -2,12 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { NewIdeaResult, StartIdeaAgentResult } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
-import { type HerdrError, closeTab, createTab, createWorkspace, deliverWhenReady, getSnapshot, stampPane } from '../herdr/client.ts';
+import { type HerdrError, closeTab, createTab, createWorkspace, deliverWhenReady, getSnapshot, readPane, sendKeys, stampPane } from '../herdr/client.ts';
 import { IDEAS_ROLE, IDEA_TOKEN, ROLE_TOKEN, ideaAgentPanes, ideasWorkspaceIds } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { launchArgs } from '../hierarchy/harness.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
-import { answerStartupPrompts, startWhenShellReady } from '../workspace-agent/sessions.ts';
+import { answerStartupPrompts, startWhenShellReady, startupAnswer } from '../workspace-agent/sessions.ts';
 import { attachmentPaths } from '../uploads/uploads.ts';
 import { createIdea, readNewIdea } from './create.ts';
 import { IDEA_ITEMS } from './idea-md.ts';
@@ -132,6 +132,37 @@ export function acceptIdeaFolderTrust(paneId: string, root: string, dir: string,
   });
 }
 
+
+/** When each pane's startup screen was last answered here, so a slow screen isn't answered twice. */
+const answeredAt = new Map<string, number>();
+
+/**
+ * Answer the startup screen an idea's own agent is stuck on now (folder trust → "Yes", Codex hook review → "Continue
+ * without trusting"), the same way and under the same checks as `acceptIdeaFolderTrust`: a real idea folder directly in
+ * the ideas folder, on a pane Shephrd started for it (`isIdeaPane`). For a pane that got stuck after that watch ended
+ * (the server restarted while the prompt was up, or it took longer than 3 min): the idea pipeline calls it on every
+ * `blocked` idea pane. True when it typed an answer. Any other prompt is left for the user's card.
+ */
+export async function answerOwnStartupPrompt(
+  paneId: string,
+  root: string,
+  dir: string,
+  io: { read(paneId: string): Promise<string>; send(paneId: string, keys: string[]): Promise<unknown>; snapshot(): Promise<Pick<HerdrSnapshot, 'panes' | 'agents'>>; now(): number } = {
+    read: (p) => readPane(p, 40),
+    send: sendKeys,
+    snapshot: getSnapshot,
+    now: Date.now,
+  },
+): Promise<boolean> {
+  if (path.dirname(root) !== dir || !ideaRoot(dir, path.basename(root))) return false;
+  if (io.now() - (answeredAt.get(paneId) ?? 0) < 10_000) return true;
+  const a = startupAnswer(await io.read(paneId));
+  if (!a || !isIdeaPane(await io.snapshot(), paneId, root)) return false;
+  await io.send(paneId, a.keys);
+  answeredAt.set(paneId, io.now());
+  console.log(`[ideas] ${path.basename(root)}: answered ${a.prompt} on ${paneId}`);
+  return true;
+}
 
 /**
  * Start an idea's planning agent (or, with `restart`, close the running one and start a fresh one). `description` is

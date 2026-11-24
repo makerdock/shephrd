@@ -503,6 +503,34 @@ final class MobileStore {
         return nil
     }
 
+    /// Answers a card's terminal prompt (`POST /api/screen-prompts/:id/answer`). Nil when the agent moved on (the card
+    /// leaves at once); otherwise what to show on the card: still on its screen, changed (the feed reloads), or the error.
+    func answerScreenPrompt(_ card: AttentionItem, _ answer: ScreenPromptAnswer) async -> String? {
+        guard let client else { return "Not connected to your Mac." }
+        guard let sp = card.screenPrompt else { return "This card has no prompt to answer." }
+        do {
+            let out = try await client.answerScreenPrompt(id: sp.id, answer: answer)
+            guard isCurrent(client) else { return nil }
+            if out.movedOn { attention[card.workspaceId]?.removeAll { $0.id == card.id } }
+            await reloadFeed(of: card)
+            return out.movedOn ? nil : "Sent, but the prompt is still on its screen. Look at it on your Mac."
+        } catch LanClient.Failure.http(let status, let body) {
+            if status == 409 { await reloadFeed(of: card) }
+            return Self.serverError(body) ?? "Couldn't answer it."
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// The feed a card is on, read again: the idea cards, or its Workspace's.
+    private func reloadFeed(of card: AttentionItem) async {
+        if card.isIdeaCard {
+            await loadIdeaCards()
+        } else if let client, let items = try? await client.attention(card.workspaceId), isCurrent(client) {
+            attention[card.workspaceId] = items
+        }
+    }
+
     /// Saves a pasted secret (or cancels the request: `value` nil) with `POST /api/secrets/:id/answer`. The card leaves
     /// the inbox at once. Returns the error to show, or nil; a 409 (the agent stopped waiting) hides it too.
     func answerSecret(_ request: SecretRequest, value: String?) async -> String? {
