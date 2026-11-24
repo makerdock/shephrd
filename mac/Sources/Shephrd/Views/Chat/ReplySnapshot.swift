@@ -31,15 +31,15 @@ enum ReplySnapshot {
 
         var ok = write(Column {
             Thread(messages: before, paneId: pane, hover: true)
-            ComposerMock(paneId: pane, draft: nil)
+            ReplyComposerMock(paneId: pane, draft: nil)
         }, store: store, to: url.appendingPathComponent("reply-hover.png"))
         ok = write(Column {
             Thread(messages: before, paneId: pane, hover: false)
-            ComposerMock(paneId: pane, draft: draft)
+            ReplyComposerMock(paneId: pane, draft: draft)
         }, store: store, to: url.appendingPathComponent("reply-composer.png")) && ok
         ok = write(Column {
             Thread(messages: before + [reply, answer], paneId: pane, hover: false)
-            ComposerMock(paneId: pane, draft: nil)
+            ReplyComposerMock(paneId: pane, draft: nil)
         }, store: store, to: url.appendingPathComponent("reply-sent.png")) && ok
         // A card from a Session: Reply goes to that Session's chat, quoting the card.
         let items = DemoData.attentionItems()
@@ -48,7 +48,7 @@ enum ReplySnapshot {
             let toAgent = session?.isWorkspaceAgent ?? true
             ok = write(Column {
                 NeedsYouCard(item: item, index: 0, count: 1).frame(width: Theme.rightPanelWidth)
-                ComposerMock(paneId: session?.leadPaneId ?? pane,
+                ReplyComposerMock(paneId: session?.leadPaneId ?? pane,
                              draft: ReplyDraft(item: item, toWorkspaceAgent: toAgent, author: toAgent ? "Needs you" : session?.displayName ?? "Needs you"))
             }, store: store, to: url.appendingPathComponent("reply-needs-you.png")) && ok
         }
@@ -91,7 +91,7 @@ private struct Thread: View {
 }
 
 /// A static composer (a TextField doesn't render off screen) with the real `ReplyBar` above it.
-private struct ComposerMock: View {
+private struct ReplyComposerMock: View {
     var paneId: String
     var draft: ReplyDraft?
 

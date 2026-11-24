@@ -175,7 +175,8 @@ private struct AllCardsSnapshot: View {
 /// A static composer (TextField doesn't render off screen).
 struct ComposerMock: View {
     var placeholder: String
-    var paneId: String
+    /// The chat the reply bar belongs to; only used while `replying`.
+    var paneId: String = ""
     var replying: ReplyDraft?
 
     var body: some View {
