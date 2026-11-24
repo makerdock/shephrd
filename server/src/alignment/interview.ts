@@ -1,6 +1,7 @@
 import type { Alignment, Orchestrator, ServerEvent } from '@shephrd/shared';
 import { promptAgent } from '../herdr/client.ts';
 import { AlignmentError, addQuestion, answerQuestion, getAlignment, newAlignment, saveAlignment } from '../store/alignments.ts';
+import { systemTurn } from '../transcripts/notice.ts';
 
 /**
  * Alignment interviews: the agent asks, you answer by voice. Shephrd never writes the questions; it tells the agent
@@ -15,7 +16,7 @@ type Emit = (ev: ServerEvent) => void;
 
 export function protocolPrompt(a: Alignment): string {
   return [
-    `[shephrd] Alignment interview ${a.id} — topic: ${a.topic}`,
+    systemTurn('shephrd', `Alignment interview ${a.id} — topic: ${a.topic}`),
     '',
     'I am on a voice call with you. Interview me to align on this topic before any work starts:',
     `1. Ask ONE question at a time with the shephrd MCP tool \`ask_alignment_question\` (alignmentId "${a.id}"). Give 2–4 short answer options when the answer is a choice, and say how many questions you expect in total.`,
@@ -57,7 +58,7 @@ export class Interviews {
     if (a.status !== 'live') throw new AlignmentError(`the interview is ${a.status}`);
     const q = answerQuestion(a, questionId, answer.trim());
     const n = a.questions.indexOf(q) + 1;
-    await promptAgent(a.paneId, `[shephrd] Answer ${n} (alignment ${a.id}) to “${q.text}”: ${q.answer}`);
+    await promptAgent(a.paneId, systemTurn('shephrd', `Answer ${n} (alignment ${a.id}) to “${q.text}”: ${q.answer}`));
     return this.publish(a);
   }
 
@@ -83,7 +84,10 @@ export class Interviews {
     const answered = a.questions.filter((q) => q.answer).length;
     await promptAgent(
       a.paneId,
-      `[shephrd] I ended alignment interview ${a.id} after ${answered} answer${answered === 1 ? '' : 's'}. Save the answers where they belong now, then call \`finish_alignment\` with alignmentId "${a.id}" and where you put them.`,
+      systemTurn(
+        'shephrd',
+        `I ended alignment interview ${a.id} after ${answered} answer${answered === 1 ? '' : 's'}. Save the answers where they belong now, then call \`finish_alignment\` with alignmentId "${a.id}" and where you put them.`,
+      ),
     );
     return this.publish(a);
   }

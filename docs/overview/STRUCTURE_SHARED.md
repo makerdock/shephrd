@@ -20,7 +20,7 @@ PA's `send_revive_request` tool both send it, so it lives here once. Keep its te
 | `FleetState` | Everything in the sidebar and rail, plus the herdr connection flag and Laya's status. |
 | `ChatMessage` / `ToolCall` | Transcript entries. `role: 'tool'` groups consecutive tool calls. |
 | `ReplyRef` | `ChatMessage.replyTo`: the message one of yours replies to (`id`: a message id or a Needs-you item id; `quote`: one line, ≤ 140 chars). Derived by the server from the reply header in your text; see docs/API.md "Replies". Swift mirror `ReplyRef` in `Wire.swift`. |
-| `ChatNotice` | `ChatMessage.notice`: a `[report]` / `[reminder]` user turn Shephrd wrote, parsed on the server (`server/src/transcripts/notice.ts`): `kind`, the one-line `summary`, `body` (the text without its tag), `name` / `tabId` (the Session it is about), `title` (a reminder's). Both apps fold the turn to one row from it. |
+| `ChatNotice` | `ChatMessage.notice`: a user turn Shephrd wrote, parsed on the server (`server/src/transcripts/notice.ts`): `kind` (`report` / `reminder` / `compaction` / `shephrd`), the one-line `summary`, `body` (the text without its tag), `name` / `tabId` (the Session it is about), `title` (a reminder's or a `[shephrd]` prompt's). Both apps draw the turn as a chip from it (`SystemChips.swift`), never as your bubble. |
 | `MessageAck` / `AckTarget` | `ChatMessage.ack`: how the Workspace agent handled a message you sent (`state` working/done/error, `kind` replied/sent/started/noted, `targets`, `error`). Workspace agent chat only; see docs/API.md "Message acks". |
 | `ChannelContent` | Either `transcript` (structured) or `terminal` (raw pane text). |
 | `TabAgentKind` / `NewTabImage` / `NewTabRequest` / `NewTabResult` | `POST /api/workspaces/:id/tabs`: the harness (`claude`, `codex`, `opencode`, `devin`; `TAB_AGENT_KINDS` lists them for validation, and the Swift mirror is `TabAgentKind` in `Wire.swift`), the first Message (required; the tab is labelled from it) and optional base64 images; back come the herdr tab id and the agent's pane. |
@@ -68,6 +68,15 @@ for a phone code and `shephrd://pair?…` for a full one; `LanPairResponse.serve
 `ServerInfo` `{id, name, hostname, os, version, herdrVersion}` (`GET /api/server`, `LanPairResponse.server`), re-exported from
 `index.ts`: which Shephrd server this is; `id` is stable across restarts and IP changes, so clients key their connections by it.
 Swift mirror: `ServerInfo` in `mac/…/Models/Lan.swift`.
+
+## composio.ts
+
+Outside apps through Composio (docs/API.md "Composio"), re-exported from `index.ts`: `ComposioStatus` (`GET /api/composio`,
+also read-only on the LAN listener: `configured`, `keySource`, `userId`, `apps: ComposioApp[]` featured with `connected`,
+`connections: ComposioConnection[]`, `workspaces: ComposioWorkspace[]` with `sessions`, `error`), `ComposioToolkit` / `ComposioToolkitPage` (`GET /api/composio/toolkits`: the catalog with `authSchemes`, `noAuth`,
+`connection`), `ComposioKeyRequest`, `ComposioConnectRequest` / `ComposioConnectResponse` (`redirectUrl`),
+`ComposioWorkspaceRequest`. `ComposioStatus` also has `envFile` and `keySource: 'env-file'`; connections carry `name`/`logo`. None carries the API key.
+The Swift mirror is `mac/…/Models/Composio.swift`, compiled into both the Mac app and the iOS app.
 
 ## shephrd.ts
 

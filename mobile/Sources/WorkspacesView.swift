@@ -6,6 +6,7 @@ struct WorkspacesView: View {
     @Environment(MobileStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let onSelect: (String) -> Void
+    @State private var composio: ComposioStatus?
 
     var body: some View {
         List {
@@ -22,6 +23,7 @@ struct WorkspacesView: View {
                 .tint(.primary)
                 .listRowBackground(Theme.surface1)
             }
+            ConnectedAppsSection(status: composio) { await loadComposio() }
         }
         .scrollContentBackground(.hidden)
         .background(Theme.sheet)
@@ -31,7 +33,17 @@ struct WorkspacesView: View {
             ToolbarItem(placement: .topBarLeading) { LiveBadge(live: store.live) }
             ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
         }
-        .refreshable { await store.refresh() }
+        .refreshable {
+            await store.refresh()
+            await loadComposio()
+        }
+        .task { await loadComposio() }
+    }
+
+    /// Connected apps (Composio). An older server without Composio, or no network, just leaves the section out.
+    private func loadComposio() async {
+        guard let client = store.client else { return }
+        composio = try? await client.composio()
     }
 
     /// Busy Workspaces first, then by name.
@@ -142,3 +154,4 @@ struct AgentStatusText: View {
         Text(text).foregroundStyle(color).lineLimit(1)
     }
 }
+

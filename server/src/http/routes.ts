@@ -13,6 +13,7 @@ import { pendingPrompts } from '../prompts/pending.ts';
 import { promptRouter } from '../prompts/routes.ts';
 import { secretRequests } from '../secrets/requests.ts';
 import { secretRouter } from '../secrets/routes.ts';
+import { composioRouter } from '../composio/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
 import { RootError } from '../workspaces/open.ts';
 import { startProject } from '../hierarchy/projects.ts';
@@ -364,6 +365,8 @@ export function apiRouter(fleet: Fleet) {
   r.use(promptRouter(fleet, pendingPrompts));
   // `request_secret`: an agent asks for an API key, the user pastes it on a card, it goes into an env file (secrets/).
   r.use(secretRouter(fleet, secretRequests));
+  // Composio: settings, connect links, and the MCP proxy agents use (composio/).
+  r.use(composioRouter(fleet, pendingPrompts));
   r.use(workspaceAgentRouter(fleet, prompts));
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));

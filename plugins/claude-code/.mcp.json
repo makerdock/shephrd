@@ -3,6 +3,14 @@
     "shephrd": {
       "command": "node",
       "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/shephrd-mcp.mjs"]
+    },
+    "composio": {
+      "type": "http",
+      "url": "http://127.0.0.1:${SHEPHRD_PORT:-4848}/api/composio/mcp",
+      "headers": {
+        "X-Shephrd": "1",
+        "X-Shephrd-Pane": "${HERDR_PANE_ID:-}"
+      }
     }
   }
 }

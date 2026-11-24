@@ -96,6 +96,8 @@ interface TranscriptLine {
   timestamp?: string;
   isSidechain?: boolean;
   isMeta?: boolean;
+  /** Claude Code's continuation summary after a context compaction (a `user` line, but not one you typed). */
+  isCompactSummary?: boolean;
   isApiErrorMessage?: boolean;
   origin?: { kind?: string; body?: string };
   message?: { id?: string; content?: unknown };
@@ -302,8 +304,8 @@ export class TranscriptTracker {
       }
       const text = cleanUserText(raw);
       // A reply's header becomes `replyTo` (reply.ts); a `[report]` / `[reminder]` Shephrd wrote carries its parsed
-      // `notice` (notice.ts): both apps fold it the same way.
-      if (text) out.push(this.push(withNotice(withReply({ id, role: 'user', text, ts }))));
+      // `notice` (notice.ts): both apps fold it the same way. A compaction summary is flagged by Claude Code itself.
+      if (text) out.push(this.push(withNotice(withReply({ id, role: 'user', text, ts }), line.isCompactSummary === true)));
       return out;
     }
 

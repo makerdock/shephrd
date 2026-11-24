@@ -421,13 +421,122 @@
       "status": "idle",
       "queued": 0,
       "error": null,
-      "lastActivityAt": 1794982000000
+      "lastActivityAt": 1794999760000
     },
     "paneId": "agent:ws-moneta",
     "content": {
       "mode": "transcript",
       "sessionId": "wa-ws-moneta",
-      "messages": []
+      "messages": [
+        {
+          "id": "n1",
+          "role": "user",
+          "text": "Where are the iPhone chat fixes at?",
+          "ts": 1794997480000
+        },
+        {
+          "id": "n2",
+          "role": "assistant",
+          "text": "Two Sessions are on it. I'll tell you when either opens a PR.",
+          "ts": 1794997540000
+        },
+        {
+          "id": "n3",
+          "role": "user",
+          "text": "[report] \"iPhone chat replies\" (w13P:t1B) reports [pr-opened]: PR #63 is open: replies and timestamps render like the Mac. (request req_e12f98b9)",
+          "ts": 1794998200000,
+          "notice": {
+            "kind": "report",
+            "summary": "pr-opened: PR #63 is open: replies and timestamps render like the Mac",
+            "body": "\"iPhone chat replies\" (w13P:t1B) reports [pr-opened]: PR #63 is open: replies and timestamps render like the Mac. (request req_e12f98b9)",
+            "name": "iPhone chat replies",
+            "tabId": "w13P:t1B"
+          }
+        },
+        {
+          "id": "n4",
+          "role": "user",
+          "text": "[report] Session \"Project bar scroll\" (fix/project-bar-scroll-4307) [w13P:t19] went idle: tests pass.",
+          "ts": 1794998260000,
+          "notice": {
+            "kind": "report",
+            "summary": "went idle: tests pass",
+            "body": "Session \"Project bar scroll\" (fix/project-bar-scroll-4307) [w13P:t19] went idle: tests pass.",
+            "name": "Project bar scroll",
+            "tabId": "w13P:t19"
+          }
+        },
+        {
+          "id": "n5",
+          "role": "user",
+          "text": "[report] 2 updates:\n- \"Docs\" [w13P:t2] was closed automatically: merged.\n- \"API\" [w13P:t3] is blocked, waiting on a decision.",
+          "ts": 1794998320000,
+          "notice": {
+            "kind": "report",
+            "summary": "2 updates · was closed automatically: merged",
+            "body": "2 updates:\n- \"Docs\" [w13P:t2] was closed automatically: merged.\n- \"API\" [w13P:t3] is blocked, waiting on a decision.",
+            "name": "Docs",
+            "tabId": "w13P:t2"
+          }
+        },
+        {
+          "id": "n6",
+          "role": "assistant",
+          "text": "PR #63 is up for the iPhone chat replies, and the project bar fix is green. The API Session needs a decision from you.",
+          "ts": 1794998380000
+        },
+        {
+          "id": "n7",
+          "role": "user",
+          "text": "[reminder] Session health check: 2 changes since the last check (1 moving · 1 stuck). Act on each:\n- \"API\" [w13P:t3] is stuck: waiting on a decision for 40 min.\n- \"Project bar scroll\" [w13P:t19] is moving again.",
+          "ts": 1794998800000,
+          "notice": {
+            "kind": "reminder",
+            "summary": "2 changes since the last check (1 moving · 1 stuck). Act on each:",
+            "body": "Session health check: 2 changes since the last check (1 moving · 1 stuck). Act on each:\n- \"API\" [w13P:t3] is stuck: waiting on a decision for 40 min.\n- \"Project bar scroll\" [w13P:t19] is moving again.",
+            "title": "Session health check"
+          }
+        },
+        {
+          "id": "n8",
+          "role": "assistant",
+          "text": "Only the API Session is stuck, on the merge question below.",
+          "ts": 1794998860000
+        },
+        {
+          "id": "n9",
+          "role": "user",
+          "text": "This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary:\n1. The user asked for the iPhone chat fixes; two Sessions were started.\n2. PR #63 opened; the API Session is blocked on a merge decision.",
+          "ts": 1794999280000,
+          "notice": {
+            "kind": "compaction",
+            "summary": "Context compacted",
+            "body": "This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary:\n1. The user asked for the iPhone chat fixes; two Sessions were started.\n2. PR #63 opened; the API Session is blocked on a merge decision."
+          }
+        },
+        {
+          "id": "n10",
+          "role": "assistant",
+          "text": "**Merge #29 now?** It is green and approved.",
+          "ts": 1794999340000
+        },
+        {
+          "id": "n11",
+          "role": "user",
+          "text": "Merge #29",
+          "ts": 1794999700000,
+          "replyTo": {
+            "id": "ask:req_7",
+            "quote": "Merge #29?"
+          }
+        },
+        {
+          "id": "n12",
+          "role": "assistant",
+          "text": "Merging #29 now.",
+          "ts": 1794999760000
+        }
+      ]
     }
   },
   "ws-atlas": {

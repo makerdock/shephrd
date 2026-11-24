@@ -27,6 +27,7 @@ const SHAPES: { name: string; secret: string; text: (s: string) => string; keeps
   { name: 'GitHub fine-grained PAT', secret: fake('github_' + 'pat_', 60), text: (s) => `token ${s}`, keeps: 'github_pat_…' },
   { name: 'AWS access key id', secret: 'AK' + 'IA' + 'Q'.repeat(16), text: (s) => `aws configure set aws_access_key_id ${s}`, keeps: 'AKIAQQ…' },
   { name: 'AWS secret (assignment)', secret: fake('', 40, 'wJa/K7+'), text: (s) => `AWS_SECRET_ACCESS_KEY=${s} aws s3 ls`, keeps: 'AWS_SECRET_ACCESS_KEY=' },
+  { name: 'Composio API key', secret: fake('a' + 'k_', 24), text: (s) => `Composio key ${s} saved`, keeps: 'ak_…' },
   { name: 'Slack bot token', secret: fake('xo' + 'xb-', 40, '12-ab'), text: (s) => `SLACK=${s}`, keeps: 'xoxb-…' },
   { name: 'Bearer token', secret: fake('', 32, 'eyJ.a_'), text: (s) => `fetch(u, { headers: { Authorization: "Bearer ${s}" } })`, keeps: 'Bearer ' },
   { name: 'Authorization: Basic', secret: fake('', 24, 'dXN='), text: (s) => `curl -H 'Authorization: Basic ${s}'`, keeps: 'Authorization: Basic ' },

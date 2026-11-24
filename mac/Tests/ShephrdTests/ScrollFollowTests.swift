@@ -1,0 +1,129 @@
+import XCTest
+@testable import Shephrd
+
+/// A chat follows a streaming reply down only while you're following it (`ScrollBottomState`, ScrollBottom.swift):
+/// your first scroll up pauses it, even a few points from the end; scrolling back to the end, ↓ or sending resumes it.
+final class ScrollFollowTests: XCTestCase {
+    /// A transcript scrolled to its end: the marker sits on the scroll view's bottom edge.
+    private func atEnd() -> ScrollBottomState {
+        var s = ScrollBottomState()
+        s.height = 632
+        s.markerTop = 631
+        return s
+    }
+
+    /// The bug: 10pt up is still inside the old 24pt "at the bottom" band, so the next message pulled you back down.
+    func testASmallScrollUpByHandPausesFollowing() {
+        var s = atEnd()
+        s.phaseChanged(userScrolling: true)
+        s.scrolled(from: 15_000, to: 14_990)
+        XCTAssertFalse(s.following)
+        XCTAssertTrue(s.atBottom(), "still within the old 24pt band: position alone would have kept following")
+    }
+
+    func testStreamingGrowthWhilePausedDoesNotResume() {
+        var s = atEnd()
+        s.phaseChanged(userScrolling: true)
+        s.scrolled(from: 15_000, to: 14_700)
+        s.markerTop = 931
+        s.markerMoved()
+        s.phaseChanged(userScrolling: false)
+        // The reply grows below: the marker moves further down, the offset doesn't change.
+        for top in stride(from: CGFloat(931), through: 2_000, by: 22) {
+            s.markerTop = top
+            s.markerMoved()
+        }
+        XCTAssertFalse(s.following)
+    }
+
+    /// The lazy stack moves the offset on its own as it re-estimates rows: that's not you scrolling.
+    func testOffsetChangesNobodyMadeDoNotPause() {
+        var s = atEnd()
+        s.scrolled(from: 15_000, to: 14_462)
+        s.scrolled(from: 14_462, to: 14_438)
+        XCTAssertTrue(s.following)
+    }
+
+    func testScrollingBackDownNearTheEndResumes() {
+        var s = atEnd()
+        s.phaseChanged(userScrolling: true)
+        s.scrolled(from: 15_000, to: 14_500)
+        s.markerTop = 1_131
+        s.markerMoved()
+        XCTAssertFalse(s.following)
+        // Back down to 40pt above the end (within followSlack, 60pt).
+        s.scrolled(from: 14_500, to: 14_960)
+        s.markerTop = 672
+        s.markerMoved()
+        XCTAssertTrue(s.following)
+    }
+
+    func testScrollingDownButStoppingShortStaysPaused() {
+        var s = atEnd()
+        s.phaseChanged(userScrolling: true)
+        s.scrolled(from: 15_000, to: 14_000)
+        s.markerTop = 1_631
+        s.markerMoved()
+        s.scrolled(from: 14_000, to: 14_500)
+        s.markerTop = 1_131
+        s.markerMoved()
+        s.phaseChanged(userScrolling: false)
+        XCTAssertFalse(s.following)
+    }
+
+    /// A trackpad scroll that ends near the end: the phase going idle re-checks with the marker's latest position.
+    func testScrollEndingNearTheEndResumesWhenThePhaseEnds() {
+        var s = atEnd()
+        s.userScrolled(up: true)
+        s.markerTop = 1_200
+        s.markerMoved()
+        s.userScrolled(up: false)
+        s.markerTop = 1_000
+        s.markerMoved()
+        XCTAssertFalse(s.following)
+        s.markerTop = 680
+        s.phaseChanged(userScrolling: false)
+        XCTAssertTrue(s.following)
+    }
+
+    /// A Mac mouse wheel reports no scroll phase: its events count as by hand (`userScrolled`) and pause too.
+    func testWheelUpPausesAndTheJumpButtonResumes() {
+        var s = atEnd()
+        s.userScrolled(up: true)
+        XCTAssertFalse(s.following)
+        s.follow()
+        XCTAssertTrue(s.following)
+    }
+
+    /// "Show in chat" or a reply's quote jumps up to a message: the reply streaming in mustn't pull you back.
+    func testJumpingUpToAMessageStopsFollowing() {
+        var s = atEnd()
+        s.stopFollowing()
+        s.markerBuilt = false
+        s.markerMoved()
+        XCTAssertFalse(s.following)
+    }
+
+    /// The phone's keyboard scrolls the chat to its end when you focus the composer: right at the end, follow again.
+    func testLandingRightAtTheEndResumes() {
+        var s = atEnd()
+        s.userScrolled(up: true)
+        s.markerTop = 900
+        s.markerMoved()
+        XCTAssertFalse(s.following)
+        s.markerTop = 631
+        s.markerMoved()
+        XCTAssertTrue(s.following)
+    }
+
+    /// Before iOS 18 / macOS 15 nothing reports scrolls by hand: following is the position, as before the fix.
+    func testWithoutScrollReportsFollowingIsThePosition() {
+        var s = atEnd()
+        s.markerTop = 900
+        s.markerMoved()
+        XCTAssertFalse(s.following)
+        s.markerTop = 680
+        s.markerMoved()
+        XCTAssertTrue(s.following)
+    }
+}

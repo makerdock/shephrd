@@ -53,6 +53,8 @@ const RULES: Rule[] = [
   { name: 'stripe', re: /\b((?:sk|rk)_(?:live|test)_)[A-Za-z0-9]{10,}/g, to: `$1…${REDACTED}` },
   { name: 'google', re: /\b(AIza)[0-9A-Za-z_-]{30,}/g, to: `$1…${REDACTED}` },
   { name: 'npm', re: /\b(npm_)[A-Za-z0-9]{30,}/g, to: `$1…${REDACTED}` },
+  // Composio project API keys (ak_…), Shephrd's Composio integration (composio/).
+  { name: 'composio', re: /\b(ak_)[A-Za-z0-9_-]{16,}/g, to: `$1…${REDACTED}` },
   // `Bearer <token>` anywhere (headers, curl -H, fetch options).
   { name: 'bearer', re: new RegExp(String.raw`\b(Bearer\s+)${NOT_A_VALUE}[A-Za-z0-9._~+/=-]{8,}`, 'gi'), to: `$1${REDACTED}` },
   // Authorization / API-key headers with any other scheme (Basic, token, a bare key).
@@ -84,7 +86,7 @@ const RULES: Rule[] = [
 ];
 
 /** Cheap pre-check, so text with nothing secret-shaped skips the full rule set. */
-const MAYBE = /sk-|gh[pousr]_|github_pat_|AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AROA|xox|xapp-|hooks\.slack|_live_|_test_|AIza|npm_|bearer|authorization|api-key|private-token|auth-token|--|token|secret|passw|_key|apikey|credential|PRIVATE KEY|:\/\/[^\s/@]+:/i;
+const MAYBE = /sk-|gh[pousr]_|github_pat_|AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AROA|xox|xapp-|hooks\.slack|_live_|_test_|AIza|npm_|\bak_|bearer|authorization|api-key|private-token|auth-token|--|token|secret|passw|_key|apikey|credential|PRIVATE KEY|:\/\/[^\s/@]+:/i;
 
 /**
  * Exact values to redact wherever they show up, whatever their shape: the secrets users pasted on a `request_secret`
@@ -120,7 +122,7 @@ export function redact<T extends string | null | undefined>(text: T): T {
 }
 
 /** Rules that match a token by its own shape (high confidence), as opposed to a value by the name next to it. */
-export const TYPED_RULES = new Set(['private-key', 'anthropic', 'openai', 'github', 'github-pat', 'aws', 'slack', 'slack-app', 'slack-webhook', 'stripe', 'google', 'npm']);
+export const TYPED_RULES = new Set(['private-key', 'anthropic', 'openai', 'github', 'github-pat', 'aws', 'slack', 'slack-app', 'slack-webhook', 'stripe', 'google', 'npm', 'composio']);
 
 /** How many secrets `text` holds per rule name, for reports that must count without showing anything. */
 export function secretCounts(text: string): Record<string, number> {

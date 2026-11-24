@@ -11,6 +11,7 @@ import { MeetingError, createMeeting, readMeeting } from '../store/meetings.ts';
 import { PlanError, getPlan, readPlan, savePlan } from '../store/plans.ts';
 import { PlaybookError } from '../playbook/store.ts';
 import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
+import { systemTurn } from '../transcripts/notice.ts';
 
 /**
  * The supervisor tools, called by the `shephrd` MCP server (plugins/claude-code/mcp/server.ts, also loaded by OpenCode)
@@ -77,7 +78,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       const o = findInScope(c, orchestrator);
       if (!o) throw new ScopeError(404, `no Project “${orchestrator}” in ${c.workspace.name}`);
       if (o.id === c.orchestrator.id) throw new PlanError('that is you');
-      await promptAgent(o.leadPaneId, `[from the Workspace agent] ${text.trim()}`);
+      await promptAgent(o.leadPaneId, systemTurn('from the Workspace agent', text.trim()));
       fleet.post(o, 'message', `Workspace agent → ${o.name}: ${truncate(text.trim(), 300)}`, null, c.paneId);
       res.json({ ok: true, delivered: o.leadPaneId });
     } catch (err) {
