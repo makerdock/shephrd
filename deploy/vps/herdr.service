@@ -1,0 +1,20 @@
+# herdr as a headless server (`herdr server`), as a systemd user unit. Installed by deploy/vps/install.sh to
+# ~/.config/systemd/user/herdr.service. Restarting it ends every running pane, so the installer never restarts it on an
+# upgrade; do it yourself when you choose: systemctl --user restart herdr
+[Unit]
+Description=herdr headless server (agent panes for Shephrd)
+After=network-online.target
+
+[Service]
+Type=simple
+# CLAUDE_CODE_OAUTH_TOKEN / ANTHROPIC_API_KEY for the agents herdr launches.
+EnvironmentFile=-%h/.config/shephrd/env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=%h
+ExecStart=%h/.local/bin/herdr server
+ExecStop=%h/.local/bin/herdr server stop
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
