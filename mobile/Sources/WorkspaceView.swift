@@ -5,12 +5,16 @@ import SwiftUI
 struct WorkspaceView: View {
     @Environment(MobileStore.self) private var store
     let workspaceId: String
+    /// The Session the inbox jumped to, tinted for a moment so the eye finds it.
+    @State private var highlight: String?
+    @State private var target: String?
 
     var body: some View {
         if let ws = store.workspace(workspaceId) {
             let groups = Self.groups(ws)
             let needs = groups.first { $0.title == "Needs you" }
             let done = ws.closedSessions.filter { $0.archivedAt == nil }
+            ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     if groups.isEmpty {
@@ -19,7 +23,7 @@ struct WorkspaceView: View {
                             .padding(.top, 24)
                     }
                     // "Needs you" is a card of its own, first: whose turn it is matters more than anything below it.
-                    if let needs { NeedsYouCard(items: needs.items) }
+                    if let needs { NeedsYouCard(items: needs.items, highlight: highlight) }
                     ForEach(groups.filter { $0.title != "Needs you" }, id: \.title) { g in
                         VStack(alignment: .leading, spacing: 8) {
                             SectionHeader(title: g.title, count: g.items.count)
@@ -28,6 +32,8 @@ struct WorkspaceView: View {
                                     if i > 0 { Divider().overlay(Theme.line).padding(.leading, 36) }
                                     NavigationLink(value: ProjectRoute.session(o.id)) { SessionRow(orchestrator: o) }
                                         .buttonStyle(.plain)
+                                        .background(highlight == o.id ? Theme.needs.opacity(0.14) : .clear)
+                                        .id(o.id)
                                 }
                             }
                             .card(radius: Theme.Radius.group)
@@ -43,6 +49,24 @@ struct WorkspaceView: View {
             }
             .background(Theme.bg)
             .refreshable { await store.refresh() }
+            // The inbox's Open: take the Session to scroll to and hand `focus` back...
+            .onChange(of: store.focus?.token, initial: true) { _, _ in
+                guard let f = store.focus, f.workspaceId == workspaceId, f.mode == .todo else { return }
+                store.focus = nil
+                target = f.orchestratorId
+            }
+            // ...then scroll to it and tint it briefly.
+            .task(id: target) {
+                guard let id = target else { return }
+                // Let the page finish switching to Todo before scrolling the lazy list.
+                try? await Task.sleep(for: .milliseconds(250))
+                withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+                highlight = id
+                try? await Task.sleep(for: .seconds(1.6))
+                withAnimation(.easeOut(duration: 0.4)) { if highlight == id { highlight = nil } }
+                target = nil
+            }
+            }
         } else {
             ContentUnavailableView("Workspace gone", systemImage: "questionmark.folder")
         }
@@ -148,6 +172,8 @@ struct SectionHeader: View {
 /// can't type into a Session, so the footer says how to answer.
 struct NeedsYouCard: View {
     let items: [Orchestrator]
+    /// A Session the inbox just jumped to.
+    var highlight: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -165,6 +191,8 @@ struct NeedsYouCard: View {
             ForEach(items) { o in
                 Rectangle().fill(Theme.line).frame(height: Theme.hairline)
                 NavigationLink(value: ProjectRoute.session(o.id)) { item(o) }.buttonStyle(.plain)
+                    .background(highlight == o.id ? Theme.needs.opacity(0.16) : .clear)
+                    .id(o.id)
             }
             Rectangle().fill(Theme.line).frame(height: Theme.hairline)
             Text("Answer in Chat: the Workspace agent passes it on.")
