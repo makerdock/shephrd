@@ -99,6 +99,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // open, not a draft, without conflicts and not failing checks (merge-gate.ts). Dismiss, close and discard stay on the Mac.
   route('POST', '/api/attention/merge'),
   route('GET', '/api/standups'),
+  // Composio's connected apps (read-only): no key, no connect links, no switches; those stay on the Mac.
+  route('GET', '/api/composio'),
   // QA media on cards and inline in chat (read-only): only image/video files under the data dir or /tmp/claude-*, and images
   // under the Session worktree and screenshot roots (media.ts).
   route('GET', '/api/media'),

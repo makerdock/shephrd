@@ -1,0 +1,119 @@
+import type { ComposioConnection } from '@shephrd/shared';
+import { redact } from '../redact.ts';
+
+/**
+ * Composio's REST API (v3.1, https://docs.composio.dev/reference/api-reference), with plain `fetch`: no SDK. Every call
+ * sends the project API key as `x-api-key`, and only to Composio's own host. Errors carry Composio's status and message,
+ * redacted, never the key or the request headers.
+ *
+ * - Sessions (formerly Tool Router): `POST /tool_router/session` makes one for a user id and returns its MCP URL; the
+ *   session persists on Composio's side, so Shephrd makes one per user and reuses it (`GET /tool_router/session/:id`).
+ * - `POST /tool_router/session/:id/link` → Composio's hosted OAuth page for one toolkit (`redirect_url`).
+ * - `GET /connected_accounts?user_ids=…` → the user's connections.
+ *
+ * `fetch` is injectable so tests never reach Composio (`COMPOSIO_BASE_URL` points it elsewhere too).
+ */
+
+export const COMPOSIO_BASE = (process.env.COMPOSIO_BASE_URL ?? 'https://backend.composio.dev').replace(/\/+$/, '');
+
+export class ComposioError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(redact(message));
+    this.status = status;
+  }
+}
+
+type Fetch = typeof fetch;
+
+export class ComposioClient {
+  private key: string;
+  private fetchImpl: Fetch;
+  private base: string;
+
+  constructor(key: string, fetchImpl: Fetch = fetch, base = COMPOSIO_BASE) {
+    this.key = key;
+    this.fetchImpl = fetchImpl;
+    this.base = base;
+  }
+
+  /** The MCP URL's host is Composio's too; only these hosts ever get the key. */
+  static keyHeaders(key: string): Record<string, string> {
+    return { 'x-api-key': key };
+  }
+
+  private async call<T>(method: 'GET' | 'POST', p: string, body?: unknown, timeoutMs = 15_000): Promise<T> {
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.base}/api/v3.1${p}`, {
+        method,
+        headers: { ...ComposioClient.keyHeaders(this.key), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      throw new ComposioError(502, `Composio is unreachable: ${(err as Error).message}`);
+    }
+    const text = await res.text();
+    if (!res.ok) {
+      let msg = text.slice(0, 300);
+      try {
+        const j = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
+        msg = (typeof j.error === 'string' ? j.error : j.error?.message) ?? j.message ?? msg;
+      } catch {
+        // not JSON: keep the text
+      }
+      throw new ComposioError(res.status, res.status === 401 || res.status === 403 ? 'Composio rejected the API key' : `Composio ${res.status}: ${msg}`);
+    }
+    return (text ? JSON.parse(text) : {}) as T;
+  }
+
+  /** A cheap authenticated call: throws `ComposioError(401)` for a bad key. */
+  async verify(): Promise<void> {
+    await this.call('GET', '/toolkits?limit=1');
+  }
+
+  /** A new session for `userId`, with Composio's connection management on (agents can hand out a connect link). */
+  async createSession(userId: string): Promise<{ id: string; mcpUrl: string }> {
+    const r = await this.call<{ session_id?: string; mcp?: { url?: string } }>('POST', '/tool_router/session', {
+      user_id: userId,
+      manage_connections: { enable: true },
+    });
+    if (!r.session_id || !r.mcp?.url) throw new ComposioError(502, 'Composio returned a session without an MCP URL');
+    return { id: r.session_id, mcpUrl: r.mcp.url };
+  }
+
+  /** An existing session's MCP URL, or null when Composio no longer knows it (404). */
+  async getSession(id: string): Promise<{ id: string; mcpUrl: string } | null> {
+    try {
+      const r = await this.call<{ session_id?: string; mcp?: { url?: string } }>('GET', `/tool_router/session/${encodeURIComponent(id)}`);
+      return r.mcp?.url ? { id, mcpUrl: r.mcp.url } : null;
+    } catch (err) {
+      if (err instanceof ComposioError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
+  /** Composio's hosted OAuth page for `toolkit`, on `sessionId`'s user. */
+  async link(sessionId: string, toolkit: string): Promise<string> {
+    const r = await this.call<{ redirect_url?: string }>('POST', `/tool_router/session/${encodeURIComponent(sessionId)}/link`, { toolkit });
+    if (!r.redirect_url) throw new ComposioError(502, 'Composio returned no connect link');
+    return r.redirect_url;
+  }
+
+  /** Every connection of `userId` (first 100). */
+  async connections(userId: string): Promise<ComposioConnection[]> {
+    const r = await this.call<{ items?: { id?: string; toolkit?: { slug?: string }; status?: string; created_at?: string; is_disabled?: boolean }[] }>(
+      'GET',
+      `/connected_accounts?user_ids=${encodeURIComponent(userId)}&limit=100`,
+      undefined,
+      8_000,
+    );
+    return (r.items ?? [])
+      .filter((i) => i.id && i.toolkit?.slug && !i.is_disabled)
+      .map((i) => {
+        const at = i.created_at ? Date.parse(i.created_at) : NaN;
+        return { id: i.id!, toolkit: i.toolkit!.slug!, status: i.status ?? 'UNKNOWN', createdAt: Number.isFinite(at) ? at : null };
+      });
+  }
+}

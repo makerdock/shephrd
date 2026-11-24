@@ -50,6 +50,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-overview"), i + 1 < args.count { OverviewSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-outcome-cards"), i + 1 < args.count { OutcomeCardsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-phone-access"), i + 1 < args.count { PhoneAccessSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-composio"), i + 1 < args.count { ComposioSnapshot.renderAndExit(to: args[i + 1], demo: args.contains("--demo")) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-server-switcher"), i + 1 < args.count {
             let pair = args.firstIndex(of: "--pair").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
@@ -158,7 +159,8 @@ struct ShephrdApp: App {
     }
 }
 
-/// Settings (⌘,): the editor file links open in, this Mac's Needs-you notifications, and phone access over the same Wi-Fi.
+/// Settings (⌘,): the editor file links open in, this Mac's Needs-you notifications, phone access over the same Wi-Fi,
+/// and outside apps through Composio (Apps).
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("editor") private var editor = Links.Editor.auto.rawValue
@@ -184,6 +186,9 @@ struct SettingsView: View {
 
             PhoneAccessView()
                 .tabItem { Label("Phone", systemImage: "iphone") }
+
+            ComposioSettingsView()
+                .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
         }
     }
 }

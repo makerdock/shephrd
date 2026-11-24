@@ -277,6 +277,23 @@ POST body is an index, never text); `lan.test.ts` covers it. The headless Worksp
 has `publish_artifact` / `list_artifacts` in its in-process MCP (`workspace-agent/agent.ts`; roots: the Workspace root, every
 Session checkout, the temp dir) and a line about them in `role()`.
 
+## Composio (composio/)
+
+Outside apps (Gmail, Slack, Linear, Notion, Google Calendar…) for the Workspace agent and, per Workspace, its Sessions,
+through Composio's Sessions MCP server, proxied so the key stays here and outward calls wait for the user. Routes and rules:
+docs/API.md "Composio". No SDK: plain `fetch`, injectable everywhere so tests never reach Composio.
+
+| File | Purpose |
+|---|---|
+| `src/composio/settings.ts` | `<dataDir>/composio.json` (0600): `apiKey`, `userId` (made once), `sessionWorkspaces`, the cached Composio `session` (`id`, `mcpUrl`). `apiKey()`: `COMPOSIO_API_KEY` wins over the file. |
+| `src/composio/client.ts` | `ComposioClient`: Composio's v3.1 REST API (`verify`, `createSession`, `getSession`, `link`, `connections`) with `x-api-key`; `ComposioError` (status + redacted message, never the key). `COMPOSIO_BASE_URL` overrides the host. |
+| `src/composio/service.ts` | `Composio` (+ the `composio` singleton): `setKey` (verified first), `clearKey`, `setSessions`/`sessionsEnabled`, `session()` (the saved session while Composio knows it, else a new one; one lookup in flight), `connect(slug)`, `status(workspaces)`. `FEATURED_APPS`. |
+| `src/composio/gate.ts` | Pure: `classify(name, args)` → `{ask, slugs, title, detail}` and `isReadOnlySlug`. Discovery and read-only slugs pass; sends/writes, non-GET proxy calls, the remote workbench and anything unknown ask. |
+| `src/composio/proxy.ts` | `proxyMcp`: streams MCP requests to the session MCP URL with the key, holding an asking `tools/call` for an `Approver`; `emptyServer` (no tools) for callers without access; `paneApprover` (a `PendingPrompts` permission card, tool `Composio`, polled like the hook); `approvalWaitMs` (10 min, `SHEPHRD_COMPOSIO_APPROVAL_S`). |
+| `src/composio/routes.ts` | `composioRouter`: `/composio` status, key, connect, per-Workspace switch, and `/composio/mcp` (caller by `X-Shephrd-Agent` or `X-Shephrd-Pane`). `setAgentApprover`, registered by the workspace-agent routes: a Workspace agent's outward call → `WorkspaceAgent.approveOutward` (its approval card). |
+| `src/composio/agent-config.ts` | `composioMcpServer(workspaceId)`: the Workspace agent's `mcpServers.composio` (local proxy URL, `X-Shephrd-Agent`), only with a key. |
+| `src/composio/composio.test.ts` | Gate, settings (0600, env), service and the proxy end to end through `http/guard.ts`, with Composio faked. |
+
 ## Phone access (lan/)
 
 Opt-in second listener for the iPhone app (`mobile/`), on the Mac's LAN IP, default port 4849, TLS with a pinned self-signed

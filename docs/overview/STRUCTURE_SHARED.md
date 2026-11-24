@@ -68,6 +68,14 @@ for a phone code and `shephrd://pair?…` for a full one; `LanPairResponse.serve
 `index.ts`: which Shephrd server this is; `id` is stable across restarts and IP changes, so clients key their connections by it.
 Swift mirror: `ServerInfo` in `mac/…/Models/Lan.swift`.
 
+## composio.ts
+
+Outside apps through Composio (docs/API.md "Composio"), re-exported from `index.ts`: `ComposioStatus` (`GET /api/composio`,
+also read-only on the LAN listener: `configured`, `keySource`, `userId`, `apps: ComposioApp[]` featured with `connected`,
+`connections: ComposioConnection[]`, `workspaces: ComposioWorkspace[]` with `sessions`, `error`), `ComposioKeyRequest`,
+`ComposioConnectRequest` / `ComposioConnectResponse` (`redirectUrl`), `ComposioWorkspaceRequest`. None carries the API key.
+The Swift mirror is `mac/…/Models/Composio.swift`, compiled into both the Mac app and the iOS app.
+
 ## shephrd.ts
 
 Shephrd's own wire types, re-exported from `index.ts` (`export type *`): `AgentLevel`, `ProjectPlan` / `Wave` / `Todo` /

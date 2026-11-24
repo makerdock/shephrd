@@ -177,6 +177,10 @@ final class LanClient: @unchecked Sendable {
     func standups() async throws -> [Standup] { try await send([Standup].self, "GET", "api/standups") }
 
     /// `GET /api/workspaces/known`: repos that had a Workspace and aren't open now.
+    /// `GET /api/composio` (read-only on the LAN listener): which outside apps are connected through Composio. No key,
+    /// no connect links: connecting and the per-Workspace switches stay on the Mac (Settings → Apps).
+    func composio() async throws -> ComposioStatus { try await send(ComposioStatus.self, "GET", "api/composio") }
+
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "api/workspaces/known") }
 
     /// `POST /api/workspaces`: opens a Workspace on an existing git repo inside the Mac user's home. The Mac checks the
