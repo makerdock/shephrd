@@ -177,6 +177,32 @@ const TOOLS = [
     call: (a) => api('POST', '/report', a),
   },
   {
+    name: 'publish_artifact',
+    description:
+      "Publish a self-contained HTML page (or Markdown, rendered to HTML) that the user opens in the Shephrd app's in-app browser on the Mac and iPhone: a rich report, a visual plan, a comparison, a mockup, a dashboard. It must render with no network: inline the CSS, JS and images (data: URIs), or publish a folder with an index.html and its files; external fetches, CDNs, web fonts and forms are blocked. Give `path` (an .html/.htm/.md file or a folder, inside your checkout) or `content`. Shephrd copies it, so it outlives your worktree. Returns its id (art-…): write the id in your reply and the app shows a chip that opens it. Republish with `id` to update it.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        path: { type: 'string', description: 'An .html/.htm or .md file, or a folder with index.html; relative to your working directory or absolute.' },
+        content: { type: 'string', description: 'The page itself (HTML or Markdown), instead of a path.' },
+        format: { type: 'string', enum: ['html', 'markdown'], description: 'Default: from the extension, else sniffed.' },
+        kind: { type: 'string', enum: ['report', 'plan', 'mockup', 'dashboard', 'comparison', 'other'], description: 'Default report.' },
+        summary: { type: 'string', description: 'One line.' },
+        id: { type: 'string', description: 'Republish over this artifact of yours (art-…).' },
+      },
+      required: ['title'],
+    },
+    call: (a) => api('POST', '/artifacts', { ...a, cwd: process.cwd() }),
+  },
+  {
+    name: 'list_artifacts',
+    description:
+      "List the HTML artifacts you can see, newest first: a Project agent its own, the Workspace agent every one in its Workspace. Mention one by its id (art-…) and the app shows a chip that opens it.",
+    inputSchema: { type: 'object', properties: {} },
+    call: () => api('GET', '/artifacts'),
+  },
+  {
     name: 'add_routine',
     description:
       'Wait for something without polling: Shephrd re-checks it on a timer and pings your Workspace agent the moment it is true. Give `prUrl` to wait for a PR to merge, or a yes/no `question` about your own work ("Have all wave 4 PRs merged?"), checked by one cheap model call over your conversation, activity and plan.',

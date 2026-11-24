@@ -10,6 +10,8 @@ import SwiftUI
 enum ChipStyle: Hashable {
     case session(ProjectMark?)
     case pr(ChipPRState)
+    /// An HTML artifact: opens the in-app viewer.
+    case artifact
 }
 
 enum ChipPRState: Hashable {
@@ -181,7 +183,8 @@ extension AppStore {
         let context = ChatRefContext(
             isSession: { [unowned self] in herdrTarget($0) != nil },
             sessionNames: Array(names.values.map { title(of: $0) }),
-            isPR: { n, explicit in known[n] != nil || (explicit && repo != nil) }
+            isPR: { n, explicit in known[n] != nil || (explicit && repo != nil) },
+            isArtifact: { [unowned self] in artifact($0) != nil }
         )
         let skip = ChatRefs.codeRanges(in: attr) + ChatRefs.linkRanges(in: attr)
         let matches = ChatRefs.find(in: plain, skipping: skip, context: context)
@@ -221,6 +224,9 @@ extension AppStore {
             let label = "#\(ChatRefs.formatted(n))" + (detail.map { " · \($0)" } ?? "")
             return ChatChip(label: label, url: Links.pr(url: url, workspaceId: workspaceId, orchestratorId: k?.orchestratorId),
                             style: .pr(k?.state ?? .unknown), prURL: url)
+        case .artifact(let id):
+            guard let a = artifact(id) else { return nil }
+            return ChatChip(label: cut(a.title), url: Links.artifact(id), style: .artifact)
         }
     }
 
@@ -303,6 +309,10 @@ struct ChipTextRenderer: TextRenderer {
             case .pr(let state):
                 var glyph = ctx.resolve(Image(systemName: state.symbol))
                 glyph.shading = .color(ChipPalette.color(state))
+                ctx.draw(glyph, in: CGRect(x: x - 1, y: mid - 4.5, width: 9, height: 9))
+            case .artifact:
+                var glyph = ctx.resolve(Image(systemName: ArtifactGlyph.symbol))
+                glyph.shading = .color(Theme.accent)
                 ctx.draw(glyph, in: CGRect(x: x - 1, y: mid - 4.5, width: 9, height: 9))
             }
         }

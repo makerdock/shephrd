@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { ARTIFACT_TOOL_HELP, publishAndAnnounce, publishReply, tempRoots } from '../artifacts/routes.ts';
+import { compactArtifact, listArtifacts } from '../artifacts/store.ts';
 import { createSdkMcpServer, query, tool, type CanUseTool, type Query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import type { AgentApproval, Orchestrator, ServerEvent, Workspace, WorkspaceAgentState } from '@shephrd/shared';
@@ -79,7 +81,7 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     '## How you work',
     '- Each message comes with a `<shephrd-context>` block from Shephrd: the live Sessions and Projects with their live activity, recently closed ones, open requests, active routines and recall hits.',
     '- Messages that start with `[report]` are Shephrd telling you what happened in this Workspace since the last one: every Session you spawned, every other tab, and their Workers. `[reminder]` is a reminder that came due, including the 2-hourly `[reminder] Session health check`.',
-    '- Tools: `list_sessions`, `read_session` and `recall` for evidence; `spawn_session` (a new feature or bug, with its `kind`) and `send_to_session` (anything for an existing Session) with your refined prompt, passing `request` / `requestId` so the ledger links request ↔ session ↔ PR; `close_session` (reversible with `reopen_session`; `discard: true` drops unsaved work); `merge_pr`; `update_request`; `add_routine` / `list_routines` / `cancel_routine` to wait for something without polling; `book_meeting` for the user\'s calendar.',
+    '- Tools: `list_sessions`, `read_session` and `recall` for evidence; `spawn_session` (a new feature or bug, with its `kind`) and `send_to_session` (anything for an existing Session) with your refined prompt, passing `request` / `requestId` so the ledger links request ↔ session ↔ PR; `close_session` (reversible with `reopen_session`; `discard: true` drops unsaved work); `merge_pr`; `update_request`; `add_routine` / `list_routines` / `cancel_routine` to wait for something without polling; `book_meeting` for the user\'s calendar; `publish_artifact` / `list_artifacts` for self-contained HTML pages (a rich report, a visual plan, a comparison, a mockup) the user opens in the app\'s viewer: write the id (`art-…`) in your reply and it shows as a chip.',
     '- The user may paste screenshot paths; Shephrd attaches those images to their message so you can see them.',
     '- You may read anything, and run shell commands without asking (gh, git fetch, scripts, checks).',
     '- The app shows your tool calls.',
@@ -658,6 +660,35 @@ export class WorkspaceAgent {
             const m = createMeeting(readMeeting({ ...a, startsAt: Date.parse(a.startsAt), workspaceId: this.workspaceId, orchestratorId: o?.id ?? null }));
             return text(JSON.stringify({ id: m.id, startsAt: new Date(m.startsAt).toISOString() }));
           },
+        ),
+        tool(
+          'publish_artifact',
+          ARTIFACT_TOOL_HELP,
+          {
+            title: z.string(),
+            path: z.string().optional().describe('An .html/.htm or .md file, or a folder with index.html, in this Workspace or one of its Sessions\' checkouts (absolute, or relative to the Workspace root).'),
+            content: z.string().optional().describe('The page itself (HTML or Markdown) instead of a path.'),
+            format: z.enum(['html', 'markdown']).optional(),
+            kind: z.enum(['report', 'plan', 'mockup', 'dashboard', 'comparison', 'other']).optional(),
+            summary: z.string().optional().describe('One line.'),
+            id: z.string().optional().describe('Republish over this artifact (art-…).'),
+          },
+          async (a) => {
+            try {
+              const ws = this.ws();
+              const roots = [ws.root, ...ws.orchestrators.map((o) => o.session?.path), ...tempRoots()].filter((r): r is string => !!r);
+              const pub = { workspaceId: ws.id, orchestratorId: null, ownerName: 'Workspace agent', isWorkspaceAgent: true, roots };
+              return text(JSON.stringify(publishReply(publishAndAnnounce(this.fleet, { ...a, cwd: ws.root ?? undefined }, pub))));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        tool(
+          'list_artifacts',
+          'List the HTML artifacts published in this Workspace (reports, plans, mockups, dashboards…), newest first. Mention one by its id (art-…) and the app shows a chip that opens it.',
+          {},
+          async () => text(JSON.stringify(listArtifacts(this.workspaceId, { limit: 50 }).map(compactArtifact))),
         ),
         tool(
           'read_playbook',

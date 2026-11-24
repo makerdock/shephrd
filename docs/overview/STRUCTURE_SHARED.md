@@ -97,3 +97,13 @@ and filled by `Fleet`'s `scheduled` hook, like `closedSessions`. All four, `Rout
 Cloud Sessions: `SessionInfo.cloud?: CloudSessionInfo` (`{box, provider: 'instabox'}`, set from the `shephrd_runner=cloud` /
 `shephrd_box` pane stamps) and `SessionRunner` (`local` | `cloud`, the Workspace agent's `spawn_session` `runner`).
 Swift mirror: `CloudSessionInfo` in `mac/Sources/Shephrd/Models/Wire.swift`.
+
+## artifacts.ts
+
+HTML artifacts (docs/API.md "Artifacts"), re-exported from `index.ts`: `Artifact` (`id` `art-` + 12 hex, `workspaceId`,
+`orchestratorId` (null for the Workspace agent), `ownerName`, `title`, `kind`, `format`, `summary`, `files`, `bytes`,
+`version`, `createdAt`, `updatedAt`, `path` = `/api/artifacts/<id>/`), `ArtifactKind` (`report`, `plan`, `mockup`,
+`dashboard`, `comparison`, `other`), `ArtifactFormat` (`html` | `markdown`), `PublishArtifactRequest` (the
+`publish_artifact` body: `path` or `content`, `title`, `kind?`, `format?`, `summary?`, `id?` to republish, `cwd?`) and
+`PublishArtifactResult`. `ShephrdEvent` gained `artifact` `{artifact}`. Swift mirrors (`Artifact`, `ArtifactKind`,
+`ArtifactFormat`, `ServerEvent.artifact`) are in `mac/…/Models/Wire.swift`, also compiled into `mobile/`.

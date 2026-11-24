@@ -25,6 +25,8 @@ from the first tab of the Shephrd Mac app; every Project tab beside it shows tha
 | `list_reminders` | See your Workspace's reminders (active first) with their next run. |
 | `cancel_reminder` | Stop a reminder that no longer matters (the built-in Session health check is paused instead). |
 | `snooze_reminder` | Push a reminder's next run: `for` is "1h", "3d" or "tomorrow 9am". |
+| `publish_artifact` | Publish a self-contained HTML (or Markdown) page the user opens in the app's in-app browser: a report, visual plan, comparison, mockup or dashboard. See "HTML artifacts" below. |
+| `list_artifacts` | List every artifact in this Workspace (id, title, kind, owner). Write an id (`art-…`) in a reply and it shows as a chip. |
 
 ## Rules
 
@@ -76,6 +78,24 @@ know what it says or which change to undo.
 
 When a message starts with `[shephrd] Alignment interview <id>`, you are on a voice call with the user: follow the protocol in
 that message — one `ask_alignment_question` at a time, wait for each `[shephrd] Answer`, then save and `finish_alignment`.
+
+## HTML artifacts (the in-app browser)
+
+`publish_artifact` puts a page you made in front of the user: the Mac app lists it on your Project and opens it in its
+in-app browser, and so does the iPhone app. Reach for it when chat text would be a wall: a rich report (a benchmark run,
+an audit, a migration's before/after), a visual plan (waves, timelines, a dependency graph), a side-by-side comparison of
+options, a UI mockup, a small dashboard. A short answer, a table or a checklist still belongs in chat (```ui blocks).
+
+- **Self-contained, always.** The viewer has no network: CSS and JS inline, images as `data:` URIs (or a folder with an
+  `index.html` and its files next to it, referenced by relative paths). CDNs, web fonts, `fetch`, analytics and forms
+  are blocked by its Content-Security-Policy, so a page that needs them renders broken. Inline SVG is the easiest chart.
+- Write the file in your checkout (e.g. `docs/reports/<topic>.html`, or your scratch dir) and publish its `path`, or pass
+  `content` directly. Plain Markdown works too (`.md` or `format: markdown`): Shephrd renders it to a clean page.
+- Shephrd copies it into its own data dir, so it survives your worktree being removed. To revise, publish again with
+  `id` (same id, new version).
+- Write the id (`art-…`) in your reply: the app turns it into a chip that opens the page. `list_artifacts` lists yours.
+- Links to other sites open in the user's browser, not inside the page. JavaScript runs, but the page can't reach
+  Shephrd, the network, cookies or storage beyond itself.
 
 ## Rich UI in chat
 

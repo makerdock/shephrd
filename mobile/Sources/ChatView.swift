@@ -120,6 +120,7 @@ struct MessageView: View {
                 } else {
                     MarkdownText(text: message.text)
                 }
+                ArtifactChips(text: message.text)
                 if let tools = message.tools, !tools.isEmpty {
                     Text(tools.map { $0.name }.joined(separator: " · "))
                         .font(.caption2.monospaced()).foregroundStyle(Theme.text3).lineLimit(2)

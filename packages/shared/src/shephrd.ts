@@ -3,6 +3,7 @@
 // Type-only, like the rest of this package.
 
 import type { AgentStatus, ChatMessage } from './index.ts';
+import type { Artifact } from './artifacts.ts';
 
 /**
  * Where an agent sits in the hierarchy.
@@ -203,7 +204,9 @@ export type ShephrdEvent =
   | { type: 'meetings'; meetings: Meeting[] }
   | { type: 'alignment'; alignment: Alignment }
   /** A playbook changed (global when `workspaceId` is null): re-fetch `GET /api/playbook`. */
-  | { type: 'playbook'; workspaceId: string | null };
+  | { type: 'playbook'; workspaceId: string | null }
+  /** An artifact was published or republished (artifacts.ts): upsert it by id. */
+  | { type: 'artifact'; artifact: Artifact };
 
 // ---- Workspace agent (Claude Agent SDK, one per Workspace) ---------------------------
 

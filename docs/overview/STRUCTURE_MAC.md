@@ -30,7 +30,10 @@ views ──@Environment(AppStore)──▶ read derived state; actions call API
 blocked agent ──GET /agents/:pane/prompt (poll while parsing)──▶ PromptCard at the end of the thread
             ──click / free text──▶ POST /agents/:pane/prompt/answer {optionIndex|text, expect} ──409──▶ re-read the prompt
 links: text / tool rows / todos ──shephrd://…──▶ OpenURLAction ──▶ AppStore.open(url) ◀── onOpenURL (herdr plugin)
-chips: message text ──ChatRefs──▶ chatSegments ──▶ ChatTextView (Session chips → tab, PR chips → Needs-you card or GitHub)
+chips: message text ──ChatRefs──▶ chatSegments ──▶ ChatTextView (Session chips → tab, PR chips → Needs-you card or GitHub,
+       artifact chips `art-…` → viewer)
+artifacts: GET /artifacts?workspace= + SSE `artifact` ──▶ artifacts[ws] ──▶ ArtifactsSection · chips · viewingArtifact ──▶ ArtifactViewer
+       WKWebView ──shephrd-artifact://<id>/…──▶ ArtifactSchemeHandler ──GET /api/artifacts/<id>/…──▶ server (CSP headers kept)
 PR cards: GET /prs?url= (≤ 1/min per URL) + every `attention` list's PRs ──▶ prStatus[url] ──▶ PRCard / chip popover
 voice mode: alignment.current ──▶ VoiceController: AVSpeechSynthesizer speaks ──▶ SFSpeechRecognizer + AVAudioEngine
             listen ──1.6 s of silence──▶ POST /alignments/:id/answer ──▶ next `alignment` event
@@ -41,7 +44,10 @@ voice mode: alignment.current ──▶ VoiceController: AVSpeechSynthesizer spe
 | File | Purpose |
 |---|---|
 | `Package.swift` | SwiftPM manifest: one executable target, macOS 14, Swift 5 language mode. |
-| `Tests/ShephrdTests/` | `swift test`: `ChatRefsTests` (the reference parser, false positives included), `ChatTextCopyTests` (chips copy as their labels) and `AgentKindDecodingTests` (an agent with no `kind` decodes as `unknown`, and a `state` with one keeps it). |
+| `Tests/ShephrdTests/` | `swift test`: `ChatRefsTests` (the reference parser, false positives included), `ChatTextCopyTests` (chips copy as their labels) and `AgentKindDecodingTests` (an agent with no `kind` decodes as `unknown`, and a `state` with one keeps it).; `ArtifactTests` (artifact-id chips, viewer URL → server path, the viewer's navigation rule). |
+| `Sources/Shephrd/Models/ArtifactWeb.swift` | The in-app browser's sandbox, **shared with the iPhone app** (Foundation + WebKit only; `mobile/project.yml` compiles it). `ArtifactWeb`: the `shephrd-artifact://<id>/` scheme, `serverPath(for:)` (viewer URL → `artifacts/<id>/…`), `decide(_:artifactId:isMainFrame:userClicked:)` (allow only the artifact's own URLs and `about:blank`; a clicked http(s)/mailto link → `.openExternally`; anything else, script redirects included → `.cancel`), `configuration(handler:)` (non-persistent data store, no message handlers, no auto-opened windows). `ArtifactSchemeHandler`: answers only for its own id, fetching through a platform-supplied `Fetch` and forwarding only the content-type and security headers (never cookies). |
+| `Sources/Shephrd/Store/Artifacts.swift` | `AppStore` extension: `artifact(_:)`, `artifacts(for:)` (a Project's), `upsertArtifact` (SSE `artifact`), `loadArtifacts(_:force:)` (`GET /artifacts?workspace=`, at most every 30 s), `openArtifact(_:)` (`shephrd://artifact/<id>`, loads lists when unknown), `artifactFetch(base:)` (the viewer's native fetch from localhost), `artifactBrowserURL`. `ArtifactGlyph.symbol`. State lives on `AppStore` (`artifacts`, `viewingArtifact`). |
+| `Sources/Shephrd/Views/Artifacts/ArtifactViews.swift` | `ArtifactsSection` (the Project right column's "Artifacts" list, under Pull requests; hidden when empty), `ArtifactRow`, `ArtifactBrowser` (WKWebView owner: KVO back/forward/loading/title, `find` via `WKFindConfiguration`, the navigation and new-window delegates applying `ArtifactWeb.decide`), `ArtifactViewer` (the sheet: ⌘[ ⌘] back/forward, ⌘R reload, ⌘F find bar with ⌘G next, ⌘S Save HTML… (`NSSavePanel`, the page as served), Open in Safari (the localhost URL, served there with the same CSP and sandbox)), `ArtifactWebView`. Presented from `RootView` on `store.viewingArtifact`. |
 | `Makefile` | `make build` (`swift build`), `make app` (bundle), `make run` (bundle, then open it with `--demo`), `make run-live`, `make clean`. |
 | `scripts/bundle.sh` | Release build, then assembles `build/Shephrd.app` with an Info.plist that has `NSMicrophoneUsageDescription`, `NSSpeechRecognitionUsageDescription` and local-networking ATS, copies `Resources/AppIcon.icns` in as the app icon (`CFBundleIconFile`), then signs it ad hoc. Registers the `shephrd://` URL scheme (`CFBundleURLTypes`, then `lsregister`). |
 | `Resources/AppIcon.icns` | The app icon. Generated, do not edit by hand: change the SVG masters in `assets/logo/` and run `assets/logo/make-icons.sh`. |

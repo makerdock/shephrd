@@ -22,7 +22,7 @@ struct RootView: View {
         if store.connection == nil || store.pendingLink != nil {
             PairView()
         } else {
-            ProjectsHome()
+            ProjectsHome().modifier(ArtifactViewerPresenter())
         }
     }
 }
