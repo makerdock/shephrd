@@ -6,7 +6,9 @@ import { z } from 'zod';
 import type { AgentApproval, Orchestrator, ServerEvent, Workspace, WorkspaceAgentState } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { createMeeting, readMeeting } from '../store/meetings.ts';
-import { agentSession, getRequest, listRequests, recall, remember, saveAgentSession, saveRequest } from './ledger.ts';
+import { agentSession, getRequest, listRequests, recallAsync, remember, saveAgentSession, saveRequest } from './ledger.ts';
+import { agentMemoryBlock } from '../memory/inject.ts';
+import { learnFromMessage } from '../memory/learn.ts';
 import { closeSession, readAgentText, sendToSession, spawnSession } from './sessions.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { mergePr } from './attention.ts';
@@ -87,7 +89,7 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     'You are the one person the user talks to about this repository. You do not write code yourself: every piece of work runs in a Session — a new herdr tab in this Workspace running Claude Code in its own git worktree, on a `feat/…` or `fix/…` branch — that you spawn, brief, track and close.',
     '',
     '## How you work',
-    '- Each message comes with a `<shephrd-context>` block from Shephrd: the live Sessions and Projects with their live activity, recently closed ones, open requests, active routines and recall hits.',
+    '- Each message comes with a `<shephrd-context>` block from Shephrd: the live Sessions and Projects with their live activity, recently closed ones, open requests, active routines and long-term memory (standing preferences and memories related to the message).',
     '- Messages that start with `[report]` are Shephrd telling you what happened in this Workspace since the last one: every Session you spawned, every other tab, and their Workers. `[reminder]` is a reminder that came due, including the 2-hourly `[reminder] Session health check`.',
     '- Tools: `list_sessions`, `read_session` and `recall` for evidence; `spawn_session` (a new feature or bug, with its `kind` and `outcome`) and `send_to_session` (anything for an existing Session) with your refined prompt, passing `request` / `requestId` so the ledger links request ↔ session ↔ PR; `close_session` (reversible with `reopen_session`; `discard: true` drops unsaved work); `merge_pr`; `update_request`; `add_routine` / `list_routines` / `cancel_routine` to wait for something without polling; `book_meeting` for the user\'s calendar; `publish_artifact` / `list_artifacts` for self-contained HTML pages (a rich report, a visual plan, a comparison, a mockup) the user opens in the app\'s viewer: write the id (`art-…`) in your reply and it shows as a chip.',
     '- Every Session declares its outcome at `spawn_session`: `pr` (code change, done = PR merged), `plan` (a plan for the user to approve, no PR), `ops` (an action done and verified: TestFlight, deploy, cloud test, cleanup; the result link recorded), `answer` (research or a question, done = answer delivered). Pick it from what the user wants back, not from whether code is involved: "get me a TestFlight link" is `ops` even if a small fix is needed on the way, and a supporting PR merging does not finish it. A plan/ops/answer Session delivers with `report_to_workspace` status `delivered`; the user decides on its card (approve / request changes, done / retry, got it), you hear the decision as a `[report]`, and Shephrd closes it on its own delivery, never because a PR merged.',
@@ -437,11 +439,12 @@ export class WorkspaceAgent {
         lines.push(`- ${r.id} "${r.title}"${r.builtin ? ' (built-in)' : ''} — ${r.when} · ${next}${target}${r.lastResult ? ` · last: ${r.lastResult}` : ''}`);
       }
     }
-    const hits = input.prompt ? recall(input.prompt, ws.id, 6) : [];
-    if (hits.length) {
-      lines.push('', '## Recall (local memory, best first)');
-      for (const h of hits) lines.push(`- [${h.kind} ${h.ref} · ${new Date(h.ts).toISOString().slice(0, 10)}] ${h.text.replace(/\s+/g, ' ').slice(0, 240)}`);
-    }
+    // Long-term memory (memory/inject.ts): standing preferences plus what's relevant to this message, ~450 tokens at most.
+    // Read before learning from the message, so it never recalls itself.
+    const memory = input.prompt ? await agentMemoryBlock(input.prompt, ws.id).catch(() => '') : '';
+    if (memory) lines.push('', memory);
+    // Keep the preferences, decisions and project facts in what the user just wrote (memory/learn.ts; skips Shephrd's own [report]s).
+    if (input.prompt) learnFromMessage(ws.id, input.prompt, `agent:${ws.id}`);
     lines.push('</shephrd-context>');
     // The system prompt is fixed for the life of the process: a playbook edit since then goes in this turn's context.
     const playbook = playbookTurnBlock(this.playbookSeen, ws.id);
@@ -560,9 +563,9 @@ export class WorkspaceAgent {
         ),
         tool(
           'recall',
-          'Search local memory (requests, Session reports, PRs, plans, Session replies) for anything relevant. Use it before saying you don\'t know what happened.',
+          'Search local long-term memory (the user\'s preferences and decisions, project facts, delivered outcomes, requests, Session reports, PRs, plans, Session replies) for anything relevant: keyword and meaning, newer and more important first. Use it before saying you don\'t know what happened.',
           { query: z.string(), allWorkspaces: z.boolean().optional() },
-          async (a) => text(JSON.stringify(recall(a.query, a.allWorkspaces ? null : this.workspaceId, 10))),
+          async (a) => text(JSON.stringify(await recallAsync(a.query, a.allWorkspaces ? null : this.workspaceId, 10))),
         ),
         tool(
           'update_request',

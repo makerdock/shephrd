@@ -13,6 +13,7 @@ import { DECISION_LINE, OUTCOME_BRIEF, deliverNote, outcomeFooter } from './outc
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { type UnsavedFacts, describeUnsaved, previewFacts, summaryPrompt, withSummary } from '../tabs/close-preview.ts';
 import { getRequest, newRequest, remember, saveRequest } from './ledger.ts';
+import { sessionMemoryBlock } from '../memory/inject.ts';
 import { markActed, stillRunning } from './phase.ts';
 import { recordClosed, setWorktreeKept } from './archive.ts';
 import type { Activity } from './activity.ts';
@@ -227,7 +228,9 @@ export async function spawnSession(
   }
   if (branch) acceptOwnWorktreeTrust(tab.paneId, cwd);
   // Codex, OpenCode and Devin have no SessionStart hook telling them they are a Shephrd Project agent: the brief does.
-  deliverWhenReady(tab.paneId, `${rolePreamble(kind, ws.name)}${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`);
+  // Related earlier work from long-term memory (memory/inject.ts), never the request itself; '' when nothing clears the bar.
+  const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req!.id]).catch(() => '');
+  deliverWhenReady(tab.paneId, `${rolePreamble(kind, ws.name)}${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${memory}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`);
   req.prompt ??= opts.prompt;
   req.kind = opts.kind;
   req.outcome = outcome;
@@ -261,8 +264,9 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: s
   const req = existing ?? newRequest(ws.id, opts.request, opts.prompt);
   const branch = `${opts.kind === 'bug' ? 'fix' : 'feat'}/${slugify(opts.title)}-${req.id.slice(-4).toLowerCase().replace(/[^a-z0-9]/g, '0')}`;
   let out: Awaited<ReturnType<typeof spawnCloud>>;
+  const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
   try {
-    out = await spawnCloud({ ws, title: opts.title, kind: opts.kind, outcome, branch, base, repo, requestId: req.id, brief: `${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
+    out = await spawnCloud({ ws, title: opts.title, kind: opts.kind, outcome, branch, base, repo, requestId: req.id, brief: `${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
   } catch (err) {
     if (!existing) {
       req.status = 'cancelled';

@@ -14,6 +14,7 @@ import { asksUser, markDone, phaseOf, showsCards, stillRunning } from './phase.t
 import { closeSession, sendToSession, unsaved } from './sessions.ts';
 import { applyDecision, autoCloseReason, awaitingUser, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
 import { wasReopened } from './archive.ts';
+import { learnDecision, learnOutcome } from '../memory/learn.ts';
 import { artifactMedia, mediaUrl, mergeMedia, prBodyMedia, servablePath, type PrMedia } from '../media/media.ts';
 import { artifactDir, getArtifact } from '../artifacts/store.ts';
 import path from 'node:path';
@@ -337,6 +338,10 @@ export class Attention {
     const reason = autoCloseReason(outcome, req, prs, main);
     if (!reason) return;
     this.autoCloseTried.add(o.id);
+    // What a PR Session delivered, kept as a durable memory (a retry writes the same words, which `remember` dedupes).
+    if (outcome === 'pr' && prs.length) {
+      learnOutcome(o.workspaceId, req?.id ?? o.id, `Merged ${prs.map((p) => `PR #${p.number ?? '?'}${p.title ? ` "${p.title}"` : ''}`).join(', ')} from "${o.name}"`, req?.text ?? null);
+    }
     try {
       const out = await closeSession(this.fleet, o, {
         reason,
@@ -437,7 +442,7 @@ export class Attention {
     const r = item.chat && item.requestId ? getRequest(item.requestId) : null;
     if (r?.chat && pendingChat(r)) {
       if (r.chat.kind === 'answer') applyDecision(r, 'acknowledge', null);
-      else resolveDecision(r, mergeChoice(r.chat.choices));
+      else learnDecision(resolveDecision(r, mergeChoice(r.chat.choices)));
       saveRequest(r);
       this.emit({ type: 'request', request: r });
       const ref = `${pr.repo ?? ''}#${pr.number ?? ''}`;

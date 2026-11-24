@@ -9,7 +9,10 @@ import { withAcks } from '../transcripts/ack.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { Attention, prInfo } from './attention.ts';
-import { listRequests, memoriesOf, newRequest, recall, remember, requestForSession, saveRequest } from './ledger.ts';
+import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
+import { learnOutcome, learnPlaybookChange } from '../memory/learn.ts';
+import { startConsolidation } from '../memory/consolidate.ts';
+import { onPlaybookChange } from '../playbook/store.ts';
 import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes.ts';
 import { getArtifact } from '../artifacts/store.ts';
 import { publishAndAnnounce, publisherFor } from '../artifacts/routes.ts';
@@ -61,6 +64,9 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   fleet.sessionPhase = (o) => attention.phase(o);
   fleet.closedSessions = (id) => listClosed(id);
   fleet.scheduled = (id) => scheduledItems(id);
+  // Long-term memory: a playbook rule added is a standing preference, one removed is forgotten; upkeep every 6 h.
+  onPlaybookChange((_ws, change) => learnPlaybookChange(change));
+  startConsolidation();
   // Artifact quick actions (artifacts/actions.ts): here, because a tap may go to the Workspace agent.
   r.use(
     artifactActionRouter({
@@ -227,10 +233,10 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     res.json(listRequests(w.id, Number(req.query.limit ?? 50)));
   });
 
-  r.get('/recall', (req, res) => {
+  r.get('/recall', async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     const workspaceId = typeof req.query.workspaceId === 'string' ? req.query.workspaceId : null;
-    res.json(recall(q, workspaceId, Number(req.query.limit ?? 10)));
+    res.json(await recallAsync(q, workspaceId, Number(req.query.limit ?? 10)));
   });
 
   // ---- Needs you -----------------------------------------------------------------------------
@@ -647,6 +653,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         }
         applyDelivery(reqRec, d);
         saveRequest(reqRec);
+        // A durable memory of what came out of the request (memory/learn.ts).
+        learnOutcome(o.workspaceId, reqRec.id, `Delivered ${d.outcome} from "${o.name}"${d.artifactId ? ` (${d.artifactId})` : ''}${d.link ? ` ${d.link}` : ''}`, reqRec.text, d.summary);
         emit({ type: 'request', request: reqRec });
         attention.soon();
         delivered = ` Delivered ${d.outcome}${d.artifactId ? ` ${d.artifactId}` : ''}${d.link ? ` ${d.link}` : ''}${d.details ? ` (${d.details.slice(0, 200)})` : ''}${d.command ? `; the user must run: ${d.command.slice(0, 300)}` : ''}. It is on the user's "Needs you" card.`;
@@ -661,11 +669,11 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
   });
 
-  r.get('/mcp/recall', (req, res) => {
+  r.get('/mcp/recall', async (req, res) => {
     try {
       const pane = req.headers['x-shephrd-pane'];
       const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
-      res.json(recall(String(req.query.q ?? ''), caller.workspace.id, Number(req.query.limit ?? 8)));
+      res.json(await recallAsync(String(req.query.q ?? ''), caller.workspace.id, Number(req.query.limit ?? 8)));
     } catch (err) {
       res.status(err instanceof ScopeError ? err.status : 500).json({ error: (err as Error).message });
     }

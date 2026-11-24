@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { MemoryHit, RequestRecord } from '@shephrd/shared';
-import { redact } from '../redact.ts';
+import type { RequestRecord } from '@shephrd/shared';
+import { remember } from '../memory/memory.ts';
 import { db, parseJson } from '../store/db.ts';
 
 /**
@@ -9,7 +9,8 @@ import { db, parseJson } from '../store/db.ts';
  * - **Ledger**: every request you give the Workspace agent, the refined prompt it sent, the Session(s) it went to and
  *   the PRs that came out — linked both ways, so "which session did X" and "what was PR #424 for" are one lookup.
  * - **Memory**: an FTS5 index (BM25 ranking, porter stemming) over requests, session reports, PR titles, plans and the
- *   sessions' closing replies. Local, in `shephrd.db`; nothing leaves the Mac.
+ *   sessions' closing replies. Local, in `shephrd.db`; nothing leaves the Mac. It now lives in `memory/memory.ts`
+ *   (hybrid keyword + vector recall, recency and importance, dedupe; the `memory` table is created there).
  */
 
 db.exec(`
@@ -25,10 +26,6 @@ db.exec(`
     session_id TEXT NOT NULL,
     root TEXT NOT NULL,
     updated_at INTEGER NOT NULL
-  );
-  CREATE VIRTUAL TABLE IF NOT EXISTS memory USING fts5(
-    text, kind UNINDEXED, ref UNINDEXED, workspace_id UNINDEXED, ts UNINDEXED,
-    tokenize = 'porter unicode61'
   );
 `);
 
@@ -88,55 +85,9 @@ export function linkPr(r: RequestRecord, url: string, title: string | null): boo
   return true;
 }
 
-// ---- Memory (FTS5) ----------------------------------------------------------------------
-
-export function remember(e: { kind: MemoryHit['kind']; ref: string; workspaceId: string; text: string; ts?: number }) {
-  const text = redact(e.text.trim().slice(0, 8000));
-  if (!text) return;
-  db.prepare(`INSERT INTO memory (text, kind, ref, workspace_id, ts) VALUES (?, ?, ?, ?, ?)`).run(text, e.kind, e.ref, e.workspaceId, e.ts ?? Date.now());
-}
-
-/**
- * The memory entries of one kind about one ref (a Project's `report`s, say) in one Workspace since `since`, oldest
- * first. Exact column filters, no FTS match: the standups read a Project's own reports this way.
- */
-export function memoriesOf(kind: MemoryHit['kind'], ref: string, workspaceId: string, since: number, limit = 20): { text: string; ts: number }[] {
-  const rows = db
-    .prepare(`SELECT text, ts FROM memory WHERE kind = ? AND ref = ? AND workspace_id = ? AND ts >= ? ORDER BY ts DESC LIMIT ?`)
-    .all(kind, ref, workspaceId, since, limit) as { text: string; ts: number }[];
-  return rows.map((r) => ({ text: r.text, ts: Number(r.ts) })).reverse();
-}
-
-/** Turn free text into an FTS5 query: each word a prefix term, OR-ed, so phrasing doesn't have to match. */
-function ftsQuery(q: string): string | null {
-  const words = q.toLowerCase().match(/[\p{L}\p{N}_]{2,}/gu)?.slice(0, 16) ?? [];
-  return words.length ? words.map((w) => `"${w}"*`).join(' OR ') : null;
-}
-
-/**
- * Local recall: BM25 over the memory index, with a gentle recency boost (a week-old hit needs to match ~1.5× better
- * than today's). Scoped to one Workspace unless `workspaceId` is null.
- */
-export function recall(query: string, workspaceId: string | null, limit = 8): MemoryHit[] {
-  const match = ftsQuery(query);
-  if (!match) return [];
-  const rows = db
-    .prepare(
-      `SELECT text, kind, ref, workspace_id, ts, bm25(memory) AS rank FROM memory
-       WHERE memory MATCH ? ${workspaceId ? 'AND workspace_id = ?' : ''} ORDER BY rank LIMIT 50`,
-    )
-    .all(...(workspaceId ? [match, workspaceId] : [match])) as { text: string; kind: MemoryHit['kind']; ref: string; workspace_id: string; ts: number; rank: number }[];
-  const now = Date.now();
-  return rows
-    .map((r) => {
-      const days = Math.max(0, (now - Number(r.ts)) / 86_400_000);
-      // bm25() is lower-is-better (negative); flip it and damp by age.
-      const score = -r.rank / (1 + Math.log1p(days) * 0.25);
-      return { kind: r.kind, ref: r.ref, workspaceId: r.workspace_id, text: r.text.slice(0, 600), ts: Number(r.ts), score };
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit);
-}
+// ---- Memory ------------------------------------------------------------------------------
+// Moved to memory/memory.ts (hybrid recall, dedupe, consolidation); re-exported so existing imports keep working.
+export { memoriesOf, recall, recallAsync, remember } from '../memory/memory.ts';
 
 /**
  * The requests that came from the Workspace agent's chat (`RequestRecord.chat`: `answer_question`, `ask_decision`),
