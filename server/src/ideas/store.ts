@@ -23,6 +23,24 @@ export interface StoredItem {
   detail?: string | null;
   progress?: IdeaProgress | null;
   paneId?: string | null;
+  /** ms; when the current run was asked for (pipeline.ts): its output only counts when written after this. */
+  startedAt?: number | null;
+  /** ms; when its approval card opened. */
+  reviewAt?: number | null;
+  /** The brand item is waiting on your go-ahead for its image work (the card shows the estimate). */
+  gate?: boolean | null;
+  /** The screens item's optional mockups (Codex), which run after it was approved and never block it. */
+  mockups?: StoredMockups | null;
+}
+
+/** One mockups run: a Codex tab drawing `design/screens/<code>-<slug>.png` per screen of docs/SCREENS.md. */
+export interface StoredMockups {
+  paneId: string | null;
+  startedAt: number;
+  total: number;
+  /** Set once it ended: the gallery was published, or it stopped short (`IdeaItem.detail` says so). */
+  finished?: boolean;
+  artifactId?: string | null;
 }
 
 export interface StoredIdea {

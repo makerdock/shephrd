@@ -1353,6 +1353,9 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     /// A `blocked` card for an agent's `request_secret` (id `vault:<id>`): a secure paste field, saved with
     /// `POST /api/secrets/:id/answer`. The value goes into `secret.target` and never comes back on any wire.
     var secret: SecretRequest?
+    /// An idea card (no Workspace: `workspaceId` is "ideas", id `idea:<ideaId>:<item>`): its `options` are answered with
+    /// `POST /api/ideas/:id/answer {item, choice, note?}`; approve / request-changes / retry also via `/attention/outcome`.
+    var ideaId: String?
 
     /// A decision the Workspace agent asked for in chat: its buttons send a chat reply, not the approval route.
     var isChatDecision: Bool { chat?.isDecision == true }

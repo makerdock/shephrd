@@ -362,8 +362,50 @@ compiled into the iPhone app). Code: `server/src/ideas/`.
 | GET | `/ideas/:id/files/<path>` | An image (`png jpg jpeg gif webp svg`) or Markdown file inside the idea folder, with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox` and `nosniff`. 404 for `..`, `.`, a dotfile anywhere in the path, another type, or a real path outside the idea folder (symlinks out). Also on the LAN. |
 | POST | `/ideas/:id/agent` `StartIdeaAgentRequest` | Starts its planning agent (picking the idea up from its files) → `StartIdeaAgentResult` `{paneId, tabId, started}`; `started: false` when one is already running. `{restart: true}` closes the running tab and starts a fresh one. 503 when herdr is down. Also on the LAN. |
 | GET | `/ideas/:id/chat?limit=&before=` | `SessionChat` `{paneId, …ChannelContent}` of its planning agent (paged like `/agents/:paneId/content`); live through `messages` for `paneId`. 404 when no agent is running. Also on the LAN. |
-| POST | `/ideas/:id/messages` `{text, attachments?}` | A message to its planning agent; `attachments` from `/ideas/uploads`, one path per line after the text. 404 when no agent is running. Also on the LAN. |
+| POST | `/ideas/:id/messages` `{text, attachments?}` | A message to its planning agent; `attachments` from `/ideas/uploads`, one path per line after the text. A quick reply to one of the idea's cards answers it instead (`{ok, answered}`). 404 when no agent is running. Also on the LAN. |
 | POST | `/mcp/ideas` `NewIdeaRequest` | `start_idea_from_description` from an agent in a herdr pane (`X-Shephrd-Pane`, any known agent) → `{id, name, root, agentPaneId, agentError}`. The headless Workspace agent has the same tool. |
+
+### Ideas pipeline (the checklist) and idea cards
+
+`server/src/ideas/pipeline.ts` (+ `prompts.ts`, `estimate.ts`) works an idea's items in order — PRD → User flows →
+Screens → Logo & branding — each gated on your approval. An item is checked in IDEA.md only when its output exists
+**and** you approved it; each approved item's files and IDEA.md are then committed in the idea repo (on `main` only:
+`idea: <item> approved`). Item status: `working` while its agent runs, `review` while its card is open, `done` once
+approved, `failed` when its agent went away (Retry).
+
+- **PRD, flows, screens**: the planning agent is prompted to write the item's path (IDEA.md's, else `docs/PRD.md`,
+  `docs/FLOWS.md`, `docs/SCREENS.md`; screens as `## S01 — Name` sections, which Shephrd counts). A run starts from
+  `start` (or `POST /ideas/:id/pipeline`) or when the item before it is approved; a file the agent wrote on its own for
+  the next item is picked up too. Done = the file is over 300 bytes (SCREENS.md with at least one `## S…` heading),
+  written after the run was asked for, **and** the agent is idle. Then it is published as an artifact (workspace id
+  `ideas`, `IdeaItem.artifactId`) and its card opens: `Approve` (recommended) / `Redirect` (a note sent back; the item
+  reruns); Screens also `Approve + generate mockups` with the estimate.
+- **Mockups** (optional, after Screens): a Codex tab in the `Ideas` workspace (`codex --no-daemon -c
+  check_for_update_on_startup=false`, cwd the idea folder, stamped `shephrd_idea_job=<id>`, not `shephrd_idea`) draws
+  `design/screens/<S01>-<slug>.png` per screen with `$imagegen`; `IdeaItem.progress` counts real PNGs written since it
+  started. At the end `design/screens/index.html` is written and published (`kind: mockup`, becomes the item's
+  `artifactId`). It never blocks the checklist.
+- **Logo & branding**: first a go-ahead card with the estimate (`Start` / `Not now`), then a Codex tab writes
+  `design/brand/option-{1,2,3}/{brand.json,brand.md,logo.png}` (the prompt says to copy the image out of
+  `$CODEX_HOME/generated_images/…` to that exact path). Then a card with the 3 logos as `media` and the choices
+  `1: <name>`, `2: …`, `3: …`, `Re-roll` (+ Request changes = a free-text redirect). A pick writes
+  `design/brand/CHOSEN.md`, sets `brandChoice`, checks the item and closes the Codex tab.
+- **Estimate** (`IdeaEstimate`, `Idea.estimate`): images = 3 logos (+ N screens for mockups), 45 s each, ≈ $0.05/image
+  API-equivalent; `billing` is `chatgpt-plan` when `~/.codex/auth.json` has `auth_mode: "chatgpt"`, else `api-key`.
+  Cards show it as one line, e.g. "3 images · ~3 min · ChatGPT plan quota".
+- **Cards** are `AttentionItem`s that belong to no Workspace: `workspaceId: "ideas"`, `ideaId`, id
+  `idea:<ideaId>:<item>`, `kind: approval`, `options` = the choices. Pushed as SSE `{type: 'attention', workspaceId:
+  'ideas', items}` (so they notify like any card) and listed by `GET /attention/ideas`. `actions` `approve` /
+  `request-changes` / `retry` also work through `POST /attention/outcome` with the card id. A message to the idea's
+  agent in the card-reply format (`Re: <title> (approval idea:<id>:<item>) — <option label>`) answers the card instead.
+- **Restart**: state is IDEA.md + the `ideas` row; a run whose pane is still alive is watched again (never a second tab),
+  a planning agent that was restarted is followed to its new pane, a gone Codex tab fails the run (Retry).
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/attention/ideas` | The open idea cards, `AttentionItem[]` (newest first). Also on the LAN. |
+| POST | `/ideas/:id/answer` `{item, choice, note?}` | Your answer on an idea card → `{ok, item, status, sentTo}`. `item`: `prd` `flows` `screens` `brand`. `choice`: `start`, `approve`, `approve-mockups` (screens), `redirect` (`note` sent to the agent; required for brand), `1`/`2`/`3` (brand pick), `reroll`, `skip` (brand go-ahead), `retry` (a failed run). 400 for an unknown item/choice or a non-string note, 404 for no idea, 409 when the item's state doesn't allow it (out of order, not in review, already running). Also on the LAN. |
+| POST | `/ideas/:id/pipeline` | Starts the first item that isn't done (the brand item opens its go-ahead card) → as `/answer`. 409 when all are done. Also on the LAN. |
 
 ## Transcripts
 

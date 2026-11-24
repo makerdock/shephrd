@@ -670,6 +670,12 @@ export interface AttentionItem {
    * `POST /api/secrets/:id/answer`. The value goes straight into `target` and never comes back on any wire.
    */
   secret?: SecretRequest | null;
+  /**
+   * Set on an idea card (ideas/pipeline.ts), which belongs to no Workspace: `workspaceId` is then `"ideas"` and the id
+   * `idea:<ideaId>:<item>`. `options` are its choices, answered with `POST /api/ideas/:id/answer {item, choice, note?}`
+   * (`actions` approve / request-changes / retry also work through `POST /attention/outcome`).
+   */
+  ideaId?: string | null;
 }
 
 /**
