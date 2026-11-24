@@ -562,12 +562,14 @@ struct ChatNotice: Codable, Hashable, Sendable {
         guard let (tag, kind) = tags.first(where: { text.hasPrefix($0.0) }) else { return nil }
         let body = String(text.dropFirst(tag.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         let first = body.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? body
+        // A reminder's or `[shephrd]` prompt's title is its first line up to the colon ("Session health check").
+        let parts = first.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        let titled = parts.count == 2 && !parts[0].isEmpty
         switch kind {
         case .reminder:
-            return ChatNotice(kind: kind, summary: first, body: body, name: nil, tabId: nil, title: "Reminder")
+            return ChatNotice(kind: kind, summary: titled ? parts[1] : first, body: body, name: nil, tabId: nil, title: titled ? parts[0] : "Reminder")
         case .shephrd:
-            let title = first.split(separator: ":", maxSplits: 1).first.map(String.init) ?? first
-            return ChatNotice(kind: kind, summary: first, body: body, name: nil, tabId: nil, title: title)
+            return ChatNotice(kind: kind, summary: titled ? parts[1] : first, body: body, name: nil, tabId: nil, title: titled ? parts[0] : first)
         default:
             return ChatNotice(kind: kind, summary: first, body: body, name: nil, tabId: nil, title: nil)
         }

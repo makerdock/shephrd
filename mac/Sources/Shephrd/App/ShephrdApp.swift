@@ -38,6 +38,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-media"), i + 1 < args.count { MediaSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-decisions"), i + 1 < args.count { DecisionSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-replies"), i + 1 < args.count { ReplySnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-system-chips"), i + 1 < args.count { SystemChipSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-chat"), i + 2 < args.count { ChatSnapshot.renderAndExit(paneId: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-workspace"), i + 2 < args.count {
             WorkspaceSnapshot.renderAndExit(workspaceId: args[i + 1], to: args[i + 2], demo: args.contains("--demo"))

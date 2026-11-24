@@ -56,6 +56,7 @@ final class SystemChipTests: XCTestCase {
         XCTAssertEqual(chip?.kind, .compaction)
         XCTAssertEqual(chip?.body, text)
         XCTAssertEqual(SystemChip(user("s", "[shephrd] Scheduled run “QA”:\nRun it."))?.label, "Scheduled run “QA”")
+        XCTAssertEqual(SystemChip(user("h", "[reminder] Session health check: 2 changes"))?.label, "⏰ Reminder: Session health check")
         XCTAssertNil(SystemChip(user("u", "please continue")))
         XCTAssertNil(SystemChip(agent("a", "[report] quoted by the agent")))
     }

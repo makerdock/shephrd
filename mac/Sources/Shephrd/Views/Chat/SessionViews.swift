@@ -124,7 +124,13 @@ struct SessionChip: View {
 /// anything else as its whole text.
 struct SystemChipView: View {
     var chip: SystemChip
-    @State private var open = false
+    @State private var open: Bool
+
+    /// `open`: start opened (the `--render-system-chips` snapshot); the thread always starts it closed.
+    init(chip: SystemChip, open: Bool = false) {
+        self.chip = chip
+        _open = State(initialValue: open)
+    }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -155,11 +161,9 @@ struct SystemChipView: View {
                     case .reminder:
                         ForEach(chip.messages) { m in ReminderRow(message: m) }
                     case .compaction, .shephrd:
-                        ScrollView {
-                            MarkdownText(text: chip.body, size: 12.5, color: Theme.text)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxHeight: 360)
+                        // The whole text, in the thread's own scroll (a compaction summary runs long).
+                        MarkdownText(text: chip.body, size: 12.5, color: Theme.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .padding(12)
