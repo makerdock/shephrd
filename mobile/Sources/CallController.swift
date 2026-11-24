@@ -1,6 +1,8 @@
 import AVFoundation
+import CallKit
 import Foundation
 import Observation
+import UIKit
 
 /// One voice call with a Workspace's agent, from a standup card tap to its summary in the Workspace agent chat.
 ///
@@ -9,7 +11,18 @@ import Observation
 /// mac/Sources/Shephrd/Voice). Tools the model calls run on the Mac (`POST /api/calls/:id/tool`); when the call ends,
 /// however it ends, its transcript goes to `POST /api/calls/:id/end`, which posts the summary into the chat.
 ///
-/// An audio interruption (a phone call, Siri, an alarm) or a media-services reset ends the call cleanly with reason
+/// CallKit (`CallKitBridge`): the call is a system call (the green pill, the Dynamic Island, the lock-screen call UI,
+/// Recents). Mute and End, from the app's buttons as from the system's, go through CallKit actions, which the bridge
+/// performs by calling back in here, so the UIs agree and the end runs once. The system activates the audio session,
+/// so the engine runs in `.external` activation mode and starts on `didActivate`. A call that ends on its own (the
+/// server, the 30-min cap, an error) is reported to CallKit as ended. If CallKit refuses for a reason other than
+/// another call being up, the call runs in the app as before (no system UI).
+///
+/// Audio routing (`CallAudioRouter`): speaker by default (`EngineRealtimeAudio.preferSpeakerOverReceiver`), Bluetooth
+/// over HFP, the route button on the call screen, and the proximity sensor on only while the output is the built-in
+/// receiver (off on every exit path). A route change (AirPods out → the receiver) keeps the call going.
+///
+/// An audio interruption (Siri, an alarm, another app) or a media-services reset ends the call cleanly with reason
 /// `error`. Locking the phone does not: `UIBackgroundModes: audio` (project.yml) keeps the call running.
 @MainActor @Observable
 final class CallController: Identifiable {
@@ -37,44 +50,64 @@ final class CallController: Identifiable {
     private(set) var endNote: String?
     /// The demo call (`-callFixture`): no Mac, no key, no network.
     let isDemo: Bool
+    /// Whether this call goes through CallKit. Real calls do; the demo only with `-callFixture callkit`. Turns off when
+    /// CallKit refuses the call for a reason other than another call being up (the call then runs in the app).
+    private(set) var usesCallKit: Bool
 
     @ObservationIgnored private var client: LanClient?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     /// Set before ending the engine for an interruption, so `/end` hears `error` rather than `user`.
     @ObservationIgnored private var endReasonOverride: RealtimeCall.EndReason?
     @ObservationIgnored private var started = false
+    /// CallKit's `didActivate` came (possibly while the call was still being minted) and no `didDeactivate` since.
+    @ObservationIgnored private var audioActivated = false
+    /// An End was asked of CallKit and hasn't been performed yet: a second tap (or the screen closing) waits for it.
+    @ObservationIgnored private var endRequested = false
+    @ObservationIgnored private let router = CallAudioRouter()
 
     init(workspaceId: String, workspaceName: String, client: LanClient?) {
         self.workspaceId = workspaceId
         self.workspaceName = workspaceName
         self.client = client
         isDemo = false
+        usesCallKit = true
     }
 
-    private init(demo session: CallSession) {
+    private init(demo session: CallSession, callKit: Bool) {
         workspaceId = session.workspaceId
         workspaceName = session.workspaceName
         self.session = session
         isDemo = true
+        usesCallKit = callKit
     }
+
+    private var bridge: CallKitBridge { CallKitBridge.shared }
 
     // MARK: Start
 
     func start() async {
         guard !started else { return }
         started = true
-        if isDemo { startDemo(); return }
+        if isDemo {
+            if usesCallKit {
+                guard await startCallKit(), stage == .starting else { return }
+            }
+            startDemo()
+            return
+        }
         guard let client else { stage = .failed("Not connected to your Mac."); return }
 
         guard await Self.micAllowed() else {
             stage = .failed("Calls need the microphone. Turn it on in Settings → Shephrd → Microphone.")
             return
         }
+        // The system call UI shows "Calling…" while the Mac mints the call.
+        guard await startCallKit(), stage == .starting else { return }
         let session: CallSession
         do {
             session = try await client.startCall(workspaceId: workspaceId)
         } catch {
-            stage = .failed(Self.message(for: error))
+            failBeforeLive(Self.message(for: error))
             return
         }
         guard stage == .starting else {
@@ -83,12 +116,14 @@ final class CallController: Identifiable {
             return
         }
         guard let secret = session.clientSecret, let url = URL(string: session.url) else {
-            stage = .failed("The Mac couldn't start the call. Try again in a moment.")
+            failBeforeLive("The Mac couldn't start the call. Try again in a moment.")
             return
         }
         self.session = session
         workspaceName = session.workspaceName
-        let call = RealtimeCall(config: RealtimeCallConfig(url: url, clientSecret: secret, maxDuration: TimeInterval(session.maxDurationSec)))
+        let activation: RealtimeAudioActivation = usesCallKit ? .external : .immediate
+        let call = RealtimeCall(config: RealtimeCallConfig(url: url, clientSecret: secret, maxDuration: TimeInterval(session.maxDurationSec)),
+                                audio: EngineRealtimeAudio(activation: activation))
         let callId = session.id
         call.toolHandler = { name, arguments, toolCallId in
             await Self.runTool(client: client, callId: callId, request: CallToolRequest(callId: toolCallId, name: name, arguments: arguments))
@@ -107,19 +142,116 @@ final class CallController: Identifiable {
 
     private func run(_ call: RealtimeCall) {
         call.onEnded = { [weak self] reason in self?.ended(reason) }
+        if usesCallKit {
+            call.audioActivation = .external
+            call.onSessionStarted = { [weak self] in
+                guard let self, self.usesCallKit else { return }
+                self.bridge.reportConnected()
+            }
+        }
         self.call = call
         stage = .live
         observeAudioSession()
+        router.start()
         call.start()
+        if usesCallKit {
+            bridge.reportConnecting()
+            // CallKit may have activated the audio session while the call was being minted.
+            if audioActivated { call.audioSessionActivated() }
+        }
+    }
+
+    // MARK: CallKit
+
+    /// Configures the audio category, then asks CallKit for the call (`CXStartCallAction`, handle "Shephrd · <name>").
+    /// False when the call can't go on (the stage says why). When CallKit refuses for any reason but another call,
+    /// the call goes on without it.
+    private func startCallKit() async -> Bool {
+        guard usesCallKit else { return true }
+        // The category before the start action: CallKit activates the session with it. Never `setActive` here.
+        try? EngineRealtimeAudio.configureSession()
+        attachCallKit()
+        do {
+            try await bridge.requestStart(workspaceId: workspaceId, workspaceName: workspaceName)
+            return true
+        } catch {
+            bridge.clearHandlers()
+            if let code = (error as? CXErrorCodeRequestTransactionError)?.code,
+               code == .maximumCallGroupsReached || code == .callUUIDAlreadyExists {
+                stage = .failed("End your other call first, then try again.")
+                return false
+            }
+            usesCallKit = false
+            return true
+        }
+    }
+
+    /// The bridge's handlers: every CallKit action, from the app's buttons or the system's UI, lands here.
+    private func attachCallKit() {
+        bridge.onStart = { [weak self] in self?.stage == .starting }
+        bridge.onSetMuted = { [weak self] muted in self?.call?.setMuted(muted) }
+        bridge.onEnd = { [weak self] in self?.endNow() }
+        // Hold and resume arrive in #115: nil keeps the call unholdable and fails the action.
+        bridge.onSetHeld = nil
+        bridge.onActivate = { [weak self] in
+            guard let self else { return }
+            self.audioActivated = true
+            self.call?.audioSessionActivated()
+            self.router.update()
+        }
+        bridge.onDeactivate = { [weak self] in
+            guard let self else { return }
+            self.audioActivated = false
+            self.call?.audioSessionDeactivated()
+        }
+        bridge.onReset = { [weak self] in
+            guard let self else { return }
+            self.endReasonOverride = .error
+            self.endNote = "The call ended: the phone's calling service restarted."
+            self.endNow()
+        }
+    }
+
+    /// The mint (or the Mac) failed before the call went live: one plain line, and CallKit hears it failed.
+    private func failBeforeLive(_ message: String) {
+        stage = .failed(message)
+        if usesCallKit { bridge.reportEnded(.failed) }
     }
 
     // MARK: Controls
 
-    /// The End button (and leaving the screen while live).
+    /// The End button (and leaving the screen while live). With CallKit it asks for a `CXEndCallAction`, which the
+    /// bridge performs by calling `endNow()`; without (or if the request fails), it ends at once.
     func hangUp() {
+        guard stage == .live || stage == .starting else { return }
+        guard usesCallKit, bridge.callUUID != nil else { endNow(); return }
+        guard !endRequested else { return }
+        endRequested = true
+        Task { [weak self] in
+            let asked = await CallKitBridge.shared.requestEnd()
+            guard let self else { return }
+            self.endRequested = false
+            if !asked { self.endNow() }
+        }
+    }
+
+    /// The mute button. With CallKit it asks for a `CXSetMutedCallAction`, so the lock screen's mute agrees.
+    func setMuted(_ muted: Bool) {
+        guard let call else { return }
+        guard usesCallKit, bridge.callUUID != nil else { call.setMuted(muted); return }
+        Task { [weak self] in
+            let asked = await CallKitBridge.shared.requestMute(muted)
+            if !asked { self?.call?.setMuted(muted) }
+        }
+    }
+
+    /// Ends the call now (CallKit's end action, or the End button without CallKit). Idempotent.
+    private func endNow() {
         switch stage {
         case .live: call?.end()
-        case .starting: stage = .ended(summaryPosted: false)   // never connected: nothing to post
+        case .starting:
+            stage = .ended(summaryPosted: false)   // never connected: nothing to post
+            if usesCallKit { bridge.reportEnded(.remoteEnded); bridge.clearHandlers() }
         default: break
         }
     }
@@ -128,7 +260,13 @@ final class CallController: Identifiable {
 
     private func ended(_ reason: RealtimeCall.EndReason) {
         removeObservers()
+        router.stop()
         let reason = endReasonOverride ?? reason
+        if usesCallKit {
+            // A no-op when the end came through CallKit (`CXEndCallAction`): the bridge already forgot the call.
+            bridge.reportEnded(reason == .error ? .failed : .remoteEnded)
+            bridge.clearHandlers()
+        }
         let failure: String? = {
             if case .failed(let message) = call?.phase { return message }
             return nil
@@ -211,7 +349,9 @@ final class CallController: Identifiable {
     // MARK: Demo
 
     /// `-callFixture`: the call screen on a scripted call (`RealtimeCall.demo()`) and a fixture session, no key or Mac.
-    static func demo() -> CallController {
+    /// `callKit` (`-callFixture callkit`): the same call through CallKit (the system call UI, mute and end through
+    /// CallKit actions, the fake audio started on `didActivate`), for device QA.
+    static func demo(callKit: Bool = false) -> CallController {
         let now = Date().timeIntervalSince1970 * 1000
         let session = CallSession(
             id: "call_fixture", workspaceId: "ws_fixture", workspaceName: "capacitr-app", provider: "openai",
@@ -221,7 +361,7 @@ final class CallController: Identifiable {
                 needsYou: [CallRailItem(id: "att_1", title: "Approve the Share links PR merge", detail: "Share links · PR #412")],
                 prs: [StandupPr(url: "https://github.com/example/app/pull/412", number: 412, state: "open", checks: "passing"),
                       StandupPr(url: "https://github.com/example/app/pull/409", number: 409, state: "draft", checks: "pending")]))
-        return CallController(demo: session)
+        return CallController(demo: session, callKit: callKit)
     }
 
     /// `-callFixture noKey`: the screen a `no-key` answer leaves.
@@ -230,5 +370,38 @@ final class CallController: Identifiable {
         c.started = true
         c.stage = .failed(noKeyMessage)
         return c
+    }
+}
+
+/// The call's audio route on the iPhone: the proximity sensor is on only while the output is the built-in receiver
+/// (the phone at your ear), and off on the speaker, a headset or AirPods, and on every exit path (`stop`). A route
+/// change (AirPods out → the receiver, the route picker, a headset in) only updates it: the call keeps going (the
+/// engine rebuilds itself on `AVAudioEngineConfigurationChange`).
+@MainActor
+final class CallAudioRouter {
+    private var observer: NSObjectProtocol?
+
+    func start() {
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.update() }
+        }
+        update()
+    }
+
+    /// Whether the current output is the built-in receiver.
+    static var onReceiver: Bool {
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInReceiver }
+    }
+
+    func update() {
+        guard observer != nil else { return }
+        UIDevice.current.isProximityMonitoringEnabled = Self.onReceiver
+    }
+
+    func stop() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        UIDevice.current.isProximityMonitoringEnabled = false
     }
 }
