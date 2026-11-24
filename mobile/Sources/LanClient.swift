@@ -75,6 +75,9 @@ final class LanClient: @unchecked Sendable {
 
     func me() async throws -> LanMe { try await send(LanMe.self, "GET", "api/lan/me") }
 
+    /// `POST /api/lan/push`: this phone's APNs token and mute switch (only what is set changes).
+    func push(_ body: LanPushRequest) async throws -> LanPush { try await send(LanPush.self, "POST", "api/lan/push", body: body) }
+
     func state() async throws -> FleetState { try await send(FleetState.self, "GET", "api/state") }
 
     func workspaceAgent(_ workspaceId: String) async throws -> WorkspaceAgentContent {

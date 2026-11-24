@@ -39,8 +39,12 @@ final class MobileStore {
     /// A `GET /api/standups` is in flight.
     private(set) var loadingStandups = false
 
-    private var client: LanClient?
+    private(set) var client: LanClient?
     private var stream: Task<Void, Never>?
+    /// This phone's APNs token (Push.swift), once iOS hands it over; sent to the Mac on every (re)connect.
+    @ObservationIgnored var deviceToken: String?
+    /// This phone's push settings on the Mac (`POST /api/lan/push`): nil until registered. ⋯ → Notifications.
+    var push: LanPush?
 
     init() {
         if let saved = ConnectionStore.load() {
@@ -85,6 +89,7 @@ final class MobileStore {
         replySeed = [:]
         artifacts = [:]
         viewingArtifact = nil
+        push = nil
         live = false
     }
 
@@ -104,6 +109,8 @@ final class MobileStore {
                     self?.error = nil
                     // Every (re)connect re-reads "Needs you": `attention` events only say what changed while the stream was up.
                     self?.loadAttention(s.workspaces.map(\.id))
+                    // The Mac may have forgotten the token (a new pairing, a dead token): tell it again.
+                    Task { await self?.registerPush() }
                     for try await ev in client.events() {
                         self?.live = true
                         delay = 1
@@ -128,7 +135,7 @@ final class MobileStore {
     /// Shows a request's failure, except a cancellation. A `.task(id:)` is cancelled whenever its view goes away (a page
     /// swiped off the lazy pager, a tab switched), and that is not a problem with the Mac: stored as `error`, it showed
     /// "cancelled" under every project's Chat / Todo / Artifacts switch until the stream next reconnected.
-    private func fail(_ error: Error) {
+    func fail(_ error: Error) {
         if Self.isCancellation(error) { return }
         self.error = error.localizedDescription
     }
@@ -221,6 +228,12 @@ final class MobileStore {
                 if let items { self?.attention[id] = items }
             }
         }
+    }
+
+    /// Reads one Workspace's feed now and waits for it (a tapped notification's card).
+    func loadAttentionNow(_ id: String) async {
+        guard let client, let items = try? await client.attention(id) else { return }
+        attention[id] = items
     }
 
     /// A delivered plan/ops/answer card's decision (`POST /api/attention/outcome`, on the LAN allowlist): Approve /

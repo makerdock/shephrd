@@ -11,7 +11,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 |---|---|---|
 | GET | `/state` | `FleetState`. `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. Each Workspace carries `scheduled: ScheduledItems` (its active reminders and routines, see "Scheduled" below; always present, empty by default), so the app gets it live with every `state` event. A Workspace with a repo folder also carries `logo?: WorkspaceLogo` (see `/workspaces/:id/logo`). |
 | GET | `/audit` | Coverage: `{ok, herdr, shown, missing[{paneId, reason}], notes[], transcripts{paneId: ok\|pending\|missing\|terminal}}`; every herdr agent placed or explained. |
-| GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `state-patch`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). `standups` `{workspaceId, standups}` replaces one Workspace's standup cards after a rewrite. `state-patch` `{workspaces: WorkspacePatch[], updatedAt}`: only Workspaces' fields changed (same Workspaces, same order, same herdr and Laya fields), so each `WorkspacePatch` `{id, …fields}` carries just its top-level fields that changed, replaced whole (`null` = the field went away, absent = unchanged); apply it to the last `state`. Anything else changing sends a whole `state`, and so does the first change after 5 minutes, as a resync point (`server/src/state-patch.ts`). `messages` carries only messages that are new or changed since the last event (a message's `ack` changing re-sends it), never the whole thread again. |
+| GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `state-patch`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). `standups` `{workspaceId, standups}` replaces one Workspace's standup cards after a rewrite. `notify` `{notification: AttentionNotification}` is sent once per new Needs-you card (see "Needs-you notifications"). `state-patch` `{workspaces: WorkspacePatch[], updatedAt}`: only Workspaces' fields changed (same Workspaces, same order, same herdr and Laya fields), so each `WorkspacePatch` `{id, …fields}` carries just its top-level fields that changed, replaced whole (`null` = the field went away, absent = unchanged); apply it to the last `state`. Anything else changing sends a whole `state`, and so does the first change after 5 minutes, as a resync point (`server/src/state-patch.ts`). `messages` carries only messages that are new or changed since the last event (a message's `ack` changing re-sends it), never the whole thread again. |
 
 ## Agents (any level: Workspace agent, Project agent, Worker)
 
@@ -239,7 +239,32 @@ the block), ≤ 500 rows and ≤ 30 columns per table (cut, with a note), string
 ## Deep links
 
 The Mac app handles `shephrd://workspace/<id>`, `shephrd://orchestrator/<tabId>`, `shephrd://agent/<paneId>`,
-`shephrd://alignment/<id>`, `shephrd://meeting/<id>` and `shephrd://artifact/<id>` (opens the in-app viewer). The herdr plugin's "open" action uses `shephrd://orchestrator/<focused tab>`.
+`shephrd://alignment/<id>`, `shephrd://meeting/<id>`, `shephrd://artifact/<id>` (opens the in-app viewer) and
+`shephrd://attention?id=<cardId>&workspace=<id>` (a Needs-you card on top of its Workspace agent tab; a notification click). The herdr plugin's "open" action uses `shephrd://orchestrator/<focused tab>`.
+
+## Needs-you notifications
+
+`server/src/notify/`. Every SSE `attention` list goes through the `Notifier` (`notifier.ts`), which keeps the card ids it
+has seen per Workspace and makes one `AttentionNotification` `{cardId, workspaceId, kind, title, body, orchestratorId,
+at}` per **new** card id: never for a re-render of the same card, never for the cards in a Workspace's first list after
+the server starts (they already existed), and not for a card that went away and came back within 3 minutes (a blocked
+card hidden while its Session works for a moment). A grouped answer card counts each answer in it by its own id, so
+folding or unfolding answers never notifies twice. `title` is the kind and a short subject ("Decision · Postgres or
+SQLite?", "PR ready · Review …", "Blocked · …"), `body` one line. Each one goes out twice:
+
+- **Mac:** SSE `notify` `{notification}`. The app posts it with `UNUserNotificationCenter` (a banner even in front);
+  clicking it opens `shephrd://attention?id=<cardId>&workspace=<id>`. Settings → General → "Notify me when something
+  needs me" mutes that Mac. The app asks for permission on first run (only in the bundled `build/Shephrd.app`).
+- **iPhone:** an APNs push to every paired device that registered a token (`POST /api/lan/push`), isn't muted, revoked
+  or expired. Payload `{aps: {alert: {title, body}, sound, thread-id: workspaceId}, cardId, workspaceId}`,
+  `apns-collapse-id` = the card id (hashed past 64 bytes). A `BadDeviceToken` is retried once on the other gateway (and
+  the device's gateway updated); a dead token (410, `Unregistered`, `BadDeviceToken` on both) is forgotten.
+
+**APNs key.** An APNs auth key (developer.apple.com → Keys → + → Apple Push Notifications service; not the App Store
+Connect API key) in `<dataDir>/apns.json` `{"keyPath": "/abs/AuthKey_XXXXXXXXXX.p8", "keyId": "XXXXXXXXXX", "teamId":
+"Y3W79DFARC"}` (optional `"topic"`, default `app.shephrd.mobile`), or `SHEPHRD_APNS_KEY_PATH` / `_KEY_ID` / `_TEAM_ID` /
+`_TOPIC`. Never in the repo. Without it nothing is pushed and `LanPush.configured` is false. The provider JWT (ES256) is
+cached 45 minutes; the key itself is never logged, and failures log the device id and APNs' reason only.
 
 ## Closed Projects and Sessions (closing is reversible)
 
@@ -433,7 +458,8 @@ and reports `tls: false`.
 | GET | `/api/workspaces/:id/logo` | The Workspace's logo PNG (the row icon in the phone's Workspace list) |
 | GET | `/api/artifacts?workspace=` | `Artifact[]` |
 | GET | `/api/artifacts/:id` and `/api/artifacts/:id/<file>` | An artifact's page and files, under its CSP. The file part is plain segments only: no `.`/`..`, no dotfile, no encoded `.`, `/` or `\` (else 404 before the API). |
-| GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt}` for the calling token |
+| GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt, push}` for the calling token |
+| POST | `/api/lan/push` `LanPushRequest` `{token?, environment?, muted?}` | LAN only, answered by the LAN app (never the API router), about the calling device only: its APNs device token (hex; `null` forgets it), which gateway it is for (`sandbox` / `production`), and its mute switch. Only the fields sent change. → `LanPush` `{registered, muted, configured}`; 400 on a malformed field. A token another pairing of the same phone had moves to this one. |
 | GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
 | POST | `/api/workspaces` `{root}` | Opens a Workspace on an existing git repo under home (checks above; never clones or creates) |
 | GET | `/api/workspaces/:id/attention` | "Needs you" for one Workspace: `AttentionItem[]` (404 for an unknown id). Live through the SSE `attention` event. Its writes (`/api/attention/dismiss`, `/api/attention/merge`, answering a prompt) are not on the LAN. |
@@ -441,9 +467,9 @@ and reports `tls: false`.
 | GET | `/api/media?path=` | A local image or video, under the same rule as on localhost (data dir or `/tmp/claude-*` only). Read-only. |
 | GET | `/api/standups[?workspaceId=]` | The agents' standups (`Standup[]`, the Overview page). Read-only; live through the SSE `standups` event. |
 
-The three writes are a message to the Workspace agent, opening a Workspace on a repo that already exists under the
-Mac user's home, and a decision on a delivered outcome (which passes the user's note to its Session, as a chat message
-would). Not on the LAN: closing, merging, discarding, spawning Sessions, typing into agents, keys, approvals, the
+The four writes are a message to the Workspace agent, opening a Workspace on a repo that already exists under the
+Mac user's home, a decision on a delivered outcome (which passes the user's note to its Session, as a chat message
+would), and the calling device's own push settings. Not on the LAN: closing, merging, discarding, spawning Sessions, typing into agents, keys, approvals, the
 playbook, the PA, MCP routes (publishing artifacts included), and every `/api/lan` management route below.
 
 **Pairing.** `POST /lan/pair` `LanPairRequest` `{code, deviceName}` → `LanPairResponse` `{token, deviceId, expiresAt}`; a

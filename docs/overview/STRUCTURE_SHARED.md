@@ -51,7 +51,8 @@ runtime code. The Swift mirror is `mac/…/Models/RichUI.swift`, with `Ui`-prefi
 
 Phone access over the same Wi-Fi (docs/API.md "Phone access (LAN)"), re-exported from `index.ts`: `LanStatus` (`GET /api/lan`,
 localhost only), `LanDevice`, `LanPairing` (`code`, `expiresAt`, `link`: the QR code's `shephrd-mobile://pair?url&code&fp`),
-`LanSettingsRequest`, `LanPairRequest` / `LanPairResponse` (`POST /lan/pair` on the LAN listener), `LanMe`. The Swift mirror is
+`LanSettingsRequest`, `LanPairRequest` / `LanPairResponse` (`POST /lan/pair` on the LAN listener), `LanMe` (with `push`),
+`LanPushRequest` / `LanPush` (`POST /api/lan/push`: the device's APNs token, gateway and mute switch). The Swift mirror is
 `mac/…/Models/Lan.swift`, compiled into both the Mac app and the iOS app.
 
 ## shephrd.ts
@@ -136,3 +137,7 @@ HTML artifacts (docs/API.md "Artifacts"), re-exported from `index.ts`: `Artifact
 `publish_artifact` body: `path` or `content`, `title`, `kind?`, `format?`, `summary?`, `id?` to republish, `cwd?`) and
 `PublishArtifactResult`. `ShephrdEvent` gained `artifact` `{artifact}`. Swift mirrors (`Artifact`, `ArtifactKind`,
 `ArtifactFormat`, `ServerEvent.artifact`) are in `mac/…/Models/Wire.swift`, also compiled into `mobile/`.
+
+Needs-you notifications (docs/API.md "Needs-you notifications"): `AttentionNotification` (`cardId`, `workspaceId`, `kind`,
+`title`, `body`, `orchestratorId`, `at`) in `shephrd.ts`, and `ShephrdEvent` gained `notify` `{notification}`. Swift
+mirrors: `AttentionNotification` and `ServerEvent.notify` in `Wire.swift`; `LanPush` / `LanPushRequest` in `Lan.swift`.

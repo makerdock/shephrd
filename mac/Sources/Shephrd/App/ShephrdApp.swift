@@ -136,9 +136,10 @@ struct ShephrdApp: App {
     }
 }
 
-/// Settings (⌘,): the editor file links open in, and phone access over the same Wi-Fi.
+/// Settings (⌘,): the editor file links open in, this Mac's Needs-you notifications, and phone access over the same Wi-Fi.
 struct SettingsView: View {
     @AppStorage("editor") private var editor = Links.Editor.auto.rawValue
+    @AppStorage(MacNotifications.mutedKey) private var notificationsMuted = false
 
     var body: some View {
         TabView {
@@ -146,6 +147,9 @@ struct SettingsView: View {
                 Picker("Open file links in", selection: $editor) {
                     ForEach(Links.Editor.allCases) { e in Text(e.label).tag(e.rawValue) }
                 }
+                // This Mac only: the phone has its own switch (and the server stops pushing to it while it is off).
+                Toggle("Notify me when something needs me", isOn: Binding(get: { !notificationsMuted }, set: { notificationsMuted = !$0 }))
+                    .help("A notification for each new Needs-you card: a decision, an answer, a PR or plan ready, a blocked Session.")
             }
             .padding(20)
             .frame(width: 420)
@@ -161,6 +165,8 @@ struct SettingsView: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        // Needs-you notifications: become their delegate before a click that launched the app is delivered.
+        MacNotifications.shared.install()
         // `SHEPHRD_NO_ACTIVATE=1`: open the window without taking focus (measurement and screenshot runs while you work).
         if ProcessInfo.processInfo.environment["SHEPHRD_NO_ACTIVATE"] != "1" { NSApp.activate(ignoringOtherApps: true) }
         applyWindowSize()

@@ -246,12 +246,30 @@ index.ts ── apiRouter(fleet) ─┬── localhost app: localOnly (guard.ts
 
 | File | Purpose |
 |---|---|
-| `src/lan/app.ts` | `createLanApp({api, devices, pairing, host})`: the LAN listener's Express app and its own guard, in order: Host must be the bound IP, any Origin and every preflight refused, `POST /lan/pair` (rate-limited 5/min per address, 20/min overall), Bearer token (401 before routing), `LAN_ALLOWLIST` (exact, case-sensitive; else 404), then the shared API router. `GET /api/lan/me`. `endDevice(id)` ends a revoked device's open responses (its SSE stream). `isAllowed(method, path)`. |
-| `src/lan/devices.ts` | `LanDevices` (table `lan_devices`): `issue(name)` → `{device, token}` where the token is `<id>.<secret>` and only sha256(secret) is stored; `verify(token)` (constant-time, expired/revoked → null, `lastSeenAt` written at most once a minute); `revoke`, `list`, `get`. Takes the `DatabaseSync` and a clock, so tests use `:memory:`. TTL 30 days, `SHEPHRD_LAN_TOKEN_DAYS`. |
+| `src/lan/app.ts` | `createLanApp({api, devices, pairing, host})`: the LAN listener's Express app and its own guard, in order: Host must be the bound IP, any Origin and every preflight refused, `POST /lan/pair` (rate-limited 5/min per address, 20/min overall), Bearer token (401 before routing), `LAN_ALLOWLIST` (exact, case-sensitive; else 404), then the shared API router. `GET /api/lan/me` (with the device's `push`) and `POST /api/lan/push` (the calling device's APNs token, gateway and mute switch; handled here, never by the API router). `endDevice(id)` ends a revoked device's open responses (its SSE stream). `isAllowed(method, path)`. |
+| `src/lan/devices.ts` | `LanDevices` (table `lan_devices`): `issue(name)` → `{device, token}` where the token is `<id>.<secret>` and only sha256(secret) is stored; `verify(token)` (constant-time, expired/revoked → null, `lastSeenAt` written at most once a minute); `revoke`, `list`, `get`. Push columns (`push_token`, `push_env`, `push_muted`, added to older tables): `setPush` (a token moves off another pairing that had it), `push(id)`, `pushTargets()` (registered, unmuted, live devices). Takes the `DatabaseSync` and a clock, so tests use `:memory:`. TTL 30 days, `SHEPHRD_LAN_TOKEN_DAYS`. |
 | `src/lan/pairing.ts` | `Pairing`: one open 10-character Crockford base32 code at a time (5 min, single use, burnt after 10 wrong guesses, hash compared in constant time). `normalizeCode`, `formatCode`. `RateLimiter` (fixed window). |
 | `src/lan/listener.ts` | `LanListener`: the lifecycle. `init()` (starts if `<dataDir>/lan/settings.json` says enabled or `SHEPHRD_LAN=1`), `setEnabled(on)` (persisted; serialized so on/off/on can't leave two servers; off closes every connection), `startPairing()`, `revoke(id)`, `status()` → `LanStatus`. `detectLanHost()` (`SHEPHRD_LAN_HOST` if it is one of this Mac's non-internal IPv4 addresses, else en0's private IPv4, else the first private one; never a wildcard or loopback), `lanPort()`. Certificate: `/usr/bin/openssl req -x509 -newkey rsa:2048` once into `<dataDir>/lan/` (RSA because LibreSSL writes EC keys with explicit curve parameters, which Apple's TLS refuses); falls back to HTTP if that fails. |
 | `src/lan/routes.ts` | `lanRouter(lan)`: `/api/lan` management (status, on/off, pairing, revoke), mounted on the localhost app only. |
 | `src/lan/lan.test.ts` | 401 on every route without a token (GETs too), allowlist (the read-only "Needs you" feed per Workspace is allowed, its dismiss/merge are not; `GET /api/standups` is allowed, nothing else under it; every non-listed route of the real API → 404 and never reaches it, case and trailing tricks included), Host/Origin/preflight, pairing (once, wrong code, expiry, burn after 10, rate limit 429), token hash-only storage, revoke (ends the SSE stream), expiry, bind address detection, and the localhost guard unchanged (LAN Host refused, `X-Shephrd` still required, a Bearer token is no substitute). |
+
+## Needs-you notifications (notify/)
+
+One notification per new Needs-you card, to the Mac (SSE `notify`) and paired iPhones (APNs). Rules and config:
+docs/API.md "Needs-you notifications". `attention.ts` is untouched: `wire.ts` listens to the `attention` events it emits.
+
+```
+attention.ts ──emit attention {workspaceId, items}──▶ fleet 'event' ──▶ Notifier.observe (new card ids only)
+   ──▶ fleet 'event' {type: notify}  ──SSE──▶ Mac app (UNUserNotificationCenter)
+   └─▶ LanDevices.pushTargets() ──▶ Apns.send (HTTP/2, ES256 JWT from <dataDir>/apns.json's .p8) ──▶ iPhone
+```
+
+| File | Purpose |
+|---|---|
+| `src/notify/notifier.ts` | `Notifier.observe(workspaceId, items)` → `AttentionNotification[]`: per Workspace, the card ids present and those gone less than `NOTIFY_GRACE_MS` (3 min) ago; a Workspace's first list is taken silently. `cardsOf(item)` (a grouped answer card is one per answer, by its own id), `kindLabel` (a chat `ask_decision` approval is "Decision"). Clock and grace injectable. |
+| `src/notify/apns.ts` | `Apns`: `send(token, env, payload, {collapseId})` → `{ok, status, reason}` (never throws), one HTTP/2 session per gateway (`unref`'d), provider JWT cached 45 min and dropped on a 403. `apnsConfig()` (`<dataDir>/apns.json` or `SHEPHRD_APNS_*`), `providerToken` (ES256, `ieee-p1363`), `collapseId` (≤ 64 bytes), `deadToken`. Never logs the key. |
+| `src/notify/wire.ts` | `wireNotifications(fleet, devices, apns)` (called from `index.ts` with the LAN listener's `devices`): emits `notify` and pushes each new card to every target; `BadDeviceToken` is retried on the other gateway once, dead tokens are forgotten. `apnsPayload(n)`. |
+| `src/notify/notify.test.ts` | Dedupe (first list silent, re-renders, duplicates, per Workspace, the grace period, grouped answers folded and unfolded), titles and bodies, the payload's card id, JWT signature verification, collapse ids, unconfigured APNs, push targets (mute, revoke, expiry, a token moving pairings), and the `notify` event wiring. |
 
 ## Files (fleet engine, from Fleet HQ)
 

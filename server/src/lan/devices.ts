@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { LanDevice } from '@shephrd/shared';
+import type { ApnsEnvironment } from '../notify/apns.ts';
 
 /**
  * Paired phones and their bearer tokens. A token is `<deviceId>.<secret>`; only sha256(secret) is stored, and it is
@@ -20,7 +21,13 @@ type Row = {
   last_seen_at: number | null;
   expires_at: number;
   revoked_at: number | null;
+  push_token: string | null;
+  push_env: string | null;
+  push_muted: number | null;
 };
+
+/** A device that should get pushes: paired, not revoked or expired, registered, not muted. */
+export type PushTarget = { deviceId: string; token: string; environment: ApnsEnvironment };
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest();
 
@@ -47,6 +54,11 @@ export class LanDevices {
       expires_at INTEGER NOT NULL,
       revoked_at INTEGER
     )`);
+    // Push notifications (notify/): the APNs token the phone registered and its mute switch. Added to older tables.
+    const cols = new Set((db.prepare(`PRAGMA table_info(lan_devices)`).all() as { name: string }[]).map((c) => c.name));
+    if (!cols.has('push_token')) db.exec(`ALTER TABLE lan_devices ADD COLUMN push_token TEXT`);
+    if (!cols.has('push_env')) db.exec(`ALTER TABLE lan_devices ADD COLUMN push_env TEXT`);
+    if (!cols.has('push_muted')) db.exec(`ALTER TABLE lan_devices ADD COLUMN push_muted INTEGER NOT NULL DEFAULT 0`);
   }
 
   /** A new device and its token. The token is returned once and never stored. */
@@ -98,6 +110,31 @@ export class LanDevices {
   list(): LanDevice[] {
     const rows = this.db.prepare(`SELECT * FROM lan_devices ORDER BY created_at DESC`).all() as unknown as Row[];
     return rows.map(toDevice);
+  }
+
+  /** Changes only what is given: `token: null` forgets the token. */
+  setPush(id: string, p: { token?: string | null; environment?: ApnsEnvironment; muted?: boolean }): void {
+    if (p.token !== undefined) {
+      // A token belongs to one phone: if another (older) pairing of the same phone had it, it stops getting pushes.
+      if (p.token) this.db.prepare(`UPDATE lan_devices SET push_token = NULL WHERE push_token = ? AND id != ?`).run(p.token, id);
+      this.db.prepare(`UPDATE lan_devices SET push_token = ? WHERE id = ?`).run(p.token, id);
+    }
+    if (p.environment !== undefined) this.db.prepare(`UPDATE lan_devices SET push_env = ? WHERE id = ?`).run(p.environment, id);
+    if (p.muted !== undefined) this.db.prepare(`UPDATE lan_devices SET push_muted = ? WHERE id = ?`).run(p.muted ? 1 : 0, id);
+  }
+
+  push(id: string): { registered: boolean; muted: boolean } {
+    const row = this.row(id);
+    return { registered: !!row?.push_token, muted: !!row?.push_muted };
+  }
+
+  /** Every device a push goes to now. */
+  pushTargets(): PushTarget[] {
+    const at = this.now();
+    const rows = this.db
+      .prepare(`SELECT * FROM lan_devices WHERE push_token IS NOT NULL AND push_muted = 0 AND revoked_at IS NULL AND expires_at > ?`)
+      .all(at) as unknown as Row[];
+    return rows.map((r) => ({ deviceId: r.id, token: r.push_token!, environment: r.push_env === 'sandbox' ? 'sandbox' : 'production' }));
   }
 
   private row(id: string): Row | undefined {

@@ -79,12 +79,12 @@ export class LanListener {
   /** Serializes start/stop so a quick on-off-on can't leave two listeners. */
   private chain: Promise<unknown> = Promise.resolve();
 
-  constructor(opts: { api: RequestHandler; db: DatabaseSync; dir: string; localPort: number }) {
+  constructor(opts: { api: RequestHandler; db: DatabaseSync; dir: string; localPort: number; pushConfigured?: () => boolean }) {
     this.dir = opts.dir;
     this.localPort = opts.localPort;
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     this.devices = new LanDevices(opts.db);
-    this.lanApp = createLanApp({ api: opts.api, devices: this.devices, pairing: this.pairing, host: () => (this.server ? this.host : null) });
+    this.lanApp = createLanApp({ api: opts.api, devices: this.devices, pairing: this.pairing, host: () => (this.server ? this.host : null), pushConfigured: opts.pushConfigured });
     this.enabled = process.env.SHEPHRD_LAN === '1' || this.readSettings().enabled === true;
   }
 
