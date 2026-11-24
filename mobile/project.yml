@@ -51,6 +51,10 @@ targets:
       - path: ../mac/Sources/Shephrd/Networking/Pinning.swift
       - path: ../mac/Sources/Shephrd/Models/Composio.swift
         group: Shared
+      # The composer's send rules: clear on send, Return sends, a failed send's words back (Foundation only; tested in
+      # the Mac's test target).
+      - path: ../mac/Sources/Shephrd/Models/ComposerSend.swift
+        group: Shared
       # Where a tapped notification lands (Foundation only; tested in the Mac's test target).
       - path: ../mac/Sources/Shephrd/Models/CardFocus.swift
         group: Shared

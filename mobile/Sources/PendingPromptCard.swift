@@ -179,7 +179,14 @@ struct PendingPromptCard: View {
                 .font(.subheadline).lineLimit(1...4)
                 .submitLabel(single ? .send : .done)
                 .onSubmit { if single { sendText(i) } }
-                .onChange(of: texts[i]) { _, typed in if !typed.isEmpty { picks[i] = nil } }
+                .onChange(of: texts[i]) { old, typed in
+                    // A multi-line field types a newline on Return and never calls `onSubmit`: Return at the end sends.
+                    if single, ComposerSend.returnSends(old: old, new: typed) {
+                        texts[i] = old
+                        return sendText(i)
+                    }
+                    if !typed.isEmpty { picks[i] = nil }
+                }
             if single {
                 Button { sendText(i) } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }
                     .disabled(texts[i].trimmingCharacters(in: .whitespaces).isEmpty)

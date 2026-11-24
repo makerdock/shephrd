@@ -1,0 +1,34 @@
+import SwiftUI
+
+/// A failed send, above the field it came from (the chat composer, "Jot an idea…"): the words are already back in the
+/// field (`ComposerSend.restored`), so this is one small line with the reason, Retry and ×. Retry is hidden while the
+/// field can't send (an image still uploading).
+struct SendFailureRow: View {
+    let message: String
+    var retry: (() -> Void)?
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundStyle(Theme.destructive)
+                .accessibilityHidden(true)
+            Text("Not sent · \(message)")
+                .font(.footnote)
+                .foregroundStyle(Theme.text2)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let retry {
+                Button("Retry", action: retry)
+                    .font(.footnote.weight(.semibold))
+                    .tint(Theme.accent)
+            }
+            Button("Dismiss", systemImage: "xmark", action: dismiss)
+                .labelStyle(.iconOnly)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.text3)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+    }
+}

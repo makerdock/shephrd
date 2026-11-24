@@ -32,6 +32,8 @@ final class MobileStore {
     @ObservationIgnored private var sessionPanes: [String: String] = [:]
     /// A pending message's quote, by chat (`ChatTarget.key`) and its text (the words after the reply header), so its bubble shows it.
     private(set) var sendingQuotes: [String: [String: ReplyRef]] = [:]
+    /// Why a chat's last send failed, by `ChatTarget.key` (the composer shows it with Retry); cleared by the next send.
+    private(set) var sendFailures: [String: String] = [:]
     /// Per chat (`ChatTarget.key`; a Workspace agent's is its Workspace id): the message or Needs-you card the composer is replying to (swipe or long-press → Reply).
     var replyDrafts: [String: ReplyDraft] = [:]
     /// A message is being swiped to reply: the project pager holds still so the swipe doesn't change project.
@@ -263,6 +265,11 @@ final class MobileStore {
     func fail(_ error: Error) {
         if Self.isCancellation(error) { return }
         self.error = error.localizedDescription
+    }
+
+    /// A failed send's line under the composer: the server's reason, or a plain one for a cancelled request.
+    static func sendFailure(_ error: Error) -> String {
+        isCancellation(error) ? "The request was cancelled." : error.localizedDescription
     }
 
     static func isCancellation(_ error: Error) -> Bool {
@@ -850,6 +857,7 @@ final class MobileStore {
             let shown = [reply?.text ?? text, attachments.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
             sending[target.key, default: []].append(shown)
             if let reply { sendingQuotes[target.key, default: [:]][shown] = reply.ref }
+            sendFailures[target.key] = nil
             do {
                 switch target {
                 case .idea(let id): try await client.sendToIdea(id, text: text, attachments: attachments)
@@ -861,6 +869,7 @@ final class MobileStore {
                 // A failure from the server we just switched away from: its state is gone, nothing to undo.
                 guard isCurrent(client) else { return false }
                 sending[target.key]?.removeAll { $0 == shown }
+                sendFailures[target.key] = Self.sendFailure(error)
                 fail(error)
                 return false
             }
@@ -928,6 +937,7 @@ final class MobileStore {
         let shown = [reply?.text ?? text, attachments.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
         sending[workspaceId, default: []].append(shown)
         if let reply { sendingQuotes[workspaceId, default: [:]][shown] = reply.ref }
+        sendFailures[workspaceId] = nil
         do {
             try await client.sendToWorkspaceAgent(workspaceId, text: text, attachments: attachments)
             return true
@@ -935,6 +945,7 @@ final class MobileStore {
             // A failure from the server we just switched away from: its state is gone, nothing to undo.
             guard isCurrent(client) else { return false }
             sending[workspaceId]?.removeAll { $0 == shown }
+            sendFailures[workspaceId] = Self.sendFailure(error)
             fail(error)
             return false
         }

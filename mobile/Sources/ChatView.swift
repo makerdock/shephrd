@@ -17,6 +17,8 @@ struct ChatView: View {
     var footer: AnyView? = nil
     @State private var draft = ""
     @FocusState private var focused: Bool
+    /// Why the last send failed; its words are back in the field, and the composer shows this with Retry.
+    @State private var sendFailure: String?
     /// The row the scroll position is kept on, so an older page loading above doesn't move what you're reading.
     @State private var scrollAnchor: String?
     /// Showing (about) the newest message. Off once you scroll up: the ↓ button shows and new messages stop pulling
@@ -283,6 +285,11 @@ struct ChatView: View {
         let blocked = empty || !tray.ready
         let replying = store.replyDrafts[key]
         return VStack(alignment: .leading, spacing: 6) {
+            if let sendFailure {
+                SendFailureRow(message: sendFailure, retry: blocked ? nil : submit) { self.sendFailure = nil }
+                    .padding(.horizontal, 16).padding(.top, 6)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if let replying {
                 PhoneReplyBar(draft: replying) { store.replyDrafts[key] = nil }
                     .padding(.horizontal, 16).padding(.top, 6)
@@ -299,23 +306,17 @@ struct ChatView: View {
                         .font(.callout)
                         .lineLimit(1...6)
                         .focused($focused)
+                        .submitLabel(.send)
                         .padding(.vertical, 11)
-                    Button {
-                        let typed = draft
-                        // A reply goes with its header (`ReplyDraft.wireText`); the bubble shows the quote.
-                        let text = replying.map { $0.wireText(typed.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? typed
-                        let taken = tray.take()
-                        draft = ""
-                        store.replyDrafts[key] = nil
-                        Task {
-                            // A failed send gives the words and images back (the error shows as usual).
-                            if await !store.send(chat, text: text, attachments: taken.compactMap(\.path)) {
-                                if draft.isEmpty { draft = typed }
-                                if let replying, store.replyDrafts[key] == nil { store.replyDrafts[key] = replying }
-                                tray.restore(taken)
-                            }
+                        // A multi-line field types a newline on Return instead of submitting, which left the message
+                        // sitting in the field with the keyboard up. Return at the end of the text sends, as on the
+                        // Mac (`ComposerSend.returnSends`); a newline typed mid-text or pasted stays.
+                        .onChange(of: draft) { old, new in
+                            guard ComposerSend.returnSends(old: old, new: new) else { return }
+                            draft = old
+                            if !blocked { submit() }
                         }
-                    } label: {
+                    Button(action: submit) {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 17, weight: .heavy))
                             .foregroundStyle(blocked ? Theme.text3 : Theme.onAccent)
@@ -335,7 +336,30 @@ struct ChatView: View {
             .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
         }
         .animation(.snappy, value: replying?.ref)
+        .animation(.snappy, value: sendFailure)
         .background(Theme.bg)
+    }
+
+    /// Sends what's in the composer, optimistically: the field clears and the keyboard goes down at once, and the
+    /// message shows as a pending bubble while the request runs; nothing waits on the network. A failed send puts the
+    /// words (ahead of anything typed since), the reply and the images back, with the error and Retry above the field.
+    private func submit() {
+        let replying = store.replyDrafts[key]
+        guard let typed = ComposerSend.take(draft, hasAttachments: !tray.isEmpty), tray.ready else { return }
+        // A reply goes with its header (`ReplyDraft.wireText`); the bubble shows the quote.
+        let text = replying.map { $0.wireText(typed.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? typed
+        let taken = tray.take()
+        draft = ""
+        sendFailure = nil
+        focused = false
+        store.replyDrafts[key] = nil
+        Task {
+            guard await !store.send(chat, text: text, attachments: taken.compactMap(\.path)) else { return }
+            draft = ComposerSend.restored(typed, into: draft)
+            if let replying, store.replyDrafts[key] == nil { store.replyDrafts[key] = replying }
+            tray.restore(taken)
+            sendFailure = store.sendFailures[key] ?? "The request failed."
+        }
     }
 
     /// "+": where to attach images from. Up to five per message.
