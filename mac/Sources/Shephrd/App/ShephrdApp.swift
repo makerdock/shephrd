@@ -8,6 +8,7 @@ import SwiftUI
 /// `--render-chat <paneId> <dir>` loads that pane's live content and renders its chat off screen to PNGs, then exits.
 /// `--render-tab-close <dir>` renders the tab close button and its confirmation sheet off screen (demo fixtures).
 /// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
+/// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
 /// `--render-rich <dir>` renders the rich agent UI fixtures (`RichDemo`) off screen to PNGs, then exits.
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--orbs` opens only the voice orb gallery (`OrbStatesPanel`), for checking the Thinking Orbs mapping.
@@ -30,6 +31,7 @@ struct ShephrdApp: App {
         }
         if let i = args.firstIndex(of: "--render-tab-close"), i + 1 < args.count { TabCloseSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-phone-access"), i + 1 < args.count { PhoneAccessSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
         let demo = args.contains("--demo") || ProcessInfo.processInfo.environment["SHEPHRD_DEMO"] == "1"
         _store = State(initialValue: AppStore(demo: demo))
     }

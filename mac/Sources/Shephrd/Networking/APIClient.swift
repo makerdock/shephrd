@@ -198,6 +198,14 @@ struct APIClient: Sendable {
 
     func revokeLanDevice(_ id: String) async throws -> LanStatus { try await send(LanStatus.self, "POST", "lan/devices/\(id)/revoke") }
 
+    /// `GET /workspaces/known`: repos that had a Workspace and could be reopened.
+    func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "workspaces/known") }
+
+    /// `POST /workspaces`: opens a Workspace on an existing git repo under home. Errors carry the server's `{error}`.
+    func openWorkspace(root: String) async throws -> OpenWorkspaceResult {
+        try await send(OpenWorkspaceResult.self, "POST", "workspaces", body: OpenWorkspaceRequest(root: root), timeout: APIClient.slowTimeout)
+    }
+
     private struct PlaybookUndo: Encodable {
         var changeId: String
         var workspaceId: String?

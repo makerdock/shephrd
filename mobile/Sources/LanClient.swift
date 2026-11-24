@@ -10,7 +10,7 @@ final class LanClient: @unchecked Sendable {
         var errorDescription: String? {
             switch self {
             case .unauthorized: return "This phone is no longer paired (revoked or expired). Pair it again from the Mac."
-            case .http(let status, let body): return "HTTP \(status): \(body.prefix(200))"
+            case .http(let status, let body): return status >= 400 && status < 500 && !body.isEmpty ? String(body.prefix(300)) : "HTTP \(status): \(body.prefix(200))"
             }
         }
     }
@@ -82,6 +82,15 @@ final class LanClient: @unchecked Sendable {
 
     func plan(_ orchestratorId: String) async throws -> ProjectPlan {
         try await send(ProjectPlan.self, "GET", "api/orchestrators/\(orchestratorId)/plan")
+    }
+
+    /// `GET /api/workspaces/known`: repos that had a Workspace and aren't open now.
+    func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "api/workspaces/known") }
+
+    /// `POST /api/workspaces`: opens a Workspace on an existing git repo inside the Mac user's home. The Mac checks the
+    /// path; nothing is cloned or created.
+    func openWorkspace(root: String) async throws -> OpenWorkspaceResult {
+        try await send(OpenWorkspaceResult.self, "POST", "api/workspaces", body: OpenWorkspaceRequest(root: root))
     }
 
     /// Raw bytes from the Mac (an image, e.g. a project logo): `url` is absolute or a path on `base`. The token is only

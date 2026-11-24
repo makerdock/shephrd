@@ -34,6 +34,8 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | POST | `/workspaces/:id/tabs` `{kind, prompt, images?}` | Starts a Project: a new tab with an agent, `prompt` as its first Message. Returns `NewTabResult`. |
 | GET | `/workspaces/:id/feed?before=` | The Workspace's Group chat (`FeedPost[]`). |
 | GET | `/workspaces/:id/logo` | Logo image, 404 without one. |
+| GET | `/workspaces/known` | `KnownWorkspaces` `{known: KnownWorkspace[], home}`: repos a Workspace agent has run in (`workspace_agents`), newest first, that have no Workspace open now and still pass the checks below. `KnownWorkspace` = `{root, name, lastSeenAt}`. Also on the LAN. |
+| POST | `/workspaces` `{root}` | `OpenWorkspaceRequest` → `OpenWorkspaceResult` `{workspaceId, root}`: opens a herdr workspace (`workspace.create`, unfocused, labelled with the folder name) on an **existing** git repo and returns once it is in `state`. `root` is absolute or `~/…`. Refused with `{error}`: 400 not a path, relative, or containing `..` (checked before `~` is expanded); 403 outside home after resolving symlinks (home itself too); 404 no such folder; 422 not a git repo or a linked worktree (`.git` is a file); 409 already open (`workspaceId` of the open one) or being opened. Never clones or creates. The herdr plugin's `workspace.created` hook then starts its Workspace agent as for any new workspace. Code: `server/src/workspaces/open.ts`. Also on the LAN. |
 | POST | `/orchestrators/:id/message` `{text}` | Message to an Orchestrator's Lead agent. |
 | GET | `/orchestrators/:id/plan` | `ProjectPlan`, 404 before the agent first reports. |
 | GET | `/orchestrators/:id/workers` | `WorkerContent[]`: every Worker of the Project with its transcript. |
@@ -51,7 +53,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | GET | `/recall?q=&workspaceId=&limit=` | Local memory search: `MemoryHit[]`. |
 | GET | `/workspaces/:id/attention` | "Needs you": `AttentionItem[]`. Live: SSE `attention` `{workspaceId, items}`. |
 | POST | `/attention/dismiss` `{id}` | Dismiss an item (it returns if the thing behind it changes). |
-| POST | `/attention/merge` `{id}` | `gh pr merge --squash` the item's PR (you clicked Merge). |
+| POST | `/attention/merge` `{id}` | `gh pr merge --squash` the item's PR (you clicked Merge). Refused (error) when the PR is not in the Workspace's own repo (`scope.ts`; a Workspace with no GitHub remote owns no PR). Items only ever list PRs in that repo. |
 | GET | `/prs?url=<pr url>&url=…` | PR status for the chat's PR cards and chips: `AttentionPr[]` (title, repo, state, `checks` + `checkCounts`, `mergeable`, `reviewDecision`, `head` → `base`, +/−, author, `updatedAt`). Answered from the same cached `gh pr view` (90 s) the Needs-you feed refreshes every minute, so it never polls GitHub on its own. Only `https://github.com/<owner>/<repo>/pull/<n>` URLs are read (max 20); unknown or unreadable PRs are left out. |
 | POST | `/mcp/report` `{status, summary, needs?}` | Session-side: report to the Workspace agent (`X-Shephrd-Pane`). |
 | POST | `/mcp/routines` `{title, prUrl? \| question?, everyMin?, hours?}` | Project agent's `add_routine`: a check on its own Project; when true the Workspace agent is pinged. `{id, everyMin, expiresAt}`. |
@@ -233,7 +235,7 @@ by tab id so it outlives the tab). `Orchestrator` and `ClosedSession` carry `com
 
 ### Ship it or drop it (Workspace agent mode)
 
-Work is never parked. `close_session` refuses when a worktree has uncommitted or unpushed work. The Workspace agent then either gets the work committed, pushed and PR'd, or closes the session with `discard: true` (force-removes the worktree; committed work stays on its local branch). `merge_pr` squash-merges on the remote, and only when the PR is open, not a draft, mergeable, and its checks are green or absent. The Session health check (a built-in reminder, every 2 h by default; `health.ts`) replaced the old 5-minute `[sweep]`. It classifies every active Project as moving, stuck (a draft PR, failing checks, conflicts, a green PR ready to merge, unsaved work with no PR, looping on a failing test, idle, a crashed pane), waiting on the user (with the exact question) or done, and sends the Workspace agent one `[reminder] Session health check: …` with only what changed. An unchanged blocker is re-surfaced at most once a day.
+Work is never parked. `close_session` refuses when a worktree has uncommitted or unpushed work. The Workspace agent then either gets the work committed, pushed and PR'd, or closes the session with `discard: true` (force-removes the worktree; committed work stays on its local branch). `merge_pr` squash-merges on the remote, and only when the PR is open, not a draft, mergeable, and its checks are green or absent. Everything the Workspace agent sees and merges is scoped to its Workspace's repo (`workspace-agent/scope.ts`): PRs from other repos never reach the health check, "Needs you", the context block or reports, and `merge_pr` refuses them (a Workspace with no GitHub remote owns no PR). The Session health check (a built-in reminder, every 2 h by default; `health.ts`) replaced the old 5-minute `[sweep]`. It classifies every active Project as moving, stuck (a draft PR, failing checks, conflicts, a green PR ready to merge, unsaved work with no PR, looping on a failing test, idle, a crashed pane), waiting on the user (with the exact question) or done, and sends the Workspace agent one `[reminder] Session health check: …` with only what changed. An unchanged blocker is re-surfaced at most once a day.
 
 ## Phone access (LAN)
 
@@ -262,12 +264,15 @@ and reports `tls: false`.
 | GET | `/api/state` | `FleetState` |
 | GET | `/api/events` | SSE (all event types, read-only) |
 | GET | `/api/workspaces/:id/agent` | Workspace agent state + chat |
-| POST | `/api/workspaces/:id/agent/messages` `{text}` | Message to the Workspace agent (the only write) |
+| POST | `/api/workspaces/:id/agent/messages` `{text}` | Message to the Workspace agent |
 | GET | `/api/orchestrators/:id/plan` | `ProjectPlan` |
 | GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt}` for the calling token |
+| GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
+| POST | `/api/workspaces` `{root}` | Opens a Workspace on an existing git repo under home (checks above; never clones or creates) |
 
-Not on the LAN: closing, merging, discarding, spawning, typing into agents, keys, approvals, the playbook, the PA, MCP
-routes, and every `/api/lan` management route below.
+The two writes are a message to the Workspace agent and opening a Workspace on a repo that already exists under the
+Mac user's home. Not on the LAN: closing, merging, discarding, spawning Sessions, typing into agents, keys, approvals, the
+playbook, the PA, MCP routes, and every `/api/lan` management route below.
 
 **Pairing.** `POST /lan/pair` `LanPairRequest` `{code, deviceName}` → `LanPairResponse` `{token, deviceId, expiresAt}`; a
 wrong, used or expired code → 401; more than 5 attempts per minute from one address, or 20 overall → 429 with
@@ -289,7 +294,8 @@ Management, on the **localhost** listener only (behind the guard; writes need `X
 | POST | `/api/lan/devices/:id/revoke` | | `LanStatus`; 404 for an unknown device. |
 
 **Risks (POC).** Anyone holding a valid token can read every Workspace's state and transcripts and message the Workspace
-agent, which can start Sessions that run with bypassed permissions. So treat a paired phone like the Mac's keyboard: revoke
+agent, which can start Sessions that run with bypassed permissions. It can also open a Workspace on any git repo inside
+the Mac user's home, which starts that Workspace's agent there. So treat a paired phone like the Mac's keyboard: revoke
 a lost phone from the Mac. The token lives in the iPhone Keychain (this device only). TLS with pinning protects it on the
 Wi-Fi; on the `tls: false` fallback, anyone on the network can sniff the token, so use that only on a network you trust.
 The address is read when the listener starts, so after the Mac's IP changes, toggle phone access off and on (and pair

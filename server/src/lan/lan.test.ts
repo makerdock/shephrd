@@ -106,6 +106,13 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/workspaces/w1/agent/messages/../../../pa/messages'],
   ['GET', '/'],
   ['GET', '/api'],
+  // Opening a Workspace is allowed; nothing else on /workspaces is (refresh, a known repo's id, other methods).
+  ['POST', '/api/workspaces/refresh'],
+  ['POST', '/api/workspaces/known'],
+  ['DELETE', '/api/workspaces'],
+  ['GET', '/api/workspaces'],
+  ['GET', '/api/workspaces/known/x'],
+  ['GET', '/api/workspaces/w1/logo'],
 ];
 
 const ALLOWED: [string, string][] = [
@@ -114,6 +121,8 @@ const ALLOWED: [string, string][] = [
   ['POST', '/api/workspaces/w1/agent/messages'],
   ['GET', '/api/orchestrators/t1/plan'],
   ['GET', '/api/lan/me'],
+  ['GET', '/api/workspaces/known'],
+  ['POST', '/api/workspaces'],
 ];
 
 // ---- the LAN listener's app ---------------------------------------------------------------------------------
@@ -192,7 +201,7 @@ describe('LAN listener', () => {
       const r = await request(port, method, path, { ...auth(token), ...(method === 'POST' ? { body: { text: 'hi' } } : {}) });
       assert.equal(r.status, 200, `${method} ${path}`);
     }
-    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'GET /api/orchestrators/t1/plan']);
+    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'GET /api/orchestrators/t1/plan', 'GET /api/workspaces/known', 'POST /api/workspaces']);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
     assert.deepEqual(me.body, { deviceId, name: 'Utkarsh iPhone', expiresAt: clock + 60 * 60_000 });
 
@@ -209,7 +218,14 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('POST', '/api/state'));
     assert.ok(!isAllowed('GET', '/api/workspaces/a/b/agent'));
     assert.ok(!isAllowed('GET', '/api/statex'));
-    assert.equal(LAN_ALLOWLIST.filter((r) => r.method === 'POST').length, 1, 'one write: a message to the Workspace agent');
+    assert.deepEqual(
+      LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces'],
+      'two writes: a message to the Workspace agent, and opening a Workspace on an existing repo',
+    );
+    assert.ok(isAllowed('POST', '/api/workspaces'));
+    assert.ok(!isAllowed('POST', '/api/workspaces/w1'));
+    assert.ok(!isAllowed('POST', '/api/Workspaces'));
   });
 
   it('revoking a device turns its token away and ends its live stream', async () => {
