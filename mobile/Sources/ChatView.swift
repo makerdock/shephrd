@@ -161,7 +161,8 @@ struct ChatView: View {
             // A new message follows you down only when you're at the bottom (or it's your own); scrolled up, it's
             // counted on the ↓ button instead of pulling you away from what you're reading.
             .onChange(of: shown.last?.id) {
-                if shown.last?.role == .user { bottom.follow() }
+                // Your own only: a turn Shephrd wrote (a report, a compaction summary) is a `user` line too.
+                if let last = shown.last, last.role == .user, ReportRow.notice(for: last) == nil { bottom.follow() }
                 if atBottom {
                     // Following: no row to hold in place (`scrollPosition(id:)` keeps the row it holds where it is as
                     // the content grows, which pinned the chat part-way up mid-reply), so the end stays in view.
