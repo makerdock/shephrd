@@ -32,6 +32,9 @@ targets:
       # The logo mark (a SwiftUI Shape) is shared with the Mac app too.
       - path: ../mac/Sources/Shephrd/Views/Components/ShephrdMark.swift
         group: Shared
+      # The in-app browser's sandbox (scheme handler + navigation rule), Foundation + WebKit only.
+      - path: ../mac/Sources/Shephrd/Models/ArtifactWeb.swift
+        group: Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.shephrd.mobile

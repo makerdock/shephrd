@@ -29,9 +29,20 @@ const route = (method: 'GET' | 'POST', path: string): AllowedRoute => ({
 });
 
 /**
+ * A route and every file under it (`/api/artifacts/:id/*`): one or more plain segments, never `.`/`..`, a dotfile, or an
+ * encoded `.`, `/` or `\\` that could be decoded into one. The route still resolves the file inside the artifact's folder.
+ */
+const subtree = (method: 'GET', path: string): AllowedRoute => ({
+  method,
+  path: `${path}/*`,
+  pattern: new RegExp(`^${path.replace(/:[a-zA-Z]+/g, seg)}(?:/(?!\\.)(?:(?!%2[eEfF]|%5[cC])[^/\\\\])+)+/?$`),
+});
+
+/**
  * The routes a paired phone can use: read Workspaces, Sessions and plans, read and write the Workspace agent chat, and
  * open a Workspace on an existing repo under home (list the reopenable ones, open one; workspaces/open.ts checks the
- * path), and read one Workspace's "Needs you" feed (the Mac's card; scoped to that Workspace's id, 404 for an unknown one).
+ * path), and read one Workspace's "Needs you" feed (the Mac's card; scoped to that Workspace's id, 404 for an unknown one),
+ * and list and view HTML artifacts (read-only).
  * Nothing here closes, merges, discards or spawns: the feed's Merge, Dismiss and Answer stay on the Mac.
  */
 export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
@@ -41,6 +52,10 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('POST', '/api/workspaces/:id/agent/messages'),
   route('GET', '/api/orchestrators/:id/plan'),
   route('GET', '/api/workspaces/:id/logo'),
+  // HTML artifacts: the list and the pages (served under ARTIFACT_CSP; the phone's viewer adds the token natively).
+  route('GET', '/api/artifacts'),
+  route('GET', '/api/artifacts/:id'),
+  subtree('GET', '/api/artifacts/:id'),
   route('GET', '/api/lan/me'),
   route('GET', '/api/workspaces/known'),
   route('POST', '/api/workspaces'),

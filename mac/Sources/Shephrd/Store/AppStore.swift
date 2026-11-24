@@ -54,6 +54,11 @@ final class AppStore {
     var prStatus: [String: AttentionPr] = [:]
     /// When each `prStatus` entry was last read, so a card re-reads it at most once a minute.
     var prStatusAt: [String: Date] = [:]
+    /// Per Workspace: its HTML artifacts, newest first (`GET /artifacts?workspace=`, then `artifact` events). `Artifacts.swift`.
+    var artifacts: [String: [Artifact]] = [:]
+    /// The artifact open in the in-app viewer sheet.
+    var viewingArtifact: Artifact?
+    @ObservationIgnored var artifactsLoadedAt: [String: Date] = [:]
     // MARK: Coverage
     /// The JSON of the latest `state` event, for the self-check's raw counts.
     @ObservationIgnored var lastStateJSON: Data?
@@ -310,6 +315,8 @@ final class AppStore {
             requests[r.workspaceId] = list
         case .playbook(let wsId):
             playbookChanged(workspaceId: wsId)
+        case .artifact(let a):
+            upsertArtifact(a)
         case .unknown:
             break
         }

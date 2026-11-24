@@ -239,6 +239,44 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/workspaces/w1/w2/attention'));
   });
 
+  it('artifacts: the list and pages need a token, and only plain paths under an artifact get through', async () => {
+    const ok: string[] = [
+      '/api/artifacts?workspace=w1',
+      '/api/artifacts/art-0123456789ab',
+      '/api/artifacts/art-0123456789ab/',
+      '/api/artifacts/art-0123456789ab/index.html',
+      '/api/artifacts/art-0123456789ab/img/chart.png',
+    ];
+    for (const p of ok) {
+      assert.equal((await request(port, 'GET', p)).status, 401, `${p} without a token`);
+      hits.length = 0;
+      const r = await request(port, 'GET', p, auth(token));
+      assert.equal(r.status, 200, p);
+      assert.deepEqual(hits, [`GET ${p}`]);
+    }
+    for (const p of ok.slice(1)) assert.ok(isAllowed('GET', p.split('?')[0]!), p);
+    const refused = [
+      '/api/artifacts/art-0123456789ab/../../state',
+      '/api/artifacts/art-0123456789ab/a/../../../state',
+      '/api/artifacts/art-0123456789ab/%2e%2e/%2e%2e/state',
+      '/api/artifacts/art-0123456789ab/%2E%2E%2Fstate',
+      '/api/artifacts/art-0123456789ab/a%2fb',
+      '/api/artifacts/art-0123456789ab/..%5cstate',
+      '/api/artifacts/art-0123456789ab/.env',
+      '/api/artifacts/art-0123456789ab//x',
+      '/api/Artifacts/art-0123456789ab/',
+    ];
+    hits.length = 0;
+    for (const p of refused) {
+      assert.ok(!isAllowed('GET', p), p);
+      assert.equal((await request(port, 'GET', p, auth(token))).status, 404, p);
+    }
+    for (const m of ['POST']) assert.ok(!isAllowed(m, '/api/artifacts/art-0123456789ab/'), `${m} never`);
+    assert.ok(!isAllowed('POST', '/api/mcp/artifacts'), 'publishing stays on the Mac');
+    assert.ok(!isAllowed('GET', '/api/mcp/artifacts'));
+    assert.deepEqual(hits, [], 'no refused path reached the API');
+  });
+
   it('revoking a device turns its token away and ends its live stream', async () => {
     const ended = new Promise<number>((resolve, reject) => {
       const req = http.request(

@@ -15,6 +15,10 @@ final class MobileStore {
     private(set) var agents: [String: WorkspaceAgentState] = [:]
     /// Messages sent from this phone that haven't come back in the transcript yet.
     private(set) var sending: [String: [String]] = [:]
+    /// HTML artifacts by Workspace id, newest first (`GET /api/artifacts`, then `artifact` events).
+    private(set) var artifacts: [String: [Artifact]] = [:]
+    /// The artifact open in the viewer.
+    var viewingArtifact: Artifact?
     /// A pairing link the app was opened with (camera → QR code), waiting for the user to confirm.
     var pendingLink: PairLink?
     /// "Needs you" by Workspace id, as the Mac's card has it (`GET …/attention` once per Workspace, then `attention` events).
@@ -69,6 +73,8 @@ final class MobileStore {
         attention = [:]
         focus = nil
         replySeed = [:]
+        artifacts = [:]
+        viewingArtifact = nil
         live = false
     }
 
@@ -133,6 +139,11 @@ final class MobileStore {
             for pane in paneIds where pane.hasPrefix("agent:") {
                 upsert(String(pane.dropFirst("agent:".count)), messages)
             }
+        case .artifact(let a):
+            var list = artifacts[a.workspaceId] ?? []
+            list.removeAll { $0.id == a.id }
+            list.insert(a, at: 0)
+            artifacts[a.workspaceId] = list.sorted { $0.updatedAt > $1.updatedAt }
         default:
             break
         }
@@ -213,6 +224,26 @@ final class MobileStore {
             self.error = error.localizedDescription
         }
     }
+
+    // MARK: Artifacts
+
+    func loadArtifacts(_ workspaceId: String) async {
+        guard let client else { return }
+        do {
+            artifacts[workspaceId] = try await client.artifacts(workspaceId)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// An artifact by id from any loaded Workspace (chat chips).
+    func artifact(_ id: String) -> Artifact? {
+        for list in artifacts.values { if let a = list.first(where: { $0.id == id }) { return a } }
+        return nil
+    }
+
+    /// The viewer's fetch, through the paired connection; nil when not paired.
+    func artifactFetch() -> ArtifactSchemeHandler.Fetch? { client?.artifactFetch() }
 
     // MARK: Opening Workspaces
 

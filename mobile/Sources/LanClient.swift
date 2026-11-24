@@ -114,6 +114,36 @@ final class LanClient: @unchecked Sendable {
         return data
     }
 
+    /// `GET /api/artifacts?workspace=`: a Workspace's HTML artifacts, newest first.
+    func artifacts(_ workspaceId: String) async throws -> [Artifact] {
+        var c = URLComponents(url: base.appendingPathComponent("api/artifacts"), resolvingAgainstBaseURL: false)!
+        c.queryItems = [URLQueryItem(name: "workspace", value: workspaceId)]
+        var req = URLRequest(url: c.url!)
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await session.data(for: req)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw http.statusCode == 401 && token != nil ? Failure.unauthorized : Failure.http(http.statusCode, String(decoding: data, as: UTF8.self))
+        }
+        return try JSONDecoder().decode([Artifact].self, from: data)
+    }
+
+    /// The in-app viewer's fetch (`ArtifactSchemeHandler`): one file of an artifact, `api/<path>`, over the pinned
+    /// connection. The device token is added here, natively; the page's JavaScript never sees it or the Mac's address.
+    func artifactFetch() -> ArtifactSchemeHandler.Fetch {
+        let session = session, base = base, token = token
+        return { path in
+            guard let url = URL(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/" + path) else {
+                throw URLError(.badURL)
+            }
+            var req = URLRequest(url: url)
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            return (data, http)
+        }
+    }
+
     /// `GET /api/events`: Server-Sent Events, one decoded `ServerEvent` per `data:` line. Ends when the stream does.
     func events() -> AsyncThrowingStream<ServerEvent, Error> {
         let req = request("GET", "api/events")

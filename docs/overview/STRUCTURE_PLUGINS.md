@@ -45,6 +45,8 @@ Each tool is one HTTP call to `http://127.0.0.1:$SHEPHRD_PORT/api/mcp/*` with `X
 | `list_reminders` | GET `/mcp/reminders` | Workspace agent |
 | `cancel_reminder` | POST `/mcp/reminders/:id/cancel` | Workspace agent (own Workspace's reminders; the built-in health check is paused) |
 | `snooze_reminder` | POST `/mcp/reminders/:id/snooze` | Workspace agent (own Workspace's reminders) |
+| `publish_artifact` | POST `/mcp/artifacts` | anyone: a self-contained HTML (or Markdown) page from its checkout or inline; sends its `cwd` |
+| `list_artifacts` | GET `/mcp/artifacts` | anyone: a Project agent its own, the Workspace agent its Workspace's |
 
 A tool failure, including "Shephrd isn't running", comes back as an `isError` result the model reads, never as a
 protocol error. Outside herdr (no `$HERDR_PANE_ID`), every tool says so.
@@ -72,6 +74,9 @@ other tool with an `isError` saying it isn't available in a box; `activity.mjs` 
 - A new supervisor tool means a route in `server/src/http/mcp-routes.ts` + a tool in `shephrd-mcp.mjs` + a row above.
 - The two skills are the agents' contract. When a tool or message prefix (`[shephrd] …`, `[from the Workspace agent]`) changes,
   change the skill in the same commit.
+- Both skills carry the same "HTML artifacts (the in-app browser)" section (when to publish, self-contained only, ids
+  become chips). The headless Workspace agent's in-process tool shares its description (`ARTIFACT_TOOL_HELP`,
+  `server/src/artifacts/routes.ts`) with the plugin's; keep the three in step.
 - Both skills end with the same "Rich UI in chat" section: the ```` ```ui ```` block format, the component catalog
   (`packages/shared/src/rich-ui.ts`), when to use it and one example. When the catalog changes, change both copies and the
   short version in `role()` (`server/src/workspace-agent/agent.ts`) in the same commit. OpenCode gets the same skills

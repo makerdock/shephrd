@@ -10,6 +10,8 @@ import Foundation
 enum Links {
     static func workspace(_ id: String) -> URL { url("workspace", id) }
     static func orchestrator(_ id: String) -> URL { url("orchestrator", id) }
+    /// `shephrd://artifact/<id>`: opens the artifact in the in-app viewer.
+    static func artifact(_ id: String) -> URL { url("artifact", id) }
     static func agent(_ paneId: String) -> URL { url("agent", paneId) }
 
     static func file(_ path: String, line: Int?) -> URL {
@@ -171,6 +173,8 @@ extension AppStore {
             }
         case "pr":
             openPR(url)
+        case "artifact":
+            openArtifact(id)
         case "mention":
             if let o = mentionTarget(id) { jump(to: o.id) } else { toast = "No project @\(id)" }
         default:

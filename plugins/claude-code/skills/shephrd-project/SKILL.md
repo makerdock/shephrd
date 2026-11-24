@@ -50,6 +50,24 @@ slot today) with the questions as its `prompt`, and tell the user in one line th
   plan (no live Workers, no unmerged todos). While a fleet run is mid-way, report `progress` with where it stands.
 - Shephrd sees your tool calls live through the plugin's hooks, so you don't need to narrate routine steps.
 
+## HTML artifacts (the in-app browser)
+
+`publish_artifact` puts a page you made in front of the user: the Mac app lists it on your Project and opens it in its
+in-app browser, and so does the iPhone app. Reach for it when chat text would be a wall: a rich report (a benchmark run,
+an audit, a migration's before/after), a visual plan (waves, timelines, a dependency graph), a side-by-side comparison of
+options, a UI mockup, a small dashboard. A short answer, a table or a checklist still belongs in chat (```ui blocks).
+
+- **Self-contained, always.** The viewer has no network: CSS and JS inline, images as `data:` URIs (or a folder with an
+  `index.html` and its files next to it, referenced by relative paths). CDNs, web fonts, `fetch`, analytics and forms
+  are blocked by its Content-Security-Policy, so a page that needs them renders broken. Inline SVG is the easiest chart.
+- Write the file in your checkout (e.g. `docs/reports/<topic>.html`, or your scratch dir) and publish its `path`, or pass
+  `content` directly. Plain Markdown works too (`.md` or `format: markdown`): Shephrd renders it to a clean page.
+- Shephrd copies it into its own data dir, so it survives your worktree being removed. To revise, publish again with
+  `id` (same id, new version).
+- Write the id (`art-…`) in your reply: the app turns it into a chip that opens the page. `list_artifacts` lists yours.
+- Links to other sites open in the user's browser, not inside the page. JavaScript runs, but the page can't reach
+  Shephrd, the network, cookies or storage beyond itself.
+
 ## Rich UI in chat
 
 The Shephrd Mac app renders a fenced ` ```ui ` block in your message as native UI: tables, before/after diffs, stats,

@@ -65,6 +65,7 @@ struct ProjectView: View {
                         } else {
                             NoPlanYet()
                         }
+                        ArtifactsSection(orchestrator: orchestrator)
                         // Real tabs often have no plan, several agents, or Workers: always list who is in the tab.
                         if plan == nil || orchestrator.agents.count > 1 || !orchestrator.spawned.isEmpty {
                             AgentsWorkersPanel(orchestrator: orchestrator, chatPane: chatPane)

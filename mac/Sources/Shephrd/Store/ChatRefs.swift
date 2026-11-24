@@ -11,6 +11,8 @@ enum ChatRef: Hashable {
     case sessionName(String)
     /// A PR number: `#2532`, `PR #32`, `#2,508`. `explicit` when "PR" or "pull request" came before it.
     case pr(number: Int, explicit: Bool)
+    /// An HTML artifact id, `art-1a2b3c4d5e6f` (opens the in-app viewer).
+    case artifact(id: String)
 }
 
 struct ChatRefMatch: Hashable {
@@ -29,6 +31,8 @@ struct ChatRefContext {
     var sessionNames: [String] = []
     /// A PR number that resolves (`explicit`: written as "PR #n", so a repo from context is enough).
     var isPR: (_ number: Int, _ explicit: Bool) -> Bool = { _, _ in false }
+    /// An artifact id the app knows (`art-…`).
+    var isArtifact: (String) -> Bool = { _ in false }
 }
 
 enum ChatRefs {
@@ -70,6 +74,12 @@ enum ChatRefs {
             let explicit = m.range(at: 1).location != NSNotFound
             guard context.isPR(n, explicit) else { continue }
             found.append(absorbingBrackets(.pr(number: n, explicit: explicit), m.range, in: ns))
+        }
+
+        for m in Artifact.idPattern.matches(in: text, range: full) {
+            let id = ns.substring(with: m.range(at: 1))
+            guard context.isArtifact(id) else { continue }
+            found.append(absorbingBrackets(.artifact(id: id), m.range(at: 1), in: ns))
         }
 
         // Left to right, longest first at a position; drop overlaps and anything in a skipped range.

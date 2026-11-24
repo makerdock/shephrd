@@ -141,6 +141,41 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | POST | `/mcp/reminders/:id/cancel` | Workspace agent only: cancels it (the built-in is paused). The compact reminder; 404 when it isn't one of its Workspace's. |
 | POST | `/mcp/reminders/:id/snooze` `{for}` | Workspace agent only: pushes the next run (a duration or a moment). The compact reminder; 400 like `/reminders/:id/snooze`; 404 when it isn't one of its Workspace's. |
 
+## Artifacts (HTML pages agents publish)
+
+Self-contained pages an agent publishes for you to open in the in-app browser (Mac and iPhone): a rich report, a visual
+plan, a comparison, a mockup, a dashboard. Types: `packages/shared/src/artifacts.ts` (`Artifact`, `ArtifactKind`,
+`ArtifactFormat`, `PublishArtifactRequest`, `PublishArtifactResult`). Code: `server/src/artifacts/`.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/artifacts?workspace=<id>[&orchestrator=<tabId>]` | `Artifact[]`, newest first. 400 without `workspace`, 404 for an unknown Workspace. Also on the LAN. |
+| GET | `/artifacts/:id` | 301 to `/artifacts/:id/`, so relative URLs in the page resolve under the artifact. |
+| GET | `/artifacts/:id/` · `/artifacts/:id/<file>` | The page (`index.html`) and its files, with the headers below. 404 for an unknown id, a missing file, `..`, a dotfile, or anything outside the artifact's folder. Also on the LAN. |
+| POST | `/mcp/artifacts` `PublishArtifactRequest` | `publish_artifact` (any agent in a herdr pane, `X-Shephrd-Pane`). One of `path` (an `.html`/`.htm`/`.md` file or a folder with `index.html` — or `index.md`/`README.md`, rendered — resolved against `cwd` only when that is inside the caller's roots) or `content` (HTML or Markdown, sniffed unless `format`). `title` required; `kind` defaults to `report`; `id` republishes over one you own (the Workspace agent may republish any in its Workspace). The source must be inside the caller's pane cwd (from herdr), its Session checkout, the Workspace root or the system temp dir (`SHEPHRD_ARTIFACT_TMP_ROOTS` overrides; empty turns that off), else 403. Limits: 200 files, 25 MB (`SHEPHRD_ARTIFACT_MAX_FILES`, `SHEPHRD_ARTIFACT_MAX_BYTES`) → 413. Body limit 26 MB. Returns the compact artifact plus `replaced` and a `note`; emits SSE `artifact` `{artifact}`. |
+| GET | `/mcp/artifacts` | `list_artifacts`: the Workspace agent sees its Workspace's, anyone else its own Project's (50, compact). |
+
+Storage: files are copied into `<dataDir>/artifacts/<workspaceId>/<id>/` (so they outlive the worktree), metadata in the
+`artifacts` table of `shephrd.db`. Markdown is rendered server-side (`artifacts/markdown.ts`: escaped, no raw HTML, safe
+URLs only) to a self-contained page; the source is kept as `source.md`. Ids are `art-` + 12 hex; agents write them in chat and
+the apps turn them into chips.
+
+**Serving.** Every response under `/artifacts/:id/` carries:
+
+- `Content-Security-Policy: default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self'
+  'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; worker-src blob:;
+  connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';
+  sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals` (no `allow-same-origin`: an opaque
+  origin, so no cookies or storage, and any request it could make carries `Origin: null`, which the guard refuses);
+- the same policy (minus `sandbox`/`frame-ancestors`) as a `<meta>` tag injected first in `<head>` of every HTML file;
+- `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`,
+  `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy` (camera, microphone, geolocation… off), `Cache-Control: no-cache`. No cookies are ever set.
+
+**Viewers.** The Mac and iPhone apps load an artifact from its own origin, `shephrd-artifact://<id>/`, through a
+`WKURLSchemeHandler` that fetches `/api/artifacts/<id>/…` natively (the phone adds its device token there, so the page's
+JavaScript never sees it) and only for that id. Non-persistent data store, no script message handlers; a clicked link to
+another site opens in the system browser, any other navigation is cancelled (`mac/…/Models/ArtifactWeb.swift`).
+
 ## Transcripts
 
 `ChatMessage.tools[]` carry `id`, `state` (`pending` → `ok`/`error` once the result is read) and `detail` (`ToolDetail`:
@@ -198,7 +233,7 @@ the block), ≤ 500 rows and ≤ 30 columns per table (cut, with a note), string
 ## Deep links
 
 The Mac app handles `shephrd://workspace/<id>`, `shephrd://orchestrator/<tabId>`, `shephrd://agent/<paneId>`,
-`shephrd://alignment/<id>` and `shephrd://meeting/<id>`. The herdr plugin's "open" action uses `shephrd://orchestrator/<focused tab>`.
+`shephrd://alignment/<id>`, `shephrd://meeting/<id>` and `shephrd://artifact/<id>` (opens the in-app viewer). The herdr plugin's "open" action uses `shephrd://orchestrator/<focused tab>`.
 
 ## Closed Projects and Sessions (closing is reversible)
 
@@ -315,6 +350,8 @@ and reports `tls: false`.
 | POST | `/api/workspaces/:id/agent/messages` `{text}` | Message to the Workspace agent |
 | GET | `/api/orchestrators/:id/plan` | `ProjectPlan` |
 | GET | `/api/workspaces/:id/logo` | The Workspace's logo PNG (the row icon in the phone's Workspace list) |
+| GET | `/api/artifacts?workspace=` | `Artifact[]` |
+| GET | `/api/artifacts/:id` and `/api/artifacts/:id/<file>` | An artifact's page and files, under its CSP. The file part is plain segments only: no `.`/`..`, no dotfile, no encoded `.`, `/` or `\` (else 404 before the API). |
 | GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt}` for the calling token |
 | GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
 | POST | `/api/workspaces` `{root}` | Opens a Workspace on an existing git repo under home (checks above; never clones or creates) |
@@ -322,7 +359,7 @@ and reports `tls: false`.
 
 The two writes are a message to the Workspace agent and opening a Workspace on a repo that already exists under the
 Mac user's home. Not on the LAN: closing, merging, discarding, spawning Sessions, typing into agents, keys, approvals, the
-playbook, the PA, MCP routes, and every `/api/lan` management route below.
+playbook, the PA, MCP routes (publishing artifacts included), and every `/api/lan` management route below.
 
 **Pairing.** `POST /lan/pair` `LanPairRequest` `{code, deviceName}` → `LanPairResponse` `{token, deviceId, expiresAt}`; a
 wrong, used or expired code → 401; more than 5 attempts per minute from one address, or 20 overall → 429 with

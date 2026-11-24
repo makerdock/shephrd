@@ -16,6 +16,7 @@ import { Interviews } from '../alignment/interview.ts';
 import { Scheduler } from '../calendar/scheduler.ts';
 import { shephrdRouter } from './shephrd-routes.ts';
 import { mcpRouter } from './mcp-routes.ts';
+import { artifactRouter } from '../artifacts/routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
@@ -44,6 +45,8 @@ export function apiRouter(fleet: Fleet) {
   };
   // A new tab's first Message can carry images (base64, up to 8 × 10 MB); every other body stays small.
   r.use('/workspaces/:id/tabs', express.json({ limit: '110mb' }));
+  // An artifact published inline (`content`) can be a whole page with its images in it.
+  r.use('/mcp/artifacts', express.json({ limit: '26mb' }));
   r.use(express.json({ limit: '256kb' }));
   // Render-side redaction: every JSON body this router sends (to the Mac app, and to paired phones through lan/app.ts)
   // is redacted again, whatever store or transcript it came from.
@@ -330,6 +333,7 @@ export function apiRouter(fleet: Fleet) {
   r.use(workspaceAgentRouter(fleet, prompts));
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));
+  r.use(artifactRouter(fleet));
   r.use('/mcp', mcpRouter(fleet, interviews, scheduler));
 
   r.post('/pa/cancel', async (_req, res) => {

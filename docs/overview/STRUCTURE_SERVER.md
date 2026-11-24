@@ -197,6 +197,31 @@ PreToolUse     ──▶ guardDecision(tool, input): never reads the playbook
 | `playbook/agent-tools.test.ts` | The agent tool handlers: history with the reason, workspace scope, `removed` on remove-rule/set-section/undo, cross-Workspace undo refused, replace/reset rejected, the prompt guidance. |
 | `playbook/playbook.test.ts` | `npm test -w @shephrd/server` (`node --test`): seed, prompt injection, layering, next-turn pickup (tool and hand edits), history/undo, remove-rule, hard rules over a hostile playbook. Sets `SHEPHRD_DATA_DIR` to a temp dir before importing server modules. |
 
+## HTML artifacts (artifacts/)
+
+Self-contained pages agents publish for the in-app browser (docs/API.md "Artifacts").
+
+```
+plugin publish_artifact ──POST /mcp/artifacts (X-Shephrd-Pane)──▶ resolveCaller ──publisherFor (roots from herdr)──▶ store.publishArtifact
+headless Workspace agent publish_artifact (agent.ts) ─────────────────────────────────────────────────────────────▶   │ copy / render .md
+                                                     <dataDir>/artifacts/<ws>/<id>/ + table `artifacts` ◀──────────────┘ ──▶ SSE `artifact`
+apps (localhost, and the LAN with a token) ──GET /artifacts?workspace= · GET /artifacts/:id/<file>──▶ ARTIFACT_HEADERS + meta CSP
+```
+
+| File | Purpose |
+|---|---|
+| `src/artifacts/store.ts` | Table `artifacts` (`id`, `workspace_id`, `orchestrator_id`, `updated_at`, JSON). `readPublish` (validates the body: `title`, exactly one of `path`/`content`, `kind`, `format`), `publishArtifact(req, publisher)` (stages into a hidden temp folder then renames over the old one; republish by `id` keeps id/owner/createdAt and bumps `version`; only the owner or the Workspace agent), `resolveSource` (realpath inside the publisher's `roots`, else 403; a claimed `cwd` counts only inside them), the folder walk (skips dotfiles, `node_modules`, symlinks; `LIMITS` 200 files / 25 MB → 413), `listArtifacts`, `getArtifact`, `artifactFile(a, rel)` (refuses `..`, dotfiles, backslashes and anything whose real path leaves the folder), `compactArtifact`, `ArtifactError`. |
+| `src/artifacts/markdown.ts` | Dependency-free Markdown → HTML: headings (with ids), paragraphs, emphasis, code spans/fences, links/images (`safeUrl`: http(s), mailto, relative, `data:image/…` only), block quotes, nested and task lists, GFM tables, rules. All text escaped; raw HTML shows as text. `markdownPage(title, md)`: a whole page with inline light/dark CSS. |
+| `src/artifacts/routes.ts` | `artifactRouter(fleet)` (mounted in `http/routes.ts` before `/mcp`, with a 26 MB JSON limit on `/mcp/artifacts`): the list, the file route (`/artifacts/:id{/*file}`, bare id → 301 to the slash), `POST/GET /mcp/artifacts`. `ARTIFACT_CSP` / `ARTIFACT_META_CSP` / `ARTIFACT_HEADERS`, `withMetaCsp(html)` (meta policy first in `<head>`), `publishRoots` / `publisherFor` (pane cwd from herdr, Session checkout, Workspace root, `tempRoots()`), `publishAndAnnounce` (also used by the headless Workspace agent's tool), `publishReply`, `ARTIFACT_TOOL_HELP` (the tool description shared with the plugin's). |
+| `src/artifacts/artifacts.test.ts` | Publish (file, Markdown, folder with assets, inline), roots and symlink escapes, body validation, republish ownership, per-Workspace lists, `artifactFile` traversal, the example artifacts (`docs/plans/speed.md`, `docs/artifacts/examples/speed-report.html`), Markdown escaping, and the routes with a stand-in Fleet (MCP scope, list, CSP and security headers, meta injection, redirect, assets). |
+| `src/artifacts/e2e.test.ts` | The plugin's real stdio MCP process → the guarded localhost API → store → served page; the page's requests (`Origin: null`) refused by the guard; then the real LAN app: 401 without a token, list and page with one, agent routes 404. |
+| `scripts/demo-artifacts.ts` | `npm run demo:artifacts -w @shephrd/server -- <workspaceId>`: publishes the two example artifacts into `SHEPHRD_DATA_DIR` (default `~/.shephrd`) as the Workspace agent. |
+
+`lan/app.ts` gained a `subtree()` allowlist entry for `/api/artifacts/:id/*` (plain segments only: no `.`/`..`, dotfiles, or
+encoded `.`, `/`, `\`), plus `/api/artifacts` and `/api/artifacts/:id`; `lan.test.ts` covers it. The headless Workspace agent
+has `publish_artifact` / `list_artifacts` in its in-process MCP (`workspace-agent/agent.ts`; roots: the Workspace root, every
+Session checkout, the temp dir) and a line about them in `role()`.
+
 ## Phone access (lan/)
 
 Opt-in second listener for the iPhone app (`mobile/`), on the Mac's LAN IP, default port 4849, TLS with a pinned self-signed

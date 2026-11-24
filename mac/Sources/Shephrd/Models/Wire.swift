@@ -1182,6 +1182,66 @@ struct PlaybookEditResult: Decodable, Sendable {
 
 // MARK: - Server-Sent Events
 
+// MARK: HTML artifacts (packages/shared/src/artifacts.ts; docs/API.md "Artifacts")
+
+enum ArtifactKind: String, LenientEnum {
+    case report, plan, mockup, dashboard, comparison, other
+    case unknown
+    static let unknownCase = ArtifactKind.unknown
+}
+
+enum ArtifactFormat: String, LenientEnum {
+    case html, markdown
+    case unknown
+    static let unknownCase = ArtifactFormat.unknown
+}
+
+/// A self-contained page an agent published, opened in the in-app browser. Served at `path` (`/api/artifacts/<id>/`).
+struct Artifact: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var workspaceId: String
+    /// The Project tab that published it; nil for the Workspace agent.
+    var orchestratorId: String?
+    var ownerName: String?
+    var title: String
+    var kind: ArtifactKind
+    var format: ArtifactFormat
+    var summary: String?
+    var files: Int
+    var bytes: Int
+    var version: Int
+    var createdAt: Double
+    var updatedAt: Double
+    var path: String
+
+    var updatedDate: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
+
+    /// `art-` + 12 hex, as agents write it in chat.
+    static let idPattern = try! NSRegularExpression(pattern: #"(?<![\w-])(art-[0-9a-f]{12})(?![\w-])"#)
+
+    /// Every artifact id written in `text`, in order, once each.
+    static func ids(in text: String) -> [String] {
+        let ns = text as NSString
+        var seen = Set<String>()
+        return idPattern.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap {
+            let id = ns.substring(with: $0.range(at: 1))
+            return seen.insert(id).inserted ? id : nil
+        }
+    }
+
+    /// A one-word label for the kind.
+    var kindLabel: String {
+        switch kind {
+        case .report: return "Report"
+        case .plan: return "Plan"
+        case .mockup: return "Mockup"
+        case .dashboard: return "Dashboard"
+        case .comparison: return "Comparison"
+        case .other, .unknown: return "Page"
+        }
+    }
+}
+
 enum ServerEvent: Decodable, Sendable {
     case state(FleetState)
     case messages(paneIds: [String], sessionId: String, messages: [ChatMessage])
@@ -1194,10 +1254,12 @@ enum ServerEvent: Decodable, Sendable {
     case request(RequestRecord)
     /// A playbook change was recorded (`workspaceId` nil for the global playbook): the open Playbook sheet re-reads it.
     case playbook(workspaceId: String?)
+    /// An artifact was published or republished: upsert it by id.
+    case artifact(Artifact)
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request }
+    private enum Keys: String, CodingKey { case type, state, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request, artifact }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -1219,6 +1281,7 @@ enum ServerEvent: Decodable, Sendable {
             self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items))
         case "request": self = .request(try c.decode(RequestRecord.self, forKey: .request))
         case "playbook": self = .playbook(workspaceId: try c.decodeIfPresent(String.self, forKey: .workspaceId))
+        case "artifact": self = .artifact(try c.decode(Artifact.self, forKey: .artifact))
         default: self = .unknown(type)
         }
     }

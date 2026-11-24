@@ -35,6 +35,8 @@ struct RootView: View {
             get: { store.subagentsFor.map { IdentifiedString(id: $0) } },
             set: { store.subagentsFor = $0?.id }
         )) { item in SubagentsSheet(orchestratorId: item.id) }
+        // The in-app browser for an HTML artifact (rows, chat chips, `shephrd://artifact/<id>`).
+        .sheet(item: $store.viewingArtifact) { a in ArtifactViewer(artifact: a, base: store.api.baseURL).id(a.id) }
         .animation(.easeOut(duration: 0.12), value: store.showPalette)
         // Keyboard focus goes back to the composer after a switch, when a sheet or the palette closes, and when the
         // app becomes active (each one skipped while another field is being typed into; see `requestComposerFocus`).
@@ -44,6 +46,7 @@ struct RootView: View {
         .onChange(of: store.showBooking) { if !store.showBooking { store.requestComposerFocus(force: true) } }
         .onChange(of: store.showCoverage) { if !store.showCoverage { store.requestComposerFocus(force: true) } }
         .onChange(of: store.subagentsFor) { if store.subagentsFor == nil { store.requestComposerFocus(force: true) } }
+        .onChange(of: store.viewingArtifact?.id) { if store.viewingArtifact == nil { store.requestComposerFocus(force: true) } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             store.requestComposerFocus()
         }

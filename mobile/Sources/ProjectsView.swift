@@ -145,9 +145,10 @@ struct InboxScope: Identifiable {
     var id: String { workspaceId ?? "*" }
 }
 
-/// What a project page shows. Remembered per project; Chat by default.
+/// What a project page shows. Remembered per project; Chat by default. Artifacts is its own segment rather than a
+/// section in Todo: Todo is about Sessions and what needs you, artifacts are things to read, and they span Sessions.
 enum ProjectMode: String {
-    case chat, todo
+    case chat, todo, artifacts
 }
 
 /// One project: a Chat / Todo switch at the top, then the Workspace agent chat (with its composer) or the Sessions todo
@@ -172,6 +173,7 @@ struct ProjectPage: View {
             switch mode {
             case .chat: ChatView(workspaceId: workspaceId)
             case .todo: WorkspaceView(workspaceId: workspaceId)
+            case .artifacts: ArtifactsList(workspaceId: workspaceId)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -180,7 +182,7 @@ struct ProjectPage: View {
             VStack(spacing: 8) {
                 let needs = store.needsYou(workspaceId).count
                 if needs > 0 { NeedsYouStrip(count: needs, action: showInbox) }
-                ModeSwitch(mode: $mode, badge: todoBadge)
+                ModeSwitch(mode: $mode, badge: todoBadge, artifactCount: store.artifacts[workspaceId]?.count ?? 0)
                 if let error = store.error {
                     Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Theme.needs).font(.caption)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -189,6 +191,7 @@ struct ProjectPage: View {
             .padding(.horizontal, Theme.Space.margin).padding(.top, 2).padding(.bottom, 10)
             .background(Theme.bg)
         }
+        .task(id: workspaceId) { await store.loadArtifacts(workspaceId) }
         .navigationTitle(store.workspace(workspaceId)?.displayName ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Theme.bg, for: .navigationBar)
@@ -232,12 +235,14 @@ struct ModeSwitch: View {
     struct Badge: Equatable { var count: Int; var urgent: Bool }
     @Binding var mode: ProjectMode
     var badge: Badge?
+    var artifactCount = 0
     @Namespace private var thumb
 
     var body: some View {
         HStack(spacing: 0) {
             segment(.chat, "Chat", badge: nil)
             segment(.todo, "Todo", badge: badge)
+            segment(.artifacts, "Artifacts", badge: artifactCount > 0 ? .init(count: artifactCount, urgent: false) : nil)
         }
         .padding(2)
         .frame(height: 34)

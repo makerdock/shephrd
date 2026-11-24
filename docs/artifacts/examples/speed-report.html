@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shephrd speed: where the time goes</title>
+<!-- An example HTML artifact: one file, no network. CSS inline, the chart is inline SVG, the toggle is inline JS.
+     Publish it with publish_artifact {path: "docs/artifacts/examples/speed-report.html", kind: "report"}. -->
+<style>
+  :root { color-scheme: light dark; --fg:#14211e; --muted:#56635d; --bg:#f6f4ec; --card:#fff; --line:#e2ded0; --accent:#173f38; --warn:#a8650a; --ok:#1d8456; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#f4f1de; --muted:#a8afa4; --bg:#0b1412; --card:#14211e; --line:#263a35; --accent:#c7e88b; --warn:#f5b544; --ok:#5ccb97; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+  main { max-width: 820px; margin: 0 auto; padding: 28px 20px 56px; }
+  h1 { font-size: 1.7em; margin: 0 0 4px; } .sub { color: var(--muted); margin: 0 0 24px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 24px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .stat b { display: block; font-size: 1.6em; } .stat span { color: var(--muted); font-size: .9em; }
+  .stat.warn b { color: var(--warn); } .stat.ok b { color: var(--ok); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; }
+  h2 { font-size: 1.1em; margin: 0 0 12px; }
+  svg text { fill: var(--fg); font-size: 12px; } svg .muted { fill: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: .93em; } th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  button { font: inherit; border: 1px solid var(--line); background: transparent; color: var(--fg); padding: 5px 12px; border-radius: 99px; cursor: pointer; }
+  button[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  .tag { display:inline-block; padding: 1px 8px; border-radius: 99px; font-size: .8em; border: 1px solid var(--line); color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Where Shephrd's time goes</h1>
+  <p class="sub">From <code>docs/plans/speed.md</code>, measured 2026-11-23 on the dev MacBook. Example HTML artifact.</p>
+
+  <div class="stats">
+    <div class="stat warn"><b>410 KB/s</b><span>SSE per viewer, idle fleet</span></div>
+    <div class="stat warn"><b>27 MB</b><span>transcripts re-parsed every 1.5 s</span></div>
+    <div class="stat"><b>5–6 s</b><span>Session spawn → first prompt</span></div>
+    <div class="stat ok"><b>1–12 ms</b><span><code>GET /api/state</code></span></div>
+  </div>
+
+  <section>
+    <h2>Command durations (p50 / p90, seconds)</h2>
+    <p><button id="p50" aria-pressed="true">p50</button> <button id="p90" aria-pressed="false">p90</button></p>
+    <svg id="chart" viewBox="0 0 760 210" width="100%" role="img" aria-label="Bar chart of command durations"></svg>
+  </section>
+
+  <section>
+    <h2>What to fix first</h2>
+    <table>
+      <thead><tr><th>Change</th><th>Effect</th><th></th></tr></thead>
+      <tbody>
+        <tr><td>Parse transcripts incrementally, push diffs only</td><td>SSE from ~410 KB/s to near zero when idle</td><td><span class="tag">a few lines of TS</span></td></tr>
+        <tr><td>Prune <code>mac/.build</code> and stale <code>node_modules</code></td><td>≈4.7 GB back</td><td><span class="tag">disk hygiene</span></td></tr>
+        <tr><td>Real <code>main</code> through a GitHub remote + CI</td><td>No hand-made integration branches</td><td><span class="tag">process</span></td></tr>
+        <tr><td>Rewrite in Rust</td><td>None of the above</td><td><span class="tag">not now</span></td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+<script>
+  const rows = [
+    ["swift build", 5.3, 17.9], ["npm run lint", 2.1, 8.0], ["npm test", 1.9, 7.8],
+    ["git merge", 1.4, 2.9], ["server restart", 3.5, 8.7],
+  ];
+  const svg = document.getElementById("chart");
+  const NS = "http://www.w3.org/2000/svg";
+  function draw(i) {
+    svg.replaceChildren();
+    const max = 18, left = 120, width = 600, h = 30;
+    rows.forEach(([name, ...v], r) => {
+      const y = 12 + r * (h + 8), w = (v[i] / max) * width;
+      const label = document.createElementNS(NS, "text");
+      label.setAttribute("x", 0); label.setAttribute("y", y + 19); label.textContent = name;
+      const bar = document.createElementNS(NS, "rect");
+      bar.setAttribute("x", left); bar.setAttribute("y", y); bar.setAttribute("height", h); bar.setAttribute("rx", 6);
+      bar.setAttribute("width", Math.max(w, 2)); bar.style.fill = "var(--accent)";
+      const val = document.createElementNS(NS, "text");
+      val.setAttribute("x", left + w + 8); val.setAttribute("y", y + 19); val.setAttribute("class", "muted"); val.textContent = v[i].toFixed(1) + " s";
+      svg.append(label, bar, val);
+    });
+  }
+  for (const [id, i] of [["p50", 0], ["p90", 1]]) {
+    document.getElementById(id).addEventListener("click", () => {
+      document.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.id === id)));
+      draw(i);
+    });
+  }
+  draw(0);
+</script>
+</body>
+</html>
