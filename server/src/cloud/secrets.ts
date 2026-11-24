@@ -7,8 +7,10 @@
  * - Everything Shephrd does pass at create time (`--env`) is non-secret: ids, the branch, the cloud flag.
  *   `plainEnv` refuses a name or value that looks like a credential, so a mistake fails loudly instead of leaking into
  *   argv (visible in `ps`) or the box's environment.
- * - `redact` scrubs anything token-shaped from text before it reaches a log, an error or the Workspace agent.
+ * - `redact` (the server's shared `redact.ts`) scrubs anything token-shaped from text before it reaches a log, an error or
+ *   the Workspace agent.
  */
+import { redact } from '../redact.ts';
 
 /** The Instabox Secret names a cloud box is created with. Configurable, because Secrets are per account. */
 export interface CloudSecretNames {
@@ -27,36 +29,12 @@ const NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 /** Names that are never plain env: they hold credentials. */
 const SECRET_NAME_RE = /(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE|CREDENTIAL|AUTH)/;
 
-/** Token shapes we know: GitHub (classic, fine-grained, app, OAuth), Anthropic API and OAuth, bearer headers, PEM keys. */
-const TOKEN_PATTERNS: RegExp[] = [
-  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
-  /\bsk-ant-[A-Za-z0-9_-]{10,}/g,
-  /\bsk-[A-Za-z0-9]{20,}\b/g,
-  /\b(Bearer|token)\s+[A-Za-z0-9._~+/=-]{16,}/gi,
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  /\b(CLAUDE_CODE_OAUTH_TOKEN|GH_TOKEN|GITHUB_TOKEN|ANTHROPIC_API_KEY|INSTABOX_API_KEY)=\S+/g,
-];
+/** Redaction is the server's one implementation (`server/src/redact.ts`): token shapes, bearer headers, `NAME=` forms. */
+export { redact };
 
+/** Whether a value holds anything the shared redactor would hide. */
 export function looksLikeSecret(value: string): boolean {
-  return TOKEN_PATTERNS.some((re) => {
-    re.lastIndex = 0;
-    return re.test(value);
-  });
-}
-
-/** Replace every token-shaped substring with `[redacted]`. Safe on any text. */
-export function redact(text: string): string {
-  let out = text;
-  for (const re of TOKEN_PATTERNS) {
-    re.lastIndex = 0;
-    out = out.replace(re, (m) => {
-      const eq = m.indexOf('=');
-      // Keep `NAME=` so the log still says which variable it was.
-      return eq > 0 && /^[A-Z_]+=/.test(m) ? `${m.slice(0, eq + 1)}[redacted]` : '[redacted]';
-    });
-  }
-  return out;
+  return redact(value) !== value;
 }
 
 export class SecretInEnvError extends Error {}

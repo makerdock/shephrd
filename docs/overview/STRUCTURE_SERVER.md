@@ -161,7 +161,7 @@ boot (index.ts startCloud) ──▶ re-track ☁︎ panes, spend reading, reap 
 | `cloud/outbox.ts` | Pure: `parseOutboxChunk` (complete lines only, 64 KB line cap, byte offsets), `readEntry` (kinds `report`/`plan`/`hook` only), `OutboxDedupe` (bounded), `stateForHook`, `isStale` (reports > 6 h are marked late). |
 | `cloud/prework.ts` | The shell run in the box, as tested strings: `preworkScript` (brief base64, branch/repo/base validated), `outboxReadScript`/`parseOutboxRead`, `unpushedScript`/`parseUnpushed`/`describeUnpushed` (unreadable is never safe), `ATTACH_COMMAND`. |
 | `cloud/caps.ts` | `readCaps` (`SHEPHRD_CLOUD_MAX` 4, `SHEPHRD_CLOUD_DAILY_USD` 5), pure `checkCaps` (unknown spend refuses; 80% warns), `CapGate`. |
-| `cloud/secrets.ts` | `secretNames`, `plainEnv` (refuses credential-looking names/values), `redact` (GitHub, Anthropic, bearer, PEM, `NAME=` forms), `looksLikeSecret`. |
+| `cloud/secrets.ts` | `secretNames`, `plainEnv` (refuses credential-looking names/values), `redact` (re-exported from the shared `src/redact.ts`), `looksLikeSecret`. |
 | `cloud/session.ts` | herdr glue: `cloud()` singleton (Instabox + bridge with loopback `deliver`), `spawnCloud`, `closeCloud`, `cloudActed`, `startCloud` (boot re-track + reaper), `CLOUD_FOOTER`, `shellLine`. |
 | `cloud/repo.ts` | `originRepo(root)` (`owner/repo` of `origin`), `originDefault(root)`. |
 | `scripts/cloud-snapshot.ts` | `npm run cloud:snapshot -w @shephrd/server -- <owner/repo>`: prep box (GitHub Secret only) → tmux, Claude Code, gh, plugin, clone + `npm ci`, onboarding/bypass settings → refuses if any sign-in file exists → `snapshot save` → box deleted. Prints `SHEPHRD_CLOUD_SNAPSHOT=…`. |

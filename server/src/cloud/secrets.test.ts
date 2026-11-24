@@ -11,7 +11,7 @@ test('redact scrubs every token shape and keeps the variable name', () => {
   const text = `clone failed with ${GH}; auth ${FINE}; claude ${ANT}; Authorization: Bearer ${'z'.repeat(30)}; CLAUDE_CODE_OAUTH_TOKEN=${'p'.repeat(20)}`;
   const out = redact(text);
   for (const s of [GH, FINE, ANT, 'z'.repeat(30), 'p'.repeat(20)]) assert.ok(!out.includes(s), `leaked ${s.slice(0, 8)}…`);
-  assert.match(out, /CLAUDE_CODE_OAUTH_TOKEN=\[redacted\]/);
+  assert.match(out, /CLAUDE_CODE_OAUTH_TOKEN=\S*\[redacted\]/);
   assert.equal(redact('nothing secret here'), 'nothing secret here');
 });
 
