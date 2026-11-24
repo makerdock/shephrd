@@ -124,36 +124,34 @@ struct MediaThumb: View {
     }
 }
 
+/// Full screen, one at a time: swipe or ← / → between them, the caption under it, Done or a swipe down to close
+/// (`FullScreenViewer`, shared with the chat's image viewer).
 struct MediaViewer: View {
-    @Environment(\.dismiss) private var dismiss
     let media: [AttentionMedia]
     @State var index: Int
 
     var body: some View {
-        NavigationStack {
+        FullScreenViewer(title: "\(index + 1) of \(media.count)") {
             TabView(selection: $index) {
                 ForEach(Array(media.enumerated()), id: \.offset) { i, m in
                     MediaPage(media: m, active: i == index).tag(i)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .background(Color.black)
-            .safeAreaInset(edge: .bottom) {
-                HStack(spacing: 12) {
-                    Button { index = max(0, index - 1) } label: { Image(systemName: "chevron.left") }.disabled(index == 0)
-                    Text(media[index].caption ?? "").font(.footnote).foregroundStyle(.white.opacity(0.85)).lineLimit(3)
-                        .frame(maxWidth: .infinity)
-                    Button { index = min(media.count - 1, index + 1) } label: { Image(systemName: "chevron.right") }.disabled(index >= media.count - 1)
-                }
-                .tint(.white)
-                .padding(12)
-                .background(.black.opacity(0.6))
+            // Under the top bar, not behind it: the image's top stays in view.
+            .padding(.top, 52)
+        } bottom: {
+            HStack(spacing: 12) {
+                Button { index = max(0, index - 1) } label: { Image(systemName: "chevron.left") }.disabled(index == 0)
+                    .accessibilityLabel("Previous")
+                Text(media[index].caption ?? "").font(.footnote).foregroundStyle(.white.opacity(0.85)).lineLimit(3)
+                    .frame(maxWidth: .infinity)
+                Button { index = min(media.count - 1, index + 1) } label: { Image(systemName: "chevron.right") }.disabled(index >= media.count - 1)
+                    .accessibilityLabel("Next")
             }
-            .navigationTitle("\(index + 1) of \(media.count)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.black, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .tint(.white)
+            .padding(12)
+            .background(.black.opacity(0.6))
         }
     }
 }
@@ -169,7 +167,8 @@ struct MediaPage: View {
 
     var body: some View {
         ZStack {
-            Color.black
+            // Clear: the black behind it is `FullScreenViewer`'s, which fades as you swipe down to close.
+            Color.clear
             if missing {
                 VStack(spacing: 8) {
                     Image(systemName: "photo").font(.title)
