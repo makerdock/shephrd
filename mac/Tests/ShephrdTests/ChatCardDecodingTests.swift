@@ -67,4 +67,34 @@ final class MediaDecodingTests: XCTestCase {
         XCTAssertEqual(MediaDecode.resolve(item.media![1].url, base: base)?.host, "github.com")
         XCTAssertNil(MediaDecode.resolve("http://tracker.example/p.png", base: base))
     }
+
+    /// A message that asked a decision (`ChatMessage.decision`): its buttons send the same Reply format as the card's,
+    /// the recommended choice decodes, and a decision this build can't read never costs the message.
+    func testMessageDecisionDecodesAndRepliesInTheReplyFormat() throws {
+        let json = """
+        {"id": "m1", "role": "assistant", "text": "Two ways.", "ts": 1,
+         "decision": {"requestId": "req_s", "card": "ask:req_s", "question": "Which cache?", "chosen": null, "open": true,
+                      "choices": [{"key": "c1", "label": "SQLite", "description": "Survives restarts", "recommended": true},
+                                  {"key": "c2", "label": "LRU", "reply": "Use an in-memory LRU"}]}}
+        """
+        let m = try JSONDecoder().decode(ChatMessage.self, from: Data(json.utf8))
+        let d = try XCTUnwrap(m.decision)
+        XCTAssertTrue(d.choices[0].isRecommended)
+        XCTAssertFalse(d.choices[1].isRecommended)
+        XCTAssertEqual(d.reply(d.choices[0]), "Re: Which cache? (approval ask:req_s) — SQLite")
+        XCTAssertEqual(d.reply(d.choices[1]), "Re: Which cache? (approval ask:req_s) — Use an in-memory LRU")
+        XCTAssertNil(d.picked)
+
+        let picked = try JSONDecoder().decode(MessageDecision.self, from: Data("""
+        {"requestId": "req_s", "card": "ask:req_s", "question": "Which cache?", "chosen": "c2", "open": false,
+         "choices": [{"key": "c1", "label": "SQLite"}, {"key": "c2", "label": "LRU"}]}
+        """.utf8))
+        XCTAssertEqual(picked.picked?.label, "LRU")
+
+        let broken = try JSONDecoder().decode(ChatMessage.self, from: Data("""
+        {"id": "m2", "role": "assistant", "text": "Hi", "ts": 2, "decision": {"nope": 1}}
+        """.utf8))
+        XCTAssertNil(broken.decision)
+        XCTAssertEqual(broken.text, "Hi")
+    }
 }

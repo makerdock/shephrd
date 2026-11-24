@@ -54,12 +54,13 @@ export async function recordDecision(fleet: Fleet, workspaceId: string, body: Re
 }
 
 /**
- * A message from the user to the Workspace agent: if it answers a pending decision (a quick-reply button, a Reply to
- * the card, or exactly one of its choices typed out), record the pick so the card goes away. The message still goes to
- * the agent as typed. Returns the request it resolved, if any.
+ * A message from the user to an agent's chat (`paneId`: the Workspace agent's, or a Session's): if it answers a pending
+ * decision (a quick-reply button under the message or on the card, a Reply to the card, or exactly one of the choices
+ * of a decision asked in that chat, typed out), record the pick so the card goes away and the chat's buttons collapse.
+ * The message still goes to the agent as typed. Returns the request it resolved, if any.
  */
-export function replyToDecision(fleet: Fleet, workspaceId: string, text: string): string | null {
-  const hit = matchReply(text, listChatRequests(workspaceId, 50));
+export function replyToDecision(fleet: Fleet, workspaceId: string, text: string, paneId: string): string | null {
+  const hit = matchReply(text, listChatRequests(workspaceId, 50), paneId);
   if (!hit) return null;
   const r = getRequest(hit.requestId);
   if (!r) return null;

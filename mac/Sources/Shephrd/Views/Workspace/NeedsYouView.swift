@@ -90,7 +90,12 @@ struct NeedsYouCard: View {
 
     private var kindLabel: String {
         switch item.kind {
-        case .approval: return item.isChatDecision ? "Workspace agent asks you to decide" : "Workspace agent asks"
+        case .approval:
+            // A Session's decision (`report_to_workspace` with choices) names the Session.
+            if item.isChatDecision, let o = item.orchestratorId.flatMap(store.orchestrator), !o.isWorkspaceAgent {
+                return "\(o.displayName) asks you to decide"
+            }
+            return item.isChatDecision ? "Workspace agent asks you to decide" : "Workspace agent asks"
         case .blocked:
             let name = item.orchestratorId.flatMap(store.orchestrator).map(\.displayName)
             return name.map { "\($0) asks" } ?? "Blocked"

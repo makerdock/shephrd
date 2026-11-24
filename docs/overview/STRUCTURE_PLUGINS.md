@@ -67,6 +67,12 @@ other tool with an `isError` saying it isn't available in a box; `activity.mjs` 
 recordings for the user's card. `skills/shephrd-project/SKILL.md` ("Attach your QA media") asks Sessions to send them
 with every PR, plan and ops report.
 
+`report_to_workspace` also takes `question` and `choices` (`CHOICES`: up to 4 `{label, reply?, description?, recommended?}`,
+shared with `ask_decision`): the Session's own decision card, with buttons under its message in its chat; a pick is typed
+into its pane as `Re: <question> (approval ask:<id>) — <choice>`. `skills/shephrd-project/SKILL.md` ("Ask with choices, not
+open questions") and the Session brief (`DECISION_LINE`, server `outcomes.ts`) ask Sessions to research 2–4 options and
+mark one recommended; `skills/shephrd-workspace/SKILL.md` asks the same of every Workspace-agent reply that needs a decision.
+
 Workspace agent only (403 for anyone else): `answer_question {question, answer, refs?}` → `POST /api/mcp/answer` and
 `ask_decision {question, context?, choices?, refs?}` → `POST /api/mcp/decision` put an answer it gave, or a decision it
 asks for, on the user's "Needs you" card (docs/API.md "Chat cards"). `skills/shephrd-workspace/SKILL.md` ("Questions

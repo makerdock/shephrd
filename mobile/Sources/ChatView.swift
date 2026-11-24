@@ -29,7 +29,7 @@ struct ChatView: View {
                         Text("No messages yet. Say what you want done; the Workspace agent starts a Session for it.")
                             .font(.callout).foregroundStyle(Theme.text2).padding(.top, 40)
                     }
-                    ForEach(shown) { m in MessageView(message: m).id(m.id) }
+                    ForEach(shown) { m in MessageView(message: m, workspaceId: workspaceId).id(m.id) }
                     ForEach(Array(pending.enumerated()), id: \.offset) { _, text in
                         UserBubble(text: text, pending: true)
                     }
@@ -106,6 +106,7 @@ struct ChatView: View {
 
 struct MessageView: View {
     let message: ChatMessage
+    var workspaceId: String? = nil
 
     var body: some View {
         if message.role == .user, ReportRow.isReport(message.text) {
@@ -123,9 +124,13 @@ struct MessageView: View {
                 .accessibilityElement(children: .combine)
                 if let rich = message.rich, !rich.isEmpty {
                     ForEach(Array(rich.enumerated()), id: \.offset) { _, seg in SegmentView(segment: seg) }
-                } else {
+                } else if !message.text.isEmpty {
                     // Markdown, with any images and videos it names drawn inline (ChatMediaViews.swift).
                     MediaText(text: message.text)
+                }
+                // Its choices, when it asked you to decide (ChatCards.swift).
+                if let d = message.decision, !d.choices.isEmpty, let workspaceId {
+                    DecisionChoices(decision: d, workspaceId: workspaceId, showQuestion: message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 ArtifactChips(text: message.text)
                 if let tools = message.tools, !tools.isEmpty {

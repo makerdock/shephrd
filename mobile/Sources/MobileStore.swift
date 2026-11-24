@@ -32,6 +32,8 @@ final class MobileStore {
     var focus: InboxFocus?
     /// Text the inbox's Reply wants in a project's composer ("@Session "), taken (and cleared) by `ChatView`.
     var replySeed: [String: String] = [:]
+    /// A choice picked under a chat message, by decision request id, until the server's copy of the message shows it.
+    private(set) var decisionPicks: [String: String] = [:]
     /// The agents' standups by Workspace id (the Overview page: `GET /api/standups`, then `standups` events).
     private(set) var standups: [String: [Standup]] = [:]
     /// A `GET /api/standups` is in flight.
@@ -247,6 +249,14 @@ final class MobileStore {
         guard let text = item.chatReply(optionIndex: optionIndex) else { return }
         attention[item.workspaceId]?.removeAll { $0.id == item.id }
         await send(item.workspaceId, text: text)
+    }
+
+    /// A button under a chat message that asked a decision (`ChatMessage.decision`): the choice goes to the Workspace
+    /// agent in the Reply format, which resolves the decision and its card on the server (both leave here at once).
+    func pick(_ choice: ChatChoice, in decision: MessageDecision, workspaceId: String) async {
+        decisionPicks[decision.requestId] = choice.key
+        attention[workspaceId]?.removeAll { $0.id == decision.card }
+        await send(workspaceId, text: decision.reply(choice))
     }
 
     /// Open: go to the item's project, in the view that shows it (Chat for the Workspace agent, Todo for a Session).

@@ -386,16 +386,23 @@ export interface ChatAnchor {
   messageId?: string | null;
 }
 
-/** One quick-reply button on a decision card. `reply` is what the button sends in chat (default: `label`). */
+/**
+ * One quick-reply button on a decision card and under its chat message. `reply` is what the button sends in chat
+ * (default: `label`). `recommended`: the agent's pick (at most one, always first), with its one-line reason in
+ * `description`.
+ */
 export interface ChatChoice {
   key: string;
   label: string;
   reply?: string | null;
   description?: string | null;
+  recommended?: boolean | null;
 }
 
 /**
- * A question from the Workspace agent's chat that became a ledger request with no Session (`RequestRecord.chat`).
+ * A question from an agent's chat that became a ledger request (`RequestRecord.chat`): the Workspace agent's
+ * `answer_question` / `ask_decision`, or a Session's `report_to_workspace` with `choices` (a `decision`; its
+ * `anchor.paneId` is the Session's pane, so its buttons answer that Session).
  *
  * - `answer` (`answer_question`): the user asked something and the agent answered it with facts. The request has
  *   outcome `answer` and is delivered at once (`delivery.summary` is the short answer). Its card is the usual answer
@@ -428,9 +435,36 @@ export interface AnswerQuestionRequest {
 export interface AskDecisionRequest {
   question: string;
   context?: string | null;
-  /** Up to 4 quick replies, primary first. Leave it empty when the answer is open-ended. */
-  choices?: { label: string; reply?: string | null; description?: string | null }[];
+  /** Up to 4 quick replies, the recommended one first. Leave it empty when the answer is open-ended. */
+  choices?: DecisionChoiceInput[];
   refs?: ChatRef[];
+}
+
+/**
+ * A choice as an agent sends it (`ask_decision`, `report_to_workspace` `choices`). `recommended` marks the agent's pick
+ * (at most one; the server puts it first) and `description` is its one-line reason.
+ */
+export interface DecisionChoiceInput {
+  label: string;
+  reply?: string | null;
+  description?: string | null;
+  recommended?: boolean | null;
+}
+
+/**
+ * A decision attached to the chat message that asked it (`ChatMessage.decision`), so the chat shows its choices as
+ * buttons under the bubble. A button sends `Re: <question> (approval <card>) — <reply or label>` to the same chat,
+ * which resolves the decision and its "Needs you" card; picking on the card resolves this one. `open` is false once it
+ * was picked, answered in other words (`chosen: 'reply'`), or closed (`chosen: null`): the buttons collapse to the pick.
+ */
+export interface MessageDecision {
+  requestId: string;
+  /** The "Needs you" card id, `ask:<requestId>`: the tag a button's reply carries. */
+  card: string;
+  question: string;
+  choices: ChatChoice[];
+  chosen: string | null;
+  open: boolean;
 }
 
 // ---- Ledger: request ↔ session ↔ PR ---------------------------------------------------

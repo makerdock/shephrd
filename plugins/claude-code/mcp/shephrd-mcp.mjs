@@ -56,6 +56,23 @@ async function api(method, path, body) {
   return json;
 }
 
+/** A one-tap choice for the user (`ask_decision`, `report_to_workspace` `choices`): a button under the message and on the card. */
+const CHOICES = {
+  type: 'array',
+  maxItems: 4,
+  items: {
+    type: 'object',
+    properties: {
+      label: { type: 'string', description: 'Button text, 1–3 words.' },
+      reply: { type: 'string', description: 'What the button sends you, when the label alone is ambiguous.' },
+      description: { type: 'string', description: 'One line; for the recommended choice, why you recommend it.' },
+      recommended: { type: 'boolean', description: 'Your pick (one choice at most); it is shown first and marked.' },
+    },
+    required: ['label'],
+  },
+  description: '2–4 researched, concrete options, the recommended one first. Leave it out when the answer is open-ended.',
+};
+
 const PROJECT = { type: 'string', description: 'A Project: its tab id (e.g. `wH:t85`), its Lead pane id, or its name, from `hierarchy`.' };
 
 const TODO = {
@@ -176,13 +193,15 @@ const TOOLS = [
   {
     name: 'report_to_workspace',
     description:
-      'Report to your Workspace agent (the supervisor the user talks to): when you start, when you are blocked on a decision, when you open a PR, and when you are done. It queues behind whatever the user is saying, so report freely but briefly. A plan, ops or answer Session (its brief says "Outcome: …") hands its result over with status `delivered` and the outcome\'s fields: plan → `artifactId` (publish_artifact first), `path` to a markdown file, or the plan as Markdown in `content`; ops → `link` and/or `details`, or `command` when the last step is the user\'s; answer → the answer itself in `summary` (plus `artifactId` for a longer report). It lands on the user\'s "Needs you" card; their decision comes back to you as a message.',
+      'Report to your Workspace agent (the supervisor the user talks to): when you start, when you are blocked on a decision, when you open a PR, and when you are done. It queues behind whatever the user is saying, so report freely but briefly. A plan, ops or answer Session (its brief says "Outcome: …") hands its result over with status `delivered` and the outcome\'s fields: plan → `artifactId` (publish_artifact first), `path` to a markdown file, or the plan as Markdown in `content`; ops → `link` and/or `details`, or `command` when the last step is the user\'s; answer → the answer itself in `summary` (plus `artifactId` for a longer report). It lands on the user\'s "Needs you" card; their decision comes back to you as a message. Blocked on a decision only the user can make? Research it first, then send 2–4 options as `choices` (the one you recommend first, `recommended: true`, its reason in `description`) with the `question`: they become one-tap buttons under this message and on the card, and the pick is typed into your chat as `Re: <question> (approval ask:<id>) — <choice>`.',
     inputSchema: {
       type: 'object',
       properties: {
         status: { type: 'string', enum: ['started', 'progress', 'blocked', 'pr-opened', 'delivered', 'done'] },
         summary: { type: 'string', description: 'One to three sentences: what happened, where (branch, PR). For `delivered`: the plan summary, the ops result, or the answer itself.' },
         needs: { type: 'string', description: 'What you need from the user, if anything.' },
+        question: { type: 'string', description: 'With `choices`: what the user has to decide, in a line ("Which cache for sessions?"). Defaults to `needs`.' },
+        choices: CHOICES,
         outcome: { type: 'string', enum: ['plan', 'ops', 'answer'], description: '`delivered` only. Defaults to the outcome your Session was started with.' },
         artifactId: { type: 'string', description: '`delivered`: the art-… you published (a plan, a long report).' },
         path: { type: 'string', description: '`delivered`, plan: a markdown file in your checkout; Shephrd publishes it for you.' },
@@ -230,22 +249,13 @@ const TOOLS = [
   {
     name: 'ask_decision',
     description:
-      'Workspace agent only: put a decision you are asking the user for on a "Needs you" card ("Merge #24?", "Close the duplicate?"), with up to 4 quick-reply buttons when the choices are clear (Merge / Not now). Call it whenever your reply asks the user to decide something, in the same turn. A button types its `reply` (or label) into your tab as `Re: <question> (approval ask:<id>) — <choice>`. Asking the same question again updates the card.',
+      'Workspace agent only: put a decision you are asking the user for on a "Needs you" card ("Merge #24?", "Close the duplicate?"), with up to 4 quick-reply buttons (also shown under your message in chat). Call it whenever your reply asks the user to decide something, in the same turn, with researched choices and the recommended one first (Merge / Not now). A button types its `reply` (or label) into your tab as `Re: <question> (approval ask:<id>) — <choice>`. Asking the same question again updates the card.',
     inputSchema: {
       type: 'object',
       properties: {
         question: { type: 'string', description: 'What to decide, in a line.' },
         context: { type: 'string', description: 'One or two lines the user needs to decide.' },
-        choices: {
-          type: 'array',
-          maxItems: 4,
-          items: {
-            type: 'object',
-            properties: { label: { type: 'string', description: 'Button text, 1–3 words.' }, reply: { type: 'string', description: 'What the button sends you, when the label alone is ambiguous.' }, description: { type: 'string' } },
-            required: ['label'],
-          },
-          description: 'Primary first. Leave it out when the answer is open-ended.',
-        },
+        choices: CHOICES,
         refs: { type: 'array', items: REF },
       },
       required: ['question'],

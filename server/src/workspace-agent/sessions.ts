@@ -9,7 +9,7 @@ import type { Fleet } from '../fleet.ts';
 import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, promptAgent, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
 import { locateOptions } from '../prompts/answer.ts';
 import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
-import { OUTCOME_BRIEF, deliverNote, outcomeFooter } from './outcomes.ts';
+import { DECISION_LINE, OUTCOME_BRIEF, deliverNote, outcomeFooter } from './outcomes.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { type UnsavedFacts, describeUnsaved, previewFacts, summaryPrompt, withSummary } from '../tabs/close-preview.ts';
 import { getRequest, newRequest, remember, saveRequest } from './ledger.ts';
@@ -39,6 +39,7 @@ export const REPORTING_FOOTER = [
   '---',
   'You are a Session started by the Workspace agent in Shephrd, in your own git worktree and branch. Work only here; never touch main or the primary checkout.',
   'Report back with the shephrd MCP tool `report_to_workspace` (if you have it) when you start, when you are blocked on a decision, when you open a PR, and when you are done. Shephrd also tells the Workspace agent when you go idle or blocked.',
+  DECISION_LINE,
   'When the work is delivered, end with a short summary of what changed and where (branch, PR).',
 ].join('\n');
 
@@ -48,6 +49,7 @@ const NO_COMMITS_FOOTER = [
   '---',
   'You are a Session started by the Workspace agent in Shephrd. This repository has no commits yet, so there was nothing to branch from: you are working in the primary checkout, possibly beside other Sessions. Make your changes but do not commit, and do not create branches; say in your summary which files you changed so the user can make the first commit.',
   'Report back with the shephrd MCP tool `report_to_workspace` (if you have it) when you start, when you are blocked on a decision, and when you are done. Shephrd also tells the Workspace agent when you go idle or blocked.',
+  DECISION_LINE,
 ].join('\n');
 
 /** How a Session should approach its work, by the Workspace agent's feature/bug call. Goes before the refined prompt. */

@@ -265,13 +265,16 @@ extension AppStore {
         let option = item.options[optionIndex]
         switch item.kind {
         case .approval where item.isChatDecision:
-            // A decision the Workspace agent asked in chat: the button sends its reply as a chat message tagged with
-            // the card, and the server resolves the card when it arrives (chat-cards.ts `matchReply`).
+            // A decision asked in an agent's chat (the Workspace agent's, or a Session's): the button sends its reply as
+            // a chat message tagged with the card to that chat, and the server resolves the card when it arrives
+            // (chat-cards.ts `matchReply`), collapsing the buttons under the message too.
             guard let text = item.chatReply(optionIndex: optionIndex), let pane = item.chat?.anchor.paneId else { return }
             hideOptimistically(item.id)
+            if let r = item.requestId { decisionPicks[r] = option.key }
             if demo { toast = "Sent \(option.label) (demo)"; return }
             send(text, to: pane, showIn: pane)
-            toast = "Sent “\(option.label)” to the Workspace agent"
+            let to = item.orchestratorId.flatMap(orchestrator).flatMap { $0.isWorkspaceAgent ? nil : $0.displayName } ?? "the Workspace agent"
+            toast = "Sent “\(option.label)” to \(to)"
         case .approval:
             let approvalId = item.id.hasPrefix("approval:") ? String(item.id.dropFirst("approval:".count)) : item.id
             answerApproval(workspaceId: item.workspaceId, approvalId: approvalId, key: option.key)

@@ -62,6 +62,7 @@ struct ChatView: View {
                         let lastWork = items.last { if case .work = $0 { return true } else { return false } }?.id
                         ForEach(items) { item in
                             TranscriptRow(item: item, orchestratorId: orchestrator?.id, workspaceId: orchestrator?.workspaceId,
+                                          paneId: paneId,
                                           live: working && item.id == lastWork && items.last?.id == item.id,
                                           open: working && item.id == lastWork)
                         }
