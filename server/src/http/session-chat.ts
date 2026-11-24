@@ -61,6 +61,8 @@ export function sessionChatRouter(fleet: Fleet) {
    */
   r.post('/sessions/:id/messages', async (req, res) => {
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    const hasAttachments = Array.isArray(req.body?.attachments) && req.body.attachments.length > 0;
+    if (!text && !hasAttachments) return void res.status(400).json({ error: 'text is required' });
     const o = sessionTab(fleet, req.params.id);
     if (!o) return void res.status(404).json({ error: 'Session not found' });
     let images: string[];
@@ -69,7 +71,6 @@ export function sessionChatRouter(fleet: Fleet) {
     } catch (err) {
       return void res.status(err instanceof UploadError ? err.status : 400).json({ error: (err as Error).message });
     }
-    if (!text && !images.length) return void res.status(400).json({ error: 'text is required' });
     try {
       await messageLead(fleet, o, withAttachments(text, images));
       res.json({ ok: true });

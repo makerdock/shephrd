@@ -84,6 +84,16 @@ describe('Session chat routes', () => {
     assert.equal((await post(port, '/sessions/w1:session/messages', {})).status, 400);
   });
 
+  it("takes only its own Workspace's uploads as attachments (uploads.ts)", async () => {
+    const { storeUpload } = await import('../uploads/uploads.ts');
+    const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cfc0f01f0005000201ffa65a2b0000000049454e44ae426082', 'hex');
+    const other = await storeUpload('w2', png, 'image/png');
+    const r = await post(port, '/sessions/w1:session/messages', { text: 'look', attachments: [other.path] });
+    assert.equal(r.status, 400, 'another Workspace\'s upload');
+    assert.equal((await post(port, '/sessions/w1:session/messages', { attachments: ['/etc/hosts'] })).status, 400);
+    assert.equal((await post(port, '/sessions/w1:session/messages', { text: 'x', attachments: 'nope' })).status, 400);
+  });
+
   it("reads a closed Session's transcript after its tab and worktree are gone", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-closed-projects-'));
     (config as { claudeProjectsDir: string }).claudeProjectsDir = dir;
