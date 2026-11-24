@@ -6,38 +6,44 @@ struct WorkspaceAgentView: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
 
+    /// The right column's width and visibility (`layout.workspace.*`); the chat takes the rest.
+    private var detailPrefs = DetailColumnPrefs("workspace")
+
+    init(workspace: Workspace) { self.workspace = workspace }
+
     var body: some View {
         let pane = AppStore.agentPane(workspace.id)
         let inVoice = store.voice?.orchestratorId == pane
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                WorkspaceHeader(workspace: workspace, inVoice: inVoice)
-                if inVoice {
-                    WorkspaceVoiceView(workspace: workspace)
-                } else {
-                    ChatView(
-                        paneId: pane,
-                        orchestrator: nil,
-                        placeholder: "Ask for anything in \(workspace.displayName)…",
-                        hint: "@ a session to point the agent at it",
-                        mentionables: store.projects(in: workspace).map {
-                            Mentionable(id: $0.id, label: $0.displayName, detail: ProjectSummary.subtitle($0, plan: store.plan(for: $0), prompt: store.prompts[$0.leadPaneId]), paneId: pane)
-                        }
-                    )
+        let column = detailPrefs.column
+        GeometryReader { geo in
+            ChatDetailSplit(column: column, total: geo.size.width) {
+                VStack(alignment: .leading, spacing: 0) {
+                    WorkspaceHeader(workspace: workspace, inVoice: inVoice, detail: column, total: geo.size.width)
+                    if inVoice {
+                        WorkspaceVoiceView(workspace: workspace)
+                    } else {
+                        ChatView(
+                            paneId: pane,
+                            orchestrator: nil,
+                            placeholder: "Ask for anything in \(workspace.displayName)…",
+                            hint: "@ a session to point the agent at it",
+                            mentionables: store.projects(in: workspace).map {
+                                Mentionable(id: $0.id, label: $0.displayName, detail: ProjectSummary.subtitle($0, plan: store.plan(for: $0), prompt: store.prompts[$0.leadPaneId]), paneId: pane)
+                            }
+                        )
+                    }
                 }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-
-            Rectangle().fill(Theme.line).frame(width: 1)
-            Group {
+            } detail: {
                 if inVoice {
                     AlignmentPanel(alignment: store.voiceAlignment)
                 } else {
                     WorkspaceRightColumn(workspace: workspace)
                 }
             }
-            .frame(width: Theme.rightPanelWidth)
-            .frame(maxHeight: .infinity, alignment: .top)
+            // "K need you" in the header scrolls to Needs you: open the column first when it is hidden.
+            .onChange(of: store.focusNeedsYou) {
+                if !column.isShown(total: geo.size.width) { column.toggle(total: geo.size.width) }
+            }
         }
     }
 }
@@ -47,6 +53,9 @@ struct WorkspaceHeader: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
     var inVoice: Bool
+    /// The right column's show/hide toggle (nil: no toggle, e.g. off-screen renders).
+    var detail: DetailColumn? = nil
+    var total: CGFloat = 0
     @State private var showRequests = false
 
     var body: some View {
@@ -66,6 +75,7 @@ struct WorkspaceHeader: View {
                     .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 10, vertical: 5))
                     .popover(isPresented: $showRequests, arrowEdge: .bottom) { RequestsPopover(workspace: workspace) }
                     .onChange(of: showRequests) { if !showRequests { store.requestComposerFocus(force: true) } }
+                if let detail { DetailToggleButton(column: detail, total: total) }
             }
             HStack(spacing: 0) {
                 Text(inVoice ? "In a voice call · " : "")

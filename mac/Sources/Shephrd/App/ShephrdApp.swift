@@ -143,6 +143,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        applyWindowSize()
+    }
+
+    /// Screenshot helper: `--window-size <w>x<h>` (points) resizes the main window once it exists.
+    private func applyWindowSize() {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "--window-size"), i + 1 < args.count else { return }
+        let parts = args[i + 1].split(separator: "x").compactMap { Double($0) }
+        guard parts.count == 2 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return }
+            window.setFrame(NSRect(x: 40, y: 40, width: parts[0], height: parts[1]), display: true)
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
