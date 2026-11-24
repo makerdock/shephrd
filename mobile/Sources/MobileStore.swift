@@ -66,6 +66,10 @@ final class MobileStore {
     private(set) var standups: [String: Standup] = [:]
     /// A `GET /api/standups` is in flight.
     private(set) var loadingStandups = false
+    /// Every idea (Ideas.swift: `GET /api/ideas` on every (re)connect, then SSE `ideas` replaces the list); nil until read.
+    private(set) var ideas: [Idea]?
+    /// Why an idea's planning agent didn't start (`NewIdeaResult.agentError`, or a failed Start), by idea id.
+    var ideaAgentErrors: [String: String] = [:]
 
     private(set) var client: LanClient?
     private var stream: Task<Void, Never>?
@@ -167,6 +171,8 @@ final class MobileStore {
         loadingAttention = []
         standups = [:]
         loadingStandups = false
+        ideas = nil
+        ideaAgentErrors = [:]
         focus = nil
         cardFocus = nil
         replySeed = [:]
@@ -197,6 +203,8 @@ final class MobileStore {
                     self?.error = nil
                     // Every (re)connect re-reads "Needs you": `attention` events only say what changed while the stream was up.
                     self?.loadAttention(s.workspaces.map(\.id))
+                    // And the ideas: `ideas` events only come when one changes.
+                    Task { await self?.loadIdeas() }
                     // The Mac may have forgotten the token (a new pairing, a dead token): tell it again.
                     Task { await self?.registerPush() }
                     for try await ev in client.events() {
@@ -285,6 +293,8 @@ final class MobileStore {
             list.removeAll { $0.id == a.id }
             list.insert(a, at: 0)
             artifacts[a.workspaceId] = list.sorted { $0.updatedAt > $1.updatedAt }
+        case .ideas(let list):
+            if list != ideas { ideas = list }
         default:
             break
         }
@@ -626,8 +636,9 @@ final class MobileStore {
             } else {
                 upsert(key, messages)
             }
-        } catch LanClient.Failure.http(404, _) where target.isClosed {
-            if isCurrent(client) { chats[key] = [] } // no transcript was kept for it: the page says so
+        } catch LanClient.Failure.http(404, _) where target.isClosed || target.isIdea {
+            // No transcript was kept for it, or the idea has no planning agent running: the page says so.
+            if isCurrent(client) { chats[key] = [] }
         } catch {
             if isCurrent(client) { fail(error) }
         }
@@ -660,6 +671,11 @@ final class MobileStore {
         case .closed(let id):
             let r = try await client.closedContent(id, limit: Self.chatPageSize, before: before)
             return (r.content, r.page)
+        case .idea(let id):
+            // Its planning agent's pane, kept live through `messages` like a Session's Lead.
+            let chat = try await client.ideaChat(id, limit: Self.chatPageSize, before: before)
+            if isCurrent(client) { sessionPanes[chat.paneId] = target.key }
+            return (chat.content, chat.page)
         }
     }
 
@@ -671,7 +687,7 @@ final class MobileStore {
         switch target {
         case .workspaceAgent(let ws):
             return await send(ws, text: text, attachments: attachments)
-        case .session(let tabId):
+        case .session, .idea:
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let client, !text.isEmpty || !attachments.isEmpty else { return false }
             // What the Lead gets (as the server's `withAttachments` writes it), so the pending bubble shows the images.
@@ -681,7 +697,11 @@ final class MobileStore {
             sending[target.key, default: []].append(shown)
             if let reply { sendingQuotes[target.key, default: [:]][shown] = reply.ref }
             do {
-                try await client.sendToSession(tabId, text: text, attachments: attachments)
+                switch target {
+                case .idea(let id): try await client.sendToIdea(id, text: text, attachments: attachments)
+                case .session(let tabId): try await client.sendToSession(tabId, text: text, attachments: attachments)
+                default: return false
+                }
                 return true
             } catch {
                 // A failure from the server we just switched away from: its state is gone, nothing to undo.
@@ -766,10 +786,72 @@ final class MobileStore {
         }
     }
 
-    /// Uploads one composer image (`POST /api/workspaces/:id/uploads`).
+    /// Uploads one composer image (`POST /api/workspaces/:id/uploads`). An idea's chat or the new idea sheet passes an
+    /// `idea:` key (`ChatTarget.ideaUploads`, never a Workspace id) and goes to `POST /api/ideas/uploads` instead.
     func upload(_ workspaceId: String, data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedImage {
         guard let client else { throw LanClient.Failure.http(0, "Not connected") }
+        if ChatTarget.isIdeaKey(workspaceId) {
+            return try await client.uploadIdeaImage(data: data, contentType: contentType, progress: progress)
+        }
         return try await client.upload(workspaceId, data: data, contentType: contentType, progress: progress)
+    }
+
+    // MARK: Ideas (IdeasList.swift, IdeaPage.swift, NewIdeaSheet.swift)
+
+    /// Re-reads every idea (on (re)connect and the list's pull-to-refresh). A failure keeps the last list.
+    func loadIdeas() async {
+        guard let client else { return }
+        do {
+            let list = try await client.ideas()
+            if isCurrent(client), list != ideas { ideas = list }
+        } catch {
+            if isCurrent(client), ideas == nil { ideas = [] }
+            if isCurrent(client) { fail(error) }
+        }
+    }
+
+    func idea(_ id: String) -> Idea? { ideas?.first { $0.id == id } }
+
+    /// Makes an idea from a description (`POST /api/ideas`); it is in `ideas` at once (the SSE list follows). When its
+    /// planning agent didn't start, `ideaAgentErrors` says why and the idea page offers Start.
+    func createIdea(description: String, name: String?, attachments: [String]) async throws -> Idea {
+        guard let client else { throw LanClient.Failure.http(0, "Not connected to your Mac.") }
+        let name = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = try await client.newIdea(NewIdeaRequest(description: description, name: name?.isEmpty == false ? name : nil,
+                                                              attachments: attachments.isEmpty ? nil : attachments))
+        guard isCurrent(client) else { return result.idea }
+        var list = ideas ?? []
+        list.removeAll { $0.id == result.idea.id }
+        list.append(result.idea)
+        ideas = list.sorted { $0.id < $1.id }
+        ideaAgentErrors[result.idea.id] = result.agentError
+        return result.idea
+    }
+
+    /// Starts (or with `restart`, restarts) an idea's planning agent, then re-reads the ideas so its pane shows. Returns
+    /// the error to show, or nil.
+    func startIdeaAgent(_ id: String, restart: Bool = false) async -> String? {
+        guard let client else { return "Not connected to your Mac." }
+        do {
+            _ = try await client.startIdeaAgent(id, restart: restart)
+            guard isCurrent(client) else { return nil }
+            ideaAgentErrors[id] = nil
+            await loadIdeas()
+            return nil
+        } catch LanClient.Failure.http(_, let body) {
+            let message = Self.serverError(body) ?? (body.isEmpty ? "Couldn't start the planning agent." : body)
+            if isCurrent(client) { ideaAgentErrors[id] = message }
+            return message
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Opens an idea item's artifact in the viewer. Ideas have no Workspace, so it usually isn't in a loaded list: the
+    /// viewer then gets a stand-in (`Artifact.forIdea`) for the same id, which loads the page the same way
+    /// (`/api/artifacts/:id/`); its quick actions stay empty, since the stand-in's version matches none.
+    func openIdeaArtifact(_ id: String, title: String) {
+        viewingArtifact = artifact(id) ?? Artifact.forIdea(id: id, title: title)
     }
 }
 
@@ -786,14 +868,22 @@ enum ChatTarget: Hashable {
     case session(String)
     /// A closed Session, by `ClosedSession.id`: its transcript, read-only.
     case closed(String)
+    /// An idea's planning agent, by idea id (`GET /api/ideas/:id/chat`, `POST …/messages`).
+    case idea(String)
 
     var key: String {
         switch self {
         case .workspaceAgent(let ws): return ws
         case .session(let tabId): return "session:\(tabId)"
         case .closed(let id): return "closed:\(id)"
+        case .idea(let id): return "idea:\(id)"
         }
     }
 
     var isClosed: Bool { if case .closed = self { return true } else { return false } }
+    var isIdea: Bool { if case .idea = self { return true } else { return false } }
+
+    /// The key an idea's uploads go under (`MobileStore.upload`): `idea:` is never the start of a Workspace id.
+    static func ideaUploads(_ ideaId: String) -> String { "idea:\(ideaId)" }
+    static func isIdeaKey(_ key: String) -> Bool { key.hasPrefix("idea:") }
 }

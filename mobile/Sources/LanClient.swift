@@ -110,7 +110,12 @@ final class LanClient: @unchecked Sendable {
     /// `POST /api/workspaces/:id/uploads`: one image (raw bytes, `image/jpeg` or `image/png`), with upload progress 0…1.
     /// The Mac cleans and stores it and answers with its path for the next message.
     func upload(_ workspaceId: String, data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedImage {
-        var req = request("POST", "api/workspaces/\(workspaceId)/uploads")
+        try await uploadImage(to: "api/workspaces/\(workspaceId)/uploads", data: data, contentType: contentType, progress: progress)
+    }
+
+    /// One image's raw bytes to an upload route (a Workspace's or the ideas'), with progress.
+    private func uploadImage(to path: String, data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedImage {
+        var req = request("POST", path)
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         // A few MB over Wi-Fi can take longer than the 15 s the other requests get.
         req.timeoutInterval = 120
@@ -121,6 +126,38 @@ final class LanClient: @unchecked Sendable {
             throw Failure.http(http.statusCode, message)
         }
         return try JSONDecoder().decode(UploadedImage.self, from: body)
+    }
+
+    // MARK: Ideas (#77; docs/API.md "Ideas", every route on the LAN allowlist)
+
+    /// `GET /api/ideas`: every idea, sorted by id (`[]` while the ideas folder doesn't exist). Live via SSE `ideas`.
+    func ideas() async throws -> [Idea] { try await send([Idea].self, "GET", "api/ideas") }
+
+    /// `POST /api/ideas`: makes the idea (a folder in the Mac's ideas folder) and starts its planning agent.
+    func newIdea(_ body: NewIdeaRequest) async throws -> NewIdeaResult {
+        // Making the folder and starting the agent's herdr tab can take longer than the session's 15 s.
+        try await send(NewIdeaResult.self, "POST", "api/ideas", body: body, timeout: 45)
+    }
+
+    /// `POST /api/ideas/uploads`: one image for a new idea or an idea chat, as `upload` (raw bytes, with progress).
+    func uploadIdeaImage(data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedImage {
+        try await uploadImage(to: "api/ideas/uploads", data: data, contentType: contentType, progress: progress)
+    }
+
+    /// `POST /api/ideas/:id/agent`: starts its planning agent (`restart` closes the running one first).
+    func startIdeaAgent(_ id: String, restart: Bool) async throws -> StartIdeaAgentResult {
+        try await send(StartIdeaAgentResult.self, "POST", "api/ideas/\(id)/agent", body: StartIdeaAgentRequest(restart: restart ? true : nil), timeout: 45)
+    }
+
+    /// `GET /api/ideas/:id/chat`: its planning agent's chat, one page; 404 when no agent is running.
+    func ideaChat(_ id: String, limit: Int, before: String?) async throws -> SessionChat {
+        try await send(SessionChat.self, "GET", "api/ideas/\(id)/chat", query: Self.pageQuery(limit, before))
+    }
+
+    /// `POST /api/ideas/:id/messages`: a message to its planning agent; `attachments` from `uploadIdeaImage`.
+    func sendToIdea(_ id: String, text: String, attachments: [String] = []) async throws {
+        let body = WorkspaceAgentMessageRequest(text: text, attachments: attachments.isEmpty ? nil : attachments)
+        _ = try await send(Ok.self, "POST", "api/ideas/\(id)/messages", body: body)
     }
 
     /// `GET /api/sessions/:id/chat`: a live Session's Lead chat, one page (`SessionChat`: its pane id, content, page).
