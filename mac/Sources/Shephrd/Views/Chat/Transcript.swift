@@ -19,16 +19,16 @@ struct WorkBlock: Hashable, Identifiable {
 enum ChatItem: Hashable, Identifiable {
     case text(ChatMessage)
     case work(WorkBlock)
-    /// A `[report]` user turn: Shephrd's automatic Session report to the Workspace agent.
-    case report(ChatMessage)
-    /// A `[reminder]` user turn: a reminder (or the Session health check) that fired for the Workspace agent.
-    case reminder(ChatMessage)
+    /// Shephrd's own turns (SystemChips.swift): `[report]`s (consecutive ones in one chip), a `[reminder]` that fired,
+    /// a context compaction's summary, a `[shephrd]` prompt. A small centered chip, never your bubble.
+    case chip(SystemChip)
     /// One of the Workspace agent's own Session tools (`mcp__shephrd__spawn_session`, …), shown as a chip.
     case session(id: String, call: ToolCall, ts: Double)
 
     var id: String {
         switch self {
-        case .text(let m), .report(let m), .reminder(let m): return m.id
+        case .text(let m): return m.id
+        case .chip(let c): return c.id
         case .work(let b): return b.id
         case .session(let id, _, _): return id
         }
@@ -85,13 +85,16 @@ enum ChatItem: Hashable, Identifiable {
                     items.append(.text(textOnly))
                 }
                 add(tools, from: m)
-            // Shephrd's own turns, by the server's `notice` (or their tag, `ChatMessage.folded`).
-            case .user where m.folded?.kind == .report:
+            // Shephrd's own turns, by the server's `notice` (or their tag, `ChatMessage.folded`): a chip, and a report
+            // right after a reports chip joins it ("📥 3 updates read").
+            case .user where m.folded != nil:
                 flush(next: m)
-                items.append(.report(m))
-            case .user where m.folded?.kind == .reminder:
-                flush(next: m)
-                items.append(.reminder(m))
+                guard let chip = SystemChip(m) else { break }
+                if case .chip(let last)? = items.last, let merged = last.merging(chip) {
+                    items[items.count - 1] = .chip(merged)
+                } else {
+                    items.append(.chip(chip))
+                }
             case .user, .system:
                 flush(next: m)
                 items.append(.text(m))
@@ -150,10 +153,8 @@ struct TranscriptRow: View {
                 .equatable()
         case .work(let b):
             WorkBlockView(block: b, live: live, defaultOpen: open)
-        case .report(let m):
-            ReportRow(message: m)
-        case .reminder(let m):
-            ReminderRow(message: m)
+        case .chip(let c):
+            SystemChipView(chip: c)
         case .session(_, let call, _):
             SessionChip(call: call)
         }
@@ -224,9 +225,19 @@ struct MessageView: View, Equatable {
                 if case .text(let t) = s { return ChatMediaParser.removingBare(t, media) } else { return nil }
             }
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
+            // A decision's button you pressed: "↩︎ <choice>", compact, with the question on hover (SystemChips.swift).
+            let pick = message.replyTo?.pickLabel(text)
             VStack(alignment: .trailing, spacing: 6) {
-                if let r = message.replyTo { ReplyQuoteView(ref: r, paneId: paneId) }
-                if !text.isEmpty {
+                if let r = message.replyTo, pick == nil { ReplyQuoteView(ref: r, paneId: paneId) }
+                if let pick {
+                    Text(pick).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Capsule().fill(Theme.ink2))
+                        .overlay(alignment: .bottomLeading) {
+                            if let ack = message.ack { AckBadge(ack: ack).offset(x: -10, y: 9) }
+                        }
+                        .help(message.replyTo.map { "Re: \($0.quote)" } ?? "")
+                } else if !text.isEmpty {
                     HStack(spacing: 12) {
                         if canReply { ReplyHoverButton(visible: hovered, action: reply) }
                         MarkdownText(text: text)

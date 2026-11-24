@@ -133,7 +133,9 @@ struct ChatView: View {
                 // "At the bottom" is `bottom.following`: off from your first scroll up, even a few points; your own
                 // message turns it back on.
                 .onChange(of: messages.last?.id) {
-                    if messages.last?.role == .user {
+                    // Your own: not a turn Shephrd wrote (a report, reminder, compaction summary: SystemChips.swift),
+                    // which is a `user` line too but must not pull you down.
+                    if let last = messages.last, last.role == .user, last.folded == nil {
                         bottom.follow()
                         scrollAnchor = nil
                         withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) }

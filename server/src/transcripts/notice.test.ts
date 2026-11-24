@@ -7,7 +7,8 @@ import { randomUUID } from 'node:crypto';
 import type { ChatMessage } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { getTracker } from './claude.ts';
-import { noticeOf, withNotice } from './notice.ts';
+import { COMPACTION_PREFIX, noticeOf, systemTurn, withNotice } from './notice.ts';
+import { isOwnMessage } from './ack.ts';
 
 // Regression: the iPhone showed every `[reminder]` turn as a full user bubble (the Session health check runs to a
 // dozen lines) and opened a `[report]` to its raw tagged text, while the Mac folded both to one row. The parsing now
@@ -97,6 +98,67 @@ test('a transcript read through the tracker carries the notice on the wire', asy
     const messages = await tracker.refresh();
     assert.equal(messages[0]?.notice, undefined);
     assert.deepEqual(messages[1]?.notice, { kind: 'reminder', title: 'Ping', summary: 'check the build', body: 'Ping: check the build' });
+  } finally {
+    (config as { claudeProjectsDir: string }).claudeProjectsDir = prev;
+  }
+});
+
+// The user saw Shephrd's own turns as if they had typed them ("the last message was not from me"): the compaction
+// summary above all. Every turn Shephrd writes is now tagged where it is sent, and both apps draw it as a chip.
+
+test('systemTurn tags what Shephrd sends, and the parse reads every tag back as a notice', () => {
+  assert.equal(noticeOf(systemTurn('report', '"Docs" (w1:t2) reports [done]: merged.'))?.kind, 'report');
+  assert.equal(noticeOf(systemTurn('reminder', 'Ping: check the build'))?.kind, 'reminder');
+  assert.equal(noticeOf(systemTurn('shephrd', 'Scheduled review: say where it stands.'))?.kind, 'shephrd');
+  // A relay stays a bubble (the test above): tagged where it is sent, but not a notice.
+  assert.equal(noticeOf(systemTurn('from the Workspace agent', 'Rebase on main.')), undefined);
+  // What you type is never one.
+  assert.equal(noticeOf('please rebase on main'), undefined);
+  assert.equal(noticeOf('I saw [report] in the log'), undefined);
+});
+
+test('a compaction summary: by the transcript flag, or by its opening words for history', () => {
+  const summary = `${COMPACTION_PREFIX} that ran out of context. The summary below covers the earlier portion of the conversation.\n\nAnalysis: …`;
+  assert.deepEqual(noticeOf(summary), { kind: 'compaction', summary: 'Context compacted', body: summary });
+  // Flagged explicitly, whatever the words (a future wording change).
+  assert.equal(noticeOf('Summary of the earlier conversation: …', true)?.kind, 'compaction');
+  assert.equal(withNotice<ChatMessage>({ id: 'c', role: 'user', text: 'Earlier: …', ts: 1 }, true).notice?.kind, 'compaction');
+});
+
+test('[shephrd] prompts: the title is the first line up to its colon', () => {
+  const run = noticeOf(systemTurn('shephrd', 'Scheduled run “Nightly QA”:\nRun the e2e suite.'));
+  assert.equal(run?.title, 'Scheduled run “Nightly QA”');
+  assert.equal(run?.body, 'Scheduled run “Nightly QA”:\nRun the e2e suite.');
+  const answer = noticeOf(systemTurn('shephrd', 'Answer 2 (alignment a1) to “Which cache?”: Redis'));
+  assert.equal(answer?.title, 'Answer 2 (alignment a1) to “Which cache?”');
+  assert.equal(answer?.summary, 'Redis');
+});
+
+test('Shephrd turns are never your own message (no ack on them)', () => {
+  const compacted: ChatMessage = { id: 'c', role: 'user', text: `${COMPACTION_PREFIX} that ran out of context.`, ts: 1 };
+  assert.equal(isOwnMessage(compacted), false);
+  assert.equal(isOwnMessage({ id: 's', role: 'user', text: systemTurn('shephrd', 'Scheduled review: …'), ts: 1 }), false);
+  assert.equal(isOwnMessage({ id: 'u', role: 'user', text: 'ship it', ts: 1 }), true);
+});
+
+test('the tracker tags a compaction summary from Claude Code’s isCompactSummary flag', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-notice-'));
+  const prev = config.claudeProjectsDir;
+  (config as { claudeProjectsDir: string }).claudeProjectsDir = dir;
+  try {
+    const cwd = '/Users/me/compact';
+    const proj = path.join(dir, cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(proj);
+    const sessionId = randomUUID();
+    const line = (uuid: string, content: string, extra: object = {}) =>
+      `${JSON.stringify({ type: 'user', uuid, timestamp: new Date().toISOString(), cwd, ...extra, message: { role: 'user', content } })}\n`;
+    fs.writeFileSync(
+      path.join(proj, `${sessionId}.jsonl`),
+      line('u1', 'hello') + line('u2', 'Earlier we built the chip.', { isCompactSummary: true, isVisibleInTranscriptOnly: true }),
+    );
+    const messages = await getTracker(sessionId, cwd)!.refresh();
+    assert.equal(messages[0]?.notice, undefined);
+    assert.deepEqual(messages[1]?.notice, { kind: 'compaction', summary: 'Context compacted', body: 'Earlier we built the chip.' });
   } finally {
     (config as { claudeProjectsDir: string }).claudeProjectsDir = prev;
   }

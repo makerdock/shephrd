@@ -21,6 +21,7 @@ import { askHaiku } from './cheap-model.ts';
 import { launchArgs, rolePreamble, setupWarning } from '../hierarchy/harness.ts';
 import { CLOUD_FOOTER, closeCloud, cloudActed, spawnCloud } from '../cloud/session.ts';
 import { originDefault, originRepo } from '../cloud/repo.ts';
+import { systemTurn } from '../transcripts/notice.ts';
 
 /**
  * Sessions: the herdr work the Workspace agent spawns, routes to and closes. A Session is a new tab in its Workspace's own
@@ -294,7 +295,7 @@ const CLOUD_DOC_NOTE = '\nIn a cloud box `publish_artifact` is not available: de
 
 /** Route a refined prompt to an existing Session (or any Project of the Workspace) and log it on the request. */
 export async function sendToSession(o: Orchestrator, prompt: string, request: { text: string; requestId?: string } | null): Promise<string | null> {
-  await promptAgent(o.leadPaneId, `[from the Workspace agent] ${prompt}`);
+  await promptAgent(o.leadPaneId, systemTurn('from the Workspace agent', prompt));
   markActed(o.id);
   cloudActed(o.leadPaneId);
   if (!request) return null;

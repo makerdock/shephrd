@@ -68,6 +68,8 @@ struct ChatView: View {
         let pending = store.sending[key] ?? []
         // Your messages that end a group show a small time under them (ChatTime.swift).
         let timed = ChatTime.timed(shown) { ReportRow.notice(for: $0) != nil }
+        // Shephrd's own turns as chips, consecutive reports in one (SystemChips.swift, shared with the Mac).
+        let entries = ChatEntry.build(shown)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
@@ -88,15 +90,20 @@ struct ChatView: View {
                         Text(emptyText)
                             .font(.callout).foregroundStyle(Theme.text2).padding(.top, 40)
                     }
-                    ForEach(shown) { m in
-                        MessageView(message: m, workspaceId: target == nil ? workspaceId : nil, showsTime: timed.contains(m.id)) { ref in showReplied(ref, proxy: proxy) }
-                            .replyable(!chat.isClosed && ReportRow.notice(for: m) == nil, text: m.text) {
-                                store.startReply(to: m, in: key, author: m.role == .user ? "You" : agentName)
-                                focused = true
-                            }
-                            .background(highlighted == m.id ? Theme.accent.opacity(0.12) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .id(m.id)
+                    ForEach(entries) { entry in
+                        switch entry {
+                        case .chip(let c):
+                            SystemChipRow(chip: c).id(c.id)
+                        case .message(let m):
+                            MessageView(message: m, workspaceId: target == nil ? workspaceId : nil, showsTime: timed.contains(m.id)) { ref in showReplied(ref, proxy: proxy) }
+                                .replyable(!chat.isClosed && ReportRow.notice(for: m) == nil, text: m.text) {
+                                    store.startReply(to: m, in: key, author: m.role == .user ? "You" : agentName)
+                                    focused = true
+                                }
+                                .background(highlighted == m.id ? Theme.accent.opacity(0.12) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .id(m.id)
+                        }
                     }
                     ForEach(Array(pending.enumerated()), id: \.offset) { _, text in
                         UserBubble(text: text, pending: true, replyTo: store.sendingQuotes[key]?[text])
@@ -138,7 +145,7 @@ struct ChatView: View {
                 if !atBottom {
                     // New = arrived since you scrolled up and not your own (your message echoes back from the Mac).
                     JumpToBottomButton(newCount: countWhenLeft.map { n in shown.dropFirst(n).filter { $0.role != .user }.count } ?? 0) {
-                        jumpToBottom(proxy, last: shown.last?.id)
+                        jumpToBottom(proxy, last: entries.last?.id)
                     }
                     .padding(.trailing, Theme.Space.margin).padding(.bottom, 12)
                 }
@@ -154,7 +161,8 @@ struct ChatView: View {
             // A new message follows you down only when you're at the bottom (or it's your own); scrolled up, it's
             // counted on the ↓ button instead of pulling you away from what you're reading.
             .onChange(of: shown.last?.id) {
-                if shown.last?.role == .user { bottom.follow() }
+                // Your own only: a turn Shephrd wrote (a report, a compaction summary) is a `user` line too.
+                if let last = shown.last, last.role == .user, ReportRow.notice(for: last) == nil { bottom.follow() }
                 if atBottom {
                     // Following: no row to hold in place (`scrollPosition(id:)` keeps the row it holds where it is as
                     // the content grows, which pinned the chat part-way up mid-reply), so the end stays in view.
@@ -173,7 +181,7 @@ struct ChatView: View {
                 await store.loadChat(chat)
                 // Open on the newest message. `proxy.scrollTo("bottom")` alone left a long transcript part-way up (the
                 // lazy stack hadn't built its end); the ↓ button made that visible. Same route as the button.
-                let last = (store.chats[key] ?? []).last { $0.role == .user || $0.role == .assistant }?.id
+                let last = ChatEntry.build((store.chats[key] ?? []).filter { $0.role == .user || $0.role == .assistant }).last?.id
                 if let last { scrollAnchor = last }
                 try? await Task.sleep(for: .milliseconds(200))
                 proxy.scrollTo("bottom", anchor: .bottom)
@@ -399,7 +407,21 @@ struct UserBubble: View {
             if case .text(let t) = s { return ChatMediaParser.removingBare(t, media) } else { return nil }
         }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         VStack(alignment: .trailing, spacing: 6) {
-            if let replyTo, !words.isEmpty {
+            if let pick = replyTo?.pickLabel(words) {
+                // A decision's button you pressed: "↩︎ <choice>", compact (SystemChips.swift `ReplyRef.pickLabel`).
+                HStack(spacing: 0) {
+                    Spacer(minLength: 56)
+                    Text(pick).font(.callout.weight(.medium))
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(Theme.bubble, in: Capsule())
+                        .foregroundStyle(Theme.onBubble)
+                        .opacity(pending ? 0.55 : 1)
+                        .overlay(alignment: .bottomLeading) {
+                            if let ack, AckReaction.shows(ack) { AckReaction(ack: ack).offset(x: -8, y: 8) }
+                        }
+                        .accessibilityLabel("You picked \(words)" + (replyTo.map { ", re: \($0.quote)" } ?? ""))
+                }
+            } else if let replyTo, !words.isEmpty {
                 // The quote sits over the bubble, trailing-aligned and no wider than it (Reply.swift `ReplyStack`).
                 HStack(spacing: 0) {
                     Spacer(minLength: 56)
@@ -498,6 +520,50 @@ struct AckReaction: View {
         .background(Theme.surface3, in: Capsule())
         .overlay(Capsule().strokeBorder(ack.state == .error ? Palette.destructive.opacity(0.6) : Theme.line, lineWidth: 1))
         .accessibilityLabel(ack.state == .working ? "Seen" : ack.state == .error ? "Didn't finish" : "Handled")
+    }
+}
+
+/// Shephrd's own turns as one small centered chip, as on the Mac (`SystemChipView`): "📥 3 updates read",
+/// "⏰ Reminder: <title>", "Context compacted". Tap to open it: the reports as their rows, anything else as its text.
+struct SystemChipRow: View {
+    let chip: SystemChip
+    @State private var open = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Button {
+                withAnimation(.snappy) { open.toggle() }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(chip.label).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
+                    Text("· \(ChatTime.label(chip.ts))").monospacedDigit().lineLimit(1).fixedSize()
+                    Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold))
+                }
+                .font(.caption)
+                .foregroundStyle(Theme.text2)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 30)
+                .background(Theme.surface1, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(open ? "Hides what Shephrd sent the agent" : "Shows what Shephrd sent the agent")
+            if open {
+                VStack(alignment: .leading, spacing: 8) {
+                    if chip.kind == .updates || chip.kind == .reminder {
+                        ForEach(chip.messages) { m in
+                            if let n = m.folded { ReportRow(message: m, notice: n) }
+                        }
+                    } else {
+                        MarkdownText(text: chip.body)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.surface1, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 

@@ -496,7 +496,8 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     var decision: MessageDecision?
     /// The message this one replies to (yours only); `text` is then what you typed, without the reply header.
     var replyTo: ReplyRef?
-    /// A `[report]` / `[reminder]` turn Shephrd wrote, parsed on the server (`ChatNotice`): both apps fold it to one row.
+    /// A turn Shephrd wrote (a report, reminder, compaction summary or `[shephrd]` prompt), parsed on the server
+    /// (`ChatNotice`): both apps draw it as a chip (SystemChips.swift).
     var notice: ChatNotice?
 
     private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, ack, decision, replyTo, notice }
@@ -523,7 +524,7 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
         // Same for a decision: the message still shows, just without its buttons.
         decision = (try? c.decodeIfPresent(MessageDecision.self, forKey: .decision)) ?? nil
         replyTo = (try? c.decodeIfPresent(ReplyRef.self, forKey: .replyTo)) ?? nil
-        // And for a notice: the turn then shows by its `[report]` / `[reminder]` prefix (`ChatNotice.of`).
+        // And for a notice: the turn then shows by its tag or opening words (`ChatNotice.of`).
         notice = (try? c.decodeIfPresent(ChatNotice.self, forKey: .notice)) ?? nil
     }
 
@@ -535,26 +536,43 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// A `[report]` / `[reminder]` turn Shephrd wrote into a chat (`ChatNotice` in packages/shared, parsed in
-/// server/src/transcripts/notice.ts). `summary` is the folded row's one line; `body` the whole text without its tag.
+/// A turn Shephrd wrote into a chat (`ChatNotice` in packages/shared, parsed in server/src/transcripts/notice.ts): a
+/// `[report]`, a `[reminder]`, a context compaction's summary or a `[shephrd]` prompt. Both apps draw it as a chip
+/// (SystemChips.swift), never as your bubble. `summary` is one line; `body` the whole text without its tag.
 struct ChatNotice: Codable, Hashable, Sendable {
-    enum Kind: String, Codable, Sendable { case report, reminder }
+    enum Kind: String, LenientEnum { case report, reminder, compaction, shephrd, unknown; static let unknownCase = Kind.unknown }
     var kind: Kind
     var summary: String
     var body: String
     /// The Session or Project it is about, and its tab id, when the text names one.
     var name: String?
     var tabId: String?
-    /// A reminder's title ("Session health check").
+    /// A reminder's title ("Session health check"), or a `[shephrd]` prompt's ("Scheduled run “Nightly QA”").
     var title: String?
+
+    /// The opening words of Claude Code's continuation summary after a compaction (the server's `COMPACTION_PREFIX`).
+    static let compactionPrefix = "This session is being continued from a previous conversation"
 
     /// The fallback when the server sent no notice: the tag, and the body's first line as the summary.
     static func of(_ text: String) -> ChatNotice? {
-        let kind: Kind
-        if text.hasPrefix("[report]") { kind = .report } else if text.hasPrefix("[reminder]") { kind = .reminder } else { return nil }
-        let body = String(text.dropFirst(kind == .report ? "[report]".count : "[reminder]".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix(compactionPrefix) {
+            return ChatNotice(kind: .compaction, summary: "Context compacted", body: text)
+        }
+        let tags: [(String, Kind)] = [("[report]", .report), ("[reminder]", .reminder), ("[shephrd]", .shephrd)]
+        guard let (tag, kind) = tags.first(where: { text.hasPrefix($0.0) }) else { return nil }
+        let body = String(text.dropFirst(tag.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         let first = body.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? body
-        return ChatNotice(kind: kind, summary: first, body: body, name: nil, tabId: nil, title: kind == .reminder ? "Reminder" : nil)
+        // A reminder's or `[shephrd]` prompt's title is its first line up to the colon ("Session health check").
+        let parts = first.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        let titled = parts.count == 2 && !parts[0].isEmpty
+        switch kind {
+        case .reminder:
+            return ChatNotice(kind: kind, summary: titled ? parts[1] : first, body: body, name: nil, tabId: nil, title: titled ? parts[0] : "Reminder")
+        case .shephrd:
+            return ChatNotice(kind: kind, summary: titled ? parts[1] : first, body: body, name: nil, tabId: nil, title: titled ? parts[0] : first)
+        default:
+            return ChatNotice(kind: kind, summary: first, body: body, name: nil, tabId: nil, title: nil)
+        }
     }
 }
 
