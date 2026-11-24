@@ -81,7 +81,8 @@ struct ChatDecisionRowDetail: View {
                 Text(c).font(.subheadline).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             }
             if !chat.refs.isEmpty { ChatRefRow(workspaceId: item.workspaceId, refs: chat.refs) }
-            HStack(spacing: 8) {
+            // Wraps onto the next line rather than squeezing or clipping several choices on one row.
+            FlowRow(spacing: 8) {
                 // Only the headless Workspace agent takes chat messages from the phone; a herdr tab's decision opens it.
                 if chat.anchor.paneId.hasPrefix("agent:") && !chat.choices.isEmpty {
                     ForEach(Array(chat.choices.enumerated()), id: \.offset) { i, c in

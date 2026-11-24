@@ -5,6 +5,9 @@ import SwiftUI
 /// prompt route on the LAN; no keys are sent). Shown in the inbox row and on the Session's page. Mirrors the Mac's
 /// `PendingPromptView`: options as stacked buttons with their descriptions (the decision buttons' look), "Type
 /// something", Cancel; a permission shows the exact command, and "Yes, and don't ask again" is amber and dashed.
+/// Every option shows, whatever the count. `PendingPromptQuestion.layout` (the server's call) picks compact buttons
+/// that wrap onto the next line (`FlowRow`) for short bare labels, else a full-width box per option with its label and
+/// description, checkboxes and Submit for a multi-select question.
 struct PendingPromptCard: View {
     @Environment(MobileStore.self) private var store
     let prompt: PendingPrompt
@@ -48,35 +51,80 @@ struct PendingPromptCard: View {
             if let h = q.header { Pill(text: h, color: Theme.needs) }
             Text(q.question).font(.callout.weight(.semibold)).foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
-            if q.multiSelect { Text("Pick any").font(.caption).foregroundStyle(Theme.text3) }
-            ForEach(q.options, id: \.n) { opt in
-                let selected = picks[i]?.contains(opt.n) == true
-                Button { tap(i, q, opt) } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        if q.multiSelect {
-                            Image(systemName: selected ? "checkmark.square.fill" : "square")
-                        } else {
-                            Text("\(opt.n)").font(.caption.monospacedDigit().weight(.semibold)).frame(width: 14)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(opt.label).font(.subheadline.weight(.semibold))
-                            if let d = opt.description {
-                                Text(d).font(.footnote).opacity(0.8).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundStyle(selected ? Theme.onAccent : Theme.text)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .background(selected ? Theme.accent : Theme.accentSoft, in: RoundedRectangle(cornerRadius: 14))
-                    .contentShape(RoundedRectangle(cornerRadius: 14))
+            if q.multiSelect {
+                let n = picks[i]?.count ?? 0
+                Text(n == 0 ? "Pick one or more" : "\(n) picked").font(.caption).foregroundStyle(Theme.text3)
+            }
+            if q.layout == .buttons {
+                FlowRow(spacing: 8) {
+                    ForEach(q.options, id: \.n) { opt in compactButton(i, q, opt) }
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
+            } else {
+                ForEach(q.options, id: \.n) { opt in box(i, q, opt) }
             }
             if prompt.freeText { textRow(i, placeholder: "Type something…") }
         }
+    }
+
+    /// A full-width box: number (or checkbox), label and description; once picked, an accent border, tint and checkbox.
+    private func box(_ i: Int, _ q: PendingPromptQuestion, _ opt: PendingPromptOption) -> some View {
+        let selected = picks[i]?.contains(opt.n) == true
+        return Button { tap(i, q, opt) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                if q.multiSelect {
+                    Image(systemName: selected ? "checkmark.square.fill" : "square")
+                        .foregroundStyle(selected ? Theme.accent : Theme.text3)
+                } else {
+                    Text("\(opt.n)").font(.caption.monospacedDigit().weight(.semibold)).frame(width: 14)
+                        .foregroundStyle(selected ? Theme.accent : Theme.text3)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(opt.label).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    if let d = opt.description {
+                        Text(d).font(.footnote).opacity(0.8).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .multilineTextAlignment(.leading)
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 14))
+            // Picked: a faint accent tint and an accent border on the same surface, never a solid lime fill.
+            .overlay {
+                RoundedRectangle(cornerRadius: 14).fill(Theme.accent.opacity(selected ? 0.10 : 0)).allowsHitTesting(false)
+                RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.accent, lineWidth: 1.5).opacity(selected ? 1 : 0)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// A short bare option as a compact button in the wrapping row; a label wider than the row wraps inside it.
+    private func compactButton(_ i: Int, _ q: PendingPromptQuestion, _ opt: PendingPromptOption) -> some View {
+        let selected = picks[i]?.contains(opt.n) == true
+        return Button { tap(i, q, opt) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("\(opt.n)").font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(selected ? Theme.accent : Theme.text3)
+                Text(opt.label).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            }
+            .multilineTextAlignment(.leading)
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .frame(minHeight: 40)
+            .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 14))
+            // Picked: a faint accent tint and an accent border on the same surface, never a solid lime fill.
+            .overlay {
+                RoundedRectangle(cornerRadius: 14).fill(Theme.accent.opacity(selected ? 0.10 : 0)).allowsHitTesting(false)
+                RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.accent, lineWidth: 1.5).opacity(selected ? 1 : 0)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var permission: some View {

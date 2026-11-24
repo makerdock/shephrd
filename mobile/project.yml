@@ -48,6 +48,9 @@ targets:
       # When a chat transcript is at its end, for the "jump to the newest message" button (SwiftUI only).
       - path: ../mac/Sources/Shephrd/Views/Components/ScrollBottom.swift
         group: Shared
+      # The wrapping row of prompt and decision buttons (a SwiftUI Layout, no Theme).
+      - path: ../mac/Sources/Shephrd/Views/Components/FlowRow.swift
+        group: Shared
       # The logo mark (a SwiftUI Shape) is shared with the Mac app too.
       - path: ../mac/Sources/Shephrd/Views/Components/ShephrdMark.swift
         group: Shared

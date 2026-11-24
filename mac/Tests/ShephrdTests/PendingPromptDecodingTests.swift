@@ -40,6 +40,29 @@ final class PendingPromptDecodingTests: XCTestCase {
         XCTAssertTrue(odd.options.isEmpty)
     }
 
+    /// The server's `layout`, and the same rule here when an older server leaves it out or sends one we don't know.
+    func testLayoutDecodesAndFallsBack() throws {
+        let long = String(repeating: "x", count: PendingPromptQuestion.buttonLabelMax + 1)
+        let json = """
+        {"id": "p4", "paneId": "wH:p4", "kind": "question", "title": "t", "body": "b", "options": [], "multiSelect": true,
+         "questions": [
+           {"header": null, "question": "Six?", "multiSelect": true, "layout": "boxes",
+            "options": [{"n": 1, "label": "a"}, {"n": 2, "label": "b"}, {"n": 3, "label": "c"}, {"n": 4, "label": "d"}, {"n": 5, "label": "e"}, {"n": 6, "label": "f"}]},
+           {"header": null, "question": "Short?", "multiSelect": false, "layout": "buttons", "options": [{"n": 1, "label": "Yes"}, {"n": 2, "label": "No"}]},
+           {"header": null, "question": "Old server, short?", "multiSelect": false, "options": [{"n": 1, "label": "Yes"}, {"n": 2, "label": "No"}]},
+           {"header": null, "question": "Old server, described?", "multiSelect": false, "options": [{"n": 1, "label": "Yes", "description": "d"}]},
+           {"header": null, "question": "Old server, long?", "multiSelect": false, "options": [{"n": 1, "label": "\(long)"}]},
+           {"header": null, "question": "Future layout?", "multiSelect": true, "layout": "grid", "options": [{"n": 1, "label": "Yes"}]}
+         ],
+         "tool": null, "command": null, "alwaysRule": null, "freeText": true, "createdAt": 1, "expiresAt": 2}
+        """
+        let p = try JSONDecoder().decode(PendingPrompt.self, from: Data(json.utf8))
+        XCTAssertEqual(p.questions.map(\.layout), [.boxes, .buttons, .buttons, .boxes, .boxes, .boxes])
+        XCTAssertEqual(p.questions[0].options.count, 6, "every option, past the fourth")
+        let back = try JSONDecoder().decode(PendingPromptQuestion.self, from: JSONEncoder().encode(p.questions[1]))
+        XCTAssertEqual(back, p.questions[1])
+    }
+
     func testAnswerEncodesOnlyWhatIsSet() throws {
         let data = try JSONEncoder().encode(PendingPromptAnswer(answers: [.init(choices: [2])]))
         XCTAssertEqual(String(decoding: data, as: UTF8.self), #"{"answers":[{"choices":[2]}]}"#)

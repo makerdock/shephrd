@@ -35,7 +35,11 @@ struct AttentionCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .named))
                     .font(.caption).foregroundStyle(Theme.text3)
-                if let secret = item.secret {
+                if let prompt = item.prompt {
+                    // A Session's AskUserQuestion or permission, held open by the plugin's hook: every question and
+                    // option, answered right here (PendingPromptCard.swift), as on the Mac's card.
+                    PendingPromptCard(prompt: prompt)
+                } else if let secret = item.secret {
                     // An agent's `request_secret`: a secure paste field instead of the summary and footer.
                     SecretRequestCard(request: secret).id(secret.id)
                 } else if item.delivery == nil, !summary.isEmpty {

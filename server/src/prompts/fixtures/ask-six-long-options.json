@@ -1,0 +1,36 @@
+{
+  "session_id": "5b1f0c2e-7d7a-4f55-9a52-0c1d2e3f4a5b",
+  "transcript_path": "/Users/me/.claude/projects/x/5b1f0c2e.jsonl",
+  "cwd": "/Users/me/code/app",
+  "permission_mode": "default",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "AskUserQuestion",
+  "tool_use_id": "toolu_01SIX",
+  "tool_input": {
+    "questions": [
+      {
+        "question": "Which parts of the release checklist should I run before tagging v2.4.0? Pick every step you want, I'll skip the rest.",
+        "header": "Release",
+        "options": [
+          { "label": "Run the full end-to-end suite against the staging database (Recommended)", "description": "Takes about 25 minutes and needs the staging VPN; catches migrations that only break with real data volumes" },
+          { "label": "Regenerate the OpenAPI client for the iPhone and Mac apps", "description": "Rebuilds Wire.swift mirrors from packages/shared so both apps decode the new fields" },
+          { "label": "Bump every workspace package version and update the changelog", "description": "npm version minor in server, packages/shared and plugins/*, then a CHANGELOG entry per package" },
+          { "label": "Notarize and staple the Mac build, then upload it to the release bucket", "description": "Uses the Developer ID certificate from the keychain; fails if the build isn't hardened-runtime" },
+          { "label": "Ship a TestFlight build of the iPhone app to the internal testers group" },
+          { "label": "Post the release notes to the team channel and pin them", "description": "Drafts the post from the merged PR titles since v2.3.0" }
+        ],
+        "multiSelect": true
+      },
+      {
+        "question": "Which channel?",
+        "header": "Channel",
+        "options": [
+          { "label": "Stable" },
+          { "label": "Beta" },
+          { "label": "Nightly" }
+        ],
+        "multiSelect": false
+      }
+    ]
+  }
+}

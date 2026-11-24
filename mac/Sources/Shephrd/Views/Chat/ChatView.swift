@@ -490,35 +490,6 @@ extension View {
     }
 }
 
-/// Wraps children onto new lines.
-struct FlowRow: Layout {
-    var spacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, maxX: CGFloat = 0
-        for s in subviews {
-            let size = s.sizeThatFits(.unspecified)
-            if x > 0 && x + size.width > width { x = 0; y += rowH + spacing; rowH = 0 }
-            x += size.width + spacing
-            rowH = max(rowH, size.height)
-            maxX = max(maxX, x - spacing)
-        }
-        return CGSize(width: maxX, height: y + rowH)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
-        for s in subviews {
-            let size = s.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + size.width > bounds.maxX { x = bounds.minX; y += rowH + spacing; rowH = 0 }
-            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowH = max(rowH, size.height)
-        }
-    }
-}
-
 private extension View {
     /// Opens the chat at its end, and a short chat sits at the bottom. On macOS 15 and later only for the first offset
     /// and the alignment, not for size changes: a bottom anchor for size changes kept the distance to the end as a reply

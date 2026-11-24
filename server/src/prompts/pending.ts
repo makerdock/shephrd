@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AttentionItem, Orchestrator, PendingPrompt, PendingPromptAnswer, PendingPromptOption, PendingPromptQuestion } from '@shephrd/shared';
+import type { AttentionItem, Orchestrator, PendingPrompt, PendingPromptAnswer, PendingPromptLayout, PendingPromptOption, PendingPromptQuestion } from '@shephrd/shared';
 
 /**
  * Prompts a Claude Code Session is waiting on, as structured data from the shephrd plugin's hooks
@@ -55,6 +55,20 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s)
 
 // ---- Building the prompt from the hook input (pure) ---------------------------------------------------------------
 
+/** The longest option label that still fits on a compact button; a longer one makes the question use boxes. */
+export const BUTTON_LABEL_MAX = 32;
+
+/**
+ * How the app lays a question's options out. Compact `buttons` (wrapping onto the next line) only when every option is
+ * a short label with nothing under it and one pick answers it; otherwise `boxes`: one full-width box per option with
+ * its label and description, checkboxes when it takes several picks. Decided here once, so the Mac and the iPhone agree.
+ */
+export function promptLayout(options: PendingPromptOption[], multiSelect: boolean): PendingPromptLayout {
+  if (multiSelect) return 'boxes';
+  if (options.some((o) => o.description || o.label.length > BUTTON_LABEL_MAX)) return 'boxes';
+  return 'buttons';
+}
+
 /** AskUserQuestion's `questions[]` → our questions; null when the input isn't that shape. */
 export function readQuestions(input: unknown): PendingPromptQuestion[] | null {
   const qs = (input as { questions?: unknown } | null)?.questions;
@@ -69,7 +83,8 @@ export function readQuestions(input: unknown): PendingPromptQuestion[] | null {
       if (!label) return null;
       options.push({ n: options.length + 1, label, description: str(o.description) });
     }
-    out.push({ header: str(q.header), question, options, multiSelect: q.multiSelect === true });
+    const multiSelect = q.multiSelect === true;
+    out.push({ header: str(q.header), question, options, multiSelect, layout: promptLayout(options, multiSelect) });
   }
   return out;
 }
@@ -162,7 +177,7 @@ export function promptFromHook(h: PromptHookInput, paneId: string, now: number, 
     const options: PendingPromptOption[] = [{ n: 1, label: 'Yes', description: null, effect: 'allow' }];
     if (always) options.push({ n: 2, label: "Yes, and don't ask again", description: `Allows ${always} from now on`, effect: 'allow-always' });
     options.push({ n: options.length + 1, label: 'No', description: 'Type below to tell Claude what to do instead', effect: 'deny' });
-    const question: PendingPromptQuestion = { header: tool, question: d.title, options, multiSelect: false };
+    const question: PendingPromptQuestion = { header: tool, question: d.title, options, multiSelect: false, layout: 'boxes' };
     return { ...base, kind: 'permission', title: d.title, body: d.body, options, multiSelect: false, questions: [question], tool, command: d.command, alwaysRule: always };
   }
   return null;
