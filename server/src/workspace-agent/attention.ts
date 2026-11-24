@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Agent, AgentStatus, AttentionItem, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent } from '@shephrd/shared';
+import type { Agent, AgentStatus, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
 import type { PromptParser } from '../prompts/parse.ts';
@@ -12,6 +12,9 @@ import { asksUser, markDone, phaseOf, showsCards, stillRunning } from './phase.t
 import { closeSession, sendToSession, unsaved } from './sessions.ts';
 import { applyDecision, autoCloseReason, awaitingUser, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
 import { wasReopened } from './archive.ts';
+import { artifactMedia, mediaUrl, mergeMedia, prBodyMedia, servablePath, type PrMedia } from '../media/media.ts';
+import { artifactDir, getArtifact } from '../artifacts/store.ts';
+import path from 'node:path';
 import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
 
 /**
@@ -112,12 +115,18 @@ async function defaultBranch(root: string | null): Promise<string> {
   return b;
 }
 
+/** The images and videos in each PR's body, read with its status (`prInfo`). */
+const prMediaCache = new Map<string, PrMedia[]>();
+
+/** The QA media a PR's body shows (empty until `prInfo` has read it). */
+export const prMedia = (url: string): PrMedia[] => prMediaCache.get(url) ?? [];
+
 export async function prInfo(url: string): Promise<AttentionPr | null> {
   const hit = prCache.get(url);
   if (hit && Date.now() - hit.at < PR_TTL_MS) return hit.pr;
   let pr: AttentionPr | null = null;
   try {
-    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRepository,headRepositoryOwner,baseRefName,headRefName,updatedAt'], {
+    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRepository,headRepositoryOwner,baseRefName,headRefName,updatedAt,body'], {
       timeout: 15_000,
       env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' },
     });
@@ -146,6 +155,7 @@ export async function prInfo(url: string): Promise<AttentionPr | null> {
       checkCounts: checks.length ? { passing: checks.length - failingCount - pendingCount, failing: failingCount, pending: pendingCount } : null,
       updatedAt: j.updatedAt ? Date.parse(j.updatedAt) || null : null,
     };
+    prMediaCache.set(url, prBodyMedia(typeof j.body === 'string' ? j.body : '', pr.repo, pr.head ?? null));
   } catch {
     pr = null;
   }
@@ -516,6 +526,26 @@ export class Attention {
     return out;
   }
 
+  /**
+   * A card's QA media: what its Session reported (`RequestRecord.media`, the delivery's), the images in its delivered
+   * artifact, and the images and videos in its PR's body. A PR image that is a path in the repo is served from the
+   * Session's worktree when it is there (a private repo's raw URL wouldn't load), else from raw.githubusercontent.
+   */
+  private mediaFor(item: AttentionItem, orchestrators: readonly Orchestrator[]): AttentionMedia[] {
+    const req = item.requestId ? getRequest(item.requestId) : null;
+    const artifactId = item.delivery?.artifactId ?? req?.delivery?.artifactId ?? null;
+    const a = artifactId ? getArtifact(artifactId) : null;
+    const o = item.orchestratorId ? orchestrators.find((x) => x.id === item.orchestratorId) : undefined;
+    const worktree = o?.session?.path ?? null;
+    const fromPr = item.pr
+      ? prMedia(item.pr.url).map(({ repoPath, ...m }) => {
+          const local = repoPath && worktree ? servablePath(path.join(worktree, repoPath)) : null;
+          return local ? { ...m, url: mediaUrl(local) } : m;
+        })
+      : [];
+    return mergeMedia([req?.media, item.delivery?.media ?? req?.delivery?.media, a ? artifactMedia(a, artifactDir(a)) : null, fromPr]);
+  }
+
   /** Fill in the message a chat card links back to, when the transcript has it. */
   private async anchor(r: RequestRecord) {
     const a = r.chat?.anchor;
@@ -693,6 +723,11 @@ export class Attention {
           if (dup >= 0) items.splice(dup, 1);
         }
         items.push(item);
+      }
+
+      for (const item of items) {
+        const media = this.mediaFor(item, ws.orchestrators);
+        if (media.length) item.media = media;
       }
 
       const order = { approval: 0, blocked: 1, plan: 2, ops: 2, pr: 3, answer: 4, done: 5 } as const;

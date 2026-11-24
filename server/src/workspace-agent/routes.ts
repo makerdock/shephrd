@@ -14,6 +14,7 @@ import { getArtifact } from '../artifacts/store.ts';
 import { publishAndAnnounce, publisherFor } from '../artifacts/routes.ts';
 import { wireReports } from './reports.ts';
 import { recordAnswer, recordDecision, replyToDecision } from './chat-ask.ts';
+import { mergeMedia, readMedia } from '../media/media.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
 import { closeFromApp, closePreview } from './sessions.ts';
@@ -560,9 +561,24 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       if (typeof summary !== 'string' || !summary.trim()) throw new ScopeError(400, 'summary is required');
       let reqRec = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
       let delivered = '';
+      // QA screenshots and recordings (`media`): a path in its own checkout is copied into the data dir (media.ts).
+      const ws = fleet.state.workspaces.find((w) => w.id === o.workspaceId);
+      const roots = [o.session?.path ?? ws?.root].filter((x): x is string => !!x);
+      const { media, skipped } = readMedia(body.media, typeof body.cwd === 'string' ? body.cwd : undefined, roots);
+      if (media.length) {
+        if (!reqRec) {
+          reqRec = newRequest(o.workspaceId, o.name, null);
+          reqRec.sessions.push({ orchestratorId: o.id, paneId: o.leadPaneId, label: o.name });
+        }
+        reqRec.media = mergeMedia([reqRec.media, media], 20);
+        saveRequest(reqRec);
+        emit({ type: 'request', request: reqRec });
+        attention.soon();
+      }
       if (status === 'delivered') {
         // A plan/ops/answer Session hands its result over: checked against its declared outcome, stored on its request.
         const d = readDelivery(body, outcomeOf(reqRec, o.session?.outcome), o.id);
+        if (media.length) d.media = media;
         if (d.artifactId) {
           const a = getArtifact(d.artifactId);
           if (!a || a.workspaceId !== o.workspaceId) throw new OutcomeError(400, `No artifact ${d.artifactId} in this Workspace: publish it with publish_artifact first.`);
@@ -587,7 +603,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       const text = `"${o.name}" (${o.id}) reports [${typeof status === 'string' ? status : 'update'}]: ${summary.trim()}${typeof needs === 'string' && needs.trim() ? ` — needs: ${needs.trim()}` : ''}${delivered}`;
       remember({ kind: 'report', ref: o.id, workspaceId: o.workspaceId, text });
       agents.get(o.workspaceId).report(`${text}${reqRec ? ` (request ${reqRec.id})` : ''}`);
-      res.json({ ok: true, delivered: 'workspace agent', ...(reqRec?.delivery && status === 'delivered' ? { outcome: reqRec.delivery.outcome, artifactId: reqRec.delivery.artifactId ?? null } : {}) });
+      res.json({ ok: true, delivered: 'workspace agent', ...(media.length ? { media: media.length } : {}), ...(skipped.length ? { mediaSkipped: skipped } : {}), ...(reqRec?.delivery && status === 'delivered' ? { outcome: reqRec.delivery.outcome, artifactId: reqRec.delivery.artifactId ?? null } : {}) });
     } catch (err) {
       const code = err instanceof ScopeError || err instanceof OutcomeError ? err.status : (err as { status?: number }).status ?? 500;
       res.status(code).json({ error: (err as Error).message });

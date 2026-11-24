@@ -648,6 +648,23 @@ enum SessionOutcome: String, LenientEnum {
 
 /// A plan/ops/answer Session's result (`OutcomeDelivery`): plan → `artifactId`; ops → `link` / `details`, or the
 /// `command` the user must run; answer → `summary` is the answer.
+/// An image or video on a Needs-you card (`AttentionMedia` in packages/shared). `url` is remote (`https://`, loaded
+/// directly) or same-origin (`/api/media?path=…`, `/api/artifacts/<id>/<file>`), resolved against the server.
+struct AttentionMedia: Codable, Hashable, Sendable {
+    /// `image` or `video`.
+    var kind: String
+    var url: String
+    var caption: String?
+    var width: Double?
+    var height: Double?
+    /// `report`, `pr` or `artifact`.
+    var source: String?
+
+    var isVideo: Bool { kind == "video" }
+    /// Same-origin: fetched from the Shephrd server (with the phone's token on the LAN), not straight from the web.
+    var isLocal: Bool { url.hasPrefix("/") }
+}
+
 struct OutcomeDelivery: Codable, Hashable, Sendable {
     var outcome: SessionOutcome
     var summary: String
@@ -656,6 +673,8 @@ struct OutcomeDelivery: Codable, Hashable, Sendable {
     var link: String?
     var details: String?
     var command: String?
+    /// QA screenshots and recordings sent with the delivery.
+    var media: [AttentionMedia]? = nil
     var orchestratorId: String?
     var deliveredAt: Double
 }
@@ -772,6 +791,8 @@ struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     var decision: OutcomeDecision?
     /// Set when it came from the Workspace agent's chat (`answer_question`, `ask_decision`), with no Session.
     var chat: ChatQuestion?
+    /// QA media its Session reported (`report_to_workspace` `media`).
+    var media: [AttentionMedia]?
     var createdAt: Double?
     var updatedAt: Double?
 }
@@ -1076,6 +1097,8 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var chat: ChatQuestion?
     /// Several chat answers from one burst folded into this card (id `answers:<id>`), newest first.
     var group: [AttentionGroupEntry]?
+    /// QA media for the card (reported, from the PR body, from the artifact), at most 12: thumbnails and a viewer.
+    var media: [AttentionMedia]?
 
     /// A decision the Workspace agent asked for in chat: its buttons send a chat reply, not the approval route.
     var isChatDecision: Bool { chat?.isDecision == true }

@@ -35,6 +35,26 @@ Done follows it, not whether you opened a PR:
 The delivery lands on the user's "Needs you" card on the Mac and iPhone. You're closed automatically once it's done
 (plan: approved; ops and answers: delivered and verified), so don't report `done` before delivering.
 
+## Attach your QA media
+
+The user QAs your work from the "Needs you" card, often on their phone, without opening GitHub. So when you report a PR
+(`pr-opened`), a plan or an ops result (`delivered`), attach the screenshots and screen recordings you took to verify
+it, with `media` on the same `report_to_workspace` call:
+
+```json
+{"status": "pr-opened", "summary": "PR #31: …", "media": [
+  {"path": "docs/screens/share-sheet-dark.png", "caption": "Share sheet, dark mode"},
+  {"path": "/tmp/claude-502/…/scratchpad/flow.mov", "kind": "video", "caption": "Sharing a link end to end"}]}
+```
+
+- `path` is a file in your checkout or scratch dir (png, jpg, gif, webp, heic, mp4, mov, m4v, webm, up to 200 MB). Shephrd
+  copies it, so it survives your worktree being removed. `url` takes an `https://` link instead.
+- Captions say what to look at ("Before: the list jumps; after: it stays put"). Before/after pairs go in that order.
+- Images and videos in your PR body (`![caption](docs/screens/x.png)`, GitHub uploads) and images inside an artifact you
+  delivered show up on the card too. You don't need to send them twice.
+- The card shows the first three as thumbnails with "+N" for the rest. Lead with the shot that proves the change.
+- An entry Shephrd can't use is skipped and named in the tool result (`mediaSkipped`); the rest of the report still goes.
+
 ## Report the plan
 
 Call `report_plan` (shephrd MCP) with the **whole current picture**:

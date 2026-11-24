@@ -124,6 +124,9 @@ struct InboxRow: View {
                 .font(.subheadline.weight(item.delivery == nil ? .regular : .semibold)).foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .padding(.leading, 26)
+            if let media = item.media, !media.isEmpty {
+                MediaStrip(media: media).padding(.leading, 26)
+            }
             if let d = item.delivery {
                 OutcomeRowDetail(item: item, delivery: d).padding(.leading, 26)
             } else if let chat = item.chat, chat.isDecision {

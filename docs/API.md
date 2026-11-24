@@ -60,7 +60,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | POST | `/attention/merge` `{id}` | `gh pr merge --squash` the item's PR (you clicked Merge). Refused (error) when the PR is not in the Workspace's own repo (`scope.ts`; a Workspace with no GitHub remote owns no PR). Items only ever list PRs in that repo. |
 | GET | `/standups[?workspaceId=]` | The Overview page's standups: `Standup[]`, one per active agent (each Workspace agent that has started, and each live Project/Session) across every Workspace (or one; 404 for an unknown id), waiting-on-you first, then most recently active. Each card: `done` (since the last standup, i.e. the last 24 h), `doing`, `blocked` (or null), plus `name`, `branch`, `status`, `needsYou`, `prs` (only the Workspace's own repo), `lastActiveAt`, `generatedAt`, `source` (`model` / `facts`). Built from facts the server has (plan todos and their `completedAt`, reports, PRs, Needs you, activity, the last reply) and summarised by one Haiku turn; cached per agent by a fingerprint of those facts and rewritten only when they change (at most every 2 min) or every 30 min. The request waits up to 8 s for rewrites, then answers with the stale or facts-only words; finished rewrites go out as SSE `standups` `{workspaceId, standups}` (that Workspace's whole list). A failed model call stores a facts-only card (`source: 'facts'`). Scoped: a Workspace's cards use only its own agents and repo. Secrets are redacted (`redact.ts`) in the facts, the model's prompt and every card served. Also on the LAN (read-only). |
 | GET | `/prs?url=<pr url>&url=…` | PR status for the chat's PR cards and chips: `AttentionPr[]` (title, repo, state, `checks` + `checkCounts`, `mergeable`, `reviewDecision`, `head` → `base`, +/−, author, `updatedAt`). Answered from the same cached `gh pr view` (90 s) the Needs-you feed refreshes every minute, so it never polls GitHub on its own. Only `https://github.com/<owner>/<repo>/pull/<n>` URLs are read (max 20); unknown or unreadable PRs are left out. |
-| POST | `/mcp/report` `{status, summary, needs?}` | Session-side: report to the Workspace agent (`X-Shephrd-Pane`). `status: 'delivered'` hands over a plan/ops/answer outcome (see "Session outcomes"): plus `outcome?`, `artifactId?`, `path?`, `content?`, `link?`, `details?`, `command?`. Checked against the Session's declared outcome (400 with what to fix); a `path` or `content` is published as an artifact; stored as `RequestRecord.delivery`. |
+| POST | `/mcp/report` `{status, summary, needs?}` | Session-side: report to the Workspace agent (`X-Shephrd-Pane`). `status: 'delivered'` hands over a plan/ops/answer outcome (see "Session outcomes"): plus `outcome?`, `artifactId?`, `path?`, `content?`, `link?`, `details?`, `command?`. Checked against the Session's declared outcome (400 with what to fix); a `path` or `content` is published as an artifact; stored as `RequestRecord.delivery`. Any status also takes `media` (`MediaInput[]`, max 20): QA screenshots and recordings as a `path` in the agent's checkout or scratch dir (copied into `<dataDir>/media/`) or an `https` `url`. They are kept on `RequestRecord.media` and on the delivery. Entries that can't be used are skipped and listed in `mediaSkipped`; the report still goes. |
 | POST | `/mcp/answer` `{question, answer, refs?}` | Workspace agent in a herdr tab: `answer_question` (`AnswerQuestionRequest`; 403 for a Project agent or Worker). Records a delivered `answer` request with no Session and its card. → `{ok, requestId, card, refs}`. See "Chat cards". |
 | POST | `/mcp/decision` `{question, context?, choices?, refs?}` | Workspace agent in a herdr tab: `ask_decision` (`AskDecisionRequest`; at most 4 choices). A request in `review` and its decision card; the same question again updates it (`updated: true`). → `{ok, requestId, card, refs}`. |
 | POST | `/mcp/routines` `{title, prUrl? \| question?, everyMin?, hours?}` | Project agent's `add_routine`: a check on its own Project; when true the Workspace agent is pinged. `{id, everyMin, expiresAt}`. |
@@ -318,6 +318,18 @@ expected) and decides what done means (`server/src/workspace-agent/outcomes.ts`)
   (`POST /attention/outcome`) or dismisses it, also after the Session closed.
 - The health check judges a plan/ops/answer Session by its delivery: no PR is never "stuck" for it, and its nudge is
   "deliver it" rather than "commit, push and open a PR".
+
+### Media on cards
+
+`AttentionItem.media` (`AttentionMedia[]`, at most 12) is built per card in `attention.ts` `mediaFor`, in this order:
+1. what its Session reported (`RequestRecord.media`, then `delivery.media`);
+2. the images inside its delivered artifact (`/api/artifacts/<id>/<file>`);
+3. the images and videos in its PR's body, read in the same cached `gh pr view` as the PR's status (`media.ts`
+   `prBodyMedia`). Only GitHub hosts count, so badges and tracking pixels are skipped. A repo path becomes the
+   Session's worktree copy (`/api/media`) when it is there, else a raw.githubusercontent URL on the head branch.
+
+Same-origin URLs (`/api/media?path=`, `/api/artifacts/…`) are fetched from the server, with the token on the LAN.
+`https://` URLs load directly. The apps show three thumbnails and "+N"; a click or tap opens a full-size viewer.
 
 ### Chat cards: questions answered and decisions asked in the Workspace agent's chat
 

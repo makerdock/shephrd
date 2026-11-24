@@ -48,3 +48,23 @@ final class ChatCardDecodingTests: XCTestCase {
         XCTAssertEqual(r.chat?.choices, [])
     }
 }
+
+/// QA media on the wire (`AttentionMedia`): a card's media decodes, same-origin URLs resolve against the server, and
+/// only `https` remote URLs are fetched.
+final class MediaDecodingTests: XCTestCase {
+    func testCardMediaDecodesAndResolves() throws {
+        let json = """
+        {"id": "outcome:req_m", "workspaceId": "w1", "kind": "ops", "title": "Done: x", "summary": "s", "at": 1, "actions": ["done"],
+         "media": [{"kind": "image", "url": "/api/media?path=%2Fx%2Fa.png", "caption": "Before", "source": "report"},
+                   {"kind": "video", "url": "https://github.com/user-attachments/assets/abc", "width": 1280, "height": 720}]}
+        """
+        let item = try JSONDecoder().decode(AttentionItem.self, from: Data(json.utf8))
+        XCTAssertEqual(item.media?.count, 2)
+        XCTAssertTrue(item.media![0].isLocal)
+        XCTAssertTrue(item.media![1].isVideo)
+        let base = URL(string: "http://127.0.0.1:4848/api")!
+        XCTAssertEqual(MediaDecode.resolve(item.media![0].url, base: base)?.absoluteString, "http://127.0.0.1:4848/api/media?path=%2Fx%2Fa.png")
+        XCTAssertEqual(MediaDecode.resolve(item.media![1].url, base: base)?.host, "github.com")
+        XCTAssertNil(MediaDecode.resolve("http://tracker.example/p.png", base: base))
+    }
+}
