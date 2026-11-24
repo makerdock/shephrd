@@ -115,6 +115,26 @@ extension KeyedDecodingContainer {
 
 // MARK: - Fleet (index.ts)
 
+/// The harnesses a new tab or Session can start (`TabAgentKind` / `TAB_AGENT_KINDS` in index.ts). Shephrd reads a
+/// transcript for every one: Claude Code's JSONL, Codex's rollout, OpenCode's and Devin's databases.
+enum TabAgentKind: String, CaseIterable, Codable, Sendable {
+    case claude, codex, opencode, devin
+
+    var displayName: String {
+        switch self {
+        case .claude: return "Claude Code"
+        case .codex: return "Codex"
+        case .opencode: return "OpenCode"
+        case .devin: return "Devin"
+        }
+    }
+
+    /// "Claude Code" for `claude`; any other kind herdr reports (gemini, droid, …), capitalized.
+    static func displayName(_ kind: String) -> String {
+        TabAgentKind(rawValue: kind)?.displayName ?? kind.capitalized
+    }
+}
+
 enum AgentStatus: String, LenientEnum {
     case idle, working, blocked, done, unknown
     static let unknownCase = AgentStatus.unknown

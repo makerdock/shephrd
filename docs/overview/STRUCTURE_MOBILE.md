@@ -83,6 +83,10 @@ Every request: Authorization: Bearer <token>; TLS pinned to the certificate SHA-
   to `LAN_ALLOWLIST` in `server/src/lan/app.ts` (with a test in `lan.test.ts`) and documented in docs/API.md. Never add a
   route that closes, merges (beyond a card's own PR, `/api/attention/merge`), discards, spawns or types into agents without a design review: a token holder can already
   drive the Workspace agent.
+- Harnesses: a Session on Codex or Devin shows its real transcript on the phone exactly as a Claude Code one does (the
+  server reads it, `docs/API.md` "Harnesses"); only a harness with none falls back to its screen (`ChatView`). There is
+  no harness picker on the phone, since spawning stays on the Mac: ask the Workspace agent ("start it on Devin"), whose
+  `spawn_session` takes `harness`. `TabAgentKind` comes in with `Wire.swift`.
 - The token never leaves the Keychain except in the `Authorization` header over the pinned connection.
 - Check it builds before committing: `xcodegen generate && xcodebuild -scheme ShephrdMobile -sdk iphonesimulator build`
   (see the README).

@@ -155,7 +155,7 @@ const TOOLS = [
       properties: {
         prompt: { type: 'string' },
         label: { type: 'string', description: 'Tab label, e.g. "Share links staging". Defaults to the prompt’s first line.' },
-        kind: { type: 'string', enum: ['claude', 'codex', 'opencode'], description: 'Harness. Default claude.' },
+        kind: { type: 'string', enum: ['claude', 'codex', 'opencode', 'devin'], description: 'Harness. Default claude (Claude Code); codex, opencode or devin when the user asks for one.' },
       },
       required: ['prompt'],
     },

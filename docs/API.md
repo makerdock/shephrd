@@ -17,7 +17,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/agents/:paneId/content` | `ChannelContent` for a Lead/Co-located agent, or for a Worker pane: `{mode:'transcript', sessionId, messages}` (Claude Code JSONL, OpenCode DB) or `{mode:'terminal', text}`. Paged with `?limit=<n>&before=<message id>` (max 500): the newest `n` messages before `before` (the newest overall without it), oldest first, plus `page: TranscriptPage` `{cursor, hasMore}`; `cursor` (the page's oldest message id) is `before` for the page before it. Without `limit`, the whole transcript as before. The apps open a chat at its newest page and load older ones as you scroll up (`server/src/transcripts/page.ts`). |
+| GET | `/agents/:paneId/content` | `ChannelContent` for a Lead/Co-located agent, or for a Worker pane: `{mode:'transcript', sessionId, messages}` (Claude Code JSONL, Codex rollout JSONL, OpenCode DB, Devin DB) or `{mode:'terminal', text}`. Paged with `?limit=<n>&before=<message id>` (max 500): the newest `n` messages before `before` (the newest overall without it), oldest first, plus `page: TranscriptPage` `{cursor, hasMore}`; `cursor` (the page's oldest message id) is `before` for the page before it. Without `limit`, the whole transcript as before. The apps open a chat at its newest page and load older ones as you scroll up (`server/src/transcripts/page.ts`). |
 | GET | `/stats/transcripts` | `TranscriptStats`, read-only: since the server started, transcript polls (`unchanged` = a `stat` only), bytes parsed and trackers made; screen reads (`pane.read`) sent, served from the cache and joined; and every fallback to a screen read, by `FallbackReason` and per pane (reason, the session herdr bound, cwd, count). The same summary is logged every 5 minutes. Code: `server/src/transcripts/stats.ts`. |
 | GET | `/agents/:paneId/screen?lines=` | Raw terminal text. |
 | GET | `/agents/:paneId/prompt` | `PanePrompt` for a blocked agent (poll while `parsing`). |
@@ -63,7 +63,34 @@ The prompt is on its Orchestrator as `pendingPrompt` (`PendingPrompt {id, paneId
 options[{n, label, description, effect?}], multiSelect, questions[], tool, command, alwaysRule, freeText, createdAt,
 expiresAt}`), and it sets `needsYou`. It also gets its own Needs-you card: `kind: 'blocked'`, id `prompt:<id>`,
 `prompt` set, and `options` mirrored as `{key: n, label, description}`. That card takes the place of the screen-parsed
-blocked card, which stays for prompts no hook holds (folder trust, Codex, a hook that timed out).
+blocked card, which stays for prompts no hook holds (folder trust, Codex, Devin, OpenCode, a hook that timed out).
+
+## Harnesses
+
+A tab or Session runs one of four harnesses (`TabAgentKind`: `claude`, `codex`, `opencode`, `devin`), chosen by the app's
+`POST /workspaces/:id/tabs {kind}`, the shephrd MCP `start_project {kind}` or the Workspace agent's
+`spawn_session {harness}`. Every one is read from its own transcript (`GET /agents/:paneId/content` `mode: 'transcript'`):
+
+| Harness | Transcript | Found by | Launched with |
+|---|---|---|---|
+| Claude Code | `~/.claude/projects/*/<session>.jsonl` | herdr's session id | — |
+| Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl` (`item_completed` items; legacy `event_msg`/`response_item`) | herdr's session id, else the newest interactive rollout in the pane's cwd (never an acpx / `codex exec` / subagent one) | `--no-daemon -c check_for_update_on_startup=false` |
+| OpenCode | `~/.local/share/opencode/opencode.db` | herdr's session id, else the newest in the cwd | — |
+| Devin | `~/.local/share/devin/cli/sessions.db` (`message_nodes`, the main chain from `sessions.main_chain_id`, across compactions) | herdr's session id, else the newest visible session in the cwd | — |
+
+Until a transcript is found the chat is the pane's screen, counted in `GET /stats/transcripts` under the
+`FallbackReason` `codex-not-found` / `devin-not-found` / `opencode-not-found`.
+
+All four get the Session brief and outcome footer as their first message (once the pane has settled with no startup menu
+on screen: folder trust, Codex's hook review). Codex, OpenCode and Devin also get the Shephrd role line Claude Code's
+SessionStart hook adds. Their shephrd MCP server is in their own config (`plugins/codex/install.sh`,
+`plugins/devin/install.sh`, `plugins/opencode/install.sh`); `spawn_session` returns a `warning` when it is missing.
+
+Claude Code only (hooks): AskUserQuestion and permission prompts held for the app (`/hooks/claude/prompt`, "Pending
+prompts" above) and live activity (`/hooks/claude`). On the other harnesses a question or permission prompt is the
+terminal's own: the screen-parsed blocked card answers it by keys, when herdr reports the agent `blocked` (for Devin
+that needs herdr's own Devin integration, `herdr integration install devin`; without it herdr reports a waiting Devin
+as `done`).
 
 ## Workspaces and Projects
 
@@ -71,7 +98,7 @@ blocked card, which stays for prompts no hook holds (folder trust, Codex, a hook
 |---|---|---|
 | POST | `/workspaces/:id/workspace-agent` `{kind?}` | Starts the Workspace agent: a tab labelled `Workspace agent` with `claude` (default) or `opencode`, stamped `shephrd_level=workspace`. Returns `NewTabResult`. 409 when one exists. |
 | POST | `/hooks/workspace-created` `{workspaceId, kind?}` | Called by the herdr plugin on `workspace.created`: starts the new Workspace's Workspace agent unless it's a linked worktree, has no folder, is home or `/`, already has one, or `SHEPHRD_AUTO_WORKSPACE_AGENT=0`. Returns `{started: true, tabId, paneId}` or `{started: false, reason}`. |
-| POST | `/workspaces/:id/tabs` `{kind, prompt, images?}` | Starts a Project: a new tab with an agent, `prompt` as its first Message. Returns `NewTabResult`. |
+| POST | `/workspaces/:id/tabs` `{kind, prompt, images?}` | Starts a Project: a new tab with an agent (`kind`: `TabAgentKind`, `claude` \| `codex` \| `opencode` \| `devin`), `prompt` as its first Message. Returns `NewTabResult`. 400 for another kind. |
 | GET | `/workspaces/:id/feed?before=` | The Workspace's Group chat (`FeedPost[]`). |
 | GET | `/workspaces/:id/logo` | The Workspace's logo (`Workspace.logo.url`): a 256 px PNG, or `?original=1` the file as found in the repo. Sandboxing CSP, `nosniff`, immutable (the URL carries `?v=<foundAt>`). 404 without one. Also on the LAN allowlist. |
 | POST | `/workspaces/:id/logo/refetch` | "Refetch logo": run the Workspace's logo run again now (a headless read-only Claude Code run over its repo, plus a scan of the usual places). 202 `{ok}`; the result arrives in `Workspace.logo` with the next `state`. 404 for an unknown Workspace, 400 when it has no repo folder. |
@@ -248,7 +275,7 @@ another site opens in the system browser, any other navigation is cancelled (`ma
 
 `ChatMessage.tools[]` carry `id`, `state` (`pending` → `ok`/`error` once the result is read) and `detail` (`ToolDetail`:
 shell command + trimmed output, edit before/after, write, read, search, todos, agent, web, mcp), built in
-`server/src/transcripts/tool-detail.ts` for both Claude Code and OpenCode. A `messages` event re-sends any message whose
+`server/src/transcripts/tool-detail.ts` for Claude Code, OpenCode, Codex and Devin tool names. A `messages` event re-sends any message whose
 calls changed state.
 
 A message you send while the agent is mid-turn is absorbed into that turn, and Claude Code logs it only as a
@@ -358,8 +385,8 @@ Closing never asks and never loses work. Before anything is closed, `closeSessio
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/api/workspaces/:id/closed-sessions?limit=` | | `ClosedSession[]` |
-| GET | `/api/closed-sessions/:id/content?limit=&before=` | | `ChannelContent`, read-only: its agent's own transcript (it outlives the tab and the worktree), paged as above. 404 for an unknown id, no agent session id, or a harness with no transcript (OpenCode is read by its session id only). Also on the LAN. The apps open it when you tap a closed todo. |
-| POST | `/api/closed-sessions/:id/reopen` | | `{ ok, tabId, paneId, resumed }`. Opens a new tab in the same folder, re-adding the worktree from its branch if needed, and runs `claude --resume <id>` / `opencode --session <id>`. |
+| GET | `/api/closed-sessions/:id/content?limit=&before=` | | `ChannelContent`, read-only: its agent's own transcript (it outlives the tab and the worktree), paged as above. 404 for an unknown id, no agent session id, or a harness with no transcript (OpenCode, Codex and Devin are read by their session id only; for Codex and Devin it is the one their tracker found when herdr reported none). Also on the LAN. The apps open it when you tap a closed todo. |
+| POST | `/api/closed-sessions/:id/reopen` | | `{ ok, tabId, paneId, resumed }`. Opens a new tab in the same folder, re-adding the worktree from its branch if needed, and runs `claude --resume <id>` / `opencode --session <id>` / `codex resume <id>` / `devin --resume <id>`. |
 
 The Workspace agent's tools are `close_session` (no approval) and `reopen_session`. Its context lists "Recently closed".
 

@@ -9,8 +9,9 @@ Workspace (repo folder)            ── Workspace agent: the namespace-level s
         └── Worker                 ── planner / task agents it spawned (fleet-planner, fleet-dispatch)
 ```
 
-- **Conversations come from the source.** Claude Code agents are read from `~/.claude/projects/*/<session>.jsonl`, and
-  OpenCode agents from OpenCode's own SQLite. Every other harness shows its live terminal. You can type to any agent,
+- **Conversations come from the source.** Claude Code agents are read from `~/.claude/projects/*/<session>.jsonl`,
+  Codex agents from their rollouts in `~/.codex/sessions`, and OpenCode and Devin agents from their own SQLite. Every
+  other harness shows its live terminal. You can type to any agent,
   Workers included.
 - **Supervisors.** The Workspace agent can read every Project agent and Worker in its folder and send any Project agent
   a request. A Project agent reads its own Workers. Both use the `shephrd` MCP server, which the server scopes by the
@@ -24,7 +25,7 @@ Workspace (repo folder)            ── Workspace agent: the namespace-level s
 server/            TypeScript backend (Express 5, Node 24 type stripping, no build) — forked from fleet-hq
 packages/shared/   wire types shared by server and plugins; mirrored in Swift
 mac/               SwiftUI app (Swift Package)
-plugins/           claude-code (MCP + skills + hook), opencode, herdr
+plugins/           claude-code (MCP + skills + hook), opencode, codex, devin, herdr
 docs/API.md        every HTTP route
 docs/overview/     STRUCTURE_*.md per package
 CONTEXT.md         glossary
@@ -49,6 +50,8 @@ Plugins (optional, recommended):
 ```bash
 claude plugin marketplace add ~/Documents/code/shephrd && claude plugin install shephrd@shephrd
 plugins/opencode/install.sh
+plugins/codex/install.sh    # Codex CLI: MCP server, skills, AGENTS.md section
+plugins/devin/install.sh    # Devin CLI: MCP server, tool permission, skills
 herdr plugin link plugins/herdr
 ```
 

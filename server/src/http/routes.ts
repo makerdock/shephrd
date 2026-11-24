@@ -1,6 +1,6 @@
 import express, { type Request, type Response } from 'express';
 import os from 'node:os';
-import type { CloseResult, KnownWorkspaces, NewTabResult, ServerEvent, TabAgentKind, VerdictName } from '@shephrd/shared';
+import { TAB_AGENT_KINDS, type CloseResult, type KnownWorkspaces, type NewTabResult, type ServerEvent, type TabAgentKind, type VerdictName } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { HerdrError, closeTab, createTab, focusAgent, getSnapshot, promptAgent, readPane, sendKeys, startAgent } from '../herdr/client.ts';
 import { listPosts } from '../feed/store.ts';
@@ -35,7 +35,7 @@ import { stats } from '../transcripts/stats.ts';
 
 /** Keys the UI may send to a blocked agent (approval menus, interrupts). */
 /** Harnesses a tab opened from the app can start. */
-const TAB_KINDS: readonly TabAgentKind[] = ['claude', 'codex', 'opencode'];
+const TAB_KINDS = TAB_AGENT_KINDS;
 
 const ALLOWED_KEYS = new Set(['enter', 'esc', 'tab', 'up', 'down', 'left', 'right', 'ctrl+c', 'shift+tab', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'y', 'n']);
 

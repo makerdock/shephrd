@@ -155,15 +155,15 @@ struct TerminalBlock: View {
 }
 
 /// What a chat shows instead of a transcript.
-/// - Claude Code / OpenCode before their session exists (`pending`, or blocked on a startup prompt): an empty state,
-///   with the raw screen only behind "Show terminal".
-/// - Harnesses with no transcript at all (codex, devin, …): their screen in an assistant-style bubble, same disclosure.
+/// - Claude Code / Codex / OpenCode / Devin before their session exists (`pending`, or blocked on a startup prompt): an
+///   empty state, with the raw screen only behind "Show terminal".
+/// - Harnesses with no transcript at all (gemini, droid, …): their screen in an assistant-style bubble, same disclosure.
 struct NoTranscriptView: View {
     @Environment(AppStore.self) private var store
     var paneId: String
     var agent: Agent?
 
-    static let transcriptKinds: Set<String> = ["claude", "opencode"]
+    static let transcriptKinds: Set<String> = Set(TabAgentKind.allCases.map(\.rawValue))
 
     var body: some View {
         let kind = agent?.kind ?? ""
@@ -179,7 +179,7 @@ struct NoTranscriptView: View {
             .frame(maxWidth: 620, alignment: .leading)
         } else if let text = store.terminals[paneId] {
             VStack(alignment: .leading, spacing: 8) {
-                Text("\(kind.isEmpty ? "This agent" : kind.capitalized) has no transcript Shephrd can read; this is its screen.")
+                Text("\(kind.isEmpty ? "This agent" : TabAgentKind.displayName(kind)) has no transcript Shephrd can read; this is its screen.")
                     .font(Theme.font(12.5)).foregroundStyle(Theme.text)
                 Text(TerminalDisclosure.tail(text, 14)).font(Theme.mono(11.5)).foregroundStyle(Theme.textStrong)
                     .textSelection(.enabled)
