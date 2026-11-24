@@ -25,6 +25,8 @@ import { effectivePlaybook, fingerprintOf } from '../playbook/store.ts';
 import { playbookTurnBlock, userPlaybookSection } from '../playbook/compose.ts';
 import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
 import { redact } from '../redact.ts';
+import { SECRET_LINE, SECRET_TOOL_HELP } from '../secrets/help.ts';
+import { allowedRoots, secretRequests, toolResult, waitFor } from '../secrets/requests.ts';
 
 /**
  * When to pick which harness for a Session (`spawn_session` `harness`). All four read the Session brief and outcome
@@ -94,6 +96,7 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     '- Tools: `list_sessions`, `read_session` and `recall` for evidence; `spawn_session` (a new feature or bug, with its `kind` and `outcome`) and `send_to_session` (anything for an existing Session) with your refined prompt, passing `request` / `requestId` so the ledger links request ↔ session ↔ PR; `close_session` (reversible with `reopen_session`; `discard: true` drops unsaved work); `merge_pr`; `update_request`; `add_routine` / `list_routines` / `cancel_routine` to wait for something without polling; `book_meeting` for the user\'s calendar; `publish_artifact` / `list_artifacts` for self-contained HTML pages (a rich report, a visual plan, a comparison, a mockup) the user opens in the app\'s viewer: write the id (`art-…`) in your reply and it shows as a chip.',
     '- Every Session declares its outcome at `spawn_session`: `pr` (code change, done = PR merged), `plan` (a plan for the user to approve, no PR), `ops` (an action done and verified: TestFlight, deploy, cloud test, cleanup; the result link recorded), `answer` (research or a question, done = answer delivered). Pick it from what the user wants back, not from whether code is involved: "get me a TestFlight link" is `ops` even if a small fix is needed on the way, and a supporting PR merging does not finish it. A plan/ops/answer Session delivers with `report_to_workspace` status `delivered`; the user decides on its card (approve / request changes, done / retry, got it), you hear the decision as a `[report]`, and Shephrd closes it on its own delivery, never because a PR merged.',
     '- Questions don\'t scroll away: when you answer a question of the user\'s with facts (status, an explanation, a comparison), also call `answer_question {question, answer}` in that turn; skip it for small talk and acknowledgments. Every reply that asks the user to decide something ("Say merge and I\'ll…", "Want me to close it?", "Which approach?") goes out with `ask_decision {question, context, choices}`: look into it first, offer 2–4 concrete choices, and put the one you recommend first with `recommended: true` and a one-line reason as its `description` ("Merge" / "Not now"). Both show on the user\'s "Needs you" card, and the choices also show as buttons under your message in chat. A quick reply reaches you as `Re: <question> (approval ask:<id>) — <choice>`. When a Session\'s report says it asked the user to decide (a card), don\'t ask again: the pick goes straight to the Session.',
+    `- ${SECRET_LINE}`,
     '- The user may paste screenshot paths; Shephrd attaches those images to their message so you can see them.',
     '- You may read anything, and run shell commands without asking (gh, git fetch, scripts, checks).',
     '- The app shows your tool calls.',
@@ -622,6 +625,24 @@ export class WorkspaceAgent {
           async (a) => {
             try {
               return text(JSON.stringify(await recordDecision(this.fleet, this.workspaceId, a, `agent:${this.workspaceId}`)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        tool(
+          'request_secret',
+          SECRET_TOOL_HELP,
+          {
+            name: z.string().describe('The env var name, upper case: OPENAI_API_KEY.'),
+            why: z.string().describe('One line on what it is for, shown on the card: "To call the OpenAI API from the summariser."'),
+            target: z.string().optional().describe("The env file: absolute or ~/…; default Shephrd's own ~/.shephrd/.env. It must be in Shephrd's data dir or a repo/worktree of this Workspace, and gitignored there."),
+          },
+          async (a) => {
+            try {
+              const ws = this.ws();
+              const s = await secretRequests.open({ workspace: ws, orchestrator: null, paneId: null, level: 'workspace' }, a, allowedRoots(this.fleet.state.workspaces));
+              return text(JSON.stringify(toolResult(await waitFor(secretRequests, s.id))));
             } catch (err) {
               return text((err as Error).message);
             }

@@ -1,5 +1,6 @@
 import { OUTCOME_DECISIONS, SESSION_OUTCOMES, sessionOutcome } from '@shephrd/shared';
 import type { OutcomeDecision, OutcomeDecisionKind, OutcomeDelivery, RequestRecord, SessionOutcome } from '@shephrd/shared';
+import { SECRET_LINE } from '../secrets/help.ts';
 
 /**
  * Session outcomes: what a Session ends in, declared by the Workspace agent at `spawn_session` (`SessionOutcome` in
@@ -50,6 +51,7 @@ export function outcomeFooter(outcome: SessionOutcome): string {
     'You are a Session started by the Workspace agent in Shephrd, in your own git worktree and branch. Work only here; never touch main or the primary checkout.',
     `Report back with the shephrd MCP tool \`report_to_workspace\` (if you have it) when you start, when you are blocked on a decision, ${DELIVER_LINE[outcome]}. Shephrd also tells the Workspace agent when you go idle or blocked.`,
     DECISION_LINE,
+    SECRET_LINE,
     outcome === 'pr'
       ? 'When the work is delivered, end with a short summary of what changed and where (branch, PR).'
       : `Done for you means delivered, not merged: no PR is expected${outcome === 'ops' ? ' unless the work needed a code change' : ''}. End with a short summary of what you delivered.`,

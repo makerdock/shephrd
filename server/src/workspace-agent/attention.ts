@@ -5,6 +5,7 @@ import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
 import type { PromptParser } from '../prompts/parse.ts';
 import { promptCard } from '../prompts/pending.ts';
+import { secretCard, secretRequests } from '../secrets/requests.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
@@ -26,6 +27,7 @@ import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
  *
  * - `approval`: the Workspace agent is waiting on your answer.
  * - `blocked`: a Project, Session or Worker is blocked (with the parsed question and its options when available).
+ *   Also an agent's `request_secret` (`secret:<id>`, with `secret`): a paste field for an API key (secrets/).
  * - `pr`: an open PR from a request in the ledger or a Project's plan: title, +/−, checks, author (`gh pr view`).
  * - `plan` / `ops` / `answer`: a Session delivered its non-PR outcome (`report_to_workspace` `delivered`): the plan to
  *   approve or send back, the ops step to do or result to check (Done / Retry), the answer to read (Got it). One per
@@ -631,6 +633,9 @@ export class Attention {
           actions: ['answer'],
         });
       }
+
+      // An agent asked for an API key (`request_secret`, secrets/requests.ts): a paste field, whatever its phase.
+      for (const s of secretRequests.forWorkspace(ws.id)) items.push(secretCard(s));
 
       for (const o of ws.orchestrators) {
         if (!o.needsYou) continue;
