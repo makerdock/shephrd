@@ -151,7 +151,8 @@ struct SettingsView: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        // `SHEPHRD_NO_ACTIVATE=1`: open the window without taking focus (measurement and screenshot runs while you work).
+        if ProcessInfo.processInfo.environment["SHEPHRD_NO_ACTIVATE"] != "1" { NSApp.activate(ignoringOtherApps: true) }
         applyWindowSize()
     }
 

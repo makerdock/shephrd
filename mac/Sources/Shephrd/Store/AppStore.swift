@@ -62,6 +62,16 @@ final class AppStore {
     // MARK: Coverage
     /// The JSON of the latest `state` event, for the self-check's raw counts.
     @ObservationIgnored var lastStateJSON: Data?
+    /// Raw counts per Workspace id, from the latest `state` and every `state-patch` since (`Coverage.rawPatchCounts`).
+    @ObservationIgnored var rawWorkspaceCounts: [String: Counts]?
+    // MARK: Chat chips
+    /// What chat chips and links resolve against, and the segments made from it (`ChatChips.swift`).
+    @ObservationIgnored let chipCache = ChipCache()
+    /// Moves when `ChipContext` changes: the only thing chat text depends on (`chatSegments`).
+    var chipEpoch = 0
+    /// Moves once a minute, for relative times ("5m ago") in views that otherwise redraw only when their data changes.
+    var minuteTick = 0
+    @ObservationIgnored private var minuteTimer: Task<Void, Never>?
     var decodeFailures: [String] = []
     var decodeFailureCount = 0
     var selfCheck: SelfCheck?
@@ -159,11 +169,18 @@ final class AppStore {
 
     init(demo: Bool) {
         self.demo = demo
+        trackChips()
     }
 
     // MARK: - Lifecycle
 
     func start() {
+        minuteTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                self?.minuteTick &+= 1
+            }
+        }
         if demo {
             connection = .demo
             DemoData.load(into: self)
@@ -250,7 +267,15 @@ final class AppStore {
         do {
             let event = try JSONDecoder().decode(ServerEvent.self, from: data)
             recordSkipped(type: type)
-            if case .state = event { lastStateJSON = data }
+            switch event {
+            case .state:
+                lastStateJSON = data
+                rawWorkspaceCounts = Coverage.rawCountsByWorkspace(data).map { Dictionary($0.map { ($0.id, $0.counts) }, uniquingKeysWith: { a, _ in a }) }
+            case .statePatch:
+                for (id, c) in Coverage.rawPatchCounts(data) { rawWorkspaceCounts?[id] = c }
+            default:
+                break
+            }
             apply(event)
         } catch {
             _ = DecodeIssues.drain()
@@ -278,29 +303,11 @@ final class AppStore {
     func apply(_ event: ServerEvent) {
         switch event {
         case .state(let s):
-            state = s
-            seedLastViewed()
-            markViewed(selectedWorkspaceId)
-            for ws in s.workspaces {
-                if let a = ws.workspaceAgent { workspaceAgents[ws.id] = a }
-                if attention[ws.id] == nil && !demo { Task { await loadAttention(workspaceId: ws.id) } }
-            }
-            // A fresh state carries each Orchestrator's plan; drop overrides it has caught up with.
-            for ws in s.workspaces {
-                for o in ws.orchestrators {
-                    if let p = o.plan, let override = plans[o.id], (p.updatedAt ?? 0) >= (override.updatedAt ?? 0) {
-                        plans[o.id] = nil
-                    }
-                }
-            }
-            if selectedWorkspaceId == nil || !s.workspaces.contains(where: { $0.id == selectedWorkspaceId }) {
-                selectedWorkspaceId = (s.workspaces.first { !isArchived($0) } ?? s.workspaces.first)?.id
-            }
-            refreshBlockedPrompts()
-            selfCheck = Coverage.check(raw: lastStateJSON, decoded: s, decodeFailures: decodeFailures)
-            scheduleAudit()
-            applyLaunchArgumentsOnce()
-            if let u = pendingURL { pendingURL = nil; open(u) }
+            setState(s)
+        case .statePatch(let patches, let updatedAt):
+            // A patch before any whole state has nothing to apply to; the state sent on connect always comes first.
+            guard let current = state else { break }
+            setState(current.applying(patches, updatedAt: updatedAt))
         case .messages(let paneIds, _, let messages):
             for pane in paneIds { merge(messages, into: pane) }
         case .feed:
@@ -332,11 +339,50 @@ final class AppStore {
         }
     }
 
+    /// A new fleet state, whole or patched. Assigning `state` invalidates every view that reads it, so an unchanged one
+    /// (`updatedAt` aside) is dropped here, and the per-Workspace copies are written only when they differ.
+    private func setState(_ s: FleetState) {
+        if var same = state {
+            same.updatedAt = s.updatedAt
+            if same == s { return }
+        }
+        state = s
+        seedLastViewed()
+        markViewed(selectedWorkspaceId)
+        for ws in s.workspaces {
+            if let a = ws.workspaceAgent, workspaceAgents[ws.id] != a { workspaceAgents[ws.id] = a }
+            if attention[ws.id] == nil && !demo { Task { await loadAttention(workspaceId: ws.id) } }
+        }
+        // A fresh state carries each Orchestrator's plan; drop overrides it has caught up with.
+        for ws in s.workspaces {
+            for o in ws.orchestrators {
+                if let p = o.plan, let override = plans[o.id], (p.updatedAt ?? 0) >= (override.updatedAt ?? 0) {
+                    plans[o.id] = nil
+                }
+            }
+        }
+        if selectedWorkspaceId == nil || !s.workspaces.contains(where: { $0.id == selectedWorkspaceId }) {
+            selectedWorkspaceId = (s.workspaces.first { !isArchived($0) } ?? s.workspaces.first)?.id
+        }
+        refreshBlockedPrompts()
+        selfCheck = Coverage.check(rawCounts: rawWorkspaceCounts.map { Coverage.total($0.map { (id: $0.key, counts: $0.value) }) },
+                                   decoded: s, decodeFailures: decodeFailures)
+        scheduleAudit()
+        applyLaunchArgumentsOnce()
+        if let u = pendingURL { pendingURL = nil; open(u) }
+    }
+
     /// Upserts by message id, so both incremental and whole-transcript `messages` events work.
+    /// The thread is reassigned only when a message is new or different: every view showing it redraws on assignment.
     func merge(_ messages: [ChatMessage], into paneId: String) {
-        var byId = Dictionary(uniqueKeysWithValues: (transcripts[paneId] ?? []).map { ($0.id, $0) })
-        for m in messages { byId[m.id] = m }
-        transcripts[paneId] = byId.values.sorted { $0.ts < $1.ts }
+        let current = transcripts[paneId] ?? []
+        var byId = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
+        var changed = false
+        for m in messages where byId[m.id] != m {
+            byId[m.id] = m
+            changed = true
+        }
+        if changed || transcripts[paneId] == nil { transcripts[paneId] = byId.values.sorted { $0.ts < $1.ts } }
         // Drop optimistic user messages the transcript now shows.
         if var p = pending[paneId] {
             let echoed = Set(messages.filter { $0.role == .user }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) })
@@ -514,6 +560,7 @@ final class AppStore {
                 let s = try JSONDecoder().decode(FleetState.self, from: data)
                 recordSkipped(type: "GET /state")
                 lastStateJSON = data
+                rawWorkspaceCounts = Coverage.rawCountsByWorkspace(data).map { Dictionary($0.map { ($0.id, $0.counts) }, uniquingKeysWith: { a, _ in a }) }
                 apply(.state(s))
             } catch {
                 recordDecodeFailure(error, type: "GET /state")

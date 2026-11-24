@@ -93,7 +93,11 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     });
   /** The last ack sent per message, by session id: an ack changes when a turn ends, with no new transcript line. */
   const sentAcks = new Map<string, Map<string, string>>();
-  const primed = new Set<string>();
+  /**
+   * Trackers read once: the first read of a tracker is the transcript so far, which viewers load with
+   * `GET …/agent`, not news. Keyed by tracker, as in `fleet.ts`: a tracker made again reads from the start again.
+   */
+  const primed = new WeakSet<TranscriptTracker>();
   setInterval(async () => {
     for (const a of agents.all()) {
       const sessionId = a.state.sessionId;
@@ -112,8 +116,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         next.set(m.id, key);
       }
       sentAcks.set(sessionId, next);
-      if (!primed.has(sessionId)) {
-        primed.add(sessionId);
+      if (!primed.has(tracker)) {
+        primed.add(tracker);
         continue;
       }
       if (changed.size) emit({ type: 'messages', paneIds: [agentPane(a.workspaceId)], sessionId, messages: messages.filter((m) => changed.has(m.id)) });

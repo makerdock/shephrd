@@ -45,7 +45,7 @@ voice mode: alignment.current ──▶ VoiceController: AVSpeechSynthesizer spe
 | File | Purpose |
 |---|---|
 | `Package.swift` | SwiftPM manifest: one executable target, macOS 14, Swift 5 language mode. |
-| `Tests/ShephrdTests/` | `swift test`: `ChatRefsTests` (the reference parser, false positives included), `ChatTextCopyTests` (chips copy as their labels) and `AgentKindDecodingTests` (an agent with no `kind` decodes as `unknown`, and a `state` with one keeps it).; `ArtifactTests` (artifact-id chips, viewer URL → server path, the viewer's navigation rule); `ScheduledRowInsetTests` (renders `scheduledRowChrome` and measures the icon's inset from the hover card in pixels). |
+| `Tests/ShephrdTests/` | `swift test`: `ChatRefsTests` (the reference parser, false positives included), `ChatTextCopyTests` (chips copy as their labels), `StateUpdateTests` (`state-patch` applied, unchanged state and threads not written, chat text not invalidated by state changes no chip shows) and `AgentKindDecodingTests` (an agent with no `kind` decodes as `unknown`, and a `state` with one keeps it).; `ArtifactTests` (artifact-id chips, viewer URL → server path, the viewer's navigation rule); `ScheduledRowInsetTests` (renders `scheduledRowChrome` and measures the icon's inset from the hover card in pixels). |
 | `Sources/Shephrd/Models/ArtifactWeb.swift` | The in-app browser's sandbox, **shared with the iPhone app** (Foundation + WebKit only; `mobile/project.yml` compiles it). `ArtifactWeb`: the `shephrd-artifact://<id>/` scheme, `serverPath(for:)` (viewer URL → `artifacts/<id>/…`), `decide(_:artifactId:isMainFrame:userClicked:)` (allow only the artifact's own URLs and `about:blank`; a clicked http(s)/mailto link → `.openExternally`; anything else, script redirects included → `.cancel`), `configuration(handler:)` (non-persistent data store, no message handlers, no auto-opened windows). `ArtifactSchemeHandler`: answers only for its own id, fetching through a platform-supplied `Fetch` and forwarding only the content-type and security headers (never cookies). |
 | `Sources/Shephrd/Store/Artifacts.swift` | `AppStore` extension: `artifact(_:)`, `artifacts(for:)` (a Project's), `upsertArtifact` (SSE `artifact`), `loadArtifacts(_:force:)` (`GET /artifacts?workspace=`, at most every 30 s), `openArtifact(_:)` (`shephrd://artifact/<id>`, loads lists when unknown), `artifactFetch(base:)` (the viewer's native fetch from localhost), `artifactBrowserURL`. `ArtifactGlyph.symbol`. State lives on `AppStore` (`artifacts`, `viewingArtifact`). |
 | `Sources/Shephrd/Views/Artifacts/ArtifactViews.swift` | `ArtifactsSection` (the Project right column's "Artifacts" list, under Pull requests; hidden when empty), `ArtifactRow`, `ArtifactBrowser` (WKWebView owner: KVO back/forward/loading/title, `find` via `WKFindConfiguration`, the navigation and new-window delegates applying `ArtifactWeb.decide`), `ArtifactViewer` (the sheet: ⌘[ ⌘] back/forward, ⌘R reload, ⌘F find bar with ⌘G next, ⌘S Save HTML… (`NSSavePanel`, the page as served), Open in Safari (the localhost URL, served there with the same CSP and sandbox)), `ArtifactWebView`. Presented from `RootView` on `store.viewingArtifact`. |
@@ -116,6 +116,26 @@ voice mode: alignment.current ──▶ VoiceController: AVSpeechSynthesizer spe
 | `Sources/Shephrd/Views/Components/ChatDetailSplit.swift` | The chat-first two-column layout of the Project and Workspace agent tabs. `ChatDetailLayout` (pure, tested in `ChatDetailLayoutTests`): detail default 28% of the split clamped to 360–420 pt, dragged width clamped to 320–460 pt and so the chat keeps 640 pt; below that (`isNarrow`) the detail column is hidden. `DetailColumnPrefs("project"/"workspace")` keeps the dragged width (0 = default) and the hidden flag in `UserDefaults` (`layout.<id>.detailWidth` / `.detailHidden`) and hands out a `DetailColumn` of bindings. `ChatDetailSplit` (chat takes the rest; in a narrow window the column opens over the chat's trailing edge), `SplitDivider` (1 pt line, 9 pt grab area, resize cursor, drag to resize, double-click resets), `DetailToggleButton` (the header's `sidebar.right` button). |
 | `Sources/Shephrd/Views/Components/Components.swift` | `Spinner`, `ProjectMark` / `ProjectMarkIcon` / `StatusDot`, `Pill`, `Pips`, `ThinProgress`, button styles (`QuietButtonStyle`, `PrimaryButtonStyle`, `RowButtonStyle`), `BotIcon`, and `Fmt` (relative times, clock, elapsed, plurals). |
 | `Sources/Shephrd/Views/Components/ShephrdMark.swift` | `ShephrdMark`: the logo mark (crook + three flock dots) as a SwiftUI `Shape`, the same geometry as `assets/logo/shephrd-mark.svg`; fill it with any style. Shown small at the trailing edge of the sidebar's traffic-light strip. Pure SwiftUI, because the iOS app compiles it too (`mobile/project.yml`). |
+
+
+## Rendering cost
+
+Every assignment to an observed `AppStore` property redraws each view that read it, and the server changes `state`
+about once a second (Verdicts, activity times). The rules that keep the app idle at idle (docs/plans/speed.md):
+
+- **No SwiftUI forever-animations.** `Spinner` spins a `CAShapeLayer` with a `CABasicAnimation` (`SpinnerLayerView`).
+  A `repeatForever` SwiftUI animation re-ran the window's layout and view-graph update every frame: ~20 % of the main
+  thread with nothing happening. Off-screen renders (`renderingSnapshot`) draw the arc standing still.
+- **No per-row `TimelineView`s.** Relative times ("5m ago") in chat rows read `AppStore.minuteTick` (`AgoText`).
+- **Write only what changed.** `setState` drops a state equal to the current one (`updatedAt` aside); `state-patch`
+  events (`FleetState.applying`, `WorkspacePatch` in `Wire.swift`) change only the fields they carry; `merge` writes a
+  thread only when a message is new or different; `workspaceAgents[ws]` is written only when it differs.
+- **Chat text depends on `chipEpoch`, not `state`.** `chatSegments` resolves chips and links against `ChipContext`
+  (`ChatChips.swift`), which `trackChips` rebuilds (under `withObservationTracking`) when one of its inputs changes and
+  announces through `chipEpoch` only when it differs. Segments are cached by Workspace + text until it changes.
+- **Rows are `Equatable` on what they draw.** `TranscriptView` and `MessageView` (`.equatable()`) take ids, not the
+  `Orchestrator`, whose Verdict and activity change constantly. `PRCard` looks its Orchestrator up by id.
+- `SHEPHRD_NO_ACTIVATE=1` opens the window without taking focus, for measurement and screenshot runs.
 
 ## Key types
 

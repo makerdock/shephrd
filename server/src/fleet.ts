@@ -25,7 +25,8 @@ import type { HerdrSnapshot } from './herdr/types.ts';
 import { addPost } from './feed/store.ts';
 import { updateFor, type LastCheck, type Update } from './feed/updates.ts';
 import { StalledGate, UPDATE_TEXT_TIMEOUT_MS, stalledPrompt, updatePrompt, updateText, wakeLabel } from './pa/wake.ts';
-import { allTrackers, dropTracker, getTracker, type TranscriptTracker } from './transcripts/claude.ts';
+import { getTracker, pruneTrackers, type TranscriptTracker } from './transcripts/claude.ts';
+import { StatePublisher } from './state-patch.ts';
 import { dropOpencodeTracker, getOpencodeTracker, opencodePanes, type OpencodeTracker } from './transcripts/opencode.ts';
 import { syncProjectItem } from './store/list-items.ts';
 import { allPlans } from './store/plans.ts';
@@ -83,7 +84,8 @@ export class Fleet extends EventEmitter implements CheckSource {
   private primed = new WeakSet<TranscriptTracker | OpencodeTracker>();
   private watcher = new HerdrWatcher();
   private refreshTimer: NodeJS.Timeout | null = null;
-  private lastStateJson = '';
+  /** Turns each change to `state` into a `state` or `state-patch` event, or nothing when nothing changed. */
+  private statePublisher = new StatePublisher();
   /** The PA, once it has registered itself; Verdicts wake it (#13). */
   private pa: PaWaker | null = null;
   /** When Shephrd last woke the PA for each Stalled Orchestrator: at most once an hour. */
@@ -205,7 +207,7 @@ export class Fleet extends EventEmitter implements CheckSource {
 
   /** Push the current state to viewers now (a plan was reported, a meeting changed). */
   publishStateSoon() {
-    this.lastStateJson = '';
+    // Any field that changed goes out (`StatePublisher` diffs every Workspace field), so nothing needs forcing.
     this.publishState();
   }
 
@@ -493,11 +495,13 @@ export class Fleet extends EventEmitter implements CheckSource {
   }
 
   private publishState() {
-    const json = JSON.stringify({ ...this.state, updatedAt: 0 });
-    if (json === this.lastStateJson) return;
-    this.lastStateJson = json;
-    this.state.updatedAt = Date.now();
-    this.emitEvent({ type: 'state', state: this.state });
+    const now = Date.now();
+    const prevUpdatedAt = this.state.updatedAt;
+    this.state.updatedAt = now;
+    const ev = this.statePublisher.next(this.state, now);
+    // Nothing changed: `updatedAt` stays when the state was last sent.
+    if (!ev) this.state.updatedAt = prevUpdatedAt;
+    else this.emitEvent(ev);
   }
 
   /** An Update in the Group chat, on the Orchestrator's behalf. The PA's `post_update` tool writes through here too. */
@@ -616,8 +620,9 @@ export class Fleet extends EventEmitter implements CheckSource {
           }
         }
       }
-      // Drop trackers for sessions that no longer have a pane, to bound memory.
-      for (const t of [...allTrackers()]) if (!bySession.has(t.sessionId)) dropTracker(t.sessionId);
+      // Drop trackers for sessions that no longer have a pane and that nobody else has read lately, to bound memory.
+      // Not every tracker without a pane: Workspace agents and Workers hold theirs too (see `pruneTrackers`).
+      pruneTrackers(new Set(bySession.keys()));
       for (const pane of [...opencodePanes()]) if (!bySession.has(`pane:${pane}`)) dropOpencodeTracker(pane);
     };
     const loop = () =>

@@ -1,23 +1,81 @@
+import AppKit
 import SwiftUI
 
 // Small building blocks shared by every screen: status marks, pills, progress pips, buttons.
 
 /// The design's "Running Mark": a faint ring with a quarter arc, spinning.
+/// The spin is a Core Animation layer animation (`SpinnerLayerView`), which the render server runs on its own. A SwiftUI
+/// `repeatForever` animation re-ran the window's whole layout and view-graph update every frame while any agent was
+/// working: that was most of the app's main-thread time when nothing else was happening.
 struct Spinner: View {
     var size: CGFloat = 12
     var color: Color = Theme.accent
-    @State private var spin = false
+    @Environment(\.renderingSnapshot) private var renderingSnapshot
 
     var body: some View {
-        ZStack {
-            Circle().stroke(color.opacity(0.25), lineWidth: size / 8)
-            Circle().trim(from: 0, to: 0.25)
-                .stroke(color, style: StrokeStyle(lineWidth: size / 8, lineCap: .round))
-                .rotationEffect(.degrees(spin ? 360 : 0))
+        Group {
+            if renderingSnapshot {
+                // Off-screen renders (`ImageRenderer`) can't draw an AppKit view: the arc, standing still.
+                ZStack {
+                    Circle().stroke(color.opacity(0.25), lineWidth: size / 8)
+                    Circle().trim(from: 0, to: 0.25)
+                        .stroke(color, style: StrokeStyle(lineWidth: size / 8, lineCap: .round))
+                }
+                .frame(width: size - size / 8, height: size - size / 8)
+            } else {
+                SpinnerLayerView(size: size, color: NSColor(color))
+            }
         }
-        .frame(width: size - size / 8, height: size - size / 8)
         .frame(width: size, height: size)
-        .onAppear { withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) { spin = true } }
+    }
+}
+
+/// The spinning ring and arc as `CAShapeLayer`s, rotated by an endless `CABasicAnimation`.
+private struct SpinnerLayerView: NSViewRepresentable {
+    var size: CGFloat
+    var color: NSColor
+
+    final class View: NSView {
+        let ring = CAShapeLayer(), arc = CAShapeLayer()
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> View {
+        let v = View()
+        v.wantsLayer = true
+        v.layer?.addSublayer(v.ring)
+        v.layer?.addSublayer(v.arc)
+        return v
+    }
+
+    func updateNSView(_ v: View, context: Context) {
+        let line = size / 8
+        let box = CGRect(x: 0, y: 0, width: size, height: size)
+        let path = CGPath(ellipseIn: box.insetBy(dx: line, dy: line), transform: nil)
+        for l in [v.ring, v.arc] {
+            l.frame = box
+            l.path = path
+            l.fillColor = nil
+            l.lineWidth = line
+            l.lineCap = .round
+        }
+        v.ring.strokeColor = color.withAlphaComponent(0.25 * color.alphaComponent).cgColor
+        v.arc.strokeColor = color.cgColor
+        v.arc.strokeEnd = 0.25
+        if v.arc.animation(forKey: "spin") == nil {
+            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+            spin.fromValue = 0
+            spin.toValue = -2 * Double.pi
+            spin.duration = 1
+            spin.repeatCount = .infinity
+            spin.isRemovedOnCompletion = false
+            v.arc.add(spin, forKey: "spin")
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: View, context: Context) -> CGSize? {
+        CGSize(width: size, height: size)
     }
 }
 

@@ -236,7 +236,8 @@ extension AppStore {
     }
 
     /// Links file paths, bare URLs and `@project` mentions in markdown-parsed text, outside `excluding` (chips).
-    func applyLinks(_ attr: inout AttributedString, plain: String, excluding: [NSRange]) {
+    /// `mention` resolves an `@mention` to a tab id; `mentionTarget` when nil.
+    func applyLinks(_ attr: inout AttributedString, plain: String, excluding: [NSRange], mention: ((String) -> String?)? = nil) {
         let ns = plain as NSString
         let full = NSRange(location: 0, length: ns.length)
 
@@ -262,7 +263,7 @@ extension AppStore {
         }
         for m in Links.mentionPattern.matches(in: plain, range: full) {
             let token = ns.substring(with: m.range(at: 1))
-            if let o = mentionTarget(token) { apply(m.range, Links.orchestrator(o.id)) }
+            if let id = mention.map({ $0(token) }) ?? mentionTarget(token)?.id { apply(m.range, Links.orchestrator(id)) }
         }
         // Tab and pane ids become chips (`chatSegments`, `ChatRefs.sessionIdPattern`), not links.
     }
