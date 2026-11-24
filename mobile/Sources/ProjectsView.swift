@@ -293,7 +293,7 @@ struct ProjectBar: View {
                             withAnimation(.snappy) { selection = ws.id }
                         } label: {
                             VStack(spacing: 6) {
-                                ProjectIcon(name: ws.displayName, imageURL: nil, size: 44)
+                                ProjectIcon(name: ws.displayName, imageURL: ws.logoURL, ground: ws.logo?.ground, size: 44)
                                     .overlay {
                                         // A 2pt accent ring, 2pt clear of the icon (outer radius 12 + 4).
                                         RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -383,6 +383,8 @@ struct ThirdsSnap: ScrollTargetBehavior {
 struct ProjectIcon: View {
     let name: String
     var imageURL: URL?
+    /// `WorkspaceLogo.ground`: `dark` for a light logo on transparent, `light` for a dark one (so it never vanishes).
+    var ground: String? = nil
     var size: CGFloat = 40
     @Environment(MobileStore.self) private var store
     @State private var image: UIImage?
@@ -390,7 +392,9 @@ struct ProjectIcon: View {
     var body: some View {
         ZStack {
             if let image {
-                Image(uiImage: image).resizable().scaledToFill()
+                // Fitted on the ground the server picked, so a wide or transparent mark still reads.
+                ground == "dark" ? Color(white: 0.13) : ground == "light" ? Color(white: 0.94) : Theme.surface2
+                Image(uiImage: image).resizable().scaledToFit()
             } else {
                 Self.color(for: name)
                 Text(Self.initials(name))

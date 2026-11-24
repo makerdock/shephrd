@@ -81,7 +81,7 @@ private struct StaticStrip: View {
         VStack(spacing: 0) {
             HStack(alignment: .bottom, spacing: 2) {
                 if let ws = store.selectedWorkspace {
-                    WorkspaceAgentTab(selected: store.selectedTab == .workspaceAgent, count: store.attentionCount(ws.id)) {}
+                    WorkspaceAgentTab(workspace: ws, selected: store.selectedTab == .workspaceAgent, count: store.attentionCount(ws.id)) {}
                     Rectangle().fill(Theme.line).frame(width: 1, height: 18).padding(.bottom, 9).padding(.horizontal, 4)
                     ForEach(store.projects(in: ws)) { o in
                         ProjectTab(orchestrator: o, plan: store.plan(for: o), selected: store.selectedTab == .project(o.id),

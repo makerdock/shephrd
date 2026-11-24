@@ -8,7 +8,7 @@ struct TabStripView: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: 2) {
             if let ws = store.selectedWorkspace {
-                WorkspaceAgentTab(selected: store.selectedTab == .workspaceAgent, count: store.attentionCount(ws.id),
+                WorkspaceAgentTab(workspace: ws, selected: store.selectedTab == .workspaceAgent, count: store.attentionCount(ws.id),
                                   working: store.agentState(ws.id).status == .working) { store.select(tab: .workspaceAgent) }
                 Rectangle().fill(Theme.line).frame(width: 1, height: 18).padding(.bottom, 9).padding(.horizontal, 4)
                 // Real Workspaces can have many tabs: they scroll rather than push the window wider.
@@ -65,6 +65,8 @@ private struct TabShape: Shape {
 }
 
 struct WorkspaceAgentTab: View {
+    /// Shows its logo in place of the bot glyph; nil keeps the glyph.
+    var workspace: Workspace? = nil
     var selected: Bool
     /// Needs-you items: an orange dot and the number.
     var count: Int = 0
@@ -75,7 +77,11 @@ struct WorkspaceAgentTab: View {
         Button(action: action) {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    BotIcon(size: 14, color: selected ? Theme.textStrong : Theme.text)
+                    if let workspace {
+                        WorkspaceLogoView(workspace: workspace, size: 14)
+                    } else {
+                        BotIcon(size: 14, color: selected ? Theme.textStrong : Theme.text)
+                    }
                     Text("Workspace agent").font(Theme.font(12, .medium))
                         .foregroundStyle(selected ? Theme.textStrong : Theme.text).lineLimit(1)
                     Spacer(minLength: 0)

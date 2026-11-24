@@ -35,7 +35,8 @@ import { LayaRunner } from './triage/laya.ts';
 import { STALL_MS, digestFacts, layaState } from './triage/digest.ts';
 import { StatusChecks, type CheckSource } from './triage/status-check.ts';
 import { closeCheck } from './tabs/close-check.ts';
-import { WorkspaceProfiler } from './workspaces/profile.ts';
+import { WorkspaceProfiler, profilable } from './workspaces/profile.ts';
+import { LogoFetcher } from './workspaces/logos.ts';
 import { RootError, checkRoot, knownRoots } from './workspaces/open.ts';
 import { db } from './store/db.ts';
 
@@ -87,7 +88,7 @@ export class Fleet extends EventEmitter implements CheckSource {
   private pa: PaWaker | null = null;
   /** When Shephrd last woke the PA for each Stalled Orchestrator: at most once an hour. */
   private stalledGate = new StalledGate();
-  /** Reads each new Workspace's project (name, GitHub repo, logo) in the background. */
+  /** Reads each new Workspace's project (name, GitHub repo) in the background. */
   private profiler = new WorkspaceProfiler(
     () => {
       this.applyProfiles(this.state.workspaces);
@@ -96,6 +97,12 @@ export class Fleet extends EventEmitter implements CheckSource {
     // Never fast-forward a checkout under an agent that is working in it.
     (root) => !this.state.workspaces.some((ws) => ws.root === root && ws.orchestrators.some((o) => o.agents.some((a) => a.status === 'working'))),
   );
+
+  /** Finds each new Workspace's logo once (a headless read-only Claude Code run over its repo), and backfills the rest. */
+  private logos = new LogoFetcher(() => {
+    this.applyProfiles(this.state.workspaces);
+    this.publishState();
+  });
 
   /** Starts a Workspace's headless Workspace agent with an orientation turn (set by workspace-agent/routes.ts). */
   startWorkspaceAgent: ((workspaceId: string) => void) | null = null;
@@ -240,6 +247,11 @@ export class Fleet extends EventEmitter implements CheckSource {
       }
     }
     this.profiler.observe(workspaces.map((ws) => ws.root));
+    // A new Workspace, or one with no logo yet (the backfill), gets its logo run once.
+    this.logos.observe(
+      workspaces.map((ws) => ({ id: ws.id, root: ws.root, names: [ws.name, ws.profile?.name] })),
+      profilable,
+    );
     // The app starting: sync every checkout with its remote and re-profile what moved.
     if (first) this.profiler.refreshAll(workspaces.map((ws) => ws.root));
     this.applyProfiles(workspaces);
@@ -354,10 +366,13 @@ export class Fleet extends EventEmitter implements CheckSource {
     this.publishState();
   }
 
-  /** Copy each Workspace's profile onto it. */
+  /** Copy each Workspace's profile and logo onto it. */
   private applyProfiles(workspaces: Workspace[]) {
     for (const ws of workspaces) {
-      const profile = this.profiler.profile(ws.id, ws.root);
+      const logo = this.logos.logo(ws.id, ws.root);
+      if (logo) ws.logo = logo;
+      else delete ws.logo;
+      const profile = this.profiler.profile(ws.root, logo?.url ?? null);
       if (profile) ws.profile = profile;
       else delete ws.profile;
     }
@@ -365,7 +380,7 @@ export class Fleet extends EventEmitter implements CheckSource {
 
   /** Repos Shephrd has had a Workspace on that aren't open now (`GET /workspaces/known`). */
   knownWorkspaces(): KnownWorkspace[] {
-    return knownRoots(db, { open: this.openRoots(), name: (root) => this.profiler.profile('', root)?.name ?? null });
+    return knownRoots(db, { open: this.openRoots(), name: (root) => this.profiler.profile(root)?.name ?? null });
   }
 
   private opening = new Set<string>();
@@ -391,10 +406,22 @@ export class Fleet extends EventEmitter implements CheckSource {
     return this.state.workspaces.map((ws) => ({ id: ws.id, root: ws.root }));
   }
 
-  /** The Workspace's logo file, as its profile found it, or null. */
-  workspaceLogo(id: string): { file: string; type: string } | null {
+  /** The Workspace's logo file (the 256 px PNG, or the original file with `original`), or null. */
+  workspaceLogo(id: string, original = false): { file: string; type: string } | null {
     const ws = this.workspace(id);
-    return ws ? this.profiler.logo(ws.root) : null;
+    return ws ? this.logos.file(ws.id, ws.root, original) : null;
+  }
+
+  /** "Refetch logo": run the Workspace's logo run again now. Null for an unknown Workspace, false when it has no repo. */
+  refetchLogo(id: string): boolean | null {
+    const ws = this.workspace(id);
+    if (!ws) return null;
+    const ok = this.logos.refetch(ws.id, ws.root, profilable);
+    if (ok) {
+      this.applyProfiles(this.state.workspaces);
+      this.publishState();
+    }
+    return ok;
   }
 
   private workspace(id: string): Workspace | null {

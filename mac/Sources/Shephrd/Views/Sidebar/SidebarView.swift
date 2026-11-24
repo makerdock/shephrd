@@ -10,6 +10,12 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Room for the traffic lights; drags the window.
             WindowDragArea().frame(height: 52)
+                // The logo mark, trailing the traffic lights; it ignores clicks so the strip still drags the window.
+                .overlay(alignment: .trailing) {
+                    ShephrdMark().fill(Theme.icon).frame(width: 16, height: 16)
+                        .padding(.trailing, 18).allowsHitTesting(false)
+                        .accessibilityLabel("Shephrd")
+                }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -204,8 +210,8 @@ struct WorkspaceRow: View {
         let needsYou = projects.contains(where: \.needsYou)
         Button { store.select(workspace: workspace.id) } label: {
             HStack(spacing: 10) {
-                // The design's plain glyph square; a logo (`profile.logoUrl`) would go here.
-                RoundedRectangle(cornerRadius: 5).fill(Theme.ink5).frame(width: 20, height: 20)
+                // The project's logo (`Workspace.logo`), else its monogram tile.
+                WorkspaceLogoView(workspace: workspace, size: 20)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(workspace.displayName).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
                     Text(Fmt.plural(projects.count, "project")).font(Theme.font(12)).foregroundStyle(Theme.text)
@@ -233,6 +239,11 @@ struct WorkspaceRow: View {
                 Button("Unarchive") { store.unarchive(workspace) }
             } else {
                 Button("Archive") { store.archive(workspace) }
+            }
+            if workspace.logo != nil {
+                Divider()
+                Button(workspace.logo?.isFetching == true ? "Looking for the logo…" : "Refetch logo") { store.refetchLogo(workspace) }
+                    .disabled(workspace.logo?.isFetching == true)
             }
         }
     }

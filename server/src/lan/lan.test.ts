@@ -112,7 +112,8 @@ const FORBIDDEN: [string, string][] = [
   ['DELETE', '/api/workspaces'],
   ['GET', '/api/workspaces'],
   ['GET', '/api/workspaces/known/x'],
-  ['GET', '/api/workspaces/w1/logo'],
+  // `GET /api/workspaces/:id/logo` is allowlisted (the phone's project icons); its refetch is not.
+  ['POST', '/api/workspaces/w1/logo/refetch'],
 ];
 
 const ALLOWED: [string, string][] = [
