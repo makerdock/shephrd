@@ -182,7 +182,7 @@ private struct LiveCallView: View {
     }
 }
 
-/// Chat · the Workspace's name over "Workspace agent · 03:12 · Listening" with a red live dot.
+/// Chat on its own row, then the Workspace's name over "Workspace agent · 03:12 · Listening" with a red live dot.
 private struct CallHeader: View {
     let name: String
     let elapsed: TimeInterval
@@ -191,29 +191,35 @@ private struct CallHeader: View {
     var onChat: () -> Void
 
     var body: some View {
-        ZStack {
+        // Chat on its own row, so the title and subtitle get the full width and never run under the button. The
+        // subtitle shrinks a little on a narrow phone, then truncates.
+        VStack(spacing: 10) {
+            HStack {
+                chatButton
+                Spacer()
+            }
             VStack(spacing: 3) {
                 Text(name).font(.headline).foregroundStyle(Theme.text).lineLimit(1)
                 HStack(spacing: 6) {
                     Circle().fill(Color(rgb: 0xF2564B)).frame(width: 7, height: 7)
                     Text("Workspace agent · \(callClock(elapsed)) · \(phase)").font(.caption.monospacedDigit()).foregroundStyle(Theme.text2)
-                        .lineLimit(1).minimumScaleFactor(0.85)
+                        .lineLimit(1).minimumScaleFactor(0.75).truncationMode(.tail)
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, 70)
             .accessibilityElement(children: .combine)
-            HStack {
-                Button(action: onChat) {
-                    Label("Chat", systemImage: "bubble.left.and.bubble.right")
-                        .font(.subheadline.weight(.semibold))
-                }
-                .buttonStyle(CapsuleButtonStyle(filled: false, height: 34))
-                .accessibilityHint("Opens the Workspace agent chat; the call keeps going")
-                Spacer()
-            }
         }
         .padding(.top, 8)
+    }
+
+    private var chatButton: some View {
+        Button(action: onChat) {
+            Label("Chat", systemImage: "bubble.left.and.bubble.right")
+                .font(.subheadline.weight(.semibold))
+        }
+        .buttonStyle(CapsuleButtonStyle(filled: false, height: 34))
+        .fixedSize()
+        .accessibilityHint("Opens the Workspace agent chat; the call keeps going")
     }
 }
 
