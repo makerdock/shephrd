@@ -85,10 +85,11 @@ enum ChatItem: Hashable, Identifiable {
                     items.append(.text(textOnly))
                 }
                 add(tools, from: m)
-            case .user where m.text.hasPrefix("[report]"):
+            // Shephrd's own turns, by the server's `notice` (or their tag, `ChatMessage.folded`).
+            case .user where m.folded?.kind == .report:
                 flush(next: m)
                 items.append(.report(m))
-            case .user where m.text.hasPrefix("[reminder]"):
+            case .user where m.folded?.kind == .reminder:
                 flush(next: m)
                 items.append(.reminder(m))
             case .user, .system:

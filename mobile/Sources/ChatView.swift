@@ -86,7 +86,7 @@ struct ChatView: View {
                     }
                     ForEach(shown) { m in
                         MessageView(message: m, workspaceId: target == nil ? workspaceId : nil) { ref in showReplied(ref, proxy: proxy) }
-                            .replyable(!chat.isClosed && !ReportRow.isReport(m.text), text: m.text) {
+                            .replyable(!chat.isClosed && ReportRow.notice(for: m) == nil, text: m.text) {
                                 store.startReply(to: m, in: key, author: m.role == .user ? "You" : agentName)
                                 focused = true
                             }
@@ -321,8 +321,10 @@ struct MessageView: View {
     var onQuote: ((ReplyRef) -> Void)? = nil
 
     var body: some View {
-        if message.role == .user, ReportRow.isReport(message.text) {
-            ReportRow(message: message)
+        if let notice = ReportRow.notice(for: message) {
+            // Shephrd's `[report]` / `[reminder]` turns fold to one row, from the server's parse (`ChatMessage.notice`),
+            // as on the Mac: never your bubble with the raw text.
+            ReportRow(message: message, notice: notice)
         } else if message.role == .user {
             UserBubble(text: message.text, pending: false, ack: message.ack, replyTo: message.replyTo, onQuote: onQuote)
         } else {
@@ -341,10 +343,8 @@ struct MessageView: View {
                     DecisionChoices(decision: d, workspaceId: workspaceId, showQuestion: message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 ArtifactChips(text: message.text)
-                if let tools = message.tools, !tools.isEmpty {
-                    Text(tools.map { $0.name }.joined(separator: " · "))
-                        .font(.caption2.monospaced()).foregroundStyle(Theme.text3).lineLimit(2)
-                }
+                // No list of its tool calls: the Mac folds them into a closed "Worked for … · N steps" block, and the
+                // phone already leaves out a Claude agent's `tool` turns. Only an OpenCode reply carried them here.
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -430,21 +430,25 @@ struct AckReaction: View {
     }
 }
 
-/// A `[report]` (or `[from …]`) message the server wrote into the chat, folded to one 36pt row; tap to read it all.
+/// A `[report]` / `[reminder]` (or `[from …]`) message the server wrote into the chat, folded to one 36pt row; tap to read it all.
+/// The Mac's `ReportRow` / `ReminderRow`: the Session's name (or the reminder's title) then the one-line summary, both
+/// from the server's `ChatNotice`; opened, the whole text without its tag.
 struct ReportRow: View {
     let message: ChatMessage
+    let notice: ChatNotice
     @State private var open = false
 
-    static func isReport(_ text: String) -> Bool {
-        text.hasPrefix("[report]") || text.hasPrefix("[from ")
+    /// The notice to fold `message` into: the server's (`ChatMessage.folded`), or for a prompt the Workspace agent
+    /// relayed into a Session (`[from the Workspace agent] …`), its first line (the first line without its `[…]` tag).
+    static func notice(for message: ChatMessage) -> ChatNotice? {
+        if let n = message.folded { return n }
+        let text = message.text
+        guard message.role == .user, text.hasPrefix("[from "), let end = text.firstIndex(of: "]") else { return nil }
+        let body = String(text[text.index(after: end)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return ChatNotice(kind: .report, summary: body.components(separatedBy: "\n").first ?? "", body: body)
     }
 
-    /// The first line without its `[…]` tag.
-    private var headline: String {
-        var t = message.text
-        if let end = t.firstIndex(of: "]") { t = String(t[t.index(after: end)...]) }
-        return t.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n").first ?? ""
-    }
+    private var reminder: Bool { notice.kind == .reminder }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -452,8 +456,12 @@ struct ReportRow: View {
                 withAnimation(.snappy) { open.toggle() }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "arrow.turn.down.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
-                    Text(headline).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1)
+                    Image(systemName: reminder ? "bell.fill" : "arrow.turn.down.right").font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(reminder ? Theme.accent : Theme.text3)
+                    if let lead = reminder ? (notice.title ?? "Reminder") : notice.name {
+                        Text(lead).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1).layoutPriority(1)
+                    }
+                    Text(notice.summary).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(Date(timeIntervalSince1970: message.ts / 1000), style: .time).font(.footnote).foregroundStyle(Theme.text3)
                 }
@@ -464,7 +472,7 @@ struct ReportRow: View {
             .buttonStyle(.plain)
             .accessibilityHint(open ? "Folds the report" : "Shows the whole report")
             if open {
-                MarkdownText(text: message.text)
+                MarkdownText(text: notice.body)
                     .padding(.horizontal, 12).padding(.bottom, 10)
             }
         }

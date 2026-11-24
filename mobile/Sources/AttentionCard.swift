@@ -132,6 +132,9 @@ struct AttentionCard: View {
     static func title(_ item: AttentionItem, session: String?) -> String {
         if item.delivery != nil, item.chat == nil, let r = item.title.range(of: ": ") { return String(item.title[r.upperBound...]) }
         if item.kind == .pr, item.title.hasPrefix("Review ") { return String(item.title.dropFirst("Review ".count)) }
+        // A `done` item's title ("<Session> is asking you"), as on the Mac: `InboxRow.reason` would put the summary's
+        // first line here, and the card shows that summary right under it, so it read twice.
+        if item.kind == .done { return InboxRow.reason(item, session: session, summaryForDone: false) }
         return InboxRow.reason(item, session: session)
     }
 

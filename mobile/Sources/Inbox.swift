@@ -142,14 +142,15 @@ struct InboxRow: View {
 
     /// One line on why it waits: the question (without the "<Session>: " prefix the chip already shows), the PR to review,
     /// or, for a Session that ended its turn asking something, the start of its question.
-    static func reason(_ item: AttentionItem, session: String?) -> String {
+    /// `summaryForDone: false` keeps a `done` item's own title: for a card that shows the summary under it anyway.
+    static func reason(_ item: AttentionItem, session: String?, summaryForDone: Bool = true) -> String {
         // A hook-held prompt: the question itself is in the card below (PendingPromptCard).
         if let p = item.prompt { return p.kind == .permission ? "Needs your permission" : "Asking you" }
         var title = item.title
         if let session, title.hasPrefix("\(session): ") { title.removeFirst(session.count + 2) }
         let summary = item.summary.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         switch item.kind {
-        case .done: return summary.isEmpty ? title : summary
+        case .done: return summary.isEmpty || !summaryForDone ? title : summary
         case .pr, .plan, .ops, .answer: return title
         default: return title.isEmpty ? summary : title
         }

@@ -365,6 +365,12 @@ export interface ChatMessage {
    * out of `text` and puts it here (docs/API.md "Replies").
    */
   replyTo?: ReplyRef;
+  /**
+   * Set on a user turn Shephrd wrote, not the user: a `[report]` (Session reports, routines) or a `[reminder]` that
+   * fired. Both apps fold it to one row from these fields instead of showing the raw text as your bubble. Parsed on the
+   * server (transcripts/notice.ts), so the Mac and the iPhone fold the same turns the same way.
+   */
+  notice?: ChatNotice;
 }
 
 /**
@@ -374,6 +380,20 @@ export interface ChatMessage {
 export interface ReplyRef {
   id: string;
   quote: string;
+}
+
+/**
+ * A `[report]` / `[reminder]` turn, parsed (transcripts/notice.ts). `summary` is the one line a folded row shows;
+ * `body` is the whole text without its tag, shown when the row is opened. `name` / `tabId` are the Session or Project it
+ * is about, when the text names one. `title` is a reminder's title ("Session health check"); absent on a report.
+ */
+export interface ChatNotice {
+  kind: 'report' | 'reminder';
+  summary: string;
+  body: string;
+  name?: string;
+  tabId?: string;
+  title?: string;
 }
 
 /** A Session the Workspace agent acted on while handling a message: the tab id when known, and its name. */
