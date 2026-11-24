@@ -50,6 +50,39 @@ test('servablePath: only image/video files under the data dir or /tmp/claude-*',
   assert.equal(m.servablePath(path.join(tmp, 'shot.png')), null, 'other /tmp dirs are not');
 });
 
+test('servablePath: images (not videos) under the Session worktree and screenshot roots, no symlink escape', (t) => {
+  // Stand-ins for ~/.herdr/worktrees and ~/Downloads: a root list passed in, so the test never reads the real home dir.
+  const base = fs.mkdtempSync(path.join(os.homedir(), '.shephrd-media-roots-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const herdr = path.join(base, 'herdr-worktrees');
+  const downloads = path.join(base, 'Downloads with space');
+  const elsewhere = path.join(base, 'elsewhere');
+  for (const d of [path.join(herdr, 'repo', 'feat-x', 'docs', 'screens'), downloads, elsewhere]) fs.mkdirSync(d, { recursive: true });
+  const shot = path.join(herdr, 'repo', 'feat-x', 'docs', 'screens', 'card@2x.png');
+  fs.writeFileSync(shot, png);
+  fs.writeFileSync(path.join(downloads, 'CleanShot 2026-11-24 at 10.00.00@2x.png'), png);
+  fs.writeFileSync(path.join(herdr, 'repo', 'feat-x', 'demo.mp4'), png);
+  fs.writeFileSync(path.join(herdr, 'repo', 'feat-x', '.env'), 'SECRET=1');
+  fs.writeFileSync(path.join(elsewhere, 'leak.png'), png);
+  fs.symlinkSync(path.join(elsewhere, 'leak.png'), path.join(downloads, 'link.png'));
+  const roots = [herdr, downloads];
+  const real = (p: string) => fs.realpathSync(p);
+
+  assert.equal(m.servablePath(shot, config.dataDir, roots), real(shot), 'a Session worktree screenshot');
+  const spaced = path.join(downloads, 'CleanShot 2026-11-24 at 10.00.00@2x.png');
+  assert.equal(m.servablePath(spaced, config.dataDir, roots), real(spaced), 'spaces and @2x in the name');
+  assert.equal(m.servablePath(path.join(herdr, 'repo', 'feat-x', 'demo.mp4'), config.dataDir, roots), null, 'videos only from the data dir');
+  assert.equal(m.servablePath(path.join(herdr, 'repo', 'feat-x', '.env'), config.dataDir, roots), null, 'not media');
+  assert.equal(m.servablePath(path.join(elsewhere, 'leak.png'), config.dataDir, roots), null, 'outside every root');
+  assert.equal(m.servablePath(path.join(downloads, 'link.png'), config.dataDir, roots), null, 'a symlink out of a root');
+  assert.equal(m.servablePath(path.join(downloads, '..', 'elsewhere', 'leak.png'), config.dataDir, roots), null, '.. out of a root');
+  assert.equal(m.servablePath(`${herdr}-evil/x.png`, config.dataDir, roots), null, 'a sibling dir sharing the prefix');
+  assert.equal(m.servablePath(path.join(herdr, 'repo', 'gone.png'), config.dataDir, roots), null, 'a removed file');
+  assert.equal(m.servablePath(shot, config.dataDir, []), null, 'no roots, no access');
+  assert.ok(m.imageRoots('/Users/u').includes('/Users/u/.herdr/worktrees'));
+  assert.ok(m.imageRoots('/Users/u').includes('/Users/u/Library/Application Support/CleanShot/media'));
+});
+
 test('GET /media serves an allowed file with its type, 404 for anything else', async (t) => {
   const { wt, outside } = files();
   t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
@@ -112,6 +145,24 @@ test('prBodyMedia finds GitHub-hosted images and videos, and repo paths on the h
   );
   assert.equal(media[0]!.repoPath, 'docs/screens/outcome-cards/chat-answer.png');
   assert.equal(media[2]!.width, 380);
+});
+
+test('prBodyMedia: an absolute link to a file on the PR head branch keeps its repo path (private repos)', () => {
+  // How PR #41 linked its screenshots: github.com blob URLs with ?raw=true, on the PR's own branch.
+  const body = [
+    '| ![open](https://github.com/acme/app/blob/feat/quick-reply-a533/docs/screens/decision-buttons/decisions-open.png?raw=true) |',
+    '<img src="https://github.com/acme/app/blob/feat/quick-reply-a533/docs/screens/decision-buttons/iphone%20open.png?raw=true" width="300">',
+    '![raw](https://raw.githubusercontent.com/acme/app/feat/quick-reply-a533/docs/raw.png)',
+    '![other branch](https://github.com/acme/app/blob/main/docs/main.png?raw=true)',
+    '![other repo](https://github.com/acme/other/blob/feat/quick-reply-a533/docs/x.png?raw=true)',
+    '![sneaky](https://raw.githubusercontent.com/acme/app/feat/quick-reply-a533/docs/%2E%2E/%2E%2E/etc.png)',
+  ].join('\n');
+  const media = m.prBodyMedia(body, 'acme/app', 'feat/quick-reply-a533');
+  assert.deepEqual(
+    media.map((x) => x.repoPath ?? null),
+    ['docs/screens/decision-buttons/decisions-open.png', 'docs/raw.png', null, null, null, 'docs/screens/decision-buttons/iphone open.png'],
+  );
+  assert.equal(media[0]!.url, 'https://raw.githubusercontent.com/acme/app/feat/quick-reply-a533/docs/screens/decision-buttons/decisions-open.png');
 });
 
 test('mergeMedia dedupes by URL and caps', () => {
