@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// "Needs you" on the phone: the Mac's attention feed (`AttentionItem`, `GET /api/workspaces/:id/attention` plus the
-/// `attention` event) across every project. The bar's first tile (`InboxTile`) opens `InboxView` for all of them; a
-/// project page's `NeedsYouStrip` opens it filtered to that project. Read-only: Merge, Dismiss and answering a prompt
+/// `attention` event) across every project. The bar's first tile (`OverviewTile`) opens the Overview page, whose
+/// "Needs you" section shows the newest and pushes `InboxView` for all of them ("See all"); a project page's
+/// `NeedsYouStrip` opens it filtered to that project. Read-only: Merge, Dismiss and answering a prompt
 /// stay on the Mac (not on the LAN allowlist). Open jumps to the item; Reply opens the project's Chat with the Session
 /// mentioned, and the Workspace agent passes the answer on.
 
@@ -32,6 +33,8 @@ struct InboxView: View {
     @Environment(MobileStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     var workspaceId: String?
+    /// Shows "Done" (as a sheet). Pushed from the Overview's "See all" it is a plain back-navigable page.
+    var closable = true
     /// Called with the project to show after Open or Reply (the sheet's owner selects it and closes the sheet).
     var onGo: (String) -> Void
 
@@ -80,7 +83,7 @@ struct InboxView: View {
         .navigationTitle(workspaceId.flatMap { store.workspace($0)?.displayName }.map { "Needs you · \($0)" } ?? "Needs you")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.tint(Theme.accent) }
+            if closable { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.tint(Theme.accent) } }
         }
     }
 
@@ -158,31 +161,6 @@ struct InboxRow: View {
 
     static func color(_ kind: AttentionKind) -> Color {
         kind == .pr ? Theme.review : Theme.needs
-    }
-}
-
-/// The bar's first tile, pinned left of the projects: an inbox with the total count.
-struct InboxTile: View {
-    let count: Int
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                Image(systemName: count > 0 ? "tray.full.fill" : "tray")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(count > 0 ? Theme.needs : Theme.text2)
-                    .frame(width: 44, height: 44)
-                    .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(alignment: .topTrailing) { if count > 0 { CountBadge(count: count).offset(x: 8, y: -6) } }
-                Text("Needs you").font(.caption).foregroundStyle(count > 0 ? Theme.text : Theme.text2).lineLimit(1)
-            }
-            .padding(.top, 4)
-            .frame(width: 76)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(count > 0 ? "Needs you, \(count)" : "Needs you, nothing waiting")
     }
 }
 

@@ -96,6 +96,17 @@ export function remember(e: { kind: MemoryHit['kind']; ref: string; workspaceId:
   db.prepare(`INSERT INTO memory (text, kind, ref, workspace_id, ts) VALUES (?, ?, ?, ?, ?)`).run(text, e.kind, e.ref, e.workspaceId, e.ts ?? Date.now());
 }
 
+/**
+ * The memory entries of one kind about one ref (a Project's `report`s, say) in one Workspace since `since`, oldest
+ * first. Exact column filters, no FTS match: the standups read a Project's own reports this way.
+ */
+export function memoriesOf(kind: MemoryHit['kind'], ref: string, workspaceId: string, since: number, limit = 20): { text: string; ts: number }[] {
+  const rows = db
+    .prepare(`SELECT text, ts FROM memory WHERE kind = ? AND ref = ? AND workspace_id = ? AND ts >= ? ORDER BY ts DESC LIMIT ?`)
+    .all(kind, ref, workspaceId, since, limit) as { text: string; ts: number }[];
+  return rows.map((r) => ({ text: r.text, ts: Number(r.ts) })).reverse();
+}
+
 /** Turn free text into an FTS5 query: each word a prefix term, OR-ed, so phrasing doesn't have to match. */
 function ftsQuery(q: string): string | null {
   const words = q.toLowerCase().match(/[\p{L}\p{N}_]{2,}/gu)?.slice(0, 16) ?? [];

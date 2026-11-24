@@ -97,6 +97,12 @@ final class AppStore {
     var focusNeedsYou = 0
     /// The tab close sheet (× / ⌘W on an active tab; `TabClose.swift`).
     var tabClose: TabCloseRequest?
+    /// Per Workspace: the agents' standups for the Overview page (`GET /standups`, then `standups` events; `OverviewStore.swift`).
+    var standups: [String: [Standup]] = [:]
+    /// A `GET /standups` is in flight.
+    var loadingStandups = false
+    /// The main area shows the Overview page (the sidebar's first entry) instead of the selected Workspace.
+    var showOverview = false
 
     /// Inline cards under chat messages, by message id. Demo mode only (the wire has no cards yet).
     var demoCards: [String: [ChatCard]] = [:]
@@ -106,6 +112,8 @@ final class AppStore {
         // Leaving a Workspace and opening one both count as reading it.
         didSet {
             if oldValue != selectedWorkspaceId { markViewed(oldValue); markViewed(selectedWorkspaceId) }
+            // Moving to another Workspace (the sidebar, ⌘-arrows, a jump) leaves the Overview page.
+            if oldValue != nil, oldValue != selectedWorkspaceId { showOverview = false }
         }
     }
     var tabByWorkspace: [String: TabSelection] = [:]
@@ -317,6 +325,8 @@ final class AppStore {
             playbookChanged(workspaceId: wsId)
         case .artifact(let a):
             upsertArtifact(a)
+        case .standups(let wsId, let list):
+            standups[wsId] = list
         case .unknown:
             break
         }
@@ -454,6 +464,7 @@ final class AppStore {
 
     func select(workspace id: String) {
         selectedWorkspaceId = id
+        showOverview = false
         voice = nil
     }
 
@@ -488,6 +499,7 @@ final class AppStore {
     func jump(to orchestratorId: String) {
         guard let ws = workspace(of: orchestratorId) else { return }
         selectedWorkspaceId = ws.id
+        showOverview = false
         voice = nil
         tabByWorkspace[ws.id] = .project(orchestratorId)
     }

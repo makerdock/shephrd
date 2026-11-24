@@ -53,6 +53,15 @@ that came out.
 The right column of the Workspace agent tab: approvals, blocked agents, PRs to review, and Projects that ended a turn
 asking you something, one card at a time, kept current by the server. Finished or delivered work never shows here.
 
+**Overview**:
+The home screen (the iPhone's first page, the Mac sidebar's first entry): "Needs you" across every Workspace, then one
+**Standup** per active agent.
+
+**Standup**:
+One agent's short update in its own voice: done since the last standup (the last 24 h), doing now, blocked / needs you.
+One per running Workspace agent and per live Project/Session, built from facts Shephrd already has and summarised by one
+cheap model call, rewritten only when those facts change or every 30 minutes.
+
 **Routine**:
 A yes/no check an orchestrator registers while it waits ("is PR #19 merged?", "has the dispatch merged all 17 tickets?").
 Shephrd re-runs it on a timer (a PR check via gh, anything else via one cheap model call that must answer true or false)

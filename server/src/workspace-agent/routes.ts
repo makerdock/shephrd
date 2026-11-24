@@ -7,7 +7,7 @@ import { withAcks } from '../transcripts/ack.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { Attention, prInfo } from './attention.ts';
-import { listRequests, recall, remember, requestForSession } from './ledger.ts';
+import { listRequests, memoriesOf, recall, remember, requestForSession } from './ledger.ts';
 import { wireReports } from './reports.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
@@ -18,6 +18,7 @@ import { addReminderFromTool, cancelForTool, compactReminder, listForTool, snooz
 import { addReminder, cancelReminder, getReminder, isBadRequest, listReminders, scheduledItems, setBuiltinHandler, snoozeReminder, updateReminder } from './reminders.ts';
 import { classifyWithHaiku, gatherFacts, runHealthCheck } from './health.ts';
 import { workspaceRepos } from './scope.ts';
+import { Standups, byPriority, projectFacts, summarizeWithHaiku, workspaceAgentActive, workspaceAgentFacts } from './standups.ts';
 
 /**
  * Routes for the headless Workspace agent, the ledger, local recall and the "Needs you" feed (docs/API.md), plus the
@@ -191,6 +192,46 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       res.json({ ok: true, output: await attention.merge(String(req.body?.id ?? '')) });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // ---- Standups (the Overview page) ----------------------------------------------------------
+  // One card per active agent: each running Workspace agent and each live Project/Session, every Workspace (or the
+  // one in `?workspaceId=`). Each Workspace's cards are built from its own facts only (standups.ts).
+  const standups = new Standups({ summarize: summarizeWithHaiku, emit: (workspaceId, list) => emit({ type: 'standups', workspaceId, standups: list }) });
+  const lastAgentReply = async (workspaceId: string) => {
+    const c = await content(workspaceId);
+    const msgs = c.mode === 'transcript' ? c.messages : [];
+    return [...msgs].reverse().find((m) => m.role === 'assistant' && m.text.trim())?.text ?? null;
+  };
+  r.get('/standups', async (req, res) => {
+    const only = typeof req.query.workspaceId === 'string' ? req.query.workspaceId : null;
+    const list = fleet.state.workspaces.filter((w) => !only || w.id === only);
+    if (only && !list.length) return void res.status(404).json({ error: 'Workspace not found' });
+    try {
+      const per = await Promise.all(
+        list.map(async (w) => {
+          const repos = await workspaceRepos(w.root);
+          const projects = w.orchestrators.filter((o) => o.level === 'project' && o.workspaceId === w.id);
+          const facts = await Promise.all(
+            projects.map((o) =>
+              projectFacts(o, {
+                repos,
+                ship: (x) => attention.shipFacts(x),
+                reports: (id, wsId, since) => memoriesOf('report', id, wsId, since),
+                activity: (id, ms) => activity.recent(id, 12, ms),
+                lastMessage: (pane) => fleet.lastMessage(pane),
+              }),
+            ),
+          );
+          const a = agents.state(w.id);
+          if (workspaceAgentActive(a)) facts.push(await workspaceAgentFacts(a, { repos, requests: (id) => listRequests(id, 30), lastReply: lastAgentReply }));
+          return (await standups.forWorkspace(w.id, facts, { repos })).standups;
+        }),
+      );
+      res.json(per.flat().sort(byPriority));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
     }
   });
 

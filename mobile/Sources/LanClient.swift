@@ -89,6 +89,10 @@ final class LanClient: @unchecked Sendable {
         try await send([AttentionItem].self, "GET", "api/workspaces/\(workspaceId)/attention")
     }
 
+    /// `GET /api/standups`: one standup per active agent across every Workspace (the Overview page). The Mac waits at
+    /// most ~8 s for regenerations (inside this session's 15 s timeout); the rest arrive as SSE `standups` events.
+    func standups() async throws -> [Standup] { try await send([Standup].self, "GET", "api/standups") }
+
     /// `GET /api/workspaces/known`: repos that had a Workspace and aren't open now.
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "api/workspaces/known") }
 

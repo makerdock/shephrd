@@ -62,6 +62,11 @@ and `ShephrdEvent` (`plan`, `meetings`, `alignment`), which is part of `ServerEv
 `Workspace` gained `workspaceAgentId`; `TabAgentKind` gained `opencode`. The Mac app mirrors these as Codable structs
 (`mac/`, see STRUCTURE_MAC.md), so change both sides together. The routes are in `docs/API.md`.
 
+`Standup` / `StandupPr`: one agent's standup for the Overview page (`GET /api/standups`): `done` (last 24 h), `doing`,
+`blocked`, plus the agent (`kind` `workspace` | `project`, `orchestratorId`, `name`, `branch`, `status`, `needsYou`), its
+in-repo PRs, `lastActiveAt`, `generatedAt` and `source` (`model` | `facts`). `ShephrdEvent` gained `standups`
+`{workspaceId, standups}`. Mirrored in the Mac's `Models/Wire.swift`, which the iPhone app compiles too.
+
 ## playbook.ts
 
 The Workspace agent playbook (`/api/playbook`, docs/API.md), re-exported from `index.ts`: `PlaybookScope` (`global` |
