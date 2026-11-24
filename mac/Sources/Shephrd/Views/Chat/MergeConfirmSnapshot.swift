@@ -1,0 +1,55 @@
+import AppKit
+import SwiftUI
+
+/// `--render-merge-confirm <dir>`: the inline merge confirm (`MergeControl`) in each state, off screen with `ImageRenderer`
+/// on the demo fixtures (PR #2477), then exits. No window, no screen capture, no server.
+/// - `needs-you-<state>.png`: the Needs-you card; `pr-card-<state>.png`: the chat's PR card.
+/// - states: `idle` (Merge), `confirm` ("Squash-merge #2477? Confirm ×"), `merging` (spinner), `merged` (✓), `failed` (error + Retry).
+@MainActor
+enum MergeConfirmSnapshot {
+    static func renderAndExit(to dir: String) -> Never {
+        let url = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let store = AppStore(demo: true)
+        DemoData.load(into: store)
+        store.connection = .demo
+        store.selectedWorkspaceId = "wA"
+        guard let item = store.attentionItems("wA").first(where: { $0.kind == .pr && $0.actions.contains("merge") }),
+              let prURL = item.pr?.url else {
+            FileHandle.standardError.write(Data("render-merge-confirm: no mergeable PR in the demo fixtures\n".utf8))
+            exit(1)
+        }
+        let key = AppStore.mergeKey(item)
+        let states: [(String, Bool, MergeProgress?)] = [
+            ("idle", false, nil),
+            ("confirm", true, nil),
+            ("merging", false, .merging),
+            ("merged", false, .merged),
+            ("failed", false, .failed("Pull request is not mergeable: the base branch policy requires a review.")),
+        ]
+        var ok = true
+        for (name, armed, progress) in states {
+            store.mergeProgress[key] = progress
+            let card = NeedsYouCard(item: item, index: 0, count: 1, mergeArmed: armed).padding(16).frame(width: 380).background(Theme.surface)
+            ok = write(card, size: ProposedViewSize(width: 380, height: nil), store: store, to: url, "needs-you-\(name).png") && ok
+            let pr = PRCard(url: prURL, mergeArmed: armed).padding(16).frame(width: 640).background(Theme.canvas)
+            ok = write(pr, size: ProposedViewSize(width: 640, height: nil), store: store, to: url, "pr-card-\(name).png") && ok
+        }
+        exit(ok ? 0 : 1)
+    }
+
+    private static func write<V: View>(_ view: V, size: ProposedViewSize, store: AppStore, to dir: URL, _ name: String) -> Bool {
+        let r = ImageRenderer(content: view
+            .environment(store)
+            .environment(\.renderingSnapshot, true)
+            .environment(\.colorScheme, .dark))
+        r.scale = 2
+        r.proposedSize = size
+        let file = dir.appendingPathComponent(name)
+        guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return false }
+        try? png.write(to: file)
+        print("\(file.path)  \(Int(img.size.width))×\(Int(img.size.height)) pt")
+        return true
+    }
+}

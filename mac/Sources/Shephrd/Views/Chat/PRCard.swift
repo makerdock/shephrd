@@ -153,7 +153,7 @@ struct PRStateBadge: View {
     }
 }
 
-/// The Needs-you card's Merge button (lock, white pill), shared with the chat's PR card.
+/// The Needs-you card's Merge button (lock, white pill), shared with the chat's PR card. `MergeControl`'s first step.
 struct MergeButton: View {
     var action: () -> Void
 
@@ -168,7 +168,154 @@ struct MergeButton: View {
             .background(Capsule().fill(Theme.textStrong))
         }
         .buttonStyle(.plain)
-        .help("Squash-merge after a confirmation")
+        .help("Squash-merge (asks to confirm in place)")
+    }
+}
+
+/// A card's merge state from the store (`AppStore.mergeProgress`), after the inline confirm.
+enum MergeProgress: Equatable {
+    case merging, merged
+    case failed(String)
+}
+
+/// What `MergeControl` shows: the store's progress wins over the local armed flag, and a failure shows until it is re-armed.
+enum MergeControlPhase: Equatable {
+    case idle, confirming, merging, merged
+    case failed(String)
+
+    /// The confirm row reverts to the Merge button after this long without an answer.
+    static let autoRevert: Duration = .seconds(5)
+
+    static func of(armed: Bool, progress: MergeProgress?) -> MergeControlPhase {
+        switch progress {
+        case .merging?: return .merging
+        case .merged?: return .merged
+        case .failed(let e)?: return armed ? .confirming : .failed(e)
+        case nil: return armed ? .confirming : .idle
+        }
+    }
+}
+
+/// Merge with an inline two-step confirm (no alert): Merge turns into "Squash-merge #n? [Confirm] [×]" in place.
+/// Return confirms and Esc cancels while it has focus; it reverts after `autoRevert` or when focus leaves. Then a spinner,
+/// "Merged" or the error (with Retry) on the same card. Shared by the Needs-you card and the chat's PR card.
+struct MergeControl: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.renderingSnapshot) private var snapshot
+    var item: AttentionItem
+    /// "#11", in the confirm prompt.
+    var label: String
+    /// `owner/repo #n · title`, the confirm's tooltip.
+    var detail: String
+    /// The confirm row is showing. The card owns it so it can make room (the Needs-you footer hides Dismiss meanwhile).
+    @Binding var armed: Bool
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let phase = MergeControlPhase.of(armed: armed, progress: store.mergeProgress[AppStore.mergeKey(item)])
+        Group {
+            switch phase {
+            case .idle:
+                MergeButton { armed = true }
+            case .confirming:
+                confirmRow
+            case .merging:
+                HStack(spacing: 7) {
+                    Spinner(size: 12, color: Theme.textStrong)
+                    Text("Merging \(label)…").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.text)
+                }
+                .padding(.vertical, 7)
+            case .merged:
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Theme.merged)
+                    Text("Merged \(label)").font(Theme.font(12.5, .semibold)).foregroundStyle(Theme.textStrong)
+                }
+                .padding(.vertical, 7)
+            case .failed:
+                // The error itself is `MergeErrorLine`, full width on the card; here only the way back in.
+                Button { armed = true } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.clockwise").font(.system(size: 10.5, weight: .semibold))
+                        Text("Retry merge")
+                    }
+                }
+                .buttonStyle(QuietButtonStyle(fill: Theme.ink3, foreground: Theme.textStrong, size: 12.5))
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: phase)
+    }
+
+    private var confirmRow: some View {
+        HStack(spacing: 8) {
+            Text("Squash-merge \(label)?").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
+                .lineLimit(1).fixedSize()
+            Button(action: confirm) {
+                HStack(spacing: 5) {
+                    Image(systemName: "lock.open.fill").font(.system(size: 10))
+                    Text("Confirm").font(Theme.font(13, .semibold))
+                }
+                .foregroundStyle(Theme.page)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(Capsule().fill(Theme.textStrong))
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .help("Squash-merge \(detail) (Return)")
+            Button(action: cancel) {
+                Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.text)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(Theme.ink3))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .help("Cancel (Esc)")
+        }
+        .focusable(!snapshot)
+        .focusEffectDisabled()
+        .focused($focused)
+        .onKeyPress(.return) { confirm(); return .handled }
+        .onKeyPress(.escape) { cancel(); return .handled }
+        .onChange(of: focused) { _, now in
+            // Focus left (a click elsewhere, another field): revert, after a beat so a click on Confirm lands first.
+            guard !now else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(250))
+                if !focused { armed = false }
+            }
+        }
+        .task {
+            // Restarts each time the row appears, so a re-arm gets the full window.
+            guard !snapshot else { return }
+            focused = true
+            try? await Task.sleep(for: MergeControlPhase.autoRevert)
+            if !Task.isCancelled { armed = false }
+        }
+    }
+
+    private func confirm() {
+        armed = false
+        store.merge(item)
+    }
+
+    private func cancel() { armed = false }
+}
+
+/// The failed merge's error, full width on the card above its buttons (the button row has no room for it).
+struct MergeErrorLine: View {
+    @Environment(AppStore.self) private var store
+    var item: AttentionItem?
+
+    var body: some View {
+        if let item, case .failed(let error)? = store.mergeProgress[AppStore.mergeKey(item)] {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10.5)).foregroundStyle(Theme.destructive)
+                Text("Couldn't merge: \(error)").font(Theme.font(12)).foregroundStyle(Theme.destructive)
+                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
     }
 }
 
@@ -178,12 +325,14 @@ struct PRCard: View {
     @Environment(AppStore.self) private var store
     var url: String
     var orchestrator: Orchestrator?
-    @State private var confirmMerge = false
+    /// The inline merge confirm is showing (`MergeControl`); `--render-merge-confirm` starts it true.
+    @State var mergeArmed = false
 
     var body: some View {
         let pr = store.prSummary(url: url, orchestrator: orchestrator)
         VStack(alignment: .leading, spacing: 12) {
             PRDetail(pr: pr)
+            MergeErrorLine(item: pr.mergeItem)
             HStack(spacing: 8) {
                 Button { if let u = URL(string: url) { NSWorkspace.shared.open(u) } } label: {
                     HStack(spacing: 5) {
@@ -193,12 +342,10 @@ struct PRCard: View {
                 }
                 .buttonStyle(QuietButtonStyle(fill: Theme.ink3, foreground: Theme.text, size: 12.5))
                 Spacer()
-                if pr.canMerge, let item = pr.mergeItem {
-                    MergeButton { confirmMerge = true }
-                        .confirmationDialog("Squash-merge \(pr.repoRef)?", isPresented: $confirmMerge, titleVisibility: .visible) {
-                            Button("Squash and merge") { store.merge(item) }
-                            Button("Cancel", role: .cancel) {}
-                        } message: { Text(pr.title ?? url) }
+                // Stays after the merge (the PR is no longer open) so the card shows the ✓ or the error.
+                if let item = pr.mergeItem, pr.canMerge || store.mergeProgress[AppStore.mergeKey(item)] != nil {
+                    MergeControl(item: item, label: pr.number.map { "#\($0)" } ?? "this PR",
+                                 detail: [pr.repoRef, pr.title].compactMap { $0 }.joined(separator: " · "), armed: $mergeArmed)
                 }
             }
         }

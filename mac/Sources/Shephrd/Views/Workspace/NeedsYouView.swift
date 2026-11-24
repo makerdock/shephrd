@@ -7,7 +7,6 @@ import SwiftUI
 struct NeedsYouView: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
-    @State private var confirmMerge: AttentionItem?
 
     var body: some View {
         let items = store.attentionItems(workspace.id)
@@ -21,25 +20,9 @@ struct NeedsYouView: View {
             .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.ink1))
         } else {
             let index = min(store.currentAttentionIndex(workspace.id), items.count - 1)
-            NeedsYouCard(item: items[index], index: index, count: items.count, onMerge: { confirmMerge = $0 })
+            NeedsYouCard(item: items[index], index: index, count: items.count)
                 .id(items[index].id)
-                .confirmationDialog(
-                    confirmMerge.map { "Squash-merge \(prName($0))?" } ?? "",
-                    isPresented: Binding(get: { confirmMerge != nil }, set: { if !$0 { confirmMerge = nil } }),
-                    titleVisibility: .visible,
-                    presenting: confirmMerge
-                ) { item in
-                    Button("Squash and merge") { store.merge(item) }
-                    Button("Cancel", role: .cancel) {}
-                } message: { item in
-                    Text(item.pr?.title ?? item.title)
-                }
         }
-    }
-
-    private func prName(_ item: AttentionItem) -> String {
-        guard let pr = item.pr else { return item.title }
-        return "\(pr.repo ?? "")#\(pr.number.map(String.init) ?? "")"
     }
 }
 
@@ -49,7 +32,9 @@ struct NeedsYouCard: View {
     var item: AttentionItem
     var index: Int
     var count: Int
-    var onMerge: (AttentionItem) -> Void
+    /// The inline merge confirm is showing (`MergeControl`): the footer drops Dismiss to make room.
+    /// `--render-merge-confirm` starts it true.
+    @State var mergeArmed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -182,25 +167,31 @@ struct NeedsYouCard: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 8) {
-            if item.orchestratorId != nil, item.kind != .done {
-                Button { store.openAttention(item) } label: {
-                    Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).foregroundStyle(Theme.text)
+        VStack(alignment: .leading, spacing: 10) {
+            MergeErrorLine(item: item)
+            HStack(spacing: 8) {
+                if item.orchestratorId != nil, item.kind != .done, !mergeArmed {
+                    Button { store.openAttention(item) } label: {
+                        Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).foregroundStyle(Theme.text)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open its tab")
                 }
-                .buttonStyle(.plain)
-                .help("Open its tab")
-            }
-            Spacer()
-            DismissSplitButton(item: item)
-            if item.kind == .pr, item.actions.contains("merge") {
-                MergeButton { onMerge(item) }
-            } else if item.kind == .done || (item.kind == .pr && item.actions.contains("open")) {
-                Button { store.openAttention(item) } label: {
-                    Text("Open").font(Theme.font(13, .semibold)).foregroundStyle(Theme.page)
-                        .padding(.horizontal, 16).padding(.vertical, 7)
-                        .background(Capsule().fill(Theme.textStrong))
+                Spacer()
+                if !mergeArmed { DismissSplitButton(item: item) }
+                if item.kind == .pr, item.actions.contains("merge") {
+                    MergeControl(item: item, label: item.pr?.number.map { "#\($0)" } ?? "this PR",
+                                 detail: [item.pr.map { "\($0.repo ?? "")#\($0.number.map(String.init) ?? "")" }, item.pr?.title ?? item.title]
+                                     .compactMap { $0 }.joined(separator: " · "),
+                                 armed: $mergeArmed)
+                } else if item.kind == .done || (item.kind == .pr && item.actions.contains("open")) {
+                    Button { store.openAttention(item) } label: {
+                        Text("Open").font(Theme.font(13, .semibold)).foregroundStyle(Theme.page)
+                            .padding(.horizontal, 16).padding(.vertical, 7)
+                            .background(Capsule().fill(Theme.textStrong))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 14).padding(.bottom, 14)

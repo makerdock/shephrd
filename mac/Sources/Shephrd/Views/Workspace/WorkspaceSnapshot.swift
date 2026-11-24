@@ -149,7 +149,7 @@ private struct AllCardsSnapshot: View {
         VStack(alignment: .leading, spacing: 18) {
             if items.isEmpty { NeedsYouView(workspace: workspace) }
             ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                NeedsYouCard(item: item, index: i, count: items.count, onMerge: { _ in })
+                NeedsYouCard(item: item, index: i, count: items.count)
             }
         }
         .padding(20)
