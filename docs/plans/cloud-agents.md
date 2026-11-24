@@ -1,6 +1,6 @@
 # Plan: one Session, one cloud sandbox (Instabox)
 
-Status: **proposal, revision 2, awaiting approval.** Planning only: no product code, no accounts, no paid boxes were
+Status: **revision 2, decisions recorded 2026-11-23 (§8); build in PR #7.** Planning only: no product code, no accounts, no paid boxes were
 started. Researched 2026-11-23. Prices change; every figure carries its source and date.
 
 ## TL;DR
@@ -241,7 +241,7 @@ sequenceDiagram
   participant B as Box (one per Session)
   participant GH as GitHub (makerdock/shephrd)
   WA->>S: spawn_session {kind, prompt, runner: cloud}
-  S->>IB: create --template agent-browser --vcpus 2 --mem-mib 4096<br/>--secrets CLAUDE_CODE_OAUTH_TOKEN,GH_TOKEN_<repo> --auto-suspend 10<br/>--delete-after 48h --meta shephrd_session=… --setup-file cloud-setup.sh
+  S->>IB: create --template agent-browser --vcpus 2 --mem-mib 4096<br/>--secrets CLAUDE_CODE_OAUTH_TOKEN,GH_TOKEN --auto-suspend 10<br/>--delete-after 48h --meta shephrd_session=… --setup-file cloud-setup.sh
   IB->>B: boot, run setup
   B->>GH: git clone (token placeholder) · git switch -c feat/<slug>-<tag>
   B->>B: npm ci · shephrd plugin (cloud mode) · tmux new -s agent claude --dangerously-skip-permissions
@@ -274,13 +274,15 @@ sequenceDiagram
 
 **GitHub token:**
 
-- A **fine-grained PAT with access to only `makerdock/shephrd`**: Contents read/write, Pull requests read/write,
-  Metadata read. No Actions, Workflows or Administration.
-- It is stored as Instabox Secret `GH_TOKEN_SHEPHRD`, limited to `github.com` and `api.github.com`, and exposed to `gh`
-  and git as `GH_TOKEN`.
-- Branch protection on `main` (PR required) means a misbehaving agent cannot push to `main`.
-- To generalise: one Secret per Workspace repo, chosen from the Workspace's `origin`. A GitHub App with per-repo
-  installation tokens can replace PATs later.
+- **Decided (§8):** one fine-grained PAT, `shephrd-cloud-sessions`, with access to **all `makerdock` repos**:
+  Contents read/write, Pull requests read/write (Metadata read is implied). No Actions, Workflows or Administration.
+  It expires **2027-02-21**.
+- It is stored as Instabox Secret `GH_TOKEN`, limited to `github.com` and `api.github.com`, and exposed to `gh` and git
+  as `GH_TOKEN`. One Secret serves every makerdock Workspace, so no per-repo Secret is needed.
+- Branch protection on `main` (PR required) means a misbehaving agent cannot push to `main`. Recommended for the
+  important repos; the user's call per repo.
+- Renew the PAT before 2027-02-21. After expiry, clone and push fail; the Session gets the same fix-it card as an
+  expired Claude token (§3). A GitHub App with per-repo installation tokens can replace the PAT later.
 
 **Out:**
 
@@ -395,8 +397,8 @@ box. It also fits Instabox's idle behaviour:
   2. The repo has no GitHub remote → local.
   3. Needs macOS or Xcode → local.
   4. Cloud cap or budget reached → local.
-  5. Free disk below 20 GiB → cloud.
-  6. Otherwise, the `SHEPHRD_CLOUD_DEFAULT` setting (proposed: cloud).
+  5. Otherwise local (decided, §8: cloud only when asked; revisit after M1). Free disk below 20 GiB only *suggests*
+     cloud in the spawn note; it never switches on its own.
 - **Health check (`health.ts`).**
   - `paused` = waiting, not dead.
   - "Lead pane alive" = mirror pane exists *and* the box exists.
@@ -415,8 +417,8 @@ box. It also fits Instabox's idle behaviour:
 |---|---|---|
 | Your Mac | **None.** The box has no route, token or tunnel to the Mac. The bridge only *reads* text from the box and turns it into reports | Outbox entries are parsed as data. A report's text reaches the Workspace agent as a `[report]` like today. That is the same prompt-injection surface as a local Session's reports, no more |
 | Claude credential | Usable, not readable (placeholder) | Option A in §3; `--ai anthropic` scope; never `--host '*'` |
-| GitHub | Push branches and open PRs in **one** repo | Fine-grained PAT, one repo, no workflow or admin scopes; branch protection on `main` |
-| Code | Lives on Instabox while the box exists | Box deleted on close; no snapshots of Session boxes; your decision (Q2) |
+| GitHub | Push branches and open PRs in **any `makerdock` repo** | Fine-grained PAT `shephrd-cloud-sessions` (Contents + Pull requests only, expires 2027-02-21), no workflow or admin scopes; branch protection on `main` in important repos |
+| Code | Lives on Instabox while the box exists | Box deleted on close (decided, §8); no snapshots of Session boxes |
 | Exfiltration | **Instabox has no egress allow-list**, so a prompt-injected agent could send code anywhere | Same as a local Session today, which also reaches your whole home folder. Accepted for now. If it isn't acceptable: an in-box nftables + DNS allow-list (root in the box can undo it), or Daytona's `block_all` + `allow_domains` at about 7× the cost |
 | Instabox API key on the Mac | Can create and delete boxes and read their files | Restricted key (`machines:*`) in the Keychain, used only by the server; never sent into a box |
 
@@ -432,27 +434,26 @@ your SSH keys, browser and other repos.
   - At 100%: no new cloud Sessions. Running ones finish their turn.
 - macOS boxes are never created automatically (24 h minimum lease).
 
-## 8. Decisions for you
+## 8. Decisions (recorded 2026-11-23)
 
-1. **Claude credential route.** Option A: `setup-token` stored as an Instabox Secret placeholder. Are you OK with
-   Instabox storing your subscription token, given Anthropic's "ordinary use" wording (§3)? The fallback A′ puts the
-   token in the box's environment instead.
-2. **Code on Instabox.** Are you OK with `makerdock/shephrd` (and other Workspace repos) being cloned into Instabox
-   boxes that are deleted on close?
-3. **GitHub token.** A fine-grained PAT for `makerdock/shephrd` only. The makerdock org may need to approve
-   fine-grained PATs. A GitHub App comes later. Also: turn on branch protection for `main`?
-4. **Default.** Proposed: cloud by default whenever the repo has a remote and the work isn't macOS. Or cloud only when
-   disk is low or you ask for it.
-5. **Budget.** Proposed $5/day, 4 boxes at once, Instabox Pro ($20/mo, credited back). Confirm the account's plan
-   allows 2/4 sizes and custom idle time. The local CLI lists 2/4, 4/8 and 8/16, which suggests Pro.
-6. **Later channel.** Keep polling, move to exec streaming, or add Tailscale. Only relevant if 3 s latency bothers you
-   after M1.
+The user's answers, relayed by the Workspace agent. The build is in PR #7.
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | Claude credential route | **Option A.** The `setup-token` token is stored as an Instabox Secret and reaches the box only as a placeholder that the proxy swaps. A′ (token in the box's environment) stays the fallback if M0 shows Claude Code rejects the placeholder |
+| 2 | Code on Instabox | **Yes.** Workspace repos are cloned into boxes, and boxes are **deleted on close** |
+| 3 | GitHub token | Fine-grained PAT **`shephrd-cloud-sessions`** for **all `makerdock` repos**, Contents + Pull requests read/write, expires **2027-02-21**, stored as Instabox Secret **`GH_TOKEN`** (§4). Branch protection on `main`: recommended for the important repos, the user's call |
+| 4 | Default runner | **Local stays the default.** Cloud only when asked. Revisit after M1 |
+| 5 | Budget | **$5/day and 4 boxes at once** (`SHEPHRD_CLOUD_DAILY_USD=5`, `SHEPHRD_CLOUD_MAX=4`), as built in PR #7 |
+| 6 | Later channel | **Decided after M1**, once polling latency has been felt in practice |
+
+Still open: per-repo branch protection, and the PAT renewal before 2027-02-21.
 
 ## 9. Milestones
 
 | | Milestone | Acceptance criteria | Effort |
 |---|---|---|---|
-| **M0** | **Spike: one Session on one box, end to end.** A throwaway script (`scripts/cloud-spike.ts`), no changes to server code paths | 1. `instabox secrets set` for `CLAUDE_CODE_OAUTH_TOKEN` (from `setup-token`) and `GH_TOKEN_SHEPHRD` (fine-grained PAT, this repo only). In the box, `env` shows only placeholders. 2. Box created from `agent-browser` 2/4 with the setup file; it clones `makerdock/shephrd` and creates `feat/cloud-spike-<tag>`; create and setup time recorded. 3. Interactive Claude Code in tmux, with bypassed permissions, authenticates through the placeholder and finishes a turn. If not: record the error, retry with A′, and write down which works. 4. The agent makes a trivial docs change, commits, pushes and opens a PR against `main` (**PR visible on GitHub**). 5. The plugin's outbox (or a hand-written outbox line, if cloud mode isn't built yet) is drained by the script and posted to the **local** server's `/api/mcp/report` from localhost, attributed to a herdr tab whose pane runs `instabox ssh <box> -- tmux attach`. **At least one status message appears in Shephrd** (Workspace agent and Mac app). 6. `pane.report_agent` from the script changes that pane's state in Shephrd. 7. Idle-pause and resume keep tmux and Claude alive. A turn with nobody polling for 15 min: record whether the box paused mid-turn and whether Claude recovered. 8. `instabox rm` removes the box; real cost read from `instabox usage`; findings written back into this doc | 1 day |
+| **M0** | **Spike: one Session on one box, end to end.** A throwaway script (`scripts/cloud-spike.ts`), no changes to server code paths | 1. `instabox secrets set` for `CLAUDE_CODE_OAUTH_TOKEN` (from `setup-token`) and `GH_TOKEN` (PAT `shephrd-cloud-sessions`, all makerdock repos). In the box, `env` shows only placeholders. 2. Box created from `agent-browser` 2/4 with the setup file; it clones `makerdock/shephrd` and creates `feat/cloud-spike-<tag>`; create and setup time recorded. 3. Interactive Claude Code in tmux, with bypassed permissions, authenticates through the placeholder and finishes a turn. If not: record the error, retry with A′, and write down which works. 4. The agent makes a trivial docs change, commits, pushes and opens a PR against `main` (**PR visible on GitHub**). 5. The plugin's outbox (or a hand-written outbox line, if cloud mode isn't built yet) is drained by the script and posted to the **local** server's `/api/mcp/report` from localhost, attributed to a herdr tab whose pane runs `instabox ssh <box> -- tmux attach`. **At least one status message appears in Shephrd** (Workspace agent and Mac app). 6. `pane.report_agent` from the script changes that pane's state in Shephrd. 7. Idle-pause and resume keep tmux and Claude alive. A turn with nobody polling for 15 min: record whether the box paused mid-turn and whether Claude recovered. 8. `instabox rm` removes the box; real cost read from `instabox usage`; findings written back into this doc | 1 day |
 | **M1** | **Cloud Session in Shephrd** | `spawn_session {runner:'cloud'}` creates box + mirror tab, stamps `shephrd_runner=cloud`/`shephrd_box`; `server/src/cloud/{box.ts,bridge.ts}`; plugin cloud mode (outbox, offline tool answers); bridge drains to the existing handlers, reports `pane.report_agent`, mirrors the transcript (tracker honours the session path), delivers prompts and keys through tmux; ☁︎ badge + `SessionInfo.cloud` (shared + Swift); Close and Discard delete the box after the unpushed check; reaper. Tests: outbox parser and `seq`/ULID dedupe, status mapping, close refusal with unpushed work. `npm run lint`, `swift build` | 3–4 days |
 | **M2** | **Defaults, limits, health** | `chooseRunner` + Workspace agent `runner` param; `SHEPHRD_CLOUD_MAX` and the daily cap with the 80% card and the 100% block; health check treats paused as waiting and checks unpushed work only on running boxes; credential-expiry detection with the fix-it card; iPhone badge; `STRUCTURE_SERVER.md` / `STRUCTURE_PLUGINS.md` / `docs/API.md` updated | 2–3 days |
 | M3 (later) | Speed and reach | Exec-stream outbox instead of polling; base snapshot per repo for faster setup; GitHub App instead of PAT; Tailscale dial-in or relay if wanted; on-demand macOS box for iOS builds behind an approval card | 3–5 days each, as needed |
