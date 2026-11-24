@@ -34,6 +34,9 @@ targets:
         group: Shared
       - path: ../mac/Sources/Shephrd/Models/Lan.swift
         group: Shared
+      # Certificate pinning for the LAN listener (`PinningDelegate`), Foundation + CryptoKit + Security only.
+      - path: ../mac/Sources/Shephrd/Networking/Pinning.swift
+        group: Shared
       # The logo mark (a SwiftUI Shape) is shared with the Mac app too.
       - path: ../mac/Sources/Shephrd/Views/Components/ShephrdMark.swift
         group: Shared

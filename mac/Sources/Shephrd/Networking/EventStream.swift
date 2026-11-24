@@ -4,12 +4,16 @@ import Foundation
 /// Reads the stream with `URLSession.bytes(for:)`, hands each `data:` line's JSON to the store (which decodes it as a
 /// `ServerEvent` and records any failure with its keyPath), and reconnects
 /// with exponential backoff (1 s doubling to 15 s) whenever the connection drops or can't be made.
+/// It uses the client's connection: the bearer token on the request and, for a remote server, a session that pins the
+/// listener's certificate. A 401 from a remote server stops it (`.unauthorized`): retrying a dead token never helps.
 final class EventStream {
     enum Status: Equatable {
         case connecting
         case open
         /// Couldn't connect; the next try is in `retryIn` seconds.
         case offline(reason: String, retryIn: Double)
+        /// A remote server refused the token (expired or revoked). The stream has stopped; pair again.
+        case unauthorized
     }
 
     private let api: APIClient
@@ -28,9 +32,13 @@ final class EventStream {
             config.timeoutIntervalForRequest = .infinity
             config.timeoutIntervalForResource = .infinity
             config.requestCachePolicy = .reloadIgnoringLocalCacheData
-            let session = URLSession(configuration: config)
+            let session = api.isRemote
+                ? APIClient.makeSession(fingerprint: api.fingerprint, pinned: true, configuration: config)
+                : URLSession(configuration: config)
+            // The session holds its delegate strongly: release both when the stream ends (a switch, or the app quitting).
+            defer { session.invalidateAndCancel() }
 
-            while !Task.isCancelled {
+            retry: while !Task.isCancelled {
                 await onStatus(.connecting)
                 var req = api.request("GET", "events")
                 req.timeoutInterval = .infinity
@@ -39,6 +47,10 @@ final class EventStream {
                 do {
                     let (bytes, response) = try await session.bytes(for: req)
                     if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                        if http.statusCode == 401 && api.isRemote {
+                            await onStatus(.unauthorized)
+                            break retry
+                        }
                         throw APIClient.APIError.http(status: http.statusCode, body: "")
                     }
                     await onStatus(.open)

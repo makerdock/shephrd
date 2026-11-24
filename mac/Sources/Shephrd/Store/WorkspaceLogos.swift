@@ -40,10 +40,9 @@ extension APIClient {
     /// `GET /workspaces/:id/logo?v=…`, from the same-origin path in `WorkspaceLogo.url`.
     func logo(_ path: String) async throws -> Data {
         guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else { throw URLError(.badURL) }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = APIClient.timeout
-        let (data, response) = try await session.data(for: req)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+        // `fetch`: the token and the pinned session on a remote server.
+        let (data, http) = try await fetch(url)
+        if !(200..<300).contains(http.statusCode) {
             throw APIError.http(status: http.statusCode, body: "")
         }
         return data

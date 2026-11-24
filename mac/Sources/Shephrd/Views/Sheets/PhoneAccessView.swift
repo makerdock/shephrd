@@ -6,10 +6,12 @@ import SwiftUI
 /// opens the server's LAN listener; "Pair a phone" shows a QR code (scan it with the iPhone camera, which opens the
 /// Shephrd app) and the same code as text; paired devices can be revoked here. Talks to `/api/lan` on localhost.
 struct PhoneAccessView: View {
+    @Environment(AppStore.self) private var store
     @State private var status: LanStatus?
     @State private var error: String?
     @State private var busy = false
-    private let api = APIClient()
+    /// The active server's client.
+    private var api: APIClient { store.api }
     /// Off-screen renders pass the status in (`--render-phone-access`), since `.task` doesn't run there.
     private let snapshot: Bool
 
@@ -162,7 +164,7 @@ enum PhoneAccessSnapshot {
             print("couldn't read GET /api/lan")
             exit(1)
         }
-        let r = ImageRenderer(content: PhoneAccessView(initial: status).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
+        let r = ImageRenderer(content: PhoneAccessView(initial: status).environment(AppStore(demo: true)).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
         r.scale = 2
         let file = url.appendingPathComponent("phone-access.png")
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

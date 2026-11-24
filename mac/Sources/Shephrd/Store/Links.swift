@@ -6,6 +6,7 @@ import Foundation
 /// - `shephrd://workspace/<id>`, `shephrd://orchestrator/<tabId>`, `shephrd://agent/<paneId>` (its tab, or the Workers
 ///   sheet for a Worker), `shephrd://alignment/<id>` (voice mode), `shephrd://meeting/<id>` (its tab; Join when live)
 /// - `shephrd://file?path=<abs>&line=<n>`: opens the file in the chosen editor at that line
+/// - `shephrd://pair?url&code&fp&name`: pairs this Mac with a remote server and switches to it (`ServerPairing`)
 /// - anything else (https PR links, …) opens in the default browser.
 enum Links {
     static func workspace(_ id: String) -> URL { url("workspace", id) }
@@ -134,6 +135,16 @@ extension AppStore {
     func open(_ url: URL) -> Bool {
         guard url.scheme == "shephrd" else {
             NSWorkspace.shared.open(url)
+            return true
+        }
+        // `shephrd://pair?url&code&fp&name`: pair a remote server (Connections.swift). Needs no fleet, so it isn't queued.
+        if url.host?.lowercased() == "pair" {
+            guard let link = ServerPairLink(url) else {
+                toast = ServerPairing.Failure.badLink.errorDescription
+                return true
+            }
+            toast = "Pairing with \(link.name ?? link.url.host ?? "the server")…"
+            Task { if let problem = await pair(link) { toast = problem } }
             return true
         }
         guard state != nil || demo else {

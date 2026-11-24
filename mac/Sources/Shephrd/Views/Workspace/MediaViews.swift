@@ -26,7 +26,8 @@ final class MediaCache {
     func store(_ image: NSImage, for url: URL) { thumbs.setObject(image, forKey: url.absoluteString as NSString) }
 
     /// A ≤ 320 px thumbnail: an image decoded downscaled, a video's first frame.
-    func thumbnail(_ media: AttentionMedia, url: URL) async -> NSImage? {
+    /// `api`: the active server's client, so media on a remote server is read with its token over the pinned session.
+    func thumbnail(_ media: AttentionMedia, url: URL, api: APIClient = APIClient()) async -> NSImage? {
         let key = url.absoluteString
         if let hit = thumbs.object(forKey: key as NSString) { return hit }
         if let task = loading[key] { return await task.value }
@@ -39,8 +40,7 @@ final class MediaCache {
                 gen.maximumSize = CGSize(width: 320, height: 320)
                 cg = try? await gen.image(at: .zero).image
             } else {
-                guard let (data, response) = try? await URLSession.shared.data(from: url),
-                      (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true else { return nil }
+                guard let (data, response) = try? await api.fetch(url), (200..<300).contains(response.statusCode) else { return nil }
                 cg = MediaDecode.thumbnail(data, maxPixel: 320)
             }
             return cg.map { NSImage(cgImage: $0, size: NSSize(width: $0.width / 2, height: $0.height / 2)) }
@@ -53,9 +53,9 @@ final class MediaCache {
     }
 
     /// The full image for the viewer (not cached: one at a time).
-    func full(_ url: URL) async -> NSImage? {
+    func full(_ url: URL, api: APIClient = APIClient()) async -> NSImage? {
         await Task.detached(priority: .userInitiated) { () -> NSImage? in
-            guard let (data, _) = try? await URLSession.shared.data(from: url), let cg = MediaDecode.full(data) else { return nil }
+            guard let (data, _) = try? await api.fetch(url), let cg = MediaDecode.full(data) else { return nil }
             return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         }.value
     }
@@ -122,7 +122,7 @@ struct MediaThumb: View {
         .task(id: media.url) {
             guard let url = store.mediaURL(media) else { return }
             if let hit = MediaCache.shared.cached(url) { image = hit; return }
-            image = await MediaCache.shared.thumbnail(media, url: url)
+            image = await MediaCache.shared.thumbnail(media, url: url, api: store.api)
         }
     }
 }
@@ -193,7 +193,7 @@ struct MediaViewer: View {
             player = p
             p.play()
         } else {
-            image = await MediaCache.shared.full(url)
+            image = await MediaCache.shared.full(url, api: store.api)
         }
     }
 
