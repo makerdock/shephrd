@@ -202,8 +202,12 @@ struct StandupCard: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 5).fill(Theme.ink5).frame(width: 20, height: 20)
-                .overlay { Text(String((workspace?.displayName ?? "?").prefix(1)).uppercased()).font(Theme.font(11, .semibold)).foregroundStyle(Theme.textStrong) }
+            // The Workspace's logo (or its monogram), as in the sidebar.
+            if let workspace {
+                WorkspaceLogoView(workspace: workspace, size: 20)
+            } else {
+                RoundedRectangle(cornerRadius: 5).fill(Theme.ink5).frame(width: 20, height: 20)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(workspace?.displayName ?? standup.workspaceId).font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(1)
                 HStack(spacing: 6) {

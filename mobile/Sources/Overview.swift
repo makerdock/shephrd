@@ -187,7 +187,7 @@ struct StandupCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                ProjectIcon(name: workspace?.displayName ?? standup.workspaceId, imageURL: nil, size: 32)
+                ProjectIcon(name: workspace?.displayName ?? standup.workspaceId, imageURL: workspace?.logoURL, ground: workspace?.logo?.ground, size: 32)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(workspace?.displayName ?? standup.workspaceId).font(.caption).foregroundStyle(Theme.text2).lineLimit(1)
                     Pill(text: standup.name, color: standup.isWorkspaceAgent ? Theme.accent : Theme.working,
