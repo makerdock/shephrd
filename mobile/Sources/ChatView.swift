@@ -166,12 +166,8 @@ struct MessageView: View {
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 // Agent replies aren't bubbles: full-width text under a byline with the app mark.
-                HStack(spacing: 8) {
-                    AppMarkTile(size: 20)
-                    Text("Workspace agent").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
-                    Text(Date(timeIntervalSince1970: message.ts / 1000), style: .time).font(.footnote).foregroundStyle(Theme.text3)
-                }
-                .accessibilityElement(children: .combine)
+                // No byline any more: this chat has one speaker, the Workspace agent (Sessions' reports fold to
+                // `ReportRow`), so a name on every reply said nothing. The user's own bubbles still set the turns apart.
                 if let rich = message.rich, !rich.isEmpty {
                     ForEach(Array(rich.enumerated()), id: \.offset) { _, seg in SegmentView(segment: seg) }
                 } else if !message.text.isEmpty {
