@@ -11,6 +11,7 @@ const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT ?? 4877);
 if ([3000, 4848, 4849].includes(PORT)) throw new Error(`refusing port ${PORT}: reserved for the real server`);
 
+const SEND_DELAY_MS = Number(process.env.SEND_DELAY_MS ?? 0);
 const dir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const load = (name) => JSON.parse(readFileSync(join(dir, name), 'utf8'));
 
@@ -153,6 +154,9 @@ const server = createServer(async (req, res) => {
     if (attachments.some((p) => typeof p !== 'string' || !p.startsWith(`${UPLOADS}/${id}/`) || p.includes('..'))) return json(res, 400, { error: 'no such upload' });
     const text = typeof body?.text === 'string' ? body.text.trim() : '';
     if (!text && !attachments.length) return json(res, 400, { error: 'text is required' });
+    // A message with "fail send" in it is refused after SEND_DELAY_MS (default 0), so the composer's restore + Retry can be shot.
+    if (SEND_DELAY_MS) await new Promise((r) => setTimeout(r, SEND_DELAY_MS));
+    if (/fail send/i.test(text)) return json(res, 409, { error: "The Workspace agent isn't running." });
     // As the real server's `withAttachments`: the text, a blank line, then each path on its own line.
     fakeReply(id, [text, attachments.join('\n')].filter(Boolean).join('\n\n'));
     return json(res, 200, { ok: true });

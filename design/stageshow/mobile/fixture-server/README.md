@@ -10,6 +10,8 @@
 - The Overview's feeds come from `fixtures/overview.json`: "Needs you" per Workspace (`/api/workspaces/:id/attention`), `/api/standups` (one per project), and `/api/artifacts?workspace=` (an `Artifact` needs `path`, `/api/artifacts/<id>/`, or the phone's decode fails).
 - `/api/media?path=` serves image and video files under a `/tmp/claude-*` scratch dir only, the real server's rule (`server/src/media/media.ts`); anything else is a 404.
 - Sending a chat message echoes it over SSE, flips the agent to working, and posts a canned reply after 2.5 s. Lines of the message with a markdown image or a media path are repeated in the reply, so inline chat media can be checked on both sides.
+- A chat message with "fail send" in it gets a 409 ("The Workspace agent isn't running."), for the composer's restore
+  and Retry. `SEND_DELAY_MS=2000` slows every send, to check the field clears before the server answers.
 - `POST /api/attention/merge` merges a card's PR after 1.5 s and drops the card (refused for a card with a `mergeBlocker`
   or another `url`, like the real route). Needs-you has a decision card with PR #433, a PR card with failing checks and a
   `ws-capacitr` card whose PR has conflicts, for the Merge button, its confirm and the not-mergeable chip.
