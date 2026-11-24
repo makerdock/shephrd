@@ -14,18 +14,26 @@ struct InboxFocus: Equatable {
     var workspaceId: String
     var orchestratorId: String?
     var mode: ProjectMode
+    /// A closed Session (`ClosedSession.id`): the project page pushes its transcript (`ProjectRoute.closed`).
+    var closedId: String? = nil
     /// A fresh value per tap, so tapping the same item twice still moves.
     var token = UUID()
 
-    init(workspaceId: String, orchestratorId: String?, mode: ProjectMode) {
+    init(workspaceId: String, orchestratorId: String?, mode: ProjectMode, closedId: String? = nil) {
         self.workspaceId = workspaceId
         self.orchestratorId = orchestratorId
         self.mode = mode
+        self.closedId = closedId
     }
 
     /// A Session's item opens Todo on that Session; the Workspace agent's own approval (no Session) opens Chat.
+    /// One whose Session closed (`closedId`) opens its transcript; the server never sends a closed tab's id (card-targets.ts).
     init(_ item: AttentionItem) {
-        self.init(workspaceId: item.workspaceId, orchestratorId: item.orchestratorId, mode: item.orchestratorId == nil ? .chat : .todo)
+        if let closedId = item.closedId {
+            self.init(workspaceId: item.workspaceId, orchestratorId: nil, mode: .todo, closedId: closedId)
+        } else {
+            self.init(workspaceId: item.workspaceId, orchestratorId: item.orchestratorId, mode: item.orchestratorId == nil ? .chat : .todo)
+        }
     }
 }
 

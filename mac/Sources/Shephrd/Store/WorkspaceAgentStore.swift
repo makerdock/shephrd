@@ -319,7 +319,40 @@ extension AppStore {
 
     func openAttention(_ item: AttentionItem) {
         if let o = item.orchestratorId, orchestrator(o) != nil { jump(to: o) }
+        else if let closedId = item.closedId { openClosedCard(closedId, workspaceId: item.workspaceId) }
         else if let url = item.pr?.url, let u = URL(string: url) { open(u) }
+    }
+
+    /// Whether a card's Open goes anywhere: its live tab, its closed Session's transcript, or its PR. No dead buttons.
+    func canOpenSession(_ item: AttentionItem) -> Bool {
+        if let o = item.orchestratorId, orchestrator(o) != nil { return true }
+        return item.closedId != nil
+    }
+
+    /// The label for a card's Open: a live Session or tab, or a closed one's transcript.
+    func openLabel(_ item: AttentionItem) -> String {
+        if let o = item.orchestratorId.flatMap(orchestrator) { return o.session != nil ? "Open session" : "Open its tab" }
+        return item.closedId != nil ? "Open transcript" : "Open"
+    }
+
+    /// A closed Session's transcript (read-only, with Reopen), as the todo list opens it; by id when `state` has no row.
+    func openClosedCard(_ closedId: String, workspaceId: String) {
+        if let closed = closedSession(closedId) { openClosed(closed); return }
+        selectedWorkspaceId = workspaceId
+        showOverview = false
+        voice = nil
+        tabByWorkspace[workspaceId] = .closed(closedId)
+    }
+
+    /// "Fix checks" on a card whose PR's checks fail: the Session is asked to look into them (and the card waits for its
+    /// next turn, `phase.ts` handed-off). Only with a live Session to ask.
+    func canFixChecks(_ item: AttentionItem) -> Bool {
+        item.blockedByChecks && item.orchestratorId.flatMap(orchestrator) != nil
+    }
+
+    func fixChecks(_ item: AttentionItem) {
+        guard let o = item.orchestratorId.flatMap(orchestrator) else { return }
+        send(item.fixChecksPrompt, to: o.leadPaneId, showIn: o.leadPaneId)
     }
 
     /// Goes through the agent (its Close check asks before anything could be lost).

@@ -413,6 +413,11 @@ export interface ChatAnchor {
   paneId: string;
   at: number;
   messageId?: string | null;
+  /**
+   * The Session or Project tab whose chat it was asked in (null for the Workspace agent's own chat), so its card follows
+   * that Session when it is reopened under a new tab, or opens its transcript once it is closed.
+   */
+  orchestratorId?: string | null;
 }
 
 /**
@@ -625,8 +630,18 @@ export interface AttentionItem {
   title: string;
   summary: string;
   at: number;
+  /**
+   * The live Session or Project tab the card is about, and its pane (`paneId`: its Lead, or the Worker that is blocked).
+   * Checked against the fleet every time the list is served: a card never names a closed tab or a pane that is gone. A
+   * Session reopened under a new tab id is followed to it (`closed_sessions.reopened_as`, then its request's sessions).
+   */
   orchestratorId: string | null;
   paneId: string | null;
+  /**
+   * Set when the card's Session is closed and not reopened (`orchestratorId` and `paneId` are null then): the
+   * `ClosedSession.id` whose transcript "Open" shows (`GET /closed-sessions/:id/content`) and that Reopen brings back.
+   */
+  closedId?: string | null;
   requestId: string | null;
   /**
    * The card's PR: a PR card's, a Session's open PR on its blocked or done card, or the first PR among a chat
