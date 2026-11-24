@@ -41,13 +41,27 @@ final class MacNotifications: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = n.title
         content.body = n.body
-        content.sound = .default
+        content.sound = ShephrdSound.notification
         content.threadIdentifier = n.workspaceId
         content.userInfo = ["cardId": n.cardId, "workspaceId": n.workspaceId]
         // The card id as the request id: the same card posted twice replaces itself rather than stacking.
         let request = UNNotificationRequest(identifier: n.cardId, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             if let error { NSLog("[shephrd] notification not posted: %@", error.localizedDescription) }
+        }
+    }
+
+    /// `--test-notification`: one sample Needs-you banner with Shephrd's sound (`ShephrdSound`), posted locally (no
+    /// server, no push) once permission is settled, to hear the chime in the bundled app.
+    func postTest() {
+        guard available else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+            NSLog("[shephrd] test notification: allowed=%@ %@", granted ? "yes" : "no", error?.localizedDescription ?? "")
+            Task { @MainActor in
+                self.post(AttentionNotification(cardId: "test:notification-sound", workspaceId: "test", kind: .blocked,
+                                                title: "Blocked · Shephrd's notification sound", body: "This is how every Shephrd notification sounds.",
+                                                orchestratorId: nil, at: Date().timeIntervalSince1970 * 1000))
+            }
         }
     }
 

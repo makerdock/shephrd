@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 import type { AttentionItem, ServerEvent } from '@shephrd/shared';
@@ -8,7 +9,7 @@ import type { Fleet } from '../fleet.ts';
 import { LanDevices } from '../lan/devices.ts';
 import { Apns, collapseId, deadToken, providerToken, type ApnsResult } from './apns.ts';
 import { cardsOf, Notifier } from './notifier.ts';
-import { apnsPayload, wireNotifications } from './wire.ts';
+import { apnsPayload, NOTIFICATION_SOUND, wireNotifications } from './wire.ts';
 
 function card(id: string, over: Partial<AttentionItem> = {}): AttentionItem {
   return {
@@ -121,6 +122,24 @@ describe('notification text', () => {
     assert.equal(p.cardId, 'blocked:p1');
     assert.equal(p.workspaceId, 'w1');
     assert.equal(p.aps.alert.title, n!.title);
+  });
+
+  it("plays Shephrd's own sound on every kind of card", () => {
+    const kinds: AttentionItem['kind'][] = ['approval', 'blocked', 'pr', 'done', 'plan', 'ops', 'answer'];
+    for (const kind of kinds) {
+      const [n] = cardsOf(card(`${kind}:x`, { kind }));
+      const p = apnsPayload(n!) as { aps: { sound: unknown } };
+      assert.equal(p.aps.sound, 'shephrd-notify.caf', kind);
+    }
+    assert.equal(NOTIFICATION_SOUND, 'shephrd-notify.caf');
+  });
+
+  it('names a sound file that is in the apps: a CAF, well under the 30 s limit', () => {
+    // mac/Resources/ is what bundle.sh copies into Shephrd.app and mobile/project.yml bundles into the iPhone app.
+    const caf = readFileSync(new URL(`../../../mac/Resources/${NOTIFICATION_SOUND}`, import.meta.url));
+    assert.equal(caf.subarray(0, 4).toString('latin1'), 'caff');
+    // 16-bit mono 44.1 kHz Linear PCM: bytes / 88200 is the length in seconds (the header is a few hundred bytes).
+    assert.ok(caf.length / 88_200 < 30);
   });
 });
 

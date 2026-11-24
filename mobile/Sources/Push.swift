@@ -19,6 +19,9 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Before launch finishes, so a tap that launched the app is delivered here.
         UNUserNotificationCenter.current().delegate = self
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-testNotification") { Task { await Push.postTest() } }
+        #endif
         return true
     }
 
@@ -58,6 +61,28 @@ enum Push {
         }
         if allowed { UIApplication.shared.registerForRemoteNotifications() }
     }
+
+    #if DEBUG
+    /// `-testNotification` (debug builds): one sample local notification with Shephrd's sound (`ShephrdSound`), 3 s
+    /// after launch so it lands as a banner over the Home screen when the app is sent to the background. No push.
+    static func postTest() async {
+        let center = UNUserNotificationCenter.current()
+        let allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        NSLog("[shephrd] test notification: allowed=%@", allowed ? "yes" : "no")
+        guard allowed else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Blocked · Shephrd's notification sound"
+        content.body = "This is how every Shephrd notification sounds."
+        content.sound = ShephrdSound.notification
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 3, repeats: false)
+        do {
+            try await center.add(UNNotificationRequest(identifier: "test:notification-sound", content: content, trigger: trigger))
+            NSLog("[shephrd] test notification scheduled with sound %@", ShephrdSound.fileName)
+        } catch {
+            NSLog("[shephrd] test notification not scheduled: %@", error.localizedDescription)
+        }
+    }
+    #endif
 
     /// Which APNs gateway this build's token is for: the `aps-environment` in the embedded provisioning profile
     /// (`development` → sandbox). App Store and TestFlight builds carry no profile and use production.
