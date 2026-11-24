@@ -269,6 +269,8 @@ export interface OutcomeDelivery {
   link?: string | null;
   details?: string | null;
   command?: string | null;
+  /** QA screenshots and recordings it sent with the delivery. */
+  media?: AttentionMedia[] | null;
   /** The Session that delivered it (tab id). */
   orchestratorId: string | null;
   deliveredAt: number;
@@ -326,6 +328,37 @@ export interface CloudSessionInfo {
   /** The provider's box id; the tab's pane runs `instabox ssh <box> -- tmux attach`. */
   box: string;
   provider: 'instabox';
+}
+
+// ---- Media: QA screenshots and recordings on cards and in chat ------------------------------
+
+/**
+ * An image or video shown on a "Needs you" card (`AttentionItem.media`). `url` is either a remote `https://` URL
+ * (loaded directly) or same-origin: `/api/media?path=<absolute path>` for a local file, or `/api/artifacts/<id>/<file>`
+ * for an artifact's image. `GET /api/media` serves only image and video files under the data dir (Session worktrees
+ * included) and `/tmp/claude-*` scratch dirs.
+ */
+export interface AttentionMedia {
+  kind: 'image' | 'video';
+  url: string;
+  caption?: string | null;
+  width?: number | null;
+  height?: number | null;
+  /** Where it came from: a `report_to_workspace` `media` entry, the PR body, or an artifact. */
+  source?: 'report' | 'pr' | 'artifact' | null;
+}
+
+/**
+ * One `media` entry on `report_to_workspace` (and so on an outcome delivery): a `path` in the agent's checkout or
+ * scratch dir, or an `https://` `url`. A local file is copied into the data dir, so it outlives the worktree.
+ */
+export interface MediaInput {
+  kind?: 'image' | 'video';
+  url?: string;
+  path?: string;
+  caption?: string;
+  width?: number;
+  height?: number;
 }
 
 // ---- Chat cards: questions answered, and decisions asked, in the Workspace agent's chat -----
@@ -422,6 +455,8 @@ export interface RequestRecord {
   decision?: OutcomeDecision | null;
   /** Set when the request came from the Workspace agent's chat (`answer_question`, `ask_decision`), with no Session. */
   chat?: ChatCard | null;
+  /** QA media its Session sent with `report_to_workspace` (`media`), newest last, at most 20. */
+  media?: AttentionMedia[] | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -535,6 +570,11 @@ export interface AttentionItem {
    * on the card acknowledges every one of them. Absent on a single card.
    */
   group?: AttentionGroupEntry[] | null;
+  /**
+   * QA media for the card, at most 12: what its Session reported (`media`), the images and videos in its PR's body, and
+   * the images in its delivered artifact. The apps show the first three as thumbnails, "+N", and a viewer.
+   */
+  media?: AttentionMedia[] | null;
 }
 
 /** One answer folded into a grouped answer card (`AttentionItem.group`). */

@@ -20,6 +20,7 @@ import { artifactRouter } from '../artifacts/routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
+import { mediaRouter } from '../media/media.ts';
 import { markActed } from '../workspace-agent/phase.ts';
 import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { CorrectionError, VERDICTS } from '../triage/status-check.ts';
@@ -107,6 +108,8 @@ export function apiRouter(fleet: Fleet) {
 
   // A Workspace's logo and "Refetch logo" (`workspaces/logo-routes.ts`).
   r.use(logoRouter(fleet));
+  // QA media on cards and in chat: image/video files under the data dir or a /tmp/claude-* scratch dir only (media.ts).
+  r.use(mediaRouter());
 
   r.get('/agents/:paneId/content', async (req, res) => {
     try {
