@@ -196,7 +196,15 @@ enum MergeControlPhase: Equatable {
     }
 }
 
-/// Merge with an inline two-step confirm (no alert): Merge turns into "Squash-merge #n? [Confirm] [×]" in place.
+/// The confirm row's buttons, left to right after the "Squash-merge #n?" prompt. The primary action goes last, as macOS
+/// dialogs do: × then Confirm.
+enum MergeConfirmButton: CaseIterable {
+    case cancel, confirm
+
+    static let order: [MergeConfirmButton] = [.cancel, .confirm]
+}
+
+/// Merge with an inline two-step confirm (no alert): Merge turns into "Squash-merge #n? [×] [Confirm]" in place.
 /// Return confirms and Esc cancels while it has focus; it reverts after `autoRevert` or when focus leaves. Then a spinner,
 /// "Merged" or the error (with Retry) on the same card. Shared by the Needs-you card and the chat's PR card.
 struct MergeControl: View {
@@ -249,27 +257,12 @@ struct MergeControl: View {
         HStack(spacing: 8) {
             Text("Squash-merge \(label)?").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
                 .lineLimit(1).fixedSize()
-            Button(action: confirm) {
-                HStack(spacing: 5) {
-                    Image(systemName: "lock.open.fill").font(.system(size: 10))
-                    Text("Confirm").font(Theme.font(13, .semibold))
+            ForEach(MergeConfirmButton.order, id: \.self) { button in
+                switch button {
+                case .cancel: cancelButton
+                case .confirm: confirmButton
                 }
-                .foregroundStyle(Theme.page)
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(Capsule().fill(Theme.textStrong))
             }
-            .buttonStyle(.plain)
-            .focusable(false)
-            .help("Squash-merge \(detail) (Return)")
-            Button(action: cancel) {
-                Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.text)
-                    .frame(width: 26, height: 26)
-                    .background(Circle().fill(Theme.ink3))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .focusable(false)
-            .help("Cancel (Esc)")
         }
         .focusable(!snapshot)
         .focusEffectDisabled()
@@ -291,6 +284,33 @@ struct MergeControl: View {
             try? await Task.sleep(for: MergeControlPhase.autoRevert)
             if !Task.isCancelled { armed = false }
         }
+    }
+
+    private var confirmButton: some View {
+        Button(action: confirm) {
+            HStack(spacing: 5) {
+                Image(systemName: "lock.open.fill").font(.system(size: 10))
+                Text("Confirm").font(Theme.font(13, .semibold))
+            }
+            .foregroundStyle(Theme.page)
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(Capsule().fill(Theme.textStrong))
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .help("Squash-merge \(detail) (Return)")
+    }
+
+    private var cancelButton: some View {
+        Button(action: cancel) {
+            Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.text)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(Theme.ink3))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .help("Cancel (Esc)")
     }
 
     private func confirm() {

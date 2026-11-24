@@ -4,7 +4,7 @@ import SwiftUI
 /// `--render-merge-confirm <dir>`: the inline merge confirm (`MergeControl`) in each state, off screen with `ImageRenderer`
 /// on the demo fixtures (PR #2477), then exits. No window, no screen capture, no server.
 /// - `needs-you-<state>.png`: the Needs-you card; `pr-card-<state>.png`: the chat's PR card.
-/// - states: `idle` (Merge), `confirm` ("Squash-merge #2477? Confirm ×"), `merging` (spinner), `merged` (✓), `failed` (error + Retry).
+/// - states: `idle` (Merge), `confirm` ("Squash-merge #2477? × Confirm"), `merging` (spinner), `merged` (✓), `failed` (error + Retry).
 @MainActor
 enum MergeConfirmSnapshot {
     static func renderAndExit(to dir: String) -> Never {
