@@ -30,7 +30,7 @@ import { addReminderFromTool, cancelForTool, compactReminder, listForTool, snooz
 import { addReminder, cancelReminder, getReminder, isBadRequest, listReminders, scheduledItems, setBuiltinHandler, snoozeReminder, updateReminder } from './reminders.ts';
 import { classifyWithHaiku, gatherFacts, runHealthCheck } from './health.ts';
 import { workspaceRepos } from './scope.ts';
-import { Standups, byPriority, projectFacts, summarizeWithHaiku, workspaceAgentActive, workspaceAgentFacts } from './standups.ts';
+import { Standups, byPriority, projectFacts, summarizeWithHaiku, workspaceAgentActive, workspaceAgentFacts, workspaceRequests } from './standups.ts';
 
 /**
  * Routes for the headless Workspace agent, the ledger, local recall and the "Needs you" feed (docs/API.md), plus the
@@ -269,9 +269,10 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   });
 
   // ---- Standups (the Overview page) ----------------------------------------------------------
-  // One card per active agent: each running Workspace agent and each live Project/Session, every Workspace (or the
-  // one in `?workspaceId=`). Each Workspace's cards are built from its own facts only (standups.ts).
-  const standups = new Standups({ summarize: summarizeWithHaiku, emit: (workspaceId, list) => emit({ type: 'standups', workspaceId, standups: list }) });
+  // One card per Workspace (folder), every Workspace (or the one in `?workspaceId=`): the facts of every agent in it
+  // (the Workspace agent, if it has started, and each live Project/Session) plus its ledger, rolled up into one
+  // summary. Each Workspace's card is built from its own facts only (standups.ts).
+  const standups = new Standups({ summarize: summarizeWithHaiku, emit: (workspaceId, card) => emit({ type: 'standups', workspaceId, standups: card ? [card] : [] }) });
   const lastAgentReply = async (workspaceId: string) => {
     const c = await content(workspaceId);
     const msgs = c.mode === 'transcript' ? c.messages : [];
@@ -286,7 +287,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         list.map(async (w) => {
           const repos = await workspaceRepos(w.root);
           const projects = w.orchestrators.filter((o) => o.level === 'project' && o.workspaceId === w.id);
-          const facts = await Promise.all(
+          const agentFacts = await Promise.all(
             projects.map((o) =>
               projectFacts(o, {
                 repos,
@@ -298,11 +299,12 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
             ),
           );
           const a = agents.state(w.id);
-          if (workspaceAgentActive(a)) facts.push(await workspaceAgentFacts(a, { repos, requests: (id) => listRequests(id, 30), lastReply: lastAgentReply }));
-          return (await standups.forWorkspace(w.id, facts, { repos })).standups;
+          if (workspaceAgentActive(a)) agentFacts.push(await workspaceAgentFacts(a, { repos, lastReply: lastAgentReply }));
+          const facts = { workspaceId: w.id, agents: agentFacts, requests: workspaceRequests(listRequests(w.id, 30), w.id, repos) };
+          return (await standups.forWorkspace(facts, { repos })).standup;
         }),
       );
-      res.json(per.flat().sort(byPriority));
+      res.json(per.filter((s) => s !== null).sort(byPriority));
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }

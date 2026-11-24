@@ -125,8 +125,8 @@ final class AppStore {
     var needsYouFocus: NeedsYouFocus?
     /// The tab close sheet (× / ⌘W on an active tab; `TabClose.swift`).
     var tabClose: TabCloseRequest?
-    /// Per Workspace: the agents' standups for the Overview page (`GET /standups`, then `standups` events; `OverviewStore.swift`).
-    var standups: [String: [Standup]] = [:]
+    /// Per Workspace: its project standup for the Overview page (`GET /standups`, then `standups` events; `OverviewStore.swift`).
+    var standups: [String: Standup] = [:]
     /// A `GET /standups` is in flight.
     var loadingStandups = false
     /// The main area shows the Overview page (the sidebar's first entry) instead of the selected Workspace.
@@ -357,7 +357,7 @@ final class AppStore {
         case .artifact(let a):
             upsertArtifact(a)
         case .standups(let wsId, let list):
-            standups[wsId] = list
+            standups[wsId] = list.first
         case .notify(let n):
             MacNotifications.shared.post(n)
         case .unknown:
