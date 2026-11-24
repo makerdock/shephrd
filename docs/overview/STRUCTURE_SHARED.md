@@ -95,6 +95,11 @@ it), and `updatedAt` (ms epoch). Mirrored in `mac/Sources/Shephrd/Models/Wire.sw
 Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{everyMs}` | `cron` `{expr}`, discriminated by
 `kind`), `Reminder` (a time-triggered check-in; `builtin: 'health'` is the per-Workspace Session health check), and
 `ScheduledItems` (`{reminders, routines}`, what `GET /workspaces/:id/scheduled` returns), in `shephrd.ts` next to `Routine`.
+
+Long-term memory (server `memory/`): `MemoryKind` (raw events `request` | `report` | `pr` | `plan` | `reply` | `note`, and
+the distilled durable kinds `preference` | `decision` | `fact` | `outcome`) and `MemoryHit` (`GET /recall`, `/mcp/recall`,
+the `recall` tools; `score` is relevance × recency × importance, optional `importance` 0–1). No Swift mirror: the apps
+don't read it.
 `Workspace.scheduled: ScheduledItems` (index.ts) is always present (`{reminders: [], routines: []}` from `herdr/model.ts`)
 and filled by `Fleet`'s `scheduled` hook, like `closedSessions`. All four, `Routine` included, now have Swift mirrors in
 `Wire.swift`.

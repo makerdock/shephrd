@@ -121,7 +121,7 @@ as `done`).
 | POST | `/workspaces/:id/agent/approval` `{approvalId, key}` | Answers `agent.approval`. 409 when no longer open. |
 | POST | `/workspaces/:id/agent/interrupt` | Stops the current turn. |
 | GET | `/workspaces/:id/requests?limit=` | Ledger: `RequestRecord[]` (request ↔ sessions ↔ PRs), newest first. |
-| GET | `/recall?q=&workspaceId=&limit=` | Local memory search: `MemoryHit[]`. |
+| GET | `/recall?q=&workspaceId=&limit=` | Local long-term memory search (hybrid keyword + vector, recency and importance weighted; server `memory/`): `MemoryHit[]` (`kind` includes the distilled `preference` / `decision` / `fact` / `outcome`; optional `importance`). Without `workspaceId`, every Workspace. |
 | GET | `/workspaces/:id/attention` | "Needs you": `AttentionItem[]` for that one Workspace (404 for an unknown id). Live: SSE `attention` `{workspaceId, items}`. Also on the LAN (read-only). |
 | POST | `/attention/dismiss` `{id}` | Dismiss an item (it returns if the thing behind it changes). |
 | POST | `/attention/outcome` `{id, decision, note?}` | Decide on a delivered plan/ops/answer card (`OutcomeDecisionRequest`; `id` is `outcome:<requestId>`). `decision`: `approve` / `request-changes` (plan; `note` required), `done` / `retry` (ops), `acknowledge` (answer). Records `RequestRecord.decision`, sends `request-changes` / `retry` with the note to the Session (or tells the Workspace agent to reopen it when its tab is gone), and reports the decision to the Workspace agent. → `{ok, decision, sentTo}`; 400 for a decision the outcome doesn't take, 404 for no delivered outcome. Also on the LAN. |

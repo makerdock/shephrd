@@ -31,10 +31,10 @@ export class PlaybookError extends Error {
 
 // ---- Change listeners (the HTTP routes turn these into `playbook` ServerEvents) ------------------------------------
 
-type Listener = (workspaceId: string | null) => void;
+type Listener = (workspaceId: string | null, change: PlaybookChange) => void;
 const listeners = new Set<Listener>();
 
-/** Called after every recorded change, with the Workspace whose override changed (null: the global playbook). */
+/** Called after every recorded change, with the Workspace whose override changed (null: the global playbook) and the change. */
 export function onPlaybookChange(fn: Listener): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
@@ -253,7 +253,7 @@ function record(c: Omit<PlaybookChange, 'id' | 'at' | 'undoneBy'>): PlaybookChan
   appendHistory(change);
   for (const fn of listeners) {
     try {
-      fn(change.workspaceId);
+      fn(change.workspaceId, change);
     } catch {
       // a listener's failure never undoes the edit
     }

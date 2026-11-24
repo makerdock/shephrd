@@ -524,14 +524,27 @@ export interface RequestRecord {
   updatedAt: number;
 }
 
-/** One hit from local recall (SQLite FTS5 BM25 over requests, reports, PRs, plans and session replies). */
+/**
+ * What a memory entry is. The first six are raw events Shephrd records as they happen; the last four are durable
+ * memories distilled from them (server `memory/distil.ts`): your preferences, decisions, project facts and delivered
+ * outcomes. Durable kinds decay far slower and rank higher.
+ */
+export type MemoryKind = 'request' | 'report' | 'pr' | 'plan' | 'reply' | 'note' | 'preference' | 'decision' | 'fact' | 'outcome';
+
+/**
+ * One hit from local recall: hybrid search (SQLite FTS5 BM25 plus local vectors) over requests, reports, PRs, plans,
+ * Session replies and distilled memories, weighted by recency and importance. Local only; nothing leaves the Mac.
+ */
 export interface MemoryHit {
-  kind: 'request' | 'report' | 'pr' | 'plan' | 'reply' | 'note';
+  kind: MemoryKind;
   ref: string;
   workspaceId: string;
   text: string;
   ts: number;
+  /** Final rank score (relevance × recency × importance); higher is better. Comparable within one result list only. */
   score: number;
+  /** 0–1: how much this memory matters regardless of the query (distilled preferences ≈ 0.85, routine reports ≈ 0.35). */
+  importance?: number;
 }
 
 // ---- Needs you (attention feed, the right column of the Workspace agent tab) -----------

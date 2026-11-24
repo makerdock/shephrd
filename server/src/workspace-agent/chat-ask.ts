@@ -3,6 +3,7 @@ import type { Fleet } from '../fleet.ts';
 import { getRequest, listChatRequests, newRequest, remember, saveRequest } from './ledger.ts';
 import { answerRecord, cardId, collectRefs, decisionRecord, matchReply, readAnswer, readDecision, resolveDecision, sameDecision } from './chat-cards.ts';
 import { workspaceRepos } from './scope.ts';
+import { learnDecision } from '../memory/learn.ts';
 
 /**
  * The I/O half of chat cards (chat-cards.ts is the pure half): record an `answer_question` / `ask_decision` call as a
@@ -65,6 +66,8 @@ export function replyToDecision(fleet: Fleet, workspaceId: string, text: string,
   const r = getRequest(hit.requestId);
   if (!r) return null;
   saveRequest(resolveDecision(r, hit.chosen));
+  // The user's pick is a durable decision (memory/learn.ts).
+  learnDecision(r);
   emitRequest(fleet, r);
   return r.id;
 }
