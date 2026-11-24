@@ -394,22 +394,40 @@ struct ArtifactActionBar: View {
     }
 
     private func button(_ a: ArtifactAction, index i: Int) -> some View {
-        let primary = i == 0
-        return Button { quick.run(i, artifact, store: store) } label: {
+        ArtifactActionButton(action: a, primary: i == 0, sending: quick.sending == i, sent: quick.sent == i) {
+            quick.run(i, artifact, store: store)
+        }
+        .disabled(quick.sending != nil)
+    }
+}
+
+/// One quick action, styled like the chat's decision buttons (`DecisionChoiceButton`): the first filled in the accent,
+/// the rest outlined. Its prompt is the tooltip.
+struct ArtifactActionButton: View {
+    var action: ArtifactAction
+    var primary: Bool
+    var sending: Bool
+    var sent: Bool
+    var run: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: run) {
             HStack(spacing: 5) {
-                if quick.sending == i { Spinner(size: 9, color: primary ? Theme.page : Theme.textStrong) }
-                else if quick.sent == i { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
-                Text(a.label).font(Theme.font(12.5, primary ? .semibold : .medium)).lineLimit(1)
+                if sending { Spinner(size: 9, color: primary ? Color.white : Theme.textStrong) }
+                else if sent { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
+                Text(action.label).font(Theme.font(12.5, .medium)).lineLimit(1)
             }
-            .foregroundStyle(primary ? Theme.page : Theme.textStrong)
-            .padding(.horizontal, primary ? 13 : 11).padding(.vertical, 5)
-            .background(Capsule().fill(primary ? Theme.textStrong : Theme.ink3))
+            .foregroundStyle(primary ? Color.white : Theme.textStrong)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Capsule().fill(primary ? Theme.accent.opacity(hover ? 0.9 : 1) : (hover ? Theme.ink4 : Theme.ink2)))
+            .overlay(Capsule().strokeBorder(primary ? Color.clear : Theme.line))
             .contentShape(Capsule())
             .fixedSize()
         }
         .buttonStyle(.plain)
-        .disabled(quick.sending != nil)
-        .help(a.prompt)
+        .onHover { hover = $0 }
+        .help(action.prompt)
     }
 }
 
