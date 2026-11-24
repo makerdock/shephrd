@@ -168,27 +168,33 @@ private struct CallMainColumn: View {
         }
     }
 
-    /// "In a voice call · 06:12 · 30 min max", then "Call ended · 4m 12s".
+    /// The call's phase lives here: "In a voice call · 06:12 · Listening", then "Call ended · 04:12".
     private var detail: String {
         let time = CallController.clock(call.elapsed)
         if !live { return "Call ended · \(time)" }
         if call.phase == .connecting { return "Connecting… · \(time)" }
-        let cap = Int(call.config.maxDuration / 60)
-        return "In a voice call · \(time) · \(cap) min max\(call.isMuted ? " · muted" : "")"
+        return "In a voice call · \(time) · \(phaseLabel)"
     }
 
-    private var caption: String {
-        if !live { return "CALL ENDED" }
-        if call.isMuted, call.phase != .connecting { return "PAUSED, MIC MUTED" }
+    /// What the call is doing now, for the header: "Listening", "You're talking", "Checking project state"…
+    private var phaseLabel: String {
+        if call.isMuted { return "Muted" }
         switch call.phase {
-        case .idle, .connecting: return "JOINING THE CALL"
-        case .listening: return "LISTENING"
-        case .userSpeaking: return "YOU'RE TALKING"
-        case .thinking: return "THINKING"
-        case .agentSpeaking: return "WORKSPACE AGENT"
-        case .runningTool(let name): return "CHECKING · \(name.replacingOccurrences(of: "_", with: " ").uppercased())"
-        case .ended, .failed: return "CALL ENDED"
+        case .idle, .connecting: return "Joining"
+        case .listening: return "Listening"
+        case .userSpeaking: return "You're talking"
+        case .thinking: return "Thinking"
+        case .agentSpeaking: return "Agent speaking"
+        case .runningTool(let name): return "Checking \(name.replacingOccurrences(of: "_", with: " "))"
+        case .ended, .failed: return "Ended"
         }
+    }
+
+    /// Who said the headline under it: always the agent. With no line yet, what the call is doing (joining).
+    private var caption: String {
+        if !agentLine.isEmpty { return "WORKSPACE AGENT" }
+        if !live { return "CALL ENDED" }
+        return call.phase == .connecting || call.phase == .idle ? "JOINING THE CALL" : phaseLabel.uppercased()
     }
 
     /// The agent's sentence being spoken, else the last thing it said.
@@ -315,7 +321,8 @@ private struct CallRailView: View {
             // ImageRenderer can't draw an NSScrollView: the snapshot draws the rail whole.
             if snapshot { content } else { ScrollView { content }.scrollIndicators(.automatic) }
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        // Top-aligned, level with the call header (the design's rail), never centred in the column.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var content: some View {

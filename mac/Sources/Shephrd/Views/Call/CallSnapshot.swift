@@ -46,22 +46,32 @@ enum CallSnapshot {
         let url = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         var ok = true
-        let controller = CallController(demoWorkspaceId: "wA", workspaceName: "capacitr-app", rail: CallController.demoRail, speed: 2)
+        let controller = CallController(demoWorkspaceId: "wA", workspaceName: "capacitr-app", rail: CallController.demoRail)
         controller.start()
-        let began = Date()
-        func at(_ seconds: TimeInterval, _ name: String) {
-            RunLoop.current.run(until: began.addingTimeInterval(seconds))
+        /// Runs the demo until `state` holds (polling every 20 ms, at most `timeout` s), then renders: each frame shows
+        /// the state it is named for, whatever the machine's speed. A state never reached fails the run.
+        func when(_ name: String, timeout: TimeInterval = 15, _ state: (RealtimeCall) -> Bool) {
+            let deadline = Date().addingTimeInterval(timeout)
+            while let call = controller.call, !state(call), Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            }
+            guard let call = controller.call, state(call) else {
+                FileHandle.standardError.write(Data("\(name): state not reached\n".utf8))
+                ok = false
+                return
+            }
             ok = write(controller, to: url, name) && ok
         }
-        at(0.15, "call-1-connecting.png")
-        at(2.0, "call-2-agent-speaking.png")
-        at(3.25, "call-3-you-speaking.png")
-        at(3.8, "call-4-tool-action.png")
-        at(5.0, "call-5-agent-answers.png")
+        func words(_ s: String) -> Int { s.split(separator: " ").count }
+        when("call-1-connecting.png") { $0.phase == .connecting }
+        when("call-2-agent-speaking.png") { $0.phase == .agentSpeaking && words($0.liveAgentText) >= 8 }
+        when("call-3-you-speaking.png") { $0.phase == .userSpeaking && words($0.liveUserText) >= 3 }
+        when("call-4-tool-action.png") { !$0.actions.isEmpty }
+        when("call-5-agent-answers.png") { $0.phase == .agentSpeaking && $0.liveAgentText.hasPrefix("Share links") && words($0.liveAgentText) >= 9 }
         controller.call?.setMuted(true)
-        at(5.3, "call-6-muted.png")
+        when("call-6-muted.png") { $0.isMuted }
         controller.hangUp()
-        at(5.5, "call-7-ended.png")
+        when("call-7-ended.png") { $0.phase == .ended }
         let noKey = CallController(demoWorkspaceId: "wA", workspaceName: "capacitr-app", rail: CallController.demoRail)
         noKey.showStartError(CallController.noKeyMessage)
         ok = write(noKey, to: url, "call-8-no-key.png") && ok
