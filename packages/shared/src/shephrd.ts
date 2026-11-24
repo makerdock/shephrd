@@ -206,7 +206,9 @@ export type ShephrdEvent =
   /** A playbook changed (global when `workspaceId` is null): re-fetch `GET /api/playbook`. */
   | { type: 'playbook'; workspaceId: string | null }
   /** An artifact was published or republished (artifacts.ts): upsert it by id. */
-  | { type: 'artifact'; artifact: Artifact };
+  | { type: 'artifact'; artifact: Artifact }
+  /** One Workspace's standups changed (a regeneration finished): replaces that Workspace's cards. */
+  | { type: 'standups'; workspaceId: string; standups: Standup[] };
 
 // ---- Workspace agent (Claude Agent SDK, one per Workspace) ---------------------------
 
@@ -454,4 +456,51 @@ export interface ScheduledItems {
   reminders: Reminder[];
   /** Active routines, soonest first. */
   routines: Routine[];
+}
+
+// ---- Standups: one short update per active agent (the Overview page) ------------------------
+
+/**
+ * One agent's standup in its own voice, for the Overview page's swipeable cards (`GET /api/standups`). One per active
+ * agent: each Workspace agent that is running, and each live Project/Session. Built from facts the server already has
+ * (plan todos and their `completedAt`, reports, PRs, Needs you, activity, the last reply) and summarised by one cheap
+ * model call; cached per agent by a fingerprint of those facts (regenerated when they change, or every ~30 min).
+ * `source: 'facts'` when the model call failed or hasn't finished: the three fields are then built from the facts alone.
+ */
+export interface Standup {
+  /** `agent:<workspaceId>` for the Workspace agent, else the Orchestrator (tab) id. Stable per agent. */
+  id: string;
+  workspaceId: string;
+  kind: 'workspace' | 'project';
+  /** The Project/Session's tab id; null for the Workspace agent. */
+  orchestratorId: string | null;
+  /** "Workspace agent", or the Project/Session name. */
+  name: string;
+  /** The Session's branch, when it has one. */
+  branch: string | null;
+  /** The lead's `AgentStatus`, or the Workspace agent's `WorkspaceAgentState.status`. */
+  status: string;
+  /** Something of this agent is waiting on the user right now. */
+  needsYou: boolean;
+  /** Done since the last standup (the last 24 h): short first-person lines, newest first. May be empty. */
+  done: string[];
+  /** Doing now: one short first-person line. */
+  doing: string;
+  /** Blocked / needs you: one short line, or null when nothing is in the way. */
+  blocked: string | null;
+  /** Its PRs in this Workspace's repo (never another repo's). */
+  prs: StandupPr[];
+  /** Latest activity of the agent (ms epoch). */
+  lastActiveAt: number;
+  /** When these words were written (ms epoch). */
+  generatedAt: number;
+  /** `model`: summarised by the cheap model. `facts`: built from the facts only (model failed, or still running). */
+  source: 'model' | 'facts';
+}
+
+export interface StandupPr {
+  url: string;
+  number: number | null;
+  state: AttentionPr['state'];
+  checks: AttentionPr['checks'];
 }

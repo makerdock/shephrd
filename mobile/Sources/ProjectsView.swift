@@ -1,8 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// Home once paired: one page per Workspace ("project"), side by side. Swipe the page left/right, or tap a project in
-/// the bottom bar, to move between them; the bar follows. The selected project is remembered across launches.
+/// Home once paired: the Overview page first (`OverviewPage`: "Needs you" and the agents' standups across every
+/// project; what the bar's pinned first tile opens), then one page per Workspace ("project"), side by side. Swipe the
+/// page left/right, or tap a tile in the bottom bar, to move between them; the bar follows. The selected page is
+/// remembered across launches (the Overview on first launch).
 /// Each page has its own navigation stack (a Session's plan pushes onto it); paging is off while something is pushed,
 /// so the back swipe stays a back swipe, and while the keyboard is up.
 struct ProjectsHome: View {
@@ -15,6 +17,8 @@ struct ProjectsHome: View {
     @State private var showAdd = false
     /// The "Needs you" inbox: every project, or one (the project page's strip).
     @State private var inbox: InboxScope?
+    /// The Overview page's navigation stack ("See all" pushes the full "Needs you" list); paging stops while pushed.
+    @State private var overviewPath: [OverviewRoute] = []
 
     var body: some View {
         let list = store.workspaces
@@ -41,7 +45,7 @@ struct ProjectsHome: View {
                 pager(list)
                 // The keyboard belongs to the composer: the bar steps aside rather than stacking on top of it.
                 if !keyboard {
-                    ProjectBar(workspaces: list, selection: $selection, onInbox: { inbox = InboxScope(workspaceId: nil) }) { showAdd = true }
+                    ProjectBar(workspaces: list, selection: $selection) { showAdd = true }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -50,15 +54,16 @@ struct ProjectsHome: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
         .onChange(of: list.map(\.id), initial: true) { _, ids in
-            // Restore the remembered project; fall back to the first when it's gone (or on first launch).
-            if let s = selection, ids.contains(s) { return }
-            selection = ids.contains(saved) ? saved : ids.first
+            // Restore the remembered page; fall back to the Overview when it's gone (or on first launch).
+            if let s = selection, s == OverviewPage.id || ids.contains(s) { return }
+            selection = ids.contains(saved) ? saved : OverviewPage.id
         }
         .onChange(of: selection) { _, id in if let id { saved = id } }
         // The inbox's Open / Reply: show that project, back at its root (its page switches view and scrolls itself).
         .onChange(of: store.focus?.token) { _, token in
             guard token != nil, let f = store.focus, list.contains(where: { $0.id == f.workspaceId }) else { return }
             paths[f.workspaceId] = []
+            overviewPath = []
             withAnimation(.snappy) { selection = f.workspaceId }
         }
         .sheet(item: $inbox) { scope in
@@ -96,10 +101,16 @@ struct ProjectsHome: View {
     }
 
     private func pagerScroll(_ list: [Workspace], height: CGFloat) -> some View {
-        let pushed = !(paths[selection ?? ""] ?? []).isEmpty
+        let pushed = selection == OverviewPage.id ? !overviewPath.isEmpty : !(paths[selection ?? ""] ?? []).isEmpty
         return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 0) {
+                    NavigationStack(path: $overviewPath) {
+                        OverviewPage(showAll: $showAll)
+                    }
+                    .containerRelativeFrame(.horizontal)
+                    .frame(height: height)
+                    .id(OverviewPage.id)
                     ForEach(list) { ws in
                         NavigationStack(path: path(ws.id)) {
                             ProjectPage(workspaceId: ws.id, showAll: $showAll) { inbox = InboxScope(workspaceId: ws.id) }
@@ -317,14 +328,16 @@ struct ConnectionMenu: View {
 struct ProjectBar: View {
     let workspaces: [Workspace]
     @Binding var selection: String?
-    var onInbox: () -> Void = {}
     var onAdd: () -> Void = {}
     @Environment(MobileStore.self) private var store
 
     var body: some View {
         HStack(spacing: 0) {
             // "Needs you" is pinned left, outside the slider, so it's always one tap away.
-            InboxTile(count: store.needsYouCount, action: onInbox)
+            // It opens the Overview (Needs you + standups) and keeps the total count.
+            OverviewTile(count: store.needsYouCount, selected: selection == OverviewPage.id) {
+                withAnimation(.snappy) { selection = OverviewPage.id }
+            }
                 .padding(.top, 10).padding(.bottom, 4)
             Rectangle().fill(Theme.line).frame(width: Theme.hairline).padding(.vertical, 14)
             projects

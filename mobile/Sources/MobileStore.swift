@@ -29,6 +29,10 @@ final class MobileStore {
     var focus: InboxFocus?
     /// Text the inbox's Reply wants in a project's composer ("@Session "), taken (and cleared) by `ChatView`.
     var replySeed: [String: String] = [:]
+    /// The agents' standups by Workspace id (the Overview page: `GET /api/standups`, then `standups` events).
+    private(set) var standups: [String: [Standup]] = [:]
+    /// A `GET /api/standups` is in flight.
+    private(set) var loadingStandups = false
 
     private var client: LanClient?
     private var stream: Task<Void, Never>?
@@ -71,6 +75,7 @@ final class MobileStore {
         chats = [:]
         agents = [:]
         attention = [:]
+        standups = [:]
         focus = nil
         replySeed = [:]
         artifacts = [:]
@@ -133,6 +138,8 @@ final class MobileStore {
             loadAttention(s.workspaces.map(\.id).filter { attention[$0] == nil })
         case .attention(let workspaceId, let items):
             attention[workspaceId] = items
+        case .standups(let workspaceId, let list):
+            standups[workspaceId] = list
         case .workspaceAgent(let a):
             agents[a.workspaceId] = a
         case .messages(let paneIds, _, let messages):
@@ -206,6 +213,50 @@ final class MobileStore {
     func sessionName(_ item: AttentionItem) -> String? {
         guard let id = item.orchestratorId else { return nil }
         return workspace(item.workspaceId)?.orchestrators.first { $0.id == id }?.displayName
+    }
+
+    // MARK: Standups (Overview)
+
+    /// Re-reads every Workspace's standups (the Overview page's appear and pull-to-refresh).
+    func loadStandups() async {
+        guard let client, !loadingStandups else { return }
+        loadingStandups = true
+        defer { loadingStandups = false }
+        do {
+            var by: [String: [Standup]] = [:]
+            for s in try await client.standups() { by[s.workspaceId, default: []].append(s) }
+            standups = by
+        } catch LanClient.Failure.unauthorized {
+            error = LanClient.Failure.unauthorized.errorDescription
+        } catch {
+            // Keep the last cards; a failed refresh isn't worth a banner.
+        }
+    }
+
+    /// Pull-to-refresh on the Overview page: the standups and every Workspace's "Needs you".
+    func refreshOverview() async {
+        guard let client else { return }
+        async let cards: Void = loadStandups()
+        for ws in workspaces {
+            if let items = try? await client.attention(ws.id) { attention[ws.id] = items }
+        }
+        await cards
+    }
+
+    /// Every card of an open Workspace: waiting on you first, then the most recently active.
+    var allStandups: [Standup] {
+        workspaces.flatMap { standups[$0.id] ?? [] }
+            .sorted { a, b in a.needsYou != b.needsYou ? a.needsYou : a.lastActiveAt > b.lastActiveAt }
+    }
+
+    /// Everything waiting on the user across every open Workspace, newest first.
+    var allNeedsYou: [AttentionItem] {
+        workspaces.flatMap { needsYou($0.id) }.sorted { $0.at > $1.at }
+    }
+
+    /// A standup card's tap: its Session in its project's Todo view, or the Workspace agent's Chat.
+    func open(_ s: Standup) {
+        focus = InboxFocus(workspaceId: s.workspaceId, orchestratorId: s.orchestratorId, mode: s.orchestratorId == nil ? .chat : .todo)
     }
 
     // MARK: Workspace agent chat

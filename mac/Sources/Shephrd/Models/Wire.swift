@@ -898,6 +898,42 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     @DefaultEmpty var actions: [String] = []
 }
 
+/// One agent's standup for the Overview page (`Standup` in packages/shared, `GET /api/standups`, SSE `standups`).
+/// `id` is `agent:<workspaceId>` for the Workspace agent, else the Project/Session's tab id.
+struct Standup: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var workspaceId: String
+    /// `workspace` (the Workspace agent) or `project`.
+    var kind: String
+    var orchestratorId: String?
+    var name: String
+    var branch: String?
+    /// The lead's agent status, or the Workspace agent's status.
+    var status: String
+    var needsYou: Bool = false
+    /// Done since the last standup (24 h), newest first; may be empty.
+    @DefaultEmpty var done: [String] = []
+    var doing: String
+    /// What's in the way or what it needs from you; nil when nothing is.
+    var blocked: String?
+    @DefaultEmpty var prs: [StandupPr] = []
+    var lastActiveAt: Double
+    var generatedAt: Double
+    /// `model` (summarised) or `facts` (built from the facts alone).
+    var source: String?
+
+    var isWorkspaceAgent: Bool { kind == "workspace" }
+}
+
+struct StandupPr: Codable, Hashable, Sendable {
+    var url: String
+    var number: Int?
+    /// `open`, `draft`, `merged`, `closed`.
+    var state: String?
+    /// `passing`, `failing`, `pending`, or nil.
+    var checks: String?
+}
+
 struct NewTabResult: Codable, Hashable, Sendable {
     var tabId: String
     var paneId: String
@@ -1256,10 +1292,12 @@ enum ServerEvent: Decodable, Sendable {
     case playbook(workspaceId: String?)
     /// An artifact was published or republished: upsert it by id.
     case artifact(Artifact)
+    /// One Workspace's standups were regenerated: they replace that Workspace's cards on the Overview page.
+    case standups(workspaceId: String, standups: [Standup])
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request, artifact }
+    private enum Keys: String, CodingKey { case type, state, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request, artifact, standups }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -1282,6 +1320,8 @@ enum ServerEvent: Decodable, Sendable {
         case "request": self = .request(try c.decode(RequestRecord.self, forKey: .request))
         case "playbook": self = .playbook(workspaceId: try c.decodeIfPresent(String.self, forKey: .workspaceId))
         case "artifact": self = .artifact(try c.decode(Artifact.self, forKey: .artifact))
+        case "standups":
+            self = .standups(workspaceId: try c.decode(String.self, forKey: .workspaceId), standups: DecodeIssues.list(c, .standups))
         default: self = .unknown(type)
         }
     }

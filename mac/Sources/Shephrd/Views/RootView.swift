@@ -13,7 +13,7 @@ struct RootView: View {
                 .frame(width: Theme.sidebarWidth)
             Rectangle().fill(Theme.line).frame(width: 1)
             VStack(spacing: 0) {
-                TabStripView()
+                if store.showOverview { OverviewHeader() } else { TabStripView() }
                 if case .offline(let reason) = store.connection { OfflineBanner(reason: reason) }
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -53,7 +53,9 @@ struct RootView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let ws = store.selectedWorkspace {
+        if store.showOverview && store.state != nil {
+            OverviewView()
+        } else if let ws = store.selectedWorkspace {
             switch store.selectedTab {
             case .workspaceAgent:
                 WorkspaceAgentView(workspace: ws)
@@ -71,6 +73,22 @@ struct RootView: View {
 }
 
 struct IdentifiedString: Identifiable { var id: String }
+
+/// The Overview page's chrome, in place of the tab strip: its title, draggable like the strip.
+struct OverviewHeader: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("Overview").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                .padding(.bottom, 12)
+            WindowDragArea().frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .frame(height: Theme.tabStripHeight, alignment: .bottom)
+        .background(Theme.canvas)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+}
 
 /// Shown when there is no state yet (connecting) or herdr has no Workspaces.
 struct EmptyFleetView: View {

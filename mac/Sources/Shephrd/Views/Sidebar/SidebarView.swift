@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Left column: "Today with agents" (the calendar), "Workspaces", and the fleet summary footer.
+/// Left column: "Overview" (Needs you and the agents' standups across every Workspace), "Today with agents" (the
+/// calendar), "Workspaces", and the fleet summary footer.
 struct SidebarView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("showArchivedWorkspaces") private var showArchived = false
@@ -19,6 +20,9 @@ struct SidebarView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    OverviewRow()
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 8)
                     SectionLabel(title: "Today with agents", count: store.todayMeetings.count)
                     VStack(spacing: 2) {
                         ForEach(store.todayMeetings) { m in MeetingRow(meeting: m) }
@@ -200,6 +204,27 @@ struct MeetingRow: View {
     }
 }
 
+/// The sidebar's first entry: opens the Overview page in the main area, with the "Needs you" count across Workspaces.
+struct OverviewRow: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let count = store.overviewNeedsYou.count
+        Button { store.openOverview() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "square.grid.2x2").font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(store.showOverview ? Theme.textStrong : Theme.icon).frame(width: 20, height: 20)
+                Text("Overview").font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
+                Spacer(minLength: 4)
+                if count > 0 { AttentionBadge(count: count) }
+            }
+            .padding(8)
+        }
+        .buttonStyle(RowButtonStyle(selected: store.showOverview))
+        .help("Needs you and the agents' standups, across every Workspace")
+    }
+}
+
 struct WorkspaceRow: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
@@ -233,7 +258,7 @@ struct WorkspaceRow: View {
             }
             .padding(8)
         }
-        .buttonStyle(RowButtonStyle(selected: store.selectedWorkspace?.id == workspace.id))
+        .buttonStyle(RowButtonStyle(selected: !store.showOverview && store.selectedWorkspace?.id == workspace.id))
         .contextMenu {
             if store.isArchived(workspace) {
                 Button("Unarchive") { store.unarchive(workspace) }
