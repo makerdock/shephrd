@@ -170,6 +170,9 @@ final class CallController: ObservableObject, Identifiable {
         lines.map { CallTranscriptLine(who: $0.who == .user ? "user" : "agent", text: $0.text, at: ($0.at.timeIntervalSince1970 * 1000).rounded()) }
     }
 
+    /// A server without the call routes (an older Shephrd) answers 404.
+    static let callsMissingMessage = "Calls aren't available on this Shephrd server yet. Update Shephrd, then try again."
+
     static let noKeyMessage = "Calls need an OpenAI API key. A ChatGPT plan doesn't include API use: add a key from an OpenAI Platform account with prepaid credits."
 
     /// One plain sentence for a failed `POST /api/calls`: the no-key copy, the server's `CallError.message` (a `budget`
@@ -182,6 +185,8 @@ final class CallController: ObservableObject, Identifiable {
             let message = RealtimeCall.scrub(callError.message).trimmingCharacters(in: .whitespacesAndNewlines)
             if !message.isEmpty { return message }
         }
+        // The server answered without the call routes: it's an older Shephrd (calls aren't deployed there yet).
+        if case APIClient.APIError.http(404, _) = error { return callsMissingMessage }
         if error is URLError { return "The call couldn't start: the Shephrd server isn't answering." }
         return "The call couldn't start. Try again in a moment."
     }
