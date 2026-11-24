@@ -7,8 +7,9 @@ import SwiftUI
 ///
 /// The card's parts are the ones the phone already shares with the Mac: `OutcomeRowDetail` (a delivered plan/ops/answer
 /// and its decision), `ChatDecisionRowDetail` (a decision from the Workspace agent's chat), `ChatRefRow`, `MediaStrip`
-/// (#26's QA media) and `InboxRow.reason` / `icon` / `color`. Merge and Dismiss aren't on the LAN allowlist, so a PR card
-/// offers the pull request (in the browser), Open and Reply instead.
+/// (#26's QA media) and `InboxRow.reason` / `icon` / `color`. Any card with a PR (a PR card, a Session's blocked or done
+/// card, a decision or answer whose refs name one) has the Merge quick action under it (`CardMergeRow`: two taps, through
+/// the allowlisted `/api/attention/merge`), or why it can't be merged. Dismiss isn't on the LAN allowlist.
 struct AttentionCard: View {
     @Environment(MobileStore.self) private var store
     let item: AttentionItem
@@ -18,6 +19,8 @@ struct AttentionCard: View {
     var showsProject = false
     var onOpen: () -> Void
     var onReply: () -> Void
+    /// Opens the Merge confirm from the start (screenshots only).
+    var mergeArmed = false
     @State private var tapped = 0
 
     var body: some View {
@@ -47,7 +50,10 @@ struct AttentionCard: View {
                 if item.delivery == nil, let refs = item.chat?.refs, !refs.isEmpty, !(item.chat?.isDecision ?? false) {
                     ChatRefRow(workspaceId: item.workspaceId, refs: refs)
                 }
-                if let pr = item.pr { PRSummary(pr: pr) }
+                if let pr = item.pr {
+                    PRSummary(pr: pr)
+                    CardMergeRow(item: item, armed: mergeArmed)
+                }
                 if let media = item.media, !media.isEmpty { MediaStrip(media: media) }
                 if let d = item.delivery {
                     OutcomeRowDetail(item: item, delivery: d)

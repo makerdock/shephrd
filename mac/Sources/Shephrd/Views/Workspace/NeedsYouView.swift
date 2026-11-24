@@ -218,8 +218,18 @@ struct NeedsYouCard: View {
 
     @ViewBuilder private var footer: some View {
         if item.delivery != nil {
-            OutcomeActions(item: item, noting: outcomeNoting, note: outcomeNoting == nil ? "" : "Make alerts re-arm after they fire, and leave push out of v1: email only.")
-                .padding(.horizontal, 14).padding(.bottom, 14)
+            VStack(alignment: .leading, spacing: 10) {
+                // An answer whose refs name a PR: Merge sits above its decisions.
+                if item.pr != nil {
+                    MergeErrorLine(item: item)
+                    HStack {
+                        Spacer()
+                        CardMergeSlot(item: item, armed: $mergeArmed)
+                    }
+                }
+                OutcomeActions(item: item, noting: outcomeNoting, note: outcomeNoting == nil ? "" : "Make alerts re-arm after they fire, and leave push out of v1: email only.")
+            }
+            .padding(.horizontal, 14).padding(.bottom, 14)
         } else {
             prFooter
         }
@@ -239,12 +249,10 @@ struct NeedsYouCard: View {
                 }
                 Spacer()
                 if !mergeArmed { DismissSplitButton(item: item) }
-                if item.kind == .pr, item.actions.contains("merge") {
-                    MergeControl(item: item, label: item.pr?.number.map { "#\($0)" } ?? "this PR",
-                                 detail: [item.pr.map { "\($0.repo ?? "")#\($0.number.map(String.init) ?? "")" }, item.pr?.title ?? item.title]
-                                     .compactMap { $0 }.joined(separator: " · "),
-                                 armed: $mergeArmed)
-                } else if item.kind == .done || (item.kind == .pr && item.actions.contains("open")) {
+                // Any card with a PR: Merge (two taps), or why not as a muted chip.
+                if item.pr != nil { CardMergeSlot(item: item, armed: $mergeArmed) }
+                if item.pr == nil || !(item.canMerge || store.mergeProgress[AppStore.mergeKey(item)] != nil),
+                   item.kind == .done || (item.kind == .pr && item.actions.contains("open")) {
                     Button { store.openAttention(item) } label: {
                         Text("Open").font(Theme.font(13, .semibold)).foregroundStyle(Theme.page)
                             .padding(.horizontal, 16).padding(.vertical, 7)

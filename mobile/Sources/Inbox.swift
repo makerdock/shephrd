@@ -3,8 +3,8 @@ import SwiftUI
 /// "Needs you" on the phone: the Mac's attention feed (`AttentionItem`, `GET /api/workspaces/:id/attention` plus the
 /// `attention` event) across every project. The bar's first tile (`OverviewTile`) opens the Overview page, whose
 /// "Needs you" section shows the newest and pushes `InboxView` for all of them ("See all"); a project page's
-/// `NeedsYouStrip` opens it filtered to that project. Merge, Dismiss and answering a prompt stay on the Mac (not on the
-/// LAN allowlist); a delivered plan/ops/answer card's decision (Approve / Request changes, Done / Retry, Got it) works
+/// `NeedsYouStrip` opens it filtered to that project. Dismiss and answering a prompt stay on the Mac (not on the
+/// LAN allowlist); a card's PR merges from the card (`CardMergeRow`, two taps); a delivered plan/ops/answer card's decision (Approve / Request changes, Done / Retry, Got it) works
 /// here too (`OutcomeRowDetail`, Outcome.swift). Open jumps to the item; Reply opens the project's Chat with the Session
 /// mentioned, and the Workspace agent passes the answer on. Cards from the Workspace agent's chat (ChatCards.swift):
 /// an answer (or a burst of them) with Got it, and a decision whose quick replies go out as a tagged chat message.
@@ -62,7 +62,7 @@ struct InboxView: View {
                     }
                 }
                 if !groups.isEmpty {
-                    Text("Merge, dismiss and answering a prompt stay on your Mac. Plans, ops results and answers can be decided here.")
+                    Text("Dismiss and answering a prompt stay on your Mac. Merge a PR, and decide plans, ops results and answers, here.")
                         .font(.footnote).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity)
                 }

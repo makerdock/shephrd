@@ -1255,7 +1255,11 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var orchestratorId: String?
     var paneId: String?
     var requestId: String?
+    /// The card's PR: a PR card's, a Session's open PR on its blocked/done card, or the first PR in a chat card's refs.
     var pr: AttentionPr?
+    /// With a `pr`: nil when Merge is offered (`actions` has `merge`), else why not ("draft", "conflicts",
+    /// "checks failing", "merged", "closed"), shown as a muted chip in place of the button (server merge-gate.ts).
+    var mergeBlocker: String?
     @DefaultEmpty var options: [PromptOption] = []
     /// `answer`, `merge`, `open`, `close`, `dismiss`, and the outcome decisions `approve`, `request-changes`, `done`,
     /// `retry`, `acknowledge`.
@@ -1282,6 +1286,12 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
         let c = chat.choices[index]
         return "Re: \(title) (\(kind.rawValue) \(id)) — \(c.reply ?? c.label)"
     }
+
+    /// The card offers the Merge quick action on its PR (`POST /attention/merge`, two taps: Merge, then Confirm).
+    var canMerge: Bool { pr != nil && actions.contains("merge") }
+
+    /// "#12" for the merge confirm ("Squash-merge #12?"), else "this PR".
+    var prLabel: String { pr?.number.map { "#\($0)" } ?? "this PR" }
 
     /// The outcome decisions this card offers, in button order.
     var decisions: [OutcomeDecisionKind] {

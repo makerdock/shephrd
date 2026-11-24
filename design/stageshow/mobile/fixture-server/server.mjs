@@ -184,6 +184,21 @@ const server = createServer(async (req, res) => {
   if (m === 'GET' && (r = path.match(/^\/api\/workspaces\/([^/]+)\/attention$/))) {
     return json(res, 200, overview.attention[decodeURIComponent(r[1])] ?? []);
   }
+  // A card's Merge (the real route: server/src/workspace-agent/routes.ts). Refuses a blocked PR or a different `url`, like the
+  // real one; a PR whose title has "fail merge" in it fails, so the inline error can be shot. A merged card leaves the feed.
+  if (m === 'POST' && path === '/api/attention/merge') {
+    const body = await readBody(req);
+    const ws = Object.keys(overview.attention).find((k) => overview.attention[k].some((i) => i.id === body?.id));
+    const item = ws ? overview.attention[ws].find((i) => i.id === body.id) : null;
+    if (!item?.pr) return json(res, 400, { error: 'not a PR item' });
+    if (body.url && body.url !== item.pr.url) return json(res, 400, { error: `That card's PR is ${item.pr.url}, not ${body.url}.` });
+    if (item.mergeBlocker) return json(res, 400, { error: `It can't be merged: ${item.mergeBlocker}.` });
+    await new Promise((ok) => setTimeout(ok, 1500));
+    if (/fail merge/i.test(item.pr.title)) return json(res, 400, { error: 'Pull request is not mergeable: the base branch policy requires a review.' });
+    overview.attention[ws] = overview.attention[ws].filter((i) => i.id !== item.id);
+    broadcast({ type: 'attention', workspaceId: ws, items: overview.attention[ws] });
+    return json(res, 200, { ok: true, output: `Merged ${item.pr.url}` });
+  }
   if (m === 'GET' && path === '/api/standups') return json(res, 200, overview.standups);
   if (m === 'GET' && path === '/api/artifacts') return json(res, 200, overview.artifacts[url.searchParams.get('workspace')] ?? []);
   if (m === 'GET' && path === '/api/workspaces/known') return json(res, 200, known);
