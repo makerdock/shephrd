@@ -190,6 +190,16 @@ final class LanClient: @unchecked Sendable {
         return try JSONDecoder().decode([Artifact].self, from: data)
     }
 
+    /// `GET /api/artifact-actions/:id`: the artifact's quick actions (the first call may wait on the Mac's model run).
+    func artifactActions(_ id: String) async throws -> ArtifactActions {
+        try await send(ArtifactActions.self, "GET", "api/artifact-actions/\(id)")
+    }
+
+    /// `POST /api/artifact-actions/:id`: run one by index; the Mac sends its prompt to the artifact's owner.
+    func runArtifactAction(_ id: String, index: Int, version: Int) async throws -> RunArtifactActionResult {
+        try await send(RunArtifactActionResult.self, "POST", "api/artifact-actions/\(id)", body: RunArtifactActionRequest(index: index, version: version))
+    }
+
     /// The in-app viewer's fetch (`ArtifactSchemeHandler`): one file of an artifact, `api/<path>`, over the pinned
     /// connection. The device token is added here, natively; the page's JavaScript never sees it or the Mac's address.
     func artifactFetch() -> ArtifactSchemeHandler.Fetch {

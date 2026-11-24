@@ -154,7 +154,7 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 
 Self-contained pages an agent publishes for you to open in the in-app browser (Mac and iPhone): a rich report, a visual
 plan, a comparison, a mockup, a dashboard. Types: `packages/shared/src/artifacts.ts` (`Artifact`, `ArtifactKind`,
-`ArtifactFormat`, `PublishArtifactRequest`, `PublishArtifactResult`). Code: `server/src/artifacts/`.
+`ArtifactFormat`, `PublishArtifactRequest`, `PublishArtifactResult`, and the quick-action types below). Code: `server/src/artifacts/`.
 
 | Method | Path | Does |
 |---|---|---|
@@ -163,6 +163,26 @@ plan, a comparison, a mockup, a dashboard. Types: `packages/shared/src/artifacts
 | GET | `/artifacts/:id/` · `/artifacts/:id/<file>` | The page (`index.html`) and its files, with the headers below. 404 for an unknown id, a missing file, `..`, a dotfile, or anything outside the artifact's folder. Also on the LAN. |
 | POST | `/mcp/artifacts` `PublishArtifactRequest` | `publish_artifact` (any agent in a herdr pane, `X-Shephrd-Pane`). One of `path` (an `.html`/`.htm`/`.md` file or a folder with `index.html` — or `index.md`/`README.md`, rendered — resolved against `cwd` only when that is inside the caller's roots) or `content` (HTML or Markdown, sniffed unless `format`). `title` required; `kind` defaults to `report`; `id` republishes over one you own (the Workspace agent may republish any in its Workspace). The source must be inside the caller's pane cwd (from herdr), its Session checkout, the Workspace root or the system temp dir (`SHEPHRD_ARTIFACT_TMP_ROOTS` overrides; empty turns that off), else 403. Limits: 200 files, 25 MB (`SHEPHRD_ARTIFACT_MAX_FILES`, `SHEPHRD_ARTIFACT_MAX_BYTES`) → 413. Body limit 26 MB. Returns the compact artifact plus `replaced` and a `note`; emits SSE `artifact` `{artifact}`. |
 | GET | `/mcp/artifacts` | `list_artifacts`: the Workspace agent sees its Workspace's, anyone else its own Project's (50, compact). |
+
+### Artifact quick actions
+
+The viewer's bar (Mac toolbar, iPhone bottom bar) shows 2–4 buttons specific to the artifact ("Ask to split T3", "Turn this
+into tickets"); the browser controls sit in a ⋯ menu. Types: `ArtifactAction` (`label` ≤ 40 characters, `prompt` ≤ 600),
+`ArtifactActions`, `ArtifactActionsSource`, `RunArtifactActionRequest`, `RunArtifactActionResult`. Code: `server/src/artifacts/actions.ts`.
+
+- **From the publisher.** `PublishArtifactRequest.suggestedActions` (`publish_artifact`, the headless Workspace agent's tool,
+  and `report_to_workspace` `delivered` with `path`/`content`, which publishes for it): 1–4 `{label, prompt}`, else 400.
+  Stored on `Artifact.suggestedActions` for that version; a republish without them drops them.
+- **Generated otherwise.** The first `GET` for a version without them runs one tool-less `claude-haiku-5-5` turn on the
+  server's Claude login (`askHaiku`) over the kind, title, summary and text (`source.md`, else the page with tags stripped;
+  6000 characters), and caches the parsed answer in the `artifact_actions` table (one row per artifact: its newest version).
+  Concurrent viewers share one run. A failure or an unusable answer returns no actions (`source: none`), and the next
+  view after 10 minutes tries again.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/artifact-actions/:id` | `ArtifactActions` `{artifactId, version, source: publisher \| generated \| none, actions}` for the current version. May take a model run (~2–10 s) the first time. 404 for an unknown artifact or Workspace. Also on the LAN. |
+| POST | `/artifact-actions/:id` `{index, version}` | Sends action `index`'s prompt, with a line citing the artifact (`(Quick action "<label>" on artifact art-…, "<title>" vN.)`), to its owner: typed into the publishing Session's lead pane while that tab is live, else a message to the Workspace agent. `RunArtifactActionResult` `{ok, sentTo: session \| workspace-agent, orchestratorId, name}`. 400 without integer `index`/`version`, 409 when `version` is not current (republished since), 404 for an unknown action. The body never carries text, so the LAN route can only replay an action the artifact offers. Also on the LAN. |
 
 Storage: files are copied into `<dataDir>/artifacts/<workspaceId>/<id>/` (so they outlive the worktree), metadata in the
 `artifacts` table of `shephrd.db`. Markdown is rendered server-side (`artifacts/markdown.ts`: escaped, no raw HTML, safe

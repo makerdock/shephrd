@@ -27,7 +27,14 @@ export const ARTIFACT_TOOL_HELP =
   'Publish a self-contained HTML page (or Markdown, rendered to HTML) that the user opens in the Shephrd app\'s in-app browser on the Mac and iPhone: a rich report, a visual plan, a comparison, a mockup, a dashboard. ' +
   'It must render with no network: inline the CSS, JS and images (data: URIs), or publish a folder with an index.html and its files. External fetches, CDNs, web fonts and forms are blocked. ' +
   'Give `path` (an .html/.htm/.md file or a folder, inside your checkout) or `content`. Shephrd copies it, so it outlives your worktree. ' +
-  'Returns its id (art-…): write the id in your reply and the app shows a chip that opens it. Republish with `id` to update it.';
+  'Returns its id (art-…): write the id in your reply and the app shows a chip that opens it. Republish with `id` to update it. ' +
+  'Pass `suggestedActions` too: the viewer shows them as quick-action buttons.';
+
+/** The `suggestedActions` description, for the plugin's tools and the headless Workspace agent's. */
+export const ARTIFACT_ACTIONS_HELP =
+  'Quick-action buttons for the viewer\'s bar: 2–4 `{label, prompt}` specific to this artifact, the next steps its reader would most likely want. ' +
+  'label: 2–5 words, imperative, ≤ 40 characters ("Ask to split T3", "Turn this into tickets", "Try a dark variant"). prompt: what you are asked to do when the user taps it, in their voice, naming the specific item (≤ 600 characters). ' +
+  'Tapping one sends its prompt to you (or the Workspace agent once your Session is gone), citing the artifact. For a plan, skip plain approve / request changes: its card already has them. Omit this and Shephrd suggests some itself.';
 
 /** The policy every artifact response carries. `'self'` is the artifact's own files (the app viewers serve each artifact
  * from its own `shephrd-artifact://<id>/` origin, so there `'self'` is only that artifact). */

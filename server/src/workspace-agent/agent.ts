@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ARTIFACT_TOOL_HELP, publishAndAnnounce, publishReply, tempRoots } from '../artifacts/routes.ts';
+import { ARTIFACT_ACTIONS_HELP, ARTIFACT_TOOL_HELP, publishAndAnnounce, publishReply, tempRoots } from '../artifacts/routes.ts';
 import { compactArtifact, listArtifacts } from '../artifacts/store.ts';
 import { createSdkMcpServer, query, tool, type CanUseTool, type Query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
@@ -728,6 +728,11 @@ export class WorkspaceAgent {
             kind: z.enum(['report', 'plan', 'mockup', 'dashboard', 'comparison', 'other']).optional(),
             summary: z.string().optional().describe('One line.'),
             id: z.string().optional().describe('Republish over this artifact (art-…).'),
+            suggestedActions: z
+              .array(z.object({ label: z.string(), prompt: z.string() }))
+              .max(4)
+              .optional()
+              .describe(ARTIFACT_ACTIONS_HELP),
           },
           async (a) => {
             try {

@@ -139,7 +139,11 @@ HTML artifacts (docs/API.md "Artifacts"), re-exported from `index.ts`: `Artifact
 `version`, `createdAt`, `updatedAt`, `path` = `/api/artifacts/<id>/`), `ArtifactKind` (`report`, `plan`, `mockup`,
 `dashboard`, `comparison`, `other`), `ArtifactFormat` (`html` | `markdown`), `PublishArtifactRequest` (the
 `publish_artifact` body: `path` or `content`, `title`, `kind?`, `format?`, `summary?`, `id?` to republish, `cwd?`) and
-`PublishArtifactResult`. `ShephrdEvent` gained `artifact` `{artifact}`. Swift mirrors (`Artifact`, `ArtifactKind`,
+`PublishArtifactResult`. `ShephrdEvent` gained `artifact` `{artifact}`. Quick actions (docs/API.md "Artifact quick
+actions"): `ArtifactAction` (`label`, `prompt`; on `Artifact.suggestedActions` and `PublishArtifactRequest.suggestedActions`),
+`ArtifactActionsSource` (`publisher` | `generated` | `none`), `ArtifactActions` (`GET /artifact-actions/:id`),
+`RunArtifactActionRequest` / `RunArtifactActionResult` (`POST`). Swift mirrors: the same names in `Wire.swift`
+(`ArtifactActionsSource.nothing` is the wire's `none`). Swift mirrors (`Artifact`, `ArtifactKind`,
 `ArtifactFormat`, `ServerEvent.artifact`) are in `mac/…/Models/Wire.swift`, also compiled into `mobile/`.
 
 Needs-you notifications (docs/API.md "Needs-you notifications"): `AttentionNotification` (`cardId`, `workspaceId`, `kind`,

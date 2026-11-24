@@ -34,6 +34,45 @@ export interface Artifact {
   updatedAt: number;
   /** Where the page is served, relative to the API origin: `/api/artifacts/<id>/`. */
   path: string;
+  /** Quick actions the publisher supplied for this version (absent when it gave none; the server then generates some). */
+  suggestedActions?: ArtifactAction[];
+}
+
+/**
+ * A quick action on an artifact: a button in the viewer's bar that sends `prompt` to the agent that owns the artifact
+ * (its Session, or the Workspace agent when there is none). Label: a few words ("Ask to split T3"). Prompt: what the
+ * agent is asked to do, in the user's voice.
+ */
+export interface ArtifactAction {
+  label: string;
+  prompt: string;
+}
+
+/** Where an artifact's actions came from: its publisher, a cheap model run over its text, or none (no model, or it failed). */
+export type ArtifactActionsSource = 'publisher' | 'generated' | 'none';
+
+/** `GET /artifact-actions/:id`: the quick actions for the artifact's current version (2–4, or none). */
+export interface ArtifactActions {
+  artifactId: string;
+  version: number;
+  source: ArtifactActionsSource;
+  actions: ArtifactAction[];
+}
+
+/** `POST /artifact-actions/:id`: run action `index` of version `version` (409 when the artifact has moved on). */
+export interface RunArtifactActionRequest {
+  index: number;
+  version: number;
+}
+
+export interface RunArtifactActionResult {
+  ok: true;
+  /** `session`: typed into the publishing Session's lead pane; `workspace-agent`: sent to the Workspace agent. */
+  sentTo: 'session' | 'workspace-agent';
+  /** The Session's tab id, or null for the Workspace agent. */
+  orchestratorId: string | null;
+  /** Who got it, for the app's toast. */
+  name: string;
 }
 
 /** `POST /api/mcp/artifacts` (the shephrd plugin's `publish_artifact`). Exactly one of `path` and `content`. */
@@ -51,6 +90,8 @@ export interface PublishArtifactRequest {
   id?: string;
   /** The agent's working directory, so a relative `path` resolves where the agent is (the plugin sends it). */
   cwd?: string;
+  /** 2–4 quick actions for the viewer's bar, specific to this artifact. Omit them and the server suggests some. */
+  suggestedActions?: ArtifactAction[];
 }
 
 export interface PublishArtifactResult {

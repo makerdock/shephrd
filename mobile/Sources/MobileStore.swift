@@ -264,6 +264,18 @@ final class MobileStore {
         if let a = artifact(id) { viewingArtifact = a } else { error = "No artifact \(id)" }
     }
 
+    /// The viewer's quick actions for an artifact's current version; empty on any failure (the bar then shows none).
+    func artifactActions(_ a: Artifact) async -> [ArtifactAction] {
+        guard let client, let r = try? await client.artifactActions(a.id), r.version == a.version else { return [] }
+        return r.actions
+    }
+
+    /// Runs one of them. Returns who got it ("Speed plan", "Workspace agent"), or throws with the Mac's reason.
+    func runArtifactAction(_ a: Artifact, index: Int) async throws -> String {
+        guard let client else { throw LanClient.Failure.http(0, "Not connected to your Mac.") }
+        return try await client.runArtifactAction(a.id, index: index, version: a.version).name
+    }
+
     /// A decision card's quick reply: sent to the Workspace agent as a chat message tagged with the card, and the card
     /// leaves the list now (the server drops it when the message lands).
     func quickReply(_ item: AttentionItem, optionIndex: Int) async {
