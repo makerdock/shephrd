@@ -1,0 +1,375 @@
+{
+  "ws-shephrd": {
+    "agent": {
+      "workspaceId": "ws-shephrd",
+      "sessionId": "wa-ws-shephrd",
+      "status": "waiting",
+      "queued": 0,
+      "error": null,
+      "lastActivityAt": 1794999880000,
+      "approval": {
+        "id": "appr-1",
+        "question": "Merge PR #426 (close preview summary) now that checks pass?",
+        "detail": "squash into main",
+        "options": [
+          {
+            "key": "y",
+            "label": "Merge it"
+          },
+          {
+            "key": "n",
+            "label": "Not yet"
+          }
+        ]
+      }
+    },
+    "paneId": "agent:ws-shephrd",
+    "content": {
+      "mode": "transcript",
+      "sessionId": "wa-ws-shephrd",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "text": "morning — what happened overnight?",
+          "ts": 1794994300000
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "text": "Quiet night, three things moved:\n\n- **SSE reconnect backoff** merged as #420; the phone no longer hammers the Mac after sleep.\n- **Close preview summary** finished both waves; #426 is open with checks passing.\n- **iOS BeforeAfter** is on wave 2 with two Workers.\n\nNothing failed.",
+          "ts": 1794994360000,
+          "tools": [
+            {
+              "name": "read_agent",
+              "state": "ok"
+            },
+            {
+              "name": "read_agent",
+              "state": "ok"
+            }
+          ]
+        },
+        {
+          "id": "m3",
+          "role": "user",
+          "text": "can the revoke session also kill the pairing code?",
+          "ts": 1794996400000
+        },
+        {
+          "id": "m4",
+          "role": "assistant",
+          "text": "It can. Today `POST /api/lan/devices/:id/revoke` only drops the token and ends that device's stream; the open code stays valid for its 5 minutes. The change is one line in the revoke handler:\n\n```ts\nif (pairing) cancelPairing('device revoked');\n```\n\nI've asked the Session to wait for your yes before it touches the Mac UI.",
+          "ts": 1794996520000,
+          "tools": [
+            {
+              "name": "message_project",
+              "state": "ok"
+            }
+          ]
+        },
+        {
+          "id": "m5",
+          "role": "user",
+          "text": "yes, cancel it. and give me the whole picture",
+          "ts": 1794999520000
+        },
+        {
+          "id": "m6",
+          "role": "assistant",
+          "text": "Here's where **shephrd** stands:\n\n```ui\n[{\"type\":\"Card\",\"props\":{\"title\":\"shephrd · right now\",\"subtitle\":\"7 open Sessions, 2 waiting on you\",\"tone\":\"info\"},\"children\":[{\"type\":\"Row\",\"props\":{},\"children\":[{\"type\":\"Stat\",\"props\":{\"label\":\"Needs you\",\"value\":2,\"tone\":\"warning\"}},{\"type\":\"Stat\",\"props\":{\"label\":\"Working\",\"value\":3,\"tone\":\"info\",\"detail\":\"3 Workers\"}},{\"type\":\"Stat\",\"props\":{\"label\":\"Merged today\",\"value\":5,\"tone\":\"success\",\"delta\":\"+2\"}}]},{\"type\":\"StatusList\",\"props\":{\"title\":\"Waiting on you\",\"items\":[{\"text\":\"Revoking a phone ends its pairing\",\"status\":\"pending\",\"detail\":\"Cancel the open code on revoke?\"},{\"text\":\"Reminders in the Workspace timezone\",\"status\":\"warning\",\"detail\":\"UTC or Europe/Berlin for the stand-up?\"},{\"text\":\"SSE reconnect backoff\",\"status\":\"done\",\"detail\":\"#420 merged\"}]}}]},{\"type\":\"Table\",\"props\":{\"title\":\"Sessions\",\"columns\":[{\"key\":\"session\",\"label\":\"Session\"},{\"key\":\"phase\",\"label\":\"Phase\",\"kind\":\"status\"},{\"key\":\"todos\",\"label\":\"Todos\",\"kind\":\"number\",\"align\":\"trailing\"},{\"key\":\"pr\",\"label\":\"PR\",\"kind\":\"tags\"}],\"rows\":[{\"cells\":{\"session\":\"BeforeAfter on iOS\",\"phase\":\"running\",\"todos\":\"1/5\",\"pr\":[\"#421\",\"#427\"]}},{\"cells\":{\"session\":\"Playbook undo panel\",\"phase\":\"running\",\"todos\":\"0/3\",\"pr\":[\"#424\"]}},{\"cells\":{\"session\":\"Health check fix\",\"phase\":\"running\",\"todos\":\"1/2\",\"pr\":[]}},{\"cells\":{\"session\":\"Close preview summary\",\"phase\":\"done\",\"todos\":\"4/4\",\"pr\":[\"#415\",\"#426\"]},\"mark\":\"changed\",\"changed\":[\"phase\"]}],\"note\":\"Sorted by last activity\"}},{\"type\":\"Callout\",\"props\":{\"tone\":\"warning\",\"title\":\"One approval left\",\"text\":\"#426 has passing checks and needs **one approval** before I can merge it.\"}},{\"type\":\"PRRef\",\"props\":{\"url\":\"https://github.com/shephrd-app/shephrd/pull/426\",\"title\":\"sessions: two-line close summary from the cheap model\",\"state\":\"open\",\"additions\":164,\"deletions\":18}}]\n```\n\nWant me to merge #426 once it's approved?",
+          "ts": 1794999580000,
+          "rich": [
+            {
+              "kind": "markdown",
+              "text": "Here's where **shephrd** stands:"
+            },
+            {
+              "kind": "ui",
+              "nodes": [
+                {
+                  "type": "Card",
+                  "props": {
+                    "title": "shephrd · right now",
+                    "subtitle": "7 open Sessions, 2 waiting on you",
+                    "tone": "info"
+                  },
+                  "children": [
+                    {
+                      "type": "Row",
+                      "props": {},
+                      "children": [
+                        {
+                          "type": "Stat",
+                          "props": {
+                            "label": "Needs you",
+                            "value": 2,
+                            "tone": "warning"
+                          }
+                        },
+                        {
+                          "type": "Stat",
+                          "props": {
+                            "label": "Working",
+                            "value": 3,
+                            "tone": "info",
+                            "detail": "3 Workers"
+                          }
+                        },
+                        {
+                          "type": "Stat",
+                          "props": {
+                            "label": "Merged today",
+                            "value": 5,
+                            "tone": "success",
+                            "delta": "+2"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "type": "StatusList",
+                      "props": {
+                        "title": "Waiting on you",
+                        "items": [
+                          {
+                            "text": "Revoking a phone ends its pairing",
+                            "status": "pending",
+                            "detail": "Cancel the open code on revoke?"
+                          },
+                          {
+                            "text": "Reminders in the Workspace timezone",
+                            "status": "warning",
+                            "detail": "UTC or Europe/Berlin for the stand-up?"
+                          },
+                          {
+                            "text": "SSE reconnect backoff",
+                            "status": "done",
+                            "detail": "#420 merged"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "Table",
+                  "props": {
+                    "title": "Sessions",
+                    "columns": [
+                      {
+                        "key": "session",
+                        "label": "Session"
+                      },
+                      {
+                        "key": "phase",
+                        "label": "Phase",
+                        "kind": "status"
+                      },
+                      {
+                        "key": "todos",
+                        "label": "Todos",
+                        "kind": "number",
+                        "align": "trailing"
+                      },
+                      {
+                        "key": "pr",
+                        "label": "PR",
+                        "kind": "tags"
+                      }
+                    ],
+                    "rows": [
+                      {
+                        "cells": {
+                          "session": "BeforeAfter on iOS",
+                          "phase": "running",
+                          "todos": "1/5",
+                          "pr": [
+                            "#421",
+                            "#427"
+                          ]
+                        }
+                      },
+                      {
+                        "cells": {
+                          "session": "Playbook undo panel",
+                          "phase": "running",
+                          "todos": "0/3",
+                          "pr": [
+                            "#424"
+                          ]
+                        }
+                      },
+                      {
+                        "cells": {
+                          "session": "Health check fix",
+                          "phase": "running",
+                          "todos": "1/2",
+                          "pr": []
+                        }
+                      },
+                      {
+                        "cells": {
+                          "session": "Close preview summary",
+                          "phase": "done",
+                          "todos": "4/4",
+                          "pr": [
+                            "#415",
+                            "#426"
+                          ]
+                        },
+                        "mark": "changed",
+                        "changed": [
+                          "phase"
+                        ]
+                      }
+                    ],
+                    "note": "Sorted by last activity"
+                  }
+                },
+                {
+                  "type": "Callout",
+                  "props": {
+                    "tone": "warning",
+                    "title": "One approval left",
+                    "text": "#426 has passing checks and needs **one approval** before I can merge it."
+                  }
+                },
+                {
+                  "type": "PRRef",
+                  "props": {
+                    "url": "https://github.com/shephrd-app/shephrd/pull/426",
+                    "title": "sessions: two-line close summary from the cheap model",
+                    "state": "open",
+                    "additions": 164,
+                    "deletions": 18
+                  }
+                }
+              ],
+              "source": "block"
+            },
+            {
+              "kind": "markdown",
+              "text": "Want me to merge #426 once it's approved?"
+            }
+          ],
+          "prUrl": "https://github.com/shephrd-app/shephrd/pull/426"
+        },
+        {
+          "id": "m7",
+          "role": "user",
+          "text": "what is the reminders session stuck on?",
+          "ts": 1794999760000
+        },
+        {
+          "id": "m8",
+          "role": "assistant",
+          "text": "It needs a call on the **stand-up reminder** (`0 10 * * 1-5`):\n\n- Keep it in **UTC**: it fires at 11:00 in Berlin through winter.\n- Move it to **Europe/Berlin**: always 10:00 local, but it fires an hour earlier for anyone reading in UTC.\n\nI'd move it. Say the word and I'll tell the Session.",
+          "ts": 1794999820000,
+          "tools": [
+            {
+              "name": "read_agent",
+              "state": "ok"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "ws-capacitr": {
+    "agent": {
+      "workspaceId": "ws-capacitr",
+      "sessionId": "wa-ws-capacitr",
+      "status": "idle",
+      "queued": 0,
+      "error": null,
+      "lastActivityAt": 1794999460000
+    },
+    "paneId": "agent:ws-capacitr",
+    "content": {
+      "mode": "transcript",
+      "sessionId": "wa-ws-capacitr",
+      "messages": [
+        {
+          "id": "c1",
+          "role": "user",
+          "text": "how is the annual checkout going?",
+          "ts": 1794998800000
+        },
+        {
+          "id": "c2",
+          "role": "assistant",
+          "text": "Prices and the webhook are merged (#88, #89). The Session is blocked on proration:\n\n- **Credit** the unused month when someone upgrades mid-cycle, or\n- **Defer** annual until their next renewal.\n\nCrediting is what Stripe does by default.",
+          "ts": 1794998860000
+        }
+      ]
+    }
+  },
+  "ws-sidequest": {
+    "agent": {
+      "workspaceId": "ws-sidequest",
+      "sessionId": "wa-ws-sidequest",
+      "status": "working",
+      "queued": 0,
+      "error": null,
+      "lastActivityAt": 1794999940000
+    },
+    "paneId": "agent:ws-sidequest",
+    "content": {
+      "mode": "transcript",
+      "sessionId": "wa-ws-sidequest",
+      "messages": [
+        {
+          "id": "q1",
+          "role": "user",
+          "text": "start offline tiles, keep the cache under 200 MB",
+          "ts": 1794997600000
+        },
+        {
+          "id": "q2",
+          "role": "assistant",
+          "text": "Started **Offline map tiles** with an LRU cap of `200 MB`. I'll report when the tile store lands.",
+          "ts": 1794997660000,
+          "tools": [
+            {
+              "name": "start_project",
+              "state": "ok"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "ws-moneta": {
+    "agent": {
+      "workspaceId": "ws-moneta",
+      "sessionId": "wa-ws-moneta",
+      "status": "idle",
+      "queued": 0,
+      "error": null,
+      "lastActivityAt": 1794982000000
+    },
+    "paneId": "agent:ws-moneta",
+    "content": {
+      "mode": "transcript",
+      "sessionId": "wa-ws-moneta",
+      "messages": []
+    }
+  },
+  "ws-atlas": {
+    "agent": {
+      "workspaceId": "ws-atlas",
+      "sessionId": "wa-ws-atlas",
+      "status": "idle",
+      "queued": 0,
+      "error": null,
+      "lastActivityAt": 1794906400000
+    },
+    "paneId": "agent:ws-atlas",
+    "content": {
+      "mode": "transcript",
+      "sessionId": "wa-ws-atlas",
+      "messages": []
+    }
+  }
+}

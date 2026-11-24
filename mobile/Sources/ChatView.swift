@@ -15,29 +15,39 @@ struct ChatView: View {
         let pending = store.sending[workspaceId] ?? []
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     if all.count > shown.count {
-                        Button("Show earlier messages") { limit += 60 }.font(.footnote).frame(maxWidth: .infinity)
+                        Button("Show earlier messages") { limit += 60 }.font(.footnote.weight(.semibold)).tint(Theme.accent).frame(maxWidth: .infinity)
                     }
                     if store.chats[workspaceId] == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                     } else if all.isEmpty && pending.isEmpty {
                         Text("No messages yet. Say what you want done; the Workspace agent starts a Session for it.")
-                            .font(.callout).foregroundStyle(.secondary).padding(.top, 40)
+                            .font(.callout).foregroundStyle(Theme.text2).padding(.top, 40)
                     }
                     ForEach(shown) { m in MessageView(message: m).id(m.id) }
                     ForEach(Array(pending.enumerated()), id: \.offset) { _, text in
                         UserBubble(text: text, pending: true)
                     }
                     if let a = store.agents[workspaceId], a.status == .working {
-                        HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Working…").font(.caption).foregroundStyle(.secondary) }
+                        HStack(spacing: 8) {
+                            AppMarkTile(size: 20)
+                            ProgressView().controlSize(.small)
+                            Text("Working…").font(.footnote).foregroundStyle(Theme.text2)
+                        }
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, Theme.Space.margin)
                 .padding(.vertical, 10)
             }
+            .background(Theme.bg)
+            // Drag the transcript down to put the keyboard away, or tap it (buttons in it still work: the tap is
+            // simultaneous, not exclusive).
             .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(TapGesture().onEnded { focused = false })
+            // The keyboard takes the bottom of the transcript: keep the newest message in sight above the composer.
+            .keepsVisible(focused ? "bottom" : nil, in: proxy, anchor: .bottom)
             .onChange(of: shown.last?.id) { proxy.scrollTo("bottom", anchor: .bottom) }
             .onChange(of: pending.count) { proxy.scrollTo("bottom", anchor: .bottom) }
             .task {
@@ -49,24 +59,36 @@ struct ChatView: View {
         // Title, live badge and the agent's status live on the project page (`ProjectPage`), which embeds this view.
     }
 
+    /// A 44pt capsule with the send button inside it: grey and disabled while empty, the accent once there's text.
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message the Workspace agent", text: $draft, axis: .vertical)
+        let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(alignment: .bottom, spacing: 8) {
+            TextField("", text: $draft, prompt: Text("Message the Workspace agent").foregroundStyle(Theme.text3), axis: .vertical)
+                .font(.callout)
                 .lineLimit(1...6)
                 .focused($focused)
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+                .padding(.vertical, 11)
             Button {
                 let text = draft
                 draft = ""
                 Task { await store.send(workspaceId, text: text) }
             } label: {
-                Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 17, weight: .heavy))
+                    .foregroundStyle(empty ? Theme.text3 : Theme.onAccent)
+                    .frame(width: 36, height: 36)
+                    .background(empty ? Theme.surface3 : Theme.accent, in: Circle())
             }
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(empty)
+            .accessibilityLabel("Send")
+            .padding(.bottom, 4)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(.bar)
+        .padding(.leading, 16).padding(.trailing, 4)
+        .frame(minHeight: 44)
+        .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
+        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
+        .background(Theme.bg)
     }
 }
 
@@ -74,10 +96,19 @@ struct MessageView: View {
     let message: ChatMessage
 
     var body: some View {
-        if message.role == .user {
+        if message.role == .user, ReportRow.isReport(message.text) {
+            ReportRow(message: message)
+        } else if message.role == .user {
             UserBubble(text: message.text, pending: false)
         } else {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
+                // Agent replies aren't bubbles: full-width text under a byline with the app mark.
+                HStack(spacing: 8) {
+                    AppMarkTile(size: 20)
+                    Text("Workspace agent").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
+                    Text(Date(timeIntervalSince1970: message.ts / 1000), style: .time).font(.footnote).foregroundStyle(Theme.text3)
+                }
+                .accessibilityElement(children: .combine)
                 if let rich = message.rich, !rich.isEmpty {
                     ForEach(Array(rich.enumerated()), id: \.offset) { _, seg in SegmentView(segment: seg) }
                 } else {
@@ -85,7 +116,7 @@ struct MessageView: View {
                 }
                 if let tools = message.tools, !tools.isEmpty {
                     Text(tools.map { $0.name }.joined(separator: " · "))
-                        .font(.caption2.monospaced()).foregroundStyle(.tertiary).lineLimit(2)
+                        .font(.caption2.monospaced()).foregroundStyle(Theme.text3).lineLimit(2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -98,12 +129,58 @@ struct UserBubble: View {
     let pending: Bool
     var body: some View {
         HStack {
-            Spacer(minLength: 40)
+            Spacer(minLength: 56)
             Text(MarkdownText.inline(text))
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(Palette.accent.opacity(pending ? 0.4 : 0.85), in: RoundedRectangle(cornerRadius: 16))
-                .foregroundStyle(.white)
+                .font(.callout)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(Theme.bubble, in: UnevenRoundedRectangle(
+                    topLeadingRadius: Theme.Radius.bubble, bottomLeadingRadius: Theme.Radius.bubble,
+                    bottomTrailingRadius: Theme.Radius.bubbleTail, topTrailingRadius: Theme.Radius.bubble, style: .continuous))
+                .foregroundStyle(Theme.onBubble)
+                .opacity(pending ? 0.55 : 1)
         }
+    }
+}
+
+/// A `[report]` (or `[from …]`) message the server wrote into the chat, folded to one 36pt row; tap to read it all.
+struct ReportRow: View {
+    let message: ChatMessage
+    @State private var open = false
+
+    static func isReport(_ text: String) -> Bool {
+        text.hasPrefix("[report]") || text.hasPrefix("[from ")
+    }
+
+    /// The first line without its `[…]` tag.
+    private var headline: String {
+        var t = message.text
+        if let end = t.firstIndex(of: "]") { t = String(t[t.index(after: end)...]) }
+        return t.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n").first ?? ""
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.snappy) { open.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.turn.down.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
+                    Text(headline).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(Date(timeIntervalSince1970: message.ts / 1000), style: .time).font(.footnote).foregroundStyle(Theme.text3)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(open ? "Folds the report" : "Shows the whole report")
+            if open {
+                MarkdownText(text: message.text)
+                    .padding(.horizontal, 12).padding(.bottom, 10)
+            }
+        }
+        .background(Theme.surface1, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
     }
 }
 
@@ -117,13 +194,13 @@ struct MarkdownText: View {
                 switch b {
                 case .code(let code):
                     ScrollView(.horizontal, showsIndicators: false) {
-                        Text(code).font(.caption.monospaced()).padding(8)
+                        Text(code).font(.caption.monospaced()).foregroundStyle(Theme.text).padding(10)
                     }
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+                    .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 case .heading(let t):
-                    Text(Self.inline(t)).font(.headline)
+                    Text(Self.inline(t)).font(.headline).foregroundStyle(Theme.text)
                 case .paragraph(let t):
-                    Text(Self.inline(t)).font(.callout)
+                    Text(Self.inline(t)).font(.callout).lineSpacing(4).foregroundStyle(Theme.text)
                 }
             }
         }
@@ -192,49 +269,53 @@ struct NodeView: View {
                 if let t = p.title { Text(t).font(.subheadline.bold()) }
                 MarkdownText(text: p.text)
             }
-            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-            .background(tone(p.tone).opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(alignment: .leading) { Rectangle().fill(tone(p.tone)).frame(width: 3) }
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(tone(p.tone).opacity(0.12), in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(tone(p.tone).opacity(0.28), lineWidth: 1))
         case .keyValue(let p):
             card(p.title) {
                 ForEach(Array(p.items.enumerated()), id: \.offset) { _, i in
                     HStack(alignment: .top) {
-                        Text(i.key).foregroundStyle(.secondary)
+                        Text(i.key).foregroundStyle(Theme.text2)
                         Spacer()
-                        Text(i.value?.text ?? "").multilineTextAlignment(.trailing).foregroundStyle(i.tone.map(tone) ?? .primary)
-                    }.font(.caption)
+                        Text(i.value?.text ?? "").multilineTextAlignment(.trailing).foregroundStyle(i.tone.map(tone) ?? Theme.text)
+                    }.font(.subheadline)
                 }
             }
         case .stat(let p):
             card(nil) {
-                Text(p.label).font(.caption).foregroundStyle(.secondary)
-                Text(p.value.text + (p.unit.map { " \($0)" } ?? "")).font(.title2.bold())
-                if let d = p.detail ?? p.delta { Text(d).font(.caption).foregroundStyle(.secondary) }
+                Text(p.label).font(.caption).foregroundStyle(Theme.text2)
+                Text(p.value.text + (p.unit.map { " \($0)" } ?? "")).font(.title2.bold()).foregroundStyle(Theme.text)
+                if let d = p.detail ?? p.delta { Text(d).font(.caption).foregroundStyle(Theme.text2) }
             }
         case .statusList(let p):
             card(p.title) {
-                ForEach(Array(p.items.enumerated()), id: \.offset) { _, i in
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: statusIcon(i.status)).foregroundStyle(statusColor(i.status))
-                        VStack(alignment: .leading) {
-                            Text(i.text).font(.caption)
-                            if let d = i.detail { Text(d).font(.caption2).foregroundStyle(.secondary) }
+                ForEach(Array(p.items.enumerated()), id: \.offset) { n, i in
+                    if n > 0 { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
+                    HStack(alignment: .center, spacing: 12) {
+                        Circle().fill(statusColor(i.status)).frame(width: 8, height: 8)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(i.text).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                            if let d = i.detail { Text(d).font(.footnote).foregroundStyle(Theme.text2) }
                         }
+                        Spacer(minLength: 8)
+                        Pill(text: statusWord(i.status), color: statusColor(i.status))
                     }
+                    .frame(minHeight: 44)
                 }
             }
         case .table(let p):
             TableNode(props: p)
         case .beforeAfter(let p):
             card(p.title) {
-                if let t = p.before.table { Text(p.before.label ?? "Before").font(.caption.bold()); TableNode(props: t) }
-                if let t = p.after.table { Text(p.after.label ?? "After").font(.caption.bold()); TableNode(props: t) }
+                if let t = p.before.table { Text(p.before.label ?? "Before").font(.caption.weight(.semibold)).foregroundStyle(Theme.text2); TableNode(props: t) }
+                if let t = p.after.table { Text(p.after.label ?? "After").font(.caption.weight(.semibold)).foregroundStyle(Theme.text2); TableNode(props: t) }
             }
         case .code(let p):
             MarkdownText(text: "```\n\(p.code)\n```")
         case .card(let p, let children):
             card(p.title) {
-                if let s = p.subtitle { Text(s).font(.caption).foregroundStyle(.secondary) }
+                if let s = p.subtitle { Text(s).font(.footnote).foregroundStyle(Theme.text2) }
                 ForEach(Array(children.enumerated()), id: \.offset) { _, c in NodeView(node: c) }
             }
         case .row(let children):
@@ -244,33 +325,41 @@ struct NodeView: View {
         case .prRef(let p):
             if let url = URL(string: p.url) {
                 Link(destination: url) {
-                    Label(p.title ?? p.url, systemImage: "arrow.triangle.pull").font(.caption)
+                    Pill(text: p.title ?? p.url, color: Theme.review, systemImage: "arrow.triangle.pull")
                 }
             }
         case .sessionRef(let p):
-            Label(p.name + (p.status.map { " · \($0)" } ?? ""), systemImage: "rectangle.stack").font(.caption)
+            HStack(spacing: 10) {
+                Circle().fill(Theme.working).frame(width: 8, height: 8)
+                Text(p.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Spacer(minLength: 8)
+                if let s = p.status { Text(s).font(.footnote).foregroundStyle(Theme.text2) }
+            }
+            .padding(.leading, 14).padding(.trailing, 12)
+            .frame(minHeight: 44)
+            .card(radius: Theme.Radius.row)
         case .unknown(_, let raw):
-            Text(raw).font(.caption2.monospaced()).foregroundStyle(.secondary)
+            Text(raw).font(.caption2.monospaced()).foregroundStyle(Theme.text3)
         }
     }
 
     @ViewBuilder
     private func card<C: View>(_ title: String?, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let title { Text(title).font(.subheadline.bold()) }
+        VStack(alignment: .leading, spacing: 8) {
+            if let title { Text(title).font(.headline).foregroundStyle(Theme.text) }
             content()
         }
-        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .card()
     }
 
     private func tone(_ t: UiTone) -> Color {
         switch t {
-        case .success: return Palette.ok
-        case .warning: return Palette.warning
-        case .error: return Palette.destructive
-        case .info: return Palette.accent
-        default: return .secondary
+        case .success: return Theme.done
+        case .warning: return Theme.needs
+        case .error: return Theme.destructive
+        case .info: return Theme.working
+        default: return Theme.text2
         }
     }
 
@@ -286,11 +375,25 @@ struct NodeView: View {
 
     private func statusColor(_ s: UiStatus) -> Color {
         switch s {
-        case .done: return Palette.ok
-        case .running, .pending: return Palette.accent
-        case .warning: return Palette.warning
-        case .error: return Palette.destructive
-        default: return .secondary
+        case .done: return Theme.done
+        case .running, .pending: return Theme.working
+        case .warning: return Theme.needs
+        case .error: return Theme.destructive
+        default: return Theme.idle
+        }
+    }
+
+    private func statusWord(_ s: UiStatus) -> String {
+        switch s {
+        case .done: return "Done"
+        case .running: return "Running"
+        case .pending: return "Pending"
+        case .warning: return "Warning"
+        case .error: return "Error"
+        case .skipped: return "Skipped"
+        case .todo: return "To do"
+        case .unconfirmed: return "Unconfirmed"
+        case .info: return "Info"
         }
     }
 }
@@ -300,23 +403,23 @@ struct TableNode: View {
     let props: UiTableProps
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let t = props.title { Text(t).font(.subheadline.bold()) }
+            if let t = props.title { Text(t).font(.headline).foregroundStyle(Theme.text) }
             ScrollView(.horizontal, showsIndicators: false) {
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
                     GridRow {
-                        ForEach(props.columns, id: \.key) { c in Text(c.label ?? c.key).font(.caption2.bold()).foregroundStyle(.secondary) }
+                        ForEach(props.columns, id: \.key) { c in Text(c.label ?? c.key).font(.caption.weight(.semibold)).foregroundStyle(Theme.text3) }
                     }
-                    Divider()
+                    Rectangle().fill(Theme.line).frame(height: Theme.hairline)
                     ForEach(Array(props.rows.enumerated()), id: \.offset) { _, r in
                         GridRow {
-                            ForEach(props.columns, id: \.key) { c in Text(r.cells[c.key]?.text ?? "").font(.caption) }
+                            ForEach(props.columns, id: \.key) { c in Text(r.cells[c.key]?.text ?? "").font(.subheadline).foregroundStyle(Theme.text) }
                         }
                     }
                 }
-                .padding(10)
+                .padding(14)
             }
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
-            if let n = props.note { Text(n).font(.caption2).foregroundStyle(.secondary) }
+            .card()
+            if let n = props.note { Text(n).font(.footnote).foregroundStyle(Theme.text2) }
         }
     }
 }

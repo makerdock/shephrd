@@ -9,7 +9,7 @@ struct ShephrdMobileApp: App {
             RootView()
                 .environment(store)
                 .preferredColorScheme(.dark)
-                .tint(Palette.accent)
+                .tint(Theme.accent)
                 .onOpenURL { store.open($0) }
         }
     }
@@ -27,10 +27,4 @@ struct RootView: View {
     }
 }
 
-enum Palette {
-    static let accent = Color(red: 0x3B / 255, green: 0x82 / 255, blue: 0xF6 / 255)
-    static let ok = Color(red: 0x34 / 255, green: 0xD3 / 255, blue: 0x99 / 255)
-    static let warning = Color(red: 0xF5 / 255, green: 0x9E / 255, blue: 0x0B / 255)
-    static let destructive = Color(red: 1, green: 0x64 / 255, blue: 0x67 / 255)
-    static let merged = Color(red: 0xA3 / 255, green: 0x71 / 255, blue: 0xF7 / 255)
-}
+// `Palette` (the older colour names) now lives in Theme.swift, mapped onto the redesign's tokens.

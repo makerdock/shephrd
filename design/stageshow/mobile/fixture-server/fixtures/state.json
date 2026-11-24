@@ -1,0 +1,1605 @@
+{
+  "herdrConnected": true,
+  "herdrVersion": "0.9.4",
+  "updatedAt": 1795000000000,
+  "workspaces": [
+    {
+      "id": "ws-shephrd",
+      "name": "shephrd",
+      "root": "~/code/shephrd",
+      "orchestrators": [
+        {
+          "id": "o-shephrd-revoke",
+          "workspaceId": "ws-shephrd",
+          "name": "Revoking a phone ends its pairing",
+          "leadPaneId": "p10",
+          "agents": [
+            {
+              "paneId": "p10",
+              "tabId": "t11",
+              "workspaceId": "ws-shephrd",
+              "kind": "claude",
+              "name": "Revoking a phone ends its pairing",
+              "status": "blocked",
+              "cwd": "~/code/shephrd/.worktrees/feat/lan-revoke-ends-pairing",
+              "hasTranscript": true,
+              "lastActivityAt": 1794999640000
+            }
+          ],
+          "status": "blocked",
+          "lastActivityAt": 1794999640000,
+          "spawned": [],
+          "needsYou": true,
+          "verdict": {
+            "orchestratorId": "o-shephrd-revoke",
+            "verdict": "needs-you",
+            "confidence": 0.92,
+            "fact": "Should revoking a phone also cancel the open pairing code?",
+            "checkedAt": 1794999700000
+          },
+          "level": "project",
+          "plan": {
+            "orchestratorId": "o-shephrd-revoke",
+            "workspaceId": "ws-shephrd",
+            "title": "Revoking a phone ends its pairing",
+            "status": "running",
+            "branch": "feat/lan-revoke-ends-pairing",
+            "waves": [
+              {
+                "n": 1,
+                "summary": "Server: revoke closes the device stream",
+                "status": "merged",
+                "completedAt": 1794992800000,
+                "todos": [
+                  {
+                    "id": "t1",
+                    "title": "Close the SSE stream on revoke",
+                    "status": "merged",
+                    "pr": 418,
+                    "assignee": "worker-1",
+                    "completedAt": 1794992800000
+                  },
+                  {
+                    "id": "t2",
+                    "title": "Test: revoked token gets 401 mid-stream",
+                    "status": "merged",
+                    "pr": 418,
+                    "completedAt": 1794992800000
+                  }
+                ]
+              },
+              {
+                "n": 2,
+                "summary": "Pairing code lifecycle",
+                "status": "running",
+                "todos": [
+                  {
+                    "id": "t3",
+                    "title": "Cancel the open pairing code on revoke",
+                    "status": "blocked",
+                    "detail": "Waiting on your call: is that the behaviour you want?",
+                    "meta": "asked 6m ago"
+                  },
+                  {
+                    "id": "t4",
+                    "title": "Mac Settings: show \"code cancelled\" state",
+                    "status": "queued",
+                    "tag": "mac"
+                  }
+                ]
+              }
+            ],
+            "pullRequests": [
+              {
+                "number": 418,
+                "title": "lan: revoke closes the device event stream",
+                "url": "https://github.com/shephrd-app/shephrd/pull/418",
+                "state": "merged",
+                "additions": 86,
+                "deletions": 12
+              }
+            ],
+            "finalPr": null,
+            "startedAt": 1794978400000,
+            "updatedAt": 1794999760000
+          },
+          "session": {
+            "herdrWorkspaceId": "ws-shephrd",
+            "branch": "feat/lan-revoke-ends-pairing",
+            "path": "~/code/shephrd/.worktrees/feat/lan-revoke-ends-pairing",
+            "inTab": true,
+            "kind": "feature"
+          },
+          "phase": "needs-you",
+          "completedAt": null,
+          "archivedAt": null,
+          "progress": {
+            "done": 2,
+            "total": 4
+          }
+        },
+        {
+          "id": "o-shephrd-cron",
+          "workspaceId": "ws-shephrd",
+          "name": "Reminders in the Workspace timezone",
+          "leadPaneId": "p11",
+          "agents": [
+            {
+              "paneId": "p11",
+              "tabId": "t12",
+              "workspaceId": "ws-shephrd",
+              "kind": "claude",
+              "name": "Reminders in the Workspace timezone",
+              "status": "blocked",
+              "cwd": "~/code/shephrd/.worktrees/feat/reminder-cron-tz",
+              "hasTranscript": true,
+              "lastActivityAt": 1794999160000
+            }
+          ],
+          "status": "blocked",
+          "lastActivityAt": 1794999160000,
+          "spawned": [],
+          "needsYou": true,
+          "verdict": {
+            "orchestratorId": "o-shephrd-cron",
+            "verdict": "needs-you",
+            "confidence": 0.88,
+            "fact": "Keep the 10:00 stand-up reminder in UTC, or move it to Europe/Berlin?",
+            "checkedAt": 1794999280000
+          },
+          "level": "project",
+          "plan": {
+            "orchestratorId": "o-shephrd-cron",
+            "workspaceId": "ws-shephrd",
+            "title": "Reminders: cron schedules in the Workspace timezone",
+            "status": "running",
+            "branch": "feat/reminder-cron-tz",
+            "waves": [
+              {
+                "n": 1,
+                "summary": "Parse and store the timezone",
+                "status": "merged",
+                "completedAt": 1794982000000,
+                "todos": [
+                  {
+                    "id": "t1",
+                    "title": "Read IANA timezone from settings",
+                    "status": "merged",
+                    "pr": 409,
+                    "completedAt": 1794982000000
+                  },
+                  {
+                    "id": "t2",
+                    "title": "Migrate existing reminders (UTC → stored tz)",
+                    "status": "blocked",
+                    "detail": "Two reminders would shift by an hour."
+                  }
+                ]
+              },
+              {
+                "n": 2,
+                "summary": "Scheduler + UI",
+                "status": "queued",
+                "todos": [
+                  {
+                    "id": "t3",
+                    "title": "Next-fire preview in the Scheduled section",
+                    "status": "queued",
+                    "tag": "mac"
+                  },
+                  {
+                    "id": "t4",
+                    "title": "Catch-up: fire once after downtime",
+                    "status": "queued"
+                  }
+                ]
+              }
+            ],
+            "pullRequests": [
+              {
+                "number": 409,
+                "title": "reminders: store the IANA timezone per Workspace",
+                "url": "https://github.com/shephrd-app/shephrd/pull/409",
+                "state": "merged",
+                "additions": 140,
+                "deletions": 31
+              }
+            ],
+            "finalPr": null,
+            "startedAt": 1794978400000,
+            "updatedAt": 1794999760000
+          },
+          "session": {
+            "herdrWorkspaceId": "ws-shephrd",
+            "branch": "feat/reminder-cron-tz",
+            "path": "~/code/shephrd/.worktrees/feat/reminder-cron-tz",
+            "inTab": true,
+            "kind": "feature"
+          },
+          "phase": "needs-you",
+          "completedAt": null,
+          "archivedAt": null,
+          "progress": {
+            "done": 1,
+            "total": 4
+          }
+        },
+        {
+          "id": "o-shephrd-beforeafter",
+          "workspaceId": "ws-shephrd",
+          "name": "iOS: BeforeAfter rich blocks",
+          "leadPaneId": "p14",
+          "agents": [
+            {
+              "paneId": "p14",
+              "tabId": "t15",
+              "workspaceId": "ws-shephrd",
+              "kind": "claude",
+              "name": "iOS: BeforeAfter rich blocks",
+              "status": "working",
+              "cwd": "~/code/shephrd/.worktrees/feat/ios-before-after",
+              "hasTranscript": true,
+              "lastActivityAt": 1794999940000
+            }
+          ],
+          "status": "working",
+          "lastActivityAt": 1794999940000,
+          "spawned": [
+            {
+              "paneId": "p12",
+              "workspaceId": "ws-shephrd",
+              "kind": "claude",
+              "role": "task",
+              "status": "working",
+              "topic": "Stacked cards under 400pt"
+            },
+            {
+              "paneId": "p13",
+              "workspaceId": "ws-shephrd",
+              "kind": "claude",
+              "role": "task",
+              "status": "working",
+              "topic": "Row marks"
+            }
+          ],
+          "needsYou": false,
+          "verdict": {
+            "orchestratorId": "o-shephrd-beforeafter",
+            "verdict": "progressing",
+            "confidence": 0.9,
+            "fact": "Two Workers on wave 2.",
+            "checkedAt": 1794999520000
+          },
+          "level": "project",
+          "plan": {
+            "orchestratorId": "o-shephrd-beforeafter",
+            "workspaceId": "ws-shephrd",
+            "title": "iOS: render BeforeAfter rich blocks",
+            "status": "running",
+            "branch": "feat/ios-before-after",
+            "waves": [
+              {
+                "n": 1,
+                "summary": "Shared rendering",
+                "status": "merged",
+                "completedAt": 1794989200000,
+                "todos": [
+                  {
+                    "id": "t1",
+                    "title": "Extract row diff colours into Palette",
+                    "status": "merged",
+                    "pr": 421,
+                    "completedAt": 1794989200000
+                  }
+                ]
+              },
+              {
+                "n": 2,
+                "summary": "Phone layout",
+                "status": "running",
+                "todos": [
+                  {
+                    "id": "t2",
+                    "title": "Stacked before/after cards under 400pt",
+                    "status": "running",
+                    "assignee": "worker-1",
+                    "paneId": "p-w1"
+                  },
+                  {
+                    "id": "t3",
+                    "title": "Removed rows struck through, added rows tinted",
+                    "status": "running",
+                    "assignee": "worker-2"
+                  },
+                  {
+                    "id": "t4",
+                    "title": "Snapshot tests for light and dark",
+                    "status": "queued"
+                  }
+                ]
+              },
+              {
+                "n": 3,
+                "summary": "Polish",
+                "status": "queued",
+                "todos": [
+                  {
+                    "id": "t5",
+                    "title": "VoiceOver labels for changed cells",
+                    "status": "queued"
+                  }
+                ]
+              }
+            ],
+            "pullRequests": [
+              {
+                "number": 421,
+                "title": "mobile: shared palette for row diffs",
+                "url": "https://github.com/shephrd-app/shephrd/pull/421",
+                "state": "merged",
+                "additions": 54,
+                "deletions": 20
+              },
+              {
+                "number": 427,
+                "title": "mobile: BeforeAfter blocks on iPhone",
+                "url": "https://github.com/shephrd-app/shephrd/pull/427",
+                "state": "draft",
+                "additions": 212,
+                "deletions": 8
+              }
+            ],
+            "finalPr": null,
+            "startedAt": 1794978400000,
+            "updatedAt": 1794999760000
+          },
+          "session": {
+            "herdrWorkspaceId": "ws-shephrd",
+            "branch": "feat/ios-before-after",
+            "path": "~/code/shephrd/.worktrees/feat/ios-before-after",
+            "inTab": true,
+            "kind": "feature"
+          },
+          "phase": "working",
+          "completedAt": null,
+          "archivedAt": null,
+          "progress": {
+            "done": 1,
+            "total": 5
+          },
+          "spawnCount": {
+            "planners": {
+              "total": 0,
+              "working": 0,
+              "blocked": 0
+            },
+            "tasks": {
+              "total": 2,
+              "working": 2,
+              "blocked": 0
+            }
+          }
+        },
+        {
+          "id": "o-shephrd-undo",
+          "workspaceId": "ws-shephrd",
+          "name": "Playbook undo panel",
+          "leadPaneId": "p16",
+          "agents": [
+            {
+              "paneId": "p16",
+              "tabId": "t17",
+              "workspaceId": "ws-shephrd",
+              "kind": "claude",
+              "name": "Playbook undo panel",
+              "status": "working",
+              "cwd": "~/code/shephrd/.worktrees/feat/playbook-undo-panel",
+              "hasTranscript": true,
+              "lastActivityAt": 1794999880000
+            }
+          ],
+          "status": "working",
+          "lastActivityAt": 1794999880000,
+          "spawned": [
+            {
+              "paneId": "p15",
+              "workspaceId": "ws-shephrd",
+              "kind": "claude",
+              "role": "task",
+              "status": "working",
+              "topic": "Undo button with 409 handling"
+            }
+          ],
+          "needsYou": false,
+          "verdict": null,
+          "level": "project",
+          "plan": {
+            "orchestratorId": "o-shephrd-undo",
+            "workspaceId": "ws-shephrd",
+            "title": "Playbook: undo from the history panel",
+            "status": "running",
+            "branch": "feat/playbook-undo-panel",
+            "waves": [
+              {
+                "n": 1,
+                "summary": "History list",
+                "status": "running",
+                "todos": [
+                  {
+                    "id": "t1",
+                    "title": "List changes newest first with reason + author",
+                    "status": "review",
+                    "pr": 424
+                  },
+                  {
+                    "id": "t2",
+                    "title": "Undo button with 409 handling",
+                    "status": "running",
+                    "assignee": "worker-1"
+                  }
+                ]
+              },
+              {
+                "n": 2,
+                "summary": "Agent-removed rules",
+                "status": "queued",
+                "todos": [
+                  {
+                    "id": "t3",
+                    "title": "Banner when an agent edit dropped bullets",
+                    "status": "queued"
+                  }
+                ]
+              }
+            ],
+            "pullRequests": [
+              {
+                "number": 424,
+                "title": "mac: playbook history list",
+                "url": "https://github.com/shephrd-app/shephrd/pull/424",
+                "state": "review",
+                "additions": 178,
+                "deletions": 22
+              }
+            ],
+            "finalPr": null,
+            "startedAt": 1794978400000,
+            "updatedAt": 1794999760000
+          },
+          "session": {
+            "herdrWorkspaceId": "ws-shephrd",
+            "branch": "feat/playbook-undo-panel",
+            "path": "~/code/shephrd/.worktrees/feat/playbook-undo-panel",
+            "inTab": true,
+            "kind": "feature"
+          },
+          "phase": "working",
+          "completedAt": null,
+          "archivedAt": null,
+          "progress": {
+            "done": 0,
+            "total": 3
+          },
+          "spawnCount": {
+            "planners": {
+              "total": 0,
+              "working": 0,
+              "blocked": 0
+            },
+            "tasks": {
+              "total": 1,
+              "working": 1,
+              "blocked": 0
+            }
+          }
+        },
+        {
+          "id": "o-shephrd-health",
+          "workspaceId": "ws-shephrd",
+          "name": "Health check skips archived Sessions",
+          "leadPaneId": "p17",
+          "agents": [
+            {
+              "paneId": "p17",
+              "tabId": "t18",
+              "workspaceId": "ws-shephrd",
+              "kind": "claude",
+              "name": "Health check skips archived Sessions",
+              "status": "working",
+              "cwd": "~/code/shephrd/.worktrees/fix/health-skip-archived",
+              "hasTranscript": true,
+              "lastActivityAt": 1794999940000
+            }
+          ],
+          "status": "working",
+          "lastActivityAt": 1794999940000,
+          "spawned": [],
+          "needsYou": false,
+          "verdict": null,
+          "level": "project",
+          "plan": {
+            "orchestratorId": "o-shephrd-health",
+            "workspaceId": "ws-shephrd",
+            "title": "Health check skips archived Sessions",
+            "status": "running",
+            "branch": "fix/health-skip-archived",
+            "waves": [
+              {
+                "n": 1,
+                "summary": "Fix + test",
+                "status": "running",
+                "todos": [
+                  {
+                    "id": "t1",
+                    "title": "Filter archived and completed Sessions in classify()",
+                    "status": "merged",
+                    "completedAt": 1794997600000
+                  },
+                  {
+                    "id": "t2",
+                    "title": "Regression test with an archived needs-you Session",
+                    "status": "running"
+                  }
+                ]
+              }
+            ],
+            "pullRequests": [],
+            "finalPr": null,
+            "startedAt": 1794978400000,
+            "updatedAt": 1794999760000
+          },
+          "session": {
+            "herdrWorkspaceId": "ws-shephrd",
+            "branch": "fix/health-skip-archived",
+            "path": "~/code/shephrd/.worktrees/fix/health-skip-archived",
+            "inTab": true,
+            "kind": "bug"
+          },
+          "phase": "working",
+          "completedAt": null,
+          "archivedAt": null,
+          "progress": {
+            "done": 1,
+            "total": 2
+          }
+        },
+        {
+          "id": "o-shephrd-close",
+          "workspaceId": "ws-shephrd",
+          "name": "Close preview summary",
+          "leadPaneId": "p18",
+          "agents": [
+            {
+              "paneId": "p18",
+              "tabId": "t19",
+              "workspaceId": "ws-shephrd",
+              "kind": "claude",
+              "name": "Close preview summary",
+              "status": "idle",
+              "cwd": "~/code/shephrd/.worktrees/feat/close-preview-summary",
+              "hasTranscript": true,
+              "lastActivityAt": 1794998020000
+            }
+          ],
+          "status": "idle",
+          "lastActivityAt": 1794998020000,
+          "spawned": [],
+          "needsYou": false,
+          "verdict": {
+            "orchestratorId": "o-shephrd-close",
+            "verdict": "run-done",
+            "confidence": 0.95,
+            "fact": "PR #426 is open with checks passing.",
+            "checkedAt": 1794998200000
+          },
+          "level": "project",
+          "plan": {
+            "orchestratorId": "o-shephrd-close",
+            "workspaceId": "ws-shephrd",
+            "title": "Close preview: a two-line summary before closing",
+            "status": "review",
+            "branch": "feat/close-preview-summary",
+            "waves": [
+              {
+                "n": 1,
+                "summary": "Facts from git and herdr",
+                "status": "merged",
+                "completedAt": 1794985600000,
+                "todos": [
+                  {
+                    "id": "t1",
+                    "title": "Uncommitted / unpushed counts",
+                    "status": "merged",
+                    "pr": 415,
+                    "completedAt": 1794985600000
+                  },
+                  {
+                    "id": "t2",
+                    "title": "Live Workers count",
+                    "status": "merged",
+                    "pr": 415,
+                    "completedAt": 1794985600000
+                  }
+                ]
+              },
+              {
+                "n": 2,
+                "summary": "Cheap-model summary",
+                "status": "merged",
+                "completedAt": 1794997900000,
+                "todos": [
+                  {
+                    "id": "t3",
+                    "title": "Summarise the last turns in 2–4 lines",
+                    "status": "merged",
+                    "pr": 426,
+                    "completedAt": 1794997900000
+                  },
+                  {
+                    "id": "t4",
+                    "title": "Timeout after 4s, fall back to facts only",
+                    "status": "merged",
+                    "pr": 426,
+                    "completedAt": 1794997900000
+                  }
+                ]
+              }
+            ],
+            "pullRequests": [
+              {
+                "number": 415,
+                "title": "sessions: close-preview facts",
+                "url": "https://github.com/shephrd-app/shephrd/pull/415",
+                "state": "merged",
+                "additions": 230,
+                "deletions": 41
+              },
+              {
+                "number": 426,
+                "title": "sessions: two-line close summary from the cheap model",
+                "url": "https://github.com/shephrd-app/shephrd/pull/426",
+                "state": "review",
+                "additions": 164,
+                "deletions": 18,
+                "detail": "checks passing · 1 approval needed"
+              }
+            ],
+            "finalPr": {
+              "number": 426,
+              "title": "sessions: two-line close summary from the cheap model",
+              "url": "https://github.com/shephrd-app/shephrd/pull/426",
+              "state": "review",
+              "additions": 164,
+              "deletions": 18
+            },
+            "startedAt": 1794978400000,
+            "updatedAt": 1794999760000
+          },
+          "session": {
+            "herdrWorkspaceId": "ws-shephrd",
+            "branch": "feat/close-preview-summary",
+            "path": "~/code/shephrd/.worktrees/feat/close-preview-summary",
+            "inTab": true,
+            "kind": "feature"
+          },
+          "phase": "ready-for-review",
+          "completedAt": null,
+          "archivedAt": null,
+          "progress": {
+            "done": 4,
+            "total": 4
+          }
+        },
+        {
+          "id": "o-shephrd-opencode",
+          "workspaceId": "ws-shephrd",
+          "name": "Spike: OpenCode transcript tail",
+          "leadPaneId": "p19",
+          "agents": [
+            {
+              "paneId": "p19",
+              "tabId": "t20",
+              "workspaceId": "ws-shephrd",
+              "kind": "claude",
+              "name": "Spike: OpenCode transcript tail",
+              "status": "idle",
+              "cwd": "~/code/shephrd/.worktrees/spike/opencode-tail",
+              "hasTranscript": true,
+              "lastActivityAt": 1794989200000
+            }
+          ],
+          "status": "idle",
+          "lastActivityAt": 1794989200000,
+          "spawned": [],
+          "needsYou": false,
+          "verdict": {
+            "orchestratorId": "o-shephrd-opencode",
+            "verdict": "resting",
+            "confidence": 0.7,
+            "fact": "Planned, not started.",
+            "checkedAt": 1794997000000
+          },
+          "level": "project",
+          "plan": {
+            "orchestratorId": "o-shephrd-opencode",
+            "workspaceId": "ws-shephrd",
+            "title": "Spike: tail OpenCode transcripts",
+            "status": "planning",
+            "branch": "spike/opencode-tail",
+            "waves": [
+              {
+                "n": 1,
+                "summary": "Read the OpenCode DB",
+                "status": "queued",
+                "todos": [
+                  {
+                    "id": "t1",
+                    "title": "Find the session table and message schema",
+                    "status": "queued"
+                  },
+                  {
+                    "id": "t2",
+                    "title": "Poll vs. fs watch: measure",
+                    "status": "queued"
+                  }
+                ]
+              }
+            ],
+            "pullRequests": [],
+            "finalPr": null,
+            "startedAt": 1794978400000,
+            "updatedAt": 1794999760000
+          },
+          "session": {
+            "herdrWorkspaceId": "ws-shephrd",
+            "branch": "spike/opencode-tail",
+            "path": "~/code/shephrd/.worktrees/spike/opencode-tail",
+            "inTab": true,
+            "kind": "feature"
+          },
+          "phase": "idle",
+          "completedAt": null,
+          "archivedAt": null,
+          "progress": {
+            "done": 0,
+            "total": 2
+          }
+        },
+        {
+          "id": "o-shephrd-sse",
+          "workspaceId": "ws-shephrd",
+          "name": "SSE reconnect backoff",
+          "leadPaneId": "p20",
+          "agents": [
+            {
+              "paneId": "p20",
+              "tabId": "t21",
+              "workspaceId": "ws-shephrd",
+              "kind": "claude",
+              "name": "SSE reconnect backoff",
+              "status": "done",
+              "cwd": "~/code/shephrd/.worktrees/fix/sse-backoff",
+              "hasTranscript": true,
+              "lastActivityAt": 1794996400000
+            }
+          ],
+          "status": "done",
+          "lastActivityAt": 1794996400000,
+          "spawned": [],
+          "needsYou": false,
+          "verdict": null,
+          "level": "project",
+          "plan": {
+            "orchestratorId": "o-shephrd-sse",
+            "workspaceId": "ws-shephrd",
+            "title": "SSE reconnect backoff",
+            "status": "done",
+            "branch": "fix/sse-backoff",
+            "waves": [
+              {
+                "n": 1,
+                "summary": "Backoff + jitter",
+                "status": "merged",
+                "completedAt": 1794996400000,
+                "todos": [
+                  {
+                    "id": "t1",
+                    "title": "Exponential backoff capped at 15s",
+                    "status": "merged",
+                    "pr": 420,
+                    "completedAt": 1794996400000
+                  },
+                  {
+                    "id": "t2",
+                    "title": "Reset backoff after the first event",
+                    "status": "merged",
+                    "pr": 420,
+                    "completedAt": 1794996400000
+                  }
+                ]
+              }
+            ],
+            "pullRequests": [
+              {
+                "number": 420,
+                "title": "mobile: back off SSE reconnects, reset on first event",
+                "url": "https://github.com/shephrd-app/shephrd/pull/420",
+                "state": "merged",
+                "additions": 38,
+                "deletions": 9
+              }
+            ],
+            "finalPr": null,
+            "startedAt": 1794978400000,
+            "updatedAt": 1794999760000,
+            "completedAt": 1794996400000
+          },
+          "session": {
+            "herdrWorkspaceId": "ws-shephrd",
+            "branch": "fix/sse-backoff",
+            "path": "~/code/shephrd/.worktrees/fix/sse-backoff",
+            "inTab": true,
+            "kind": "bug"
+          },
+          "phase": "idle",
+          "completedAt": 1794996400000,
+          "archivedAt": null,
+          "progress": {
+            "done": 2,
+            "total": 2
+          }
+        }
+      ],
+      "workspaceAgent": {
+        "workspaceId": "ws-shephrd",
+        "sessionId": "wa-ws-shephrd",
+        "status": "waiting",
+        "queued": 0,
+        "error": null,
+        "lastActivityAt": 1794999880000,
+        "approval": {
+          "id": "appr-1",
+          "question": "Merge PR #426 (close preview summary) now that checks pass?",
+          "detail": "squash into main",
+          "options": [
+            {
+              "key": "y",
+              "label": "Merge it"
+            },
+            {
+              "key": "n",
+              "label": "Not yet"
+            }
+          ]
+        }
+      },
+      "closedSessions": [
+        {
+          "id": "closed-shephrd-1",
+          "workspaceId": "ws-shephrd",
+          "name": "Settings → Phone: clearer toggle copy",
+          "orchestratorId": "o-shephrd-phonecopy",
+          "agentKind": "claude",
+          "agentSessionId": "sess-7f21",
+          "cwd": "~/code/shephrd/.worktrees/fix-phone-toggle-copy",
+          "branch": "fix/phone-toggle-copy",
+          "isWorktree": true,
+          "worktreeKept": false,
+          "kept": [],
+          "kind": "bug",
+          "prs": [
+            {
+              "url": "https://github.com/shephrd-app/shephrd/pull/417",
+              "number": 417,
+              "state": "merged"
+            }
+          ],
+          "reason": "PR merged to main",
+          "auto": true,
+          "closedAt": 1794992800000,
+          "completedAt": 1794992800000,
+          "archivedAt": null,
+          "progress": {
+            "done": 2,
+            "total": 2
+          },
+          "plan": null
+        }
+      ],
+      "scheduled": {
+        "reminders": [
+          {
+            "id": "rem-health-ws-shephrd",
+            "workspaceId": "ws-shephrd",
+            "orchestratorId": null,
+            "title": "Session health check",
+            "task": "Classify every active Session and tell me only what changed.",
+            "when": "every 2h",
+            "schedule": {
+              "kind": "every",
+              "everyMs": 7200000
+            },
+            "timezone": "Europe/Berlin",
+            "builtin": "health",
+            "enabled": true,
+            "status": "active",
+            "nextAt": 1795002280000,
+            "lastAt": 1794995080000,
+            "runs": 14,
+            "lastResult": "No changes worth a ping.",
+            "createdAt": 1794136000000,
+            "createdBy": "shephrd"
+          },
+          {
+            "id": "rem-standup",
+            "workspaceId": "ws-shephrd",
+            "orchestratorId": null,
+            "title": "Stand-up summary",
+            "task": "Post what moved since yesterday.",
+            "when": "every weekday at 10am",
+            "schedule": {
+              "kind": "cron",
+              "expr": "0 10 * * 1-5"
+            },
+            "timezone": "Europe/Berlin",
+            "builtin": null,
+            "enabled": true,
+            "status": "active",
+            "nextAt": 1795057600000,
+            "lastAt": 1794971200000,
+            "runs": 22,
+            "lastResult": "Posted 6 updates.",
+            "createdAt": 1792480000000,
+            "createdBy": "user"
+          }
+        ],
+        "routines": [
+          {
+            "id": "rt-426",
+            "workspaceId": "ws-shephrd",
+            "orchestratorId": "o-shephrd-close",
+            "title": "Ping when #426 merges",
+            "check": {
+              "kind": "pr-merged",
+              "prUrl": "https://github.com/shephrd-app/shephrd/pull/426"
+            },
+            "everyMs": 300000,
+            "expiresAt": 1795172800000,
+            "status": "active",
+            "nextAt": 1795000180000,
+            "createdAt": 1794998020000,
+            "createdBy": "workspace agent",
+            "checks": 6,
+            "last": {
+              "at": 1794999880000,
+              "answer": false,
+              "why": "PR is open, 1 approval needed."
+            }
+          }
+        ]
+      },
+      "profile": {
+        "state": "ready",
+        "name": "Shephrd",
+        "description": "A dashboard over herdr agent fleets",
+        "github": "shephrd-app/shephrd"
+      }
+    },
+    {
+      "id": "ws-capacitr",
+      "name": "capacitr",
+      "root": "~/code/capacitr",
+      "orchestrators": [
+        {
+          "id": "o-capacitr-checkout",
+          "workspaceId": "ws-capacitr",
+          "name": "Stripe checkout for annual plans",
+          "leadPaneId": "p21",
+          "agents": [
+            {
+              "paneId": "p21",
+              "tabId": "t22",
+              "workspaceId": "ws-capacitr",
+              "kind": "claude",
+              "name": "Stripe checkout for annual plans",
+              "status": "blocked",
+              "cwd": "~/code/capacitr/.worktrees/feat/annual-checkout",
+              "hasTranscript": true,
+              "lastActivityAt": 1794999460000
+            }
+          ],
+          "status": "blocked",
+          "lastActivityAt": 1794999460000,
+          "spawned": [],
+          "needsYou": true,
+          "verdict": {
+            "orchestratorId": "o-capacitr-checkout",
+            "verdict": "needs-you",
+            "confidence": 0.9,
+            "fact": "Credit the unused month on upgrade, or start annual at the next renewal?",
+            "checkedAt": 1794999520000
+          },
+          "level": "project",
+          "plan": {
+            "orchestratorId": "o-capacitr-checkout",
+            "workspaceId": "ws-capacitr",
+            "title": "Stripe checkout for annual plans",
+            "status": "running",
+            "branch": "feat/annual-checkout",
+            "waves": [
+              {
+                "n": 1,
+                "summary": "Prices + webhook",
+                "status": "merged",
+                "completedAt": 1794971200000,
+                "todos": [
+                  {
+                    "id": "t1",
+                    "title": "Annual price IDs in config",
+                    "status": "merged",
+                    "pr": 88,
+                    "completedAt": 1794971200000
+                  },
+                  {
+                    "id": "t2",
+                    "title": "Webhook: invoice.paid upgrades the plan",
+                    "status": "merged",
+                    "pr": 89,
+                    "completedAt": 1794974800000
+                  }
+                ]
+              },
+              {
+                "n": 2,
+                "summary": "Proration",
+                "status": "running",
+                "todos": [
+                  {
+                    "id": "t3",
+                    "title": "Monthly → annual mid-cycle proration",
+                    "status": "blocked",
+                    "detail": "Credit the unused month, or start annual at the next renewal?"
+                  },
+                  {
+                    "id": "t4",
+                    "title": "Billing page: show the annual saving",
+                    "status": "running"
+                  }
+                ]
+              }
+            ],
+            "pullRequests": [
+              {
+                "number": 88,
+                "title": "billing: annual price ids",
+                "url": "https://github.com/shephrd-app/capacitr/pull/88",
+                "state": "merged",
+                "additions": 24,
+                "deletions": 3
+              },
+              {
+                "number": 89,
+                "title": "billing: invoice.paid upgrades the plan",
+                "url": "https://github.com/shephrd-app/capacitr/pull/89",
+                "state": "merged",
+                "additions": 96,
+                "deletions": 14
+              }
+            ],
+            "finalPr": null,
+            "startedAt": 1794978400000,
+            "updatedAt": 1794999760000
+          },
+          "session": {
+            "herdrWorkspaceId": "ws-capacitr",
+            "branch": "feat/annual-checkout",
+            "path": "~/code/capacitr/.worktrees/feat/annual-checkout",
+            "inTab": true,
+            "kind": "feature"
+          },
+          "phase": "needs-you",
+          "completedAt": null,
+          "archivedAt": null,
+          "progress": {
+            "done": 2,
+            "total": 4
+          }
+        },
+        {
+          "id": "o-capacitr-onboarding",
+          "workspaceId": "ws-capacitr",
+          "name": "Onboarding checklist",
+          "leadPaneId": "p22",
+          "agents": [
+            {
+              "paneId": "p22",
+              "tabId": "t23",
+              "workspaceId": "ws-capacitr",
+              "kind": "claude",
+              "name": "Onboarding checklist",
+              "status": "working",
+              "cwd": "~/code/capacitr/.worktrees/feat/onboarding-checklist",
+              "hasTranscript": true,
+              "lastActivityAt": 1794999880000
+            }
+          ],
+          "status": "working",
+          "lastActivityAt": 1794999880000,
+          "spawned": [],
+          "needsYou": false,
+          "verdict": null,
+          "level": "project",
+          "plan": {
+            "orchestratorId": "o-capacitr-onboarding",
+            "workspaceId": "ws-capacitr",
+            "title": "Onboarding checklist",
+            "status": "running",
+            "branch": "feat/onboarding-checklist",
+            "waves": [
+              {
+                "n": 1,
+                "summary": "Checklist",
+                "status": "running",
+                "todos": [
+                  {
+                    "id": "t1",
+                    "title": "Checklist component",
+                    "status": "review",
+                    "pr": 92
+                  },
+                  {
+                    "id": "t2",
+                    "title": "Persist dismissed state",
+                    "status": "running"
+                  }
+                ]
+              }
+            ],
+            "pullRequests": [
+              {
+                "number": 92,
+                "title": "onboarding: checklist component",
+                "url": "https://github.com/shephrd-app/capacitr/pull/92",
+                "state": "review",
+                "additions": 140,
+                "deletions": 6
+              }
+            ],
+            "finalPr": null,
+            "startedAt": 1794978400000,
+            "updatedAt": 1794999760000
+          },
+          "session": {
+            "herdrWorkspaceId": "ws-capacitr",
+            "branch": "feat/onboarding-checklist",
+            "path": "~/code/capacitr/.worktrees/feat/onboarding-checklist",
+            "inTab": true,
+            "kind": "feature"
+          },
+          "phase": "working",
+          "completedAt": null,
+          "archivedAt": null,
+          "progress": {
+            "done": 0,
+            "total": 2
+          }
+        }
+      ],
+      "workspaceAgent": {
+        "workspaceId": "ws-capacitr",
+        "sessionId": "wa-ws-capacitr",
+        "status": "idle",
+        "queued": 0,
+        "error": null,
+        "lastActivityAt": 1794999460000
+      },
+      "closedSessions": [],
+      "scheduled": {
+        "reminders": [
+          {
+            "id": "rem-health-ws-capacitr",
+            "workspaceId": "ws-capacitr",
+            "orchestratorId": null,
+            "title": "Session health check",
+            "task": "Classify every active Session and tell me only what changed.",
+            "when": "every 2h",
+            "schedule": {
+              "kind": "every",
+              "everyMs": 7200000
+            },
+            "timezone": "Europe/Berlin",
+            "builtin": "health",
+            "enabled": true,
+            "status": "active",
+            "nextAt": 1795004260000,
+            "lastAt": 1794997060000,
+            "runs": 14,
+            "lastResult": "No changes worth a ping.",
+            "createdAt": 1794136000000,
+            "createdBy": "shephrd"
+          }
+        ],
+        "routines": []
+      },
+      "profile": {
+        "state": "ready",
+        "name": "Capacitr",
+        "description": "Billing and team plans",
+        "github": "shephrd-app/capacitr"
+      }
+    },
+    {
+      "id": "ws-sidequest",
+      "name": "sidequest",
+      "root": "~/code/sidequest",
+      "orchestrators": [
+        {
+          "id": "o-sidequest-map",
+          "workspaceId": "ws-sidequest",
+          "name": "Offline map tiles",
+          "leadPaneId": "p23",
+          "agents": [
+            {
+              "paneId": "p23",
+              "tabId": "t24",
+              "workspaceId": "ws-sidequest",
+              "kind": "claude",
+              "name": "Offline map tiles",
+              "status": "working",
+              "cwd": "~/code/sidequest/.worktrees/feat/offline-tiles",
+              "hasTranscript": true,
+              "lastActivityAt": 1794999760000
+            }
+          ],
+          "status": "working",
+          "lastActivityAt": 1794999760000,
+          "spawned": [],
+          "needsYou": false,
+          "verdict": null,
+          "level": "project",
+          "plan": {
+            "orchestratorId": "o-sidequest-map",
+            "workspaceId": "ws-sidequest",
+            "title": "Offline map tiles",
+            "status": "running",
+            "branch": "feat/offline-tiles",
+            "waves": [
+              {
+                "n": 1,
+                "summary": "Tile cache",
+                "status": "running",
+                "todos": [
+                  {
+                    "id": "t1",
+                    "title": "SQLite tile store with LRU eviction",
+                    "status": "running"
+                  },
+                  {
+                    "id": "t2",
+                    "title": "Download region sheet",
+                    "status": "queued"
+                  }
+                ]
+              }
+            ],
+            "pullRequests": [],
+            "finalPr": null,
+            "startedAt": 1794978400000,
+            "updatedAt": 1794999760000
+          },
+          "session": {
+            "herdrWorkspaceId": "ws-sidequest",
+            "branch": "feat/offline-tiles",
+            "path": "~/code/sidequest/.worktrees/feat/offline-tiles",
+            "inTab": true,
+            "kind": "feature"
+          },
+          "phase": "working",
+          "completedAt": null,
+          "archivedAt": null,
+          "progress": {
+            "done": 0,
+            "total": 2
+          }
+        },
+        {
+          "id": "o-sidequest-share",
+          "workspaceId": "ws-sidequest",
+          "name": "Share a quest as a link",
+          "leadPaneId": "p24",
+          "agents": [
+            {
+              "paneId": "p24",
+              "tabId": "t25",
+              "workspaceId": "ws-sidequest",
+              "kind": "claude",
+              "name": "Share a quest as a link",
+              "status": "working",
+              "cwd": "~/code/sidequest/.worktrees/feat/quest-links",
+              "hasTranscript": true,
+              "lastActivityAt": 1794999340000
+            }
+          ],
+          "status": "working",
+          "lastActivityAt": 1794999340000,
+          "spawned": [],
+          "needsYou": false,
+          "verdict": null,
+          "level": "project",
+          "plan": null,
+          "session": {
+            "herdrWorkspaceId": "ws-sidequest",
+            "branch": "feat/quest-links",
+            "path": "~/code/sidequest/.worktrees/feat/quest-links",
+            "inTab": true,
+            "kind": "feature"
+          },
+          "phase": "handed-off",
+          "completedAt": null,
+          "archivedAt": null,
+          "progress": null
+        }
+      ],
+      "workspaceAgent": {
+        "workspaceId": "ws-sidequest",
+        "sessionId": "wa-ws-sidequest",
+        "status": "working",
+        "queued": 0,
+        "error": null,
+        "lastActivityAt": 1794999940000
+      },
+      "closedSessions": [],
+      "scheduled": {
+        "reminders": [
+          {
+            "id": "rem-health-ws-sidequest",
+            "workspaceId": "ws-sidequest",
+            "orchestratorId": null,
+            "title": "Session health check",
+            "task": "Classify every active Session and tell me only what changed.",
+            "when": "every 2h",
+            "schedule": {
+              "kind": "every",
+              "everyMs": 7200000
+            },
+            "timezone": "Europe/Berlin",
+            "builtin": "health",
+            "enabled": true,
+            "status": "active",
+            "nextAt": 1795000720000,
+            "lastAt": 1794993520000,
+            "runs": 14,
+            "lastResult": "No changes worth a ping.",
+            "createdAt": 1794136000000,
+            "createdBy": "shephrd"
+          }
+        ],
+        "routines": []
+      },
+      "profile": {
+        "state": "ready",
+        "name": "Sidequest",
+        "description": "Outdoor quests app",
+        "github": "shephrd-app/sidequest"
+      }
+    },
+    {
+      "id": "ws-moneta",
+      "name": "moneta",
+      "root": "~/code/moneta",
+      "orchestrators": [
+        {
+          "id": "o-moneta-digest",
+          "workspaceId": "ws-moneta",
+          "name": "Weekly digest email",
+          "leadPaneId": "p25",
+          "agents": [
+            {
+              "paneId": "p25",
+              "tabId": "t26",
+              "workspaceId": "ws-moneta",
+              "kind": "claude",
+              "name": "Weekly digest email",
+              "status": "idle",
+              "cwd": "~/code/moneta/.worktrees/feat/weekly-digest",
+              "hasTranscript": true,
+              "lastActivityAt": 1794982000000
+            }
+          ],
+          "status": "idle",
+          "lastActivityAt": 1794982000000,
+          "spawned": [],
+          "needsYou": false,
+          "verdict": null,
+          "level": "project",
+          "plan": {
+            "orchestratorId": "o-moneta-digest",
+            "workspaceId": "ws-moneta",
+            "title": "Weekly digest email",
+            "status": "review",
+            "branch": "feat/weekly-digest",
+            "waves": [
+              {
+                "n": 1,
+                "summary": "Digest",
+                "status": "merged",
+                "completedAt": 1794928000000,
+                "todos": [
+                  {
+                    "id": "t1",
+                    "title": "Collect the week’s highlights",
+                    "status": "merged",
+                    "pr": 51,
+                    "completedAt": 1794928000000
+                  },
+                  {
+                    "id": "t2",
+                    "title": "MJML template",
+                    "status": "merged",
+                    "pr": 51,
+                    "completedAt": 1794928000000
+                  }
+                ]
+              }
+            ],
+            "pullRequests": [
+              {
+                "number": 51,
+                "title": "digest: weekly highlights email",
+                "url": "https://github.com/shephrd-app/moneta/pull/51",
+                "state": "approved",
+                "additions": 310,
+                "deletions": 12
+              }
+            ],
+            "finalPr": null,
+            "startedAt": 1794978400000,
+            "updatedAt": 1794999760000
+          },
+          "session": {
+            "herdrWorkspaceId": "ws-moneta",
+            "branch": "feat/weekly-digest",
+            "path": "~/code/moneta/.worktrees/feat/weekly-digest",
+            "inTab": true,
+            "kind": "feature"
+          },
+          "phase": "ready-for-review",
+          "completedAt": null,
+          "archivedAt": null,
+          "progress": {
+            "done": 2,
+            "total": 2
+          }
+        }
+      ],
+      "workspaceAgent": {
+        "workspaceId": "ws-moneta",
+        "sessionId": "wa-ws-moneta",
+        "status": "idle",
+        "queued": 0,
+        "error": null,
+        "lastActivityAt": 1794982000000
+      },
+      "closedSessions": [],
+      "scheduled": {
+        "reminders": [
+          {
+            "id": "rem-health-ws-moneta",
+            "workspaceId": "ws-moneta",
+            "orchestratorId": null,
+            "title": "Session health check",
+            "task": "Classify every active Session and tell me only what changed.",
+            "when": "every 2h",
+            "schedule": {
+              "kind": "every",
+              "everyMs": 7200000
+            },
+            "timezone": "Europe/Berlin",
+            "builtin": "health",
+            "enabled": true,
+            "status": "active",
+            "nextAt": 1795005700000,
+            "lastAt": 1794998500000,
+            "runs": 14,
+            "lastResult": "No changes worth a ping.",
+            "createdAt": 1794136000000,
+            "createdBy": "shephrd"
+          }
+        ],
+        "routines": []
+      },
+      "profile": {
+        "state": "ready",
+        "name": "Moneta",
+        "description": "Working-day recorder",
+        "github": "shephrd-app/moneta"
+      }
+    },
+    {
+      "id": "ws-atlas",
+      "name": "atlas",
+      "root": "~/code/atlas",
+      "orchestrators": [
+        {
+          "id": "o-atlas-search",
+          "workspaceId": "ws-atlas",
+          "name": "Search: typo tolerance",
+          "leadPaneId": "p26",
+          "agents": [
+            {
+              "paneId": "p26",
+              "tabId": "t27",
+              "workspaceId": "ws-atlas",
+              "kind": "claude",
+              "name": "Search: typo tolerance",
+              "status": "idle",
+              "cwd": "~/code/atlas/.worktrees/fix/search-typos",
+              "hasTranscript": true,
+              "lastActivityAt": 1794906400000
+            }
+          ],
+          "status": "idle",
+          "lastActivityAt": 1794906400000,
+          "spawned": [],
+          "needsYou": false,
+          "verdict": null,
+          "level": "project",
+          "plan": null,
+          "session": {
+            "herdrWorkspaceId": "ws-atlas",
+            "branch": "fix/search-typos",
+            "path": "~/code/atlas/.worktrees/fix/search-typos",
+            "inTab": true,
+            "kind": "bug"
+          },
+          "phase": "idle",
+          "completedAt": null,
+          "archivedAt": null,
+          "progress": null
+        }
+      ],
+      "workspaceAgent": {
+        "workspaceId": "ws-atlas",
+        "sessionId": "wa-ws-atlas",
+        "status": "idle",
+        "queued": 0,
+        "error": null,
+        "lastActivityAt": 1794906400000
+      },
+      "closedSessions": [],
+      "scheduled": {
+        "reminders": [
+          {
+            "id": "rem-health-ws-atlas",
+            "workspaceId": "ws-atlas",
+            "orchestratorId": null,
+            "title": "Session health check",
+            "task": "Classify every active Session and tell me only what changed.",
+            "when": "every 2h",
+            "schedule": {
+              "kind": "every",
+              "everyMs": 7200000
+            },
+            "timezone": "Europe/Berlin",
+            "builtin": "health",
+            "enabled": true,
+            "status": "active",
+            "nextAt": 1795006240000,
+            "lastAt": 1794999040000,
+            "runs": 14,
+            "lastResult": "No changes worth a ping.",
+            "createdAt": 1794136000000,
+            "createdBy": "shephrd"
+          }
+        ],
+        "routines": []
+      },
+      "profile": {
+        "state": "ready",
+        "name": "Atlas",
+        "description": "Docs search",
+        "github": "shephrd-app/atlas"
+      }
+    }
+  ]
+}

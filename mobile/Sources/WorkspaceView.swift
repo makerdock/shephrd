@@ -9,34 +9,39 @@ struct WorkspaceView: View {
     var body: some View {
         if let ws = store.workspace(workspaceId) {
             let groups = Self.groups(ws)
-            List {
-                if groups.isEmpty {
-                    Section {
-                        Text("No open Sessions. Ask the Workspace agent in Chat to start one.").foregroundStyle(.secondary)
+            let needs = groups.first { $0.title == "Needs you" }
+            let done = ws.closedSessions.filter { $0.archivedAt == nil }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    if groups.isEmpty {
+                        Text("No open Sessions. Ask the Workspace agent in Chat to start one.")
+                            .font(.callout).foregroundStyle(Theme.text2)
+                            .padding(.top, 24)
                     }
-                }
-                ForEach(groups, id: \.title) { g in
-                    Section(g.title) {
-                        ForEach(g.items) { o in
-                            NavigationLink(value: ProjectRoute.session(o.id)) { SessionRow(orchestrator: o) }
-                        }
-                    }
-                }
-                let done = ws.closedSessions.filter { $0.archivedAt == nil }
-                if !done.isEmpty {
-                    Section("Closed") {
-                        ForEach(done.prefix(15)) { c in
-                            HStack {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.ok)
-                                VStack(alignment: .leading) {
-                                    Text(c.name).strikethrough().foregroundStyle(.secondary)
-                                    if let b = c.branch { Text(b).font(.caption2.monospaced()).foregroundStyle(.tertiary) }
+                    // "Needs you" is a card of its own, first: whose turn it is matters more than anything below it.
+                    if let needs { NeedsYouCard(items: needs.items) }
+                    ForEach(groups.filter { $0.title != "Needs you" }, id: \.title) { g in
+                        VStack(alignment: .leading, spacing: 8) {
+                            SectionHeader(title: g.title, count: g.items.count)
+                            VStack(spacing: 0) {
+                                ForEach(Array(g.items.enumerated()), id: \.element.id) { i, o in
+                                    if i > 0 { Divider().overlay(Theme.line).padding(.leading, 36) }
+                                    NavigationLink(value: ProjectRoute.session(o.id)) { SessionRow(orchestrator: o) }
+                                        .buttonStyle(.plain)
                                 }
                             }
+                            .card(radius: Theme.Radius.group)
                         }
                     }
+                    if !done.isEmpty {
+                        ClosedSessionsGroup(sessions: Array(done.prefix(15)))
+                    }
                 }
+                .padding(.horizontal, Theme.Space.margin)
+                .padding(.top, 6)
+                .padding(.bottom, 20)
             }
+            .background(Theme.bg)
             .refreshable { await store.refresh() }
         } else {
             ContentUnavailableView("Workspace gone", systemImage: "questionmark.folder")
@@ -67,22 +72,191 @@ struct SessionRow: View {
 
     var body: some View {
         let o = orchestrator
-        HStack(alignment: .top, spacing: 10) {
-            StatusDot(orchestrator: o).padding(.top, 5)
+        let finished = o.completedAt != nil
+        HStack(spacing: 12) {
+            StatusDot(orchestrator: o)
             VStack(alignment: .leading, spacing: 3) {
-                Text(o.displayName).font(.subheadline.weight(.medium)).lineLimit(2)
-                    .strikethrough(o.completedAt != nil).foregroundStyle(o.completedAt != nil ? .secondary : .primary)
+                Text(o.displayName).font(.callout.weight(.medium)).lineLimit(2)
+                    .strikethrough(finished).foregroundStyle(finished ? Theme.text2 : Theme.text)
                 HStack(spacing: 8) {
-                    if let branch = o.session?.branch ?? o.plan?.branch {
-                        Text(branch).font(.caption2.monospaced()).lineLimit(1).foregroundStyle(.tertiary)
-                    }
-                    if let p = o.progress, p.total > 0 {
-                        Text("\(p.done)/\(p.total)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    if let pr = o.plan?.pullRequests.last {
+                        PRPill(number: pr.number, state: pr.state)
+                    } else if let branch = o.session?.branch ?? o.plan?.branch {
+                        Text(branch).font(.caption.monospaced()).lineLimit(1).foregroundStyle(Theme.text3)
                     }
                     if let tag = o.labelTag { Pill(text: tag, color: .secondary) }
                 }
             }
+            Spacer(minLength: 8)
+            if let p = o.progress, p.total > 0 {
+                ProgressMeter(done: p.done, total: p.total)
+            }
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
         }
+        .padding(.vertical, 10).padding(.leading, 16).padding(.trailing, 14)
+        .frame(minHeight: 60)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A plan's progress: a 32×4 bar and "3/5".
+struct ProgressMeter: View {
+    let done: Int
+    let total: Int
+    var body: some View {
+        HStack(spacing: 6) {
+            Capsule().fill(Theme.surface3).frame(width: 32, height: 4)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Theme.working).frame(width: 32 * CGFloat(min(done, total)) / CGFloat(max(total, 1)), height: 4)
+                }
+            Text("\(done)/\(total)").font(.caption.monospacedDigit()).foregroundStyle(Theme.text2)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(done) of \(total) done")
+    }
+}
+
+/// A pull request as a pill in its state's colour.
+struct PRPill: View {
+    let number: Int
+    let state: PRState
+    var body: some View {
+        switch state {
+        case .merged: Pill(text: "#\(number) merged", color: Theme.review, systemImage: "arrow.triangle.merge")
+        case .closed: Pill(text: "#\(number) closed", color: .secondary, systemImage: "arrow.triangle.pull")
+        case .draft: Pill(text: "#\(number) draft", color: .secondary, systemImage: "arrow.triangle.pull")
+        default: Pill(text: "#\(number) open", color: Theme.review, systemImage: "arrow.triangle.pull")
+        }
+    }
+}
+
+/// A section's title with its count: "Working 2".
+struct SectionHeader: View {
+    let title: String
+    var count: Int?
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text2)
+            if let count { Text("\(count)").font(.subheadline).foregroundStyle(Theme.text3) }
+        }
+        .padding(.leading, 4)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The Sessions waiting on you, each with what it is waiting on, its branch and how long it has waited. The phone
+/// can't type into a Session, so the footer says how to answer.
+struct NeedsYouCard: View {
+    let items: [Orchestrator]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Needs you").font(.headline).foregroundStyle(Theme.text)
+                Text("\(items.count)")
+                    .font(.footnote.weight(.bold).monospacedDigit())
+                    .padding(.horizontal, 7)
+                    .frame(minWidth: 22, minHeight: 22)
+                    .foregroundStyle(Theme.onNeeds)
+                    .background(Theme.needs, in: Capsule())
+            }
+            .padding(.top, 14).padding(.horizontal, 16).padding(.bottom, 10)
+            .accessibilityAddTraits(.isHeader)
+            ForEach(items) { o in
+                Rectangle().fill(Theme.line).frame(height: Theme.hairline)
+                NavigationLink(value: ProjectRoute.session(o.id)) { item(o) }.buttonStyle(.plain)
+            }
+            Rectangle().fill(Theme.line).frame(height: Theme.hairline)
+            Text("Answer in Chat: the Workspace agent passes it on.")
+                .font(.footnote).foregroundStyle(Theme.text2)
+                .padding(.top, 10).padding(.horizontal, 16).padding(.bottom, 12)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surface1)
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.needs.opacity(0.09)))
+        }
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).strokeBorder(Theme.needs.opacity(0.28), lineWidth: 1))
+    }
+
+    private func item(_ o: Orchestrator) -> some View {
+        let ask = Self.ask(o)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Circle().fill(Theme.needs).frame(width: 8, height: 8)
+                Text(o.displayName).font(.callout.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
+                Spacer(minLength: 8)
+                Pill(text: (o.labelTag ?? "question").capitalized, color: Theme.needs)
+            }
+            if let ask {
+                Text(ask).font(.subheadline).foregroundStyle(Theme.text2)
+                    .padding(.leading, 18).padding(.top, 6)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                if let branch = o.session?.branch ?? o.plan?.branch {
+                    Text(branch).font(.caption.monospaced()).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if let at = o.lastActivityAt {
+                    Text(Date(timeIntervalSince1970: at / 1000), format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
+                        .font(.caption)
+                }
+            }
+            .foregroundStyle(Theme.text3)
+            .padding(.leading, 18).padding(.top, 8)
+        }
+        .padding(.top, 12).padding(.horizontal, 16).padding(.bottom, 13)
+        .contentShape(Rectangle())
+    }
+
+    /// What it's waiting on, from its plan: the first blocked todo's detail (or title). The state carries no question
+    /// text of its own, so a Session without a blocked todo shows only its name.
+    static func ask(_ o: Orchestrator) -> String? {
+        let todos = (o.plan?.waves ?? []).flatMap(\.todos)
+        guard let t = todos.first(where: { $0.status == .blocked }) ?? todos.first(where: { $0.status == .review }) else { return nil }
+        return t.detail ?? t.title
+    }
+}
+
+/// Recently closed Sessions, folded to one row with a count; open it to see them.
+struct ClosedSessionsGroup: View {
+    let sessions: [ClosedSession]
+    @State private var open = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(.snappy) { open.toggle() }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.done)
+                    Text("Closed").font(.callout.weight(.medium)).foregroundStyle(Theme.text)
+                    Text("\(sessions.count)").font(.callout).foregroundStyle(Theme.text3)
+                    Spacer()
+                    Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                }
+                .padding(.horizontal, 16).frame(minHeight: 48)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                ForEach(sessions) { c in
+                    Divider().overlay(Theme.line).padding(.leading, 44)
+                    HStack(spacing: 12) {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.done.opacity(0.6))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(c.name).font(.subheadline).strikethrough().foregroundStyle(Theme.text2)
+                            if let b = c.branch { Text(b).font(.caption.monospaced()).foregroundStyle(Theme.text3) }
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                }
+            }
+        }
+        .card(radius: Theme.Radius.group)
     }
 }
 
@@ -90,12 +264,15 @@ struct StatusDot: View {
     let orchestrator: Orchestrator
     var body: some View {
         let o = orchestrator
-        let color: Color = o.completedAt != nil ? Palette.ok
-            : (o.needsYou || o.phase == .needsYou) ? Palette.warning
-            : o.status == .working ? Palette.accent
-            : o.phase == .readyForReview ? Palette.merged
-            : .gray
+        let working = o.completedAt == nil && !(o.needsYou || o.phase == .needsYou) && o.status == .working
+        let color: Color = o.completedAt != nil ? Theme.done
+            : (o.needsYou || o.phase == .needsYou) ? Theme.needs
+            : o.status == .working ? Theme.working
+            : o.phase == .readyForReview ? Theme.review
+            : Theme.idle
         Circle().fill(color).frame(width: 8, height: 8)
+            // Working gets a soft halo: the only "live" cue, and it needs no animation.
+            .background { if working { Circle().fill(Theme.working.opacity(0.24)).padding(-3) } }
     }
 }
 
@@ -141,6 +318,8 @@ struct SessionView: View {
                 Section { Text("No plan reported yet.").foregroundStyle(.secondary) }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Theme.bg)
         .navigationTitle(o.displayName)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -157,11 +336,11 @@ struct SessionView: View {
 
     private func color(_ s: TodoStatus) -> Color {
         switch s {
-        case .merged: return Palette.ok
-        case .running: return Palette.accent
-        case .review: return Palette.merged
+        case .merged: return Theme.done
+        case .running: return Theme.working
+        case .review: return Theme.review
         case .blocked, .failed: return Palette.destructive
-        default: return .secondary
+        default: return Theme.text3
         }
     }
 }

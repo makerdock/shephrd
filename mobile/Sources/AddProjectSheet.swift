@@ -13,74 +13,114 @@ struct AddProjectSheet: View {
     @State private var path = ""
     @State private var busy: String?
     @State private var error: String?
+    @FocusState private var pathFocused: Bool
+    /// The sheet opens at content height; typing a path takes it to full height, so the keyboard doesn't cover the
+    /// field and its "Open on my Mac" button (at 560pt the keyboard would cover most of the sheet).
+    @State private var detent: PresentationDetent = .height(560)
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    if let known {
-                        if known.known.isEmpty {
-                            Text("Nothing to bring back: every project Shephrd has had open is open.").foregroundStyle(.secondary)
-                        }
-                        ForEach(known.known) { k in
-                            Button { open(k.root) } label: {
-                                HStack(spacing: 12) {
-                                    ProjectIcon(name: k.name, imageURL: nil, size: 34)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(k.name).foregroundStyle(.primary)
-                                        Text(Self.tilde(k.root, home: known.home)).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+            ScrollViewReader { proxy in
+                List {
+                    Section {
+                        if let known {
+                            if known.known.isEmpty {
+                                Text("Nothing to bring back: every project Shephrd has had open is open.").foregroundStyle(Theme.text2)
+                            }
+                            ForEach(known.known) { k in
+                                Button { open(k.root) } label: {
+                                    HStack(spacing: 12) {
+                                        ProjectIcon(name: k.name, imageURL: nil, size: 36)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(k.name).font(.callout.weight(.medium)).foregroundStyle(Theme.text)
+                                            Text(Self.tilde(k.root, home: known.home)).font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(1)
+                                        }
+                                        Spacer()
+                                        if busy == k.root {
+                                            ProgressView()
+                                        } else {
+                                            // An explicit "Reopen" capsule, so the row says what tapping it does.
+                                            Label("Reopen", systemImage: "arrow.counterclockwise")
+                                                .font(.subheadline.weight(.semibold))
+                                                .padding(.horizontal, 12)
+                                                .frame(minHeight: 30)
+                                                .foregroundStyle(Theme.accent)
+                                                .background(Theme.accentSoft, in: Capsule())
+                                        }
                                     }
-                                    Spacer()
-                                    if busy == k.root { ProgressView() } else { Image(systemName: "arrow.uturn.backward.circle").foregroundStyle(Palette.accent) }
+                                    .frame(minHeight: 44)
+                                }
+                                .tint(.primary)
+                                .disabled(busy != nil)
+                                .listRowBackground(Theme.surface1)
+                            }
+                        } else if let loadError {
+                            Label(loadError, systemImage: "wifi.exclamationmark").foregroundStyle(Theme.needs).font(.footnote)
+                        } else {
+                            ProgressView().frame(maxWidth: .infinity)
+                        }
+                    } header: {
+                        Text("Bring back")
+                    } footer: {
+                        Text("Projects that had a Workspace on your Mac and aren't open now.")
+                    }
+
+                    Section {
+                        HStack(spacing: 10) {
+                            Image(systemName: "folder").font(.system(size: 17)).foregroundStyle(Theme.text3)
+                            TextField("~/code/my-repo", text: $path)
+                                .font(.callout.monospaced())
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .submitLabel(.go)
+                                .onSubmit { open(path) }
+                                .focused($pathFocused)
+                        }
+                        .frame(minHeight: 50)
+                        .id("path")
+                        .listRowBackground(Theme.surface1)
+                    } header: {
+                        Text("New project")
+                    } footer: {
+                        VStack(alignment: .leading, spacing: 18) {
+                            Text("The path of a git repo that already exists on your Mac, inside your home folder. Shephrd doesn't clone or create repos from your phone.")
+                            // The primary action, full width under its field (it used to sit in the field's card and look disabled).
+                            Button {
+                                open(path)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Text("Open on my Mac")
+                                    if busy != nil && busy == path.trimmingCharacters(in: .whitespaces) { ProgressView().tint(Theme.onAccent) }
                                 }
                             }
-                            .tint(.primary)
-                            .disabled(busy != nil)
+                            .buttonStyle(PrimaryButtonStyle())
+                            .disabled(path.trimmingCharacters(in: .whitespaces).isEmpty || busy != nil)
                         }
-                    } else if let loadError {
-                        Label(loadError, systemImage: "wifi.exclamationmark").foregroundStyle(Palette.warning).font(.footnote)
-                    } else {
-                        ProgressView().frame(maxWidth: .infinity)
+                        .padding(.top, 4)
                     }
-                } header: {
-                    Text("Bring back")
-                } footer: {
-                    Text("Projects that had a Workspace on your Mac and aren't open now.")
-                }
 
-                Section {
-                    TextField("~/code/my-repo", text: $path)
-                        .font(.body.monospaced())
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.go)
-                        .onSubmit { open(path) }
-                    Button {
-                        open(path)
-                    } label: {
-                        HStack {
-                            Text("Open on my Mac")
-                            Spacer()
-                            if busy != nil && busy == path.trimmingCharacters(in: .whitespaces) { ProgressView() }
-                        }
+                    if let error {
+                        Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.needs).listRowBackground(Theme.surface1) }
                     }
-                    .disabled(path.trimmingCharacters(in: .whitespaces).isEmpty || busy != nil)
-                } header: {
-                    Text("New project")
-                } footer: {
-                    Text("The path of a git repo that already exists on your Mac, inside your home folder. Shephrd doesn't clone or create repos from your phone.")
                 }
-
-                if let error {
-                    Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Palette.warning) }
-                }
+                .scrollContentBackground(.hidden)
+                .background(Theme.sheet)
+                // Drag the list down to put the keyboard away; while typing, the field stays in view (centred, so the
+                // button in its footer shows under it).
+                .scrollDismissesKeyboard(.interactively)
+                .keepsVisible(pathFocused ? "path" : nil, in: proxy)
+                .onChange(of: pathFocused) { _, f in if f { detent = .large } }
+                .navigationTitle("Add a project")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.fontWeight(.semibold).tint(Theme.accent) } }
+                .task { await load() }
+                .refreshable { await load() }
             }
-            .navigationTitle("Add a project")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
-            .task { await load() }
-            .refreshable { await load() }
         }
+        // Content height rather than a full-height sheet with half of it empty; drag up for the rest.
+        .presentationDetents([.height(560), .large], selection: $detent)
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.sheet)
     }
 
     private func load() async {
