@@ -4,6 +4,7 @@ import { db } from '../store/db.ts';
 import type { ActivityLine } from './activity.ts';
 import { asksUser, stillRunning } from './phase.ts';
 import { askHaiku } from './cheap-model.ts';
+import { prInScope, refWorkspace, scopePrs } from './scope.ts';
 
 /**
  * The Session health check: the built-in `health` reminder (`reminders.ts`, `every 2h` per Workspace by default). When
@@ -21,6 +22,10 @@ import { askHaiku } from './cheap-model.ts';
  * - `decide(prev, next, now)` (pure) says whether a change is reported. Only changes are: a known blocker that stays
  *   the same is re-surfaced at most once per `RESURFACE_MS` (24 h).
  * - Per Session in SQLite `session_health`; a Session that went away loses its row quietly.
+ * - Scoped to the Workspace (`scope.ts`): only PRs in its own repo are facts (`FactSources.repos`; none when it has no
+ *   GitHub remote), other repos' PR links in the reply and activity are redacted, facts about another Workspace's
+ *   Session are dropped, and `scopeAction` never lets a `merge_pr` through for a PR that isn't one of the Session's
+ *   own open PRs.
  *
  * Importable without a live herdr or the Agent SDK (tests import it): the live inputs are injected, and the SDK is
  * loaded only when the Haiku classifier actually runs.
@@ -119,15 +124,26 @@ export interface FactSources {
   lastMessage: (paneId: string) => Promise<string | null>;
   /** `activity.ts` `isTestCommand`. */
   isTestCommand: (cmd: string) => boolean;
+  /** The Workspace's repos (`scope.ts` `workspaceRepos`): PRs elsewhere are not this Session's. Empty: no remote. */
+  repos: ReadonlySet<string>;
+}
+
+const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
+
+/** Text with every PR link outside the Workspace's repos replaced, so the classifier can't attribute it. */
+export function redactForeignPrs(text: string, repos: ReadonlySet<string>): string {
+  return text.replace(PR_URL, (u) => (prInScope(u, repos) ? u : '[a PR in another repo]'));
 }
 
 /** Everything the classification reads about one Session. `since` is the last check's time. */
 export async function gatherFacts(o: Orchestrator, since: number | null, src: FactSources, now = Date.now()): Promise<SessionFacts> {
   const windowMs = Math.max(MINUTE, now - (since ?? now - FIRST_WINDOW_MS));
   const lead = o.agents.find((a) => a.paneId === o.leadPaneId);
-  const lines = src.activity(o.id, windowMs);
+  const lines = src.activity(o.id, windowMs).map((l) => ({ ...l, text: redactForeignPrs(l.text, src.repos) }));
   const ship = await src.ship(o).catch(() => ({ prs: [] as AttentionPr[], unsaved: [] as string[], prompt: null }));
-  const reply = lead ? await src.lastMessage(o.leadPaneId).catch(() => null) : null;
+  const raw = lead ? await src.lastMessage(o.leadPaneId).catch(() => null) : null;
+  const reply = raw ? redactForeignPrs(raw, src.repos) : null;
+  const prs = scopePrs(ship.prs, src.repos);
   const todos = o.plan?.waves.flatMap((w) => w.todos) ?? [];
   const bash = lines.filter((l) => l.text.startsWith('Bash ')).map((l) => l.text.slice(5));
   return {
@@ -149,7 +165,7 @@ export async function gatherFacts(o: Orchestrator, since: number | null, src: Fa
     pushes: bash.filter((c) => /\bgit\s+(?:-C\s+\S+\s+)?push\b/.test(c)).length,
     testRuns: bash.filter((c) => src.isTestCommand(c)).length,
     failedTests: src.failedTests(o.id, windowMs),
-    prs: ship.prs.map((p) => ({ url: p.url, number: p.number, state: p.state, checks: p.checks, mergeable: p.mergeable, base: p.base })),
+    prs: prs.map((p) => ({ url: p.url, number: p.number, state: p.state, checks: p.checks, mergeable: p.mergeable, base: p.base })),
     unsaved: ship.unsaved,
     quietMs: Math.max(0, now - (lead?.lastActivityAt ?? o.lastActivityAt)),
     lastReply: reply ? tail(reply) : null,
@@ -289,6 +305,22 @@ export const classifyWithHaiku: Classifier = async (facts, prev) => {
   return readClassification(out);
 };
 
+/**
+ * A classification whose action merges a PR keeps it only when every PR it names is one of the Session's own open
+ * PRs (already scoped to the Workspace's repo) — a model reading a relayed reply could otherwise name another repo's
+ * PR, and the heuristic is only as good as its facts. Anything else becomes "read_session" with the reason why.
+ */
+export function scopeAction(c: Classification, f: Pick<SessionFacts, 'prs'>): Classification {
+  if (!/merge_pr/i.test(c.action)) return c;
+  const open = f.prs.filter((p) => p.state === 'open');
+  const nums = new Set(open.map((p) => p.number).filter((n): n is number => n !== null));
+  const urls = new Set(open.map((p) => p.url));
+  const named = [...c.action.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
+  const namedUrls = c.action.match(PR_URL) ?? [];
+  const ok = open.length > 0 && named.every((n) => nums.has(n)) && namedUrls.every((u) => urls.has(u));
+  return ok ? c : { ...c, action: "read_session it: the PR it names isn't one of this Session's open PRs in this Workspace's repo; never merge_pr it from here" };
+}
+
 // ---- Deciding what to report ----------------------------------------------------------------
 
 export interface Decision {
@@ -375,7 +407,10 @@ export function summarize(rows: Pick<HealthRow, 'state'>[]): string {
 /** Run the check for one Workspace: classify, store, and return the changes (the `health` builtin handler's result). */
 export async function runHealthCheck(workspaceId: string, deps: HealthDeps, now = Date.now()): Promise<HealthResult> {
   const prevRows = new Map(healthRows(workspaceId).map((r) => [r.orchestratorId, r]));
-  const facts = await deps.collect((id) => prevRows.get(id)?.at ?? null);
+  // Facts about another Workspace's Session never reach this Workspace's agent.
+  const facts = (await deps.collect((id) => prevRows.get(id)?.at ?? null)).filter(
+    (f) => f.workspaceId === workspaceId && (refWorkspace(f.id) ?? workspaceId) === workspaceId,
+  );
   const lines: string[] = [];
   const rows: HealthRow[] = [];
   let modelCalls = 0;
@@ -389,6 +424,7 @@ export async function runHealthCheck(workspaceId: string, deps: HealthDeps, now 
       modelCalls++;
       next = (await deps.classify(f, prev).catch(() => null)) ?? heuristic(f);
     }
+    next = scopeAction(next, f);
     const d = decide(prev, next, now);
     const row: HealthRow = {
       orchestratorId: f.id,

@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
-import type { CloseResult, NewTabResult, ServerEvent, TabAgentKind, VerdictName } from '@shephrd/shared';
+import os from 'node:os';
+import type { CloseResult, KnownWorkspaces, NewTabResult, ServerEvent, TabAgentKind, VerdictName } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { HerdrError, closeTab, createTab, focusAgent, getSnapshot, promptAgent, readPane, sendKeys, startAgent } from '../herdr/client.ts';
 import { addPost, listPosts } from '../feed/store.ts';
@@ -9,6 +10,7 @@ import { paToolsRouter } from '../pa/tools.ts';
 import { PromptParser } from '../prompts/parse.ts';
 import { PromptChanged, answerPrompt } from '../prompts/answer.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
+import { RootError } from '../workspaces/open.ts';
 import { startProject } from '../hierarchy/projects.ts';
 import { Interviews } from '../alignment/interview.ts';
 import { Scheduler } from '../calendar/scheduler.ts';
@@ -69,6 +71,26 @@ export function apiRouter(fleet: Fleet) {
   r.post('/workspaces/refresh', (_req, res) => {
     fleet.refreshWorkspaces();
     res.json({ ok: true });
+  });
+
+  /** Repos that had a Workspace and could be reopened (`KnownWorkspaces`). Also served to paired phones. */
+  r.get('/workspaces/known', (_req, res) => {
+    const body: KnownWorkspaces = { known: fleet.knownWorkspaces(), home: os.homedir() };
+    res.json(body);
+  });
+
+  /**
+   * `OpenWorkspaceRequest` → `OpenWorkspaceResult`: opens a herdr workspace on an existing git repo inside home
+   * (workspaces/open.ts `checkRoot`; 400/403/404/409/422 with `{error}`, 409 adds the open `workspaceId`). Also served
+   * to paired phones, which is why the path is checked so strictly.
+   */
+  r.post('/workspaces', async (req, res) => {
+    try {
+      res.json(await fleet.openWorkspace(req.body?.root));
+    } catch (err) {
+      if (err instanceof RootError) return void res.status(err.status).json({ error: err.message, workspaceId: err.workspaceId });
+      fail(res, err);
+    }
   });
 
   /**

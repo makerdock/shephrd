@@ -114,6 +114,13 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/workspaces/w1/agent/messages/../../../pa/messages'],
   ['GET', '/'],
   ['GET', '/api'],
+  // Opening a Workspace is allowed; nothing else on /workspaces is (refresh, a known repo's id, other methods).
+  ['POST', '/api/workspaces/refresh'],
+  ['POST', '/api/workspaces/known'],
+  ['DELETE', '/api/workspaces'],
+  ['GET', '/api/workspaces'],
+  ['GET', '/api/workspaces/known/x'],
+  ['GET', '/api/workspaces/w1/logo'],
 ];
 
 const ALLOWED: [string, string][] = [
@@ -126,6 +133,8 @@ const ALLOWED: [string, string][] = [
   ['POST', '/api/artifacts/art-1a2b3c4d/approve'],
   ['POST', '/api/artifacts/art-1a2b3c4d/request-changes'],
   ['GET', '/api/lan/me'],
+  ['GET', '/api/workspaces/known'],
+  ['POST', '/api/workspaces'],
 ];
 
 // ---- the LAN listener's app ---------------------------------------------------------------------------------
@@ -213,6 +222,8 @@ describe('LAN listener', () => {
       'GET /api/artifacts/art-1a2b3c4d',
       'POST /api/artifacts/art-1a2b3c4d/approve',
       'POST /api/artifacts/art-1a2b3c4d/request-changes',
+      'GET /api/workspaces/known',
+      'POST /api/workspaces',
     ]);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
     assert.deepEqual(me.body, { deviceId, name: 'Utkarsh iPhone', expiresAt: clock + 60 * 60_000 });
@@ -232,13 +243,16 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/artifacts/:id/approve', '/api/artifacts/:id/request-changes'],
-      'three writes: a message to the Workspace agent, and approving or requesting changes on a plan artifact',
+      ['/api/workspaces/:id/agent/messages', '/api/artifacts/:id/approve', '/api/artifacts/:id/request-changes', '/api/workspaces'],
+      'four writes: a message to the Workspace agent, approving or requesting changes on a plan artifact, and opening a Workspace on an existing repo',
     );
     assert.ok(isAllowed('POST', '/api/artifacts/art-1/approve'));
     assert.ok(!isAllowed('POST', '/api/artifacts/art-1/action'));
     assert.ok(!isAllowed('GET', '/api/artifacts/art-1/approve'));
     assert.ok(!isAllowed('POST', '/api/artifacts/a/b/approve'));
+    assert.ok(isAllowed('POST', '/api/workspaces'));
+    assert.ok(!isAllowed('POST', '/api/workspaces/w1'));
+    assert.ok(!isAllowed('POST', '/api/Workspaces'));
   });
 
   it('revoking a device turns its token away and ends its live stream', async () => {

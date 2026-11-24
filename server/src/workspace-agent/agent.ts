@@ -10,6 +10,7 @@ import { agentSession, getRequest, listRequests, recall, remember, saveAgentSess
 import { closeSession, readAgentText, sendToSession, spawnSession } from './sessions.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { mergePr } from './attention.ts';
+import { headlessEnv, planPrInScope, workspaceRepos } from './scope.ts';
 import type { Activity } from './activity.ts';
 import { addRoutine, cancelRoutine, describeCheck, listRoutines } from './routines.ts';
 import { listReminders } from './reminders.ts';
@@ -237,6 +238,8 @@ export class WorkspaceAgent {
       prompt: this.inbox,
       options: {
         cwd: ws.root,
+        // Never inherit a herdr pane identity from the server's own terminal: herdr would bind this session to that pane.
+        env: headlessEnv(),
         resume,
         systemPrompt: { type: 'preset', preset: 'claude_code', append: buildSystemPrompt(ws, playbook) },
         settingSources: ['user', 'project'],
@@ -380,13 +383,17 @@ export class WorkspaceAgent {
   private async turnContext(input: { hook_event_name: string; prompt?: string }) {
     if (input.hook_event_name !== 'UserPromptSubmit') return {};
     const ws = this.ws();
-    const sessions = ws.orchestrators.filter((o) => o.level === 'project');
+    // Only this Workspace's Sessions, and only PRs in its own repo (scope.ts): a tab can mention any PR.
+    const sessions = ws.orchestrators.filter((o) => o.level === 'project' && o.workspaceId === ws.id);
+    const repos = await workspaceRepos(ws.root);
     const lines = [`<shephrd-context now="${new Date().toISOString()}">`, `## Sessions and Projects in ${ws.name} (${sessions.length})`];
     for (const o of sessions) {
       const plan = o.plan ? ` · plan ${o.plan.waves.flatMap((w) => w.todos).filter((t) => t.status === 'merged').length}/${o.plan.waves.flatMap((w) => w.todos).length}` : '';
       const kind = o.session ? `${o.session.kind ?? ''} session ${o.session.branch ?? '(primary checkout)'}${o.session.requestId ? ` · ${o.session.requestId}` : ''}`.trim() : 'tab';
       const running = stillRunning(o);
-      lines.push(`- ${o.id} "${o.name}" — ${kind} · ${o.status}${o.needsYou ? ' · NEEDS YOU' : ''}${running ? ` · still running: ${running}` : ''}${plan} · workers ${o.spawned.length}`);
+      const prs = (o.plan?.pullRequests ?? []).filter((p) => planPrInScope(p, repos));
+      const prList = prs.length ? ` · PRs ${prs.map((p) => `#${p.number}`).join(', ')}` : '';
+      lines.push(`- ${o.id} "${o.name}" — ${kind} · ${o.status}${o.needsYou ? ' · NEEDS YOU' : ''}${running ? ` · still running: ${running}` : ''}${plan}${prList} · workers ${o.spawned.length}`);
       for (const l of this.activity?.recent(o.id, 3) ?? []) {
         lines.push(`    · ${Math.max(0, Math.round((Date.now() - l.at) / 60_000))}m ago${l.who === 'worker' ? ' (worker)' : ''}: ${l.text}`);
       }
@@ -399,7 +406,10 @@ export class WorkspaceAgent {
     const open = listRequests(ws.id, 15).filter((r) => r.status !== 'done' && r.status !== 'cancelled');
     if (open.length) {
       lines.push('', `## Open requests (${open.length})`);
-      for (const r of open) lines.push(`- ${r.id} [${r.status}] ${r.text.slice(0, 140)} → ${r.sessions.map((s) => s.orchestratorId).join(', ') || 'no session'}${r.prs.length ? ` · PRs ${r.prs.map((p) => p.number ?? p.url).join(', ')}` : ''}`);
+      for (const r of open) {
+        const prs = r.prs.filter((p) => planPrInScope(p, repos));
+        lines.push(`- ${r.id} [${r.status}] ${r.text.slice(0, 140)} → ${r.sessions.map((s) => s.orchestratorId).join(', ') || 'no session'}${prs.length ? ` · PRs ${prs.map((p) => p.number ?? p.url).join(', ')}` : ''}`);
+      }
     }
     const routines = listRoutines(ws.id, true);
     if (routines.length) {
@@ -439,10 +449,11 @@ export class WorkspaceAgent {
       tools: [
         tool('list_sessions', 'List every Session and Project in this Workspace with status, branch, kind, plan progress, Workers, whether it is still running, its live activity (newest last) and the request each serves.', {}, async () => {
           const ws = this.ws();
+          const repos = await workspaceRepos(ws.root);
           return text(
             JSON.stringify(
               ws.orchestrators
-                .filter((o) => o.level === 'project')
+                .filter((o) => o.level === 'project' && o.workspaceId === ws.id)
                 .map((o) => ({
                   id: o.id,
                   name: o.name,
@@ -450,7 +461,7 @@ export class WorkspaceAgent {
                   needsYou: o.needsYou,
                   session: o.session ?? null,
                   request: o.session?.requestId ? getRequest(o.session.requestId)?.text ?? null : null,
-                  plan: o.plan ? { title: o.plan.title, status: o.plan.status, prs: o.plan.pullRequests.map((p) => p.number) } : null,
+                  plan: o.plan ? { title: o.plan.title, status: o.plan.status, prs: o.plan.pullRequests.filter((p) => planPrInScope(p, repos)).map((p) => p.number) } : null,
                   workers: o.spawned.map((w) => ({ paneId: w.paneId, role: w.role, status: w.status })),
                   stillRunning: stillRunning(o),
                   activity: this.activity?.recent(o.id, 8).map((l) => `${new Date(l.at).toISOString().slice(11, 19)} ${l.who === 'worker' ? `worker ${l.paneId}: ` : ''}${l.text}`) ?? [],

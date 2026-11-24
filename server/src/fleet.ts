@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import type {
   Agent,
@@ -7,6 +8,8 @@ import type {
   CloseCheck,
   FeedPost,
   FleetState,
+  KnownWorkspace,
+  OpenWorkspaceResult,
   Orchestrator,
   PaMessage,
   PaOrigin,
@@ -16,7 +19,7 @@ import type {
   Workspace,
 } from '@shephrd/shared';
 import { config } from './config.ts';
-import { HerdrWatcher, getSnapshot, readPane } from './herdr/client.ts';
+import { HerdrWatcher, createWorkspace, getSnapshot, readPane } from './herdr/client.ts';
 import { buildWorkspaces } from './herdr/model.ts';
 import type { HerdrSnapshot } from './herdr/types.ts';
 import { addPost } from './feed/store.ts';
@@ -33,6 +36,8 @@ import { STALL_MS, digestFacts, layaState } from './triage/digest.ts';
 import { StatusChecks, type CheckSource } from './triage/status-check.ts';
 import { closeCheck } from './tabs/close-check.ts';
 import { WorkspaceProfiler } from './workspaces/profile.ts';
+import { RootError, checkRoot, knownRoots } from './workspaces/open.ts';
+import { db } from './store/db.ts';
 
 /**
  * The live model of every herdr agent, plus the Group chat rules: Status check Verdicts (and opened PRs)
@@ -149,7 +154,8 @@ export class Fleet extends EventEmitter implements CheckSource {
    * Any other harness (codex, devin, …) has none and is shown as its terminal.
    */
   private trackerFor(agent: { agent: string; sessionId: string | null; cwd: string; paneId?: string }): TranscriptTracker | OpencodeTracker | null {
-    if (agent.agent === 'claude' && agent.sessionId) return getTracker(agent.sessionId, agent.cwd);
+    // A pane runs interactive Claude Code: never hand it a headless (Agent SDK) transcript herdr bound to it by mistake.
+    if (agent.agent === 'claude' && agent.sessionId) return getTracker(agent.sessionId, agent.cwd, { pane: true });
     if (agent.agent === 'opencode' && agent.paneId) return getOpencodeTracker(agent.paneId, agent.sessionId, agent.cwd);
     return null;
   }
@@ -355,6 +361,34 @@ export class Fleet extends EventEmitter implements CheckSource {
       if (profile) ws.profile = profile;
       else delete ws.profile;
     }
+  }
+
+  /** Repos Shephrd has had a Workspace on that aren't open now (`GET /workspaces/known`). */
+  knownWorkspaces(): KnownWorkspace[] {
+    return knownRoots(db, { open: this.openRoots(), name: (root) => this.profiler.profile('', root)?.name ?? null });
+  }
+
+  private opening = new Set<string>();
+
+  /**
+   * `POST /workspaces`: a herdr workspace on an existing repo under home (`checkRoot`), labelled with the folder name.
+   * Waits for the next snapshot so the new Workspace is in `state` when this returns. Throws `RootError`.
+   */
+  async openWorkspace(input: unknown): Promise<OpenWorkspaceResult> {
+    const root = checkRoot(input, { open: this.openRoots() });
+    if (this.opening.has(root)) throw new RootError(409, 'That repo is already being opened.');
+    this.opening.add(root);
+    try {
+      const { workspaceId } = await createWorkspace(root, path.basename(root));
+      await this.sync();
+      return { workspaceId, root };
+    } finally {
+      this.opening.delete(root);
+    }
+  }
+
+  private openRoots(): { id: string; root: string | null }[] {
+    return this.state.workspaces.map((ws) => ({ id: ws.id, root: ws.root }));
   }
 
   /** The Workspace's logo file, as its profile found it, or null. */

@@ -12,6 +12,7 @@ struct ProjectsHome: View {
     @State private var paths: [String: [ProjectRoute]] = [:]
     @State private var keyboard = false
     @State private var showAll = false
+    @State private var showAdd = false
 
     var body: some View {
         let list = store.workspaces
@@ -38,7 +39,7 @@ struct ProjectsHome: View {
                 pager(list)
                 // The keyboard belongs to the composer: the bar steps aside rather than stacking on top of it.
                 if !keyboard {
-                    ProjectBar(workspaces: list, selection: $selection)
+                    ProjectBar(workspaces: list, selection: $selection) { showAdd = true }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -52,6 +53,12 @@ struct ProjectsHome: View {
             selection = ids.contains(saved) ? saved : ids.first
         }
         .onChange(of: selection) { _, id in if let id { saved = id } }
+        .sheet(isPresented: $showAdd) {
+            AddProjectSheet { id in
+                selection = id
+                showAdd = false
+            }
+        }
         .sheet(isPresented: $showAll) {
             NavigationStack {
                 WorkspacesView { id in
@@ -202,17 +209,20 @@ struct ConnectionMenu: View {
     }
 }
 
-/// The bottom project slider: every Workspace as an icon with its name under it, scrollable sideways. The selected one is
-/// highlighted and kept in view; a dot marks a project with something waiting on you.
+/// The bottom project slider: every Workspace as an icon with its name under it, three tiles to the bar's width (each tile
+/// is exactly a third), scrolling sideways and snapping to whole tiles. The selected one is highlighted and scrolled into
+/// view, centred when it isn't at either end; a dot marks a project with something waiting on you. "+" at the end brings a project
+/// back or starts a new one (`AddProjectSheet`).
 struct ProjectBar: View {
     let workspaces: [Workspace]
     @Binding var selection: String?
+    var onAdd: () -> Void = {}
     @Environment(MobileStore.self) private var store
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
-                HStack(spacing: 2) {
+                HStack(spacing: 0) {
                     ForEach(workspaces) { ws in
                         let selected = ws.id == selection
                         Button {
@@ -237,22 +247,43 @@ struct ProjectBar: View {
                                     .font(.caption2.weight(selected ? .semibold : .regular))
                                     .foregroundStyle(selected ? .primary : .secondary)
                                     .lineLimit(1)
-                                    .frame(width: 64)
+                                    .truncationMode(.tail)
+                                    .padding(.horizontal, 8)
                             }
                             .padding(.vertical, 4)
+                            .frame(maxWidth: .infinity)
                             .opacity(selected ? 1 : 0.75)
                             .contentShape(Rectangle())
                         }
+                        .containerRelativeFrame(.horizontal, count: 3, spacing: 0)
                         .buttonStyle(.plain)
                         .accessibilityLabel(ws.displayName + (Self.needsYou(ws, agent: store.agents[ws.id]) ? ", needs you" : ""))
                         .accessibilityAddTraits(selected ? .isSelected : [])
                         .id(ws.id)
                     }
+                    Button(action: onAdd) {
+                        VStack(spacing: 4) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 40, height: 40)
+                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 40 * 0.26, style: .continuous))
+                            Text("Add").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                    }
+                    // "+" is a tile like the others: a third of the bar, last.
+                    .containerRelativeFrame(.horizontal, count: 3, spacing: 0)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Add a project")
                 }
-                .padding(.horizontal, 10)
+                .scrollTargetLayout()
                 .padding(.top, 8)
                 .padding(.bottom, 2)
             }
+            .scrollTargetBehavior(ThirdsSnap())
             .scrollIndicators(.hidden)
             .onChange(of: selection, initial: true) { _, id in
                 guard let id else { return }
@@ -267,6 +298,17 @@ struct ProjectBar: View {
     static func needsYou(_ ws: Workspace, agent: WorkspaceAgentState?) -> Bool {
         if (agent ?? ws.workspaceAgent)?.status == .waiting { return true }
         return WorkspacesView.active(ws).contains { $0.needsYou || $0.phase == .needsYou }
+    }
+}
+
+/// Snaps the project bar to whole tiles: the scroll ends on a multiple of a third of the bar's width. Explicit rather than
+/// `.viewAligned`, which left the bar resting part-way through a tile after a fling.
+struct ThirdsSnap: ScrollTargetBehavior {
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        let tile = context.containerSize.width / 3
+        guard tile > 0 else { return }
+        let maxX = max(0, context.contentSize.width - context.containerSize.width)
+        target.rect.origin.x = min(maxX, max(0, (target.rect.minX / tile).rounded() * tile))
     }
 }
 

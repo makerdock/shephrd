@@ -95,3 +95,9 @@ Workspace, owner tab and name, request, title, kind, status, branch, path, commi
 history), `ArtifactContent` (`{artifact, markdown, from, rich}`), `ArtifactReviewRequest`, `ArtifactReviewResult`
 (`delivered`: `session` | `workspace-agent` | null). `ShephrdEvent` gained `artifact` `{artifact}`. Swift mirrors in
 `mac/…/Models/Wire.swift` (compiled into the iOS app too).
+
+## workspaces.ts
+
+`KnownWorkspace` `{root, name, lastSeenAt}`, `KnownWorkspaces` `{known, home}`, `OpenWorkspaceRequest` `{root}`,
+`OpenWorkspaceResult` `{workspaceId, root}`: opening a Workspace on an existing repo (`GET /workspaces/known`,
+`POST /workspaces`; docs/API.md). Swift mirrors are in `mac/Sources/Shephrd/Models/Wire.swift`, also used by `mobile/`.

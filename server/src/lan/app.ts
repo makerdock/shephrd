@@ -30,8 +30,10 @@ const route = (method: 'GET' | 'POST', path: string): AllowedRoute => ({
 
 /**
  * The routes a paired phone can use: read Workspaces, Sessions and plans, read and write the Workspace agent chat, and
- * read plan artifacts and approve them or request changes (both only message the owning Session). The other artifact
- * actions (`/artifacts/:id/action`: reject, supersede, archive…) stay on the Mac.
+ * read plan artifacts and approve them or request changes (both only message the owning Session), and open a Workspace on
+ * an existing repo under home (list the reopenable ones, open one; workspaces/open.ts checks the path). The other artifact
+ * actions (`/artifacts/:id/action`: reject, supersede, archive…) stay on the Mac. Nothing here closes, merges, discards or
+ * spawns.
  */
 export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/state'),
@@ -44,6 +46,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('POST', '/api/artifacts/:id/approve'),
   route('POST', '/api/artifacts/:id/request-changes'),
   route('GET', '/api/lan/me'),
+  route('GET', '/api/workspaces/known'),
+  route('POST', '/api/workspaces'),
 ];
 
 export function isAllowed(method: string, path: string): boolean {

@@ -227,6 +227,29 @@ struct FleetState: Codable, Hashable, Sendable {
     var updatedAt: Double?
 }
 
+/// `GET /workspaces/known` (packages/shared `workspaces.ts`): repos that had a Workspace and aren't open now.
+struct KnownWorkspace: Codable, Hashable, Identifiable, Sendable {
+    var root: String
+    var name: String
+    var lastSeenAt: Double
+    var id: String { root }
+}
+
+struct KnownWorkspaces: Codable, Hashable, Sendable {
+    @DefaultEmpty var known: [KnownWorkspace] = []
+    var home: String
+}
+
+/// `POST /workspaces`: opens a Workspace on an existing git repo under home (`~/…` or absolute). Nothing is cloned.
+struct OpenWorkspaceRequest: Codable, Hashable, Sendable {
+    var root: String
+}
+
+struct OpenWorkspaceResult: Codable, Hashable, Sendable {
+    var workspaceId: String
+    var root: String
+}
+
 enum ChatRole: String, LenientEnum {
     case user, assistant, tool, system, unknown
     static let unknownCase = ChatRole.unknown

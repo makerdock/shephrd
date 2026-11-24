@@ -17,6 +17,7 @@ import { addReminderFromTool, cancelForTool, compactReminder, listForTool, snooz
 import { addReminder, cancelReminder, getReminder, isBadRequest, listReminders, scheduledItems, setBuiltinHandler, snoozeReminder, updateReminder } from './reminders.ts';
 import { classifyWithHaiku, gatherFacts, runHealthCheck } from './health.ts';
 import { artifactRouter } from '../artifacts/routes.ts';
+import { workspaceRepos } from './scope.ts';
 
 /**
  * Routes for the headless Workspace agent, the ledger, local recall and the "Needs you" feed (docs/API.md), plus the
@@ -49,8 +50,11 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   setBuiltinHandler('health', async (rm) => {
     const out = await runHealthCheck(rm.workspaceId, {
       collect: async (since) => {
-        const sessions = fleet.state.workspaces.find((w) => w.id === rm.workspaceId)?.orchestrators.filter((o) => o.level === 'project') ?? [];
+        const ws = fleet.state.workspaces.find((w) => w.id === rm.workspaceId);
+        const sessions = ws?.orchestrators.filter((o) => o.level === 'project' && o.workspaceId === rm.workspaceId) ?? [];
+        const repos = await workspaceRepos(ws?.root);
         const sources = {
+          repos,
           ship: (o: Parameters<typeof attention.shipFacts>[0]) => attention.shipFacts(o),
           activity: (id: string, ms: number) => activity.recent(id, 40, ms),
           failedTests: (id: string, ms: number) => activity.failedTests(id, ms),
