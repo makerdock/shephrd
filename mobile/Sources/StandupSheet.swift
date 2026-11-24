@@ -84,33 +84,63 @@ struct StandupButton: View {
 }
 
 #if DEBUG
-/// `-standupFixture`: a project page's header with its Standup sheet open, on `StandupFixtures` (no server), for
-/// screenshots. `-standupFixture quiet` picks the short facts-only standup; `empty` the nothing-to-report sheet.
+/// `-standupFixture [full|quiet|empty|bar]`: a project page's header and bottom bar with its Standup sheet open, on
+/// `StandupFixtures` (no server), for screenshots. `full` (default) is capacitr-app, `quiet` the short facts-only
+/// levanto-sage, `empty` a project with nothing to report; `bar` starts closed, so a long-press on a tile shows its menu.
 struct StandupFixtureScreen: View {
-    @State private var open = true
+    @State private var open: StandupScope?
+    @State private var selected = "wA"
+
+    private static let names = ["wA": "capacitr-app", "wB": "capacitr-contracts", "wC": "levanto-sage", "wE": "docs-site"]
 
     var body: some View {
-        let args = ProcessInfo.processInfo.arguments
-        let pick = args.firstIndex(of: "-standupFixture").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "full"
-        let all = StandupFixtures.standups()
-        let standup = pick == "empty" ? nil : all.first { $0.workspaceId == (pick == "quiet" ? "wC" : "wA") }
-        let workspace = Workspace(id: standup?.workspaceId ?? "wE", name: pick == "quiet" ? "levanto-sage" : pick == "empty" ? "docs-site" : "capacitr-app",
-                                  root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil)
+        let tiles = ["wA", "wB", "wC"].map(Self.workspace)
         NavigationStack {
             Theme.bg.ignoresSafeArea()
-                .navigationTitle(workspace.displayName)
+                .navigationTitle(Self.names[selected] ?? "")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { StandupButton { open = true } }
+                    ToolbarItem(placement: .topBarLeading) { StandupButton { open = StandupScope(workspaceId: selected) } }
                 }
         }
-        .sheet(isPresented: $open) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // The bottom bar's tiles, with the plain bar's long-press menu (`ProjectBar.tile`).
+            HStack(spacing: 0) {
+                ForEach(tiles) { ws in
+                    Button { selected = ws.id } label: { ProjectTileLabel(workspace: ws, selected: ws.id == selected) }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Standup", systemImage: "text.badge.checkmark") { open = StandupScope(workspaceId: ws.id) }
+                            Button("Reorder Projects", systemImage: "arrow.left.arrow.right") {}
+                        }
+                        .accessibilityLabel(ws.displayName)
+                }
+            }
+            .padding(.vertical, 10)
+            .background(Theme.chrome)
+        }
+        .sheet(item: $open) { scope in
+            let standup = scope.workspaceId == "wE" ? nil : StandupFixtures.standups().first { $0.workspaceId == scope.workspaceId }
             NavigationStack {
-                StandupSheetContent(standup: standup, workspace: workspace, loading: false, onRefresh: {}, onOpen: { _ in open = false })
+                StandupSheetContent(standup: standup, workspace: Self.workspace(scope.workspaceId), loading: false,
+                                    onRefresh: {}, onOpen: { _ in open = nil })
             }
             .presentationBackground(Theme.sheet)
             .presentationDetents([.medium, .large])
         }
+        .onAppear {
+            let args = ProcessInfo.processInfo.arguments
+            let pick = args.firstIndex(of: "-standupFixture").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "full"
+            let id = ["full": "wA", "quiet": "wC", "empty": "wE"][pick]
+            if let id {
+                selected = id == "wE" ? "wA" : id
+                open = StandupScope(workspaceId: id)
+            }
+        }
+    }
+
+    private static func workspace(_ id: String) -> Workspace {
+        Workspace(id: id, name: names[id] ?? id, root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil)
     }
 }
 #endif

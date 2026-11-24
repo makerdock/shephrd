@@ -28,7 +28,7 @@ struct RootView: View {
         if ProcessInfo.processInfo.arguments.contains("-cardFixtures") {
             CardFixturesScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-standupFixture") {
-            // `-standupFixture [full|quiet|empty]`: the Standup sheet on `StandupFixtures` (StandupSheet.swift).
+            // `-standupFixture [full|quiet|empty|bar]`: the Standup sheet on `StandupFixtures` (StandupSheet.swift).
             StandupFixtureScreen()
         } else {
             home
