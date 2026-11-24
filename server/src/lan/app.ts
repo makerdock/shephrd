@@ -44,7 +44,8 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * path), read one Workspace's "Needs you" feed (the Mac's card; scoped to that Workspace's id, 404 for an unknown one),
  * list and view HTML artifacts (read-only), and read the agents' standups (the Overview page; read-only, each
  * Workspace's cards built from its own facts).
- * decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
+ * view the QA media on cards and in chat (`/api/media`, read-only: image and video files under the data dir or a
+ * `/tmp/claude-*` scratch dir), and decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
  * Nothing here merges, discards or spawns: the feed's Merge, Dismiss and Answer stay on the Mac. (An approved plan or a
  * finished ops task then closes the way any delivered Session does: reversibly, never with unsaved work.)
  */
@@ -67,6 +68,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // request and passed to its Session, as a message would be. Nothing merges, discards or force-closes.
   route('POST', '/api/attention/outcome'),
   route('GET', '/api/standups'),
+  // QA media on cards and inline in chat (read-only): only image/video files under the data dir or /tmp/claude-* (media.ts).
+  route('GET', '/api/media'),
 ];
 
 export function isAllowed(method: string, path: string): boolean {

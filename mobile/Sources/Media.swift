@@ -1,0 +1,173 @@
+import AVKit
+import SwiftUI
+import UIKit
+
+/// QA media on a Needs-you row (`AttentionItem.media`), mirroring the Mac's MediaViews.swift: `MediaStrip` shows the
+/// first three as thumbnails plus "+N"; a tap opens `MediaViewer` full screen (swipe or ← / →, captions, a video plays
+/// inline, muted, with controls).
+///
+/// Local files come from the Mac's `GET /api/media` over the pinned connection with the device token
+/// (`MobileStore.imageData`), and `https://` media loads directly. Thumbnails are lazy (`.task` on a tile, inside the
+/// inbox's `LazyVStack`), decoded off the main thread already downscaled (`MediaDecode.thumbnail`), and cached. A local
+/// video is downloaded to a temp file first, so playback keeps the token and the pin; it shows a film tile until opened.
+
+@MainActor
+final class PhoneMediaCache {
+    static let shared = PhoneMediaCache()
+    private let thumbs = NSCache<NSString, UIImage>()
+    private var files: [String: URL] = [:]
+
+    func cached(_ key: String) -> UIImage? { thumbs.object(forKey: key as NSString) }
+
+    /// The bytes of a media item: from the Mac for a same-origin URL, else from the web.
+    func data(_ m: AttentionMedia, store: MobileStore) async -> Data? {
+        if m.isLocal { return await store.imageData(URL(string: m.url)!) }
+        guard let url = URL(string: m.url), url.scheme == "https" else { return nil }
+        return try? await URLSession.shared.data(from: url).0
+    }
+
+    func thumbnail(_ m: AttentionMedia, store: MobileStore) async -> UIImage? {
+        if let hit = cached(m.url) { return hit }
+        let image: UIImage?
+        if m.isVideo {
+            guard !m.isLocal, let url = URL(string: m.url) else { return nil }
+            image = await Task.detached(priority: .utility) { () -> UIImage? in
+                let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+                gen.appliesPreferredTrackTransform = true
+                gen.maximumSize = CGSize(width: 360, height: 360)
+                return (try? await gen.image(at: .zero).image).map { UIImage(cgImage: $0) }
+            }.value
+        } else {
+            guard let data = await data(m, store: store) else { return nil }
+            image = await Task.detached(priority: .utility) { MediaDecode.thumbnail(data, maxPixel: 360).map { UIImage(cgImage: $0) } }.value
+        }
+        if let image { thumbs.setObject(image, forKey: m.url as NSString) }
+        return image
+    }
+
+    /// A playable URL: a remote video as is, a local one downloaded once to a temp file.
+    func playable(_ m: AttentionMedia, store: MobileStore) async -> URL? {
+        guard m.isLocal else { return URL(string: m.url) }
+        if let f = files[m.url] { return f }
+        guard let data = await data(m, store: store) else { return nil }
+        let ext = (m.url.removingPercentEncoding ?? m.url).split(separator: ".").last.map(String.init) ?? "mp4"
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).\(ext.prefix(4))")
+        guard (try? data.write(to: file)) != nil else { return nil }
+        files[m.url] = file
+        return file
+    }
+}
+
+struct MediaStrip: View {
+    let media: [AttentionMedia]
+    @State private var viewing: Int?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(media.prefix(3).enumerated()), id: \.offset) { i, m in
+                Button { viewing = i } label: { MediaThumb(media: m, more: i == 2 && media.count > 3 ? media.count - 3 : 0) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(m.caption ?? (m.isVideo ? "Recording" : "Screenshot"))
+            }
+            Spacer(minLength: 0)
+        }
+        .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
+            MediaViewer(media: media, index: viewing ?? 0)
+        }
+    }
+}
+
+struct MediaThumb: View {
+    @Environment(MobileStore.self) private var store
+    let media: AttentionMedia
+    var more = 0
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surface2)
+            if let image = image ?? PhoneMediaCache.shared.cached(media.url) {
+                Image(uiImage: image).resizable().scaledToFill().frame(width: 96, height: 64).clipped()
+            } else {
+                Image(systemName: media.isVideo ? "film" : "photo").foregroundStyle(Theme.text3)
+            }
+            if media.isVideo { Image(systemName: "play.circle.fill").font(.system(size: 20)).foregroundStyle(.white, .black.opacity(0.45)) }
+            if more > 0 {
+                Color.black.opacity(0.55)
+                Text("+\(more)").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+            }
+        }
+        .frame(width: 96, height: 64)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .task(id: media.url) { image = await PhoneMediaCache.shared.thumbnail(media, store: store) }
+    }
+}
+
+struct MediaViewer: View {
+    @Environment(\.dismiss) private var dismiss
+    let media: [AttentionMedia]
+    @State var index: Int
+
+    var body: some View {
+        NavigationStack {
+            TabView(selection: $index) {
+                ForEach(Array(media.enumerated()), id: \.offset) { i, m in
+                    MediaPage(media: m, active: i == index).tag(i)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .background(Color.black)
+            .safeAreaInset(edge: .bottom) {
+                HStack(spacing: 12) {
+                    Button { index = max(0, index - 1) } label: { Image(systemName: "chevron.left") }.disabled(index == 0)
+                    Text(media[index].caption ?? "").font(.footnote).foregroundStyle(.white.opacity(0.85)).lineLimit(3)
+                        .frame(maxWidth: .infinity)
+                    Button { index = min(media.count - 1, index + 1) } label: { Image(systemName: "chevron.right") }.disabled(index >= media.count - 1)
+                }
+                .tint(.white)
+                .padding(12)
+                .background(.black.opacity(0.6))
+            }
+            .navigationTitle("\(index + 1) of \(media.count)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.black, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+        }
+    }
+}
+
+/// One page: the full image (decoded off the main thread), or the video, muted, playing only while it is the page shown.
+struct MediaPage: View {
+    @Environment(MobileStore.self) private var store
+    let media: AttentionMedia
+    let active: Bool
+    @State private var image: UIImage?
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if media.isVideo {
+                if let player { VideoPlayer(player: player) } else { ProgressView().tint(.white) }
+            } else if let image {
+                Image(uiImage: image).resizable().scaledToFit()
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .task(id: active) {
+            guard active else { player?.pause(); return }
+            if media.isVideo {
+                if player == nil, let url = await PhoneMediaCache.shared.playable(media, store: store) {
+                    let p = AVPlayer(url: url)
+                    p.isMuted = true
+                    player = p
+                }
+                player?.play()
+            } else if image == nil, let data = await PhoneMediaCache.shared.data(media, store: store) {
+                image = await Task.detached(priority: .userInitiated) { MediaDecode.full(data).map { UIImage(cgImage: $0) } }.value
+            }
+        }
+    }
+}

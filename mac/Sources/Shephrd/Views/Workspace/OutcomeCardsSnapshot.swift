@@ -9,6 +9,8 @@ import SwiftUI
 /// - `outcome-answer.png`: the answer with Got it.
 /// - `chat-answer.png`, `chat-answers.png`, `chat-decision.png`: cards from the Workspace agent's chat (chat-cards.ts):
 ///   one answer with its chips, a burst folded into one card, and a decision with quick replies.
+/// - `media-card.png`, `media-viewer.png`: a delivered ops card with its QA media (three thumbnails, a video, "+2"), and
+///   the full-size viewer. The thumbnails are the screenshots in docs/screens (run from the repo or `mac/`).
 @MainActor
 enum OutcomeCardsSnapshot {
     static let t0 = Date().timeIntervalSince1970 * 1000 - 4 * 60_000
@@ -74,6 +76,35 @@ enum OutcomeCardsSnapshot {
         return [single, burst, decision]
     }
 
+    /// A TestFlight delivery with five QA shots and a recording (`AttentionItem.media`).
+    static func mediaItem() -> AttentionItem {
+        let names = ["chat-answer", "chat-decision", "outcome-plan", "outcome-ops-result", "chat-answers"]
+        var media = names.map { AttentionMedia(kind: "image", url: "https://github.com/user-attachments/assets/\($0)", caption: "\($0.replacingOccurrences(of: "-", with: " ").capitalized), dark mode", width: nil, height: nil, source: "report") }
+        media.insert(AttentionMedia(kind: "video", url: "https://github.com/user-attachments/assets/flow", caption: "Got it on a folded burst", width: nil, height: nil, source: "pr"), at: 1)
+        let d = OutcomeDelivery(outcome: .ops, summary: "Build 0.4.0 (58) is in TestFlight with the new Needs-you cards. Screens and a recording of the answer flow are attached.",
+                                artifactId: nil, path: nil, link: "https://testflight.apple.com/join/Qx7pL2aB", details: "Version 0.4.0 (58) · 12 internal testers", command: nil,
+                                media: media, orchestratorId: nil, deliveredAt: t0)
+        return AttentionItem(id: "outcome:req_media", workspaceId: "wA", kind: .ops, title: "Done: TestFlight upload", summary: d.summary, at: t0,
+                             orchestratorId: nil, paneId: nil, requestId: "req_media", pr: nil, options: [], actions: ["done", "retry", "dismiss"],
+                             delivery: d, media: media)
+    }
+
+    /// The fixture thumbnails: the repo's own card screenshots (docs/screens), else a plain tile.
+    static func seedThumbnails(_ item: AttentionItem, store: AppStore) -> [String: NSImage] {
+        var full: [String: NSImage] = [:]
+        let cwd = FileManager.default.currentDirectoryPath
+        for m in item.media ?? [] {
+            guard let url = store.mediaURL(m) else { continue }
+            let name = url.lastPathComponent
+            let file = ["\(cwd)/docs/screens/outcome-cards/\(name).png", "\(cwd)/../docs/screens/outcome-cards/\(name).png", "\(cwd)/docs/screens/outcome-cards/chat-answers.png", "\(cwd)/../docs/screens/outcome-cards/chat-answers.png"]
+                .first { FileManager.default.fileExists(atPath: $0) }
+            guard let file, let data = FileManager.default.contents(atPath: file), let cg = MediaDecode.thumbnail(data, maxPixel: 320), let fullCG = MediaDecode.full(data) else { continue }
+            MediaCache.shared.store(NSImage(cgImage: cg, size: NSSize(width: cg.width / 2, height: cg.height / 2)), for: url)
+            full[m.url] = NSImage(cgImage: fullCG, size: NSSize(width: fullCG.width / 2, height: fullCG.height / 2))
+        }
+        return full
+    }
+
     static func renderAndExit(to dir: String) -> Never {
         let url = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -106,7 +137,24 @@ enum OutcomeCardsSnapshot {
         for (i, (name, item)) in zip(["chat-answer.png", "chat-answers.png", "chat-decision.png"], chatItems()).enumerated() {
             ok = write(NeedsYouCard(item: item, index: i, count: 3), store: store, to: url, name) && ok
         }
+        let media = mediaItem()
+        let full = seedThumbnails(media, store: store)
+        ok = write(NeedsYouCard(item: media, index: 0, count: 2), store: store, to: url, "media-card.png") && ok
+        let viewer = MediaViewer(media: media.media ?? [], index: 0, onClose: {}, image: full[media.media?.first?.url ?? ""])
+        ok = writeView(viewer.frame(width: 760, height: 540), store: store, to: url, "media-viewer.png", width: 760) && ok
         exit(ok ? 0 : 1)
+    }
+
+    private static func writeView(_ view: some View, store: AppStore, to dir: URL, _ name: String, width: CGFloat) -> Bool {
+        let r = ImageRenderer(content: view.environment(store).environment(\.renderingSnapshot, true).environment(\.colorScheme, .dark))
+        r.scale = 2
+        r.proposedSize = ProposedViewSize(width: width, height: nil)
+        let file = dir.appendingPathComponent(name)
+        guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return false }
+        try? png.write(to: file)
+        print("\(file.path)  \(Int(img.size.width))×\(Int(img.size.height)) pt")
+        return true
     }
 
     private static func write(_ card: NeedsYouCard, store: AppStore, to dir: URL, _ name: String) -> Bool {

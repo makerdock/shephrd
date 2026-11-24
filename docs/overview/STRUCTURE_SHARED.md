@@ -113,6 +113,12 @@ Session outcomes (docs/API.md "Session outcomes"), types in `shephrd.ts`: `Sessi
 button order) and `sessionOutcome(v)` (anything unknown or absent is `pr`). Swift mirrors: `SessionOutcome`,
 `OutcomeDelivery`, `OutcomeDecisionKind`, `OutcomeDecision` and the new fields in `Wire.swift` (shared with `mobile/`).
 
+Media (docs/API.md "Media on cards"): `AttentionMedia` (`kind` image | video, `url` remote or same-origin, `caption`,
+`width`, `height`, `source` report | pr | artifact) on `AttentionItem.media`, `RequestRecord.media` and
+`OutcomeDelivery.media`, and `MediaInput` (a `report_to_workspace` `media` entry: `path` or `url`). Swift mirror:
+`AttentionMedia` in `Wire.swift`. The decoder both apps use is `Models/MediaDecode.swift` (ImageIO, downscaled
+thumbnails off the main thread).
+
 Chat cards (docs/API.md "Chat cards"), types in `shephrd.ts`: `ChatCard` (on `RequestRecord.chat` and
 `AttentionItem.chat`: `kind` `answer` | `decision`, `question`, `refs`, `anchor`, and for a decision `choices`,
 `context`, `chosen`), `ChatRef` (a PR, Session, artifact or link chip), `ChatAnchor` (the chat pane, time and message a

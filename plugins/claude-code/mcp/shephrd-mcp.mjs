@@ -190,6 +190,23 @@ const TOOLS = [
         link: { type: 'string', description: '`delivered`, ops: the result URL (TestFlight, deploy, run).' },
         details: { type: 'string', description: '`delivered`, ops: version, build number, what you verified.' },
         command: { type: 'string', description: '`delivered`, ops: the exact step or command the user must run, when the last step is theirs.' },
+        media: {
+          type: 'array',
+          maxItems: 20,
+          description:
+            'QA screenshots and screen recordings for the user\'s "Needs you" card (any status: send them with pr-opened and delivered). Each `{path | url, kind?, caption?, width?, height?}`: `path` is a file in your checkout or scratch dir (png, jpg, gif, webp, heic, mp4, mov, m4v, webm; copied into Shephrd), `url` an https link. Images in your PR body are picked up too.',
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              url: { type: 'string' },
+              kind: { type: 'string', enum: ['image', 'video'] },
+              caption: { type: 'string', description: 'What it shows, e.g. "Answer card, dark mode".' },
+              width: { type: 'number' },
+              height: { type: 'number' },
+            },
+          },
+        },
       },
       required: ['status', 'summary'],
     },

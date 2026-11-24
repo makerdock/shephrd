@@ -25,6 +25,8 @@ targets:
       - path: Sources
       - path: ../mac/Sources/Shephrd/Models/Wire.swift
         group: Shared
+      - path: ../mac/Sources/Shephrd/Models/MediaDecode.swift
+        group: Shared
       - path: ../mac/Sources/Shephrd/Models/RichUI.swift
         group: Shared
       - path: ../mac/Sources/Shephrd/Models/Lan.swift
