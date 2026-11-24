@@ -25,6 +25,7 @@ import { effectivePlaybook, fingerprintOf } from '../playbook/store.ts';
 import { playbookTurnBlock, userPlaybookSection } from '../playbook/compose.ts';
 import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
 import { redact } from '../redact.ts';
+import { systemTurn } from '../transcripts/notice.ts';
 
 /**
  * When to pick which harness for a Session (`spawn_session` `harness`). All four read the Session brief and outcome
@@ -327,7 +328,7 @@ export class WorkspaceAgent {
       return; // a Workspace with no folder has no agent
     }
     this.state.queued++;
-    this.inbox!.push({ type: 'user', message: { role: 'user', content: `[${tag}] ${redact(message)}` }, parent_tool_use_id: null, priority: 'later' });
+    this.inbox!.push({ type: 'user', message: { role: 'user', content: systemTurn(tag, redact(message)) }, parent_tool_use_id: null, priority: 'later' });
     this.set({});
   }
 

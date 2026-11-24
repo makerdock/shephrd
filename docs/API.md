@@ -314,9 +314,19 @@ the bubble (tap it to scroll to `id` when that message is loaded). Code: `server
 
 ### Shephrd's own turns (`ChatMessage.notice`)
 
-A `user` message Shephrd wrote, not you, carries `notice` (`ChatNotice`): a `[report]` (Session reports, routines,
-decisions) or a `[reminder]` that fired. `kind`, a one-line `summary`, `body` (the text without its tag), and when the
-text names one, the Session's `name` and `tabId`; a reminder also has its `title`. Every route that returns a transcript
+A `user` message Shephrd wrote, not you, carries `notice` (`ChatNotice`). `kind` is the tag set where Shephrd sent it
+(`systemTurn` in `server/src/transcripts/notice.ts`):
+
+| `kind` | What it is | The apps show |
+|---|---|---|
+| `report` | a `[report]` (Session reports, routines, decisions) | consecutive ones as one "📥 N updates read" chip |
+| `reminder` | a `[reminder]` that fired (incl. the Session health check) | "⏰ Reminder: <title>" |
+| `compaction` | the continuation summary after a context compaction (Claude Code's `isCompactSummary` line; its opening words for history) | "Context compacted" |
+| `shephrd` | a `[shephrd]` prompt: a scheduled run or review, an alignment interview | its `title` |
+
+Also a one-line `summary`, `body` (the text without its tag), and when the text names one, the Session's `name` and
+`tabId`; a reminder or `[shephrd]` prompt also has its `title`. Tapping a chip opens `body`. A
+`[from the Workspace agent]` relay is tagged too but carries no notice (it is the Session's instruction). Every route that returns a transcript
 (`/agents/:paneId/content`, `/workspaces/:id/agent`, `/sessions/:id/chat`, `/closed-sessions/:id/content`) and the SSE
 `messages` event set it, so the Mac and the iPhone fold the same turns into the same row. `text` is unchanged.
 

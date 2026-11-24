@@ -1,4 +1,5 @@
 import type { AckTarget, ChatMessage, MessageAck, ToolCall, WorkspaceAgentState } from '@shephrd/shared';
+import { noticeOf } from './notice.ts';
 
 /**
  * Acknowledgments for your messages in the Workspace agent's chat (`ChatMessage.ack`). A turn that only calls tools
@@ -19,9 +20,12 @@ export interface AckSources {
   label: (ref: string) => string | null;
 }
 
-/** A message you typed, as opposed to Shephrd's `[report]` / `[reminder]` turns (which are `user` lines too). */
+/**
+ * A message you typed, as opposed to Shephrd's own turns (`[report]`, `[reminder]`, a compaction summary: `user` lines
+ * too, carrying a `notice`).
+ */
 export function isOwnMessage(m: ChatMessage): boolean {
-  return m.role === 'user' && !/^\[(report|reminder)\]/.test(m.text);
+  return m.role === 'user' && !(m.notice ?? noticeOf(m.text));
 }
 
 const RUNNING: ReadonlySet<WorkspaceAgentState['status']> = new Set(['starting', 'working', 'waiting']);

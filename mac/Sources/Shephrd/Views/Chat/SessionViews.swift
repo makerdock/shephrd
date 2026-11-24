@@ -119,6 +119,58 @@ struct SessionChip: View {
     }
 }
 
+/// Shephrd's own turns as one small centered chip (SystemChips.swift): "📥 3 updates read", "⏰ Reminder: <title>",
+/// "Context compacted". Click to open it: the reports as their rows (each linked to its tab), a reminder as its card,
+/// anything else as its whole text.
+struct SystemChipView: View {
+    var chip: SystemChip
+    @State private var open = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Button { withAnimation(.snappy(duration: 0.18)) { open.toggle() } } label: {
+                HStack(spacing: 6) {
+                    if chip.kind == .compaction {
+                        Image(systemName: "rectangle.compress.vertical").font(.system(size: 10.5))
+                    }
+                    Text(chip.label).font(Theme.font(12, .medium)).lineLimit(1)
+                    Text("·")
+                    AgoText(prefix: "", ts: chip.ts)
+                    Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8.5, weight: .semibold))
+                }
+                .font(Theme.font(11.5))
+                .foregroundStyle(Theme.textFaint)
+                .padding(.horizontal, 11).padding(.vertical, 5)
+                .background(Capsule().fill(Theme.ink2.opacity(0.7)))
+                .overlay(Capsule().stroke(Theme.line, lineWidth: 1))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(open ? "Hide" : "Show what Shephrd sent the agent")
+            if open {
+                VStack(alignment: .leading, spacing: 8) {
+                    switch chip.kind {
+                    case .updates:
+                        ForEach(chip.messages) { m in ReportRow(message: m) }
+                    case .reminder:
+                        ForEach(chip.messages) { m in ReminderRow(message: m) }
+                    case .compaction, .shephrd:
+                        ScrollView {
+                            MarkdownText(text: chip.body, size: 12.5, color: Theme.text)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 360)
+                    }
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink2.opacity(0.45)))
+                .frame(maxWidth: 680)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
 /// `[report] Session "README hello line" (w9:t1, fleet/readme) went idle…` → "↳ README hello line went idle…",
 /// linked to the tab; click to read the whole report.
 struct ReportRow: View {

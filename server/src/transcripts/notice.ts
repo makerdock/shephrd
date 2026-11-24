@@ -2,7 +2,8 @@ import type { ChatMessage, ChatNotice } from '@shephrd/shared';
 
 /**
  * Shephrd's own turns in a chat: the `[report]` and `[reminder]` messages the Workspace agent's inbox gets
- * (`WorkspaceAgent.report`), which land in its transcript as user turns. Parsed once here into `ChatMessage.notice`, so
+ * (`WorkspaceAgent.report`), the `[shephrd]` prompts typed into a Session (scheduled runs, alignment interviews), and a
+ * context compaction's continuation summary, which all land in a transcript as user turns. Parsed once here into `ChatMessage.notice`, so
  * the Mac and the iPhone fold the same turns into the same one-line row and never show the raw text as your bubble.
  *
  * Reports come in these shapes (routes.ts `report_to_workspace`, reports.ts facts, attention.ts, outcomes.ts):
@@ -14,7 +15,28 @@ import type { ChatMessage, ChatNotice } from '@shephrd/shared';
  * Reminders: `<title>: <task>` with an optional ` (about "<Session>" [<id>])` (reminders.ts, routines.ts).
  */
 
-const TAG = /^\[(report|reminder)\]\s*/;
+/**
+ * The tags Shephrd puts on the turns it writes into an agent's conversation. Every sender builds its text with
+ * `systemTurn` (WorkspaceAgent.report, the calendar scheduler, alignment interviews, the Workspace agent's relays), so
+ * the tag is set where the turn is sent; the parse below reads it back, and is the fallback for history.
+ */
+export type SystemTag = 'report' | 'reminder' | 'shephrd' | 'from the Workspace agent';
+
+/** `[tag] body`: a turn Shephrd writes into an agent's conversation, tagged so both apps show it as a chip. */
+export function systemTurn(tag: SystemTag, body: string): string {
+  return `[${tag}] ${body}`;
+}
+
+/**
+ * The tags that make a notice. `[from the Workspace agent]` is tagged by `systemTurn` too, but stays a bubble: in a
+ * Session's chat it is the instruction the Session works from, and the iPhone folds it on its own (`ReportRow`).
+ */
+const TAG = /^\[(report|reminder|shephrd)\]\s*/;
+/**
+ * Claude Code's continuation summary after a context compaction. Its transcript line carries `isCompactSummary: true`
+ * (claude.ts passes that explicitly); this prefix is the fallback for other readers and older lines.
+ */
+export const COMPACTION_PREFIX = 'This session is being continued from a previous conversation';
 /** A herdr tab id: `w13P:t1B`. */
 const TAB_ID = /\bw[A-Za-z0-9]+:t[A-Za-z0-9]+\b/;
 /** `Session "Name"` / `Project "Name"` / `"Name"`, then any `(…)` / `[…]` groups (branch, tab id) right after it. */
@@ -78,17 +100,47 @@ function reminder(raw: string): ChatNotice {
   return notice;
 }
 
-/** The notice for a turn's text, or undefined for anything that isn't a `[report]` / `[reminder]`. */
-export function noticeOf(text: string): ChatNotice | undefined {
+/** A context compaction's continuation summary: the chip reads "Context compacted"; opened, the whole summary. */
+function compaction(text: string): ChatNotice {
+  return { kind: 'compaction', summary: 'Context compacted', body: text.trim() };
+}
+
+/**
+ * `[shephrd] …`: a scheduled run or review, an alignment interview's protocol or a relayed answer. The title is the
+ * first line up to its colon ("Scheduled run “Nightly QA”"), the summary the rest of that line.
+ */
+function shephrd(body: string): ChatNotice {
+  const first = (body.split('\n')[0] ?? '').trim();
+  const colon = first.indexOf(':');
+  const title = (colon > 0 ? first.slice(0, colon) : first).trim();
+  const rest = colon > 0 ? first.slice(colon + 1).trim() : '';
+  const notice: ChatNotice = { kind: 'shephrd', summary: rest.length > MAX_SUMMARY ? `${rest.slice(0, MAX_SUMMARY - 1)}…` : rest, body };
+  if (title) notice.title = title.length > MAX_SUMMARY ? `${title.slice(0, MAX_SUMMARY - 1)}…` : title;
+  return notice;
+}
+
+/**
+ * The notice for a user turn's text, or undefined for one you typed. `compacted` is the transcript's own flag for a
+ * compaction summary (Claude Code's `isCompactSummary`); without it the summary is known by its opening words.
+ */
+export function noticeOf(text: string, compacted = false): ChatNotice | undefined {
+  if (compacted || text.startsWith(COMPACTION_PREFIX)) return compaction(text);
   const tag = text.match(TAG);
   if (!tag) return undefined;
   const body = text.slice(tag[0].length).trim();
-  return tag[1] === 'reminder' ? reminder(body) : report(body);
+  switch (tag[1]) {
+    case 'reminder':
+      return reminder(body);
+    case 'shephrd':
+      return shephrd(body);
+    default:
+      return report(body);
+  }
 }
 
 /** `msg` with its `notice` set when it is a user turn Shephrd wrote. Messages of other roles pass through untouched. */
-export function withNotice<T extends ChatMessage>(msg: T): T {
+export function withNotice<T extends ChatMessage>(msg: T, compacted = false): T {
   if (msg.role !== 'user') return msg;
-  const notice = noticeOf(msg.text);
+  const notice = noticeOf(msg.text, compacted);
   return notice ? { ...msg, notice } : msg;
 }

@@ -3,6 +3,7 @@ import type { Fleet } from '../fleet.ts';
 import { promptAgent } from '../herdr/client.ts';
 import type { Interviews } from '../alignment/interview.ts';
 import { dayRange, getMeeting, listMeetings, setMeetingStatus } from '../store/meetings.ts';
+import { systemTurn } from '../transcripts/notice.ts';
 
 /**
  * Starts meetings when they're due. Every 30 s it looks at today's occurrences:
@@ -17,8 +18,10 @@ const TICK_MS = 30_000;
 /** A meeting found up to this late (the server was down) still starts. */
 const GRACE_MS = 10 * 60_000;
 
-export const REVIEW_PROMPT =
-  '[shephrd] Scheduled review: in five lines or fewer, say where this project stands — what merged, what is running, what is blocked, and what you need from me. Then call the shephrd MCP tool `report_plan` so the dashboard is current.';
+export const REVIEW_PROMPT = systemTurn(
+  'shephrd',
+  'Scheduled review: in five lines or fewer, say where this project stands — what merged, what is running, what is blocked, and what you need from me. Then call the shephrd MCP tool `report_plan` so the dashboard is current.',
+);
 
 export class Scheduler {
   private fleet: Fleet;
@@ -94,7 +97,7 @@ export class Scheduler {
       return null;
     }
     if (m.kind === 'run') {
-      await promptAgent(o.leadPaneId, `[shephrd] Scheduled run “${m.title}”:\n${m.prompt ?? ''}`);
+      await promptAgent(o.leadPaneId, systemTurn('shephrd', `Scheduled run “${m.title}”:\n${m.prompt ?? ''}`));
       setMeetingStatus(m.id, 'done');
       this.fleet.post(o, 'progress', `Started scheduled run “${m.title}”.`);
     } else if (m.kind === 'review') {

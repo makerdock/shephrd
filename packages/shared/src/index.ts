@@ -367,8 +367,8 @@ export interface ChatMessage {
    */
   replyTo?: ReplyRef;
   /**
-   * Set on a user turn Shephrd wrote, not the user: a `[report]` (Session reports, routines) or a `[reminder]` that
-   * fired. Both apps fold it to one row from these fields instead of showing the raw text as your bubble. Parsed on the
+   * Set on a user turn Shephrd wrote, not the user: a `[report]` (Session reports, routines), a `[reminder]` that
+   * fired, a context compaction's summary or a `[shephrd]` prompt (`ChatNotice.kind`). Both apps fold it to one row from these fields instead of showing the raw text as your bubble. Parsed on the
    * server (transcripts/notice.ts), so the Mac and the iPhone fold the same turns the same way.
    */
   notice?: ChatNotice;
@@ -384,12 +384,17 @@ export interface ReplyRef {
 }
 
 /**
- * A `[report]` / `[reminder]` turn, parsed (transcripts/notice.ts). `summary` is the one line a folded row shows;
- * `body` is the whole text without its tag, shown when the row is opened. `name` / `tabId` are the Session or Project it
- * is about, when the text names one. `title` is a reminder's title ("Session health check"); absent on a report.
+ * A turn Shephrd (not you) wrote into an agent's conversation, parsed (transcripts/notice.ts). Both apps show it as a
+ * small centered chip, never as your bubble, and open it to `body`. `kind` is the tag set where Shephrd sent it:
+ * - `report`: a `[report]` (Session reports, routines). Consecutive reports collapse into one "📥 N updates read" chip.
+ * - `reminder`: a `[reminder]` that came due, including the Session health check. "⏰ Reminder: <title>".
+ * - `compaction`: the continuation summary after the agent's context was compacted. "Context compacted".
+ * - `shephrd`: a `[shephrd]` prompt (a scheduled run or review, an alignment interview). `title` is its first line.
+ * `summary` is the one line a folded row shows; `body` is the whole text without its tag. `name` / `tabId` are the
+ * Session or Project it is about, when the text names one. `title` is a reminder's title ("Session health check").
  */
 export interface ChatNotice {
-  kind: 'report' | 'reminder';
+  kind: 'report' | 'reminder' | 'compaction' | 'shephrd';
   summary: string;
   body: string;
   name?: string;

@@ -43,7 +43,8 @@ extension ChatItem {
     /// When the item was written: its message's time, or a work block's start.
     var ts: Double {
         switch self {
-        case .text(let m), .report(let m), .reminder(let m): return m.ts
+        case .text(let m): return m.ts
+        case .chip(let c): return c.ts
         case .work(let b): return b.start
         case .session(_, _, let ts): return ts
         }

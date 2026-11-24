@@ -30,6 +30,9 @@ targets:
         group: Shared
       - path: ../mac/Sources/Shephrd/Models/RichUI.swift
         group: Shared
+      # Shephrd's own turns (reports, reminders, compaction) as chat chips, and the compact quick reply (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/SystemChips.swift
+        group: Shared
       # Images and videos in chat text: the same parser as the Mac's chat (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/ChatMedia.swift
         group: Shared
