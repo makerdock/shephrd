@@ -9,6 +9,7 @@ import SwiftUI
 /// - "Add an app" searches Composio's whole catalog; Connect opens Composio's hosted sign-in (OAuth, or a form for an API
 ///   key) in the browser, and the app shows as connected when you come back (polled every 3 s while one is pending).
 /// - Connected apps can be disconnected. Per Workspace, a switch gives its Sessions the tools too.
+/// - It talks to the active server (`store.api`), so a remote box's Composio is managed the same way (full-scope device).
 /// - Anything that sends or changes something in an app waits for your OK on a card (server side, composio/gate.ts).
 struct ComposioSettingsView: View {
     @State private var status: ComposioStatus?
@@ -22,7 +23,9 @@ struct ComposioSettingsView: View {
     @State private var error: String?
     @State private var busy = false
     @State private var searchTask: Task<Void, Never>?
-    private let api = APIClient()
+    /// The active server's client (This Mac, or a paired remote box): Settings → Apps manages that server's Composio.
+    @Environment(AppStore.self) private var store
+    private var api: APIClient { store.api }
     /// Off-screen renders pass everything in (`--render-composio`), since `.task` doesn't run there.
     private let snapshot: Bool
     private let logos: [String: NSImage]
@@ -375,6 +378,7 @@ enum ComposioSnapshot {
             if let u = URL(string: l), u.scheme == "https", let d = try? Data(contentsOf: u), let img = NSImage(data: d) { logos[l] = img }
         }
         let root = ComposioSettingsView(initial: status, results: results, search: search, logos: logos)
+            .environment(AppStore(demo: true))
             .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark)
         let host = NSHostingView(rootView: root)
         host.appearance = NSAppearance(named: .darkAqua)
