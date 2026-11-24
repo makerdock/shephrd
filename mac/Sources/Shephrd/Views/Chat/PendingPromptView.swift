@@ -7,7 +7,10 @@ import SwiftUI
 ///
 /// - A question: one button per option with its description (the decision buttons' look, PR #41). A single
 ///   single-select question answers on tap; several questions or a multi-select one collect picks, then Submit.
-///   "Type something" answers in your own words.
+///   "Type something" answers in your own words. Every option shows, whatever the count. The server picks the layout
+///   (`PendingPromptQuestion.layout`): short bare labels are compact buttons that wrap onto the next line (`FlowRow`);
+///   anything with a description or a long label, and every multi-select question, is a full-width box per option
+///   (checkboxes for multi-select).
 /// - A permission: the exact command or file, then Yes, **Yes, and don't ask again** (outlined in amber with the rule it
 ///   adds, so it never reads as plain Yes), and No; typed text is "No, and tell Claude what to do instead".
 /// - Cancel is Esc: a question is dismissed, a permission denied and the turn stopped. Nothing is ever answered for you.
@@ -55,16 +58,30 @@ struct PendingPromptView: View {
             if let header = q.header { PromptChip(text: header) }
             Text(q.question).font(Theme.font(14, .medium)).foregroundStyle(Theme.textStrong)
                 .fixedSize(horizontal: false, vertical: true)
-            if q.multiSelect { Text("Pick any").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint) }
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(q.options, id: \.n) { opt in
-                    PromptOptionButton(option: opt, selected: picks[i]?.contains(opt.n) == true, multi: q.multiSelect) {
-                        tap(i, q, opt)
+            if q.multiSelect { Text(pickedLine(i)).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint) }
+            if q.layout == .buttons {
+                FlowRow(spacing: 6) {
+                    ForEach(q.options, id: \.n) { opt in
+                        PromptCompactButton(option: opt, selected: picks[i]?.contains(opt.n) == true) { tap(i, q, opt) }
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(q.options, id: \.n) { opt in
+                        PromptOptionButton(option: opt, selected: picks[i]?.contains(opt.n) == true, multi: q.multiSelect) {
+                            tap(i, q, opt)
+                        }
                     }
                 }
             }
             if prompt.freeText { textRow(i, placeholder: "Type something…") }
         }
+    }
+
+    /// "Pick one or more", then how many are picked.
+    private func pickedLine(_ i: Int) -> String {
+        let n = picks[i]?.count ?? 0
+        return n == 0 ? "Pick one or more" : "\(n) picked"
     }
 
     private func tap(_ i: Int, _ q: PendingPromptQuestion, _ opt: PendingPromptOption) {
@@ -232,6 +249,7 @@ struct PromptOptionButton: View {
                     HStack(spacing: 5) {
                         if recommended { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(selected ? Color.white : Theme.accent) }
                         Text(option.label).font(Theme.font(13, .medium)).foregroundStyle(selected ? Color.white : Theme.textStrong)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if let d = option.description {
                         Text(d).font(Theme.font(11.5)).foregroundStyle(selected ? Color.white.opacity(0.85) : Theme.text)
@@ -248,6 +266,35 @@ struct PromptOptionButton: View {
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .help(option.description ?? option.label)
+    }
+}
+
+/// A short option with nothing under it, as a compact button in a wrapping row (`layout == .buttons`): its number and
+/// label, the recommended one tinted, a picked one filled. A label too wide for the row wraps inside the button.
+struct PromptCompactButton: View {
+    var option: PendingPromptOption
+    var selected = false
+    var action: () -> Void
+    @State private var hover = false
+
+    private var recommended: Bool { option.label.localizedCaseInsensitiveContains("(recommended)") }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("\(option.n)").font(Theme.mono(10.5, .medium)).foregroundStyle(selected ? Color.white.opacity(0.8) : Theme.textFaint)
+                if recommended { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(selected ? Color.white : Theme.accent) }
+                Text(option.label).font(Theme.font(12.5, .medium)).foregroundStyle(selected ? Color.white : Theme.textStrong)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(selected ? Theme.accent : (hover ? Theme.ink4 : Theme.ink2)))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(selected ? Color.clear : (recommended ? Theme.accent.opacity(0.6) : Theme.line)))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(option.label)
     }
 }
 

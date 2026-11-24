@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import type { PendingPrompt } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
-import { PendingPrompts, PromptError, promptFromHook, resolve, safeSuggestions } from './pending.ts';
+import { BUTTON_LABEL_MAX, PendingPrompts, PromptError, promptFromHook, promptLayout, resolve, safeSuggestions } from './pending.ts';
 import { promptRouter } from './routes.ts';
 
 /**
@@ -22,6 +22,7 @@ const fixture = (name: string) => JSON.parse(readFileSync(path.join(here, 'fixtu
 const HOOK = path.resolve(here, '../../../plugins/claude-code/hooks/prompt.mjs');
 const ask = fixture('ask-user-question.json');
 const bash = fixture('permission-bash.json');
+const six = fixture('ask-six-long-options.json');
 
 describe('prompt fixtures', () => {
   it('AskUserQuestion: every question, its header, options with descriptions, multiSelect', () => {
@@ -38,6 +39,34 @@ describe('prompt fixtures', () => {
     assert.equal(p.freeText, true);
     assert.equal(p.expiresAt, 61_000);
     assert.equal(p.tool, null);
+  });
+
+  it('every option of every question, with its description, however many and however long', () => {
+    const p = promptFromHook(six, 'p1', 0, 60_000, 'id6')!;
+    assert.equal(p.questions.length, 2);
+    const [release, channel] = p.questions;
+    assert.equal(release!.options.length, 6, 'nothing is dropped past the fourth option');
+    assert.deepEqual(release!.options.map((o) => o.n), [1, 2, 3, 4, 5, 6]);
+    for (const [i, o] of six.tool_input.questions[0].options.entries()) {
+      assert.equal(release!.options[i]!.label, o.label, 'labels are never shortened');
+      assert.equal(release!.options[i]!.description, o.description ?? null);
+    }
+    assert.equal(release!.multiSelect, true);
+    assert.equal(release!.layout, 'boxes');
+    assert.equal(channel!.layout, 'buttons');
+    assert.deepEqual(p.options, release!.options, "the prompt's own options are the first question's, all of them");
+  });
+
+  it('layout: buttons only for short, bare, single-pick options; boxes otherwise', () => {
+    const o = (label: string, description: string | null = null) => ({ n: 1, label, description });
+    assert.equal(promptLayout([o('Yes'), o('No')], false), 'buttons');
+    assert.equal(promptLayout([o('Yes'), o('No')], true), 'boxes', 'several picks: checkbox boxes');
+    assert.equal(promptLayout([o('Yes', 'go ahead'), o('No')], false), 'boxes', 'a description needs a box');
+    assert.equal(promptLayout([o('x'.repeat(BUTTON_LABEL_MAX)), o('No')], false), 'buttons');
+    assert.equal(promptLayout([o('x'.repeat(BUTTON_LABEL_MAX + 1)), o('No')], false), 'boxes', 'a long label needs a box');
+    const ask1 = promptFromHook(ask, 'p1', 0, 1, 'a')!;
+    assert.deepEqual(ask1.questions.map((q) => q.layout), ['boxes', 'boxes']);
+    assert.equal(promptFromHook(bash, 'p1', 0, 1, 'b')!.questions[0]!.layout, 'boxes');
   });
 
   it('a permission request: the exact command, and "don\'t ask again" only with the safe suggestions', () => {
@@ -186,6 +215,26 @@ describe('answer flow through the real hook', () => {
       });
       assert.equal(s.live.get(p.id), null, 'gone once the hook took it');
       assert.equal((await answer(s.port, p.id, { cancel: true })).status, 409, 'a second answer finds nothing waiting');
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('multiSelect: every pick comes back, in option order, as the labels joined the way Claude Code joins them', async () => {
+    const s = await server();
+    try {
+      const hook = runHook(six, { HERDR_PANE_ID: 'p1', SHEPHRD_PORT: String(s.port) });
+      const p: PendingPrompt = await until(() => s.live.forPanes(['p1']));
+      assert.equal(p.questions[0]!.options.length, 6);
+      const res = await answer(s.port, p.id, { answers: [{ choices: [6, 1, 4, 5] }, { choices: [2] }] });
+      assert.equal(res.status, 200);
+      const h = JSON.parse((await hook).out).hookSpecificOutput;
+      assert.equal(h.permissionDecision, 'allow');
+      const labels = six.tool_input.questions[0].options.map((o: { label: string }) => o.label);
+      assert.deepEqual(h.updatedInput.answers, {
+        [six.tool_input.questions[0].question]: [labels[0], labels[3], labels[4], labels[5]].join(', '),
+        'Which channel?': 'Beta',
+      });
     } finally {
       await s.close();
     }

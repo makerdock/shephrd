@@ -836,7 +836,15 @@ export interface PendingPromptQuestion {
   question: string;
   options: PendingPromptOption[];
   multiSelect: boolean;
+  /**
+   * How the app lays the options out, decided once on the server (`promptLayout` in server/src/prompts/pending.ts):
+   * `buttons` = compact buttons that wrap onto the next line (single-select, short labels, no descriptions);
+   * `boxes` = one full-width tappable box per option with its label and description (checkboxes when `multiSelect`).
+   */
+  layout: PendingPromptLayout;
 }
+
+export type PendingPromptLayout = 'buttons' | 'boxes';
 
 /**
  * A prompt a Claude Code Session is waiting on, captured by the shephrd plugin's hooks as structured data (never read

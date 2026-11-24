@@ -1525,11 +1525,53 @@ struct PendingPromptOption: Codable, Hashable, Sendable {
     var effect: Effect?
 }
 
+/// One AskUserQuestion question. `layout` (server: `promptLayout` in server/src/prompts/pending.ts): `buttons` = compact
+/// buttons that wrap onto the next line; `boxes` = a full-width box per option with its description (checkboxes when
+/// `multiSelect`). A server without it gets the same rule here (`PendingPromptQuestion.layout(for:multiSelect:)`).
 struct PendingPromptQuestion: Codable, Hashable, Sendable {
+    enum Layout: String, LenientEnum {
+        case buttons, boxes, unknown
+        static let unknownCase = Layout.unknown
+    }
+
     var header: String?
     var question: String
     @DefaultEmpty var options: [PendingPromptOption] = []
     var multiSelect: Bool
+    var layout: Layout
+
+    /// The longest label that still fits on a compact button (`BUTTON_LABEL_MAX` on the server).
+    static let buttonLabelMax = 32
+
+    static func layout(for options: [PendingPromptOption], multiSelect: Bool) -> Layout {
+        if multiSelect { return .boxes }
+        if options.contains(where: { $0.description != nil || $0.label.count > buttonLabelMax }) { return .boxes }
+        return .buttons
+    }
+
+    private enum Keys: String, CodingKey { case header, question, options, multiSelect, layout }
+
+    init(header: String?, question: String, options: [PendingPromptOption], multiSelect: Bool, layout: Layout? = nil) {
+        self.header = header; self.question = question; self.options = options; self.multiSelect = multiSelect
+        self.layout = layout ?? Self.layout(for: options, multiSelect: multiSelect)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        header = try? c.decodeIfPresent(String.self, forKey: .header)
+        question = (try? c.decodeIfPresent(String.self, forKey: .question)) ?? ""
+        _options = try c.decode(DefaultEmpty<PendingPromptOption>.self, forKey: .options)
+        let multi = (try? c.decodeIfPresent(Bool.self, forKey: .multiSelect)) ?? false
+        multiSelect = multi
+        let sent = try? c.decodeIfPresent(Layout.self, forKey: .layout)
+        layout = sent.flatMap { $0 == .unknown ? nil : $0 } ?? Self.layout(for: _options.wrappedValue, multiSelect: multi)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encodeIfPresent(header, forKey: .header); try c.encode(question, forKey: .question)
+        try c.encode(options, forKey: .options); try c.encode(multiSelect, forKey: .multiSelect); try c.encode(layout, forKey: .layout)
+    }
 }
 
 /// `POST /api/prompts/:id/answer` (`PendingPromptAnswer`): `cancel`, or one answer per question (option numbers or text).

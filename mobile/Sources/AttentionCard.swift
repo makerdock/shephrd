@@ -35,7 +35,11 @@ struct AttentionCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .named))
                     .font(.caption).foregroundStyle(Theme.text3)
-                if item.delivery == nil, !summary.isEmpty {
+                if let prompt = item.prompt {
+                    // A Session's AskUserQuestion or permission, held open by the plugin's hook: every question and
+                    // option, answered right here (PendingPromptCard.swift), as on the Mac's card.
+                    PendingPromptCard(prompt: prompt)
+                } else if item.delivery == nil, !summary.isEmpty {
                     // As on the Mac, the summary is a way in: tap it to answer in the chat.
                     Button(action: reply) {
                         Text(summary)

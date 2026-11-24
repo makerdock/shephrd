@@ -61,7 +61,7 @@ back through the hook. Code: `server/src/prompts/pending.ts`, `routes.ts`; hook 
 | POST | `/prompts/:id/answer` `PendingPromptAnswer` | The app's answer: `{cancel: true}` or `{answers: [{choices: [n…]} \| {text}]}`, one per question (a permission takes one). Returns `{ok, kind}` once the Session's hook has taken it, i.e. the prompt is gone. 409 when it is no longer waiting (answered in the terminal, timed out, interrupted, or the hook didn't collect it within 5 s). 400 for an answer that doesn't fit (wrong count, an unknown option number, two picks on a single-select). On the LAN too (below). |
 
 The prompt is on its Orchestrator as `pendingPrompt` (`PendingPrompt {id, paneId, kind: question|permission, title, body,
-options[{n, label, description, effect?}], multiSelect, questions[], tool, command, alwaysRule, freeText, createdAt,
+options[{n, label, description, effect?}], multiSelect, questions[{header, question, options, multiSelect, layout}], tool, command, alwaysRule, freeText, createdAt,
 expiresAt}`), and it sets `needsYou`. It also gets its own Needs-you card: `kind: 'blocked'`, id `prompt:<id>`,
 `prompt` set, and `options` mirrored as `{key: n, label, description}`. That card takes the place of the screen-parsed
 blocked card, which stays for prompts no hook holds (folder trust, Codex, Devin, OpenCode, a hook that timed out).
@@ -92,6 +92,11 @@ prompts" above) and live activity (`/hooks/claude`). On the other harnesses a qu
 terminal's own: the screen-parsed blocked card answers it by keys, when herdr reports the agent `blocked` (for Devin
 that needs herdr's own Devin integration, `herdr integration install devin`; without it herdr reports a waiting Devin
 as `done`).
+
+Every question carries every option Claude sent, with its description, never trimmed. Each question's `layout` tells the apps how
+to draw it (`promptLayout`): `buttons` (compact buttons that wrap onto the next line) when one pick answers it and every
+option is a bare label of at most 32 characters, else `boxes` (a full-width box per option with label and description;
+checkboxes plus Submit when `multiSelect`). A permission's question is always `boxes`.
 
 ## Workspaces and Projects
 
