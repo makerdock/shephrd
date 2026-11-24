@@ -53,7 +53,8 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * view the QA media on cards and in chat (`/api/media`, read-only: image and video files under the data dir or a
  * `/tmp/claude-*` scratch dir, and images under the Session worktree and screenshot roots), and decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
  * Register this device's APNs token and mute its pushes (`/lan/push`: answered here, about the calling device only).
- * Ideas: list, read and start them, attach images, view their images and Markdown, and talk to an idea's planning agent.
+ * Ideas: list, read and start them, attach images, view their images and Markdown, and talk to an idea's planning agent;
+ * read and answer the idea checklist's cards, and start its next item.
  * Read and message a Session's own Lead agent (its chat, opened from the todo list), and read a closed one's transcript.
  * Answer a Session's hook-captured prompt (`/prompts/:id/answer`: AskUserQuestion or a permission, by id, while it waits).
  * Paste an API key an agent asked for (`/secrets/:id/answer`: by id, while it waits, into the file it already names).
@@ -129,6 +130,12 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('POST', '/api/ideas/:id/agent'),
   route('GET', '/api/ideas/:id/chat'),
   route('POST', '/api/ideas/:id/messages'),
+  // The idea checklist (ideas/pipeline.ts): read the idea cards, answer one (`{item, choice, note?}`: a choice from a
+  // fixed list, checked against the item's state; a note goes to that idea's own agent), and start the next item.
+  // Nothing here reaches outside the idea's folder or another idea's agents.
+  route('GET', '/api/attention/ideas'),
+  route('POST', '/api/ideas/:id/answer'),
+  route('POST', '/api/ideas/:id/pipeline'),
 ];
 
 export function isAllowed(method: string, path: string): boolean {

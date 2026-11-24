@@ -10,6 +10,7 @@ import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { MAX_UPLOAD_BYTES, UPLOADS_PER_MINUTE, UPLOAD_TYPES, UploadError, attachmentPaths, declaredType, storeUpload, withAttachments } from '../uploads/uploads.ts';
 import { IDEAS_UPLOAD_KEY, newIdea, startIdeaAgent } from './agent.ts';
 import { IdeaError, ideaFile, ideasHome } from './home.ts';
+import { IdeaPipeline, fleetDeps } from './pipeline.ts';
 
 /**
  * Ideas over HTTP (docs/API.md "Ideas"). Every route is also on the phone's LAN allowlist (lan/app.ts), so ids and paths
@@ -23,6 +24,9 @@ import { IdeaError, ideaFile, ideasHome } from './home.ts';
  * - `POST /ideas/:id/agent` (`StartIdeaAgentRequest`) → `StartIdeaAgentResult`: start (or restart) its planning agent.
  * - `GET /ideas/:id/chat` → `SessionChat` (its agent's transcript, paged); `POST /ideas/:id/messages` `{text, attachments?}`.
  * - `POST /mcp/ideas`: the MCP tool `start_idea_from_description`, for an agent in a herdr pane (`X-Shephrd-Pane`).
+ * - The checklist pipeline (pipeline.ts): `POST /ideas/:id/answer` `{item, choice, note?}` answers an idea card,
+ *   `POST /ideas/:id/pipeline` starts the first item not done, `GET /attention/ideas` lists the open idea cards. A
+ *   message to the idea's agent in the card-reply format answers that card instead.
  */
 
 function fail(res: Response, err: unknown) {
@@ -47,9 +51,15 @@ const FILE_HEADERS = {
   'Cache-Control': 'no-cache',
 };
 
-export function ideasRouter(fleet: Fleet, opts: { now?: () => number } = {}) {
+export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?: IdeaPipeline } = {}) {
   const r = express.Router();
   const limiter = new RateLimiter(UPLOADS_PER_MINUTE, 60_000, opts.now);
+  // The checklist pipeline over the live fleet: watched every few seconds and on every ideas change.
+  const pipeline = opts.pipeline ?? new IdeaPipeline(fleetDeps(fleet));
+  if (!opts.pipeline) {
+    pipeline.start();
+    ideasHome.on('ideas', () => void pipeline.tick());
+  }
 
   /** The idea's live agent pane, or a 404 already sent. */
   const agentPane = (req: Request, res: Response): string | null => {
@@ -157,10 +167,39 @@ export function ideasRouter(fleet: Fleet, opts: { now?: () => number } = {}) {
       const paths = attachmentPaths(IDEAS_UPLOAD_KEY, req.body?.attachments);
       const text = withAttachments(raw, paths);
       if (!text) return void res.status(400).json({ error: 'text is required' });
+      // A quick reply to one of this idea's cards answers the card (the reply format the apps send for a choice).
+      const answered = await pipeline.replyToCard(String(req.params.id), raw);
+      if (answered) return void res.json({ ok: true, answered });
       const pane = agentPane(req, res);
       if (!pane) return;
       await promptAgent(pane, text);
       res.json({ ok: true });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** The open idea cards ("Needs you" for ideas, which belong to no Workspace): `AttentionItem[]`, each with `ideaId`. */
+  r.get('/attention/ideas', (_req, res) => {
+    res.json(pipeline.list());
+  });
+
+  /** `{item, choice, note?}` → `IdeaAnswerResult`: your answer on an idea card (pipeline.ts `answer`). */
+  r.post('/ideas/:id/answer', async (req, res) => {
+    try {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      if (!ideasHome.get(String(req.params.id))) return void res.status(404).json({ error: 'No such idea' });
+      res.json(await pipeline.answer(String(req.params.id), b.item, b.choice, b.note));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** Start the idea's first item that isn't done → `IdeaAnswerResult` (the brand item opens its go-ahead card). */
+  r.post('/ideas/:id/pipeline', async (req, res) => {
+    try {
+      if (!ideasHome.get(String(req.params.id))) return void res.status(404).json({ error: 'No such idea' });
+      res.json(await pipeline.startNext(String(req.params.id)));
     } catch (err) {
       fail(res, err);
     }
