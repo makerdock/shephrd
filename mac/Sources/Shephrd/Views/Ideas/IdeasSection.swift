@@ -92,7 +92,7 @@ struct IdeaRow: View {
                         Text("→ Workspace").font(Theme.font(12)).foregroundStyle(Theme.text)
                     } else {
                         let state = IdeaProgressSummary.rowState(idea)
-                        Text(state.label).font(Theme.font(12)).foregroundStyle(state == .review ? Theme.warning : Theme.text)
+                        Text(state.label).font(Theme.font(12)).foregroundStyle(state == .review || state == .needsYou ? Theme.warning : Theme.text)
                             .lineLimit(1)
                     }
                 }

@@ -62,4 +62,58 @@ enum CardFixtures {
                              options: choices.map { PromptOption(key: $0.key, label: $0.label, description: $0.description) },
                              actions: ["answer", "dismiss"], chat: q)
     }
+
+    // MARK: Stuck on a terminal prompt (`screenPrompt`), as the server built them from real recorded screens
+
+    /// The stuck-prompt cards: an idea's planning agent on Claude Code's folder-trust screen (not its own folder, so not
+    /// auto-accepted), a Session on a destructive Bash permission menu, and a screen nothing recognises.
+    static func stuck(now: Double = Date().timeIntervalSince1970 * 1000) -> [AttentionItem] {
+        [stuckTrust(now - 40_000), stuckPermission(now - 90_000), stuckUnknown(now - 3 * 60_000)]
+    }
+
+    static func stuckTrust(_ at: Double) -> AttentionItem {
+        let sp = ScreenPrompt(
+            id: "sp_7e1c0a93b2d4", paneId: "w1C3:p2", kind: .menu,
+            question: "Trust this folder so Claude Code can work in it?",
+            detail: "/Users/me/Documents/code/expeiremnts/adhd-cooking-assist",
+            options: [PromptOption(key: "1", label: "No, exit", description: nil), PromptOption(key: "2", label: "Yes, I trust this folder", description: nil)],
+            freeText: false, destructive: true, reason: "Lets the agent read, edit and run files in this folder",
+            screen: "Quick safety check: Is this a project you created or one you trust?\n\n❯ No, exit\n  Yes, I trust this folder\n\nEnter to confirm · Esc to cancel",
+            agent: "Planning agent · adhd cooking assist", at: at)
+        return AttentionItem(id: "stuck:adhd-cooking-assist:\(sp.id)", workspaceId: IdeaCards.scope, kind: .blocked,
+                             title: "\(sp.question!) · adhd cooking assist", summary: sp.detail ?? "", at: at,
+                             orchestratorId: nil, paneId: sp.paneId, requestId: nil, pr: nil, options: sp.options, actions: ["answer"],
+                             ideaId: "adhd-cooking-assist", screenPrompt: sp)
+    }
+
+    static func stuckPermission(_ at: Double) -> AttentionItem {
+        let sp = ScreenPrompt(
+            id: "sp_00522abee36c", paneId: "w1:p1", kind: .menu,
+            question: "Delete build cache and force-push current branch?",
+            detail: "rm -rf ./build-cache && git push --force origin HEAD",
+            options: [PromptOption(key: "1", label: "Yes", description: nil),
+                      PromptOption(key: "2", label: "Yes, and don't ask again for rm -rf ./build-cache and git push commands in", description: "/Users/me/code/app"),
+                      PromptOption(key: "3", label: "Yes, and switch to auto mode · auto mode handles these prompts for you", description: nil),
+                      PromptOption(key: "4", label: "No", description: nil)],
+            freeText: false, destructive: true, reason: "Deletes files",
+            screen: "Bash command\n rm -rf ./build-cache && git push --force origin HEAD\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again…\n  3. Yes, and switch to auto mode\n  4. No",
+            agent: "Release cleanup · Shephrd", at: at)
+        return AttentionItem(id: "blocked:w1:p1:\(sp.id)", workspaceId: "wA", kind: .blocked,
+                             title: "Release cleanup: \(sp.question!)", summary: sp.detail ?? "", at: at,
+                             orchestratorId: nil, paneId: sp.paneId, requestId: nil, pr: nil, options: sp.options, actions: ["answer", "open"],
+                             screenPrompt: sp)
+    }
+
+    static func stuckUnknown(_ at: Double) -> AttentionItem {
+        let sp = ScreenPrompt(
+            id: "sp_3d982b273a48", paneId: "w1:p2", kind: .unknown, question: nil, detail: nil, options: [],
+            freeText: true, destructive: false, reason: nil,
+            screen: "Waiting for the device to pair.\nType the 6-digit code shown on the TV:",
+            agent: "TV pairing · Kiln Apps", at: at)
+        return AttentionItem(id: "blocked:w1:p2:\(sp.id)", workspaceId: "wA", kind: .blocked,
+                             title: "TV pairing is stuck on its terminal",
+                             summary: "It is waiting on something Shephrd can't read as a choice. Its screen is below; type a reply or open it.", at: at,
+                             orchestratorId: nil, paneId: sp.paneId, requestId: nil, pr: nil, options: [], actions: ["answer", "open"],
+                             screenPrompt: sp)
+    }
 }

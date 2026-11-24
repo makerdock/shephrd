@@ -36,6 +36,8 @@ struct IdeaItem: Codable, Hashable, Sendable, Identifiable {
     /// The pane of the agent working on it now.
     var paneId: String?
     @DefaultEmpty var media: [String]
+    /// Its agent is stuck on a terminal prompt (`Idea.needsYou`): show "Needs you", not "Working".
+    var needsYou: Bool? = nil
 }
 
 /// A brand colour (`IdeaBrandOption.palette`).
@@ -100,6 +102,8 @@ struct Idea: Codable, Hashable, Sendable, Identifiable {
     /// ISO 8601.
     var createdAt: String
     var updatedAt: String
+    /// One of its agents is stuck on a terminal prompt (also its `stuck:` card): the idea shows "Needs you".
+    var needsYou: ScreenPrompt? = nil
 }
 
 /// `POST /api/ideas` (`NewIdeaRequest`): `attachments` are `UploadedImage.path`s from `POST /api/ideas/uploads`.

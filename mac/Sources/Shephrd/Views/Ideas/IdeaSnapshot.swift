@@ -212,6 +212,43 @@ enum IdeaSnapshot {
         exit(ok ? 0 : 1)
     }
 
+    /// `--render-idea-stuck <dir>`: the case that started it: a new idea whose planning agent sits on Claude Code's
+    /// folder-trust screen while its PRD is running. The sidebar row and the PRD row say "Needs you", not "Working", and
+    /// the trust prompt is the card on top of the page (`CardFixtures.stuckTrust`).
+    static func renderIdeaStuckAndExit(to dir: String) -> Never {
+        let out = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let store = AppStore(demo: true)
+        DemoData.load(into: store)
+        store.connection = .demo
+        IdeaFixtures.load(into: store)
+        let card = CardFixtures.stuckTrust(Date().timeIntervalSince1970 * 1000 - 40_000)
+        var stuck = IdeaFixtures.ideas[1]
+        stuck.id = "adhd-cooking-assist"
+        stuck.name = "adhd cooking assist"
+        stuck.pitch = "Recipes broken down one step at a time, with the heat level for every step, scaling for more people and protein swaps, and an in-app timer."
+        stuck.root = NSHomeDirectory() + "/Documents/code/expeiremnts/adhd-cooking-assist"
+        stuck.agentPaneId = card.paneId
+        stuck.items[0].status = .working
+        stuck.items[0].paneId = card.paneId
+        stuck.items[0].detail = "The planning agent is writing docs/PRD.md"
+        stuck.items[0].needsYou = true
+        stuck.needsYou = card.screenPrompt
+        store.ideas = [stuck] + store.ideas.filter { $0.id != stuck.id }
+        store.attention[IdeaCards.scope] = [card]
+        let sidebar = VStack(alignment: .leading, spacing: 0) { IdeasSection() }
+            .padding(.vertical, 14)
+            .background(Theme.canvas)
+        var ok = write(sidebar, store: store, width: Theme.sidebarWidth, height: nil, to: out, "idea-stuck-sidebar.png")
+        store.openIdea(stuck.id)
+        let page = VStack(spacing: 0) {
+            if let idea = store.selectedIdea { IdeaHeader(idea: idea); IdeaView(idea: idea) }
+        }
+        .background(Theme.surface)
+        ok = write(page, store: store, width: 1240, height: 1100, to: out, "idea-stuck-page.png") && ok
+        exit(ok ? 0 : 1)
+    }
+
     /// `--render-idea-cards <dir>` (#90): the idea cards on the demo fixtures — the logo pick with its 3 logos and 4
     /// choices alone (and with Request changes' note open), in Overview's Needs-you sidebar, and on top of the idea page.
     static func renderIdeaCardsAndExit(to dir: String) -> Never {
