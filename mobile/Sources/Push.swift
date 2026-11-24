@@ -104,21 +104,29 @@ extension MobileStore {
         }
     }
 
-    /// A tapped notification: its card, as the inbox's Open does (Todo on its Session, or Chat for the Workspace agent's
-    /// own). Reads the project's feed first when the card isn't known yet (the app was closed). A grouped answer card
-    /// is found by any answer in it. A card that is gone by now still opens its project.
+    /// A tapped notification: the project's Needs you, swiped to that card and outlined for a moment (`cardFocus`, which
+    /// `ProjectsHome` acts on). A tap that launched the app arrives before the Mac has answered, so this waits for the
+    /// first state, and reads the project's feed when the card isn't in it yet. A grouped answer card is found by any
+    /// answer in it. A card that is gone by now still opens the project's Needs you, with "Already handled".
     func openCard(_ cardId: String, workspaceId: String) {
         let find = { [weak self] () -> AttentionItem? in
-            self?.attention[workspaceId]?.first { $0.id == cardId || ($0.group ?? []).contains { $0.id == cardId } }
+            self?.needsYou(workspaceId).first { $0.id == cardId || ($0.group ?? []).contains { $0.id == cardId } }
         }
-        if let item = find() { jump(to: item); return }
         Task {
-            await loadAttentionNow(workspaceId)
-            if let item = find() { jump(to: item) } else {
-                focus = InboxFocus(workspaceId: workspaceId, orchestratorId: nil, mode: .todo)
-            }
+            // Up to 15 s for the first `GET /api/state` (a cold launch); `ProjectsHome` needs the project to select it.
+            for _ in 0..<75 where state == nil { try? await Task.sleep(for: .milliseconds(200)) }
+            if find() == nil { await loadAttentionNow(workspaceId) }
+            cardFocus = CardFocus(workspaceId: workspaceId, cardId: find()?.id)
         }
     }
+}
+
+/// Where a tapped notification lands: a project's Needs you, on `cardId` (nil when the card was already handled).
+/// `token` is new per tap, so tapping the same notification twice still moves.
+struct CardFocus: Equatable {
+    var workspaceId: String
+    var cardId: String?
+    var token = UUID()
 }
 
 /// ⋯ menu → Notifications on / off for this phone.

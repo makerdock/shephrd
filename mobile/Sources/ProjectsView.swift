@@ -91,9 +91,13 @@ struct ProjectsHome: View {
             overviewPath = []
             withAnimation(.snappy) { selection = f.workspaceId }
         }
+        // A tapped notification (`MobileStore.cardFocus`): that project selected, its Needs you open on the card. Also
+        // once the project list arrives, for a tap that launched the app.
+        .onChange(of: store.cardFocus?.token, initial: true) { _, _ in showCard(list) }
+        .onChange(of: list.map(\.id)) { _, _ in showCard(list) }
         .sheet(item: $inbox) { scope in
             NavigationStack {
-                InboxView(workspaceId: scope.workspaceId) { _ in inbox = nil }
+                InboxView(workspaceId: scope.workspaceId, focus: scope.focus) { _ in inbox = nil }
             }
             .presentationBackground(Theme.sheet)
         }
@@ -135,6 +139,15 @@ struct ProjectsHome: View {
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
+    }
+
+    private func showCard(_ list: [Workspace]) {
+        guard let f = store.cardFocus, list.contains(where: { $0.id == f.workspaceId }) else { return }
+        store.cardFocus = nil
+        paths[f.workspaceId] = []
+        overviewPath = []
+        withAnimation(.snappy) { selection = f.workspaceId }
+        inbox = InboxScope(workspaceId: f.workspaceId, focus: f)
     }
 
     private static func keyboardTop(_ note: Notification) -> CGFloat? {
@@ -208,7 +221,9 @@ enum ProjectRoute: Hashable {
 /// Which "Needs you" list is open: every project (nil) or one.
 struct InboxScope: Identifiable {
     var workspaceId: String?
-    var id: String { workspaceId ?? "*" }
+    /// A tapped notification's card to swipe to (`CardFocus`); a new tap is a new sheet, even on the same project.
+    var focus: CardFocus? = nil
+    var id: String { (workspaceId ?? "*") + (focus.map { ":\($0.token)" } ?? "") }
 }
 
 /// What a project page shows. Remembered per project; Chat by default. Artifacts is its own segment rather than a

@@ -108,7 +108,7 @@ enum WorkspaceSnapshot {
 
 /// The tab as the app lays it out, minus ScrollViews (they don't render off screen): the chat is the latest turns,
 /// bottom-aligned and clipped like a scrolled-to-bottom view.
-private struct WorkspaceTabSnapshot: View {
+struct WorkspaceTabSnapshot: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
 

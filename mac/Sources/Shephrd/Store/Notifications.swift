@@ -67,9 +67,22 @@ final class MacNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 }
 
+/// Where a notification click landed: the Workspace whose Needs you to show, and the card to outline (nil when the
+/// card was already handled). `token` is new per click, so clicking the same card twice still moves.
+struct NeedsYouFocus: Equatable {
+    var workspaceId: String
+    var cardId: String?
+    var token = UUID()
+}
+
 extension AppStore {
-    /// `shephrd://attention?id=…&workspace=…` (a notification click): the Workspace agent tab with that card on top. A
-    /// card folded into a grouped answer card opens the group. A card that is gone by now opens its Workspace.
+    /// How long a click's outline stays on its card.
+    static let needsYouFocusDuration: Duration = .seconds(2.4)
+
+    /// `shephrd://attention?id=…&workspace=…` (a notification click): the Workspace agent tab, off the Overview, with
+    /// that card on top of Needs you, the right column open and scrolled to it, and the card outlined for a moment. A
+    /// card folded into a grouped answer card opens the group. A card that is gone by now still opens Needs you, with
+    /// an "Already handled" toast.
     func openAttentionLink(_ url: URL) {
         let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         guard let id = q.first(where: { $0.name == "id" })?.value, let ws = q.first(where: { $0.name == "workspace" })?.value else {
@@ -77,19 +90,31 @@ extension AppStore {
             return
         }
         guard workspaces.contains(where: { $0.id == ws }) else { toast = "No workspace \(ws)"; return }
-        openWorkspaceAgent(ws)
-        let show = { [weak self] () -> Bool in
-            guard let self else { return true }
-            let items = self.attentionItems(ws)
-            guard let item = items.first(where: { $0.id == id || ($0.group ?? []).contains(where: { $0.id == id }) }) else { return false }
-            self.attentionCurrent[ws] = item.id
-            return true
+        // `openWorkspaceAgentTab` (through `select`) rather than `openWorkspaceAgent`: it also leaves the Overview when this Workspace is already the
+        // selected one (selecting it again doesn't change `selectedWorkspaceId`, so nothing else would).
+        openWorkspaceAgentTab(ws)
+        let find = { [weak self] () -> AttentionItem? in
+            self?.attentionItems(ws).first { $0.id == id || ($0.group ?? []).contains { $0.id == id } }
         }
-        if show() { return }
+        if let item = find() { land(ws, on: item); return }
         // Not in the list this app has yet (it just launched, or the event beat the list): read it, then try again.
         Task { [weak self] in
             await self?.loadAttention(workspaceId: ws)
-            if show() == false { self?.toast = "That card is no longer waiting on you" }
+            guard let self else { return }
+            if let item = find() { self.land(ws, on: item) } else {
+                self.land(ws, on: nil)
+                self.toast = "Already handled"
+            }
+        }
+    }
+
+    private func land(_ ws: String, on item: AttentionItem?) {
+        if let item { attentionCurrent[ws] = item.id }
+        let focus = NeedsYouFocus(workspaceId: ws, cardId: item?.id)
+        needsYouFocus = focus
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.needsYouFocusDuration)
+            if self?.needsYouFocus?.token == focus.token { self?.needsYouFocus = nil }
         }
     }
 }

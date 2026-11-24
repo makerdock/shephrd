@@ -44,6 +44,11 @@ struct WorkspaceAgentView: View {
             .onChange(of: store.focusNeedsYou) {
                 if !column.isShown(total: geo.size.width) { column.toggle(total: geo.size.width) }
             }
+            // A notification click on this Workspace's card: the same, also when the click is what put the tab on screen.
+            .onChange(of: store.needsYouFocus?.token, initial: true) {
+                guard store.needsYouFocus?.workspaceId == workspace.id, !inVoice else { return }
+                if !column.isShown(total: geo.size.width) { column.toggle(total: geo.size.width) }
+            }
         }
     }
 }
@@ -150,6 +155,10 @@ struct WorkspaceRightColumn: View {
             }
             .scrollIndicators(.never)
             .onChange(of: store.focusNeedsYou) { withAnimation { proxy.scrollTo("needs-you", anchor: .top) } }
+            .onChange(of: store.needsYouFocus?.token, initial: true) {
+                guard store.needsYouFocus?.workspaceId == workspace.id else { return }
+                withAnimation { proxy.scrollTo("needs-you", anchor: .top) }
+            }
         }
         .task(id: workspace.id) { await store.loadAttention(workspaceId: workspace.id) }
     }

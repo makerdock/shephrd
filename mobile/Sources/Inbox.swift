@@ -37,8 +37,12 @@ struct InboxView: View {
     var workspaceId: String?
     /// Shows "Done" (as a sheet). Pushed from the Overview's "See all" it is a plain back-navigable page.
     var closable = true
+    /// A tapped notification's card (`CardFocus`): its deck swipes to it, or "Already handled" when it's gone.
+    var focus: CardFocus? = nil
     /// Called with the project to show after Open or Reply (the sheet's owner selects it and closes the sheet).
     var onGo: (String) -> Void
+    @State private var handled = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let groups = Self.groups(store, only: workspaceId)
@@ -58,7 +62,7 @@ struct InboxView: View {
                             }
                         }
                         // The Mac's card, one at a time, swiped sideways (AttentionCard.swift).
-                        NeedsYouDeck(items: g.items, onGo: onGo)
+                        NeedsYouDeck(items: g.items, focusId: g.workspace.id == focus?.workspaceId ? focus?.cardId : nil, onGo: onGo)
                     }
                 }
                 if !groups.isEmpty {
@@ -71,6 +75,25 @@ struct InboxView: View {
             .padding(.vertical, 12)
         }
         .background(Theme.sheet)
+        .overlay(alignment: .top) {
+            if handled {
+                Label("Already handled", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(Theme.surface2, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.line, lineWidth: Theme.hairline))
+                    .padding(.top, 8)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+        }
+        // The tapped notification's card is gone (decided on the Mac, or by another reply): say so for a moment.
+        .task(id: focus?.token) {
+            guard let focus, focus.cardId == nil else { return }
+            withAnimation(.snappy) { handled = true }
+            AccessibilityNotification.Announcement("Already handled").post()
+            try? await Task.sleep(for: .seconds(2.5))
+            withAnimation(.easeOut) { handled = false }
+        }
         .navigationTitle(workspaceId.flatMap { store.workspace($0)?.displayName }.map { "Needs you · \($0)" } ?? "Needs you")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
