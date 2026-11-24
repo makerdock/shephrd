@@ -11,6 +11,8 @@ enum CardMerge: Equatable {
 /// "Squash-merge #n?" with **Confirm** (or ×), which reverts by itself after a few seconds. Then a spinner, "Merged #n",
 /// or the error inline with Retry. A PR the Mac says can't be merged (`AttentionItem.mergeBlocker`) shows the reason as a
 /// muted chip instead of the button.
+/// Except failing checks: the PR row above already shows them, so the card offers "Fix checks" (sent to its live
+/// Session) or nothing, never the reason twice.
 struct CardMergeRow: View {
     @Environment(MobileStore.self) private var store
     let item: AttentionItem
@@ -22,6 +24,14 @@ struct CardMergeRow: View {
         Group {
             if item.canMerge || progress != nil {
                 control(progress)
+            } else if item.blockedByChecks {
+                if let session = liveSession {
+                    Button("Fix checks", systemImage: "wrench.and.screwdriver") {
+                        Task { await store.send(.session(session), text: item.fixChecksPrompt) }
+                    }
+                    .buttonStyle(CapsuleButtonStyle(filled: false, height: 34))
+                    .accessibilityHint("Asks the Session to look into the failing checks")
+                }
             } else if let reason = item.mergeBlocker {
                 MergeBlockedChip(reason: reason)
             }
@@ -29,6 +39,12 @@ struct CardMergeRow: View {
         .animation(.snappy(duration: 0.2), value: armed)
         .animation(.snappy(duration: 0.2), value: progress)
         .sensoryFeedback(.success, trigger: progress == .merged)
+    }
+
+    /// The card's Session, while its tab is open (the server never sends a closed one's id).
+    private var liveSession: String? {
+        guard let id = item.orchestratorId, store.workspace(item.workspaceId)?.orchestrators.contains(where: { $0.id == id }) == true else { return nil }
+        return id
     }
 
     @ViewBuilder private func control(_ progress: CardMerge?) -> some View {

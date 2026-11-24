@@ -11,10 +11,11 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
 import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
 import { gateMerge, mergeBlocker, mergeChoice, pickCardPr, prRefUrls } from './merge-gate.ts';
-import { asksUser, markDone, phaseOf, showsCards, stillRunning } from './phase.ts';
+import { asksUser, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
 import { closeSession, sendToSession, unsaved } from './sessions.ts';
-import { applyDecision, autoCloseReason, awaitingUser, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
-import { wasReopened } from './archive.ts';
+import { applyDecision, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
+import { closedTab, wasReopened } from './archive.ts';
+import { closedForGood, retarget, type TargetSources } from './card-targets.ts';
 import { learnDecision, learnOutcome } from '../memory/learn.ts';
 import { artifactMedia, mediaUrl, mergeMedia, prBodyMedia, servablePath, type PrMedia } from '../media/media.ts';
 import { artifactDir, getArtifact } from '../artifacts/store.ts';
@@ -42,6 +43,12 @@ import { CardText, HEADLINE_MAX } from './card-text.ts';
  *
  * Dismissals are stored with a fingerprint (the PR's head state, the reply's text), so the same thing stays dismissed
  * but a new turn or a new PR state shows again.
+ *
+ * Kept current (card-targets.ts): every card's tab and pane are checked against the live fleet whenever the list is
+ * built, served, or the fleet changes, so a card follows a reopened Session and opens a closed one's transcript instead
+ * of a pane that is gone. A delivered outcome whose Session closed as done (`closeReady`) leaves. The list is rebuilt
+ * when you message a Session (`onActed`), when a card's agent writes to its transcript (`messages`), and on any fleet
+ * change (a turn end, a prompt answered in the terminal, a tab closing or reopening, a report).
  */
 
 const run = promisify(execFile);
@@ -257,16 +264,56 @@ export class Attention {
     this.prompts = prompts;
     this.emit = emit;
     fleet.on('event', (ev: ServerEvent) => {
+      if (ev.type === 'state' || ev.type === 'state-patch') this.retargetAll();
       if (ev.type === 'state' || ev.type === 'state-patch' || ev.type === 'workspace-agent' || ev.type === 'request' || ev.type === 'plan') this.soon();
+      // A card's agent said something (a commit, a push, a PR, an answer): its card may have changed.
+      if (ev.type === 'messages' && ev.paneIds.some((p) => this.cardPanes.has(p))) this.soon();
     });
+    // You (or the Workspace agent) sent a Session something: its cards wait for its next turn, now rather than later.
+    onActed(() => this.soon());
     fleet.on('agent-status', (e: { orchestrator: Orchestrator; agent: Agent; from: AgentStatus; to: AgentStatus }) => this.onStatus(e));
     setInterval(() => this.soon(), 60_000);
     // The old `[sweep]` of stuck Sessions is gone: the Session health check (health.ts, a built-in reminder) replaced it.
     this.soon();
   }
 
+  /** The list as served: each card's tab and pane checked against the fleet right now, not as of the last rebuild. */
   list(workspaceId: string): AttentionItem[] {
-    return this.items.get(workspaceId) ?? [];
+    const items = this.items.get(workspaceId) ?? [];
+    const src = this.targets(workspaceId);
+    return items.map((i) => retarget(i, src));
+  }
+
+  /** Lead and Worker panes of the cards up now: a transcript change in one of them re-evaluates "Needs you". */
+  private cardPanes = new Set<string>();
+
+  /** What `card-targets.ts` checks a Workspace's cards against: its live tabs, the closed-tab archive and the ledger. */
+  private targets(workspaceId: string): TargetSources {
+    const ws = this.fleet.state.workspaces.find((w) => w.id === workspaceId);
+    return { orchestrators: ws?.orchestrators ?? [], closedTab, request: getRequest };
+  }
+
+  /**
+   * The fleet changed (a tab closed or reopened): re-point every card at once and push the lists that changed, without
+   * waiting for the slower rebuild (PR reads, summaries) that follows.
+   */
+  private retargetAll() {
+    for (const [wsId, items] of this.items) {
+      const src = this.targets(wsId);
+      const next = items.map((i) => retarget(i, src));
+      if (next.every((i, n) => i === items[n])) continue;
+      this.items.set(wsId, next);
+      this.publish(wsId, next);
+    }
+  }
+
+  private publish(workspaceId: string, items: AttentionItem[]) {
+    this.cardPanes = new Set([...this.items.values()].flat().flatMap((i) => (i.paneId ? [i.paneId] : [])));
+    for (const o of this.fleet.orchestrators()) if ([...this.items.values()].flat().some((i) => i.orchestratorId === o.id)) this.cardPanes.add(o.leadPaneId);
+    const json = JSON.stringify(items);
+    if (this.last.get(workspaceId) === json) return;
+    this.last.set(workspaceId, json);
+    this.emit({ type: 'attention', workspaceId, items });
   }
 
   soon() {
@@ -551,7 +598,8 @@ export class Attention {
     const owner = (r: RequestRecord) => {
       const pane = r.chat!.anchor.paneId;
       const o = pane.startsWith('agent:') ? undefined : orchestrators.find((x) => x.leadPaneId === pane);
-      return { orchestratorId: o?.id ?? null, paneId: o?.leadPaneId ?? null };
+      // Its tab is gone: keep the tab it was asked in, which card-targets.ts follows (reopened) or points at its transcript.
+      return { orchestratorId: o?.id ?? r.chat!.anchor.orchestratorId ?? null, paneId: o?.leadPaneId ?? null };
     };
     const out = pending
       .filter((r) => r.chat?.kind === 'answer')
@@ -605,6 +653,21 @@ export class Attention {
   private async rebuild() {
     let phasesChanged = false;
     for (const ws of this.fleet.state.workspaces) {
+      // One Workspace failing (a gh hiccup, a bad row) must not leave every other Workspace's cards stale.
+      try {
+        if (await this.rebuildWorkspace(ws)) phasesChanged = true;
+      } catch (err) {
+        console.error(`[attention] rebuild ${ws.id} failed:`, (err as Error).message);
+      }
+    }
+    if (phasesChanged) this.fleet.publishStateSoon();
+  }
+
+  /** One Workspace's cards. Returns whether any of its Projects changed phase. */
+  private async rebuildWorkspace(ws: Fleet['state']['workspaces'][number]): Promise<boolean> {
+    let phasesChanged = false;
+    const targets = this.targets(ws.id);
+    {
       const items: AttentionItem[] = [];
       // Phase first: it decides which of a Project's cards belong here at all.
       const phase = new Map<string, ReturnType<typeof phaseOf>>();
@@ -723,6 +786,8 @@ export class Attention {
         if (r.chat || !d || !awaitingUser(r) || r.status === 'cancelled') continue;
         const oid = d.orchestratorId ?? r.sessions.at(-1)?.orchestratorId ?? null;
         const o = oid ? ws.orchestrators.find((x) => x.id === oid) : undefined;
+        // Its Session closed as done (an ops result, an answer, an approved plan): delivered work never needs you.
+        if (!o && oid && closeReady(r) && closedForGood(oid, targets)) continue;
         const name = o?.name ?? r.sessions.find((x) => x.orchestratorId === oid)?.label ?? r.text;
         items.push({
           id: `outcome:${r.id}`,
@@ -731,12 +796,13 @@ export class Attention {
           title: deliveryTitle(d, name),
           summary: d.summary,
           at: d.deliveredAt,
-          orchestratorId: o?.id ?? null,
+          // card-targets.ts follows a reopened Session, or points Open at the closed one's transcript.
+          orchestratorId: o?.id ?? oid,
           paneId: o?.leadPaneId ?? null,
           requestId: r.id,
           pr: null,
           options: [],
-          actions: [...decisionsFor(d), ...(o ? (['open'] as const) : []), 'dismiss'],
+          actions: [...decisionsFor(d), 'open', 'dismiss'],
           delivery: d,
         });
       }
@@ -764,7 +830,11 @@ export class Attention {
         // A finished Session that has since got blocked is covered by its blocked card; a PR card it opened is merged into this one below.
         if (items.some((i) => i.orchestratorId === item.orchestratorId && (i.kind === 'blocked' || i.kind === 'approval'))) continue;
         const o = item.orchestratorId ? ws.orchestrators.find((x) => x.id === item.orchestratorId) : undefined;
-        if (item.orchestratorId && !o) continue;
+        if (item.orchestratorId && !o) {
+          // Its Session closed: the question went with it (a reopened one asks again on its next turn).
+          if (closedForGood(item.orchestratorId, targets)) db.prepare(`DELETE FROM attention_done WHERE id = ?`).run(item.id);
+          continue;
+        }
         if (!shows(item.orchestratorId)) continue;
         const pr = o ? await this.prFor(o) : null;
         if (o) {
@@ -793,14 +863,13 @@ export class Attention {
       }
 
       const order = { approval: 0, blocked: 1, plan: 2, ops: 2, pr: 3, answer: 4, done: 5 } as const;
-      if (phasesChanged) this.fleet.publishStateSoon();
-      const visible = items.filter((i) => !this.dismissed(i)).sort((a, b) => order[a.kind] - order[b.kind] || b.at - a.at);
-      const json = JSON.stringify(visible);
+      const visible = items
+        .filter((i) => !this.dismissed(i))
+        .map((i) => retarget(i, targets))
+        .sort((a, b) => order[a.kind] - order[b.kind] || b.at - a.at);
       this.items.set(ws.id, visible);
-      if (this.last.get(ws.id) !== json) {
-        this.last.set(ws.id, json);
-        this.emit({ type: 'attention', workspaceId: ws.id, items: visible });
-      }
+      this.publish(ws.id, visible);
     }
+    return phasesChanged;
   }
 }

@@ -103,7 +103,8 @@ struct ProjectsHome: View {
         // The inbox's Open / Reply: show that project, back at its root (its page switches view and scrolls itself).
         .onChange(of: store.focus?.token) { _, token in
             guard token != nil, let f = store.focus, list.contains(where: { $0.id == f.workspaceId }) else { return }
-            paths[f.workspaceId] = []
+            // A card whose Session closed: its transcript, read-only, on top of the project page.
+            paths[f.workspaceId] = f.closedId.map { [ProjectRoute.closed($0)] } ?? []
             overviewPath = []
             withAnimation(.snappy) { selection = f.workspaceId }
         }

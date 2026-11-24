@@ -974,6 +974,8 @@ struct ChatAnchor: Codable, Hashable, Sendable {
     var paneId: String
     var at: Double
     var messageId: String?
+    /// The Session or Project tab whose chat it was asked in (nil for the Workspace agent's own chat).
+    var orchestratorId: String?
 }
 
 /// One quick-reply button on a decision card and under its chat message. `reply` is what it sends in chat (default:
@@ -1331,8 +1333,12 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var title: String
     var summary: String
     var at: Double
+    /// The live tab the card is about and its pane, checked against the fleet by the server every time it sends the
+    /// list: never a closed tab (server card-targets.ts).
     var orchestratorId: String?
     var paneId: String?
+    /// Its Session is closed and not reopened: the `ClosedSession.id` whose transcript Open shows, with Reopen.
+    var closedId: String?
     var requestId: String?
     /// The card's PR: a PR card's, a Session's open PR on its blocked/done card, or the first PR in a chat card's refs.
     var pr: AttentionPr?
@@ -1413,6 +1419,15 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
 
     /// The card offers the Merge quick action on its PR (`POST /attention/merge`, two taps: Merge, then Confirm).
     var canMerge: Bool { pr != nil && actions.contains("merge") }
+
+    /// Merge is held back only by failing checks, which the card's PR row already shows as its status pill: the footer
+    /// offers "Fix checks" (the Session is asked to look into them) or stays quiet, never "checks failing" a second time.
+    var blockedByChecks: Bool { mergeBlocker == "checks failing" }
+
+    /// What the card's Session is sent by "Fix checks".
+    var fixChecksPrompt: String {
+        "Look into the failing checks\(pr.map { " on \($0.url)" } ?? ""): find why they fail, fix it, push, and tell me when they're green."
+    }
 
     /// "#12" for the merge confirm ("Squash-merge #12?"), else "this PR".
     var prLabel: String { pr?.number.map { "#\($0)" } ?? "this PR" }

@@ -142,12 +142,12 @@ struct OutcomeActions: View {
                 HStack(spacing: 8) {
                     if item.chat != nil {
                         ShowInChatButton(item: item)
-                    } else if item.orchestratorId != nil {
+                    } else if store.canOpenSession(item) {
                         Button { store.openAttention(item) } label: {
                             Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).foregroundStyle(Theme.text)
                         }
                         .buttonStyle(.plain)
-                        .help("Open its tab")
+                        .help(store.openLabel(item))
                     }
                     Spacer()
                     if decisions.count > 1, let second = decisions.last {

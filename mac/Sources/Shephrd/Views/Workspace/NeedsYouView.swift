@@ -169,7 +169,7 @@ struct NeedsYouCard: View {
             } else {
             Menu {
                 Button("Reply") { store.startReply(to: item) }
-                if item.orchestratorId != nil { Button("Open its tab") { store.openAttention(item) } }
+                if store.canOpenSession(item) { Button(store.openLabel(item)) { store.openAttention(item) } }
                 if let url = item.pr?.url, let u = URL(string: url) { Button("Open the pull request") { NSWorkspace.shared.open(u) } }
                 Divider()
                 Button("Dismiss") { store.dismiss(item) }
@@ -257,52 +257,85 @@ struct NeedsYouCard: View {
         }
     }
 
+    /// The footer at any width: one row when it fits; then Dismiss as an icon (its menu keeps every action); then two rows
+    /// (Open and Dismiss, then Merge or Fix checks). Labels never wrap (the narrow Overview sidebar crushed them letter
+    /// by letter).
     private var prFooter: some View {
         VStack(alignment: .leading, spacing: 10) {
             MergeErrorLine(item: item)
-            HStack(spacing: 8) {
-                if item.chat != nil { ShowInChatButton(item: item) }
-                if item.orchestratorId != nil, item.kind != .done, !mergeArmed, item.chat == nil {
-                    Button { store.openAttention(item) } label: {
-                        Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).foregroundStyle(Theme.text)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Open its tab")
-                }
-                Spacer()
-                if !mergeArmed { DismissSplitButton(item: item) }
-                // Any card with a PR: Merge (two taps), or why not as a muted chip.
-                if item.pr != nil { CardMergeSlot(item: item, armed: $mergeArmed) }
-                if item.pr == nil || !(item.canMerge || store.mergeProgress[AppStore.mergeKey(item)] != nil),
-                   item.kind == .done || (item.kind == .pr && item.actions.contains("open")) {
-                    Button { store.openAttention(item) } label: {
-                        Text("Open").font(Theme.font(13, .semibold)).foregroundStyle(Theme.page)
-                            .padding(.horizontal, 16).padding(.vertical, 7)
-                            .background(Capsule().fill(Theme.textStrong))
-                    }
-                    .buttonStyle(.plain)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { leadingActions; Spacer(minLength: 4); dismissButton(compact: false); trailingActions }
+                HStack(spacing: 8) { leadingActions; Spacer(minLength: 4); dismissButton(compact: true); trailingActions }
+                VStack(alignment: .trailing, spacing: 8) {
+                    HStack(spacing: 8) { leadingActions; Spacer(minLength: 4); dismissButton(compact: true) }
+                    HStack(spacing: 8) { Spacer(minLength: 0); trailingActions }
                 }
             }
         }
         .padding(.horizontal, 14).padding(.bottom, 14)
     }
+
+    /// Show in chat, or the small Open icon (only when it goes somewhere: a live tab or a closed one's transcript).
+    @ViewBuilder private var leadingActions: some View {
+        if item.chat != nil { ShowInChatButton(item: item) }
+        if store.canOpenSession(item), item.kind != .done, !mergeArmed, item.chat == nil {
+            Button { store.openAttention(item) } label: {
+                Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).foregroundStyle(Theme.text)
+            }
+            .buttonStyle(.plain)
+            .help(store.openLabel(item))
+        }
+    }
+
+    @ViewBuilder private func dismissButton(compact: Bool) -> some View {
+        if !mergeArmed { DismissSplitButton(item: item, compact: compact) }
+    }
+
+    /// Any card with a PR: Merge (two taps), Fix checks, or a lock; then Open when there is no Merge.
+    @ViewBuilder private var trailingActions: some View {
+        // Any card with a PR: Merge (two taps), or why not as a muted chip.
+        if item.pr != nil { CardMergeSlot(item: item, armed: $mergeArmed) }
+        if item.pr == nil || !(item.canMerge || store.mergeProgress[AppStore.mergeKey(item)] != nil),
+           item.kind == .done || (item.kind == .pr && item.actions.contains("open")),
+           store.canOpenSession(item) || item.pr != nil {
+            Button { store.openAttention(item) } label: {
+                Text("Open").font(Theme.font(13, .semibold)).foregroundStyle(Theme.page).lineLimit(1)
+                    .padding(.horizontal, 16).padding(.vertical, 7)
+                    .background(Capsule().fill(Theme.textStrong))
+                    .fixedSize()
+            }
+            .buttonStyle(.plain)
+            .help(store.openLabel(item))
+        }
+    }
 }
 
 /// "Dismiss ▾": the button dismisses; the chevron holds Dismiss, Open session and Close session.
+/// `compact`: an × in place of the word, for a narrow card.
 struct DismissSplitButton: View {
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var snapshot
     var item: AttentionItem
+    var compact = false
 
     var body: some View {
         let isSession = item.orchestratorId.flatMap(store.orchestrator)?.session != nil
         HStack(spacing: 0) {
             Button { store.dismiss(item) } label: {
-                Text("Dismiss").font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
-                    .padding(.leading, 13).padding(.trailing, 9).padding(.vertical, 7)
-                    .contentShape(Rectangle())
+                Group {
+                    if compact {
+                        Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold)).padding(.vertical, 2)
+                    } else {
+                        Text("Dismiss").font(Theme.font(13, .medium)).lineLimit(1)
+                    }
+                }
+                .foregroundStyle(Theme.textStrong)
+                .padding(.leading, compact ? 11 : 13).padding(.trailing, 9).padding(.vertical, 7)
+                .contentShape(Rectangle())
+                .fixedSize()
             }
             .buttonStyle(.plain)
+            .help("Dismiss")
             Rectangle().fill(Theme.line).frame(width: 1, height: 16)
             if snapshot {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.text)
@@ -310,7 +343,7 @@ struct DismissSplitButton: View {
             } else {
             Menu {
                 Button("Dismiss") { store.dismiss(item) }
-                if item.orchestratorId != nil { Button(isSession ? "Open session" : "Open its tab") { store.openAttention(item) } }
+                if store.canOpenSession(item) { Button(store.openLabel(item)) { store.openAttention(item) } }
                 if isSession || item.actions.contains("close") { Button("Close session") { store.closeSession(item) } }
             } label: {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.text)

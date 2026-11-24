@@ -174,7 +174,7 @@ checkboxes plus Submit when `multiSelect`). A permission's question is always `b
 | POST | `/workspaces/:id/agent/interrupt` | Stops the current turn. |
 | GET | `/workspaces/:id/requests?limit=` | Ledger: `RequestRecord[]` (request ↔ sessions ↔ PRs), newest first. |
 | GET | `/recall?q=&workspaceId=&limit=` | Local long-term memory search (hybrid keyword + vector, recency and importance weighted; server `memory/`): `MemoryHit[]` (`kind` includes the distilled `preference` / `decision` / `fact` / `outcome`; optional `importance`). Without `workspaceId`, every Workspace. |
-| GET | `/workspaces/:id/attention` | "Needs you": `AttentionItem[]` for that one Workspace (404 for an unknown id). Live: SSE `attention` `{workspaceId, items}`. Also on the LAN (read-only). |
+| GET | `/workspaces/:id/attention` | "Needs you": `AttentionItem[]` for that one Workspace (404 for an unknown id). Live: SSE `attention` `{workspaceId, items}`. Also on the LAN (read-only). Every card's `orchestratorId` / `paneId` is checked against the live fleet when it is served and pushed: never a closed tab or a pane that is gone; see "Keeping Needs you current" below. |
 | POST | `/attention/dismiss` `{id}` | Dismiss an item (it returns if the thing behind it changes). |
 | POST | `/attention/outcome` `{id, decision, note?}` | Decide on a delivered plan/ops/answer card (`OutcomeDecisionRequest`; `id` is `outcome:<requestId>`). `decision`: `approve` / `request-changes` (plan; `note` required), `done` / `retry` (ops), `acknowledge` (answer). Records `RequestRecord.decision`, sends `request-changes` / `retry` with the note to the Session (or tells the Workspace agent to reopen it when its tab is gone), and reports the decision to the Workspace agent. → `{ok, decision, sentTo}`; 400 for a decision the outcome doesn't take, 404 for no delivered outcome. Also on the LAN. |
 | GET | `/media?path=<absolute or ~/ path>` | One local image or video (png, jpg, gif, webp, heic, mp4, m4v, mov, webm), served with its type, `nosniff` and a sandbox CSP; Range requests work. Only when its real path (symlinks resolved) is a regular file under the data dir (Session worktrees are in `<dataDir>/worktrees`) or a `/tmp/claude-*` scratch dir, or an image (never a video) under a Session worktree root or a screenshot folder Sessions link (`~/.herdr/worktrees`, `~/.shephrd/worktrees`, `~/Downloads`, `~/Library/Application Support/CleanShot/media`; `media.ts` `imageRoots`), else 404 (`server/src/media/media.ts`). Reusable by any feature that shows local media (Needs-you cards, chat). Also on the LAN (read-only). |
@@ -416,6 +416,31 @@ The Mac app handles `shephrd://workspace/<id>`, `shephrd://orchestrator/<tabId>`
 `shephrd://alignment/<id>`, `shephrd://meeting/<id>`, `shephrd://artifact/<id>` (opens the in-app viewer) and
 `shephrd://attention?id=<cardId>&workspace=<id>` (a Needs-you card on top of its Workspace agent tab; a notification click). The herdr plugin's "open" action uses `shephrd://orchestrator/<focused tab>`.
 
+## Keeping Needs you current
+
+`server/src/workspace-agent/card-targets.ts` and `attention.ts`. A card never opens a 404:
+
+- **Where Open goes.** Each card's tab is resolved against the live fleet every time the list is built, served
+  (`GET /workspaces/:id/attention`) or the fleet changes (SSE `attention` is pushed at once on a `state` event, before the
+  slower rebuild). A live tab keeps its pane (its Lead, a blocked Worker, the pane holding a prompt), else its Lead. A
+  tab that was closed and reopened (`closed_sessions.reopened_as`, followed as a chain) is followed to the new tab; else
+  the card's request's newest live Session. With nothing live, `orchestratorId` and `paneId` are null and
+  `AttentionItem.closedId` names the closed Session: Open shows its transcript (`GET /closed-sessions/:id/content`) with
+  Reopen. With nowhere to go, `open` is dropped from `actions`.
+- **Delivered work leaves.** A `plan` / `ops` / `answer` card (`outcome:<requestId>`) goes when it is decided, or when its
+  Session closed as done (`outcomes.ts` `closeReady`: an ops result that needs no step from you, an answer, an approved
+  plan). An undecided plan or an ops step still yours stays, opening the transcript. A `done` ("X is asking you") card
+  whose Session closed is deleted.
+- **Decisions answered in your own words.** A Session's `ask:` card stays until answered. A message typed into that
+  Session's own chat (`POST /sessions/:id/messages`, `/orchestrators/:id/message`, or `/agents/:paneId/prompt` on its
+  Lead) answers its newest open decision as `reply`, whatever the words. The Workspace agent's chat still needs a tagged
+  reply or an exact choice.
+- **When it is re-evaluated.** Within about a second of: a message to a Session (chat, Reply, `send_to_session`, an
+  answered prompt: `phase.ts` `markActed` → `onActed`); a transcript change in a card's pane (a report, a commit, a
+  push, a PR, a turn's text: SSE `messages`); any fleet change (a turn ending, a prompt answered in the terminal, a tab
+  closing or reopening, a request or plan update). Plus the 60 s PR refresh. One Workspace's failed rebuild no longer
+  leaves the others stale.
+
 ## Needs-you notifications
 
 `server/src/notify/`. Every SSE `attention` list goes through the `Notifier` (`notifier.ts`), which keeps the card ids it
@@ -595,7 +620,8 @@ has the tools `answer_question` and `ask_decision`. A herdr-tab Workspace agent 
 - **One card per answer**: answers are never folded together, even when written seconds apart: each is its own
   `outcome:<requestId>` card with its own Got it and its own place in the pager. `AttentionItem.group` (and the
   `answers:<id>` card id) is no longer produced. A chat answer's Got it is not reported back to the agent.
-- **Show in chat**: `ChatAnchor {paneId, at, messageId}`. The feed fills `messageId` with the transcript message holding
+- **Show in chat**: `ChatAnchor {paneId, at, messageId, orchestratorId}` (`orchestratorId`: the Session or tab it was
+  asked in, so the card follows that Session when it is reopened). The feed fills `messageId` with the transcript message holding
   the tool call once it appears, and the app scrolls there, or to the message closest to `at` until then.
 - **Quick replies**: a choice button sends `Re: <question> (approval ask:<id>) — <reply or label>` as an ordinary chat
   message (`POST /workspaces/:id/agent/messages`, or `/agents/:paneId/prompt` for a herdr-tab agent). The server records

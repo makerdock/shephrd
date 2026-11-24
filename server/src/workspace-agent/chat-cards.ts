@@ -226,9 +226,12 @@ const TAGGED = /\((?:approval|answer) ask:(req_[\w-]+)\)\s*[—-]\s*([\s\S]*)$/;
  * - an untagged message that is exactly one choice's label or reply ("merge", "Not now.") answers the newest pending
  *   decision that has that choice, among those asked in the chat it was sent to (`paneId`, when given): "merge" to
  *   the Workspace agent never answers a Session's question.
+ * - with `ownWords` (a message typed into a Session's own chat, `paneId` its Lead), any other message answers the
+ *   newest decision that Session asked, as `reply`: you answered it in your own words, so its card goes. The
+ *   Workspace agent's chat never does this: you talk to it about everything.
  * Anything else answers nothing: the agent reads it and can `update_request` the decision itself.
  */
-export function matchReply(text: string, pending: readonly RequestRecord[], paneId?: string): { requestId: string; chosen: string } | null {
+export function matchReply(text: string, pending: readonly RequestRecord[], paneId?: string, ownWords = false): { requestId: string; chosen: string } | null {
   const decisions = pending.filter((r) => r.chat?.kind === 'decision' && pendingChat(r));
   const pick = (r: RequestRecord, said: string): string | null => {
     const n = norm(said);
@@ -245,6 +248,7 @@ export function matchReply(text: string, pending: readonly RequestRecord[], pane
     const key = pick(r, text);
     if (key) return { requestId: r.id, chosen: key };
   }
+  if (ownWords && paneId && !paneId.startsWith('agent:') && newestFirst[0] && text.trim()) return { requestId: newestFirst[0].id, chosen: 'reply' };
   return null;
 }
 
