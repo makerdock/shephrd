@@ -123,13 +123,25 @@ final class MobileStore {
         }
     }
 
+    /// Shows a request's failure, except a cancellation. A `.task(id:)` is cancelled whenever its view goes away (a page
+    /// swiped off the lazy pager, a tab switched), and that is not a problem with the Mac: stored as `error`, it showed
+    /// "cancelled" under every project's Chat / Todo / Artifacts switch until the stream next reconnected.
+    private func fail(_ error: Error) {
+        if Self.isCancellation(error) { return }
+        self.error = error.localizedDescription
+    }
+
+    static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
+    }
+
     func refresh() async {
         guard let client else { return }
         do {
             state = try await client.state()
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            fail(error)
         }
     }
 
@@ -328,7 +340,7 @@ final class MobileStore {
                 upsert(workspaceId, messages)
             }
         } catch {
-            self.error = error.localizedDescription
+            fail(error)
         }
     }
 
@@ -347,7 +359,7 @@ final class MobileStore {
             if case .transcript(_, let messages) = reply.content { upsert(workspaceId, messages) }
             chatPages[workspaceId] = reply.page ?? TranscriptPage(cursor: nil, hasMore: false)
         } catch {
-            self.error = error.localizedDescription
+            fail(error)
         }
     }
 
@@ -358,7 +370,7 @@ final class MobileStore {
         do {
             artifacts[workspaceId] = try await client.artifacts(workspaceId)
         } catch {
-            self.error = error.localizedDescription
+            fail(error)
         }
     }
 
@@ -399,7 +411,7 @@ final class MobileStore {
             try await client.sendToWorkspaceAgent(workspaceId, text: text)
         } catch {
             sending[workspaceId]?.removeAll { $0 == text }
-            self.error = error.localizedDescription
+            fail(error)
         }
     }
 }

@@ -1,0 +1,44 @@
+{
+  "attention": {
+    "ws-shephrd": [
+      {
+        "id": "pr:o-shephrd-beforeafter", "workspaceId": "ws-shephrd", "kind": "pr",
+        "title": "Review iOS: BeforeAfter rich blocks render side by side on the phone, with captions",
+        "summary": "PR #431 is open and its checks pass.", "at": 1794996400000,
+        "orchestratorId": "o-shephrd-beforeafter", "paneId": null, "requestId": null,
+        "pr": { "url": "https://github.com/example/shephrd/pull/431", "number": 431, "repo": "example/shephrd", "title": "iOS: BeforeAfter rich blocks", "additions": 212, "deletions": 18, "author": "shephrd-bot", "state": "open", "checks": "passing", "reviewDecision": null, "mergeable": true },
+        "options": [], "actions": ["merge", "open", "dismiss"]
+      },
+      {
+        "id": "blocked:o-shephrd-revoke", "workspaceId": "ws-shephrd", "kind": "blocked",
+        "title": "Revoking a phone ends its pairing: Should revoking also close the phone's open SSE stream right away, or let it end at the next reconnect?",
+        "summary": "", "at": 1794999100000,
+        "orchestratorId": "o-shephrd-revoke", "paneId": null, "requestId": null, "pr": null,
+        "options": [], "actions": ["answer", "open"]
+      }
+    ],
+    "ws-capacitr": [
+      {
+        "id": "blocked:o-capacitr-checkout", "workspaceId": "ws-capacitr", "kind": "blocked",
+        "title": "Stripe checkout for annual plans: Use the live or test price IDs for the annual plan?",
+        "summary": "", "at": 1794998200000,
+        "orchestratorId": "o-capacitr-checkout", "paneId": null, "requestId": null, "pr": null,
+        "options": [], "actions": ["answer", "open"]
+      }
+    ]
+  },
+  "standups": [
+    { "id": "o-shephrd-revoke", "workspaceId": "ws-shephrd", "kind": "project", "orchestratorId": "o-shephrd-revoke", "name": "Revoking a phone ends its pairing", "branch": "fix/revoke-ends-pairing", "status": "waiting", "needsYou": true, "done": ["Added the revoke check to the SSE loop."], "doing": "Waiting on your call about open streams.", "blocked": "Close the stream on revoke, or at the next reconnect?", "prs": [], "lastActiveAt": 1794999100000, "generatedAt": 1794999200000, "source": "model" },
+    { "id": "o-shephrd-beforeafter", "workspaceId": "ws-shephrd", "kind": "project", "orchestratorId": "o-shephrd-beforeafter", "name": "iOS: BeforeAfter rich blocks", "branch": "feat/ios-before-after", "status": "idle", "needsYou": false, "done": ["Opened PR #431."], "doing": "PR #431 is ready for your review.", "blocked": null, "prs": [{ "url": "https://github.com/example/shephrd/pull/431", "number": 431, "state": "open", "checks": "passing" }], "lastActiveAt": 1794996400000, "generatedAt": 1794999200000, "source": "model" },
+    { "id": "o-shephrd-cron", "workspaceId": "ws-shephrd", "kind": "project", "orchestratorId": "o-shephrd-cron", "name": "Reminders in the Workspace timezone", "branch": "fix/reminder-tz", "status": "working", "needsYou": false, "done": [], "doing": "Running the scheduler tests across DST.", "blocked": null, "prs": [], "lastActiveAt": 1794999800000, "generatedAt": 1794999800000, "source": "model" },
+    { "id": "o-capacitr-checkout", "workspaceId": "ws-capacitr", "kind": "project", "orchestratorId": "o-capacitr-checkout", "name": "Stripe checkout for annual plans", "branch": "feat/annual-checkout", "status": "waiting", "needsYou": true, "done": [], "doing": "Waiting on which price IDs to use.", "blocked": "Live or test price IDs?", "prs": [], "lastActiveAt": 1794998200000, "generatedAt": 1794999200000, "source": "model" },
+    { "id": "o-sidequest-map", "workspaceId": "ws-sidequest", "kind": "project", "orchestratorId": "o-sidequest-map", "name": "Offline map tiles", "branch": "feat/offline-tiles", "status": "working", "needsYou": false, "done": ["Cached tiles for the current region."], "doing": "Evicting tiles past the 200 MB cap.", "blocked": null, "prs": [], "lastActiveAt": 1794999600000, "generatedAt": 1794999700000, "source": "model" },
+    { "id": "o-moneta-digest", "workspaceId": "ws-moneta", "kind": "project", "orchestratorId": "o-moneta-digest", "name": "Weekly digest email", "branch": "feat/weekly-digest", "status": "idle", "needsYou": false, "done": ["Merged #112."], "doing": "Idle; the digest ships Mondays.", "blocked": null, "prs": [{ "url": "https://github.com/example/moneta/pull/112", "number": 112, "state": "merged", "checks": "passing" }], "lastActiveAt": 1794994000000, "generatedAt": 1794999200000, "source": "model" }
+  ],
+  "artifacts": {
+    "ws-shephrd": [
+      { "id": "art-0a1b2c3d4e5f", "workspaceId": "ws-shephrd", "orchestratorId": "o-shephrd-beforeafter", "ownerName": "iOS: BeforeAfter rich blocks", "title": "BeforeAfter on iPhone: three layouts", "kind": "mockup", "format": "html", "summary": "Side by side, stacked, and a swipe compare.", "files": 1, "bytes": 18234, "version": 2, "createdAt": 1794990000000, "updatedAt": 1794996000000, "path": "/api/artifacts/art-0a1b2c3d4e5f/" },
+      { "id": "art-6a7b8c9d0e1f", "workspaceId": "ws-shephrd", "orchestratorId": null, "ownerName": "Workspace agent", "title": "This week in Shephrd", "kind": "report", "format": "html", "summary": "Six PRs merged, two Sessions waiting on you.", "files": 1, "bytes": 9120, "version": 1, "createdAt": 1794980000000, "updatedAt": 1794980000000, "path": "/api/artifacts/art-6a7b8c9d0e1f/" }
+    ]
+  }
+}

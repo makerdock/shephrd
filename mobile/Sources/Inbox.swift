@@ -110,10 +110,11 @@ struct InboxRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
+                // The kind sits on the header line, as on the Mac's card, rather than in its own column: the column
+                // left a 26pt gutter down the whole row and cost the reason a third of a line.
                 Image(systemName: Self.icon(item.kind))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Self.color(item.kind))
-                    .frame(width: 18)
                 Pill(text: session ?? "Workspace agent", color: Self.color(item.kind))
                 if let pr = item.pr, let n = pr.number { Pill(text: "#\(n)", color: .secondary, systemImage: "arrow.triangle.pull") }
                 Spacer(minLength: 8)
@@ -121,22 +122,22 @@ struct InboxRow: View {
                     .font(.caption).foregroundStyle(Theme.text3)
             }
             Text(Self.reason(item, session: session))
-                .font(.subheadline.weight(item.delivery == nil ? .regular : .semibold)).foregroundStyle(Theme.text)
-                .lineLimit(1)
-                .padding(.leading, 26)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                // Two lines, like the Mac card's title: one cut a PR title to "Review Show images inline in the chat (Work…".
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
             if let media = item.media, !media.isEmpty {
-                MediaStrip(media: media).padding(.leading, 26)
+                MediaStrip(media: media)
             }
             if let d = item.delivery {
-                OutcomeRowDetail(item: item, delivery: d).padding(.leading, 26)
+                OutcomeRowDetail(item: item, delivery: d)
             } else if let chat = item.chat, chat.isDecision {
-                ChatDecisionRowDetail(item: item, chat: chat, onOpen: onOpen).padding(.leading, 26)
+                ChatDecisionRowDetail(item: item, chat: chat, onOpen: onOpen)
             } else {
                 HStack(spacing: 8) {
                     Button("Open", action: onOpen).buttonStyle(CapsuleButtonStyle(filled: true, height: 32))
                     Button("Reply", action: onReply).buttonStyle(CapsuleButtonStyle(filled: false, height: 32))
                 }
-                .padding(.leading, 26)
             }
         }
         .padding(.vertical, 12).padding(.horizontal, 14)

@@ -13,6 +13,8 @@ struct ProjectsHome: View {
     @State private var selection: String?
     @State private var paths: [String: [ProjectRoute]] = [:]
     @State private var keyboard = false
+    /// Where the keyboard's top edge is on screen while it's up (`keyboardFrameEndUserInfoKey`), else nil.
+    @State private var keyboardTop: CGFloat?
     @State private var showAll = false
     @State private var showAdd = false
     /// The "Needs you" inbox: every project, or one (the project page's strip).
@@ -51,8 +53,19 @@ struct ProjectsHome: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: keyboard)
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
+        .animation(.easeOut(duration: 0.25), value: keyboardTop)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+            keyboard = true
+            keyboardTop = Self.keyboardTop(note)
+        }
+        // A keyboard that changes height while up (the suggestion bar, another language) moves the pages with it.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            if keyboard { keyboardTop = Self.keyboardTop(note) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboard = false
+            keyboardTop = nil
+        }
         .onChange(of: list.map(\.id), initial: true) { _, ids in
             // Restore the remembered page; fall back to the Overview when it's gone (or on first launch).
             if let s = selection, s == OverviewPage.id || ids.contains(s) { return }
@@ -93,20 +106,37 @@ struct ProjectsHome: View {
     /// nothing), so a page left to size itself kept its full height and its composer sat under the keyboard. The
     /// `GeometryReader` is laid out like any other view, above the keyboard, so every page (and the composer at its
     /// bottom) ends exactly where the keyboard begins and moves with it.
+    ///
+    /// That wasn't enough, measured on iOS 26 (iPhone 17 simulator and a real phone): the `GeometryReader` did shrink to
+    /// the keyboard, but it was still handed the keyboard as a bottom safe area, and each page's `NavigationStack` (UIKit
+    /// underneath) grows into its parent's safe area. So the page ran on under the keyboard to the home indicator, with
+    /// the composer behind the keyboard (or, on the phone, the whole chat out of sight). The keyboard safe area never
+    /// reaches the pages at all inside the horizontal scroll view; the container safe area (the home indicator) does. So
+    /// the pager ignores the keyboard, keeps its full height, and each page gets the keyboard's overlap as container
+    /// safe area (`safeAreaPadding`): the composer's `safeAreaInset(edge: .bottom)` then sits right on the keyboard, and
+    /// the transcript ends above it, by ordinary SwiftUI layout.
     private func pager(_ list: [Workspace]) -> some View {
         GeometryReader { geo in
-            pagerScroll(list, height: geo.size.height)
+            // How far the keyboard reaches up into the pages (0 while it's down).
+            let overlap = keyboardTop.map { max(0, geo.frame(in: .global).maxY - $0) } ?? 0
+            pagerScroll(list, height: geo.size.height, keyboardOverlap: overlap)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
     }
 
-    private func pagerScroll(_ list: [Workspace], height: CGFloat) -> some View {
+    private static func keyboardTop(_ note: Notification) -> CGFloat? {
+        (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.minY
+    }
+
+    private func pagerScroll(_ list: [Workspace], height: CGFloat, keyboardOverlap: CGFloat) -> some View {
         let pushed = selection == OverviewPage.id ? !overviewPath.isEmpty : !(paths[selection ?? ""] ?? []).isEmpty
         return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 0) {
                     NavigationStack(path: $overviewPath) {
                         OverviewPage(showAll: $showAll)
+                            .safeAreaPadding(.bottom, keyboardOverlap)
                     }
                     .containerRelativeFrame(.horizontal)
                     .frame(height: height)
@@ -114,11 +144,15 @@ struct ProjectsHome: View {
                     ForEach(list) { ws in
                         NavigationStack(path: path(ws.id)) {
                             ProjectPage(workspaceId: ws.id, showAll: $showAll) { inbox = InboxScope(workspaceId: ws.id) }
+                                // The keyboard as container safe area (see `pager`). Inside the stack: a padding on
+                                // the `NavigationStack` itself doesn't reach the pages it hosts.
+                                .safeAreaPadding(.bottom, keyboardOverlap)
                                 .navigationDestination(for: ProjectRoute.self) { route in
                                     switch route {
                                     case .session(let id):
                                         if let o = ws.orchestrators.first(where: { $0.id == id }) ?? store.workspace(ws.id)?.orchestrators.first(where: { $0.id == id }) {
                                             SessionView(orchestrator: o)
+                                                .safeAreaPadding(.bottom, keyboardOverlap)
                                         } else {
                                             ContentUnavailableView("Session gone", systemImage: "questionmark.circle")
                                         }
@@ -227,7 +261,7 @@ struct ProjectPage: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            ToolbarItem(placement: .topBarTrailing) { ConnectionMenu(showAll: $showAll) }
+            ToolbarItem(placement: .topBarTrailing) { ConnectionMenu(showAll: $showAll, inToolbar: true) }
         }
     }
 
@@ -299,6 +333,14 @@ struct ModeSwitch: View {
 struct ConnectionMenu: View {
     @Environment(MobileStore.self) private var store
     var showAll: Binding<Bool>?
+    /// In a navigation bar. iOS 26 puts every toolbar item on its own glass circle, so drawing ours as well showed two
+    /// rings (the project pages' ⋯); there the glass is the circle. Elsewhere (the Overview's own header) we draw it.
+    var inToolbar = false
+
+    private var drawsCircle: Bool {
+        if #available(iOS 26, *) { return !inToolbar }
+        return true
+    }
 
     var body: some View {
         Menu {
@@ -315,7 +357,7 @@ struct ConnectionMenu: View {
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(Theme.text)
                 .frame(width: 36, height: 36)
-                .background(Theme.surface2, in: Circle())
+                .background(drawsCircle ? Theme.surface2 : .clear, in: Circle())
                 .accessibilityLabel("More")
         }
     }
@@ -342,6 +384,10 @@ struct ProjectBar: View {
             Rectangle().fill(Theme.line).frame(width: Theme.hairline).padding(.vertical, 14)
             projects
         }
+        // The bar is as tall as its tiles, no taller. A horizontal `ScrollView` (and the divider `Rectangle`) take any
+        // height they're offered, so in `ProjectsHome`'s VStack the bar and the pager split the spare height and the
+        // bar took ~45% of the screen. Fixing the vertical size makes the pager the only flexible view.
+        .fixedSize(horizontal: false, vertical: true)
         .background(Theme.chrome)
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
     }

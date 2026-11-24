@@ -5,7 +5,9 @@
 - Serves the LAN allowlist from `docs/API.md` "Phone access (LAN)": pair, `/api/lan/me`, `/api/state`, `/api/events` (SSE), Workspace agent chat + send, plans, known/open Workspaces.
 - Data lives in `fixtures/*.json`. Timestamps are relative to `meta.json`'s `anchor` and are shifted to "now" at start, so "6m ago" stays fresh.
 - Workspaces: `ws-shephrd` (busy: 2 needs-you, 3 working, 1 review, 1 idle, 1 done, 1 closed, rich-UI chat), `ws-capacitr` (1 needs-you), `ws-sidequest`, `ws-moneta`, `ws-atlas`.
-- Sending a chat message echoes it over SSE, flips the agent to working, and posts a canned reply after 2.5 s.
+- The Overview's feeds come from `fixtures/overview.json`: "Needs you" per Workspace (`/api/workspaces/:id/attention`), `/api/standups`, and `/api/artifacts?workspace=` (an `Artifact` needs `path`, `/api/artifacts/<id>/`, or the phone's decode fails).
+- `/api/media?path=` serves image and video files under a `/tmp/claude-*` scratch dir only, the real server's rule (`server/src/media/media.ts`); anything else is a 404.
+- Sending a chat message echoes it over SSE, flips the agent to working, and posts a canned reply after 2.5 s. Lines of the message with a markdown image or a media path are repeated in the reply, so inline chat media can be checked on both sides.
 - `POST /api/workspaces` opens any `~/code/<name>` (try `~/code/lumen`); anything else gets a 403 refusal text.
 - State is in memory: restart the server to reset it.
 - Never point this at ports 3000, 4848 or 4849 (the real server); `PORT=` overrides 4877 and refuses those.
