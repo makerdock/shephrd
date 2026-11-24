@@ -478,3 +478,4 @@ This is one sequential track: M1 and M2 touch the same few files. It does not ne
 - **Terms.** Subscription OAuth is meant for ordinary individual use. Keep it to one user, own boxes, unmodified
   Claude Code, and never share Secrets or boxes.
 - **Prices** are as read on 2026-11-23. M0 records the actual cost.
+Live-tested on 2026-11-24 from a cloud Session.
