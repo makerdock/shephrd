@@ -52,6 +52,25 @@ plugins/opencode/install.sh
 herdr plugin link plugins/herdr
 ```
 
+## Deploying
+
+The live server (LaunchAgent `dev.shephrd.server`) and `/Applications/Shephrd.app` run from a dedicated detached
+worktree, `~/.shephrd/live-server`, that no Session owns. Closing a Session never takes the server down. Don't deploy from
+a Session worktree or from the primary checkout. To redeploy the latest `main`:
+
+```bash
+cd ~/.shephrd/live-server && git fetch && git checkout --detach origin/main && npm ci && launchctl kickstart -k gui/$UID/dev.shephrd.server
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:4848/api/state     # expect 200
+# Mac app, from the same tree:
+cd mac && ./scripts/bundle.sh && osascript -e 'tell application id "dev.shephrd.mac" to quit' \
+  && rm -rf /Applications/Shephrd.app && ditto build/Shephrd.app /Applications/Shephrd.app && open /Applications/Shephrd.app \
+  && rm -rf .build build
+```
+
+`kickstart -k` restarts the job but does not re-read the plist. After you edit the plist, run `launchctl bootout` and then
+`launchctl bootstrap`. Running `npm run install:app` rewrites the plist without `SHEPHRD_LAN`, which turns off the phone
+listener on :4849. To keep it, edit `ProgramArguments`/`WorkingDirectory` by hand instead.
+
 ## Database
 
 There's exactly one: SQLite at `~/.shephrd/shephrd.db`, through Node's built-in `node:sqlite`, with no server and no
