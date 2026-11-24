@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// One Workspace's Sessions as a todo list, grouped by whose turn it is (a project page's "Todo" view; the Workspace
-/// agent is its "Chat" view). Each Session opens its plan. Read-only: closing, merging and spawning stay on the Mac.
+/// agent is its "Chat" view). Each Session opens its plan. Read-only: closing, merging and spawning stay on the Mac (a Needs-you card's PR merges from the card, CardMerge.swift).
 struct WorkspaceView: View {
     @Environment(MobileStore.self) private var store
     let workspaceId: String

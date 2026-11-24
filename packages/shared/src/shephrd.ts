@@ -615,7 +615,17 @@ export interface AttentionItem {
   orchestratorId: string | null;
   paneId: string | null;
   requestId: string | null;
+  /**
+   * The card's PR: a PR card's, a Session's open PR on its blocked or done card, or the first PR among a chat
+   * decision's or answer's refs (in this Workspace's repo). Any card with one offers Merge (`mergeBlocker`).
+   */
   pr: AttentionPr | null;
+  /**
+   * Set when the card has a `pr`: null when Merge is offered (`actions` has `merge`: open, not a draft, no conflicts,
+   * checks not failing), else why not ("draft", "conflicts", "checks failing", "merged", "closed"), which the apps show
+   * as a muted chip in place of the button (merge-gate.ts).
+   */
+  mergeBlocker?: string | null;
   /** For `blocked`/`approval`: the choices, answered via `/agents/:paneId/prompt/answer` or `/workspaces/:id/agent/approval`. */
   options: { key: string; label: string; description: string | null }[];
   /** `approve` … `acknowledge`: the outcome decisions this card offers (`OUTCOME_DECISIONS`, outcomes.ts). */

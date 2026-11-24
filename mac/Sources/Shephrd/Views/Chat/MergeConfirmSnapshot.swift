@@ -4,6 +4,8 @@ import SwiftUI
 /// `--render-merge-confirm <dir>`: the inline merge confirm (`MergeControl`) in each state, off screen with `ImageRenderer`
 /// on the demo fixtures (PR #2477), then exits. No window, no screen capture, no server.
 /// - `needs-you-<state>.png`: the Needs-you card; `pr-card-<state>.png`: the chat's PR card.
+/// - `decision-<idle|confirm>.png`: a chat decision whose refs name the PR; `needs-you-blocked-<reason>.png`: the
+///   not-mergeable chip (conflicts, draft, checks failing) in place of Merge.
 /// - states: `idle` (Merge), `confirm` ("Squash-merge #2477? × Confirm"), `merging` (spinner), `merged` (✓), `failed` (error + Retry).
 @MainActor
 enum MergeConfirmSnapshot {
@@ -34,6 +36,37 @@ enum MergeConfirmSnapshot {
             ok = write(card, size: ProposedViewSize(width: 380, height: nil), store: store, to: url, "needs-you-\(name).png") && ok
             let pr = PRCard(url: prURL, mergeArmed: armed).padding(16).frame(width: 640).background(Theme.canvas)
             ok = write(pr, size: ProposedViewSize(width: 640, height: nil), store: store, to: url, "pr-card-\(name).png") && ok
+        }
+        store.mergeProgress[key] = nil
+        // Any card with a PR gets Merge: a chat decision whose refs name one, idle and confirming.
+        if var decision = store.attentionItems("wA").first(where: { $0.isChatDecision }) ?? store.attentionItems("wA").first(where: { $0.kind == .approval }) {
+            decision.title = "Merge #2477 now, or wait for the design review?"
+            decision.summary = "Checks pass and it has no conflicts. The design review is optional for this one."
+            decision.options = [
+                PromptOption(key: "merge", label: "Merge it", description: "Squash-merge to main; the Session closes itself."),
+                PromptOption(key: "wait", label: "Wait for the review", description: nil),
+            ]
+            decision.pr = item.pr
+            decision.mergeBlocker = nil
+            decision.actions = ["merge"] + decision.actions.filter { $0 != "merge" }
+            for (name, armed) in [("idle", false), ("confirm", true)] {
+                let card = NeedsYouCard(item: decision, index: 0, count: 1, mergeArmed: armed).padding(16).frame(width: 380).background(Theme.surface)
+                ok = write(card, size: ProposedViewSize(width: 380, height: nil), store: store, to: url, "decision-\(name).png") && ok
+            }
+        }
+        // Not mergeable: the reason as a muted chip where Merge would be.
+        let blocked: [(String, String, (inout AttentionPr) -> Void)] = [
+            ("conflicts", "conflicts", { $0.mergeable = false }),
+            ("draft", "draft", { $0.state = "draft" }),
+            ("checks-failing", "checks failing", { $0.checks = "failing" }),
+        ]
+        for (name, reason, change) in blocked {
+            var b = item
+            if var pr = b.pr { change(&pr); b.pr = pr }
+            b.mergeBlocker = reason
+            b.actions = b.actions.filter { $0 != "merge" }
+            let card = NeedsYouCard(item: b, index: 0, count: 1).padding(16).frame(width: 380).background(Theme.surface)
+            ok = write(card, size: ProposedViewSize(width: 380, height: nil), store: store, to: url, "needs-you-blocked-\(name).png") && ok
         }
         exit(ok ? 0 : 1)
     }

@@ -49,8 +49,10 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * Register this device's APNs token and mute its pushes (`/lan/push`: answered here, about the calling device only).
  * Read and message a Session's own Lead agent (its chat, opened from the todo list), and read a closed one's transcript.
  * Answer a Session's hook-captured prompt (`/prompts/:id/answer`: AskUserQuestion or a permission, by id, while it waits).
- * Nothing here merges, discards or spawns: the feed's Merge and Dismiss, and answering a screen-parsed prompt, stay on the Mac. (An approved plan or a
- * finished ops task then closes the way any delivered Session does: reversibly, never with unsaved work.)
+ * Squash-merge a card's PR after an explicit confirm on the phone (`/attention/merge`: that card's PR only, gated like
+ * the Mac's). Nothing else here merges, and nothing discards or spawns: the feed's Dismiss, and answering a
+ * screen-parsed prompt, stay on the Mac. (An approved plan or a finished ops task then closes the way any delivered
+ * Session does: reversibly, never with unsaved work.)
  */
 export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/state'),
@@ -86,6 +88,10 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // Answer a Session's AskUserQuestion or permission prompt that its hook is holding open (prompts/pending.ts): by id,
   // only while that prompt is still waiting, as option numbers or text. It sends no keys and can't reach any other pane.
   route('POST', '/api/prompts/:id/answer'),
+  // A Needs-you card's Merge, after the phone's explicit confirm tap: the same route the Mac's card uses (no second
+  // merge path). It merges only the card's own PR (`url` must match it), in the Workspace's repo, and only when it is
+  // open, not a draft, without conflicts and not failing checks (merge-gate.ts). Dismiss, close and discard stay on the Mac.
+  route('POST', '/api/attention/merge'),
   route('GET', '/api/standups'),
   // QA media on cards and inline in chat (read-only): only image/video files under the data dir or /tmp/claude-*, and images
   // under the Session worktree and screenshot roots (media.ts).

@@ -36,10 +36,13 @@ extension APIClient {
         try await raw("POST", "attention/dismiss", body: ["id": id])
     }
 
-    /// Squash-merges the item's PR. Returns the server's `output`.
-    func mergeAttention(id: String) async throws -> String {
+    /// Squash-merges the item's PR. `url` pins the PR the confirm showed (the server refuses any other). Returns the
+    /// server's `output`.
+    func mergeAttention(id: String, url: String?) async throws -> String {
         struct Out: Decodable { var output: String?; var error: String? }
-        let out = try await send(Out.self, "POST", "attention/merge", body: ["id": id], timeout: APIClient.slowTimeout)
+        var body = ["id": id]
+        if let url { body["url"] = url }
+        let out = try await send(Out.self, "POST", "attention/merge", body: body, timeout: APIClient.slowTimeout)
         return out.output ?? out.error ?? "Merged"
     }
 
@@ -249,7 +252,7 @@ extension AppStore {
                 return
             }
             do {
-                _ = try await api.mergeAttention(id: item.id)
+                _ = try await api.mergeAttention(id: item.id, url: item.pr?.url)
                 mergeProgress[key] = .merged
                 try? await Task.sleep(for: .seconds(1.5))
                 await loadAttention(workspaceId: item.workspaceId)

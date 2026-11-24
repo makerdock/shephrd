@@ -257,9 +257,12 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
   });
 
+  // Merge a card's PR (you confirmed it on the card). Also on the LAN for a paired phone (lan/app.ts): `url` pins the PR
+  // the confirm showed, and the PR is re-read and refused unless it is open, not a draft, without conflicts and not failing.
   r.post('/attention/merge', async (req, res) => {
+    const url = typeof req.body?.url === 'string' ? req.body.url : null;
     try {
-      res.json({ ok: true, output: await attention.merge(String(req.body?.id ?? '')) });
+      res.json({ ok: true, output: await attention.merge(String(req.body?.id ?? ''), url) });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }

@@ -47,6 +47,8 @@ final class MobileStore {
     /// Hook-held prompts (`PendingPrompt`) being answered, and those answered here, hidden until the state drops them.
     private(set) var answeringPrompts: Set<String> = []
     private(set) var answeredPrompts: Set<String> = []
+    /// A card's Merge after its confirm tap, by PR URL (a PR can be on more than one card): merging, merged, or the error.
+    private(set) var merges: [String: CardMerge] = [:]
     /// The agents' standups by Workspace id (the Overview page: `GET /api/standups`, then `standups` events).
     private(set) var standups: [String: [Standup]] = [:]
     /// A `GET /api/standups` is in flight.
@@ -297,6 +299,30 @@ final class MobileStore {
     func pendingPrompt(of o: Orchestrator) -> PendingPrompt? {
         guard let p = o.pendingPrompt, !answeredPrompts.contains(p.id) else { return nil }
         return p
+    }
+
+    /// A card's Merge, after the explicit confirm tap (`POST /api/attention/merge`, on the LAN allowlist; the Mac checks
+    /// the PR again and refuses one it can't merge). On success the card shows ✓ briefly, then the feed is re-read: the
+    /// server has resolved it (and the Session closes itself as any merged one does). On failure the error stays on the card.
+    func merge(_ item: AttentionItem) async {
+        guard let url = item.pr?.url, merges[url] != .merging else { return }
+        guard let client else { merges[url] = .failed("Not connected to your Mac."); return }
+        merges[url] = .merging
+        do {
+            try await client.mergeAttention(id: item.id, url: url)
+            merges[url] = .merged
+            try? await Task.sleep(for: .seconds(1.5))
+            if let items = try? await client.attention(item.workspaceId) { attention[item.workspaceId] = items }
+        } catch LanClient.Failure.http(_, let message) {
+            merges[url] = .failed(message)
+        } catch {
+            merges[url] = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Clears a failed merge so the card offers Merge again.
+    func clearMerge(_ item: AttentionItem) {
+        if let url = item.pr?.url, case .failed? = merges[url] { merges[url] = nil }
     }
 
     /// Opens an artifact by id in the viewer, reading its Workspace's list first when it isn't loaded.

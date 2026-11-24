@@ -134,6 +134,11 @@ into `AttentionItem.group`), and the tool bodies `AnswerQuestionRequest` / `AskD
 `Wire.swift`: `ChatQuestion` (= `ChatCard`; Swift's `ChatCard` is the chat's inline card), `ChatCardRef` (= `ChatRef`;
 Swift's `ChatRef` is a chat chip), `ChatAnchor`, `ChatChoice`, `MessageDecision` (with `reply(_:)`), `AttentionGroupEntry`, plus `AttentionItem.chatReply`.
 
+The Merge quick action (docs/API.md `/attention/merge`): `AttentionItem.pr` is any card's PR (a PR card's, a Session's
+blocked/done card's, or the first in-repo PR among a chat decision's or answer's `refs`), and `AttentionItem.mergeBlocker`
+(set with a `pr`: null when `actions` has `merge`, else "draft" | "conflicts" | "checks failing" | "merged" | "closed",
+shown as a muted chip). Swift mirror: `AttentionItem.mergeBlocker`, plus `canMerge` and `prLabel` ("#12").
+
 ## artifacts.ts
 
 HTML artifacts (docs/API.md "Artifacts"), re-exported from `index.ts`: `Artifact` (`id` `art-` + 12 hex, `workspaceId`,

@@ -97,7 +97,7 @@ struct PairView: View {
                     } footer: {
                         VStack(alignment: .leading, spacing: 8) {
                             if let failure { Text(failure).foregroundStyle(Theme.destructive) }
-                            Text("The connection is pinned to your Mac's certificate. The phone reads your Workspaces and messages the Workspace agent; closing, merging and spawning stay on the Mac.")
+                            Text("The connection is pinned to your Mac's certificate. The phone reads your Workspaces and messages the Workspace agent; closing and spawning stay on the Mac, and merging a PR always asks you to confirm.")
                         }
                     }
                 }
