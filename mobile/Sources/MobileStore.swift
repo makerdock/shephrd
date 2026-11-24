@@ -278,10 +278,14 @@ final class MobileStore {
         await cards
     }
 
-    /// Every card of an open Workspace: waiting on you first, then the most recently active.
+    /// Every card of an open Workspace: waiting on you first, then blocked, then the most recently active.
     var allStandups: [Standup] {
         workspaces.flatMap { standups[$0.id] ?? [] }
-            .sorted { a, b in a.needsYou != b.needsYou ? a.needsYou : a.lastActiveAt > b.lastActiveAt }
+            .sorted { a, b in
+                if a.needsYou != b.needsYou { return a.needsYou }
+                if (a.blocked != nil) != (b.blocked != nil) { return a.blocked != nil }
+                return a.lastActiveAt > b.lastActiveAt
+            }
     }
 
     /// Everything waiting on the user across every open Workspace, newest first.
