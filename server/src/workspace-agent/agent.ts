@@ -34,6 +34,7 @@ import { connectAppTool, listAppsTool } from '../composio/agent-tools.ts';
 import type { Approval } from '../composio/proxy.ts';
 import type { GateVerdict } from '../composio/gate.ts';
 import { IDEA_TOOL_HELP, newIdea } from '../ideas/agent.ts';
+import { GRADUATE_TOOL_HELP, graduateDeps, graduateIdea } from '../ideas/graduate.ts';
 
 /**
  * When to pick which harness for a Session (`spawn_session` `harness`). All four read the Session brief and outcome
@@ -555,6 +556,14 @@ export class WorkspaceAgent {
             }
           },
         ),
+        tool('graduate_idea', GRADUATE_TOOL_HELP, { id: z.string().describe('The idea id (its folder name).') }, async (a) => {
+          try {
+            const out = await graduateIdea(graduateDeps(this.fleet), a.id);
+            return text(JSON.stringify({ id: out.idea.id, root: out.root, workspaceId: out.workspaceId, card: out.card, error: out.error }));
+          } catch (err) {
+            return text((err as Error).message);
+          }
+        }),
         tool(
           'send_to_session',
           'Send a refined prompt to an existing Session or Project agent (it is typed into its pane, prefixed "[from the Workspace agent]").',

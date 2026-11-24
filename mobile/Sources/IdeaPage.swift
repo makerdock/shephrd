@@ -13,6 +13,10 @@ struct IdeaPage: View {
     @State private var starting = false
     @State private var startError: String?
     @State private var file: IdeaFileLink?
+    @State private var graduation: GraduateIdeaPreview?
+    @State private var confirmingGraduation = false
+    @State private var graduating = false
+    @State private var graduateNote: String?
 
     var body: some View {
         Group {
@@ -196,9 +200,69 @@ struct IdeaPage: View {
     // MARK: Graduate slot (#82)
 
     /// GRADUATE SLOT (#82): Ideas 5/5 puts the Graduate action (turn a 4/4 idea into a repo and a Workspace) here, below
-    /// the estimate. Empty until then; keep the call in `body` where it is.
+    /// the estimate. Enabled at 4/4: it asks the Mac where the folder would move (`GET /api/ideas/:id/graduate`), confirms
+    /// with that path, then graduates. Once graduated it says where it went (the Workspace is in the Projects list).
     @ViewBuilder private func graduateSlot(_ idea: Idea) -> some View {
-        EmptyView()
+        let ready = idea.done >= 4
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Graduate")
+            VStack(alignment: .leading, spacing: 10) {
+                if let g = idea.graduatedTo, g.workspaceId != nil {
+                    Label("Now a Workspace", systemImage: "checkmark.seal.fill").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.done)
+                    Text(g.root).font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(2).truncationMode(.head)
+                } else {
+                    Text(ready
+                         ? "Make it a Workspace: its folder moves out of the ideas folder into its own repo folder, everything is committed, and its Workspace agent gets the PRD, flows, screens and brand. A GitHub repo waits on your OK."
+                         : "Graduates once all four items are done (\(idea.done)/4).")
+                        .font(.subheadline).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                    Button { askToGraduate(idea) } label: {
+                        HStack(spacing: 8) {
+                            if graduating { ProgressView().controlSize(.small) }
+                            Text(graduating ? "Graduating…" : idea.graduatedTo == nil ? "Graduate to a Workspace" : "Finish graduating")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(!ready || graduating)
+                    .opacity(ready ? 1 : 0.5)
+                }
+                if let graduateNote {
+                    Label(graduateNote, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(14)
+            .card(radius: Theme.Radius.group)
+        }
+        .confirmationDialog("Graduate \(idea.name)?", isPresented: $confirmingGraduation, titleVisibility: .visible, presenting: graduation) { _ in
+            Button("Graduate") { graduate(idea) }
+            Button("Cancel", role: .cancel) {}
+        } message: { p in
+            Text("Moves to \(p.destination)")
+        }
+    }
+
+    private func askToGraduate(_ idea: Idea) {
+        graduateNote = nil
+        graduating = true
+        Task {
+            let r = await store.graduatePreview(idea.id)
+            if let p = r.preview, p.ready {
+                graduation = p
+                confirmingGraduation = true
+            } else {
+                graduateNote = r.error ?? r.preview?.reason ?? "It can't graduate yet."
+            }
+            graduating = false
+        }
+    }
+
+    private func graduate(_ idea: Idea) {
+        graduating = true
+        Task {
+            graduateNote = await store.graduateIdea(idea.id)
+            graduating = false
+        }
     }
 }
 

@@ -114,6 +114,8 @@ export class Fleet extends EventEmitter implements CheckSource {
 
   /** Starts a Workspace's headless Workspace agent with an orientation turn (set by workspace-agent/routes.ts). */
   startWorkspaceAgent: ((workspaceId: string) => void) | null = null;
+  /** Sends a Workspace's headless Workspace agent a message as if from you (set by workspace-agent/routes.ts; ideas/graduate.ts). */
+  sendToWorkspaceAgent: ((workspaceId: string, text: string) => void) | null = null;
 
   /** Supplies each Project's phase (workspace-agent/phase.ts via Attention). */
   sessionPhase: ((o: Orchestrator) => Orchestrator['phase']) | null = null;

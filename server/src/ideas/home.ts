@@ -290,14 +290,21 @@ export class IdeasHome extends EventEmitter {
         console.error(`[ideas] reading ${id} failed:`, (err as Error).message);
       }
     }
+    // Graduated ideas whose folder moved out (graduate.ts): their record, so the list still shows them as graduated.
+    const listed = new Set(out.map((i) => i.id));
+    for (const s of stored.values()) {
+      const g = graduatedIdea(s);
+      if (g && !listed.has(g.id)) out.push(g);
+    }
     return out;
   }
 
+  /** An idea in the ideas folder, else a graduated one whose folder moved out (its record), else null. */
   get(id: string): Idea | null {
     const dir = this.dir();
     const root = dir ? ideaRoot(dir, id) : null;
-    if (!root) return null;
     const stored = getStoredIdea(id);
+    if (!root) return graduatedIdea(stored);
     return buildIdea(root, id, stored, this.agentOf(id, stored, this.panes()));
   }
 
@@ -366,6 +373,12 @@ export class IdeasHome extends EventEmitter {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
+}
+
+/** A graduated idea's record (`StoredIdea.graduatedIdea`) with its current `graduatedTo`, or null. */
+export function graduatedIdea(stored: StoredIdea | null | undefined): Idea | null {
+  if (!stored?.graduatedTo || !stored.graduatedIdea) return null;
+  return { ...stored.graduatedIdea, id: stored.id, agentPaneId: null, graduatedTo: stored.graduatedTo };
 }
 
 /** The server's one ideas home (wired to Fleet and the SSE stream in index.ts). */

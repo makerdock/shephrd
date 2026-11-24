@@ -116,3 +116,20 @@ struct StartIdeaAgentResult: Codable, Hashable, Sendable {
     var tabId: String
     var started: Bool
 }
+
+/// `GET /api/ideas/:id/graduate` → `GraduateIdeaPreview`: the folder it would move to, and why it can't yet (`reason`).
+struct GraduateIdeaPreview: Codable, Hashable, Sendable {
+    var destination: String
+    var ready: Bool
+    var reason: String?
+}
+
+/// `POST /api/ideas/:id/graduate` → `GraduateIdeaResult`: moved to `root`, opened as Workspace `workspaceId`, the
+/// GitHub decision `card`. `error`: a step after the move that failed (posting again retries it).
+struct GraduateIdeaResult: Codable, Hashable, Sendable {
+    var idea: Idea
+    var root: String
+    var workspaceId: String?
+    var card: String?
+    var error: String?
+}

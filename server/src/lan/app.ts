@@ -136,6 +136,11 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/attention/ideas'),
   route('POST', '/api/ideas/:id/answer'),
   route('POST', '/api/ideas/:id/pipeline'),
+  // Graduation (ideas/graduate.ts): where a 4/4 idea would move, and graduating it. It moves only that idea's folder,
+  // to a free `<slug>` in the projects folder (real-path checked, inside home), and opens a Workspace there with the
+  // same checks as `POST /api/workspaces`; the GitHub repo waits on a card, never made here.
+  route('GET', '/api/ideas/:id/graduate'),
+  route('POST', '/api/ideas/:id/graduate'),
 ];
 
 export function isAllowed(method: string, path: string): boolean {

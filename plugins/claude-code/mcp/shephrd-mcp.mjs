@@ -196,6 +196,18 @@ const TOOLS = [
     call: (a) => api('POST', '/ideas', { description: a.description, ...(a.name ? { name: a.name } : {}) }),
   },
   {
+    name: 'graduate_idea',
+    // Server: `GRADUATE_TOOL_HELP` in server/src/ideas/graduate.ts says the same.
+    description:
+      "Graduate an idea whose four checklist items are all done (4/4) into a real Workspace: Shephrd commits everything on main, moves its folder from the ideas folder to ~/Documents/code/<slug>, opens it as a Workspace, briefs that Workspace's agent, and asks the user on a card whether to create a GitHub repo. Only when the user asks to graduate it. Refused unless 4/4.",
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'The idea id (its folder name).' } },
+      required: ['id'],
+    },
+    call: (a) => api('POST', `/ideas/${encodeURIComponent(String(a.id))}/graduate`, {}),
+  },
+  {
     name: 'report_plan',
     description:
       "Report your Project's plan to the Shephrd dashboard: waves of todos (one per ticket/Worker), pull requests, the root branch and PRD. Call it when the plan is made and whenever a todo or PR changes state. Send the whole current picture each time; omitted lists keep their last value.",
