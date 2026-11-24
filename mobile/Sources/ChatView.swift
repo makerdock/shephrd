@@ -29,6 +29,8 @@ struct ChatView: View {
     @State private var picking: PHPickerFilter?
     @State private var picked: [PhotosPickerItem] = []
     @State private var camera = false
+    /// The message a tapped reply quote scrolled to, tinted for a moment.
+    @State private var highlighted: String?
 
     private var chat: ChatTarget { target ?? .workspaceAgent(workspaceId) }
     private var key: String { chat.key }
@@ -75,9 +77,18 @@ struct ChatView: View {
                         Text(emptyText)
                             .font(.callout).foregroundStyle(Theme.text2).padding(.top, 40)
                     }
-                    ForEach(shown) { m in MessageView(message: m, workspaceId: target == nil ? workspaceId : nil).id(m.id) }
+                    ForEach(shown) { m in
+                        MessageView(message: m, workspaceId: target == nil ? workspaceId : nil) { ref in showReplied(ref, proxy: proxy) }
+                            .replyable(!chat.isClosed && !ReportRow.isReport(m.text), text: m.text) {
+                                store.startReply(to: m, in: key, author: m.role == .user ? "You" : agentName)
+                                focused = true
+                            }
+                            .background(highlighted == m.id ? Theme.accent.opacity(0.12) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .id(m.id)
+                    }
                     ForEach(Array(pending.enumerated()), id: \.offset) { _, text in
-                        UserBubble(text: text, pending: true)
+                        UserBubble(text: text, pending: true, replyTo: store.sendingQuotes[key]?[text])
                     }
                     if working {
                         HStack(spacing: 8) {
@@ -182,53 +193,82 @@ struct ChatView: View {
         }
     }
 
+    /// A reply's quote was tapped: scroll to the original, reading earlier pages (up to five) when it isn't loaded.
+    private func showReplied(_ ref: ReplyRef, proxy: ScrollViewProxy) {
+        Task {
+            var pages = 0
+            while store.chats[key]?.contains(where: { $0.id == ref.id }) != true, store.hasOlder(key), pages < 5 {
+                await store.loadOlder(chat)
+                pages += 1
+            }
+            guard store.chats[key]?.contains(where: { $0.id == ref.id }) == true else { return }
+            withAnimation(.snappy) { proxy.scrollTo(ref.id, anchor: .center) }
+            highlighted = ref.id
+            try? await Task.sleep(for: .seconds(1.2))
+            withAnimation(.easeOut) { if highlighted == ref.id { highlighted = nil } }
+        }
+    }
+
     /// A 44pt capsule with "+" (attach images) and the send button inside it: send is grey and disabled while there is
     /// nothing to send or an image is still uploading, the accent once there's text or images. Attached images sit in a
     /// row above the field.
     private var composer: some View {
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.isEmpty
         let blocked = empty || !tray.ready
-        return VStack(alignment: .leading, spacing: 0) {
-            if !tray.isEmpty {
-                AttachmentStrip(tray: tray) { id in tray.retry(id, workspaceId: workspaceId, store: store) }
-                    .padding(.leading, 12).padding(.trailing, 4)
+        let replying = store.replyDrafts[key]
+        return VStack(alignment: .leading, spacing: 6) {
+            if let replying {
+                PhoneReplyBar(draft: replying) { store.replyDrafts[key] = nil }
+                    .padding(.horizontal, 16).padding(.top, 6)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            HStack(alignment: .bottom, spacing: 4) {
-                attachMenu.padding(.bottom, 4)
-                TextField("", text: $draft, prompt: Text(placeholder).foregroundStyle(Theme.text3), axis: .vertical)
-                    .font(.callout)
-                    .lineLimit(1...6)
-                    .focused($focused)
-                    .padding(.vertical, 11)
-                Button {
-                    let text = draft
-                    let taken = tray.take()
-                    draft = ""
-                    Task {
-                        // A failed send gives the words and images back (the error shows as usual).
-                        if await !store.send(chat, text: text, attachments: taken.compactMap(\.path)) {
-                            if draft.isEmpty { draft = text }
-                            tray.restore(taken)
-                        }
-                    }
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 17, weight: .heavy))
-                        .foregroundStyle(blocked ? Theme.text3 : Theme.onAccent)
-                        .frame(width: 36, height: 36)
-                        .background(blocked ? Theme.surface3 : Theme.accent, in: Circle())
+            VStack(alignment: .leading, spacing: 0) {
+                if !tray.isEmpty {
+                    AttachmentStrip(tray: tray) { id in tray.retry(id, workspaceId: workspaceId, store: store) }
+                        .padding(.leading, 12).padding(.trailing, 4)
                 }
-                .disabled(blocked)
-                .accessibilityLabel("Send")
-                .accessibilityHint(!empty && !tray.ready ? "Waits for the images to upload" : "")
-                .padding(.bottom, 4)
+                HStack(alignment: .bottom, spacing: 4) {
+                    attachMenu.padding(.bottom, 4)
+                    TextField("", text: $draft, prompt: Text(placeholder).foregroundStyle(Theme.text3), axis: .vertical)
+                        .font(.callout)
+                        .lineLimit(1...6)
+                        .focused($focused)
+                        .padding(.vertical, 11)
+                    Button {
+                        let typed = draft
+                        // A reply goes with its header (`ReplyDraft.wireText`); the bubble shows the quote.
+                        let text = replying.map { $0.wireText(typed.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? typed
+                        let taken = tray.take()
+                        draft = ""
+                        store.replyDrafts[key] = nil
+                        Task {
+                            // A failed send gives the words and images back (the error shows as usual).
+                            if await !store.send(chat, text: text, attachments: taken.compactMap(\.path)) {
+                                if draft.isEmpty { draft = typed }
+                                if let replying, store.replyDrafts[key] == nil { store.replyDrafts[key] = replying }
+                                tray.restore(taken)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 17, weight: .heavy))
+                            .foregroundStyle(blocked ? Theme.text3 : Theme.onAccent)
+                            .frame(width: 36, height: 36)
+                            .background(blocked ? Theme.surface3 : Theme.accent, in: Circle())
+                    }
+                    .disabled(blocked)
+                    .accessibilityLabel("Send")
+                    .accessibilityHint(!empty && !tray.ready ? "Waits for the images to upload" : "")
+                    .padding(.bottom, 4)
+                }
             }
+            .padding(.leading, 4).padding(.trailing, 4)
+            .frame(minHeight: 44)
+            .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
+            .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
         }
-        .padding(.leading, 4).padding(.trailing, 4)
-        .frame(minHeight: 44)
-        .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
-        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
+        .animation(.snappy, value: replying?.ref)
         .background(Theme.bg)
     }
 
@@ -259,12 +299,14 @@ struct ChatView: View {
 struct MessageView: View {
     let message: ChatMessage
     var workspaceId: String? = nil
+    /// A reply's quote was tapped (ChatView scrolls to the original).
+    var onQuote: ((ReplyRef) -> Void)? = nil
 
     var body: some View {
         if message.role == .user, ReportRow.isReport(message.text) {
             ReportRow(message: message)
         } else if message.role == .user {
-            UserBubble(text: message.text, pending: false, ack: message.ack)
+            UserBubble(text: message.text, pending: false, ack: message.ack, replyTo: message.replyTo, onQuote: onQuote)
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 // Agent replies aren't bubbles: full-width text under a byline with the app mark.
@@ -297,6 +339,9 @@ struct UserBubble: View {
     /// How the Workspace agent handled it (server-decided, `MessageAck`): a reaction on the bubble (… / 👍 / !), and for
     /// a turn that answered with tool calls only, one line saying what it did ("👍 Sent to Feedback tool").
     var ack: MessageAck? = nil
+    /// The message this one replies to: its quote shows above the bubble.
+    var replyTo: ReplyRef? = nil
+    var onQuote: ((ReplyRef) -> Void)? = nil
 
     var body: some View {
         // Images and videos you named show under the bubble, not as long paths (ChatMediaViews.swift).
@@ -306,6 +351,9 @@ struct UserBubble: View {
             if case .text(let t) = s { return ChatMediaParser.removingBare(t, media) } else { return nil }
         }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         VStack(alignment: .trailing, spacing: 6) {
+            if let replyTo {
+                ReplyQuote(ref: replyTo, onTap: onQuote).padding(.leading, 56).opacity(pending ? 0.55 : 1)
+            }
             if !words.isEmpty {
                 HStack {
                     Spacer(minLength: 56)

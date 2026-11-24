@@ -188,7 +188,7 @@ struct ProjectsHome: View {
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $selection)
             .scrollIndicators(.hidden)
-            .scrollDisabled(pushed || keyboard)
+            .scrollDisabled(pushed || keyboard || store.swipingMessage)
             // `scrollPosition` isn't applied before the lazy stack has laid out: jump to the remembered page once it has.
             .onAppear { if let s = selection { proxy.scrollTo(s) } }
         }

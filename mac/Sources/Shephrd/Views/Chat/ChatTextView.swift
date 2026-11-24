@@ -101,6 +101,8 @@ final class ChipCell: NSTextAttachmentCell {
 final class ChatNSTextView: NSTextView {
     var onOpen: (URL) -> Void = { _ in }
     var popoverContent: ((String) -> AnyView)?
+    /// Reply on the message (ReplyViews.swift): added to the top of the right-click menu when set.
+    var onReply: (() -> Void)?
     private var hoveredCell: ChipCell?
     private var hoveredRange = NSRange(location: NSNotFound, length: 0)
     private var popover: NSPopover?
@@ -192,6 +194,20 @@ final class ChatNSTextView: NSTextView {
         }
     }
 
+    /// The text view's own menu (Copy, Look Up…) with Reply first, since a SwiftUI context menu can't reach in here.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        guard onReply != nil else { return menu }
+        let item = NSMenuItem(title: "Reply", action: #selector(replyFromMenu), keyEquivalent: "")
+        item.target = self
+        item.image = NSImage(systemSymbolName: "arrowshape.turn.up.left", accessibilityDescription: nil)
+        menu.insertItem(item, at: 0)
+        menu.insertItem(.separator(), at: 1)
+        return menu
+    }
+
+    @objc private func replyFromMenu() { onReply?() }
+
     /// Copy gives readable text: each chip becomes its label.
     override func copy(_ sender: Any?) {
         guard let storage = textStorage else { return }
@@ -222,6 +238,7 @@ struct ChatTextView: NSViewRepresentable {
     var lineSpacing: CGFloat = 5
     var popoverContent: ((String) -> AnyView)?
     @Environment(\.openURL) private var openURL
+    @Environment(\.replyAction) private var replyAction
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -245,6 +262,7 @@ struct ChatTextView: NSViewRepresentable {
         v.onOpen = { url in openURL(url) }
         context.coordinator.onOpen = v.onOpen
         v.popoverContent = popoverContent
+        v.onReply = replyAction
         v.linkTextAttributes = [.foregroundColor: NSColor(Theme.accent), .cursor: NSCursor.pointingHand]
         let s = attributed
         if context.coordinator.last != s {

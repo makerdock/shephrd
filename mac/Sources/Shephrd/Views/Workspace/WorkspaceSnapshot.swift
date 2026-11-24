@@ -133,7 +133,7 @@ private struct WorkspaceTabSnapshot: View {
                         .padding(.vertical, 20)
                     }
                     .clipped()
-                ComposerMock(placeholder: "Ask for anything in \(workspace.displayName)…", replying: store.replyTo[workspace.id])
+                ComposerMock(placeholder: "Ask for anything in \(workspace.displayName)…", paneId: pane, replying: store.replyDrafts[pane])
                     .padding(.horizontal, 40).padding(.bottom, 18)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -175,11 +175,12 @@ private struct AllCardsSnapshot: View {
 /// A static composer (TextField doesn't render off screen).
 struct ComposerMock: View {
     var placeholder: String
-    var replying: AttentionItem?
+    var paneId: String
+    var replying: ReplyDraft?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let replying { ReplyBar(item: replying) }
+            if let replying { ReplyBar(paneId: paneId, draft: replying) }
             HStack(spacing: 10) {
                 Text(replying == nil ? placeholder : "Reply…").font(Theme.font(14.5)).foregroundStyle(Theme.textFaint)
                 Spacer()

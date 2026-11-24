@@ -216,6 +216,21 @@ A message you send while the agent is mid-turn is absorbed into that turn, and C
 `queued_command` attachment, never as a `user` line. The tracker reads that attachment as a `user` message at the point it
 was absorbed, so it shows in the chat (and the app's optimistic bubble finds its echo).
 
+### Replies (`ChatMessage.replyTo`)
+
+No new route. A reply is sent through the existing send routes (`POST /workspaces/:id/agent/messages`,
+`POST /agents/:paneId/prompt`) as plain text with a one-line header the receiving agent reads:
+
+```
+[reply to <message id>] "<one-line quote, at most 140 characters>"
+<your text>
+```
+
+A reply to a Needs-you card sent to the Workspace agent keeps the older `Re: <title> (<kind> <item id>) — <text>` (the
+decision-card matcher reads it). When the transcript is read back, either header on one of your messages is taken out of
+`text` and returned as `replyTo: ReplyRef` `{id, quote}`, so `text` is what you typed and the apps draw the quote above
+the bubble (tap it to scroll to `id` when that message is loaded). Code: `server/src/transcripts/reply.ts`.
+
 ### Message acks (`ChatMessage.ack`, Workspace agent chat only)
 
 Every message you send to the Workspace agent carries `ack: MessageAck` (`server/src/transcripts/ack.ts`), so a turn that

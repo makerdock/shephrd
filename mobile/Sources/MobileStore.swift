@@ -22,6 +22,12 @@ final class MobileStore {
     private(set) var terminals: [String: String] = [:]
     /// Which open Session chat (`ChatTarget.key`) a pane's `messages` events go to: its Lead pane, from `SessionChat`.
     @ObservationIgnored private var sessionPanes: [String: String] = [:]
+    /// A pending message's quote, by chat (`ChatTarget.key`) and its text (the words after the reply header), so its bubble shows it.
+    private(set) var sendingQuotes: [String: [String: ReplyRef]] = [:]
+    /// Per chat (`ChatTarget.key`; a Workspace agent's is its Workspace id): the message or Needs-you card the composer is replying to (swipe or long-press → Reply).
+    var replyDrafts: [String: ReplyDraft] = [:]
+    /// A message is being swiped to reply: the project pager holds still so the swipe doesn't change project.
+    var swipingMessage = false
     /// HTML artifacts by Workspace id, newest first (`GET /api/artifacts`, then `artifact` events).
     private(set) var artifacts: [String: [Artifact]] = [:]
     /// The artifact open in the viewer.
@@ -91,6 +97,7 @@ final class MobileStore {
         standups = [:]
         focus = nil
         replySeed = [:]
+        replyDrafts = [:]
         artifacts = [:]
         viewingArtifact = nil
         push = nil
@@ -206,8 +213,9 @@ final class MobileStore {
         for m in incoming {
             if let i = list.firstIndex(where: { $0.id == m.id }) { list[i] = m } else { list.append(m) }
             if m.role == .user, var pending = sending[workspaceId], let i = pending.firstIndex(where: { m.text.contains($0) }) {
-                pending.remove(at: i)
+                let echoed = pending.remove(at: i)
                 sending[workspaceId] = pending
+                if !pending.contains(echoed) { sendingQuotes[workspaceId]?[echoed] = nil }
             }
         }
         list.sort { $0.ts < $1.ts }
@@ -298,9 +306,18 @@ final class MobileStore {
     }
 
     /// Reply: go to the project's Chat with the Session mentioned in the composer; the Workspace agent passes it on.
+    /// The card is quoted above the composer and sent in the `Re:` format (the phone has no Session chat: a Session's
+    /// card goes to it through the Workspace agent, which is all the LAN allowlist lets the phone type into).
     func reply(to item: AttentionItem) {
-        if let name = sessionName(item) { replySeed[item.workspaceId] = "@\(name) " }
+        let name = sessionName(item)
+        if let name { replySeed[item.workspaceId] = "@\(name) " }
+        replyDrafts[item.workspaceId] = ReplyDraft(item: item, toWorkspaceAgent: true, author: name ?? "Needs you")
         focus = InboxFocus(workspaceId: item.workspaceId, orchestratorId: nil, mode: .chat)
+    }
+
+    /// Reply to a message in a chat (`ChatTarget.key`): the quote goes above that chat's composer.
+    func startReply(to message: ChatMessage, in key: String, author: String) {
+        replyDrafts[key] = ReplyDraft(message: message, author: author)
     }
 
     func takeReplySeed(_ workspaceId: String) -> String? {
@@ -479,8 +496,11 @@ final class MobileStore {
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let client, !text.isEmpty || !attachments.isEmpty else { return false }
             // What the Lead gets (as the server's `withAttachments` writes it), so the pending bubble shows the images.
-            let shown = [text, attachments.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            // As for the Workspace agent: a reply's echo is its words plus `replyTo`, so wait for those words.
+            let reply = ReplyRef.parse(text)
+            let shown = [reply?.text ?? text, attachments.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
             sending[target.key, default: []].append(shown)
+            if let reply { sendingQuotes[target.key, default: [:]][shown] = reply.ref }
             do {
                 try await client.sendToSession(tabId, text: text, attachments: attachments)
                 return true
@@ -546,8 +566,11 @@ final class MobileStore {
     func send(_ workspaceId: String, text: String, attachments: [String] = []) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let client, !text.isEmpty || !attachments.isEmpty else { return false }
-        let shown = [text, attachments.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        // A reply (or a card's `Re:` quick reply) comes back as its words plus `replyTo`: wait for those words.
+        let reply = ReplyRef.parse(text)
+        let shown = [reply?.text ?? text, attachments.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
         sending[workspaceId, default: []].append(shown)
+        if let reply { sendingQuotes[workspaceId, default: [:]][shown] = reply.ref }
         do {
             try await client.sendToWorkspaceAgent(workspaceId, text: text, attachments: attachments)
             return true

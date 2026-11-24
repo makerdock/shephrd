@@ -105,8 +105,8 @@ final class AppStore {
     var optimisticHidden: [String: Date] = [:]
     /// Per Workspace: the request ledger (`GET /requests`).
     var requests: [String: [RequestRecord]] = [:]
-    /// Per Workspace: the Needs-you item the composer is replying to.
-    var replyTo: [String: AttentionItem] = [:]
+    /// Per chat pane: the message or Needs-you item the composer is replying to (`startReply`, ReplyViews.swift).
+    var replyDrafts: [String: ReplyDraft] = [:]
     /// Per chat pane: the message a chat card's "Show in chat" asked to scroll to (`ChatCardViews.swift`).
     var chatFocus: [String: ChatFocus] = [:]
     /// A choice picked under a chat message, by decision request id, until the server's copy shows it (`DecisionButtons`).
@@ -662,10 +662,14 @@ final class AppStore {
     }
 
     /// Sends `text` to `paneId` as a prompt (typed + Enter). Shows it right away as a pending bubble in `showIn`.
+    /// A reply (`ReplyDraft.wireText`, or a decision card's `Re:` quick reply) goes with its header (docs/API.md
+    /// "Replies"); the bubble shows the quote and your words, which is what the server's echo carries.
     func send(_ text: String, to paneId: String, showIn chatPane: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let msg = ChatMessage(id: "local-\(UUID().uuidString)", role: .user, text: trimmed, ts: Date().timeIntervalSince1970 * 1000)
+        let reply = ReplyRef.parse(trimmed)
+        let msg = ChatMessage(id: "local-\(UUID().uuidString)", role: .user, text: reply?.text ?? trimmed,
+                              ts: Date().timeIntervalSince1970 * 1000, replyTo: reply?.ref)
         pending[chatPane, default: []].append(msg)
         // Talking to an archived Workspace's agent brings the Workspace back.
         if let ws = workspaces.first(where: { isArchived($0) && AppStore.agentPane($0.id) == paneId }) {

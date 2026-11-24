@@ -34,10 +34,8 @@ struct OverviewView: View {
         }
         .background(Theme.surface)
         .task { await store.loadStandups() }
-        .onChange(of: store.replyTo) { old, new in
-            // The card's summary starts a reply in that Workspace agent's chat: go there, so the composer is in view.
-            if let ws = new.keys.first(where: { new[$0] != nil && new[$0] != old[$0] }) { store.openWorkspaceAgentTab(ws) }
-        }
+        // The card's summary starts a reply in that Workspace agent's chat: go there, so the composer is in view.
+        // (`startReply(to:)` opens the tab itself now: the Workspace agent's, or the Session's the card came from.)
     }
 
     // MARK: Needs you

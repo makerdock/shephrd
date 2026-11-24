@@ -354,6 +354,21 @@ export interface ChatMessage {
    * its choices render as buttons under the bubble. Attached on the server from the ledger (chat-decisions.ts).
    */
   decision?: MessageDecision;
+  /**
+   * The message this one replies to (yours only). The apps send the reply as text with a one-line header the agent
+   * reads (`[reply to <id>] "<quote>"`, or the Needs-you `Re: <title> (<kind> <id>) — …`). The server takes the header
+   * out of `text` and puts it here (docs/API.md "Replies").
+   */
+  replyTo?: ReplyRef;
+}
+
+/**
+ * What a reply quotes: the original's id (a transcript message id, or a Needs-you item id such as `outcome:req_…`)
+ * and a short one-line quote of it. Clients scroll to `id` when the quote is tapped, if that message is loaded.
+ */
+export interface ReplyRef {
+  id: string;
+  quote: string;
 }
 
 /** A Session the Workspace agent acted on while handling a message: the tab id when known, and its name. */

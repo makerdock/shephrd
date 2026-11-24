@@ -136,6 +136,7 @@ struct TranscriptRow: View {
     var orchestratorId: String?
     var workspaceId: String?
     /// The chat's pane: where a decision's buttons send the pick. Nil (a rendered snapshot): the buttons don't send.
+    /// Also what Reply needs (ReplyViews.swift): nil off screen and in the Subagents sheet, where there is no Reply.
     var paneId: String? = nil
     /// A work block: the newest while the agent works (live spinner) / opened by default.
     var live = false
@@ -180,13 +181,38 @@ struct MessageView: View, Equatable {
     var message: ChatMessage
     var orchestratorId: String?
     var workspaceId: String?
+    /// The chat it is in: set, the message has Reply (hover button and context menu, ReplyViews.swift).
     var paneId: String? = nil
+    @State private var hover = false
+    @Environment(\.replyHoverPreview) private var hoverPreview
+    private var hovered: Bool { hover || hoverPreview }
 
     nonisolated static func == (a: MessageView, b: MessageView) -> Bool {
         a.message == b.message && a.orchestratorId == b.orchestratorId && a.workspaceId == b.workspaceId && a.paneId == b.paneId
     }
 
+    /// Reply needs a chat, and a message the server knows (not one still waiting for its echo).
+    private var canReply: Bool {
+        paneId != nil && !message.id.hasPrefix("local-") && (message.role == .user || message.role == .assistant)
+    }
+
+    private func reply() {
+        guard let paneId else { return }
+        store.startReply(to: message, in: paneId, author: store.replyAuthor(message, orchestratorId: orchestratorId, paneId: paneId))
+    }
+
     var body: some View {
+        content
+            .environment(\.replyAction, canReply ? reply : nil)
+            .onHover { inside in if canReply { hover = inside } }
+            .contextMenu {
+                if canReply {
+                    Button { reply() } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                }
+            }
+    }
+
+    @ViewBuilder private var content: some View {
         switch message.role {
         case .user:
             // Pasted image paths show as previews, not as long paths. Images and videos the message names are drawn
@@ -198,15 +224,19 @@ struct MessageView: View, Equatable {
             }
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
             VStack(alignment: .trailing, spacing: 6) {
+                if let r = message.replyTo { ReplyQuoteView(ref: r, paneId: paneId) }
                 if !text.isEmpty {
-                    MarkdownText(text: text)
-                        .padding(.horizontal, 14).padding(.vertical, 11)
-                        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
-                        // The Workspace agent's reaction (AckViews.swift), like a reaction on a chat bubble.
-                        .overlay(alignment: .bottomLeading) {
-                            if let ack = message.ack { AckBadge(ack: ack).offset(x: -10, y: 9) }
-                        }
-                        .frame(maxWidth: 460, alignment: .trailing)
+                    HStack(spacing: 12) {
+                        if canReply { ReplyHoverButton(visible: hovered, action: reply) }
+                        MarkdownText(text: text)
+                            .padding(.horizontal, 14).padding(.vertical, 11)
+                            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
+                            // The Workspace agent's reaction (AckViews.swift), like a reaction on a chat bubble.
+                            .overlay(alignment: .bottomLeading) {
+                                if let ack = message.ack { AckBadge(ack: ack).offset(x: -10, y: 9) }
+                            }
+                            .frame(maxWidth: 460, alignment: .trailing)
+                    }
                 }
                 if !media.isEmpty {
                     MediaGroupView(items: media, siblings: media.filter { $0.kind == .image })
@@ -240,6 +270,10 @@ struct MessageView: View, Equatable {
                 }
                 ForEach(prLinks, id: \.self) { url in PRCard(url: url, orchestratorId: orchestratorId) }
                 ForEach(store.demoCards[message.id] ?? [], id: \.self) { card in ChatCardView(card: card) }
+            }
+            // Reply sits just outside the text, at the right edge of the turn.
+            .overlay(alignment: .topTrailing) {
+                if canReply { ReplyHoverButton(visible: hovered, action: reply).offset(x: 34, y: -3) }
             }
         }
     }
