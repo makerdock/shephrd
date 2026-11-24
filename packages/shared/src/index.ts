@@ -13,10 +13,12 @@ export type * from './server.ts';
 export type * from './workspaces.ts';
 export type * from './artifacts.ts';
 export type * from './composio.ts';
+export type * from './capabilities.ts';
 export type * from './ideas.ts';
 export type * from './slack.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';
+import type { CapabilitiesEvent } from './capabilities.ts';
 import type { AgentLevel, ClosedSession, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
@@ -720,6 +722,8 @@ export type ServerEvent =
   | { type: 'pa-delta'; id: string; text: string }
   /** Every idea, whole, whenever one changed (`GET /api/ideas` gives the same list on connect). */
   | { type: 'ideas'; ideas: Idea[] }
+  /** One agent's MCP servers and skills changed (see docs/API.md "Agent tools"). */
+  | CapabilitiesEvent
   | ShephrdEvent;
 
 // ---- PA -----------------------------------------------------------------------
