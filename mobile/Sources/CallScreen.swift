@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 
 /// The full-screen call with a Workspace's agent (the Mac's "Workspace voice call", Wonder "Herdr Dashboard" → Agent
@@ -6,7 +7,9 @@ import SwiftUI
 /// saying · the "You, speaking" card · a compact "On this call" list (this Workspace's Needs-you cards, its open PRs, and
 /// each action the agent took, ✓ as it lands) · the controls: mute, End call (red pill), keyboard (a typed turn).
 ///
-/// Chat opens the Workspace agent chat in a sheet over the call, so the call keeps going. When the call is over (or never
+/// Chat opens the Workspace agent chat in a sheet over the call, so the call keeps going. The route button (top right,
+/// `AVRoutePickerView`) picks the speaker, the receiver, AirPods or a headset. Mute and End go through
+/// `CallController`, which sends them as CallKit actions so the lock screen and the Dynamic Island agree. When the call is over (or never
 /// started: no key, no mic, no Mac), the screen says so in one plain line and offers Open chat / Done.
 struct CallScreen: View {
     let controller: CallController
@@ -163,7 +166,7 @@ private struct LiveCallView: View {
     private var controls: some View {
         HStack(spacing: 18) {
             CallRoundButton(systemImage: call.isMuted ? "mic.slash.fill" : "mic.fill", on: call.isMuted,
-                            label: call.isMuted ? "Unmute" : "Mute") { call.setMuted(!call.isMuted) }
+                            label: call.isMuted ? "Unmute" : "Mute") { controller.setMuted(!call.isMuted) }
             Button { controller.hangUp() } label: {
                 Label("End call", systemImage: "phone.down.fill")
                     .font(.headline)
@@ -197,6 +200,10 @@ private struct CallHeader: View {
             HStack {
                 chatButton
                 Spacer()
+                CallRouteButton()
+                    .frame(width: 34, height: 34)
+                    .background(Theme.surface2, in: Circle())
+                    .overlay(Circle().strokeBorder(Theme.line, lineWidth: Theme.hairline))
             }
             VStack(spacing: 3) {
                 Text(name).font(.headline).foregroundStyle(Theme.text).lineLimit(1)
@@ -221,6 +228,20 @@ private struct CallHeader: View {
         .fixedSize()
         .accessibilityHint("Opens the Workspace agent chat; the call keeps going")
     }
+}
+
+/// The audio route picker (speaker, receiver, AirPods, a headset): the system's `AVRoutePickerView`, in the call's ink.
+private struct CallRouteButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.tintColor = UIColor(Theme.text)
+        picker.activeTintColor = UIColor(Theme.accent)
+        picker.prioritizesVideoDevices = false
+        picker.accessibilityLabel = "Audio route"
+        return picker
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
 /// What the mic is hearing, live: "You, speaking".
@@ -365,16 +386,27 @@ private struct CallStatusView: View {
 }
 
 #if DEBUG
-/// `-callFixture`: the call screen on `CallController.demo()` (a scripted call, fixture rail), no key, no Mac. For
-/// simulator screenshots. `-callFixture noKey` shows the no-key screen instead.
+/// `-callFixture`: the call screen on `CallController.demo()` (a scripted call, fixture rail), no key, no Mac, no
+/// CallKit. For simulator screenshots. `-callFixture noKey` shows the no-key screen instead; `-callFixture callkit`
+/// runs the same demo through CallKit (the system call UI, CallKit mute and end, the fake audio on `didActivate`),
+/// for device QA.
 struct CallFixtureScreen: View {
-    @State private var controller = CallController.demo()
-    @State private var noKey = CallController.noKeyFixture()
+    @State private var controller: CallController = {
+        switch CallFixtureScreen.pick {
+        case "noKey": return CallController.noKeyFixture()
+        case "callkit": return CallController.demo(callKit: true)
+        default: return CallController.demo()
+        }
+    }()
+
+    /// The word after `-callFixture`, if any.
+    static var pick: String? {
+        let args = ProcessInfo.processInfo.arguments
+        return args.firstIndex(of: "-callFixture").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+    }
 
     var body: some View {
-        let args = ProcessInfo.processInfo.arguments
-        let pick = args.firstIndex(of: "-callFixture").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
-        CallScreen(controller: pick == "noKey" ? noKey : controller, onOpenChat: {}, onClose: {})
+        CallScreen(controller: controller, onOpenChat: {}, onClose: {})
     }
 }
 #endif

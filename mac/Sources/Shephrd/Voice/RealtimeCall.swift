@@ -71,6 +71,12 @@ final class RealtimeCall: ObservableObject {
     /// Runs a tool the model called (`POST /api/calls/:id/tool` in the apps). Nil → the model hears the tool is unavailable.
     var toolHandler: ((_ name: String, _ argumentsJSON: String, _ callId: String) async -> RealtimeToolOutcome)?
     var onEnded: ((_ reason: EndReason) -> Void)?
+    /// The session is up (`session.created`): the call is connected. CallKit's `reportOutgoingCall(connectedAt:)`.
+    var onSessionStarted: (() -> Void)?
+
+    /// Who turns the audio on. `.immediate` (the default): the audio starts when the session is up. `.external`
+    /// (CallKit): it starts only once both the session is up and `audioSessionActivated()` was called. Set before `start()`.
+    var audioActivation: RealtimeAudioActivation = .immediate
 
     let config: RealtimeCallConfig
     private let transport: RealtimeTransport
@@ -82,6 +88,8 @@ final class RealtimeCall: ObservableObject {
     /// Bumped on every start/end so callbacks from an old connection are dropped.
     private var connection = 0
     private var micStarted = false
+    /// `.external` only: the system activated the audio session (CallKit's `didActivate`) and hasn't taken it back.
+    private(set) var audioSessionActive = false
     /// The scripted events of `RealtimeCall.demo()`; cancelled when the call ends.
     var demoScript: Task<Void, Never>?
 
@@ -190,6 +198,7 @@ final class RealtimeCall: ObservableObject {
         case "session.created", "session.updated":
             guard phase == .connecting else { return }
             phase = .listening
+            onSessionStarted?()
             startMic()
 
         case "input_audio_buffer.speech_started":
@@ -343,8 +352,26 @@ final class RealtimeCall: ObservableObject {
 
     // MARK: Mic
 
+    /// `.external`: the system activated the audio session (CallKit's `provider(_:didActivate:)`). Starts the audio
+    /// now if the session is already up, else when it comes up.
+    func audioSessionActivated() {
+        audioSessionActive = true
+        guard isLive else { return }
+        startMic()
+    }
+
+    /// `.external`: the system took the audio session back (`provider(_:didDeactivate:)`): stop the audio, keep the
+    /// call. A later `audioSessionActivated()` starts it again.
+    func audioSessionDeactivated() {
+        audioSessionActive = false
+        guard micStarted else { return }
+        audio.stop()
+        micStarted = false
+    }
+
     private func startMic() {
         guard !micStarted else { return }
+        guard audioActivation == .immediate || audioSessionActive else { return }
         let conn = connection
         do {
             try audio.start(onMicChunk: { [weak self] chunk in
