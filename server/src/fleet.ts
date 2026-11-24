@@ -22,7 +22,7 @@ import type {
 } from '@shephrd/shared';
 import { config } from './config.ts';
 import { HerdrWatcher, createWorkspace, getSnapshot } from './herdr/client.ts';
-import { UNKNOWN_AGENT_KIND, buildWorkspaces } from './herdr/model.ts';
+import { UNKNOWN_AGENT_KIND, buildWorkspaces, ideasWorkspaceIds } from './herdr/model.ts';
 import type { HerdrSnapshot } from './herdr/types.ts';
 import { addPost } from './feed/store.ts';
 import { updateFor, type LastCheck, type Update } from './feed/updates.ts';
@@ -114,6 +114,8 @@ export class Fleet extends EventEmitter implements CheckSource {
 
   /** Starts a Workspace's headless Workspace agent with an orientation turn (set by workspace-agent/routes.ts). */
   startWorkspaceAgent: ((workspaceId: string) => void) | null = null;
+  /** Sends a Workspace's headless Workspace agent a message as if from you (set by workspace-agent/routes.ts; ideas/graduate.ts). */
+  sendToWorkspaceAgent: ((workspaceId: string, text: string) => void) | null = null;
 
   /** Supplies each Project's phase (workspace-agent/phase.ts via Attention). */
   sessionPhase: ((o: Orchestrator) => Orchestrator['phase']) | null = null;
@@ -128,6 +130,11 @@ export class Fleet extends EventEmitter implements CheckSource {
   decorateMessages: ((paneId: string, messages: ChatMessage[]) => ChatMessage[]) | null = null;
   /** Set by the prompt routes: the hook-captured prompt waiting on any of these panes (prompts/pending.ts). */
   pendingPrompt: ((paneIds: string[]) => Orchestrator['pendingPrompt']) | null = null;
+
+  /** The agents of the hidden `Ideas` herdr workspace (idea planning agents), from the last snapshot. Not in `state`. */
+  ideaAgents: Agent[] = [];
+  /** The herdr workspaces that are the hidden `Ideas` workspace, from the last snapshot. */
+  ideasWorkspaceIds = new Set<string>();
 
   /** Called by the PA on construction, so Status check Verdicts can wake it. */
   attachPa(pa: PaWaker) {
@@ -278,7 +285,7 @@ export class Fleet extends EventEmitter implements CheckSource {
     this.snapshot = snap;
 
     const now = Date.now();
-    const workspaces = buildWorkspaces(
+    const built = buildWorkspaces(
       snap,
       (a) => {
         let t = this.activity.get(a.pane_id);
@@ -293,6 +300,12 @@ export class Fleet extends EventEmitter implements CheckSource {
       },
       (a) => !!this.trackerFor({ agent: a.agent, sessionId: a.agent_session?.value ?? null, cwd: a.cwd, paneId: a.pane_id }),
     );
+    // The hidden `Ideas` herdr workspace (ideas/agent.ts) is not a Workspace: it is left out of `state`, so no list,
+    // Status check, feed post or Workspace agent ever sees it. Its agents stay readable by pane id (`channel`, chats).
+    const hidden = ideasWorkspaceIds(snap);
+    const workspaces = built.filter((ws) => !hidden.has(ws.id));
+    this.ideaAgents = built.filter((ws) => hidden.has(ws.id)).flatMap((ws) => ws.orchestrators.flatMap((o) => o.agents));
+    this.ideasWorkspaceIds = hidden;
     // Each Orchestrator carries the latest plan its Lead agent reported (report_plan).
     const plans = allPlans();
     for (const ws of workspaces) for (const o of ws.orchestrators) o.plan = plans.get(o.id) ?? null;
@@ -337,6 +350,7 @@ export class Fleet extends EventEmitter implements CheckSource {
         for (const a of o.agents) current.set(a.paneId, a);
       }
     }
+    for (const a of this.ideaAgents) current.set(a.paneId, a);
 
     if (!first) this.diff(current);
     if (!first) this.diffTopology(workspaces);

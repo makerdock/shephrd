@@ -26,6 +26,8 @@ struct AttentionCard: View {
     var onReply: () -> Void
     /// Opens the Merge confirm from the start (screenshots only).
     var mergeArmed = false
+    /// An idea card on its own idea's page: no "Open idea".
+    var onIdeaPage = false
     @State private var tapped = 0
     /// "Custom…" on the Snooze menu: the date picker sheet (SnoozeViews.swift).
     @State private var snoozeCustom = false
@@ -37,7 +39,7 @@ struct AttentionCard: View {
             Rectangle().fill(Theme.line).frame(height: Theme.hairline)
             VStack(alignment: .leading, spacing: 10) {
                 kindLine(session: session)
-                Text(Self.title(item, session: session))
+                Text(item.isIdeaCard ? IdeaCards.displayTitle(item, ideaName: item.cardIdeaId.flatMap(store.idea)?.name) : Self.title(item, session: session))
                     .font(.body.weight(.semibold)).foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .named))
@@ -49,6 +51,13 @@ struct AttentionCard: View {
                 } else if let secret = item.secret {
                     // An agent's `request_secret`: a secure paste field instead of the summary and footer.
                     SecretRequestCard(request: secret).id(secret.id)
+                } else if item.isIdeaCard {
+                    // An idea card (#90): no chat to reply in; the headline is just read. The long summary is under
+                    // Details (with its choices, below).
+                    if !headline.isEmpty {
+                        Text(headline).font(.subheadline).foregroundStyle(Theme.text2)
+                            .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    }
                 } else if item.delivery == nil, !headline.isEmpty {
                     // As on the Mac, the headline is a way in: tap it to answer in the chat. The long summary is
                     // under Details.
@@ -70,7 +79,12 @@ struct AttentionCard: View {
                     CardMergeRow(item: item, armed: mergeArmed)
                 }
                 if let media = item.media, !media.isEmpty { MediaStrip(media: media) }
-                if let d = item.delivery {
+                if item.isIdeaCard {
+                    // Details and the check line, then its choices: they go to `/api/ideas/:id/answer`; Redirect /
+                    // Request changes ask for a note first.
+                    CardExtras(item: item)
+                    IdeaCardChoices(item: item)
+                } else if let d = item.delivery {
                     OutcomeRowDetail(item: item, delivery: d)
                 } else if let chat = item.chat, chat.isDecision {
                     ChatDecisionRowDetail(item: item, chat: chat, showsHeadline: false, onOpen: open)
@@ -80,14 +94,19 @@ struct AttentionCard: View {
                 }
             }
             .padding(14)
-            if item.delivery == nil && !(item.chat?.isDecision ?? false) && item.secret == nil { footer }
+            if item.isIdeaCard {
+                if !onIdeaPage, let id = item.cardIdeaId { ideaFooter(id) }
+            } else if item.delivery == nil && !(item.chat?.isDecision ?? false) && item.secret == nil { footer }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(radius: Theme.Radius.group)
         .sensoryFeedback(.impact(weight: .light), trigger: tapped)
-        // Long press: Snooze (the deck's sideways swipe pages, the page scrolls vertically).
+        // Long press: Snooze (the deck's sideways swipe pages, the page scrolls vertically). Not on an idea card: the
+        // server snoozes only a Workspace's cards.
         .contextMenu {
-            Section("Snooze until") { SnoozeMenuItems(item: item, custom: $snoozeCustom) }
+            if !item.isIdeaCard {
+                Section("Snooze until") { SnoozeMenuItems(item: item, custom: $snoozeCustom) }
+            }
         }
         .sheet(isPresented: $snoozeCustom) { SnoozeCustomSheet(item: item) }
         // Its PR as GitHub has it now, each time the card comes into view and when the app comes back to the front: a
@@ -106,6 +125,17 @@ struct AttentionCard: View {
             Text("Needs you").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
             Text("\(index + 1)/\(count)").font(.footnote.monospacedDigit()).foregroundStyle(Theme.text3)
             Spacer(minLength: 6)
+            if item.isIdeaCard {
+                // An idea card belongs to no project: its idea instead (no ⋯: no Reply, no Session to open).
+                if showsProject {
+                    HStack(spacing: 6) {
+                        Image(systemName: "lightbulb.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.needs)
+                        Text(item.cardIdeaId.flatMap(store.idea)?.name ?? IdeaCards.ideaName(item) ?? "Idea")
+                            .font(.footnote.weight(.medium)).foregroundStyle(Theme.text2).lineLimit(1)
+                    }
+                    .padding(.trailing, 8)
+                }
+            } else {
             if showsProject, let ws = store.workspace(item.workspaceId) {
                 HStack(spacing: 6) {
                     ProjectIcon(name: ws.displayName, imageURL: ws.logoURL, ground: ws.logo?.ground, size: 18)
@@ -126,14 +156,17 @@ struct AttentionCard: View {
                     .frame(width: 32, height: 28).contentShape(Rectangle())
             }
             .accessibilityLabel("More")
+            }
         }
+        .frame(minHeight: 28)
         .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 8)
     }
 
     /// The kind in its colour ("Review", "Kiln asks", "Answer"), then the Session.
     private func kindLine(session: String?) -> some View {
         HStack(spacing: 6) {
-            Label(Self.kindLabel(item), systemImage: InboxRow.icon(item.kind))
+            Label(item.isIdeaCard ? "Idea · " + IdeaCards.itemLabel(item.ideaItem ?? "") : Self.kindLabel(item),
+                  systemImage: item.isIdeaCard ? "lightbulb.fill" : InboxRow.icon(item.kind))
                 .font(.footnote.weight(.semibold)).foregroundStyle(InboxRow.color(item.kind))
                 .labelStyle(.titleAndIcon)
             if let session, item.kind != .blocked {
@@ -152,6 +185,16 @@ struct AttentionCard: View {
                     .tint(Theme.accent).padding(.horizontal, 6)
             }
             Button("Open", action: open).buttonStyle(CapsuleButtonStyle(filled: true, height: 34))
+        }
+        .padding(.horizontal, 14).padding(.bottom, 14)
+    }
+
+    /// An idea card's footer: Open idea pushes its page (`OverviewRoute.idea`: the Overview's stack, or the inbox sheet's).
+    private func ideaFooter(_ id: String) -> some View {
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            NavigationLink(value: OverviewRoute.idea(id)) { Text("Open idea") }
+                .buttonStyle(CapsuleButtonStyle(filled: true, height: 34))
         }
         .padding(.horizontal, 14).padding(.bottom, 14)
     }
@@ -183,6 +226,72 @@ struct AttentionCard: View {
         case .ops: return item.delivery?.command != nil ? "Needs you to act" : "Ops result"
         case .answer: return "Answer"
         case .unknown: return "Needs you"
+        }
+    }
+}
+
+/// An idea card's choices (#90), like the Mac's `IdeaCardChoices`: one stacked button per option (a logo pick, Re-roll,
+/// Approve, Start…), answered with `POST /api/ideas/:id/answer` through `MobileStore.answerIdea`. Redirect — and Request
+/// changes on the logo pick — asks for a note first (an alert, as the outcome card's Request changes does) and answers
+/// `redirect` with it.
+struct IdeaCardChoices: View {
+    @Environment(MobileStore.self) private var store
+    let item: AttentionItem
+    @State private var sending: String?
+    @State private var noting = false
+    @State private var note = ""
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
+            }
+            ForEach(Array(item.options.enumerated()), id: \.offset) { i, opt in
+                Button {
+                    if IdeaCards.needsNote(opt.key) { noting = true } else { send(opt.key) }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            if sending == opt.key { ProgressView().controlSize(.mini) }
+                            Text(opt.label).font(.subheadline.weight(.semibold))
+                        }
+                        if let d = opt.description, !d.isEmpty {
+                            Text(d).font(.caption).foregroundStyle(i == 0 ? Theme.text2 : Theme.text3).lineLimit(2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.text)
+                .disabled(sending != nil)
+            }
+            // The logo pick has no Redirect option: its free-text redirect is the card's Request changes.
+            if !item.options.contains(where: { IdeaCards.needsNote($0.key) }), item.actions.contains("request-changes") {
+                Button(IdeaCards.noteLabel(item)) { noting = true }
+                    .buttonStyle(CapsuleButtonStyle(filled: false, height: 32))
+                    .disabled(sending != nil)
+            }
+        }
+        .alert("What should change?", isPresented: $noting) {
+            TextField(item.ideaItem == "brand" ? "Your note on the logos" : "Your note to the planning agent", text: $note, axis: .vertical)
+            Button("Cancel", role: .cancel) { noting = false }
+            Button("Send") { send(IdeaCards.redirect, note: note) }
+                .disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private func send(_ choice: String, note: String? = nil) {
+        guard sending == nil else { return }
+        sending = choice
+        failure = nil
+        Task {
+            failure = await store.answerIdea(item, choice: choice, note: note)
+            sending = nil
+            if failure == nil { self.note = "" }
         }
     }
 }

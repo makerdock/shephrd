@@ -151,11 +151,14 @@ struct OverviewNeedsYouSidebar: View {
 
     var body: some View {
         let groups = store.overviewNeedsYouGroups
-        let waiting = groups.reduce(0) { $0 + $1.count }
+        let ideaCards = store.ideaCards.count
+        let waiting = groups.reduce(0) { $0 + $1.count } + ideaCards
         let content = VStack(alignment: .leading, spacing: 22) {
-            if groups.isEmpty {
+            if groups.isEmpty && ideaCards == 0 {
                 OverviewAllClear().padding(.top, 60)
             } else {
+                // The idea checklist's cards (#90), as one more group: they belong to no Workspace.
+                IdeaNeedsYouGroup()
                 ForEach(groups) { g in
                     VStack(alignment: .leading, spacing: 8) {
                         OverviewProjectHeader(workspace: g.workspace, detail: "\(g.count) waiting")

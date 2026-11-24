@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The Workspace agent's chat (a project page's "Chat" view): its transcript (live through `messages` events) and a composer that sends to it.
 /// With `target`, a Session's own chat instead (the todo list's Session page): its Lead agent's transcript and a composer
-/// that sends to it, or a closed one's transcript with `footer` (Reopen) in place of the composer.
+/// that sends to it, or a closed one's transcript with `footer` (Reopen) in place of the composer. With `.idea`, an
+/// idea's planning agent (IdeaPage.swift): `workspaceId` is then `ChatTarget.ideaUploads(id)`, so images upload to the ideas.
 struct ChatView: View {
     @Environment(MobileStore.self) private var store
     let workspaceId: String
@@ -45,6 +46,8 @@ struct ChatView: View {
         case .workspaceAgent(let ws): return store.agents[ws]?.status == .working
         case .session(let tabId): return store.workspace(workspaceId)?.orchestrators.first { $0.id == tabId }?.status == .working
         case .closed: return false
+        // An idea's planning agent has no status on the wire (`Idea` carries only its pane).
+        case .idea: return false
         }
     }
 
@@ -60,6 +63,7 @@ struct ChatView: View {
         case .workspaceAgent: return "No messages yet. Say what you want done; the Workspace agent starts a Session for it."
         case .session: return "No messages yet. Write to \(agentName) below."
         case .closed: return "No transcript was kept for this Session."
+        case .idea: return "No messages yet. Write to \(agentName) below."
         }
     }
 

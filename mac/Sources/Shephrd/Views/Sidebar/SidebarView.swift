@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Left column: "Overview" (Needs you and each project's standup across every Workspace), "Today with agents" (the
-/// calendar), "Workspaces", and the fleet summary footer.
+/// Left column: "Overview" (Needs you and each project's standup across every Workspace), "Ideas" (product ideas being
+/// shaped, `IdeasSection`), "Today with agents" (the calendar), "Workspaces", and the fleet summary footer.
 struct SidebarView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("showArchivedWorkspaces") private var showArchived = false
@@ -28,6 +28,8 @@ struct SidebarView: View {
                     OverviewRow()
                         .padding(.horizontal, 10)
                         .padding(.bottom, 8)
+                    // Product ideas that aren't a repo yet, and "New idea" (Views/Ideas/IdeasSection.swift).
+                    IdeasSection()
                     SectionLabel(title: "Today with agents", count: store.todayMeetings.count)
                     VStack(spacing: 2) {
                         ForEach(store.todayMeetings) { m in MeetingRow(meeting: m) }
@@ -263,7 +265,7 @@ struct WorkspaceRow: View {
             }
             .padding(8)
         }
-        .buttonStyle(RowButtonStyle(selected: !store.showOverview && store.selectedWorkspace?.id == workspace.id))
+        .buttonStyle(RowButtonStyle(selected: !store.showOverview && store.selectedIdeaId == nil && store.selectedWorkspace?.id == workspace.id))
         .contextMenu {
             if store.isArchived(workspace) {
                 Button("Unarchive") { store.unarchive(workspace) }

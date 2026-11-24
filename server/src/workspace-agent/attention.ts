@@ -78,6 +78,15 @@ export const PR_STATUS_MAX_AGE_MS = 15_000;
 /** How long a "✓ Merged" / "Closed" card stays if you never dismiss it. */
 const SETTLED_TTL_MS = 24 * 60 * 60_000;
 
+/**
+ * Idea cards (ideas/pipeline.ts): "Needs you" for ideas, which belong to no Workspace. They are published by the
+ * pipeline itself (the `attention` event with `workspaceId: "ideas"`, each card with `ideaId`); this is only the hook
+ * that lets `decide` (`POST /attention/outcome`) answer an `idea:<id>:<item>` card. Set when the pipeline starts.
+ */
+export const ideaCards: {
+  decide: ((id: string, kind: OutcomeDecisionKind, note: string | null) => Promise<{ decision: string; sentTo: string | null }>) | null;
+} = { decide: null };
+
 // ---- Situation summaries ------------------------------------------------------------------
 
 /** Two plain sentences per card, written once by a small model; kept in SQLite so a restart doesn't rewrite them. */
@@ -760,6 +769,16 @@ export class Attention {
    * Got it make the Session closable (`autoCloseReason`), which the next rebuild does.
    */
   async decide(id: string, kind: OutcomeDecisionKind, note: string | null): Promise<{ decision: OutcomeDecisionKind; sentTo: string | null }> {
+    // An idea card's Approve / Request changes / Retry goes to the idea pipeline (its errors carry a status too).
+    if (id.startsWith('idea:') && ideaCards.decide) {
+      try {
+        const out = await ideaCards.decide(id, kind, note);
+        return { decision: kind, sentTo: out.sentTo };
+      } catch (err) {
+        const status = (err as { status?: number }).status;
+        throw typeof status === 'number' ? new OutcomeError(status, (err as Error).message) : err;
+      }
+    }
     const requestId = id.startsWith('outcome:') ? id.slice('outcome:'.length) : '';
     const r = requestId ? getRequest(requestId) : null;
     if (!r || !r.delivery) throw new OutcomeError(404, 'no such delivered outcome');

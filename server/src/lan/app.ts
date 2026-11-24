@@ -23,10 +23,10 @@ import { RateLimiter, type Pairing } from './pairing.ts';
  *    body, the query or a token); if that write fails the request is refused.
  */
 
-export type AllowedRoute = { method: 'GET' | 'POST'; path: string; pattern: RegExp };
+export type AllowedRoute = { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; pattern: RegExp };
 
 const seg = '[^/]+';
-const route = (method: 'GET' | 'POST', path: string): AllowedRoute => ({
+const route = (method: AllowedRoute['method'], path: string): AllowedRoute => ({
   method,
   path,
   // Case-sensitive and exact (an optional trailing slash at most): Express routes case-insensitively, so a looser
@@ -53,6 +53,8 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * view the QA media on cards and in chat (`/api/media`, read-only: image and video files under the data dir or a
  * `/tmp/claude-*` scratch dir, and images under the Session worktree and screenshot roots), and decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
  * Register this device's APNs token and mute its pushes (`/lan/push`: answered here, about the calling device only).
+ * Ideas: list, read and start them, attach images, view their images and Markdown, and talk to an idea's planning agent;
+ * read and answer the idea checklist's cards, and start its next item.
  * Read and message a Session's own Lead agent (its chat, opened from the todo list), and read a closed one's transcript.
  * Answer a Session's hook-captured prompt (`/prompts/:id/answer`: AskUserQuestion or a permission, by id, while it waits).
  * Paste an API key an agent asked for (`/secrets/:id/answer`: by id, while it waits, into the file it already names).
@@ -132,6 +134,34 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/server'),
   // The calling device's push notifications: its APNs token and mute switch. Handled in this app, never by the API router.
   route('POST', '/api/lan/push'),
+  // Ideas (ideas/routes.ts): list and read them, start one from a description (a new folder in the ideas folder, made a
+  // git repo, and its planning agent tab; never a Workspace), attach an image to it (the same checks as `/uploads`), read
+  // an idea's images and Markdown (inside its folder only: no `..`, dotfiles or symlinks out), start or restart its
+  // planning agent, and read and message that agent (scoped to the idea's own pane: no raw pane id).
+  route('GET', '/api/ideas'),
+  route('POST', '/api/ideas'),
+  route('POST', '/api/ideas/uploads'),
+  route('GET', '/api/ideas/:id'),
+  // Note ideas (ideas/notes.ts, #96): jot one, edit or delete a note (never a folder), start its checklist.
+  route('POST', '/api/ideas/notes'),
+  route('PATCH', '/api/ideas/:id'),
+  route('DELETE', '/api/ideas/:id'),
+  route('POST', '/api/ideas/:id/start'),
+  subtree('GET', '/api/ideas/:id/files'),
+  route('POST', '/api/ideas/:id/agent'),
+  route('GET', '/api/ideas/:id/chat'),
+  route('POST', '/api/ideas/:id/messages'),
+  // The idea checklist (ideas/pipeline.ts): read the idea cards, answer one (`{item, choice, note?}`: a choice from a
+  // fixed list, checked against the item's state; a note goes to that idea's own agent), and start the next item.
+  // Nothing here reaches outside the idea's folder or another idea's agents.
+  route('GET', '/api/attention/ideas'),
+  route('POST', '/api/ideas/:id/answer'),
+  route('POST', '/api/ideas/:id/pipeline'),
+  // Graduation (ideas/graduate.ts): where a 4/4 idea would move, and graduating it. It moves only that idea's folder,
+  // to a free `<slug>` in the projects folder (real-path checked, inside home), and opens a Workspace there with the
+  // same checks as `POST /api/workspaces`; the GitHub repo waits on a card, never made here.
+  route('GET', '/api/ideas/:id/graduate'),
+  route('POST', '/api/ideas/:id/graduate'),
 ];
 
 export function isAllowed(method: string, path: string): boolean {

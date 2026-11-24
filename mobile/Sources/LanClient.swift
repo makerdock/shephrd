@@ -110,7 +110,12 @@ final class LanClient: @unchecked Sendable {
     /// `POST /api/workspaces/:id/uploads`: one image (raw bytes, `image/jpeg` or `image/png`), with upload progress 0…1.
     /// The Mac cleans and stores it and answers with its path for the next message.
     func upload(_ workspaceId: String, data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedImage {
-        var req = request("POST", "api/workspaces/\(workspaceId)/uploads")
+        try await uploadImage(to: "api/workspaces/\(workspaceId)/uploads", data: data, contentType: contentType, progress: progress)
+    }
+
+    /// One image's raw bytes to an upload route (a Workspace's or the ideas'), with progress.
+    private func uploadImage(to path: String, data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedImage {
+        var req = request("POST", path)
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         // A few MB over Wi-Fi can take longer than the 15 s the other requests get.
         req.timeoutInterval = 120
@@ -121,6 +126,68 @@ final class LanClient: @unchecked Sendable {
             throw Failure.http(http.statusCode, message)
         }
         return try JSONDecoder().decode(UploadedImage.self, from: body)
+    }
+
+    // MARK: Ideas (#77; docs/API.md "Ideas", every route on the LAN allowlist)
+
+    /// `GET /api/ideas`: every idea, sorted by id (`[]` while the ideas folder doesn't exist). Live via SSE `ideas`.
+    func ideas() async throws -> [Idea] { try await send([Idea].self, "GET", "api/ideas") }
+
+    /// `POST /api/ideas`: makes the idea (a folder in the Mac's ideas folder) and starts its planning agent.
+    func newIdea(_ body: NewIdeaRequest) async throws -> NewIdeaResult {
+        // Making the folder and starting the agent's herdr tab can take longer than the session's 15 s.
+        try await send(NewIdeaResult.self, "POST", "api/ideas", body: body, timeout: 45)
+    }
+
+    /// `POST /api/ideas/uploads`: one image for a new idea or an idea chat, as `upload` (raw bytes, with progress).
+    func uploadIdeaImage(data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedImage {
+        try await uploadImage(to: "api/ideas/uploads", data: data, contentType: contentType, progress: progress)
+    }
+
+    /// `POST /api/ideas/:id/agent`: starts its planning agent (`restart` closes the running one first).
+    func startIdeaAgent(_ id: String, restart: Bool) async throws -> StartIdeaAgentResult {
+        try await send(StartIdeaAgentResult.self, "POST", "api/ideas/\(id)/agent", body: StartIdeaAgentRequest(restart: restart ? true : nil), timeout: 45)
+    }
+
+    /// `GET /api/ideas/:id/graduate`: where graduating would move the idea, and whether it can now.
+    func graduatePreview(_ id: String) async throws -> GraduateIdeaPreview {
+        try await send(GraduateIdeaPreview.self, "GET", "api/ideas/\(id)/graduate")
+    }
+
+    /// `POST /api/ideas/:id/graduate`: a 4/4 idea becomes a Workspace (its folder moves to its own repo folder).
+    func graduateIdea(_ id: String) async throws -> GraduateIdeaResult {
+        try await send(GraduateIdeaResult.self, "POST", "api/ideas/\(id)/graduate", timeout: 60)
+    }
+
+    /// `POST /api/ideas/notes` (#96): a note idea (a title and a line; no folder, no agent).
+    func jotIdea(_ body: IdeaNoteRequest) async throws -> Idea {
+        try await send(Idea.self, "POST", "api/ideas/notes", body: body)
+    }
+
+    /// `PATCH /api/ideas/:id`: a note idea's title or note (409 for an idea with a folder).
+    func updateIdeaNote(_ id: String, _ body: IdeaNoteRequest) async throws -> Idea {
+        try await send(Idea.self, "PATCH", "api/ideas/\(id)", body: body)
+    }
+
+    /// `DELETE /api/ideas/:id`: deletes a note idea; never a folder (409).
+    func deleteIdeaNote(_ id: String) async throws {
+        _ = try await send(Ok.self, "DELETE", "api/ideas/\(id)")
+    }
+
+    /// `POST /api/ideas/:id/start`: the note becomes a real idea (its folder, its planning agent) with the PRD under way.
+    func startIdeaNote(_ id: String) async throws -> NewIdeaResult {
+        try await send(NewIdeaResult.self, "POST", "api/ideas/\(id)/start", timeout: 45)
+    }
+
+    /// `GET /api/ideas/:id/chat`: its planning agent's chat, one page; 404 when no agent is running.
+    func ideaChat(_ id: String, limit: Int, before: String?) async throws -> SessionChat {
+        try await send(SessionChat.self, "GET", "api/ideas/\(id)/chat", query: Self.pageQuery(limit, before))
+    }
+
+    /// `POST /api/ideas/:id/messages`: a message to its planning agent; `attachments` from `uploadIdeaImage`.
+    func sendToIdea(_ id: String, text: String, attachments: [String] = []) async throws {
+        let body = WorkspaceAgentMessageRequest(text: text, attachments: attachments.isEmpty ? nil : attachments)
+        _ = try await send(Ok.self, "POST", "api/ideas/\(id)/messages", body: body)
     }
 
     /// `GET /api/sessions/:id/chat`: a live Session's Lead chat, one page (`SessionChat`: its pane id, content, page).
@@ -150,6 +217,16 @@ final class LanClient: @unchecked Sendable {
     /// `GET /api/workspaces/:id/attention`: that Workspace's "Needs you" feed (the Mac's card). Live via the SSE `attention` event.
     func attention(_ workspaceId: String) async throws -> [AttentionItem] {
         try await send([AttentionItem].self, "GET", "api/workspaces/\(workspaceId)/attention")
+    }
+
+    /// `GET /api/attention/ideas`: the idea checklist's open cards (#90), newest first.
+    func ideaAttention() async throws -> [AttentionItem] {
+        try await send([AttentionItem].self, "GET", "api/attention/ideas")
+    }
+
+    /// `POST /api/ideas/:id/answer`: a choice on an idea card (a logo pick, Approve, a redirect with its note…).
+    func answerIdea(_ id: String, _ answer: IdeaAnswerRequest) async throws {
+        _ = try await send(Ok.self, "POST", "api/ideas/\(id)/answer", body: answer, timeout: 45)
     }
 
     /// `GET /api/workspaces/:id/attention/snoozed`: that Workspace's snoozed cards ("Snoozed (n)"). Live via SSE `attention` `snoozed`.

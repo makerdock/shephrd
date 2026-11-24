@@ -89,6 +89,11 @@ extension AppStore {
             toast = "Unknown link \(url.absoluteString)"
             return
         }
+        // An idea card (#90) belongs to no Workspace: its notification opens the idea's page, where the card sits on top.
+        if ws == IdeaCards.scope {
+            if let ideaId = IdeaCards.parse(id)?.ideaId { openIdea(ideaId) } else { toast = "Unknown link \(url.absoluteString)" }
+            return
+        }
         guard workspaces.contains(where: { $0.id == ws }) else { toast = "No workspace \(ws)"; return }
         // `openWorkspaceAgentTab` (through `select`) rather than `openWorkspaceAgent`: it also leaves the Overview when this Workspace is already the
         // selected one (selecting it again doesn't change `selectedWorkspaceId`, so nothing else would).

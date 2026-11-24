@@ -42,9 +42,9 @@ extension AppStore {
             }
     }
 
-    /// "Needs you" across every open Workspace, newest first.
+    /// "Needs you" across every open Workspace, and the idea cards (#90), newest first.
     var overviewNeedsYou: [AttentionItem] {
-        workspaces.flatMap { attentionItems($0.id) }.sorted { $0.at > $1.at }
+        (workspaces.flatMap { attentionItems($0.id) } + ideaCards).sorted { $0.at > $1.at }
     }
 
     /// The Overview's "Needs you": each Workspace with something waiting, the one with the newest item first.
@@ -64,9 +64,11 @@ extension AppStore {
         tabByWorkspace[workspaceId] = .workspaceAgent
     }
 
-    /// A "Needs you" row's tap: its Session's tab, else its Workspace agent's tab.
+    /// A "Needs you" row's tap: an idea card's idea, its Session's tab, else its Workspace agent's tab.
     func openOverviewItem(_ item: AttentionItem) {
-        if let o = item.orchestratorId, orchestrator(o) != nil {
+        if item.isIdeaCard {
+            openIdeaCard(item)
+        } else if let o = item.orchestratorId, orchestrator(o) != nil {
             jump(to: o)
         } else if let closedId = item.closedId {
             openClosedCard(closedId, workspaceId: item.workspaceId)

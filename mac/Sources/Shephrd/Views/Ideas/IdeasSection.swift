@@ -1,0 +1,129 @@
+import SwiftUI
+
+/// The sidebar's "Ideas" section, right below Overview: a one-line quick-add field ("Jot an idea…": Enter saves a note
+/// idea, #96), one row per idea (name, checklist progress 0/4 … 4/4 as a small ring; a note shows a note glyph and no
+/// ring), graduated ones dimmed with "→ Workspace", and a "New idea" row that opens `NewIdeaSheet` (create and start now).
+struct IdeasSection: View {
+    @Environment(AppStore.self) private var store
+    @State private var showNewIdea = false
+
+    var body: some View {
+        let ideas = store.sidebarIdeas
+        VStack(alignment: .leading, spacing: 0) {
+            SectionLabel(title: "Ideas", count: ideas.count)
+            IdeaQuickAddField().padding(.horizontal, 10).padding(.bottom, 4)
+            VStack(spacing: 2) {
+                ForEach(ideas) { idea in IdeaRow(idea: idea) }
+                Button { showNewIdea = true } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon).frame(width: 14)
+                        Text("New idea").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                }
+                .buttonStyle(RowButtonStyle())
+                .help("Describe a product idea: Shephrd makes its folder and a planning agent shapes it")
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 12)
+        }
+        .sheet(isPresented: $showNewIdea) { NewIdeaSheet() }
+    }
+}
+
+/// "Jot an idea…": Enter saves what was typed as a note idea (first line the title, the rest the note).
+struct IdeaQuickAddField: View {
+    @Environment(AppStore.self) private var store
+    @State var text = ""
+    @State private var saving = false
+    @Environment(\.renderingSnapshot) private var snapshot
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "square.and.pencil").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.iconFaint).frame(width: 14)
+            if snapshot {
+                // Off-screen renders draw no text fields (`ImageRenderer`).
+                Text(text.isEmpty ? "Jot an idea…" : text).font(Theme.font(12.5)).foregroundStyle(text.isEmpty ? Theme.textFaint : Theme.textStrong)
+                Spacer(minLength: 0)
+            } else {
+                TextField("Jot an idea…", text: $text)
+                    .textFieldStyle(.plain)
+                    .font(Theme.font(12.5))
+                    .disabled(saving)
+                    .onSubmit(save)
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+        .help("A quick note: no folder, no agent. Start its checklist from the idea when it's worth it.")
+    }
+
+    private func save() {
+        guard IdeaQuickAdd.request(text) != nil, !saving else { return }
+        saving = true
+        Task {
+            if let problem = await store.jotIdea(text) { store.toast = problem } else { text = "" }
+            saving = false
+        }
+    }
+}
+
+/// One idea in the sidebar.
+struct IdeaRow: View {
+    @Environment(AppStore.self) private var store
+    var idea: Idea
+
+    var body: some View {
+        let graduated = idea.graduatedTo != nil
+        Button { store.openIdea(idea.id) } label: {
+            HStack(spacing: 10) {
+                if idea.isNote {
+                    Image(systemName: "note.text").font(.system(size: 12)).foregroundStyle(Theme.icon).frame(width: 20, height: 20)
+                } else {
+                    IdeaProgressRing(idea: idea, size: 16).frame(width: 20, height: 20)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(idea.name).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                    if idea.isNote {
+                        Text(idea.pitch.isEmpty ? "Note" : idea.pitch).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
+                    } else if graduated {
+                        Text("→ Workspace").font(Theme.font(12)).foregroundStyle(Theme.text)
+                    } else {
+                        let state = IdeaProgressSummary.rowState(idea)
+                        Text(state.label).font(Theme.font(12)).foregroundStyle(state == .review ? Theme.warning : Theme.text)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                if !idea.isNote {
+                    Text(IdeaProgressSummary.label(idea)).font(Theme.font(12)).foregroundStyle(Theme.text).monospacedDigit()
+                }
+            }
+            .padding(8)
+            .opacity(graduated ? 0.55 : 1)
+        }
+        .buttonStyle(RowButtonStyle(selected: store.selectedIdeaId == idea.id))
+        .help(idea.pitch)
+    }
+}
+
+/// The checklist as a small ring: done over four, filled green when all four are done.
+struct IdeaProgressRing: View {
+    var idea: Idea
+    var size: CGFloat = 16
+    var lineWidth: CGFloat = 2.5
+
+    var body: some View {
+        let fraction = IdeaProgressSummary.fraction(idea)
+        ZStack {
+            Circle().stroke(Theme.ink4, lineWidth: lineWidth)
+            Circle().trim(from: 0, to: fraction)
+                .stroke(fraction >= 1 ? Theme.ok : Theme.accent, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel("\(idea.done) of 4 done")
+    }
+}

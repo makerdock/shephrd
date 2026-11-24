@@ -1,0 +1,165 @@
+/**
+ * Ideas (#77): a product idea that is not a repo yet. Each one is a direct child folder of the ideas home
+ * (`SHEPHRD_IDEAS_DIR`, default `~/Documents/code/expeiremnts`) holding an `IDEA.md`; any other folder there is ignored.
+ * `IDEA.md` is the source of truth for the name, the pitch and which of the four checklist items are approved (`[x]`);
+ * Shephrd's own store adds what a Markdown file can't hold (the planning agent's pane, an item being worked or in
+ * review, artifacts, the brand choice, graduation). Served by `GET /api/ideas` and pushed live as the SSE `ideas` event.
+ */
+
+/** The four things an idea needs before it graduates to a Workspace, in this order. */
+export type IdeaItemId = 'prd' | 'flows' | 'screens' | 'brand';
+
+/**
+ * `done` ⇔ the item is checked (`[x]`) in IDEA.md, whatever the store says. `working`: an agent is producing it.
+ * `review`: produced, waiting on your approval. `failed`: the last run failed (`detail` says why). `todo`: none of those.
+ */
+export type IdeaItemStatus = 'todo' | 'working' | 'review' | 'done' | 'failed';
+
+/** How far an item's run is (e.g. 3 of 8 screens), and what it is on now. */
+export interface IdeaProgress {
+  done: number;
+  total: number;
+  current?: string | null;
+}
+
+export interface IdeaItem {
+  id: IdeaItemId;
+  /** "PRD" · "User flows" · "Screens" · "Logo & branding". */
+  label: string;
+  status: IdeaItemStatus;
+  /** Idea-relative paths of this item's outputs that exist now (a folder item lists the files in it). */
+  files: string[];
+  /** The artifact (art-…) that presents this item for review, when one was published. */
+  artifactId?: string | null;
+  /** One line about the item's state ("Waiting on your pick", the failure). */
+  detail?: string | null;
+  progress?: IdeaProgress | null;
+  /** The herdr pane of the agent working on this item now. */
+  paneId?: string | null;
+  /** Image URLs among `files` (`/api/ideas/:id/files/<path>`): logos, mockups. */
+  media?: string[];
+}
+
+/** One logo and branding direction to pick from (the brand item's review). */
+export interface IdeaBrandOption {
+  /** 1-based, as shown. */
+  n: number;
+  name: string;
+  tagline: string;
+  /** `/api/ideas/:id/files/<path>` of its logo, or null while it is being drawn. */
+  logoUrl: string | null;
+  palette: { name: string; hex: string }[];
+}
+
+/**
+ * What producing the visual items will take, before you start them: images to draw and their time and cost.
+ * `billing`: `chatgpt-plan` when Codex image generation runs on the ChatGPT login (no per-image charge; `usdPerImageApi`
+ * is what the API would have cost), `api-key` when it is billed per image.
+ */
+export interface IdeaEstimate {
+  logos: number;
+  screens: number;
+  images: number;
+  secondsPerImage: number;
+  usdPerImageApi: number;
+  billing: 'chatgpt-plan' | 'api-key';
+}
+
+/**
+ * Where an idea is (#96): `note`, a title and a line in Shephrd's store (no folder, no agent) until you start its
+ * checklist; `active`, a folder in the ideas folder with its checklist; `graduated`, a Workspace of its own now.
+ */
+export type IdeaStage = 'note' | 'active' | 'graduated';
+
+export interface Idea {
+  /** The folder name (a slug); a note's is `note-<8 hex>`. */
+  id: string;
+  name: string;
+  /** For a note: the note itself (may be empty). */
+  pitch: string;
+  /** The idea folder's real path; null for a note, which has no folder yet. */
+  root: string | null;
+  /** Absent from older servers: treat absent as `active` (or `graduated` when `graduatedTo` is set). */
+  stage?: IdeaStage;
+  /** Always the four items, in `IdeaItemId` order. */
+  items: IdeaItem[];
+  /** How many items are done, 0..4. */
+  done: number;
+  /** The idea's planning agent (its chat): a herdr pane in the hidden `Ideas` workspace, while it runs. */
+  agentPaneId?: string | null;
+  brandOptions?: IdeaBrandOption[];
+  /** The picked `IdeaBrandOption.n`. */
+  brandChoice?: number | null;
+  estimate?: IdeaEstimate | null;
+  /** Set once the idea became a Workspace (a repo of its own). */
+  graduatedTo?: { workspaceId: string | null; root: string; at: string } | null;
+  /** ISO 8601. */
+  createdAt: string;
+  /** ISO 8601: the newest change to IDEA.md, its outputs or its stored state. */
+  updatedAt: string;
+}
+
+/**
+ * `POST /api/ideas` (and the MCP tool `start_idea_from_description`). `name` defaults to one taken from the
+ * description; `attachments` are `UploadedImage.path`s from `POST /api/ideas/uploads` (at most 5).
+ */
+export interface NewIdeaRequest {
+  description: string;
+  name?: string;
+  attachments?: string[];
+}
+
+export interface NewIdeaResult {
+  idea: Idea;
+  /** Why its planning agent did not start (herdr not running…); the idea was made anyway. Null when it started. */
+  agentError?: string | null;
+}
+
+/** `POST /api/ideas/notes`: jot a note idea (the MCP tool `jot_idea` too). `title` is required. */
+export interface NewIdeaNoteRequest {
+  title: string;
+  note?: string;
+}
+
+/** `PATCH /api/ideas/:id` on a note: either field, or both. */
+export interface UpdateIdeaNoteRequest {
+  title?: string;
+  note?: string;
+}
+
+/** `POST /api/ideas/:id/agent`: start the idea's planning agent, or with `restart` replace the running one. */
+export interface StartIdeaAgentRequest {
+  restart?: boolean;
+}
+
+export interface StartIdeaAgentResult {
+  paneId: string;
+  tabId: string;
+  /** False when it was already running and was left as it is. */
+  started: boolean;
+}
+
+/**
+ * `GET /api/ideas/:id/graduate`: what graduating would do, for the confirm sheet. `destination` is the folder the idea
+ * would move to (`~/Documents/code/<slug>`, `-2`… on a collision); `reason` says why it can't graduate yet (not 4/4,
+ * already graduated), null when it can.
+ */
+export interface GraduateIdeaPreview {
+  destination: string;
+  ready: boolean;
+  reason: string | null;
+}
+
+/**
+ * `POST /api/ideas/:id/graduate` (and the MCP tool `graduate_idea`): the idea moved to `root`, a repo with everything
+ * committed, opened as Workspace `workspaceId`, whose Workspace agent got the brief; `card` is the "Create a GitHub
+ * repo?" decision card (`ask:<id>`). The move is done even when a later step failed: `error` says which (herdr down…),
+ * and posting again retries from opening the Workspace.
+ */
+export interface GraduateIdeaResult {
+  idea: Idea;
+  root: string;
+  workspaceId: string | null;
+  card: string | null;
+  error: string | null;
+}
