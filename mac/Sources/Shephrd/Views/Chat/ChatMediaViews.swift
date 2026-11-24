@@ -583,8 +583,17 @@ final class ViewerScrollView: NSScrollView {
         setMagnification(min(maxMagnification, max(minMagnification, magnification * f)), centeredAt: c)
     }
 
+    /// True when a window point is on the dark area around the image rather than the image itself. The scroll view
+    /// fills nearly the whole overlay, so a backdrop click usually lands here, not on the SwiftUI backdrop behind it.
+    func isBackground(_ locationInWindow: NSPoint) -> Bool {
+        guard let doc = documentView else { return true }
+        return !doc.bounds.contains(doc.convert(locationInWindow, from: nil))
+    }
+
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 {
+        if event.clickCount == 1, isBackground(event.locationInWindow) {
+            onClose?()
+        } else if event.clickCount == 2 {
             if abs(magnification - 1) < 0.01 { fit() } else {
                 setMagnification(1, centeredAt: documentView?.convert(event.locationInWindow, from: nil) ?? .zero)
             }

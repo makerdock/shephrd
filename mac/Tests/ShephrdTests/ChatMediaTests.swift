@@ -148,3 +148,38 @@ final class ChatMediaAttentionTests: XCTestCase {
         XCTAssertEqual(ChatMedia(src: "https://example.com/a/b.png?x=1", alt: "", kind: .image).fileName, "b.png")
     }
 }
+
+/// Full-size viewer: a click outside the image closes it, a click on the image doesn't.
+final class ChatMediaViewerTests: XCTestCase {
+    /// An 800×600 viewer with a 200×100 image centred at 100%, as the overlay lays it out.
+    private func viewer() -> ViewerScrollView {
+        let v = ViewerScrollView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        v.contentView = CenteringClipView()
+        v.allowsMagnification = true
+        v.documentView = NSImageView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        v.tile()
+        v.contentView.scroll(to: v.contentView.constrainBoundsRect(v.contentView.bounds).origin)
+        return v
+    }
+
+    private func click(_ p: NSPoint) -> NSEvent {
+        NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                           context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+
+    func testViewerClickOnTheBackdropClosesIt() {
+        let v = viewer()
+        var closed = 0
+        v.onClose = { closed += 1 }
+        v.mouseDown(with: click(NSPoint(x: 20, y: 20)))
+        XCTAssertEqual(closed, 1)
+    }
+
+    func testViewerTellsTheImageFromTheBackdrop() {
+        let v = viewer()
+        XCTAssertFalse(v.isBackground(NSPoint(x: 400, y: 300)), "the image's centre")
+        XCTAssertTrue(v.isBackground(NSPoint(x: 20, y: 20)), "a corner of the dark area")
+        XCTAssertTrue(v.isBackground(NSPoint(x: 400, y: 580)), "above the image")
+        XCTAssertTrue(v.isBackground(NSPoint(x: 780, y: 300)), "beside the image")
+    }
+}
