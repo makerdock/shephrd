@@ -181,6 +181,21 @@ const TOOLS = [
     call: (a) => api('POST', '/projects', a),
   },
   {
+    name: 'start_idea_from_description',
+    // Server: `IDEA_TOOL_HELP` in server/src/ideas/agent.ts says the same.
+    description:
+      "Start a new product idea from a description, when the user describes something they might build that is not a repo yet (\"I have an idea for…\"). Shephrd makes a folder for it in the ideas folder (a fresh git repo with an IDEA.md: name, pitch, and a checklist of PRD, user flows, screens, logo & branding) and starts its own planning agent, which the user talks to on the Ideas page. It is not a Workspace or a Session: do not spawn one for it. Pass the description in the user's words; `name` only when they named it. Returns the idea id, folder and agent pane.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        description: { type: 'string', description: "The idea in the user's words: what it is, who it is for, anything they said about it." },
+        name: { type: 'string', description: 'Its name, only when the user gave one.' },
+      },
+      required: ['description'],
+    },
+    call: (a) => api('POST', '/ideas', { description: a.description, ...(a.name ? { name: a.name } : {}) }),
+  },
+  {
     name: 'report_plan',
     description:
       "Report your Project's plan to the Shephrd dashboard: waves of todos (one per ticket/Worker), pull requests, the root branch and PRD. Call it when the plan is made and whenever a todo or PR changes state. Send the whole current picture each time; omitted lists keep their last value.",

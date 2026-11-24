@@ -1986,10 +1986,12 @@ enum ServerEvent: Decodable, Sendable {
     case standups(workspaceId: String, standups: [Standup])
     /// A Needs-you card appeared for the first time: the Mac posts a notification (`Notifications.swift`).
     case notify(AttentionNotification)
+    /// Every idea, whole, after any of them changed (`Ideas.swift`; `GET /api/ideas` gives the same list on connect).
+    case ideas([Idea])
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request, artifact, standups, notification }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request, artifact, standups, notification, ideas }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -2018,6 +2020,7 @@ enum ServerEvent: Decodable, Sendable {
         case "standups":
             self = .standups(workspaceId: try c.decode(String.self, forKey: .workspaceId), standups: DecodeIssues.list(c, .standups))
         case "notify": self = .notify(try c.decode(AttentionNotification.self, forKey: .notification))
+        case "ideas": self = .ideas(DecodeIssues.list(c, .ideas))
         default: self = .unknown(type)
         }
     }

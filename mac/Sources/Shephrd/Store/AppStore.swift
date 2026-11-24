@@ -395,6 +395,9 @@ final class AppStore {
             standups[wsId] = list.first
         case .notify(let n):
             MacNotifications.shared.post(n)
+        case .ideas:
+            // Shown by the Ideas page (#80); nothing on the Mac reads them yet.
+            break
         case .unknown:
             break
         }
