@@ -216,7 +216,8 @@ struct ArtifactViewer: View {
             .keyboardShortcut("f", modifiers: .command)
             iconButton("square.and.arrow.down", "Save HTML…") { save() }
                 .keyboardShortcut("s", modifiers: .command)
-            iconButton("safari", "Open in Safari") { openInBrowser() }
+            // A browser can't send a remote server's bearer token (it would get a 401), so only for This Mac.
+            if !store.isRemote { iconButton("safari", "Open in Safari") { openInBrowser() } }
             Button("Done") { dismiss() }
                 .keyboardShortcut(.cancelAction)
                 .padding(.leading, 6)

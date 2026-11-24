@@ -9,7 +9,8 @@ import SwiftUI
 ///
 /// Thumbnails are lazy (`.task` on a tile, so only the card on screen loads), decoded off the main thread already
 /// downscaled (`MediaDecode.thumbnail`, 320 px), and cached in `MediaCache` by URL. Local files come from
-/// `GET /api/media` on the localhost server; `https://` media loads directly.
+/// `GET /api/media` on the active server; `https://` media loads directly. On a remote server a video is downloaded
+/// through `APIClient.fetch` first (`RemoteMediaFile`, ChatMediaViews.swift): AVFoundation can't send the token or pin.
 
 /// Decoded thumbnails and full images by URL, and in-flight loads so a URL is fetched once.
 @MainActor
@@ -32,10 +33,13 @@ final class MediaCache {
         if let hit = thumbs.object(forKey: key as NSString) { return hit }
         if let task = loading[key] { return await task.value }
         let video = media.isVideo
+        // A remote server's video, as a temp file AVFoundation can open (a same-origin URL there needs the token).
+        let videoURL = video ? await RemoteMediaFile.shared.local(url, api: api) : nil
         let task = Task.detached(priority: .utility) { () -> NSImage? in
             let cg: CGImage?
             if video {
-                let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+                guard let videoURL else { return nil }
+                let gen = AVAssetImageGenerator(asset: AVURLAsset(url: videoURL))
                 gen.appliesPreferredTrackTransform = true
                 gen.maximumSize = CGSize(width: 320, height: 320)
                 cg = try? await gen.image(at: .zero).image
@@ -188,7 +192,9 @@ struct MediaViewer: View {
         image = nil
         guard let url = store.mediaURL(m) else { return }
         if m.isVideo {
-            let p = AVPlayer(url: url)
+            // Moved on (← / →) while a remote video downloaded: that load's task is cancelled, so don't start it.
+            guard let file = await RemoteMediaFile.shared.local(url, api: store.api), !Task.isCancelled else { return }
+            let p = AVPlayer(url: file)
             p.isMuted = true
             player = p
             p.play()

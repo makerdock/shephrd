@@ -305,14 +305,16 @@ struct MarkdownText: View {
     }
 }
 
-/// A file path as a link: `~/code/x/routes.ts:132`, opening in the chosen editor.
+/// A file path as a link: `~/code/x/routes.ts:132`, opening in the chosen editor. Plain text on a remote server (the
+/// file is on that box).
 struct FileLink: View {
+    @Environment(AppStore.self) private var store: AppStore?
     var path: String
     var line: Int? = nil
     var size: CGFloat = 12
 
     var body: some View {
-        Text(AttributedString(label, attributes: AttributeContainer().link(Links.file(path, line: line))))
+        Text(AttributedString(label, attributes: store?.isRemote == true ? AttributeContainer() : AttributeContainer().link(Links.file(path, line: line))))
             .font(Theme.mono(size))
             .tint(Theme.accent)
             .lineLimit(1)

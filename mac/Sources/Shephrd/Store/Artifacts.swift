@@ -64,7 +64,9 @@ extension AppStore {
     }
 
     /// The artifact's page on the local server, for "Open in Browser" (served there under the same CSP and sandbox).
+    /// Nil on a remote server: a browser can't send its token.
     func artifactBrowserURL(_ a: Artifact) -> URL? {
-        URL(string: api.baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/artifacts/\(a.id)/")
+        guard !isRemote else { return nil }
+        return URL(string: api.baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/artifacts/\(a.id)/")
     }
 }

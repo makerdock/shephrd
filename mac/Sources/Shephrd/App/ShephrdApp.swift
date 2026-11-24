@@ -137,6 +137,7 @@ struct ShephrdApp: App {
 
 /// Settings (⌘,): the editor file links open in, and phone access over the same Wi-Fi.
 struct SettingsView: View {
+    @Environment(AppStore.self) private var store
     @AppStorage("editor") private var editor = Links.Editor.auto.rawValue
 
     var body: some View {
@@ -144,6 +145,10 @@ struct SettingsView: View {
             Form {
                 Picker("Open file links in", selection: $editor) {
                     ForEach(Links.Editor.allCases) { e in Text(e.label).tag(e.rawValue) }
+                }
+                if store.isRemote {
+                    Text("File links open only for This Mac. \(store.serverName)'s files are on that box.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(20)
