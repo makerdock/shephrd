@@ -194,6 +194,7 @@ image URLs under `/api/ideas/:id/files/`), `IdeaBrandOption` (`n` 1-based, `name
 `Idea` (`id` = folder name, `name`, `pitch`, `root`, the four `items`, `done` 0..4, `agentPaneId?`, `brandOptions?`,
 `brandChoice?`, `estimate?`, `graduatedTo?` `{workspaceId, root, at}`, `createdAt`/`updatedAt` ISO), `NewIdeaRequest`
 (`description`, `name?`, `attachments?`), `NewIdeaResult` (`idea`, `agentError?`), `StartIdeaAgentRequest` (`restart?`),
-`StartIdeaAgentResult` (`paneId`, `tabId`, `started`). `ServerEvent` gained `ideas` `{ideas: Idea[]}`. Swift mirrors:
+`StartIdeaAgentResult` (`paneId`, `tabId`, `started`), `GraduateIdeaPreview` (`destination`, `ready`, `reason`) and
+`GraduateIdeaResult` (`idea`, `root`, `workspaceId`, `card`, `error`) for `GET`/`POST /api/ideas/:id/graduate`. `ServerEvent` gained `ideas` `{ideas: Idea[]}`. Swift mirrors:
 `mac/…/Models/Ideas.swift` (same names; `IdeaPaletteColor`, `IdeaGraduation` for the inline objects) and
 `ServerEvent.ideas` in `Wire.swift`, both compiled into `mobile/`. Tests: `mac/Tests/ShephrdTests/IdeaDecodingTests.swift`.

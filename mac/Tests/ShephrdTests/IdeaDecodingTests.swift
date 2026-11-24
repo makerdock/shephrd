@@ -69,4 +69,16 @@ final class IdeaDecodingTests: XCTestCase {
         let body = try JSONEncoder().encode(NewIdeaRequest(description: "A pet sitter app", name: nil, attachments: nil))
         XCTAssertEqual(String(decoding: body, as: UTF8.self), "{\"description\":\"A pet sitter app\"}")
     }
+
+    func testGraduatePreviewAndResult() throws {
+        let preview = try JSONDecoder().decode(GraduateIdeaPreview.self, from: Data(#"{"destination": "/Users/me/Documents/code/plant-pal", "ready": false, "reason": "Only a 4/4 idea graduates; this one is 3/4"}"#.utf8))
+        XCTAssertEqual(preview.destination, "/Users/me/Documents/code/plant-pal")
+        XCTAssertFalse(preview.ready)
+        XCTAssertEqual(preview.reason, "Only a 4/4 idea graduates; this one is 3/4")
+        let json = "{\"idea\": \(Self.sample), \"root\": \"/Users/me/Documents/code/x\", \"workspaceId\": null, \"card\": null, \"error\": \"herdr is down\"}"
+        let r = try JSONDecoder().decode(GraduateIdeaResult.self, from: Data(json.utf8))
+        XCTAssertNil(r.workspaceId)
+        XCTAssertEqual(r.error, "herdr is down")
+        XCTAssertEqual(r.root, "/Users/me/Documents/code/x")
+    }
 }

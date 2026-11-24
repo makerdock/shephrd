@@ -298,8 +298,8 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/composio/connect', '/api/lan/push', '/api/ideas', '/api/ideas/uploads', '/api/ideas/:id/agent', '/api/ideas/:id/messages', '/api/ideas/:id/answer', '/api/ideas/:id/pipeline'],
-      "fifteen writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, a pasted secret an agent asked for, a card's confirmed Merge, a Composio sign-in link (it changes nothing until the user signs in on Composio's page), the calling device's own push settings, and for ideas: a new idea from a description (a new folder in the ideas folder, never a Workspace), an image for it, starting its planning agent, and a message to that agent",
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/composio/connect', '/api/lan/push', '/api/ideas', '/api/ideas/uploads', '/api/ideas/:id/agent', '/api/ideas/:id/messages', '/api/ideas/:id/answer', '/api/ideas/:id/pipeline', '/api/ideas/:id/graduate'],
+      "fifteen writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, a pasted secret an agent asked for, a card's confirmed Merge, a Composio sign-in link (it changes nothing until the user signs in on Composio's page), the calling device's own push settings, and for ideas: a new idea from a description (a new folder in the ideas folder, never a Workspace), an image for it, starting its planning agent, a message to that agent, and graduating a 4/4 idea to a Workspace",
     );
     assert.ok(isAllowed('GET', '/api/sessions/wA:t1/chat'), 'tab ids carry a colon');
     assert.ok(!isAllowed('POST', '/api/sessions/t1/close'), 'closing stays on the Mac');
@@ -389,6 +389,8 @@ describe('LAN listener', () => {
       ['POST', '/api/ideas/my-idea/agent'],
       ['GET', '/api/ideas/my-idea/chat'],
       ['POST', '/api/ideas/my-idea/messages'],
+      ['GET', '/api/ideas/my-idea/graduate'],
+      ['POST', '/api/ideas/my-idea/graduate'],
     ] as const) assert.ok(isAllowed(m, p), `${m} ${p}`);
     for (const [m, p] of [
       ['GET', '/api/ideas/my-idea/files'],
@@ -404,6 +406,8 @@ describe('LAN listener', () => {
       ['GET', '/api/Ideas'],
       ['GET', '/api/ideas/uploads/x'],
       ['POST', '/api/mcp/ideas'],
+      ['POST', '/api/ideas/a/b/graduate'],
+      ['POST', '/api/ideas/my-idea/graduate/x'],
     ] as const) assert.ok(!isAllowed(m, p), `${m} ${p}`);
   });
 

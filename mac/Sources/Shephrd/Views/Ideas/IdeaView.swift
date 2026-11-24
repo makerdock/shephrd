@@ -126,10 +126,106 @@ struct IdeaTitleBlock: View {
     }
 }
 
-/// Reserved for #82 ("Ideas 5/5: Graduate"): the Graduate button on the idea page's title row. Empty until then.
+/// Reserved for #82 ("Ideas 5/5: Graduate"): the Graduate button on the idea page's title row. Enabled at 4/4; it opens
+/// `IdeaGraduateSheet`, which shows where the folder moves and graduates it. Hidden once the idea graduated (the title
+/// block's "Graduated → Workspace" takes over).
 struct IdeaGraduateSlot: View {
     var idea: Idea
-    var body: some View { EmptyView() }
+    @State private var confirming = false
+
+    var body: some View {
+        if idea.graduatedTo?.workspaceId == nil {
+            let ready = idea.done >= 4
+            Button { confirming = true } label: {
+                Label(idea.graduatedTo == nil ? "Graduate" : "Finish graduating", systemImage: "graduationcap")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(!ready)
+            .opacity(ready ? 1 : 0.45)
+            .help(ready ? "Make it a Workspace: its folder moves to its own repo folder" : "Graduates once all four items are done")
+            .sheet(isPresented: $confirming) { IdeaGraduateSheet(idea: idea) }
+        }
+    }
+}
+
+/// Confirm graduating an idea: where its folder moves (from `GET /ideas/:id/graduate`), what happens, then
+/// `POST /ideas/:id/graduate`. On success the new Workspace is selected; the server's `{error}` shows inline.
+struct IdeaGraduateSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    var idea: Idea
+    @State private var preview: GraduateIdeaPreview?
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Graduate \(idea.name)").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("It becomes a Workspace of its own. The folder moves out of your ideas folder (one copy, the repo, from now on), everything is committed on main, and its Workspace agent is briefed with the PRD, flows, screens and brand.")
+                    .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Moves to").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                if let p = preview {
+                    Text(p.destination).font(Theme.mono(12)).foregroundStyle(Theme.text).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let reason = p.reason {
+                        Label(reason, systemImage: "exclamationmark.triangle").font(Theme.font(12)).foregroundStyle(Theme.warning)
+                    }
+                } else if error == nil {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            Text("You'll get a card asking whether to create a private GitHub repo for it; nothing is created until you pick.")
+                .font(Theme.font(12)).foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle").font(Theme.font(12)).foregroundStyle(Theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.buttonStyle(QuietButtonStyle()).keyboardShortcut(.cancelAction)
+                Button { graduate() } label: {
+                    HStack(spacing: 6) {
+                        if busy { ProgressView().controlSize(.mini) }
+                        Text(busy ? "Graduating…" : "Graduate")
+                    }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .keyboardShortcut(.defaultAction)
+                .disabled(busy || preview?.ready != true)
+            }
+        }
+        .padding(24)
+        .frame(width: 480)
+        .task {
+            guard !store.demo else {
+                preview = GraduateIdeaPreview(destination: NSHomeDirectory() + "/Documents/code/\(idea.id)", ready: idea.done >= 4, reason: nil)
+                return
+            }
+            do { preview = try await store.api.graduatePreview(id: idea.id) } catch { self.error = AddWorkspaceSheet.message(error) }
+        }
+    }
+
+    private func graduate() {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        Task {
+            let note = await store.graduateIdea(idea)
+            busy = false
+            // Graduated (the Workspace is selected): a later step's note goes out as a toast; a refusal stays here.
+            if store.ideas.first(where: { $0.id == idea.id })?.graduatedTo != nil {
+                if let note { store.toast = note }
+                dismiss()
+            } else {
+                error = note
+            }
+        }
+    }
 }
 
 // MARK: - Checklist

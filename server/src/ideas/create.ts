@@ -4,7 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { newIdeaMd } from './idea-md.ts';
 import { IdeaError, isInside } from './home.ts';
-import { updateStoredIdea } from './store.ts';
+import { getStoredIdea, updateStoredIdea } from './store.ts';
 
 /**
  * A new idea from a description (`POST /api/ideas`, the MCP tool `start_idea_from_description`): a new folder in the
@@ -110,7 +110,8 @@ export async function createIdea(dir: string, req: { description: string; name: 
   let root = '';
   // A folder that appeared between the free-name check and mkdir: take the next name.
   for (let tries = 0; tries < 5 && !root; tries++) {
-    id = freeSlug(dir, base);
+    // A graduated idea keeps its id (its record in the store, graduate.ts): a new idea never takes it.
+    id = freeSlug(dir, base, (p) => exists(p) || !!getStoredIdea(path.basename(p))?.graduatedTo);
     const p = path.join(dir, id);
     try {
       fs.mkdirSync(p);

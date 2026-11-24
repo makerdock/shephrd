@@ -885,6 +885,35 @@ final class MobileStore {
         }
     }
 
+    /// Where graduating would move the idea (the confirm dialog), or the error text.
+    func graduatePreview(_ id: String) async -> (preview: GraduateIdeaPreview?, error: String?) {
+        guard let client else { return (nil, "Not connected to your Mac.") }
+        do {
+            return (try await client.graduatePreview(id), nil)
+        } catch LanClient.Failure.http(_, let body) {
+            return (nil, Self.serverError(body) ?? (body.isEmpty ? "Couldn't reach the idea." : body))
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    /// Graduates a 4/4 idea (`POST /api/ideas/:id/graduate`) and reloads the list. Returns the error text, or the server's
+    /// note on a step that failed after the move (the idea is graduated either way).
+    func graduateIdea(_ id: String) async -> String? {
+        guard let client else { return "Not connected to your Mac." }
+        do {
+            let r = try await client.graduateIdea(id)
+            guard isCurrent(client) else { return nil }
+            if var list = ideas, let i = list.firstIndex(where: { $0.id == id }) { list[i] = r.idea; ideas = list }
+            await loadIdeas()
+            return r.error
+        } catch LanClient.Failure.http(_, let body) {
+            return Self.serverError(body) ?? (body.isEmpty ? "Couldn't graduate the idea." : body)
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     /// Opens an idea item's artifact in the viewer. Ideas have no Workspace, so it usually isn't in a loaded list: the
     /// viewer then gets a stand-in (`Artifact.forIdea`) for the same id, which loads the page the same way
     /// (`/api/artifacts/:id/`); its quick actions stay empty, since the stand-in's version matches none.

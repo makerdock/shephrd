@@ -117,3 +117,28 @@ export interface StartIdeaAgentResult {
   /** False when it was already running and was left as it is. */
   started: boolean;
 }
+
+/**
+ * `GET /api/ideas/:id/graduate`: what graduating would do, for the confirm sheet. `destination` is the folder the idea
+ * would move to (`~/Documents/code/<slug>`, `-2`… on a collision); `reason` says why it can't graduate yet (not 4/4,
+ * already graduated), null when it can.
+ */
+export interface GraduateIdeaPreview {
+  destination: string;
+  ready: boolean;
+  reason: string | null;
+}
+
+/**
+ * `POST /api/ideas/:id/graduate` (and the MCP tool `graduate_idea`): the idea moved to `root`, a repo with everything
+ * committed, opened as Workspace `workspaceId`, whose Workspace agent got the brief; `card` is the "Create a GitHub
+ * repo?" decision card (`ask:<id>`). The move is done even when a later step failed: `error` says which (herdr down…),
+ * and posting again retries from opening the Workspace.
+ */
+export interface GraduateIdeaResult {
+  idea: Idea;
+  root: string;
+  workspaceId: string | null;
+  card: string | null;
+  error: string | null;
+}

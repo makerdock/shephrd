@@ -51,6 +51,11 @@ export interface StoredIdea {
   brandChoice?: number | null;
   estimate?: IdeaEstimate | null;
   graduatedTo?: Idea['graduatedTo'];
+  /**
+   * The idea as it was when it graduated (graduate.ts), with `root` its new folder: the Ideas list keeps showing it
+   * after its folder left the ideas folder (`IdeasHome.list` / `get`).
+   */
+  graduatedIdea?: Idea | null;
   /** ms; when Shephrd created the idea (absent for one it found). */
   createdAt?: number;
   /** ms; the last change to this row. */

@@ -23,6 +23,16 @@ extension APIClient {
                        body: StartIdeaAgentRequest(restart: restart ? true : nil), timeout: APIClient.slowTimeout)
     }
 
+    /// `GET /ideas/:id/graduate`: where graduating would move the idea, and whether it can now (the confirm sheet).
+    func graduatePreview(id: String) async throws -> GraduateIdeaPreview {
+        try await send(GraduateIdeaPreview.self, "GET", "ideas/\(Self.pathSegment(id))/graduate")
+    }
+
+    /// `POST /ideas/:id/graduate`: moves a 4/4 idea to its own repo folder and opens it as a Workspace (409 otherwise).
+    func graduateIdea(id: String) async throws -> GraduateIdeaResult {
+        try await send(GraduateIdeaResult.self, "POST", "ideas/\(Self.pathSegment(id))/graduate", timeout: APIClient.slowTimeout)
+    }
+
     /// `POST /ideas/uploads`: one image for a new idea, as raw bytes; the same checks and cleaning as a Workspace upload.
     func uploadIdeaImage(data: Data, contentType: String) async throws -> UploadedImage {
         var req = request("POST", "ideas/uploads", timeout: APIClient.slowTimeout)
@@ -169,6 +179,20 @@ extension AppStore {
             let r = try await api.startIdeaAgent(id: idea.id, restart: restart)
             if let i = ideas.firstIndex(where: { $0.id == idea.id }) { ideas[i].agentPaneId = r.paneId }
             return nil
+        } catch {
+            return AddWorkspaceSheet.message(error)
+        }
+    }
+
+    /// "Graduate" (`IdeaGraduateSlot`): the idea becomes a Workspace, which is then selected. Returns the error text, or
+    /// the server's note on a step that failed after the move (the idea is graduated either way).
+    func graduateIdea(_ idea: Idea) async -> String? {
+        if demo { toast = "Graduating \(idea.name) (demo)"; return nil }
+        do {
+            let r = try await api.graduateIdea(id: idea.id)
+            upsertIdea(r.idea)
+            if let ws = r.workspaceId { select(workspace: ws) }
+            return r.error
         } catch {
             return AddWorkspaceSheet.message(error)
         }

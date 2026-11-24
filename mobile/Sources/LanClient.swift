@@ -149,6 +149,16 @@ final class LanClient: @unchecked Sendable {
         try await send(StartIdeaAgentResult.self, "POST", "api/ideas/\(id)/agent", body: StartIdeaAgentRequest(restart: restart ? true : nil), timeout: 45)
     }
 
+    /// `GET /api/ideas/:id/graduate`: where graduating would move the idea, and whether it can now.
+    func graduatePreview(_ id: String) async throws -> GraduateIdeaPreview {
+        try await send(GraduateIdeaPreview.self, "GET", "api/ideas/\(id)/graduate")
+    }
+
+    /// `POST /api/ideas/:id/graduate`: a 4/4 idea becomes a Workspace (its folder moves to its own repo folder).
+    func graduateIdea(_ id: String) async throws -> GraduateIdeaResult {
+        try await send(GraduateIdeaResult.self, "POST", "api/ideas/\(id)/graduate", timeout: 60)
+    }
+
     /// `GET /api/ideas/:id/chat`: its planning agent's chat, one page; 404 when no agent is running.
     func ideaChat(_ id: String, limit: Int, before: String?) async throws -> SessionChat {
         try await send(SessionChat.self, "GET", "api/ideas/\(id)/chat", query: Self.pageQuery(limit, before))

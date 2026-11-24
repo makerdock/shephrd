@@ -407,6 +407,38 @@ approved, `failed` when its agent went away (Retry).
 | POST | `/ideas/:id/answer` `{item, choice, note?}` | Your answer on an idea card → `{ok, item, status, sentTo}`. `item`: `prd` `flows` `screens` `brand`. `choice`: `start`, `approve`, `approve-mockups` (screens), `redirect` (`note` sent to the agent; required for brand), `1`/`2`/`3` (brand pick), `reroll`, `skip` (brand go-ahead), `retry` (a failed run). 400 for an unknown item/choice or a non-string note, 404 for no idea, 409 when the item's state doesn't allow it (out of order, not in review, already running). Also on the LAN. |
 | POST | `/ideas/:id/pipeline` | Starts the first item that isn't done (the brand item opens its go-ahead card) → as `/answer`. 409 when all are done. Also on the LAN. |
 
+### Graduating an idea to a Workspace
+
+`server/src/ideas/graduate.ts`. A 4/4 idea becomes a real Workspace:
+
+1. Its tabs in the `Ideas` herdr workspace (the planning agent, any Codex job: `shephrd_idea` / `shephrd_idea_job`)
+   are closed first — an agent whose cwd moves away breaks.
+2. Everything is committed on `main` as `idea: graduate` (a repo on another branch is refused, 409; with no git
+   identity set the commit is made as `Shephrd`).
+3. The folder is **moved** to `~/Documents/code/<slug>` (`SHEPHRD_PROJECTS_DIR`; a slug of the idea's name, `-2`, `-3`…
+   when the name is taken, a symlink counts as taken; real path inside home; never the ideas folder). `rename`, or
+   across volumes copy, check the copy lists the same files and sizes, and remove the original (a copy that doesn't
+   match is removed and nothing moves). Why move and not copy: the repo is the one source of truth from then on, and
+   the experiments folder keeps only live ideas.
+4. `graduatedTo {workspaceId, root, at}` and the idea as it was (`root` = its new folder, no agent, no media) are kept in
+   the `ideas` table, so `GET /ideas` still lists it as graduated after its folder left (a server restart included), and
+   a new idea never takes its id.
+5. The Workspace opens (`Fleet.openWorkspace`: the checks of `POST /workspaces`; a repo already open is used as it is).
+   The herdr `workspace.created` hook auto-starts its headless Workspace agent; graduation waits for it (≤ 20 s, never a
+   second one), then sends it a brief: where IDEA.md, the PRD, flows, screens, brand files and the chosen brand are
+   (paths, not copies).
+6. A decision card on that Workspace agent's chat: "Create a GitHub repo for <name>?" — `Create private` (recommended) /
+   `Not now`. The pick reaches the Workspace agent as a chat reply; its brief tells it to run `gh api user/orgs` first
+   and only then `gh repo create … --private --source . --push`. Nothing is created without that pick.
+
+Steps 1–4 happen together or not at all. A failure after the move (herdr down) comes back as `error` with
+`workspaceId: null`; posting again picks up at step 5.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/ideas/:id/graduate` | `GraduateIdeaPreview` `{destination, ready, reason}`: where it would move and why it can't yet (not 4/4, already graduated). 404 for no idea. Also on the LAN. |
+| POST | `/ideas/:id/graduate` | Graduates it → `GraduateIdeaResult` `{idea, root, workspaceId, card, error}`. 409 when it isn't 4/4, is already graduated, or isn't on `main`; 404 for no idea. One run per idea at a time. Also on the LAN. The MCP tool `graduate_idea {id}` (plugin and headless Workspace agent) does the same. |
+
 ## Transcripts
 
 `ChatMessage.tools[]` carry `id`, `state` (`pending` → `ok`/`error` once the result is read) and `detail` (`ToolDetail`:

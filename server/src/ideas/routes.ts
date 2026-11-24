@@ -11,6 +11,7 @@ import { MAX_UPLOAD_BYTES, UPLOADS_PER_MINUTE, UPLOAD_TYPES, UploadError, attach
 import { IDEAS_UPLOAD_KEY, newIdea, startIdeaAgent } from './agent.ts';
 import { IdeaError, ideaFile, ideasHome } from './home.ts';
 import { IdeaPipeline, fleetDeps } from './pipeline.ts';
+import { type GraduateDeps, graduateDeps, graduateIdea, previewGraduation } from './graduate.ts';
 
 /**
  * Ideas over HTTP (docs/API.md "Ideas"). Every route is also on the phone's LAN allowlist (lan/app.ts), so ids and paths
@@ -27,6 +28,9 @@ import { IdeaPipeline, fleetDeps } from './pipeline.ts';
  * - The checklist pipeline (pipeline.ts): `POST /ideas/:id/answer` `{item, choice, note?}` answers an idea card,
  *   `POST /ideas/:id/pipeline` starts the first item not done, `GET /attention/ideas` lists the open idea cards. A
  *   message to the idea's agent in the card-reply format answers that card instead.
+ * - Graduation (graduate.ts): `GET /ideas/:id/graduate` → `GraduateIdeaPreview` (where it would move, whether it can),
+ *   `POST /ideas/:id/graduate` → `GraduateIdeaResult` (moves it, opens its Workspace, briefs the Workspace agent, puts
+ *   up the GitHub card). The MCP tool `graduate_idea` posts the same.
  */
 
 function fail(res: Response, err: unknown) {
@@ -51,8 +55,9 @@ const FILE_HEADERS = {
   'Cache-Control': 'no-cache',
 };
 
-export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?: IdeaPipeline } = {}) {
+export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?: IdeaPipeline; graduate?: GraduateDeps } = {}) {
   const r = express.Router();
+  const graduation = opts.graduate ?? graduateDeps(fleet);
   const limiter = new RateLimiter(UPLOADS_PER_MINUTE, 60_000, opts.now);
   // The checklist pipeline over the live fleet: watched every few seconds and on every ideas change.
   const pipeline = opts.pipeline ?? new IdeaPipeline(fleetDeps(fleet));
@@ -200,6 +205,24 @@ export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?:
     try {
       if (!ideasHome.get(String(req.params.id))) return void res.status(404).json({ error: 'No such idea' });
       res.json(await pipeline.startNext(String(req.params.id)));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** Where graduating would move the idea, and whether it can now (the confirm sheet). */
+  r.get('/ideas/:id/graduate', (req, res) => {
+    try {
+      res.json(previewGraduation(graduation, String(req.params.id)));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** Graduate a 4/4 idea to a Workspace → `GraduateIdeaResult` (409 when it isn't 4/4 or already graduated). */
+  r.post('/ideas/:id/graduate', async (req, res) => {
+    try {
+      res.json(await graduateIdea(graduation, String(req.params.id)));
     } catch (err) {
       fail(res, err);
     }
