@@ -79,10 +79,7 @@ private struct ScheduledReminderRow: View {
                         .font(Theme.font(12.5)).foregroundStyle(paused ? Theme.textFaint : Theme.text).lineLimit(1)
                 }
             }
-            .padding(.vertical, 10)
-            .padding(.horizontal, 2)
-            .contentShape(Rectangle())
-            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(hovering ? Theme.ink1 : .clear))
+            .scheduledRowChrome(hovering: hovering)
         }
         .help(r.task)
     }
@@ -161,10 +158,7 @@ private struct ScheduledRoutineRow: View {
                     Text(ScheduleText.next(r.nextAt)).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1)
                 }
             }
-            .padding(.vertical, 10)
-            .padding(.horizontal, 2)
-            .contentShape(Rectangle())
-            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(hovering ? Theme.ink1 : .clear))
+            .scheduledRowChrome(hovering: hovering)
         }
         .help(helpText)
     }
@@ -206,6 +200,21 @@ private struct ScheduledSubtitle: View {
             }
             .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
         }
+    }
+}
+
+/// The padding and hover card both rows share. The content sits `inset` in from the card on each side, so the icons
+/// aren't flush against the card's or the dividers' left edge, and the right-hand time or actions keep the same inset.
+enum ScheduledRowStyle {
+    static let inset: CGFloat = 12
+}
+
+extension View {
+    func scheduledRowChrome(hovering: Bool) -> some View {
+        padding(.vertical, 10)
+            .padding(.horizontal, ScheduledRowStyle.inset)
+            .contentShape(Rectangle())
+            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(hovering ? Theme.ink1 : .clear))
     }
 }
 
