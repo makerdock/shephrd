@@ -13,6 +13,7 @@ import {
   projectFacts,
   readWords,
   reportText,
+  describeFacts,
   workspaceAgentFacts,
 } from './standups.ts';
 
@@ -254,5 +255,48 @@ describe('standups: scoping', () => {
     assert.equal(f.id, 'agent:wA');
     assert.deepEqual(f.requests.map((r) => r.text), ['Build the overview']);
     assert.equal(factsOnly(f).doing, 'Supervising: Build the overview');
+  });
+});
+
+// Built at runtime so the source never holds a token-shaped string (as in redact.test.ts).
+const SECRET = 'gh' + 'p_' + 'Xy7'.repeat(12).slice(0, 36);
+const OAUTH = 'sk-ant-' + 'oat01-' + 'Xy7'.repeat(20).slice(0, 60);
+
+describe('standups: secret redaction (redact.ts)', () => {
+  it('redacts secrets in the gathered facts, so the model never sees them', async () => {
+    const o = {
+      id: 'wA:t1', workspaceId: 'wA', name: 'Deploy', leadPaneId: 'p1', agents: [{ paneId: 'p1', lastActivityAt: T0 }], status: 'working',
+      lastActivityAt: T0, spawned: [], needsYou: true, level: 'project', plan: null,
+    } as unknown as Orchestrator;
+    const f = await projectFacts(
+      o,
+      {
+        repos: new Set(['me/app']),
+        ship: async () => ({ prs: [], prompt: `Run CLAUDE_CODE_OAUTH_TOKEN=${OAUTH} claude -p hi?` }),
+        reports: () => [{ text: `"Deploy" (wA:t1) reports [progress]: pushed with https://${SECRET}@github.com/me/app`, ts: T0 }],
+        activity: () => [{ at: T0, who: 'lead', text: `Bash GITHUB_TOKEN=${SECRET} gh pr create` }],
+        lastMessage: async () => `I used ${SECRET} to push.`,
+      },
+      T0,
+    );
+    const all = JSON.stringify(f) + describeFacts(f);
+    assert.ok(!all.includes(SECRET) && !all.includes(OAUTH), all);
+    assert.ok(all.includes('[redacted]'));
+  });
+
+  it('a secret the model (or an old cache row) writes never leaves in a card', async () => {
+    const ws = wsId();
+    const s = new Standups({ summarize: async () => ({ done: [`Rotated ${SECRET}`], doing: `export OPENAI_API_KEY=sk-${'Ab9'.repeat(16)}`, blocked: `token ${OAUTH}` }) });
+    const emitted: Standup[][] = [];
+    const s2 = new Standups({ summarize: async () => ({ done: [], doing: `pushing with ${SECRET}`, blocked: null }), emit: (_w, list) => emitted.push(list) });
+    const r = await s.forWorkspace(ws, [facts(ws, '1')]);
+    await s2.forWorkspace(wsId(), [], {});
+    const ws2 = wsId();
+    await s2.forWorkspace(ws2, [facts(ws2, '1')]);
+    await new Promise((res) => setTimeout(res, 20));
+    assert.equal(emitted.length, 1, 'the SSE event went out');
+    const out = JSON.stringify(r.standups) + JSON.stringify(emitted);
+    assert.ok(!out.includes(SECRET) && !out.includes(OAUTH) && !out.includes('Ab9Ab9Ab9'), out);
+    assert.equal(r.standups[0]!.source, 'model');
   });
 });

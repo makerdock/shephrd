@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { AttentionPr, Orchestrator, RequestRecord, Standup, StandupPr, WorkspaceAgentState } from '@shephrd/shared';
+import { redact, redactDeep } from '../redact.ts';
 import { db } from '../store/db.ts';
 import { askHaiku } from './cheap-model.ts';
 import { redactForeignPrs } from './health.ts';
@@ -25,6 +26,9 @@ import { refWorkspace, scopePrs } from './scope.ts';
  * - Scoped: a Workspace's cards are built only from its own agents (a fact whose ref is another Workspace's is
  *   dropped), PRs outside its repo are dropped, and other repos' PR links in text (facts and model output) are
  *   redacted (`health.ts` `redactForeignPrs`).
+ * - Secrets (`redact.ts`): every text fact is redacted as it is gathered, the model's prompt is redacted again
+ *   (`describeFacts`), and every card served (`forWorkspace`, so the route and the SSE event) goes through
+ *   `redactDeep`, the same as the router's JSON bodies and the SSE frames.
  *
  * Importable without herdr or the Agent SDK (tests): facts and the summariser are injected; `askHaiku` loads the SDK
  * only when it runs.
@@ -120,7 +124,7 @@ export interface ProjectSources {
 /** Everything a Project/Session's standup reads. */
 export async function projectFacts(o: Orchestrator, src: ProjectSources, now = Date.now()): Promise<StandupFacts> {
   const since = now - WINDOW_MS;
-  const redact = (s: string) => redactForeignPrs(s, src.repos);
+  const clean = (s: string) => redact(redactForeignPrs(s, src.repos));
   const ship = await src.ship(o).catch(() => ({ prs: [] as AttentionPr[], prompt: null }));
   const lead = o.agents.find((a) => a.paneId === o.leadPaneId);
   const raw = lead ? await src.lastMessage(o.leadPaneId).catch(() => null) : null;
@@ -131,24 +135,24 @@ export async function projectFacts(o: Orchestrator, src: ProjectSources, now = D
     workspaceId: o.workspaceId,
     kind: 'project',
     orchestratorId: o.id,
-    name: o.name,
-    branch: o.session?.branch ?? null,
+    name: clean(o.name),
+    branch: o.session?.branch ? clean(o.session.branch) : null,
     status: o.status,
     needsYou: o.needsYou,
-    prompt: ship.prompt ? redact(ship.prompt) : null,
+    prompt: ship.prompt ? clean(ship.prompt) : null,
     stillRunning: stillRunning(o),
     plan: o.plan ? `"${o.plan.title}" ${o.plan.status}, ${merged.length}/${todos.length} todos merged` : null,
     doneTodos: merged
       .filter((t) => (t.completedAt ?? 0) >= since)
-      .map((t) => ({ title: redact(t.title), at: t.completedAt ?? 0 }))
+      .map((t) => ({ title: clean(t.title), at: t.completedAt ?? 0 }))
       .sort((a, b) => b.at - a.at),
-    runningTodos: todos.filter((t) => t.status === 'running' || t.status === 'review').map((t) => redact(`${t.title}${t.detail ? ` (${t.detail})` : ''}`)),
-    blockedTodos: todos.filter((t) => t.status === 'blocked' || t.status === 'failed').map((t) => redact(`${t.title}${t.detail ? ` (${t.detail})` : ''}`)),
+    runningTodos: todos.filter((t) => t.status === 'running' || t.status === 'review').map((t) => clean(`${t.title}${t.detail ? ` (${t.detail})` : ''}`)),
+    blockedTodos: todos.filter((t) => t.status === 'blocked' || t.status === 'failed').map((t) => clean(`${t.title}${t.detail ? ` (${t.detail})` : ''}`)),
     prs: scopePrs(ship.prs, src.repos).map(toPr),
-    reports: src.reports(o.id, o.workspaceId, since).map((r) => ({ text: redact(reportText(r.text)), at: r.ts })),
+    reports: src.reports(o.id, o.workspaceId, since).map((r) => ({ text: clean(reportText(r.text)), at: r.ts })),
     requests: [],
-    activity: src.activity(o.id, WINDOW_MS).slice(-12).map((l) => `${l.who}: ${redact(l.text)}`),
-    lastReply: raw ? redact(tail(raw)) : null,
+    activity: src.activity(o.id, WINDOW_MS).slice(-12).map((l) => `${l.who}: ${clean(l.text)}`),
+    lastReply: raw ? clean(tail(raw)) : null,
     lastActiveAt: Math.max(o.lastActivityAt, lead?.lastActivityAt ?? 0),
   };
 }
@@ -167,7 +171,7 @@ export const workspaceAgentActive = (a: WorkspaceAgentState) => a.status !== 'of
 /** Everything the Workspace agent's standup reads. */
 export async function workspaceAgentFacts(a: WorkspaceAgentState, src: WorkspaceAgentSources, now = Date.now()): Promise<StandupFacts> {
   const since = now - WINDOW_MS;
-  const redact = (s: string) => redactForeignPrs(s, src.repos);
+  const clean = (s: string) => redact(redactForeignPrs(s, src.repos));
   const reqs = src.requests(a.workspaceId).filter((r) => r.workspaceId === a.workspaceId && r.updatedAt >= since);
   const raw = await src.lastReply(a.workspaceId).catch(() => null);
   const prs = reqs.flatMap((r) => r.prs).filter((p, i, all) => all.findIndex((q) => q.url === p.url) === i);
@@ -180,7 +184,7 @@ export async function workspaceAgentFacts(a: WorkspaceAgentState, src: Workspace
     branch: null,
     status: a.status,
     needsYou: !!a.approval || a.status === 'waiting',
-    prompt: a.approval ? redact(a.approval.question) : null,
+    prompt: a.approval ? clean(a.approval.question) : null,
     stillRunning: a.status === 'working' ? 'working on a turn' : a.queued ? `${a.queued} reports queued for its next turn` : null,
     plan: null,
     doneTodos: [],
@@ -192,9 +196,9 @@ export async function workspaceAgentFacts(a: WorkspaceAgentState, src: Workspace
       src.repos,
     ).map((p) => ({ url: p.url, number: p.number, state: p.state, checks: null })),
     reports: [],
-    requests: reqs.sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 8).map((r) => ({ text: redact(clip(oneLine(r.text), 160)), status: r.status })),
+    requests: reqs.sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 8).map((r) => ({ text: clean(clip(oneLine(r.text), 160)), status: r.status })),
     activity: [],
-    lastReply: raw ? redact(tail(raw)) : null,
+    lastReply: raw ? clean(tail(raw)) : null,
     lastActiveAt: a.lastActivityAt,
   };
 }
@@ -222,6 +226,10 @@ export function fingerprint(f: StandupFacts): string {
 
 /** The facts as the model reads them. */
 export function describeFacts(f: StandupFacts): string {
+  return redact(describeFactsRaw(f));
+}
+
+function describeFactsRaw(f: StandupFacts): string {
   const prs = f.prs.map((p) => `#${p.number ?? p.url} ${p.state}${p.checks ? `, checks ${p.checks}` : ''}`);
   return [
     f.kind === 'workspace'
@@ -414,12 +422,13 @@ export class Standups {
   }
 
   /** The cards as the cache has them now (facts-only for an agent with no row yet). */
-  private cards(facts: StandupFacts[], redact: (s: string) => string): Standup[] {
+  private cards(facts: StandupFacts[], foreign: (s: string) => string): Standup[] {
     return facts.map((f) => {
       const row = readRow(f.id);
       const words = row && row.workspaceId === f.workspaceId ? row.words : factsOnly(f);
-      const clean = { done: words.done.map(redact), doing: redact(words.doing), blocked: words.blocked ? redact(words.blocked) : null };
-      return row && row.workspaceId === f.workspaceId ? card(f, clean, row.source, row.generatedAt) : card(f, clean, 'facts', this.now());
+      const clean = { done: words.done.map(foreign), doing: foreign(words.doing), blocked: words.blocked ? foreign(words.blocked) : null };
+      // Secrets never leave in a card, whatever the cache or the model wrote (redact.ts).
+      return redactDeep(row && row.workspaceId === f.workspaceId ? card(f, clean, row.source, row.generatedAt) : card(f, clean, 'facts', this.now()));
     });
   }
 
@@ -430,7 +439,7 @@ export class Standups {
    */
   async forWorkspace(workspaceId: string, all: StandupFacts[], opts: { budgetMs?: number; repos?: ReadonlySet<string> } = {}): Promise<StandupResult> {
     const facts = all.filter((f) => ownFact(f, workspaceId));
-    const redact = (s: string) => (opts.repos ? redactForeignPrs(s, opts.repos) : s);
+    const foreign = (s: string) => (opts.repos ? redactForeignPrs(s, opts.repos) : s);
     const now = this.now();
     const pending: Promise<void>[] = [];
     for (const f of facts) {
@@ -450,11 +459,11 @@ export class Standups {
     if (pending.length) {
       const all = Promise.all(pending);
       // Every client (the Mac and the phone) gets the new words once they're written, not only the one that asked.
-      void all.then(() => this.deps.emit?.(workspaceId, this.cards(facts, redact).sort(byPriority)));
+      void all.then(() => this.deps.emit?.(workspaceId, this.cards(facts, foreign).sort(byPriority)));
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([all, new Promise<void>((r) => (timer = setTimeout(r, opts.budgetMs ?? 8000)))]);
       clearTimeout(timer);
     }
-    return { standups: this.cards(facts, redact).sort(byPriority), modelCalls: pending.length };
+    return { standups: this.cards(facts, foreign).sort(byPriority), modelCalls: pending.length };
   }
 }
