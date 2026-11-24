@@ -51,6 +51,8 @@ targets:
         NSLocalNetworkUsageDescription: Shephrd connects to the Shephrd app on your Mac over this Wi-Fi.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        # Only standard TLS (URLSession), which is exempt: TestFlight and App Store uploads skip the export-compliance question.
+        ITSAppUsesNonExemptEncryption: false
         # The Mac's pairing QR code is a shephrd-mobile://pair?url=…&code=…&fp=… link: the camera opens the app with it.
         CFBundleURLTypes:
           - CFBundleURLName: app.shephrd.mobile.pair
