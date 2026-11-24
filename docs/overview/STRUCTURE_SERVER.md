@@ -321,7 +321,7 @@ POST /ideas/:id/answer · /attention/outcome (idea:…) · card-reply chat ─�
 | `src/ideas/fixes.test.ts` | #96 over a fake herdr (a Unix socket speaking herdr's JSON lines, `HERDR_SOCKET_PATH` set before `config` loads): `POST /ideas` starts the PRD in the agent's first message, Codex's trust and hook-review screens answered only on the idea's own panes, the hidden Ideas workspace through a real `Fleet.sync` and the audit, note ideas (jot, list, edit, delete refusing folders, start), and the brand/mockup prompts. |
 | `src/ideas/estimate.ts` | `codexBilling(codexHome)` (`auth_mode: chatgpt` → `chatgpt-plan`, else `api-key`), `estimate({logos, screens}, billing)`, `estimateLine` ("3 images · ~3 min · ChatGPT plan quota"), `duration`, `LOGO_OPTIONS`, `SECONDS_PER_IMAGE`, `USD_PER_IMAGE_API`. |
 | `src/ideas/pipeline.test.ts` | Fake agents and a temp ideas folder: 0/4 → 4/4 through the cards, redirect, approve + mockups, brand go-ahead / pick / re-roll / redirect, skip-already-done, the agent writing on its own, order and state 409s, failed + retry, restart resume, `/attention/outcome` and card replies, the routes, SCREENS.md parsing, the estimate, PNG checks, prompts, and commits on `main` only. |
-| `src/ideas/ideas.test.ts` | The agent-written IDEA.md fixture (PRD done → `done: 1`), Shephrd's format, unsafe paths, byte-for-byte write-back (CRLF, missing items), the folder scan (unrelated folders, dot folders, symlinked ideas), stored state vs IDEA.md, live `ideas` events, the home check, file hardening, slugs and collisions, creation (git repo with no commit, brief, attachments, symlink escape), the brief, the Ideas workspace stamps and the audit, and the routes. |
+| `src/ideas/ideas.test.ts` | The agent-written IDEA.md fixture (PRD done → `done: 1`), Shephrd's format, unsafe paths, byte-for-byte write-back (CRLF, missing items), the folder scan (unrelated folders, dot folders, symlinked ideas), stored state vs IDEA.md, live `ideas` events, the home check, file hardening, slugs and collisions, creation (git repo with no commit, brief, attachments, symlink escape), the brief, the Ideas workspace stamps and the audit, and the routes. Own temp `SHEPHRD_DATA_DIR` (set before its dynamic imports), so other files' stored ideas and notes never reach its `GET /ideas`. |
 
 Elsewhere: `herdr/model.ts` `ROLE_TOKEN` / `IDEAS_ROLE` / `IDEA_TOKEN`, `ideasWorkspaceIds(snap)`, `ideaAgentPanes(snap)`;
 `fleet.ts` drops those workspaces from `state` and keeps their agents in `ideaAgents` (readable by pane, never in
@@ -629,7 +629,9 @@ are typechecked by `npm run lint` along with the rest of `src`.
 
 - Put new herdr calls in `herdr/client.ts` as typed helpers. Don't call `request()` from routes.
 - Tests: `npm test` runs `node --test` over `src/**/*.test.ts`. Keep tested logic pure (no `store/db.ts` import), or set
-  `SHEPHRD_DATA_DIR` to a temp folder before importing the module dynamically (see `close-git.test.ts`).
+  `SHEPHRD_DATA_DIR` to a temp folder before importing the module dynamically (see `close-git.test.ts`). `npm test` gives
+  every file the same data dir, so a test that reads a whole table back (e.g. `ideasHome.list()`) needs its own one, or
+  rows other files wrote leak in (`ideas.test.ts`).
 - Types that cross the wire belong in `packages/shared`.
 - Tests are `*.test.ts` next to the code, on `node:test` + `node:assert` (no test dependency). Run `npm test`. The script sets
   `SHEPHRD_DATA_DIR` to a temp dir because `store/db.ts` opens `<dataDir>/shephrd.db` at import time; never run a test
