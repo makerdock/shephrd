@@ -413,6 +413,12 @@ export type ChannelContent =
   | { mode: 'transcript'; sessionId: string; messages: ChatMessage[]; page?: TranscriptPage }
   | { mode: 'terminal'; text: string };
 
+/**
+ * `GET /sessions/:id/chat` (also on the LAN): a live Session's Lead chat, paged like `/agents/:paneId/content`. Follow
+ * SSE `messages` for `paneId` to keep it live. `POST /sessions/:id/messages` `{text}` sends to the same agent.
+ */
+export type SessionChat = ChannelContent & { paneId: string };
+
 // ---- Tabs: new and closed from the app ------------------------------------------
 
 /** The harnesses a new tab can start. */

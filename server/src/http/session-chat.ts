@@ -1,0 +1,83 @@
+import express, { type Response } from 'express';
+import type { ChannelContent, Orchestrator, SessionChat } from '@shephrd/shared';
+import type { Fleet } from '../fleet.ts';
+import { HerdrError, promptAgent } from '../herdr/client.ts';
+import { addPost } from '../feed/store.ts';
+import { pageOf, pageQuery } from '../transcripts/page.ts';
+import { closedContent } from '../workspace-agent/archive.ts';
+import { markActed } from '../workspace-agent/phase.ts';
+
+/**
+ * A Session's own chat, for the todo list's "open the Session" on the Mac and the iPhone: read its Lead agent's
+ * transcript, message it, and read a closed one's transcript. Scoped to a Session or Project tab's Lead pane (never a
+ * Worker, a raw pane id or the Workspace agent's tab), so the LAN can allow these without `/agents/:paneId/*`.
+ */
+
+function fail(res: Response, err: unknown) {
+  const status = err instanceof HerdrError && err.code === 'socket' ? 503 : 500;
+  res.status(status).json({ error: (err as Error).message });
+}
+
+/** A live Session or Project tab by id; the Workspace agent's own tab is not one. */
+function sessionTab(fleet: Fleet, id: string): Orchestrator | undefined {
+  return fleet.orchestrators().find((o) => o.id === id && o.level !== 'workspace');
+}
+
+/** Types `text` into an Orchestrator's Lead agent and logs it in the Group chat as yours (`/orchestrators/:id/message`). */
+export async function messageLead(fleet: Fleet, o: Orchestrator, text: string): Promise<void> {
+  await promptAgent(o.leadPaneId, text);
+  markActed(o.id);
+  const post = addPost({ workspaceId: o.workspaceId, kind: 'message', paneId: o.leadPaneId, orchestratorId: o.id, author: 'You', role: 'you', text, detail: null });
+  fleet.emit('event', { type: 'feed', post });
+}
+
+/** `?limit=&before=` applied to a transcript; a terminal screen is returned as is. */
+function paged(content: ChannelContent, query: Record<string, unknown>): ChannelContent {
+  const page = pageQuery(query);
+  return page && content.mode === 'transcript' ? { ...content, ...pageOf(content.messages, page) } : content;
+}
+
+export function sessionChatRouter(fleet: Fleet) {
+  const r = express.Router();
+
+  /** `SessionChat`: the Lead's transcript (paged like `/agents/:paneId/content`); live through `messages` for `paneId`. */
+  r.get('/sessions/:id/chat', async (req, res) => {
+    const o = sessionTab(fleet, req.params.id);
+    if (!o) return void res.status(404).json({ error: 'Session not found' });
+    try {
+      const content = await fleet.content(o.leadPaneId);
+      if (!content) return void res.status(404).json({ error: 'agent not found' });
+      const body: SessionChat = { paneId: o.leadPaneId, ...paged(content, req.query) };
+      res.json(body);
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** `{text}` → `{ok}`: a message to the Session's Lead agent, as the Mac's composer sends it. */
+  r.post('/sessions/:id/messages', async (req, res) => {
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!text) return void res.status(400).json({ error: 'text is required' });
+    const o = sessionTab(fleet, req.params.id);
+    if (!o) return void res.status(404).json({ error: 'Session not found' });
+    try {
+      await messageLead(fleet, o, text);
+      res.json({ ok: true });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** A closed Session's transcript, read-only (`ChannelContent`, paged). 404 for an unknown id or no transcript on disk. */
+  r.get('/closed-sessions/:id/content', async (req, res) => {
+    try {
+      const content = await closedContent(req.params.id);
+      if (!content) return void res.status(404).json({ error: 'No transcript for this closed Session' });
+      res.json(paged(content, req.query));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  return r;
+}

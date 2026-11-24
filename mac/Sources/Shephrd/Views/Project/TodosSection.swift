@@ -29,7 +29,7 @@ struct TodosSection: View {
                 Rectangle().fill(Theme.lineFaint).frame(height: 1)
                 if open {
                     ForEach(wave.todos) { todo in
-                        TodoRow(todo: todo)
+                        TodoRow(todo: todo, highlighted: todo.id == highlighted)
                         Rectangle().fill(Theme.lineFaint).frame(height: 1).padding(.leading, 20)
                     }
                 }
@@ -37,8 +37,11 @@ struct TodosSection: View {
         }
     }
 
+    /// The todo this Session was opened from in the todo list (`AppStore.highlightedTodo`).
+    private var highlighted: String? { store.highlightedTodo[plan.orchestratorId] }
+
     private func isOpen(_ wave: Wave) -> Bool {
-        let defaultOpen = wave.status != .merged
+        let defaultOpen = wave.status != .merged || wave.todos.contains { $0.id == highlighted }
         return toggled.contains(wave.n) ? !defaultOpen : defaultOpen
     }
 }
@@ -99,6 +102,8 @@ struct WaveRow: View {
 struct TodoRow: View {
     @Environment(AppStore.self) private var store
     var todo: Todo
+    /// The todo the Session was opened from (todo list): tinted so it is found at a glance.
+    var highlighted = false
 
     var body: some View {
         // Sized for a ~360–420 pt column: title and a secondary line ("detail · assignee", or "Unassigned") on the
@@ -139,6 +144,7 @@ struct TodoRow: View {
             .fixedSize()
         }
         .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(highlighted ? Theme.ink2 : .clear))
         .contentShape(Rectangle())
         .onTapGesture {
             // A todo with a Worker links to that Worker's transcript.

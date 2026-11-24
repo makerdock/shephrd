@@ -94,6 +94,25 @@ final class LanClient: @unchecked Sendable {
         _ = try await send(Ok.self, "POST", "api/workspaces/\(workspaceId)/agent/messages", body: ["text": text])
     }
 
+    /// `GET /api/sessions/:id/chat`: a live Session's Lead chat, one page (`SessionChat`: its pane id, content, page).
+    func sessionChat(_ tabId: String, limit: Int, before: String?) async throws -> SessionChat {
+        try await send(SessionChat.self, "GET", "api/sessions/\(tabId)/chat", query: Self.pageQuery(limit, before))
+    }
+
+    /// `POST /api/sessions/:id/messages`: a message to the Session's Lead agent.
+    func sendToSession(_ tabId: String, text: String) async throws {
+        _ = try await send(Ok.self, "POST", "api/sessions/\(tabId)/messages", body: ["text": text])
+    }
+
+    /// `GET /api/closed-sessions/:id/content`: a closed Session's transcript, read-only, one page.
+    func closedContent(_ closedId: String, limit: Int, before: String?) async throws -> PagedChannel {
+        try await send(PagedChannel.self, "GET", "api/closed-sessions/\(closedId)/content", query: Self.pageQuery(limit, before))
+    }
+
+    private static func pageQuery(_ limit: Int, _ before: String?) -> [URLQueryItem] {
+        [URLQueryItem(name: "limit", value: String(limit))] + (before.map { [URLQueryItem(name: "before", value: $0)] } ?? [])
+    }
+
     func plan(_ orchestratorId: String) async throws -> ProjectPlan {
         try await send(ProjectPlan.self, "GET", "api/orchestrators/\(orchestratorId)/plan")
     }
@@ -196,6 +215,17 @@ final class LanClient: @unchecked Sendable {
     }
 
     private struct Ok: Decodable {}
+
+    /// A `ChannelContent` with the page it is (`?limit=`), as `/closed-sessions/:id/content` sends it.
+    struct PagedChannel: Decodable {
+        var content: ChannelContent
+        var page: TranscriptPage?
+        init(from decoder: Decoder) throws {
+            content = try ChannelContent(from: decoder)
+            page = try? decoder.container(keyedBy: Keys.self).decodeIfPresent(TranscriptPage.self, forKey: .page)
+        }
+        private enum Keys: String, CodingKey { case page }
+    }
 
     private struct Box: Encodable {
         let value: Encodable

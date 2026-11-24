@@ -39,6 +39,8 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | GET | `/workspaces/known` | `KnownWorkspaces` `{known: KnownWorkspace[], home}`: repos a Workspace agent has run in (`workspace_agents`), newest first, that have no Workspace open now and still pass the checks below. `KnownWorkspace` = `{root, name, lastSeenAt}`. Also on the LAN. |
 | POST | `/workspaces` `{root}` | `OpenWorkspaceRequest` → `OpenWorkspaceResult` `{workspaceId, root}`: opens a herdr workspace (`workspace.create`, unfocused, labelled with the folder name) on an **existing** git repo and returns once it is in `state`. `root` is absolute or `~/…`. Refused with `{error}`: 400 not a path, relative, or containing `..` (checked before `~` is expanded); 403 outside home after resolving symlinks (home itself too); 404 no such folder; 422 not a git repo or a linked worktree (`.git` is a file); 409 already open (`workspaceId` of the open one) or being opened. Never clones or creates. The herdr plugin's `workspace.created` hook then starts its Workspace agent as for any new workspace. Code: `server/src/workspaces/open.ts`. Also on the LAN. |
 | POST | `/orchestrators/:id/message` `{text}` | Message to an Orchestrator's Lead agent. |
+| GET | `/sessions/:id/chat` | `SessionChat` (`ChannelContent & {paneId}`): a live Session or Project tab's Lead chat, paged like `/agents/:paneId/content` (`?limit=&before=`). Follow SSE `messages` for `paneId`. 404 for an unknown tab or the Workspace agent's. Also on the LAN. Code: `server/src/http/session-chat.ts`. |
+| POST | `/sessions/:id/messages` `{text}` | `{ok}`: a message to that tab's Lead agent, as `/orchestrators/:id/message` sends it (logged in the Group chat as yours). Only a Session or Project tab (404 for the Workspace agent's); 400 for empty text. Also on the LAN. |
 | GET | `/orchestrators/:id/plan` | `ProjectPlan`, 404 before the agent first reports. |
 | GET | `/orchestrators/:id/workers` | `WorkerContent[]`: every Worker of the Project with its transcript. |
 | POST | `/orchestrators/:id/close` `{force?}` | `CloseResult`. |
@@ -273,6 +275,7 @@ Closing never asks and never loses work. Before anything is closed, `closeSessio
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/api/workspaces/:id/closed-sessions?limit=` | | `ClosedSession[]` |
+| GET | `/api/closed-sessions/:id/content?limit=&before=` | | `ChannelContent`, read-only: its agent's own transcript (it outlives the tab and the worktree), paged as above. 404 for an unknown id, no agent session id, or a harness with no transcript (OpenCode is read by its session id only). Also on the LAN. The apps open it when you tap a closed todo. |
 | POST | `/api/closed-sessions/:id/reopen` | | `{ ok, tabId, paneId, resumed }`. Opens a new tab in the same folder, re-adding the worktree from its branch if needed, and runs `claude --resume <id>` / `opencode --session <id>`. |
 
 The Workspace agent's tools are `close_session` (no approval) and `reopen_session`. Its context lists "Recently closed".
@@ -457,6 +460,9 @@ and reports `tls: false`.
 | GET | `/api/workspaces/:id/agent` | Workspace agent state + chat |
 | POST | `/api/workspaces/:id/agent/messages` `{text}` | Message to the Workspace agent |
 | GET | `/api/orchestrators/:id/plan` | `ProjectPlan` |
+| GET | `/api/sessions/:id/chat` | A live Session's Lead chat (`SessionChat`), the iPhone's Session page |
+| POST | `/api/sessions/:id/messages` `{text}` | Message to that Session's Lead agent (a Session or Project tab only, never the Workspace agent's tab, a Worker or a raw pane) |
+| GET | `/api/closed-sessions/:id/content` | A closed Session's transcript, read-only. Reopening it is not on the LAN: the phone asks the Workspace agent |
 | GET | `/api/workspaces/:id/logo` | The Workspace's logo PNG (the row icon in the phone's Workspace list) |
 | GET | `/api/artifacts?workspace=` | `Artifact[]` |
 | GET | `/api/artifacts/:id` and `/api/artifacts/:id/<file>` | An artifact's page and files, under its CSP. The file part is plain segments only: no `.`/`..`, no dotfile, no encoded `.`, `/` or `\` (else 404 before the API). |
@@ -469,9 +475,11 @@ and reports `tls: false`.
 | GET | `/api/media?path=` | A local image or video, under the same rule as on localhost (data dir, `/tmp/claude-*`, or an image under the worktree and screenshot roots). Read-only. |
 | GET | `/api/standups[?workspaceId=]` | The agents' standups (`Standup[]`, the Overview page). Read-only; live through the SSE `standups` event. |
 
-The four writes are a message to the Workspace agent, opening a Workspace on a repo that already exists under the
-Mac user's home, a decision on a delivered outcome (which passes the user's note to its Session, as a chat message
-would), and the calling device's own push settings. Not on the LAN: closing, merging, discarding, spawning Sessions, typing into agents, keys, approvals, the
+The five writes are a message to the Workspace agent, a message to a Session's Lead agent (approved by the user for the
+todo list's Session page; scoped to a Session or Project tab's Lead pane), opening a Workspace on a repo that already
+exists under the Mac user's home, a decision on a delivered outcome (which passes the user's note to its Session, as a
+chat message would), and the calling device's own push settings. Not on the LAN: closing, merging, discarding, spawning
+or reopening Sessions, typing into any other pane (`/agents/:paneId/*`, `/orchestrators/:id/message`), keys, approvals, the
 playbook, the PA, MCP routes (publishing artifacts included), and every `/api/lan` management route below.
 
 **Pairing.** `POST /lan/pair` `LanPairRequest` `{code, deviceName}` → `LanPairResponse` `{token, deviceId, expiresAt}`; a

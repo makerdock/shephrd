@@ -47,6 +47,7 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * view the QA media on cards and in chat (`/api/media`, read-only: image and video files under the data dir or a
  * `/tmp/claude-*` scratch dir, and images under the Session worktree and screenshot roots), and decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
  * Register this device's APNs token and mute its pushes (`/lan/push`: answered here, about the calling device only).
+ * Read and message a Session's own Lead agent (its chat, opened from the todo list), and read a closed one's transcript.
  * Nothing here merges, discards or spawns: the feed's Merge, Dismiss and Answer stay on the Mac. (An approved plan or a
  * finished ops task then closes the way any delivered Session does: reversibly, never with unsaved work.)
  */
@@ -56,6 +57,12 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/workspaces/:id/agent'),
   route('POST', '/api/workspaces/:id/agent/messages'),
   route('GET', '/api/orchestrators/:id/plan'),
+  // A Session's own chat (tapping a todo): its Lead's transcript and a message to it, scoped to a Session/Project tab's
+  // Lead pane (session-chat.ts): no raw pane id, Worker, close or keys. A closed Session's transcript is read-only;
+  // reopening one stays a request to the Workspace agent.
+  route('GET', '/api/sessions/:id/chat'),
+  route('POST', '/api/sessions/:id/messages'),
+  route('GET', '/api/closed-sessions/:id/content'),
   route('GET', '/api/workspaces/:id/logo'),
   // HTML artifacts: the list and the pages (served under ARTIFACT_CSP; the phone's viewer adds the token natively).
   route('GET', '/api/artifacts'),

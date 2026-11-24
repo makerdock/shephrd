@@ -43,9 +43,12 @@ extension APIClient {
         return out.output ?? out.error ?? "Merged"
     }
 
-    /// Reopen a closed Project or Session: a new tab, same folder, same agent conversation.
-    func reopenClosed(id: String) async throws {
-        try await raw("POST", "closed-sessions/\(id)/reopen", timeout: APIClient.slowTimeout)
+    /// Reopen a closed Project or Session: a new tab, same folder, same agent conversation. Returns the new tab's id.
+    @discardableResult
+    func reopenClosed(id: String) async throws -> String? {
+        struct Out: Decodable { var tabId: String? }
+        let data = try await raw("POST", "closed-sessions/\(id)/reopen", timeout: APIClient.slowTimeout)
+        return (try? JSONDecoder().decode(Out.self, from: data))?.tabId
     }
 
     func requests(_ workspaceId: String) async throws -> [RequestRecord] {
