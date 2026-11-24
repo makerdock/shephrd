@@ -21,7 +21,9 @@ struct ChatView: View {
     /// Showing (about) the newest message. Off once you scroll up: the ↓ button shows and new messages stop pulling
     /// the transcript down.
     @State private var bottom = ScrollBottomState()
-    private var atBottom: Bool { bottom.atBottom() }
+    /// Following the newest message (ScrollBottom.swift): off from your first scroll up, even mid-reply, until you scroll
+    /// back to the end, tap ↓ or send.
+    private var atBottom: Bool { bottom.following }
     /// How many messages there were when you scrolled up, for the ↓ button's count of new ones.
     @State private var countWhenLeft: Int?
     /// Images attached in the composer and their uploads (Attachments.swift).
@@ -127,6 +129,8 @@ struct ChatView: View {
             }
             .scrollPosition(id: $scrollAnchor)
             .measuresScrollViewport($bottom)
+            // While following, a streaming reply growing the content keeps the end in view; scrolled up, nothing moves.
+            .followsScrollBottom($bottom)
             .background(Theme.bg)
             // Scrolled up: a round ↓ over the bottom of the transcript (above the composer) with the count of new
             // messages; tap it to go to the newest.
@@ -150,10 +154,22 @@ struct ChatView: View {
             // A new message follows you down only when you're at the bottom (or it's your own); scrolled up, it's
             // counted on the ↓ button instead of pulling you away from what you're reading.
             .onChange(of: shown.last?.id) {
-                if atBottom || shown.last?.role == .user { proxy.scrollTo("bottom", anchor: .bottom) }
+                if shown.last?.role == .user { bottom.follow() }
+                if atBottom {
+                    // Following: no row to hold in place (`scrollPosition(id:)` keeps the row it holds where it is as
+                    // the content grows, which pinned the chat part-way up mid-reply), so the end stays in view.
+                    scrollAnchor = nil
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
             }
-            .onChange(of: pending.count) { proxy.scrollTo("bottom", anchor: .bottom) }
+            // Sending jumps to the end and follows again; your message's echo arriving moves nothing once you've
+            // scrolled up since.
+            .onChange(of: pending.count) { old, new in
+                if new > old { bottom.follow() }
+                if atBottom { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
             .task(id: key) {
+                bottom.follow()
                 await store.loadChat(chat)
                 // Open on the newest message. `proxy.scrollTo("bottom")` alone left a long transcript part-way up (the
                 // lazy stack hadn't built its end); the ↓ button made that visible. Same route as the button.
@@ -161,6 +177,9 @@ struct ChatView: View {
                 if let last { scrollAnchor = last }
                 try? await Task.sleep(for: .milliseconds(200))
                 proxy.scrollTo("bottom", anchor: .bottom)
+                // At the end now: let go of that row, or the scroll position holds it in place as a reply streams in
+                // (measured: 13 s into a reply the chat jumped 221pt up and stopped following).
+                scrollAnchor = nil
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -198,6 +217,7 @@ struct ChatView: View {
     /// the rows near the end). The scroll position (`scrollAnchor`, over `scrollTargetLayout`) can go to any row by id,
     /// built or not: so go to the newest message that way, then settle on the bottom marker once it's built.
     private func jumpToBottom(_ proxy: ScrollViewProxy, last: String?) {
+        bottom.follow()
         Task { @MainActor in
             if let last {
                 // Cleared first: when the position already held this id (the chat opened on it), setting it again
@@ -210,6 +230,8 @@ struct ChatView: View {
             }
             try? await Task.sleep(for: .milliseconds(350))
             withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
+            // At the end: let go of the row, so the reply streaming in is followed (see `.task(id:)`).
+            scrollAnchor = nil
         }
     }
 
@@ -222,6 +244,7 @@ struct ChatView: View {
                 pages += 1
             }
             guard store.chats[key]?.contains(where: { $0.id == ref.id }) == true else { return }
+            bottom.stopFollowing()
             withAnimation(.snappy) { proxy.scrollTo(ref.id, anchor: .center) }
             highlighted = ref.id
             try? await Task.sleep(for: .seconds(1.2))
