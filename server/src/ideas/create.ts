@@ -100,10 +100,11 @@ export interface CreatedIdea {
 }
 
 /**
- * Make the idea's folder in `dir` (the ideas folder's real path). `attachments` are already-checked real paths of
+ * Make the idea's folder in `dir` (the ideas folder's real path). `pitch` overrides the one taken from the description
+ * (a note idea's note, `notes.ts`). `attachments` are already-checked real paths of
  * uploads (`attachmentPaths`). Throws `IdeaError`; a half-made folder is removed.
  */
-export async function createIdea(dir: string, req: { description: string; name: string | null }, attachments: readonly string[] = [], now = Date.now()): Promise<CreatedIdea> {
+export async function createIdea(dir: string, req: { description: string; name: string | null; pitch?: string | null }, attachments: readonly string[] = [], now = Date.now()): Promise<CreatedIdea> {
   const name = req.name ?? nameFromDescription(req.description);
   const base = slugify(name);
   let id = '';
@@ -126,7 +127,7 @@ export async function createIdea(dir: string, req: { description: string; name: 
     if (path.dirname(real) !== dir || !isInside(real, dir)) throw new IdeaError(400, 'The new folder resolved outside the ideas folder');
     root = real;
     await run('git', ['init', '-q', '-b', 'main'], { cwd: root, timeout: 15_000 });
-    fs.writeFileSync(path.join(root, 'IDEA.md'), newIdeaMd(name, pitchFromDescription(req.description)), { flag: 'wx' });
+    fs.writeFileSync(path.join(root, 'IDEA.md'), newIdeaMd(name, req.pitch?.trim() || pitchFromDescription(req.description)), { flag: 'wx' });
     const brief = path.join(root, 'docs', 'brief');
     fs.mkdirSync(brief, { recursive: true });
     const copied = attachments.map((src, i) => {

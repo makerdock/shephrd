@@ -327,7 +327,7 @@ another site opens in the system browser, any other navigation is cancelled (`ma
 
 A product idea that is not a repo yet. Types: `packages/shared/src/ideas.ts` (`Idea`, `IdeaItem`, `IdeaItemId`,
 `IdeaItemStatus`, `IdeaProgress`, `IdeaBrandOption`, `IdeaEstimate`, `NewIdeaRequest`, `NewIdeaResult`,
-`StartIdeaAgentRequest`, `StartIdeaAgentResult`); Swift mirrors in `mac/Sources/Shephrd/Models/Ideas.swift` (also
+`StartIdeaAgentRequest`, `StartIdeaAgentResult`, `IdeaStage`, `NewIdeaNoteRequest`, `UpdateIdeaNoteRequest`); Swift mirrors in `mac/Sources/Shephrd/Models/Ideas.swift` (also
 compiled into the iPhone app). Code: `server/src/ideas/`.
 
 - **The ideas folder.** `SHEPHRD_IDEAS_DIR`, default `~/Documents/code/expeiremnts` (sic: the user's real folder). It
@@ -342,28 +342,41 @@ compiled into the iPhone app). Code: `server/src/ideas/`.
 - **Stored state** (`ideas` table): what IDEA.md can't hold — the planning agent's pane, an item's `working`/`review`/
   `failed` status, artifact, progress and worker pane, brand options and choice, estimate, graduation. IDEA.md wins for
   `done` and `files`. `agentPaneId` is only ever a live pane.
+- **Note ideas** (#96). An idea can start as a note: a title and a line in Shephrd's store (`idea_notes` table), with
+  no folder, repo or agent. It is listed with the others as `stage: "note"`, `root: null`, `done: 0`, id `note-<8 hex>`.
+  "Start checklist" (`POST /ideas/:id/start`) makes it a real idea through the same path as `POST /ideas` and drops the
+  note. `Idea.stage` is `note`, `active` or `graduated` (absent from older servers: read it as active, or graduated when
+  `graduatedTo` is set).
 - **Live.** A cheap poll (every 2 s: the folder list, each IDEA.md, the files its items name, stored rows, agent panes)
   sends SSE `{type: 'ideas', ideas: Idea[]}` (the whole list) when anything changed. Read `GET /ideas` on (re)connect.
 - **The planning agent.** Ideas get no Workspace. Shephrd keeps one herdr workspace labelled `Ideas`, rooted at the ideas
   folder, made on first need and marked `shephrd_role=ideas` on its panes; each idea's agent is a tab there running
   Claude Code in the idea folder, stamped `shephrd_role=ideas` + `shephrd_idea=<id>`, briefed with the description and
-  what the checklist is (Shephrd gates each item on your approval; the agent never checks one itself). Its folder-trust
-  prompt is answered only for that exact idea folder. The `Ideas` workspace is **not** in `FleetState.workspaces` (no list,
+  what the checklist is (Shephrd gates each item on your approval; the agent never checks one itself). A new idea's
+  agent gets the PRD prompt in that same first message: the checklist starts with the agent (#96). The startup screens
+  of an idea's own panes (its agent, its Codex jobs) are answered by Shephrd, since there is no Workspace card to answer
+  them from: the folder-trust screen ("Yes" / Codex's "Trust and continue") and Codex's hook review, always "Continue
+  without trusting (hooks won't run)", never "Trust all". Only for a pane stamped `shephrd_idea`/`shephrd_idea_job` with
+  that idea's id whose cwd is the idea folder (a direct child of the ideas folder), checked before each answer. The `Ideas` workspace is **not** in `FleetState.workspaces` (no list,
   Status check, feed, auto-started Workspace agent, or audit failure; `/audit` counts it under `ideas`); its agents' chats
   are readable by pane id (`/agents/:paneId/content`, `/agents/:paneId/prompt`) and through the idea routes below. The
   shephrd MCP tools that need a Workspace (`hierarchy`, `report_to_workspace`, …) answer an idea agent with 403.
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/ideas` | `Idea[]`, sorted by id. `[]` while the ideas folder doesn't exist. Also on the LAN. |
+| GET | `/ideas` | `Idea[]`: note ideas and folder ideas together, newest first (`createdAt`). Also on the LAN. |
 | GET | `/ideas/:id` | `Idea`; 404 for anything that isn't an idea (unknown, `..`, a dotfile, a symlinked folder, no IDEA.md). Also on the LAN. |
-| POST | `/ideas` `NewIdeaRequest` | Makes the idea and starts its planning agent → `NewIdeaResult` `{idea, agentError}`. Folder name: a slug of `name` (else of the description's first line, up to 8 words), `[a-z0-9-]`, 1–48 characters, `-2`, `-3`… on a collision (a symlink of that name counts as taken), and its real path must be a direct child of the ideas folder. 400 for no `description` (≤ 20 000 characters), a `name` with `/`, `\`, `..` or NUL (≤ 120 characters), or an attachment that isn't one of `/ideas/uploads`' files (≤ 5). The folder gets `git init -b main` (no commit), `IDEA.md` (the name, the description's first paragraph as the pitch, the four unchecked items) and `docs/brief/DESCRIPTION.md` (the whole description) with the attachments copied next to it. The ideas folder is made when missing (inside home only). When the agent can't start (herdr down) the idea stays and `agentError` says why. Also on the LAN. |
+| POST | `/ideas` `NewIdeaRequest` | Makes the idea and starts its planning agent with the PRD under way (the checklist's first item, as `/pipeline` would) → `NewIdeaResult` `{idea, agentError}`. Folder name: a slug of `name` (else of the description's first line, up to 8 words), `[a-z0-9-]`, 1–48 characters, `-2`, `-3`… on a collision (a symlink of that name counts as taken), and its real path must be a direct child of the ideas folder. 400 for no `description` (≤ 20 000 characters), a `name` with `/`, `\`, `..` or NUL (≤ 120 characters), or an attachment that isn't one of `/ideas/uploads`' files (≤ 5). The folder gets `git init -b main` (no commit), `IDEA.md` (the name, the description's first paragraph as the pitch, the four unchecked items) and `docs/brief/DESCRIPTION.md` (the whole description) with the attachments copied next to it. The ideas folder is made when missing (inside home only). When the agent can't start (herdr down) the idea stays and `agentError` says why. Also on the LAN. |
 | POST | `/ideas/uploads` | An image for a new idea or an idea chat: raw bytes, the same checks, cleaning and limits as `POST /workspaces/:id/uploads`, stored under `<dataDir>/uploads/_ideas/` → `UploadedImage`. Also on the LAN. |
 | GET | `/ideas/:id/files/<path>` | An image (`png jpg jpeg gif webp svg`) or Markdown file inside the idea folder, with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox` and `nosniff`. 404 for `..`, `.`, a dotfile anywhere in the path, another type, or a real path outside the idea folder (symlinks out). Also on the LAN. |
 | POST | `/ideas/:id/agent` `StartIdeaAgentRequest` | Starts its planning agent (picking the idea up from its files) → `StartIdeaAgentResult` `{paneId, tabId, started}`; `started: false` when one is already running. `{restart: true}` closes the running tab and starts a fresh one. 503 when herdr is down. Also on the LAN. |
 | GET | `/ideas/:id/chat?limit=&before=` | `SessionChat` `{paneId, …ChannelContent}` of its planning agent (paged like `/agents/:paneId/content`); live through `messages` for `paneId`. 404 when no agent is running. Also on the LAN. |
 | POST | `/ideas/:id/messages` `{text, attachments?}` | A message to its planning agent; `attachments` from `/ideas/uploads`, one path per line after the text. A quick reply to one of the idea's cards answers it instead (`{ok, answered}`). 404 when no agent is running. Also on the LAN. |
-| POST | `/mcp/ideas` `NewIdeaRequest` | `start_idea_from_description` from an agent in a herdr pane (`X-Shephrd-Pane`, any known agent) → `{id, name, root, agentPaneId, agentError}`. The headless Workspace agent has the same tool. |
+| POST | `/ideas/notes` `NewIdeaNoteRequest` `{title, note?}` | Jots a note idea → `Idea` (`stage: "note"`). The title's first line is the title (≤ 120 characters), any further lines go before the note (≤ 20 000). 400 for no title or a non-string field. No folder, no agent. Also on the LAN. |
+| PATCH | `/ideas/:id` `UpdateIdeaNoteRequest` `{title?, note?}` | Edits a note idea → `Idea`. 404 for no idea, 409 for an idea with a folder (only notes are edited here). Also on the LAN. |
+| DELETE | `/ideas/:id` | Deletes a note idea → `{ok}`. Never a folder: 409 for an idea that has one, 404 for no idea. Also on the LAN. |
+| POST | `/ideas/:id/start` | Starts a note's checklist → `NewIdeaResult`: a folder named from its title (as `POST /ideas`), its note as the pitch and the brief, its planning agent with the PRD under way; the note is dropped and `idea.id` is the new folder name. 404 for no note. Also on the LAN. |
+| POST | `/mcp/ideas` `NewIdeaRequest` | `start_idea_from_description` from an agent in a herdr pane (`X-Shephrd-Pane`, any known agent) → `{id, name, root, agentPaneId, agentError}`. The headless Workspace agent has the same tool, and `jot_idea {title, note?}` (a note idea, as `POST /ideas/notes`). |
 
 ### Ideas pipeline (the checklist) and idea cards
 
@@ -382,11 +395,14 @@ approved, `failed` when its agent went away (Retry).
   reruns); Screens also `Approve + generate mockups` with the estimate.
 - **Mockups** (optional, after Screens): a Codex tab in the `Ideas` workspace (`codex --no-daemon -c
   check_for_update_on_startup=false`, cwd the idea folder, stamped `shephrd_idea_job=<id>`, not `shephrd_idea`) draws
-  `design/screens/<S01>-<slug>.png` per screen with `$imagegen`; `IdeaItem.progress` counts real PNGs written since it
+  `design/screens/<S01>-<slug>.png` per screen with `$imagegen`, phone-portrait `1024x1536` (or desktop/web landscape
+  `1536x1024` when SCREENS.md and the PRD talk more about web/desktop than phone/mobile; portrait on a tie; the gallery
+  keeps each image's aspect ratio); `IdeaItem.progress` counts real PNGs written since it
   started. At the end `design/screens/index.html` is written and published (`kind: mockup`, becomes the item's
   `artifactId`). It never blocks the checklist.
 - **Logo & branding**: first a go-ahead card with the estimate (`Start` / `Not now`), then a Codex tab writes
-  `design/brand/option-{1,2,3}/{brand.json,brand.md,logo.png}` (the prompt says to copy the image out of
+  `design/brand/option-{1,2,3}/{brand.json,brand.md,logo.png}`, each option a new product name of its own (never the
+  working title or a variant of it; `brand.json.name` is that name alone) with its tagline, palette, type and logo (the prompt says to copy the image out of
   `$CODEX_HOME/generated_images/…` to that exact path). Then a card with the 3 logos as `media` and the choices
   `1: <name>`, `2: …`, `3: …`, `Re-roll` (+ Request changes = a free-text redirect). A pick writes
   `design/brand/CHOSEN.md`, sets `brandChoice`, checks the item and closes the Codex tab.
@@ -405,7 +421,7 @@ approved, `failed` when its agent went away (Retry).
 |---|---|---|
 | GET | `/attention/ideas` | The open idea cards, `AttentionItem[]` (newest first). Also on the LAN. |
 | POST | `/ideas/:id/answer` `{item, choice, note?}` | Your answer on an idea card → `{ok, item, status, sentTo}`. `item`: `prd` `flows` `screens` `brand`. `choice`: `start`, `approve`, `approve-mockups` (screens), `redirect` (`note` sent to the agent; required for brand), `1`/`2`/`3` (brand pick), `reroll`, `skip` (brand go-ahead), `retry` (a failed run). 400 for an unknown item/choice or a non-string note, 404 for no idea, 409 when the item's state doesn't allow it (out of order, not in review, already running). Also on the LAN. |
-| POST | `/ideas/:id/pipeline` | Starts the first item that isn't done (the brand item opens its go-ahead card) → as `/answer`. 409 when all are done. Also on the LAN. |
+| POST | `/ideas/:id/pipeline` | Starts the first item that isn't done (the brand item opens its go-ahead card) → as `/answer`. 409 when all are done, or for a note idea (start it with `/ideas/:id/start`). Also on the LAN. |
 
 ### Graduating an idea to a Workspace
 
@@ -530,7 +546,9 @@ the block), ≤ 500 rows and ≤ 30 columns per table (cut, with a note), string
 
 The Mac app handles `shephrd://workspace/<id>`, `shephrd://orchestrator/<tabId>`, `shephrd://agent/<paneId>`,
 `shephrd://alignment/<id>`, `shephrd://meeting/<id>`, `shephrd://artifact/<id>` (opens the in-app viewer) and
-`shephrd://attention?id=<cardId>&workspace=<id>` (a Needs-you card on top of its Workspace agent tab; a notification click). The herdr plugin's "open" action uses `shephrd://orchestrator/<focused tab>`.
+`shephrd://attention?id=<cardId>&workspace=<id>` (a Needs-you card on top of its Workspace agent tab; a notification click)
+and `shephrd://idea/<id>` (the idea's page, a note's too). The iPhone app opens `shephrd-mobile://idea/<id>` (Overview →
+Ideas → that idea), or the launch argument `--open-idea <id>` (simulator screenshots). The herdr plugin's "open" action uses `shephrd://orchestrator/<focused tab>`.
 
 ## Needs-you notifications
 

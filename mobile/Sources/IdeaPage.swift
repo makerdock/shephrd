@@ -20,7 +20,10 @@ struct IdeaPage: View {
 
     var body: some View {
         Group {
-            if let idea = store.idea(ideaId) {
+            if let idea = store.idea(ideaId), idea.isNote {
+                // A note idea (#96): no folder, checklist or agent yet.
+                IdeaNotePage(idea: idea)
+            } else if let idea = store.idea(ideaId) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         header(idea)
@@ -78,7 +81,9 @@ struct IdeaPage: View {
             if !idea.pitch.isEmpty {
                 Text(idea.pitch).font(.body).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             }
-            Text(idea.root).font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.head)
+            if let root = idea.root {
+                Text(root).font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.head)
+            }
         }
     }
 

@@ -12,6 +12,8 @@ import { IDEAS_UPLOAD_KEY, newIdea, startIdeaAgent } from './agent.ts';
 import { IdeaError, ideaFile, ideasHome } from './home.ts';
 import { IdeaPipeline, fleetDeps } from './pipeline.ts';
 import { type GraduateDeps, graduateDeps, graduateIdea, previewGraduation } from './graduate.ts';
+import { deleteNote, editNote, jotIdea, startNote } from './notes.ts';
+import { getIdeaNote } from './store.ts';
 
 /**
  * Ideas over HTTP (docs/API.md "Ideas"). Every route is also on the phone's LAN allowlist (lan/app.ts), so ids and paths
@@ -28,6 +30,10 @@ import { type GraduateDeps, graduateDeps, graduateIdea, previewGraduation } from
  * - The checklist pipeline (pipeline.ts): `POST /ideas/:id/answer` `{item, choice, note?}` answers an idea card,
  *   `POST /ideas/:id/pipeline` starts the first item not done, `GET /attention/ideas` lists the open idea cards. A
  *   message to the idea's agent in the card-reply format answers that card instead.
+ * - Note ideas (notes.ts, #96): `POST /ideas/notes` `{title, note?}` → `Idea` (`stage: "note"`, no folder, no agent);
+ *   `PATCH /ideas/:id` `{title?, note?}` and `DELETE /ideas/:id` (notes only: 409 for an idea with a folder);
+ *   `POST /ideas/:id/start` → `NewIdeaResult`: makes the note a real idea and starts its checklist, like `POST /ideas`.
+ * - `POST /ideas` (and the MCP tool) start the new idea's checklist with its agent (`startIdeaChecklist`, #96).
  * - Graduation (graduate.ts): `GET /ideas/:id/graduate` → `GraduateIdeaPreview` (where it would move, whether it can),
  *   `POST /ideas/:id/graduate` → `GraduateIdeaResult` (moves it, opens its Workspace, briefs the Workspace agent, puts
  *   up the GitHub card). The MCP tool `graduate_idea` posts the same.
@@ -91,6 +97,15 @@ export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?:
     }
   });
 
+  /** Jot a note idea (`{title, note?}`) → `Idea`. Registered before `/ideas/:id…`, like uploads. */
+  r.post('/ideas/notes', (req, res) => {
+    try {
+      res.json(jotIdea(req.body));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
   // Registered before `/ideas/:id…` so "uploads" is never read as an idea id.
   r.post(
     '/ideas/uploads',
@@ -124,6 +139,34 @@ export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?:
       const idea = ideasHome.get(req.params.id);
       if (!idea) return void res.status(404).json({ error: 'No such idea' });
       res.json(idea);
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** Edit a note idea's title or note → `Idea` (409 for an idea with a folder). */
+  r.patch('/ideas/:id', (req, res) => {
+    try {
+      res.json(editNote(String(req.params.id), req.body));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** Delete a note idea → `{ok}`. Never a folder: 409 for an idea that has one. */
+  r.delete('/ideas/:id', (req, res) => {
+    try {
+      deleteNote(String(req.params.id));
+      res.json({ ok: true });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** Start a note's checklist → `NewIdeaResult` (the new idea, under its folder name). */
+  r.post('/ideas/:id/start', async (req, res) => {
+    try {
+      res.json(await startNote(fleet, String(req.params.id)));
     } catch (err) {
       fail(res, err);
     }
@@ -204,6 +247,7 @@ export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?:
   r.post('/ideas/:id/pipeline', async (req, res) => {
     try {
       if (!ideasHome.get(String(req.params.id))) return void res.status(404).json({ error: 'No such idea' });
+      if (getIdeaNote(String(req.params.id))) return void res.status(409).json({ error: 'This is a note: start its checklist with POST /api/ideas/:id/start' });
       res.json(await pipeline.startNext(String(req.params.id)));
     } catch (err) {
       fail(res, err);

@@ -73,12 +73,22 @@ struct IdeaGraduation: Codable, Hashable, Sendable {
 }
 
 /// An idea (`Idea`). `items` are always the four, in order; `done` is how many are done (0…4).
+/// Where an idea is (`IdeaStage`, #96): a `note` (a title and a line, no folder or agent yet), `active` (its folder and
+/// checklist), `graduated` (a Workspace now). Older servers send none: `Idea.stageOrDefault` reads that as active.
+enum IdeaStage: String, LenientEnum {
+    case note, active, graduated, unknown
+    static let unknownCase = IdeaStage.unknown
+}
+
 struct Idea: Codable, Hashable, Sendable, Identifiable {
-    /// The folder name.
+    /// The folder name; a note's is `note-<8 hex>`.
     var id: String
     var name: String
+    /// For a note: the note itself (may be empty).
     var pitch: String
-    var root: String
+    /// The idea folder; nil for a note, which has no folder yet.
+    var root: String?
+    var stage: IdeaStage?
     @DefaultEmpty var items: [IdeaItem]
     var done: Int
     /// Its planning agent's pane (its chat), while it runs.
@@ -97,6 +107,37 @@ struct NewIdeaRequest: Codable, Hashable, Sendable {
     var description: String
     var name: String?
     var attachments: [String]?
+}
+
+extension Idea {
+    /// `stage`, else what an older server's idea is: graduated when it has `graduatedTo`, else active.
+    var stageOrDefault: IdeaStage {
+        if let stage, stage != .unknown { return stage }
+        return graduatedTo == nil ? .active : .graduated
+    }
+
+    /// A note idea (#96): no folder, no agent, no checklist running.
+    var isNote: Bool { stageOrDefault == .note }
+}
+
+/// `POST /api/ideas/notes` (`NewIdeaNoteRequest`); `PATCH /api/ideas/:id` (`UpdateIdeaNoteRequest`) sends either field.
+struct IdeaNoteRequest: Codable, Hashable, Sendable {
+    var title: String?
+    var note: String?
+}
+
+/// The quick-add field's rules (#96, the Mac sidebar and the iPhone Ideas list): the first line is the title (at most
+/// 120 characters, the server's limit), the rest the note. Pure, so `IdeaNotesTests` pins it.
+enum IdeaQuickAdd {
+    static let maxTitle = 120
+
+    /// The note request for what was typed, or nil when there is no title.
+    static func request(_ text: String) -> IdeaNoteRequest? {
+        let lines = text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines)
+        guard let first = lines.first?.trimmingCharacters(in: .whitespaces), !first.isEmpty else { return nil }
+        let rest = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return IdeaNoteRequest(title: String(first.prefix(maxTitle)), note: rest.isEmpty ? nil : rest)
+    }
 }
 
 /// `POST /api/ideas` → `NewIdeaResult`. `agentError`: why its planning agent didn't start (the idea was made anyway).

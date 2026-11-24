@@ -101,10 +101,32 @@ export function redirectPrompt(idea: PromptIdea, label: string, file: string, no
 const copyRule = (target: string) =>
   `$imagegen saves into $CODEX_HOME/generated_images/<thread>/…; it cannot write anywhere else. After each image, copy the final PNG to exactly \`${target}\` (make the folder) and check that the file is there.`;
 
-/** The Codex brief for one mockup per screen. */
-export function mockupsPrompt(idea: PromptIdea, screensFile: string, screens: readonly ScreenEntry[], brand: string | null): string {
+/** The shape of the mockups: phone screens portrait, desktop/web screens landscape. */
+export type MockupFormat = 'portrait' | 'landscape';
+/** The `$imagegen` size of each format. */
+export const MOCKUP_SIZE: Record<MockupFormat, string> = { portrait: '1024x1536', landscape: '1536x1024' };
+
+const PHONE = /\b(i ?phone|ios|android|mobile|phone|smartphone|apple watch|watch ?os|tablet|ipad)\b/gi;
+const DESKTOP = /\b(web ?app|website|web site|browser|desktop|mac ?os|mac app|windows|dashboard|saas|chrome extension|landing page)\b/gi;
+
+/**
+ * Whether an idea's screens are phone screens (portrait) or desktop/web screens (landscape), from SCREENS.md and the
+ * PRD: whichever platform words they use more, SCREENS.md counting double (it is about the screens themselves). A tie,
+ * or neither, is portrait: most ideas here are iPhone or mobile apps.
+ */
+export function mockupFormat(screensMd: string | null, prdMd: string | null = null): MockupFormat {
+  const count = (re: RegExp, s: string | null) => (s ? (s.match(re) ?? []).length : 0);
+  const phone = 2 * count(PHONE, screensMd) + count(PHONE, prdMd);
+  const desktop = 2 * count(DESKTOP, screensMd) + count(DESKTOP, prdMd);
+  return desktop > phone ? 'landscape' : 'portrait';
+}
+
+/** The Codex brief for one mockup per screen. `format`: phone portrait (the default) or desktop/web landscape. */
+export function mockupsPrompt(idea: PromptIdea, screensFile: string, screens: readonly ScreenEntry[], brand: string | null, format: MockupFormat = 'portrait'): string {
+  const size = MOCKUP_SIZE[format];
+  const shape = format === 'portrait' ? `portrait ${size} (a phone screen, edge to edge)` : `landscape ${size} (a desktop or web screen)`;
   return [
-    `${head(idea, 'Screen mockups')} In this folder, draw one mockup per screen of \`${screensFile}\` with $imagegen, 1024x1024 PNG each, one at a time in this order:`,
+    `${head(idea, 'Screen mockups')} In this folder, draw one mockup per screen of \`${screensFile}\` with $imagegen, ${shape} PNG each (ask $imagegen for size ${size}, not square), one at a time in this order:`,
     ...screens.map((s) => `- ${s.code} — ${s.name} → \`${s.file}\``),
     `Read \`${screensFile}\` for each screen's purpose, states and key elements${brand ? `, and \`${brand}\` for the brand (palette, type)` : ''}; keep one visual language across all of them. Realistic product UI, real-looking content, no lorem ipsum, no device frames.`,
     copyRule('design/screens/<code>-<slug>.png as listed above'),
@@ -116,14 +138,15 @@ export function mockupsPrompt(idea: PromptIdea, screensFile: string, screens: re
 export function brandPrompt(idea: PromptIdea, opts: { prd: string | null; note?: string | null; reroll?: boolean } = { prd: null }): string {
   const n = LOGO_OPTIONS;
   return [
-    `${head(idea, opts.reroll || opts.note ? 'Logo & branding: new options' : 'Logo & branding')} Make ${n} distinct logo & branding directions for "${idea.name}": ${idea.pitch || 'see IDEA.md'}`,
+    `${head(idea, opts.reroll || opts.note ? 'Logo & branding: new options' : 'Logo & branding')} Make ${n} distinct logo & branding directions for the idea "${idea.name}": ${idea.pitch || 'see IDEA.md'}`,
+    `"${idea.name}" is only a working title. Each direction proposes its own new product name: ${n} distinct, short, ownable names, one per option, none of them "${idea.name}" or a variant of it ("${idea.name} — …", "${idea.name} Pro"). Each option is that name with its own tagline, palette, type and logo.`,
     `${opts.prd ? `Read \`${opts.prd}\` and ` : 'Read '}IDEA.md for who it is for.`,
     ...(opts.reroll ? ['The user wants 3 completely new directions: do not reuse the names, palettes or marks in design/brand/ now; replace them.'] : []),
     ...(opts.note ? ['The user sent the options back with this note — follow it:', '', opts.note, ''] : []),
     `For each option N in 1..${n}, write into \`design/brand/option-N/\`:`,
-    '- `brand.json`: `{"name": "…", "tagline": "…", "palette": [{"name": "…", "hex": "#RRGGBB"}, …3–5], "typography": {"display": "…", "body": "…"}, "rationale": "…"}` (valid JSON, nothing else in the file).',
+    '- `brand.json`: `{"name": "…", "tagline": "…", "palette": [{"name": "…", "hex": "#RRGGBB"}, …3–5], "typography": {"display": "…", "body": "…"}, "rationale": "…"}` (valid JSON, nothing else in the file). `name` is the proposed product name alone: no working title, no direction label, no dash.',
     '- `brand.md`: the same direction for a human: name, tagline, palette swatches with hex, type pairing, and why it fits.',
-    '- `logo.png`: the logo mark drawn with $imagegen, 1024x1024 PNG, on a plain background, no mockup scene.',
+    '- `logo.png`: the logo mark for that name drawn with $imagegen, 1024x1024 PNG, on a plain background, no mockup scene.',
     copyRule('design/brand/option-N/logo.png'),
     'Do not edit IDEA.md and do not pick one: the user picks in Shephrd. When all three are written, stop and say "brand options done".',
   ].join('\n');

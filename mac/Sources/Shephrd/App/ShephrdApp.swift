@@ -21,6 +21,8 @@ import SwiftUI
 /// `--render-ideas <dir>` renders the sidebar's Ideas section and an idea page from fixtures (`IdeaSnapshot`), then exits.
 /// `--render-new-idea <dir>` renders the New idea sheet, empty and filled in, then exits.
 /// `--render-idea-cards <dir>` renders the idea checklist's cards (#90): the logo pick with 3 logos, in Overview and on the idea page, then exits.
+/// `--render-ideas-live <dir>` renders the real sidebar Ideas section and every idea's page from the live API (`SHEPHRD_URL`;
+/// GETs only), then exits. `--render-idea <id> <dir>` renders that one idea's page the same way.
 /// `--render-replies <dir>` renders the reply flow (Reply, the quote above the composer, the sent reply, a Needs-you reply) off screen, then exits.
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--orbs` opens only the voice orb gallery (`OrbStatesPanel`), for checking the Thinking Orbs mapping.
@@ -62,6 +64,8 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-ideas"), i + 1 < args.count { IdeaSnapshot.renderIdeasAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-new-idea"), i + 1 < args.count { IdeaSnapshot.renderNewIdeaAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-idea-cards"), i + 1 < args.count { IdeaSnapshot.renderIdeaCardsAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-ideas-live"), i + 1 < args.count { IdeaLiveSnapshot.renderAndExit(ideaId: nil, to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-idea"), i + 2 < args.count { IdeaLiveSnapshot.renderAndExit(ideaId: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-server-switcher"), i + 1 < args.count {
             let pair = args.firstIndex(of: "--pair").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
             ServerSwitcherSnapshot.renderAndExit(to: args[i + 1], pair: pair)

@@ -88,3 +88,62 @@ export function updateStoredIdea(id: string, patch: Partial<Omit<StoredIdea, 'id
   upsert.run(id, JSON.stringify(next), now);
   return next;
 }
+
+/**
+ * Note ideas (#96): an idea that is only a title and a line, jotted down before it is worth a folder. No folder, no
+ * repo, no agent: one row here until you start its checklist (`notes.ts` `startNote`), which makes it a real idea in the
+ * ideas folder and drops the row. Ids are `note-<8 hex>`; a folder slug from `slugify` never starts that way in practice,
+ * and `IdeasHome` looks folders up first.
+ */
+db.exec(`
+  CREATE TABLE IF NOT EXISTS idea_notes (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    note TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+`);
+
+export interface IdeaNote {
+  id: string;
+  title: string;
+  note: string;
+  /** ms. */
+  createdAt: number;
+  /** ms. */
+  updatedAt: number;
+}
+
+type NoteRow = { id: string; title: string; note: string; created_at: number; updated_at: number };
+const noteOf = (r: NoteRow): IdeaNote => ({ id: r.id, title: r.title, note: r.note, createdAt: r.created_at, updatedAt: r.updated_at });
+const insertNote = db.prepare(`INSERT INTO idea_notes (id, title, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`);
+const noteById = db.prepare(`SELECT * FROM idea_notes WHERE id = ?`);
+const allNotes = db.prepare(`SELECT * FROM idea_notes ORDER BY created_at DESC`);
+const setNote = db.prepare(`UPDATE idea_notes SET title = ?, note = ?, updated_at = ? WHERE id = ?`);
+const dropNote = db.prepare(`DELETE FROM idea_notes WHERE id = ?`);
+
+export function insertIdeaNote(n: IdeaNote): IdeaNote {
+  insertNote.run(n.id, n.title, n.note, n.createdAt, n.updatedAt);
+  return n;
+}
+
+export function getIdeaNote(id: string): IdeaNote | null {
+  const row = noteById.get(id) as NoteRow | undefined;
+  return row ? noteOf(row) : null;
+}
+
+/** Every note, newest first. */
+export function listIdeaNotes(): IdeaNote[] {
+  return (allNotes.all() as unknown as NoteRow[]).map(noteOf);
+}
+
+export function updateIdeaNote(id: string, patch: { title: string; note: string }, now = Date.now()): IdeaNote | null {
+  setNote.run(patch.title, patch.note, now, id);
+  return getIdeaNote(id);
+}
+
+/** True when a note was there to delete. */
+export function deleteIdeaNote(id: string): boolean {
+  return Number(dropNote.run(id).changes) > 0;
+}

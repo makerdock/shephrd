@@ -51,6 +51,9 @@ final class MobileStore {
     /// A tapped notification's card (`openCard`, Push.swift): `ProjectsHome` opens the Overview with its Needs-you deck
     /// on that card, then clears it.
     var cardFocus: CardFocus?
+    /// An idea to open (#96): `shephrd-mobile://idea/<id>`, or the launch argument `--open-idea <id>` (simulator
+    /// screenshots). `ProjectsHome` pushes Ideas → that idea on the Overview, then clears it.
+    var ideaFocus: IdeaFocus? = IdeaFocus.launchArgument()
     /// Text the inbox's Reply wants in a project's composer ("@Session "), taken (and cleared) by `ChatView`.
     var replySeed: [String: String] = [:]
     /// A choice picked under a chat message, by decision request id, until the server's copy of the message shows it.
@@ -95,7 +98,9 @@ final class MobileStore {
     // MARK: Pairing
 
     func open(_ url: URL) {
-        if let link = PairLink(url) {
+        if let id = IdeaFocus.ideaId(url) {
+            ideaFocus = IdeaFocus(ideaId: id)
+        } else if let link = PairLink(url) {
             pendingLink = link
         } else if let refusal = PairLink.refusal(url) {
             error = refusal
@@ -866,6 +871,72 @@ final class MobileStore {
         return result.idea
     }
 
+    /// Jots a note idea (the Ideas list's quick-add field, #96): first line the title, the rest the note. Returns the
+    /// error text, or nil.
+    func jotIdea(_ text: String) async -> String? {
+        guard let client else { return "Not connected to your Mac." }
+        guard let req = IdeaQuickAdd.request(text) else { return "Type the idea first." }
+        do {
+            let idea = try await client.jotIdea(req)
+            if isCurrent(client) { upsertIdea(idea) }
+            return nil
+        } catch {
+            return ideaError(error, "Couldn't save the note.")
+        }
+    }
+
+    /// Saves a note idea's title or note. Returns the error text, or nil.
+    func updateIdeaNote(_ id: String, title: String?, note: String?) async -> String? {
+        guard let client else { return "Not connected to your Mac." }
+        do {
+            let idea = try await client.updateIdeaNote(id, IdeaNoteRequest(title: title, note: note))
+            if isCurrent(client) { upsertIdea(idea) }
+            return nil
+        } catch {
+            return ideaError(error, "Couldn't save the note.")
+        }
+    }
+
+    /// Deletes a note idea (the server refuses a folder idea). Returns the error text, or nil.
+    func deleteIdeaNote(_ id: String) async -> String? {
+        guard let client else { return "Not connected to your Mac." }
+        do {
+            try await client.deleteIdeaNote(id)
+            if isCurrent(client) { ideas?.removeAll { $0.id == id } }
+            return nil
+        } catch {
+            return ideaError(error, "Couldn't delete the note.")
+        }
+    }
+
+    /// "Start checklist" on a note: it becomes a real idea under a new id (its folder name), returned with the error to
+    /// show (or the server's note when its planning agent didn't start).
+    func startIdeaNote(_ id: String) async -> (idea: Idea?, error: String?) {
+        guard let client else { return (nil, "Not connected to your Mac.") }
+        do {
+            let r = try await client.startIdeaNote(id)
+            guard isCurrent(client) else { return (r.idea, nil) }
+            ideas?.removeAll { $0.id == id }
+            upsertIdea(r.idea)
+            ideaAgentErrors[r.idea.id] = r.agentError
+            return (r.idea, r.agentError)
+        } catch {
+            return (nil, ideaError(error, "Couldn't start the checklist."))
+        }
+    }
+
+    private func upsertIdea(_ idea: Idea) {
+        var list = ideas ?? []
+        list.removeAll { $0.id == idea.id }
+        list.append(idea)
+        ideas = list
+    }
+
+    private func ideaError(_ error: Error, _ fallback: String) -> String {
+        if case LanClient.Failure.http(_, let body) = error { return Self.serverError(body) ?? (body.isEmpty ? fallback : body) }
+        return error.localizedDescription
+    }
+
     /// Starts (or with `restart`, restarts) an idea's planning agent, then re-reads the ideas so its pane shows. Returns
     /// the error to show, or nil.
     func startIdeaAgent(_ id: String, restart: Bool = false) async -> String? {
@@ -953,4 +1024,23 @@ enum ChatTarget: Hashable {
     /// The key an idea's uploads go under (`MobileStore.upload`): `idea:` is never the start of a Workspace id.
     static func ideaUploads(_ ideaId: String) -> String { "idea:\(ideaId)" }
     static func isIdeaKey(_ key: String) -> Bool { key.hasPrefix("idea:") }
+}
+
+/// An idea to open on the Overview (`MobileStore.ideaFocus`). `token` makes the same idea opened twice a new change.
+struct IdeaFocus: Equatable {
+    var ideaId: String
+    var token = UUID()
+
+    /// `shephrd-mobile://idea/<id>` → the id; nil for any other link.
+    static func ideaId(_ url: URL) -> String? {
+        guard url.scheme == "shephrd-mobile", url.host?.lowercased() == "idea" else { return nil }
+        let id = url.path.hasPrefix("/") ? String(url.path.dropFirst()) : url.path
+        return id.isEmpty || id.contains("/") ? nil : id
+    }
+
+    /// `--open-idea <id>` on the command line (simulator screenshots), else nil.
+    static func launchArgument(_ args: [String] = ProcessInfo.processInfo.arguments) -> IdeaFocus? {
+        guard let i = args.firstIndex(of: "--open-idea"), i + 1 < args.count, !args[i + 1].isEmpty else { return nil }
+        return IdeaFocus(ideaId: args[i + 1])
+    }
 }
