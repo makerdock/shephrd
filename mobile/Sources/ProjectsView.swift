@@ -10,6 +10,8 @@ import UIKit
 struct ProjectsHome: View {
     @Environment(MobileStore.self) private var store
     @AppStorage("selectedWorkspace") private var saved = ""
+    /// The bar's order on this device (`ProjectOrder`): empty until the user drags a tile.
+    @AppStorage(ProjectOrder.key) private var order = ""
     @State private var selection: String?
     @State private var paths: [String: [ProjectRoute]] = [:]
     @State private var keyboard = false
@@ -23,7 +25,8 @@ struct ProjectsHome: View {
     @State private var overviewPath: [OverviewRoute] = []
 
     var body: some View {
-        let list = store.workspaces
+        // The pager follows the bar's order, so a swipe lands on the tile next to this one.
+        let list = ProjectOrder.sorted(store.workspaces, saved: ProjectOrder.decode(order))
         VStack(spacing: 0) {
             if list.isEmpty {
                 NavigationStack {
@@ -47,7 +50,8 @@ struct ProjectsHome: View {
                 pager(list)
                 // The keyboard belongs to the composer: the bar steps aside rather than stacking on top of it.
                 if !keyboard {
-                    ProjectBar(workspaces: list, selection: $selection) { showAdd = true }
+                    ProjectBar(workspaces: list, selection: $selection,
+                               onMove: { order = ProjectOrder.encode($0) }) { showAdd = true }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -70,6 +74,14 @@ struct ProjectsHome: View {
             // Restore the remembered page; fall back to the Overview when it's gone (or on first launch).
             if let s = selection, s == OverviewPage.id || ids.contains(s) { return }
             selection = ids.contains(saved) ? saved : OverviewPage.id
+        }
+        // A project that's gone leaves the saved order (new ones aren't written: they sort last until a drag saves them).
+        // Only once the Mac has answered, so a list that's empty because we're still connecting doesn't wipe it.
+        .onChange(of: store.workspaces.map(\.id), initial: true) { _, ids in
+            guard store.state != nil, !order.isEmpty else { return }
+            let live = Set(ids)
+            let kept = ProjectOrder.decode(order).filter(live.contains)
+            if kept != ProjectOrder.decode(order) { order = ProjectOrder.encode(kept) }
         }
         .onChange(of: selection) { _, id in if let id { saved = id } }
         // The inbox's Open / Reply: show that project, back at its root (its page switches view and scrolls itself).
@@ -368,11 +380,24 @@ struct ConnectionMenu: View {
 /// is exactly a third), scrolling sideways and snapping to whole tiles. The selected one is highlighted and scrolled into
 /// view, centred when it isn't at either end; a dot marks a project with something waiting on you. "+" at the end brings a project
 /// back or starts a new one (`AddProjectSheet`).
+///
+/// Long-press a tile to pick it up (it lifts and grows a little, with a haptic), drag it sideways to reorder (the other
+/// tiles slide out of its way, a tick each time it passes one), and let go to drop it: `onMove` gets the new order of ids
+/// (`ProjectsHome` saves it, `ProjectOrder`). A plain tap and the sideways scroll are untouched: the long press fails as
+/// soon as the finger moves, so a scroll is still a scroll; the bar stops scrolling only while a tile is held.
 struct ProjectBar: View {
     let workspaces: [Workspace]
     @Binding var selection: String?
+    var onMove: ([String]) -> Void = { _ in }
     var onAdd: () -> Void = {}
     @Environment(MobileStore.self) private var store
+    /// The tile being dragged, and how far the finger has moved it.
+    @State private var dragging: String?
+    @State private var dragX: CGFloat = 0
+    /// Cleared by SwiftUI when the gesture ends or is cancelled, so a drag the system took away still drops.
+    @GestureState private var holding = false
+    /// A tile's width: a third of the slider (`containerRelativeFrame(count: 3)`).
+    @State private var tileWidth: CGFloat = 0
 
     var body: some View {
         HStack(spacing: 0) {
@@ -397,47 +422,8 @@ struct ProjectBar: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
-                    ForEach(workspaces) { ws in
-                        let selected = ws.id == selection
-                        Button {
-                            withAnimation(.snappy) { selection = ws.id }
-                        } label: {
-                            VStack(spacing: 6) {
-                                ProjectIcon(name: ws.displayName, imageURL: ws.logoURL, ground: ws.logo?.ground, size: 44)
-                                    .overlay {
-                                        // A 2pt accent ring, 2pt clear of the icon (outer radius 12 + 4).
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                            .strokeBorder(selected ? Theme.accent : .clear, lineWidth: 2)
-                                            .padding(-4)
-                                    }
-                                    .overlay(alignment: .topTrailing) {
-                                        let count = store.needsYou(ws.id).count
-                                        if count > 0 {
-                                            CountBadge(count: count).offset(x: 6, y: -6)
-                                        } else if Self.needsYou(ws, agent: store.agents[ws.id]) {
-                                            // Not in the feed yet (or the feed couldn't be read): the old dot.
-                                            Circle().fill(Theme.needs)
-                                                .frame(width: 12, height: 12)
-                                                .overlay(Circle().stroke(Theme.chrome, lineWidth: 2))
-                                                .offset(x: 4, y: -4)
-                                        }
-                                    }
-                                Text(ws.displayName)
-                                    .font(.caption.weight(selected ? .semibold : .regular))
-                                    .foregroundStyle(selected ? Theme.text : Theme.text2)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .frame(maxWidth: 110)
-                            }
-                            .padding(.top, 4)
-                            .frame(maxWidth: .infinity)
-                            .contentShape(Rectangle())
-                        }
-                        .containerRelativeFrame(.horizontal, count: 3, spacing: 0)
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(ws.displayName + Self.needsLabel(store.needsYou(ws.id).count, fallback: Self.needsYou(ws, agent: store.agents[ws.id])))
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .id(ws.id)
+                    ForEach(Array(workspaces.enumerated()), id: \.element.id) { index, ws in
+                        tile(ws, index: index)
                     }
                     Button(action: onAdd) {
                         VStack(spacing: 6) {
@@ -463,11 +449,125 @@ struct ProjectBar: View {
             }
             .scrollTargetBehavior(ThirdsSnap())
             .scrollIndicators(.hidden)
+            .scrollDisabled(dragging != nil)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width / 3 } action: { tileWidth = $0 }
+            .sensoryFeedback(.impact(weight: .medium), trigger: dragging) { _, new in new != nil }
+            .sensoryFeedback(.selection, trigger: target) { old, new in dragging != nil && old != new }
+            .onChange(of: holding) { _, held in if !held { drop() } }
             .onChange(of: selection, initial: true) { _, id in
                 guard let id else { return }
                 withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
             }
         }
+    }
+
+    private func tile(_ ws: Workspace, index: Int) -> some View {
+        let selected = ws.id == selection
+        let lifted = ws.id == dragging
+        return VStack(spacing: 6) {
+            ProjectIcon(name: ws.displayName, imageURL: ws.logoURL, ground: ws.logo?.ground, size: 44)
+                .overlay {
+                    // A 2pt accent ring, 2pt clear of the icon (outer radius 12 + 4).
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(selected ? Theme.accent : .clear, lineWidth: 2)
+                        .padding(-4)
+                }
+                .overlay(alignment: .topTrailing) {
+                    let count = store.needsYou(ws.id).count
+                    if count > 0 {
+                        CountBadge(count: count).offset(x: 6, y: -6)
+                    } else if Self.needsYou(ws, agent: store.agents[ws.id]) {
+                        // Not in the feed yet (or the feed couldn't be read): the old dot.
+                        Circle().fill(Theme.needs)
+                            .frame(width: 12, height: 12)
+                            .overlay(Circle().stroke(Theme.chrome, lineWidth: 2))
+                            .offset(x: 4, y: -4)
+                    }
+                }
+                // The lift: a soft shadow under the held icon.
+                .shadow(color: .black.opacity(lifted ? 0.35 : 0), radius: lifted ? 10 : 0, y: lifted ? 6 : 0)
+            Text(ws.displayName)
+                .font(.caption.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Theme.text : Theme.text2)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 110)
+        }
+        .padding(.top, 4)
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .containerRelativeFrame(.horizontal, count: 3, spacing: 0)
+        .scaleEffect(lifted ? 1.12 : 1)
+        .offset(x: offset(index, id: ws.id))
+        // The others slide when the held tile crosses into a new slot; the held one follows the finger, unanimated.
+        .animation(lifted ? nil : .snappy(duration: 0.25), value: target)
+        .animation(.spring(duration: 0.25, bounce: 0.3), value: lifted)
+        .zIndex(lifted ? 1 : 0)
+        .onTapGesture { withAnimation(.snappy) { selection = ws.id } }
+        .gesture(reorder(ws.id))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ws.displayName + Self.needsLabel(store.needsYou(ws.id).count, fallback: Self.needsYou(ws, agent: store.agents[ws.id])))
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { withAnimation(.snappy) { selection = ws.id } }
+        .accessibilityAction(named: "Move left") { move(index, to: index - 1) }
+        .accessibilityAction(named: "Move right") { move(index, to: index + 1) }
+        .id(ws.id)
+    }
+
+    /// Hold, then drag. The long press fails if the finger moves first, which leaves the scroll view its pan.
+    private func reorder(_ id: String) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.35)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .updating($holding) { value, state, _ in
+                if case .second(true, _) = value { state = true }
+            }
+            .onChanged { value in
+                guard case .second(true, let drag) = value else { return }
+                if dragging == nil {
+                    dragX = 0
+                    dragging = id
+                }
+                guard dragging == id, let from = workspaces.firstIndex(where: { $0.id == id }) else { return }
+                // Kept inside the row: no further left than the first slot, no further right than the last.
+                let w = drag?.translation.width ?? 0
+                dragX = min(max(w, -CGFloat(from) * tileWidth), CGFloat(workspaces.count - 1 - from) * tileWidth)
+            }
+            .onEnded { _ in drop() }
+    }
+
+    /// Where the held tile would land, as an index into `workspaces` (nil while nothing is held).
+    private var target: Int? {
+        guard let dragging, tileWidth > 0, let from = workspaces.firstIndex(where: { $0.id == dragging }) else { return nil }
+        return min(max(0, from + Int((dragX / tileWidth).rounded())), workspaces.count - 1)
+    }
+
+    /// The held tile follows the finger; the tiles between its slot and its target shift one slot towards its slot.
+    private func offset(_ index: Int, id: String) -> CGFloat {
+        guard let dragging, let to = target, let from = workspaces.firstIndex(where: { $0.id == dragging }) else { return 0 }
+        if id == dragging { return dragX }
+        if from < to, index > from, index <= to { return -tileWidth }
+        if to < from, index >= to, index < from { return tileWidth }
+        return 0
+    }
+
+    /// Let go: the new order is handed up in the same animation that settles the tile into its slot.
+    private func drop() {
+        guard let dragging, let from = workspaces.firstIndex(where: { $0.id == dragging }) else {
+            self.dragging = nil
+            dragX = 0
+            return
+        }
+        let to = target ?? from
+        withAnimation(.snappy(duration: 0.25)) {
+            if to != from { onMove(ProjectOrder.moving(workspaces.map(\.id), from: from, to: to)) }
+            self.dragging = nil
+            dragX = 0
+        }
+    }
+
+    private func move(_ from: Int, to: Int) {
+        guard workspaces.indices.contains(to) else { return }
+        withAnimation(.snappy) { onMove(ProjectOrder.moving(workspaces.map(\.id), from: from, to: to)) }
     }
 
     static func needsLabel(_ count: Int, fallback: Bool) -> String {
