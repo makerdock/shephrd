@@ -54,7 +54,14 @@ localhost only; `remote: LanRemote` `{host, hostnames}` for a server on a remote
 `LanSettingsRequest`, `LanPairRequest` / `LanPairResponse` (`POST /lan/pair` on the LAN listener), `LanMe`. Device scopes:
 `LanScope` (`'phone' | 'full'`) on `LanDevice`, `LanPairing`, `LanPairResponse` and `LanMe`, and `LanPairingRequest {scope?}`
 (`POST /api/lan/pairing`); Swift keeps `scope` as an optional string (`LanScope.phone` / `.full`, nil from an older server). The Swift mirror is
-`mac/…/Models/Lan.swift`, compiled into both the Mac app and the iOS app.
+`mac/…/Models/Lan.swift`, compiled into both the Mac app and the iOS app. `LanPairing.link` is `shephrd-mobile://pair?url&code&fp&name`
+for a phone code and `shephrd://pair?…` for a full one; `LanPairResponse.server` is the `ServerInfo` below (optional in Swift).
+
+## server.ts
+
+`ServerInfo` `{id, name, hostname, os, version, herdrVersion}` (`GET /api/server`, `LanPairResponse.server`), re-exported from
+`index.ts`: which Shephrd server this is; `id` is stable across restarts and IP changes, so clients key their connections by it.
+Swift mirror: `ServerInfo` in `mac/…/Models/Lan.swift`.
 
 ## shephrd.ts
 

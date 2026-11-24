@@ -1,3 +1,5 @@
+import type { ServerInfo } from './server.ts';
+
 /**
  * Phone access over the same Wi-Fi (the "LAN listener"). Off by default. When it is on, the server opens a second,
  * narrow listener on the Mac's LAN IP (default port 4849, TLS with a self-signed certificate pinned through the
@@ -32,7 +34,11 @@ export interface LanPairing {
   /** 10 Crockford base32 characters, shown as `ABCDE-FGHJK`. Case, dashes and spaces are ignored when typed. */
   code: string;
   expiresAt: number;
-  /** `shephrd-mobile://pair?url=<LAN URL>&code=<code>&fp=<sha-256 of the cert, hex>`: what the QR code holds. */
+  /**
+   * What the QR code holds: `shephrd-mobile://pair?url=<LAN URL>&code=<code>&fp=<sha-256 of the cert, hex>&name=<server
+   * name>` for a `phone` code (the iPhone app), `shephrd://pair?…` with the same parameters for a `full` one (the Mac
+   * app). `fp` is absent without TLS. Built by `server/src/lan/link.ts`.
+   */
   link: string;
   /** The scope the code redeems into. */
   scope: LanScope;
@@ -99,6 +105,8 @@ export interface LanPairResponse {
   deviceId: string;
   expiresAt: number;
   scope: LanScope;
+  /** Which server the device just paired with (`GET /api/server`). */
+  server: ServerInfo;
 }
 
 /** `GET /api/lan/me` on the LAN listener: the calling device. */
