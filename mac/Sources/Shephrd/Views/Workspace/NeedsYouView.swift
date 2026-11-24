@@ -3,7 +3,8 @@ import SwiftUI
 
 /// "Needs you": the top of the Workspace agent tab's right column. One dark rounded card at a time from
 /// `GET /workspaces/:id/attention` (live via `attention` events): header with "1/N", ↑/↓ paging, a ⋯ menu and ×;
-/// title, age, summary (click to reply); a nested PR card; footer actions (split Dismiss, Merge / options / Open).
+/// title, age, the two-line headline (click to reply); a nested PR card; the collapsed Details and a "⚠ Check" line
+/// (CardDetails.swift); footer actions (split Dismiss, Merge / options / Open).
 /// A delivered plan/ops/answer outcome (`item.delivery`) shows its own detail and decision buttons instead
 /// (`OutcomeDetail`, `OutcomeActions` in OutcomeCard.swift).
 struct NeedsYouView: View {
@@ -39,6 +40,8 @@ struct NeedsYouCard: View {
     @State var mergeArmed = false
     /// `--render-outcome-cards`: open the outcome card's note field (Request changes / Retry) for the snapshot.
     var outcomeNoting: OutcomeDecisionKind? = nil
+    /// `--render-card-fixtures`: start with Details open, for the snapshot.
+    var detailsOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -57,11 +60,12 @@ struct NeedsYouCard: View {
                     SecretRequestView(request: secret).id(secret.id)
                 } else if let group = item.group, group.count > 1 {
                     AnswerGroupList(item: item, entries: group)
-                } else if !summary.isEmpty {
+                } else if !headline.isEmpty {
+                    // Two short plain lines (the server's `headline`); the long summary is under Details.
                     Button { store.startReply(to: item) } label: {
-                        Text(summary).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
+                        Text(headline).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
                             .multilineTextAlignment(.leading)
-                            .lineLimit(item.kind == .answer ? 16 : (snapshot ? 6 : 8))
+                            .lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -72,6 +76,10 @@ struct NeedsYouCard: View {
                 if let pr = item.pr { PRMiniCard(pr: pr) }
                 if let media = item.media, !media.isEmpty { MediaStrip(media: media) }
                 if let d = item.delivery { OutcomeDetail(delivery: d) }
+                if showsShortText {
+                    CardDetailsDisclosure(item: item, open: detailsOpen)
+                    if let check = item.check, !check.isEmpty { CardCheckLine(text: check) }
+                }
                 if item.prompt == nil, !item.options.isEmpty && (item.kind == .approval || item.kind == .blocked) {
                     options
                 }
@@ -104,7 +112,10 @@ struct NeedsYouCard: View {
         return item.kind == .blocked ? store.question(of: item) : item.title
     }
 
-    private var summary: String { item.summary.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var headline: String { item.cardHeadline }
+
+    /// Details and the check line: not on a prompt, secret or folded-answers card (they have their own body).
+    private var showsShortText: Bool { item.prompt == nil && item.secret == nil && !(item.group.map { $0.count > 1 } ?? false) }
 
     private var kindLabel: String {
         switch item.kind {

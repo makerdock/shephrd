@@ -266,6 +266,11 @@ export type SessionOutcome = 'pr' | 'plan' | 'ops' | 'answer';
 export interface OutcomeDelivery {
   outcome: Exclude<SessionOutcome, 'pr'>;
   summary: string;
+  /**
+   * The card's text as the Session wrote it (`report_to_workspace` `headline`): one or two short plain sentences, at
+   * most 140 characters, no IDs or hashes. The card shows it and keeps `summary` / `details` under Details.
+   */
+  headline?: string | null;
   artifactId?: string | null;
   path?: string | null;
   link?: string | null;
@@ -453,6 +458,8 @@ export interface ChatCard {
   choices?: ChatChoice[];
   /** `decision`: the context under the question, in a line or two. */
   context?: string | null;
+  /** `decision`: the card's short text as the agent wrote it (`ask_decision` `headline`, ≤ 140 chars); `context` goes under Details. */
+  headline?: string | null;
   /** `decision`: the `key` the user picked, or `reply` when they answered in their own words. */
   chosen?: string | null;
 }
@@ -469,6 +476,8 @@ export interface AnswerQuestionRequest {
 export interface AskDecisionRequest {
   question: string;
   context?: string | null;
+  /** One or two short plain sentences a busy person can act on (≤ 140 chars); the card shows it over `context`. */
+  headline?: string | null;
   /** Up to 4 quick replies, the recommended one first. Leave it empty when the answer is open-ended. */
   choices?: DecisionChoiceInput[];
   refs?: ChatRef[];
@@ -685,6 +694,18 @@ export interface AttentionItem {
    * `POST /api/secrets/:id/answer`. The value goes straight into `target` and never comes back on any wire.
    */
   secret?: SecretRequest | null;
+  /**
+   * The card's body: at most two short plain-English sentences (≤ 140 chars) saying what happened and what to decide
+   * (card-text.ts). The agent's own `headline` when it sent one, else written once by Haiku and cached per card, else the
+   * first sentence of `summary`. The apps show it over the key link and the buttons, and put `summary`, the delivery's
+   * `details` and the rest under a collapsed "Details". Absent on a prompt or secret card (they have their own body).
+   */
+  headline?: string | null;
+  /**
+   * One short line (≤ 100 chars) for something the agent says it did not verify or the user must check or do ("Check the
+   * TestFlight app for build 25."), shown as "⚠ Check: …" above the buttons. Null when there is nothing to check.
+   */
+  check?: string | null;
 }
 
 /**

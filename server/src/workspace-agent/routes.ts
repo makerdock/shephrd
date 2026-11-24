@@ -620,7 +620,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         const question = [body.question, needs, summary].find((x): x is string => typeof x === 'string' && !!x.trim())!;
         const context = typeof body.context === 'string' ? body.context : question === summary ? null : summary;
         const callerPane = typeof pane === 'string' && pane ? pane : o.leadPaneId;
-        const card = await recordDecision(fleet, o.workspaceId, { question, context, choices: body.choices, refs: body.refs }, callerPane);
+        const card = await recordDecision(fleet, o.workspaceId, { question, context, headline: body.headline, choices: body.choices, refs: body.refs }, callerPane);
         decisionCard = card.card;
         asked = ` It asked the user to decide (card ${card.card}, buttons in its chat); their pick goes straight to the Session, so don't ask again.`;
       }

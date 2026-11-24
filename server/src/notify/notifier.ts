@@ -94,7 +94,8 @@ export function cardsOf(item: AttentionItem): AttentionNotification[] {
       ...base,
       cardId: item.id,
       title: subject ? `${kindLabel(item)} · ${subject}` : kindLabel(item),
-      body: oneLine(item.summary || item.title, 180),
+      // The card's short headline (card-text.ts) when it has one: the push reads like the card.
+      body: oneLine(item.headline || item.summary || item.title, 180),
       at: item.at,
     },
   ];

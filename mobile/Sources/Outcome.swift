@@ -6,6 +6,8 @@ import UIKit
 /// - plan: the summary, "Open the plan" (the artifact viewer), Approve / Request changes (asks what to change);
 /// - ops: the step to run or the result link, each with a copy button, Done / Retry;
 /// - answer: the answer, Got it (archives it).
+/// Each shows the two-line `cardHeadline`; the full summary and `details` are under the collapsed Details
+/// (`CardExtras`, CardDetails.swift), with the "⚠ Check" line just above the buttons.
 /// The decision goes to `POST /api/attention/outcome`, the one card action on the LAN allowlist (Merge, Dismiss and
 /// answering a prompt stay on the Mac).
 struct OutcomeRowDetail: View {
@@ -22,17 +24,14 @@ struct OutcomeRowDetail: View {
             if let group = item.group, group.count > 1 {
                 AnswerGroupRows(item: item, entries: group)
             } else {
-                Text(delivery.summary)
+                Text(item.cardHeadline)
                     .font(.subheadline).foregroundStyle(Theme.text)
-                    .lineLimit(item.kind == .answer ? 12 : 5)
+                    .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                 if let refs = item.chat?.refs, !refs.isEmpty { ChatRefRow(workspaceId: item.workspaceId, refs: refs) }
             }
             if let command = delivery.command { CopyRow(label: "Run this", text: command, mono: true) }
             if let link = delivery.link { CopyRow(label: "Result", text: link, mono: false, url: URL(string: link)) }
-            if let details = delivery.details {
-                Text(details).font(.footnote).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
-            }
             if let id = delivery.artifactId {
                 Button {
                     Task { await store.openArtifact(id, workspaceId: item.workspaceId) }
@@ -42,6 +41,7 @@ struct OutcomeRowDetail: View {
                 }
                 .tint(Theme.accent)
             }
+            if !(item.group.map { $0.count > 1 } ?? false) { CardExtras(item: item) }
             if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
             HStack(spacing: 8) {
                 ForEach(item.decisions, id: \.self) { d in

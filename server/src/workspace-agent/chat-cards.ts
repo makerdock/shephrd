@@ -1,5 +1,6 @@
 import type { AttentionItem, ChatAnchor, ChatCard, ChatChoice, ChatMessage, ChatRef, MessageDecision, RequestRecord } from '@shephrd/shared';
 import { OutcomeError } from './outcomes.ts';
+import { readHeadline } from './card-text.ts';
 
 /**
  * Chat cards: the questions the Workspace agent answers and the decisions it asks for in its own chat, tracked like any
@@ -56,6 +57,8 @@ export interface AnswerInput {
 export interface DecisionInput {
   question: string;
   context: string | null;
+  /** The card's short text (`headline`, ≤ 140 chars), when the agent wrote one. */
+  headline: string | null;
   choices: ChatChoice[];
   refs: ChatRef[];
 }
@@ -90,7 +93,7 @@ export function readDecision(body: Record<string, unknown>): DecisionInput {
     else choices.push(choice);
   }
   choices.forEach((c, i) => (c.key = `c${i + 1}`));
-  return { question, context: str(body.context, 1000), choices, refs: readRefs(body.refs) };
+  return { question, context: str(body.context, 1000), headline: readHeadline(body.headline), choices, refs: readRefs(body.refs) };
 }
 
 // ---- Refs ----------------------------------------------------------------------------------
@@ -142,7 +145,7 @@ export function answerRecord(base: RequestRecord, input: AnswerInput, refs: Chat
 /** The ledger request for a decision: in `review` until the user picks. No outcome (no Session delivers it). */
 export function decisionRecord(base: RequestRecord, input: DecisionInput, refs: ChatRef[], anchor: ChatAnchor): RequestRecord {
   base.status = 'review';
-  base.chat = { kind: 'decision', question: input.question, refs, anchor, choices: input.choices, context: input.context, chosen: null };
+  base.chat = { kind: 'decision', question: input.question, refs, anchor, choices: input.choices, context: input.context, headline: input.headline, chosen: null };
   return base;
 }
 

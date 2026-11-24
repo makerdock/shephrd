@@ -21,6 +21,7 @@ import { artifactMedia, mediaUrl, mergeMedia, prBodyMedia, servablePath, type Pr
 import { artifactDir, getArtifact } from '../artifacts/store.ts';
 import path from 'node:path';
 import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
+import { CardText, HEADLINE_MAX } from './card-text.ts';
 
 /**
  * "Needs you": the right column of the Workspace agent tab. Rebuilt whenever the fleet changes (debounced) and every
@@ -81,6 +82,8 @@ const ASK: Record<'blocked' | 'pr' | 'done', string> = {
 };
 
 function situation(kind: keyof typeof ASK, key: string, context: string, onReady: () => void): string | null {
+  // v2: short, decision-first situations (≤ 140 chars); the longer v1 texts are written again.
+  key = `v2|${key}`;
   const hit = situations.get(key);
   if (hit && hit !== 'pending') return hit;
   if (hit === 'pending') return null;
@@ -90,7 +93,7 @@ function situation(kind: keyof typeof ASK, key: string, context: string, onReady
     try {
       const q = query({
         prompt:
-          `Write the situation for a "Needs you" card about a coding agent. Exactly two short sentences in plain words, like texting a smart friend: ${ASK[kind]} Keep names, files and PR numbers exact. Use only what the context says. No preamble, no markdown, no lists.\n\n` +
+          `Write the situation for a "Needs you" card about a coding agent, read by a busy person deciding what to do. One or two short sentences in plain words, ${HEADLINE_MAX} characters at most in all, like texting a smart friend: ${ASK[kind]} Name a PR by its number; no commit hashes, branch names, file paths, IDs or tool names unless the user needs them to decide. Use only what the context says. No preamble, no markdown, no lists.\n\n` +
           context,
         options: { model: 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [], env: headlessEnv() },
       });
@@ -247,6 +250,8 @@ export class Attention {
   chatMessages: ((paneId: string) => Promise<ChatMessage[]>) | null = null;
   /** Whether each Orchestrator had an open PR at the last rebuild (for `phase`, which the fleet engine reads synchronously). */
   private openPr = new Map<string, boolean>();
+  /** Each card's headline and check line (card-text.ts); a written headline landing rebuilds. */
+  private cardText = new CardText(() => this.soon());
 
   /** A Project's phase for `/state` (Fleet calls this on every snapshot). */
   phase(o: Orchestrator) {
@@ -723,6 +728,7 @@ export class Attention {
           kind: 'blocked',
           title: prompt?.question ? `${who}: ${prompt.question}` : `${who} is waiting on you`,
           summary: written ?? fallback,
+          headline: written,
           at: lead?.lastActivityAt ?? Date.now(),
           orchestratorId: o.id,
           paneId: blockedPane,
@@ -762,6 +768,7 @@ export class Attention {
           workspaceId: ws.id,
           kind: 'pr',
           title: `Review ${req ? req.text : pr.title}`,
+          headline: reply,
           summary: reply ?? `${pr.state === 'draft' ? 'Draft' : 'Open'} · checks ${pr.checks ?? 'none'} · ${pr.reviewDecision ? pr.reviewDecision.toLowerCase().replace(/_/g, ' ') : 'not reviewed yet'}.`,
           at: src.at,
           orchestratorId: o?.id ?? null,
@@ -833,7 +840,7 @@ export class Attention {
         if (o) {
           const raw = item.summary;
           const written = situation('done', `done|${item.id}|${raw.length}|${raw.slice(0, 40)}`, `${await this.contextFor(o, o.leadPaneId, 'none')}\n\nIts closing reply: ${raw}${pr ? `\nOpen PR: ${pr.repo}#${pr.number} "${pr.title}", checks ${pr.checks ?? 'none'}` : ''}`, () => this.soon());
-          item = { ...item, summary: written ?? summarise(raw, 300) };
+          item = { ...item, summary: written ?? summarise(raw, 300), headline: written };
         }
         if (pr) {
           item.pr = pr;
@@ -850,6 +857,9 @@ export class Attention {
         gateMerge(item);
         const media = this.mediaFor(item, ws.orchestrators);
         if (media.length) item.media = media;
+        // The card's two short lines and its "⚠ Check" line (card-text.ts). A blocked / PR / done card's situation is
+        // already short (or still being written): no second model call for it.
+        this.cardText.apply(item, { generate: item.kind !== 'blocked' && item.kind !== 'pr' && item.kind !== 'done' });
       }
 
       const order = { approval: 0, blocked: 1, plan: 2, ops: 2, pr: 3, answer: 4, done: 5 } as const;
