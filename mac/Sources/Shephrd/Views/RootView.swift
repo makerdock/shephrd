@@ -36,7 +36,7 @@ struct RootView: View {
             set: { store.subagentsFor = $0?.id }
         )) { item in SubagentsSheet(orchestratorId: item.id) }
         // The in-app browser for an HTML artifact (rows, chat chips, `shephrd://artifact/<id>`).
-        .sheet(item: $store.viewingArtifact) { a in ArtifactViewer(artifact: a, base: store.api.baseURL).id(a.id) }
+        .sheet(item: $store.viewingArtifact) { a in ArtifactViewer(artifact: a, api: store.api).id(a.id) }
         .animation(.easeOut(duration: 0.12), value: store.showPalette)
         // Keyboard focus goes back to the composer after a switch, when a sheet or the palette closes, and when the
         // app becomes active (each one skipped while another field is being typed into; see `requestComposerFocus`).

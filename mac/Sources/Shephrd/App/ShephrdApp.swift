@@ -69,7 +69,7 @@ struct ShephrdApp: App {
                     .frame(minWidth: 1180, minHeight: 720)
                     .preferredColorScheme(.dark)
                     .onAppear { store.start() }
-                    // shephrd:// from outside (the herdr plugin's "Open in Shephrd").
+                    // shephrd:// from outside (the herdr plugin's "Open in Shephrd", a `shephrd://pair` link).
                     .onOpenURL { store.open($0) }
                     // Every link inside the app: file paths, @mentions, PR links, shephrd:// routes.
                     .environment(\.openURL, OpenURLAction { url in
@@ -130,7 +130,8 @@ struct ShephrdApp: App {
                 }
             }
         }
-        Settings { SettingsView().preferredColorScheme(.dark) }
+        // The store too: Settings → Phone talks to the active server (`AppStore.api`).
+        Settings { SettingsView().environment(store).preferredColorScheme(.dark) }
     }
 }
 

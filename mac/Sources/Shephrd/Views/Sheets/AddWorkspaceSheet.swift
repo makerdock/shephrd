@@ -11,7 +11,8 @@ struct AddWorkspaceSheet: View {
     @State private var path = ""
     @State private var busy: String?
     @State private var error: String?
-    private let api = APIClient()
+    /// The active server's client (the sheet works on whichever server the switcher has selected).
+    private var api: APIClient { store.api }
     /// Off-screen renders pass the list in (`--render-add-workspace`), since `.task` doesn't run there.
     private let snapshot: Bool
 
