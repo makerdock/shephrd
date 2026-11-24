@@ -21,6 +21,7 @@ import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
 import { markActed } from '../workspace-agent/phase.ts';
+import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { CorrectionError, VERDICTS } from '../triage/status-check.ts';
 import { redactJsonBodies, sseFrame } from './redact-out.ts';
 import { cloudActed } from '../cloud/session.ts';
@@ -154,6 +155,9 @@ export function apiRouter(fleet: Fleet) {
     if (!fleet.channel(req.params.paneId) && !fleet.herdrAgent(req.params.paneId)) return void res.status(404).json({ error: 'agent not found' });
     try {
       await promptAgent(req.params.paneId, text);
+      // A reply to a herdr Workspace agent can answer one of its decision cards (chat-ask.ts).
+      const lead = fleet.orchestratorOf(req.params.paneId);
+      if (lead?.level === 'workspace' && lead.leadPaneId === req.params.paneId) replyToDecision(fleet, lead.workspaceId, text);
       actedOn(req.params.paneId);
       cloudActed(req.params.paneId);
       res.json({ ok: true });

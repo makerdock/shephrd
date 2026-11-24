@@ -145,7 +145,9 @@ struct OutcomeActions: View {
                 }
             } else {
                 HStack(spacing: 8) {
-                    if item.orchestratorId != nil {
+                    if item.chat != nil {
+                        ShowInChatButton(item: item)
+                    } else if item.orchestratorId != nil {
                         Button { store.openAttention(item) } label: {
                             Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).foregroundStyle(Theme.text)
                         }

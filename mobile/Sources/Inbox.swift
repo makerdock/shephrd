@@ -6,7 +6,8 @@ import SwiftUI
 /// `NeedsYouStrip` opens it filtered to that project. Merge, Dismiss and answering a prompt stay on the Mac (not on the
 /// LAN allowlist); a delivered plan/ops/answer card's decision (Approve / Request changes, Done / Retry, Got it) works
 /// here too (`OutcomeRowDetail`, Outcome.swift). Open jumps to the item; Reply opens the project's Chat with the Session
-/// mentioned, and the Workspace agent passes the answer on.
+/// mentioned, and the Workspace agent passes the answer on. Cards from the Workspace agent's chat (ChatCards.swift):
+/// an answer (or a burst of them) with Got it, and a decision whose quick replies go out as a tagged chat message.
 
 /// Where the inbox sends a project page: which view, and (in Todo) which Session to scroll to.
 struct InboxFocus: Equatable {
@@ -125,6 +126,8 @@ struct InboxRow: View {
                 .padding(.leading, 26)
             if let d = item.delivery {
                 OutcomeRowDetail(item: item, delivery: d).padding(.leading, 26)
+            } else if let chat = item.chat, chat.isDecision {
+                ChatDecisionRowDetail(item: item, chat: chat, onOpen: onOpen).padding(.leading, 26)
             } else {
                 HStack(spacing: 8) {
                     Button("Open", action: onOpen).buttonStyle(CapsuleButtonStyle(filled: true, height: 32))
@@ -136,8 +139,8 @@ struct InboxRow: View {
         .padding(.vertical, 12).padding(.horizontal, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .onTapGesture { if item.delivery == nil { onOpen() } }
-        .accessibilityElement(children: item.delivery == nil ? .combine : .contain)
+        .onTapGesture { if item.delivery == nil && item.chat == nil { onOpen() } }
+        .accessibilityElement(children: item.delivery == nil && item.chat == nil ? .combine : .contain)
         .accessibilityAction(named: "Reply", onReply)
     }
 

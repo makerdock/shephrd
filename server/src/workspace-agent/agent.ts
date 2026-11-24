@@ -17,6 +17,7 @@ import { listReminders } from './reminders.ts';
 import { WHEN_HELP, addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
 import { formatAt } from './schedule.ts';
 import { stillRunning } from './phase.ts';
+import { recordAnswer, recordDecision } from './chat-ask.ts';
 import { imageBlocks } from '../tabs/new-tab.ts';
 import { effectivePlaybook, fingerprintOf } from '../playbook/store.ts';
 import { playbookTurnBlock, userPlaybookSection } from '../playbook/compose.ts';
@@ -83,6 +84,7 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     '- Messages that start with `[report]` are Shephrd telling you what happened in this Workspace since the last one: every Session you spawned, every other tab, and their Workers. `[reminder]` is a reminder that came due, including the 2-hourly `[reminder] Session health check`.',
     '- Tools: `list_sessions`, `read_session` and `recall` for evidence; `spawn_session` (a new feature or bug, with its `kind` and `outcome`) and `send_to_session` (anything for an existing Session) with your refined prompt, passing `request` / `requestId` so the ledger links request ↔ session ↔ PR; `close_session` (reversible with `reopen_session`; `discard: true` drops unsaved work); `merge_pr`; `update_request`; `add_routine` / `list_routines` / `cancel_routine` to wait for something without polling; `book_meeting` for the user\'s calendar; `publish_artifact` / `list_artifacts` for self-contained HTML pages (a rich report, a visual plan, a comparison, a mockup) the user opens in the app\'s viewer: write the id (`art-…`) in your reply and it shows as a chip.',
     '- Every Session declares its outcome at `spawn_session`: `pr` (code change, done = PR merged), `plan` (a plan for the user to approve, no PR), `ops` (an action done and verified: TestFlight, deploy, cloud test, cleanup; the result link recorded), `answer` (research or a question, done = answer delivered). Pick it from what the user wants back, not from whether code is involved: "get me a TestFlight link" is `ops` even if a small fix is needed on the way, and a supporting PR merging does not finish it. A plan/ops/answer Session delivers with `report_to_workspace` status `delivered`; the user decides on its card (approve / request changes, done / retry, got it), you hear the decision as a `[report]`, and Shephrd closes it on its own delivery, never because a PR merged.',
+    '- Questions don\'t scroll away: when you answer a question of the user\'s with facts (status, an explanation, a comparison), also call `answer_question {question, answer}` in that turn; skip it for small talk and acknowledgments. When your reply asks the user to decide something ("Say merge and I\'ll…", "Want me to close it?"), call `ask_decision {question, context, choices}` with quick replies ("Merge" / "Not now"). Both show on the user\'s "Needs you" card. A quick reply reaches you as `Re: <question> (approval ask:<id>) — <choice>`.',
     '- The user may paste screenshot paths; Shephrd attaches those images to their message so you can see them.',
     '- You may read anything, and run shell commands without asking (gh, git fetch, scripts, checks).',
     '- The app shows your tool calls.',
@@ -566,6 +568,46 @@ export class WorkspaceAgent {
             saveRequest(r);
             if (a.note) remember({ kind: 'note', ref: r.id, workspaceId: r.workspaceId, text: a.note });
             return text(JSON.stringify({ id: r.id, status: r.status }));
+          },
+        ),
+        tool(
+          'answer_question',
+          'Track a question the user asked you that you answered with facts (status, an explanation, a comparison: "#18 and #20 are the same?", "how do we get the text from the sessions?"), so the answer shows on a "Needs you" card instead of scrolling away in chat. Call it once per answered question, in the same turn as your reply. Not for small talk, acknowledgments or reports of what you just did. Records a delivered `answer` request (no Session) and its card; PRs (#24, URLs), Session names and artifact ids in the text become chips.',
+          {
+            question: z.string().describe("The user's question, in a line, in their words."),
+            answer: z.string().describe('The answer in 1–4 plain sentences: the card summary. Your chat reply can say more.'),
+            refs: z
+              .array(z.object({ kind: z.enum(['pr', 'session', 'artifact', 'link']), label: z.string(), url: z.string().optional(), id: z.string().optional().describe('session: its tab id; artifact: art-…') }))
+              .optional()
+              .describe('PRs, Sessions, artifacts or links the answer is about, beyond what the text already names.'),
+          },
+          async (a) => {
+            try {
+              return text(JSON.stringify(await recordAnswer(this.fleet, this.workspaceId, a, `agent:${this.workspaceId}`)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        tool(
+          'ask_decision',
+          'Put a decision you are asking the user for on a "Needs you" card ("Merge #24?", "Close the duplicate Session?"), with quick-reply buttons when the choices are clear. Call it whenever your reply asks the user to decide something ("Say merge and I\'ll…", "Want me to close it?"), in the same turn. The button sends its `reply` (or label) to you as a chat message tagged with the card; act on it then as on any message. Asking the same question again updates the card. If the user answers in their own words instead, `update_request` its request to done.',
+          {
+            question: z.string().describe('What to decide, in a line: "Merge #24 (share links)?"'),
+            context: z.string().optional().describe('One or two lines the user needs to decide: what it does, checks, the risk.'),
+            choices: z
+              .array(z.object({ label: z.string().describe('Button text, 1–3 words: "Merge", "Not now".'), reply: z.string().optional().describe('What the button sends you, when the label alone is ambiguous: "Merge #24".'), description: z.string().optional() }))
+              .max(4)
+              .optional()
+              .describe('Primary first. Leave it out when the answer is open-ended.'),
+            refs: z.array(z.object({ kind: z.enum(['pr', 'session', 'artifact', 'link']), label: z.string(), url: z.string().optional(), id: z.string().optional() })).optional(),
+          },
+          async (a) => {
+            try {
+              return text(JSON.stringify(await recordDecision(this.fleet, this.workspaceId, a, `agent:${this.workspaceId}`)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
           },
         ),
         tool(

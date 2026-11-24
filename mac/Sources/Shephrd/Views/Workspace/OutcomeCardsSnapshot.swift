@@ -7,6 +7,8 @@ import SwiftUI
 /// - `outcome-plan.png`, `outcome-plan-changes.png`: "Review plan" (Approve / Request changes, and the note field).
 /// - `outcome-ops-act.png`, `outcome-ops-result.png`: "Needs you to act" with the command, and a verified TestFlight link.
 /// - `outcome-answer.png`: the answer with Got it.
+/// - `chat-answer.png`, `chat-answers.png`, `chat-decision.png`: cards from the Workspace agent's chat (chat-cards.ts):
+///   one answer with its chips, a burst folded into one card, and a decision with quick replies.
 @MainActor
 enum OutcomeCardsSnapshot {
     static let t0 = Date().timeIntervalSince1970 * 1000 - 4 * 60_000
@@ -34,6 +36,42 @@ enum OutcomeCardsSnapshot {
                                  artifactId: nil, path: nil, link: nil, details: nil, command: nil, orchestratorId: nil, deliveredAt: t0 - 180_000),
                  ["acknowledge", "dismiss"]),
         ]
+    }
+
+    /// Cards from the Workspace agent's chat: an answer, a burst of three, and a decision.
+    static func chatItems() -> [AttentionItem] {
+        let pane = "agent:wA"
+        func anchor(_ ago: Double) -> ChatAnchor { ChatAnchor(paneId: pane, at: t0 - ago, messageId: nil) }
+        let pr18 = ChatCardRef(kind: "pr", label: "#18", url: "https://github.com/makerdock/shephrd/pull/18", id: nil)
+        let pr20 = ChatCardRef(kind: "pr", label: "#20", url: "https://github.com/makerdock/shephrd/pull/20", id: nil)
+        let lag = ChatCardRef(kind: "session", label: "Mac app UI lag", url: nil, id: "wA:lag")
+        let q1 = ChatQuestion(kind: "answer", question: "#18 and #20 are the same?", refs: [pr18, pr20, lag], anchor: anchor(0))
+        let a1 = "No. #18 pages the chat so long transcripts stop re-rendering; #20 only debounces the Needs-you rebuild. They touch different files and can merge in either order."
+        let q2 = ChatQuestion(kind: "answer", question: "How are we getting the text from all the sessions?", refs: [], anchor: anchor(60_000))
+        let a2 = "Each Session's Claude Code transcript (JSONL) is tailed every 1.5 s by `TranscriptTracker`, and herdr's pane read is the fallback for other harnesses."
+        let q3 = ChatQuestion(kind: "answer", question: "Is the TestFlight build out?", refs: [], anchor: anchor(120_000))
+        let a3 = "Yes: 0.4.0 (57) is live for internal testers since 10:42."
+        func answer(_ id: String, _ q: ChatQuestion, _ a: String) -> AttentionItem {
+            AttentionItem(id: "outcome:\(id)", workspaceId: "wA", kind: .answer, title: q.question, summary: a, at: q.anchor.at,
+                          orchestratorId: nil, paneId: nil, requestId: id, pr: nil, options: [], actions: ["acknowledge", "dismiss"],
+                          delivery: OutcomeDelivery(outcome: .answer, summary: a, orchestratorId: nil, deliveredAt: q.anchor.at), chat: q)
+        }
+        let single = answer("req_q1", q1, a1)
+        var burst = single
+        burst.id = "answers:req_q3"
+        burst.title = "3 answers"
+        burst.group = [("req_q1", q1, a1), ("req_q2", q2, a2), ("req_q3", q3, a3)].map {
+            AttentionGroupEntry(id: "outcome:\($0.0)", requestId: $0.0, title: $0.1.question, summary: $0.2, at: $0.1.anchor.at, chat: $0.1)
+        }
+        let choices = [ChatChoice(key: "c1", label: "Merge", reply: "Merge #24", description: "Squash-merge to main; the Session closes itself."),
+                       ChatChoice(key: "c2", label: "Not now", reply: nil, description: nil)]
+        let dq = ChatQuestion(kind: "decision", question: "Merge #24 (put Confirm right-most)?", refs: [ChatCardRef(kind: "pr", label: "#24", url: "https://github.com/makerdock/shephrd/pull/24", id: nil)],
+                              anchor: anchor(30_000), choices: choices, context: "Checks pass and it is a 6-line change to the inline confirm.", chosen: nil)
+        let decision = AttentionItem(id: "ask:req_d1", workspaceId: "wA", kind: .approval, title: dq.question, summary: dq.context ?? "", at: dq.anchor.at,
+                                     orchestratorId: nil, paneId: nil, requestId: "req_d1", pr: nil,
+                                     options: choices.map { PromptOption(key: $0.key, label: $0.label, description: $0.description) },
+                                     actions: ["answer", "dismiss"], chat: dq)
+        return [single, burst, decision]
     }
 
     static func renderAndExit(to dir: String) -> Never {
@@ -64,6 +102,9 @@ enum OutcomeCardsSnapshot {
         ]
         for (i, (name, item, noting)) in shots.enumerated() {
             ok = write(NeedsYouCard(item: item, index: min(i + 1, 3), count: 4, outcomeNoting: noting), store: store, to: url, name) && ok
+        }
+        for (i, (name, item)) in zip(["chat-answer.png", "chat-answers.png", "chat-decision.png"], chatItems()).enumerated() {
+            ok = write(NeedsYouCard(item: item, index: i, count: 3), store: store, to: url, name) && ok
         }
         exit(ok ? 0 : 1)
     }

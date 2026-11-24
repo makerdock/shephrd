@@ -19,10 +19,15 @@ struct OutcomeRowDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(delivery.summary)
-                .font(.subheadline).foregroundStyle(Theme.text)
-                .lineLimit(item.kind == .answer ? 12 : 5)
-                .fixedSize(horizontal: false, vertical: true)
+            if let group = item.group, group.count > 1 {
+                AnswerGroupRows(item: item, entries: group)
+            } else {
+                Text(delivery.summary)
+                    .font(.subheadline).foregroundStyle(Theme.text)
+                    .lineLimit(item.kind == .answer ? 12 : 5)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let refs = item.chat?.refs, !refs.isEmpty { ChatRefRow(workspaceId: item.workspaceId, refs: refs) }
+            }
             if let command = delivery.command { CopyRow(label: "Run this", text: command, mono: true) }
             if let link = delivery.link { CopyRow(label: "Result", text: link, mono: false, url: URL(string: link)) }
             if let details = delivery.details {

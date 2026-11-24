@@ -48,7 +48,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | Method | Path | Does |
 |---|---|---|
 | GET | `/workspaces/:id/agent` | `{agent: WorkspaceAgentState, paneId: "agent:<id>", content: ChannelContent}`. `content` pages like `/agents/:paneId/content` (`?limit=&before=`, `content.page`); acks are worked out on the whole thread, then paged. |
-| POST | `/workspaces/:id/agent/messages` `{text}` | Sends your message (starts the agent on first use). Live: SSE `workspace-agent` and `messages` for pane `agent:<id>`. |
+| POST | `/workspaces/:id/agent/messages` `{text}` | Sends your message (starts the agent on first use). Live: SSE `workspace-agent` and `messages` for pane `agent:<id>`. A message that answers one of the agent's decision cards (a quick reply `Re: … (approval ask:<id>) — <choice>`, or exactly one choice typed out) also resolves that card (see "Chat cards"). |
 | POST | `/workspaces/:id/agent/approval` `{approvalId, key}` | Answers `agent.approval`. 409 when no longer open. |
 | POST | `/workspaces/:id/agent/interrupt` | Stops the current turn. |
 | GET | `/workspaces/:id/requests?limit=` | Ledger: `RequestRecord[]` (request ↔ sessions ↔ PRs), newest first. |
@@ -60,6 +60,8 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | GET | `/standups[?workspaceId=]` | The Overview page's standups: `Standup[]`, one per active agent (each Workspace agent that has started, and each live Project/Session) across every Workspace (or one; 404 for an unknown id), waiting-on-you first, then most recently active. Each card: `done` (since the last standup, i.e. the last 24 h), `doing`, `blocked` (or null), plus `name`, `branch`, `status`, `needsYou`, `prs` (only the Workspace's own repo), `lastActiveAt`, `generatedAt`, `source` (`model` / `facts`). Built from facts the server has (plan todos and their `completedAt`, reports, PRs, Needs you, activity, the last reply) and summarised by one Haiku turn; cached per agent by a fingerprint of those facts and rewritten only when they change (at most every 2 min) or every 30 min. The request waits up to 8 s for rewrites, then answers with the stale or facts-only words; finished rewrites go out as SSE `standups` `{workspaceId, standups}` (that Workspace's whole list). A failed model call stores a facts-only card (`source: 'facts'`). Scoped: a Workspace's cards use only its own agents and repo. Secrets are redacted (`redact.ts`) in the facts, the model's prompt and every card served. Also on the LAN (read-only). |
 | GET | `/prs?url=<pr url>&url=…` | PR status for the chat's PR cards and chips: `AttentionPr[]` (title, repo, state, `checks` + `checkCounts`, `mergeable`, `reviewDecision`, `head` → `base`, +/−, author, `updatedAt`). Answered from the same cached `gh pr view` (90 s) the Needs-you feed refreshes every minute, so it never polls GitHub on its own. Only `https://github.com/<owner>/<repo>/pull/<n>` URLs are read (max 20); unknown or unreadable PRs are left out. |
 | POST | `/mcp/report` `{status, summary, needs?}` | Session-side: report to the Workspace agent (`X-Shephrd-Pane`). `status: 'delivered'` hands over a plan/ops/answer outcome (see "Session outcomes"): plus `outcome?`, `artifactId?`, `path?`, `content?`, `link?`, `details?`, `command?`. Checked against the Session's declared outcome (400 with what to fix); a `path` or `content` is published as an artifact; stored as `RequestRecord.delivery`. |
+| POST | `/mcp/answer` `{question, answer, refs?}` | Workspace agent in a herdr tab: `answer_question` (`AnswerQuestionRequest`; 403 for a Project agent or Worker). Records a delivered `answer` request with no Session and its card. → `{ok, requestId, card, refs}`. See "Chat cards". |
+| POST | `/mcp/decision` `{question, context?, choices?, refs?}` | Workspace agent in a herdr tab: `ask_decision` (`AskDecisionRequest`; at most 4 choices). A request in `review` and its decision card; the same question again updates it (`updated: true`). → `{ok, requestId, card, refs}`. |
 | POST | `/mcp/routines` `{title, prUrl? \| question?, everyMin?, hours?}` | Project agent's `add_routine`: a check on its own Project; when true the Workspace agent is pinged. `{id, everyMin, expiresAt}`. |
 | GET | `/workspaces/:id/routines` | `Routine[]`, newest first (active and finished). |
 | POST | `/hooks/claude` `{event, tool?, input?, output?, prompt?, message?}` | The shephrd Claude Code plugin's activity hook (`X-Shephrd-Pane`). `{ok, known}`. |
@@ -316,6 +318,34 @@ expected) and decides what done means (`server/src/workspace-agent/outcomes.ts`)
 - The health check judges a plan/ops/answer Session by its delivery: no PR is never "stuck" for it, and its nudge is
   "deliver it" rather than "commit, push and open a PR".
 
+### Chat cards: questions answered and decisions asked in the Workspace agent's chat
+
+So answers don't scroll away in a long chat, the Workspace agent tracks them as requests with no Session
+(`RequestRecord.chat`, a `ChatCard`; `server/src/workspace-agent/chat-cards.ts` and `chat-ask.ts`). The headless agent
+has the tools `answer_question` and `ask_decision`. A herdr-tab Workspace agent calls them through the plugin
+(`/mcp/answer`, `/mcp/decision`).
+
+| Tool | Request | Needs-you card |
+|---|---|---|
+| `answer_question {question, answer, refs?}` | outcome `answer`, status `done`, `delivery.summary` = the answer | `answer` (`outcome:<requestId>`): the question as title, the answer, ref chips, Show in chat; Got it = `POST /attention/outcome` `acknowledge` |
+| `ask_decision {question, context?, choices?, refs?}` | status `review`, `chat.choices` (keys `c1`…) | `approval` (`ask:<requestId>`): the context, ref chips, one button per choice (`options`), Show in chat |
+
+- **Refs** (`ChatRef`): the ones passed, then PR URLs, `#24` (in the Workspace's repo), `art-…` ids and Session names
+  found in the text. Deduped, max 8.
+- **Bursts**: pending answers written within 3 min of each other in the same chat fold into one card,
+  `answers:<oldest requestId>`, with `AttentionItem.group` (`AttentionGroupEntry[]`, newest first). `POST
+  /attention/outcome {id: "answers:…", decision: "acknowledge"}` acknowledges every one. A chat answer's Got it is not
+  reported back to the agent.
+- **Show in chat**: `ChatAnchor {paneId, at, messageId}`. The feed fills `messageId` with the transcript message holding
+  the tool call once it appears, and the app scrolls there, or to the message closest to `at` until then.
+- **Quick replies**: a choice button sends `Re: <question> (approval ask:<id>) — <reply or label>` as an ordinary chat
+  message (`POST /workspaces/:id/agent/messages`, or `/agents/:paneId/prompt` for a herdr-tab agent). The server records
+  `chat.chosen` and marks the request `done`. An untagged message that is exactly one choice ("merge") does the same.
+  `update_request` to `done`/`cancelled` or Dismiss also clears the card. The phone needs no new route: it sends the
+  same message through the allowlisted `/api/workspaces/:id/agent/messages`.
+- Chat requests are read with their own query (`listChatRequests`), so a run of answers never pushes a Session's
+  request out of the feed's window.
+
 ### Ship it or drop it (Workspace agent mode)
 
 Work is never parked. `close_session` refuses when a worktree has uncommitted or unpushed work. The Workspace agent then either gets the work committed, pushed and PR'd, or closes the session with `discard: true` (force-removes the worktree; committed work stays on its local branch). `merge_pr` squash-merges on the remote, and only when the PR is open, not a draft, mergeable, and its checks are green or absent. Everything the Workspace agent sees and merges is scoped to its Workspace's repo (`workspace-agent/scope.ts`): PRs from other repos never reach the health check, "Needs you", the context block or reports, and `merge_pr` refuses them (a Workspace with no GitHub remote owns no PR). The Session health check (a built-in reminder, every 2 h by default; `health.ts`) replaced the old 5-minute `[sweep]`. It classifies every active Project as moving, stuck (a draft PR, failing checks, conflicts, a green PR ready to merge, unsaved work with no PR, looping on a failing test, idle, a crashed pane), waiting on the user (with the exact question) or done, and sends the Workspace agent one `[reminder] Session health check: …` with only what changed. An unchanged blocker is re-surfaced at most once a day.
@@ -382,7 +412,7 @@ and reports `tls: false`.
 | GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
 | POST | `/api/workspaces` `{root}` | Opens a Workspace on an existing git repo under home (checks above; never clones or creates) |
 | GET | `/api/workspaces/:id/attention` | "Needs you" for one Workspace: `AttentionItem[]` (404 for an unknown id). Live through the SSE `attention` event. Its writes (`/api/attention/dismiss`, `/api/attention/merge`, answering a prompt) are not on the LAN. |
-| POST | `/api/attention/outcome` `{id, decision, note?}` | A decision on a delivered plan/ops/answer card (Approve / Request changes, Done / Retry, Got it), as on the Mac. |
+| POST | `/api/attention/outcome` `{id, decision, note?}` | A decision on a delivered plan/ops/answer card (Approve / Request changes, Done / Retry, Got it), as on the Mac. Also Got it on a chat answer card (`outcome:<id>`, or `answers:<id>` for a folded burst). A decision card's quick reply is a plain message to the Workspace agent (above), not a new route. |
 | GET | `/api/standups[?workspaceId=]` | The agents' standups (`Standup[]`, the Overview page). Read-only; live through the SSE `standups` event. |
 
 The three writes are a message to the Workspace agent, opening a Workspace on a repo that already exists under the

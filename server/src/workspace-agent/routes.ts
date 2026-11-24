@@ -13,6 +13,7 @@ import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes
 import { getArtifact } from '../artifacts/store.ts';
 import { publishAndAnnounce, publisherFor } from '../artifacts/routes.ts';
 import { wireReports } from './reports.ts';
+import { recordAnswer, recordDecision, replyToDecision } from './chat-ask.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
 import { closeFromApp, closePreview } from './sessions.ts';
@@ -143,6 +144,16 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     return { mode: 'transcript', sessionId: tracker.sessionId, ...pageOf(messages, page) };
   };
 
+  // A chat card's link back to its message (attention.ts `anchor`): the headless agent's chat, or a herdr agent's pane.
+  attention.chatMessages = async (paneId) => {
+    if (paneId.startsWith('agent:')) {
+      const c = await content(paneId.slice('agent:'.length));
+      return c.mode === 'transcript' ? c.messages : [];
+    }
+    const c = await fleet.content(paneId);
+    return c?.mode === 'transcript' ? c.messages : [];
+  };
+
   r.get('/workspaces/:id/agent', async (req, res) => {
     const w = ws(req, res);
     if (!w) return;
@@ -156,6 +167,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     if (!text) return void res.status(400).json({ error: 'text is required' });
     try {
       agents.get(w.id).send(text);
+      // A quick reply (or a typed choice) answers one of the agent's decision cards: the card goes away (chat-ask.ts).
+      replyToDecision(fleet, w.id, text);
       res.json({ ok: true, agent: agents.state(w.id) });
     } catch (err) {
       res.status(409).json({ error: (err as Error).message });
@@ -521,6 +534,21 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       mcpFail(res, err);
     }
   });
+
+  // ---- Chat cards from a Workspace agent running as a Claude Code tab (shephrd plugin MCP) -----
+  /** `answer_question` / `ask_decision`: the Workspace agent only, written in its own tab's chat. */
+  const chatCard = (record: typeof recordAnswer) => async (req: Request, res: Response) => {
+    try {
+      const pane = req.headers['x-shephrd-pane'];
+      const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
+      if (caller.level !== 'workspace') throw new ScopeError(403, 'answer_question and ask_decision are for the Workspace agent; a Project agent reports with report_to_workspace');
+      res.json({ ok: true, ...(await record(fleet, caller.workspace.id, (req.body ?? {}) as Record<string, unknown>, caller.orchestrator.leadPaneId)) });
+    } catch (err) {
+      res.status(err instanceof ScopeError || err instanceof OutcomeError ? err.status : 500).json({ error: (err as Error).message });
+    }
+  };
+  r.post('/mcp/answer', chatCard(recordAnswer));
+  r.post('/mcp/decision', chatCard(recordDecision));
 
   r.post('/mcp/report', (req, res) => {
     try {
