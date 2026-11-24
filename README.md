@@ -92,6 +92,9 @@ nothing. It installs:
 It ends with `npm run verify` and, on the first full install, `shephrd pair --scope full`: the QR code and link that pair
 your Mac with this server.
 
+How the Mac and iPhone switch between servers, what a paired device can do, and the threat model (a full token is
+roughly a shell on the box): [docs/remote.md](docs/remote.md).
+
 ```bash
 scp deploy/vps/install.sh root@<box>:/usr/local/sbin/shephrd-install
 ssh -t root@<box> 'REPOS="owner/a owner/b" bash /usr/local/sbin/shephrd-install'

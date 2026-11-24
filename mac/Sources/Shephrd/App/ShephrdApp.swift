@@ -12,6 +12,8 @@ import SwiftUI
 /// `--render-outcome-cards <dir>` renders the Needs-you card for each Session outcome (pr, plan, ops, answer), then exits.
 /// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
 /// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
+/// `--render-server-switcher <dir> [--pair <shephrd://pair link>]` pairs a scratch connection store with a remote server (or
+/// uses fixtures without `--pair`) and renders the switcher, its menu rows, Phone access and Add Workspace on it, then exits.
 /// `--render-rich <dir>` renders the rich agent UI fixtures (`RichDemo`) off screen to PNGs, then exits.
 /// `--render-media <dir>` renders inline chat images and videos and the full-size viewer off screen (own fixtures), then exits.
 /// `--render-decisions <dir>` renders a decision's buttons under its chat message, open and picked (own fixtures), then exits.
@@ -44,6 +46,10 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-outcome-cards"), i + 1 < args.count { OutcomeCardsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-phone-access"), i + 1 < args.count { PhoneAccessSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-server-switcher"), i + 1 < args.count {
+            let pair = args.firstIndex(of: "--pair").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+            ServerSwitcherSnapshot.renderAndExit(to: args[i + 1], pair: pair)
+        }
         if let i = args.firstIndex(of: "--render-logo-sheet"), i + 2 < args.count {
             LogoSheetSnapshot.renderAndExit(sheet: args[i + 1], to: args[i + 2])
         }

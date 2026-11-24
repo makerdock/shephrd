@@ -182,14 +182,21 @@ final class AppStore {
     var pending: [String: [ChatMessage]] = [:]
     /// Workspaces archived from the sidebar, by `archiveKey` (the root path, which outlives herdr's ids). Kept in
     /// UserDefaults; sending a message to an archived Workspace's agent unarchives it.
-    var archivedWorkspaceKeys: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "archivedWorkspaces") ?? [])
+    var archivedWorkspaceKeys: Set<String> = []
     /// When you last had each Workspace open (ms, by `archiveKey`). Activity after it is unread.
-    var lastViewedAt: [String: Double] = (UserDefaults.standard.dictionary(forKey: "workspaceLastViewedAt") as? [String: Double]) ?? [:]
+    var lastViewedAt: [String: Double] = [:]
     /// When you last unarchived a Workspace (ms, by `archiveKey`). It is not auto-archived again until it has new activity.
-    var keptAt: [String: Double] = (UserDefaults.standard.dictionary(forKey: "workspaceKeptAt") as? [String: Double]) ?? [:]
+    var keptAt: [String: Double] = [:]
+    /// Where the three above are kept: `UserDefaults.standard` in the app; an off-screen render passes a scratch suite so
+    /// it never writes the app's preferences (`--render-server-switcher`).
+    @ObservationIgnored let prefs: UserDefaults
 
-    init(demo: Bool, connections: ConnectionStore? = nil) {
+    init(demo: Bool, connections: ConnectionStore? = nil, prefs: UserDefaults = .standard) {
         self.demo = demo
+        self.prefs = prefs
+        archivedWorkspaceKeys = Set(prefs.stringArray(forKey: "archivedWorkspaces") ?? [])
+        lastViewedAt = (prefs.dictionary(forKey: "workspaceLastViewedAt") as? [String: Double]) ?? [:]
+        keptAt = (prefs.dictionary(forKey: "workspaceKeptAt") as? [String: Double]) ?? [:]
         // Demo mode never talks to a server, so it doesn't read the saved connections (or the Keychain).
         let connections = connections ?? (demo ? ConnectionStore(defaults: UserDefaults(suiteName: "dev.shephrd.demo") ?? .standard,
                                                                  vault: MemoryVault()) : ConnectionStore())
@@ -497,7 +504,7 @@ final class AppStore {
         let now = max(Date().timeIntervalSince1970 * 1000, latestActivity(ws))
         if let seen = lastViewedAt[key], seen >= latestActivity(ws), now - seen < 60_000 { return } // Skip no-op writes.
         lastViewedAt[key] = now
-        UserDefaults.standard.set(lastViewedAt, forKey: "workspaceLastViewedAt")
+        prefs.set(lastViewedAt, forKey: "workspaceLastViewedAt")
     }
 
     /// A Workspace seen for the first time counts as read up to its current activity.
@@ -507,7 +514,7 @@ final class AppStore {
             lastViewedAt[Self.archiveKey(ws)] = latestActivity(ws)
             changed = true
         }
-        if changed { UserDefaults.standard.set(lastViewedAt, forKey: "workspaceLastViewedAt") }
+        if changed { prefs.set(lastViewedAt, forKey: "workspaceLastViewedAt") }
     }
 
     static func archiveKey(_ ws: Workspace) -> String { ws.root ?? ws.id }
@@ -573,13 +580,13 @@ final class AppStore {
     func unarchive(_ ws: Workspace) {
         setArchived(ws, false)
         keptAt[Self.archiveKey(ws)] = Date().timeIntervalSince1970 * 1000
-        UserDefaults.standard.set(keptAt, forKey: "workspaceKeptAt")
+        prefs.set(keptAt, forKey: "workspaceKeptAt")
     }
 
     private func setArchived(_ ws: Workspace, _ archived: Bool) {
         let key = Self.archiveKey(ws)
         if archived { archivedWorkspaceKeys.insert(key) } else { archivedWorkspaceKeys.remove(key) }
-        UserDefaults.standard.set(Array(archivedWorkspaceKeys).sorted(), forKey: "archivedWorkspaces")
+        prefs.set(Array(archivedWorkspaceKeys).sorted(), forKey: "archivedWorkspaces")
     }
 
     func select(tab: TabSelection) {

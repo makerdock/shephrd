@@ -33,11 +33,13 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 |---|---|---|
 | POST | `/workspaces/:id/workspace-agent` `{kind?}` | Starts the Workspace agent: a tab labelled `Workspace agent` with `claude` (default) or `opencode`, stamped `shephrd_level=workspace`. Returns `NewTabResult`. 409 when one exists. |
 | POST | `/hooks/workspace-created` `{workspaceId, kind?}` | Called by the herdr plugin on `workspace.created`: starts the new Workspace's Workspace agent unless it's a linked worktree, has no folder, is home or `/`, already has one, or `SHEPHRD_AUTO_WORKSPACE_AGENT=0`. Returns `{started: true, tabId, paneId}` or `{started: false, reason}`. |
+| POST | `/hooks/herdr` | Called by the herdr plugin on an agent status change or a rename: re-reads herdr now instead of on the 5 s poll. `{ok}`. |
 | POST | `/workspaces/:id/tabs` `{kind, prompt, images?}` | Starts a Project: a new tab with an agent, `prompt` as its first Message. Returns `NewTabResult`. |
 | GET | `/workspaces/:id/feed?before=` | The Workspace's Group chat (`FeedPost[]`). |
 | GET | `/workspaces/:id/logo` | The Workspace's logo (`Workspace.logo.url`): a 256 px PNG, or `?original=1` the file as found in the repo. Sandboxing CSP, `nosniff`, immutable (the URL carries `?v=<foundAt>`). 404 without one. Also on the LAN allowlist. |
 | POST | `/workspaces/:id/logo/refetch` | "Refetch logo": run the Workspace's logo run again now (a headless read-only Claude Code run over its repo, plus a scan of the usual places). 202 `{ok}`; the result arrives in `Workspace.logo` with the next `state`. 404 for an unknown Workspace, 400 when it has no repo folder. |
 | GET | `/workspaces/known` | `KnownWorkspaces` `{known: KnownWorkspace[], home}`: repos a Workspace agent has run in (`workspace_agents`), newest first, that have no Workspace open now and still pass the checks below. `KnownWorkspace` = `{root, name, lastSeenAt}`. Also on the LAN. |
+| POST | `/workspaces/refresh` | The app was opened: syncs every Workspace's checkout with its remote and re-profiles what moved (throttled). `{ok}` at once. |
 | POST | `/workspaces` `{root}` | `OpenWorkspaceRequest` → `OpenWorkspaceResult` `{workspaceId, root}`: opens a herdr workspace (`workspace.create`, unfocused, labelled with the folder name) on an **existing** git repo and returns once it is in `state`. `root` is absolute or `~/…`. Refused with `{error}`: 400 not a path, relative, or containing `..` (checked before `~` is expanded); 403 outside home after resolving symlinks (home itself too); 404 no such folder; 422 not a git repo or a linked worktree (`.git` is a file); 409 already open (`workspaceId` of the open one) or being opened. Never clones or creates. The herdr plugin's `workspace.created` hook then starts its Workspace agent as for any new workspace. Code: `server/src/workspaces/open.ts`. Also on the LAN. |
 | POST | `/orchestrators/:id/message` `{text}` | Message to an Orchestrator's Lead agent. |
 | GET | `/sessions/:id/chat` | `SessionChat` (`ChannelContent & {paneId}`): a live Session or Project tab's Lead chat, paged like `/agents/:paneId/content` (`?limit=&before=`). Follow SSE `messages` for `paneId`. 404 for an unknown tab or the Workspace agent's. Also on the LAN. Code: `server/src/http/session-chat.ts`. |
@@ -45,6 +47,18 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | GET | `/orchestrators/:id/plan` | `ProjectPlan`, 404 before the agent first reports. |
 | GET | `/orchestrators/:id/workers` | `WorkerContent[]`: every Worker of the Project with its transcript. |
 | POST | `/orchestrators/:id/close` `{force?}` | `CloseResult`. |
+| GET | `/orchestrators/:id/close-check` | The Close check alone (`CloseCheck`), closing nothing. 404 for an unknown Orchestrator. |
+| POST | `/orchestrators/:id/verdict/correction` `{checkId, verdict}` | The Verdict chip's "wrong" control: logs the correction and returns the updated Verdict. 400 for a bad body, 409 when the check can't be corrected. |
+
+## PA (one global chat, reachable from any Workspace)
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/pa` | `PaChat`: the PA's chat and its `PaStatus`. |
+| POST | `/pa/messages` `{text, workspaceId?, via?}` | The stored user message; the reply streams over SSE (`pa-status`, messages). `via: 'group-chat'` when typed in that Workspace's Group chat. Turns queue while the PA is busy; nothing is dropped. 400 for empty text. |
+| PUT | `/pa/settings` `PaSettings` `{agent: 'claude'\|'codex'\|null, model}` | The new `PaStatus`. 409 while a turn is in flight or queued. |
+| POST | `/pa/cancel` | `{ok}`: stops the PA's turn. |
+| GET/POST | `/pa/tools/*` | The PA's own tools, reached through its stdio MCP server (`server/src/pa/mcp.ts`): `GET agents?workspaceId=`, `GET pane?paneId=\|orchestrator=&lines=`, `POST message {orchestrator, text, agent?}`, `POST revive {orchestrator}` (409 while its Lead agent is blocked on a prompt), `POST update {orchestrator, kind, text, detail?}`. Sends are announced in the Group chat. Code: `server/src/pa/tools.ts`. |
 
 ## Workspace agent (headless, one per Workspace)
 
@@ -527,7 +541,7 @@ full-scope devices only (minus `PUT /api/lan`, see "Device scopes"):
 | PUT | `/api/lan` | `{enabled}` | `LanStatus`. Persisted in `<dataDir>/lan/settings.json`; turning it off closes every LAN connection. |
 | POST | `/api/lan/pairing` | `LanPairingRequest` `{scope?: 'phone'\|'full'}` (default `phone`; anything else → 400) | `LanStatus` with a fresh `pairing` of that scope (the old code stops working). 409 while not listening. `link`, the QR code's content, follows the scope: `shephrd-mobile://pair?url=<https://ip:port>&code=<code>&fp=<sha-256 hex>&name=<server name>` for `phone` (the iPhone app), `shephrd://pair?…` with the same parameters for `full` (the Mac app). `fp` is absent without TLS; `name` is `ServerInfo.name`, spaces as `%20`. Built in `server/src/lan/link.ts`. |
 | DELETE | `/api/lan/pairing` | | `LanStatus`; cancels the open code. |
-| POST | `/api/lan/devices/:id/revoke` | | `LanStatus`; 404 for an unknown device. |
+| POST | `/api/lan/devices/:id/revoke` | | `LanStatus`; 404 for an unknown device. Revoking also ends that device's open responses (`LanApp.endDevice`), so a full-scope device revoking **itself** over the LAN gets `200` with an empty body (the response it is waiting on is one of them); its next request gets 401. |
 
 **Headless pairing** (a shell on the box, no Mac at hand): `npm run pair -- [--scope phone|full] [--name X]`, or
 `shephrd pair …` with `scripts/shephrd` linked onto PATH. It calls `POST /api/lan/pairing {scope}` on
