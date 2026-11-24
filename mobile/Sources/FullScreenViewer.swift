@@ -43,6 +43,10 @@ struct FullScreenViewer<Content: View, Bottom: View>: View {
         // paging, pinch or double-tap.
         .overlay(alignment: .bottom) {
             bottom
+                // Its own height, never the overlay's: an empty bottom (`ChatMediaViewer`) measured as nearly the whole
+                // viewer, the content was padded by it, the viewer grew, and it measured again without end (the viewer
+                // never showed and the app spun at 100% CPU).
+                .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomHeight = $0 }
                 .opacity(chrome)
         }

@@ -109,7 +109,8 @@ struct MediaTile: View {
             // empty full-width box.
             HStack(spacing: 6) {
                 Image(systemName: "photo").font(.caption)
-                Text("Image no longer available").font(.footnote)
+                // One line, even in a card's half-width column: the file name gives way first.
+                Text("Image no longer available").font(.footnote).lineLimit(1).layoutPriority(1)
                 Text(media.fileName).font(.footnote).foregroundStyle(Theme.text3.opacity(0.8)).lineLimit(1).truncationMode(.middle)
             }
             .foregroundStyle(Theme.text3)
