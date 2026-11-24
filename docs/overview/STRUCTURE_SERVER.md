@@ -263,6 +263,19 @@ index.ts ── apiRouter(fleet) ─┬── localhost app: localOnly (guard.ts
 | `../scripts/pair.ts` | `npm run pair -- [--scope phone\|full] [--name X] [--port N] [--json]` (root script): `POST /api/lan/pairing {scope}` on loopback with `X-Shephrd: 1`, prints a `qrcode-terminal` QR code (a root dependency, not the server's), the link (`withName` for `--name`) and the code; clear exit 1 when the server is down or the LAN listener is off. Typechecked by `npm run lint` (`scripts/tsconfig.json`). |
 | `../scripts/shephrd` | Bash wrapper for a box: `shephrd pair …` → `node scripts/pair.ts …`. Resolves its own symlink to find the repo, so it can be linked onto PATH. |
 
+## Running it as a service (scripts/, deploy/)
+
+How the server is kept running: a LaunchAgent on a Mac, a systemd user unit on Linux, and the one-command VPS install
+that uses the latter. Remote servers as a whole (setup, pairing, threat model): `docs/remote.md`.
+
+| File | Purpose |
+|---|---|
+| `../scripts/install-launchd.sh` / `uninstall-launchd.sh` | macOS: the per-user LaunchAgent that runs the server at login. Re-run after pulling. Uninstall keeps `~/.shephrd`. |
+| `../scripts/install-systemd.sh` / `uninstall-systemd.sh` | Linux twin: `shephrd.service` as a systemd **user** unit, run as the user who owns the agents (never root). `--if-changed` restarts only when the unit file changed. Carries `SHEPHRD_PORT`, `SHEPHRD_LAN`, `SHEPHRD_LAN_PORT`, `SHEPHRD_REMOTE`, `SHEPHRD_REMOTE_HOST`, `SHEPHRD_REMOTE_HOSTNAMES`, `SHEPHRD_DATA_DIR`, `HERDR_SOCKET_PATH` from the calling environment into the unit; secrets only through `EnvironmentFile=-%h/.config/shephrd/env` (0600). Needs `loginctl enable-linger` on a box with no login session. Uninstall keeps `~/.shephrd` and the env file. |
+| `../deploy/vps/install.sh` | The VPS template (plan D4): turns a fresh Ubuntu 24.04 box into a Shephrd server, idempotently (re-run = upgrade; a run with nothing to do prints "Nothing to change"). Steps: base packages + unattended-upgrades, Node 24, the `shephrd` user (lingering), herdr + Claude Code + the plugins, Tailscale, secrets (prompted without echo, or `KEY=VALUE` on stdin; never argv), the repo at `~shephrd/shephrd` (`npm ci` only when the lockfile changed), `herdr.service` + `shephrd.service`, ufw (deny in; :4849 and :22 on `tailscale0`), `REPOS` clones, `npm run verify`, and `shephrd pair --scope full` on the first full install. `--secrets` rotates, `--pair` prints a new Mac code. Test mode for a VM: `SHEPHRD_SRC`, `SHEPHRD_REF`, `SHEPHRD_NO_TAILSCALE=1` + `SHEPHRD_REMOTE_HOST`. Never restarts `herdr.service` on an upgrade (that ends every pane). |
+| `../deploy/vps/herdr.service` | `herdr server` (headless) as a systemd user unit, with the same `EnvironmentFile` so panes get `CLAUDE_CODE_OAUTH_TOKEN`. Installed by `install.sh`. |
+| `../deploy/vps/cloud-init.yaml` | Provider user-data with no secrets: downloads `install.sh` and runs it without a terminal (everything that needs no secret); you SSH in to finish. `INSTALL_URL` must be public. |
+
 ## Needs-you notifications (notify/)
 
 One notification per new Needs-you card, to the Mac (SSE `notify`) and paired iPhones (APNs). Rules and config:

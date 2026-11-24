@@ -29,21 +29,7 @@ struct ServerSwitcher: View {
                 }
             }
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: Self.glyph(active))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(active.needsRepair ? Theme.warning : Theme.icon)
-                    .frame(width: 14)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(active.name).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
-                    Text(active.needsRepair ? "Needs pairing again" : active.hostLabel)
-                        .font(Theme.font(11)).foregroundStyle(active.needsRepair ? Theme.warning : Theme.textFaint).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.iconFaint)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            .contentShape(Rectangle())
+            ServerSwitcherLabel(active: active)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -69,6 +55,30 @@ struct ServerSwitcher: View {
 
     static func title(_ c: ServerConnection, active: Bool) -> String {
         (active ? "✓ " : "") + c.name + (c.isRemote ? " · \(c.hostLabel)" : "") + (c.needsRepair ? " (pair again)" : "")
+    }
+}
+
+/// The switcher's button: the active server's glyph, name and host (or "Needs pairing again"). Its own view so the
+/// off-screen render (`--render-server-switcher`) can draw it: `ImageRenderer` can't draw a `Menu`.
+struct ServerSwitcherLabel: View {
+    var active: ServerConnection
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: ServerSwitcher.glyph(active))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(active.needsRepair ? Theme.warning : Theme.icon)
+                .frame(width: 14)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(active.name).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                Text(active.needsRepair ? "Needs pairing again" : active.hostLabel)
+                    .font(Theme.font(11)).foregroundStyle(active.needsRepair ? Theme.warning : Theme.textFaint).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.iconFaint)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .contentShape(Rectangle())
     }
 }
 
