@@ -1,0 +1,256 @@
+import SwiftUI
+
+/// "Needs you" on the phone as the Mac's right-panel card (`NeedsYouCard` in mac/…/NeedsYouView.swift; here `AttentionCard`,
+/// since `NeedsYouCard` is the Todo view's card of blocked Sessions), one at a time:
+/// `NeedsYouDeck` pages through the items sideways, with page dots and the card's own "Needs you i/N". The inbox, a
+/// project page's strip (through the inbox sheet) and the Overview all show this deck.
+///
+/// The card's parts are the ones the phone already shares with the Mac: `OutcomeRowDetail` (a delivered plan/ops/answer
+/// and its decision), `ChatDecisionRowDetail` (a decision from the Workspace agent's chat), `ChatRefRow`, `MediaStrip`
+/// (#26's QA media) and `InboxRow.reason` / `icon` / `color`. Merge and Dismiss aren't on the LAN allowlist, so a PR card
+/// offers the pull request (in the browser), Open and Reply instead.
+struct AttentionCard: View {
+    @Environment(MobileStore.self) private var store
+    let item: AttentionItem
+    let index: Int
+    let count: Int
+    /// Shows the item's project on the header line (the Overview and the all-projects inbox mix projects).
+    var showsProject = false
+    var onOpen: () -> Void
+    var onReply: () -> Void
+    @State private var tapped = 0
+
+    var body: some View {
+        let session = store.sessionName(item)
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Rectangle().fill(Theme.line).frame(height: Theme.hairline)
+            VStack(alignment: .leading, spacing: 10) {
+                kindLine(session: session)
+                Text(Self.title(item, session: session))
+                    .font(.body.weight(.semibold)).foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .named))
+                    .font(.caption).foregroundStyle(Theme.text3)
+                if item.delivery == nil, !summary.isEmpty {
+                    // As on the Mac, the summary is a way in: tap it to answer in the chat.
+                    Button(action: reply) {
+                        Text(summary)
+                            .font(.subheadline).foregroundStyle(Theme.text2)
+                            .lineLimit(6).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Reply in the chat")
+                }
+                if item.delivery == nil, let refs = item.chat?.refs, !refs.isEmpty, !(item.chat?.isDecision ?? false) {
+                    ChatRefRow(workspaceId: item.workspaceId, refs: refs)
+                }
+                if let pr = item.pr { PRSummary(pr: pr) }
+                if let media = item.media, !media.isEmpty { MediaStrip(media: media) }
+                if let d = item.delivery {
+                    OutcomeRowDetail(item: item, delivery: d)
+                } else if let chat = item.chat, chat.isDecision {
+                    ChatDecisionRowDetail(item: item, chat: chat, onOpen: open)
+                }
+            }
+            .padding(14)
+            if item.delivery == nil && !(item.chat?.isDecision ?? false) { footer }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(radius: Theme.Radius.group)
+        .sensoryFeedback(.impact(weight: .light), trigger: tapped)
+    }
+
+    private var summary: String { item.summary.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// "Needs you  2/5" (the Mac card's header), the project when the deck mixes them, and ⋯.
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text("Needs you").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+            Text("\(index + 1)/\(count)").font(.footnote.monospacedDigit()).foregroundStyle(Theme.text3)
+            Spacer(minLength: 6)
+            if showsProject, let ws = store.workspace(item.workspaceId) {
+                HStack(spacing: 6) {
+                    ProjectIcon(name: ws.displayName, imageURL: ws.logoURL, ground: ws.logo?.ground, size: 18)
+                    Text(ws.displayName).font(.footnote.weight(.medium)).foregroundStyle(Theme.text2).lineLimit(1)
+                }
+            }
+            Menu {
+                Button("Reply", systemImage: "arrowshape.turn.up.left", action: reply)
+                Button(item.orchestratorId == nil ? "Open the chat" : "Open its Session", systemImage: "arrow.up.forward.square", action: open)
+                if let url = item.pr.flatMap({ URL(string: $0.url) }) {
+                    Link(destination: url) { Label("Open the pull request", systemImage: "arrow.triangle.pull") }
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text2)
+                    .frame(width: 32, height: 28).contentShape(Rectangle())
+            }
+            .accessibilityLabel("More")
+        }
+        .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 8)
+    }
+
+    /// The kind in its colour ("Review", "Kiln asks", "Answer"), then the Session.
+    private func kindLine(session: String?) -> some View {
+        HStack(spacing: 6) {
+            Label(Self.kindLabel(item), systemImage: InboxRow.icon(item.kind))
+                .font(.footnote.weight(.semibold)).foregroundStyle(InboxRow.color(item.kind))
+                .labelStyle(.titleAndIcon)
+            if let session, item.kind != .blocked {
+                Text("·").foregroundStyle(Theme.text3)
+                Text(session).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1)
+            }
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Button("Reply", action: reply).buttonStyle(CapsuleButtonStyle(filled: false, height: 34))
+            Spacer(minLength: 0)
+            if let url = item.pr.flatMap({ URL(string: $0.url) }) {
+                Link(destination: url) { Label("PR", systemImage: "arrow.up.right").font(.subheadline.weight(.semibold)) }
+                    .tint(Theme.accent).padding(.horizontal, 6)
+            }
+            Button("Open", action: open).buttonStyle(CapsuleButtonStyle(filled: true, height: 34))
+        }
+        .padding(.horizontal, 14).padding(.bottom, 14)
+    }
+
+    private func open() { tapped += 1; onOpen() }
+    private func reply() { tapped += 1; onReply() }
+
+    /// The Mac card's title: a `blocked` item's question without its "<Session>: " prefix, an outcome's Session name
+    /// after its "Review plan: " label, else the item's title.
+    static func title(_ item: AttentionItem, session: String?) -> String {
+        if item.delivery != nil, item.chat == nil, let r = item.title.range(of: ": ") { return String(item.title[r.upperBound...]) }
+        if item.kind == .pr, item.title.hasPrefix("Review ") { return String(item.title.dropFirst("Review ".count)) }
+        return InboxRow.reason(item, session: session)
+    }
+
+    /// The Mac card's kind label, at phone length.
+    static func kindLabel(_ item: AttentionItem) -> String {
+        switch item.kind {
+        case .approval: return item.chat?.isDecision == true ? "Decide" : "Workspace agent asks"
+        case .blocked: return item.title.split(separator: ":").first.map { "\($0) asks" } ?? "Blocked"
+        case .pr: return "Review"
+        case .done: return "Done"
+        case .plan: return "Review plan"
+        case .ops: return item.delivery?.command != nil ? "Needs you to act" : "Ops result"
+        case .answer: return "Answer"
+        case .unknown: return "Needs you"
+        }
+    }
+}
+
+/// The PR on a card, like the Mac's `PRMiniCard`: title, repo#number, +/−, checks. Tap opens it in the browser.
+struct PRSummary: View {
+    let pr: AttentionPr
+
+    var body: some View {
+        let link = URL(string: pr.url)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(pr.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
+            HStack(spacing: 8) {
+                Image(systemName: pr.state == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(pr.state == "draft" ? Theme.text3 : pr.state == "merged" ? Theme.review : Theme.done)
+                // The repo gives way before the number does.
+                if let repo = pr.repo { Text(repo).font(.footnote.monospaced()).foregroundStyle(Theme.text2).lineLimit(1) }
+                if let n = pr.number { Text("#\(n)").font(.footnote.monospaced()).foregroundStyle(Theme.text2).fixedSize() }
+                if let a = pr.additions { Text("+\(a)").font(.footnote.weight(.medium)).foregroundStyle(Theme.done).fixedSize() }
+                if let d = pr.deletions { Text("−\(d)").font(.footnote.weight(.medium)).foregroundStyle(Theme.destructive).fixedSize() }
+                Spacer(minLength: 0)
+                if let checks = pr.checks {
+                    Label(checks.capitalized, systemImage: checks == "passing" ? "checkmark.circle.fill" : checks == "failing" ? "xmark.circle.fill" : "clock")
+                        .font(.caption.weight(.medium)).labelStyle(.titleAndIcon)
+                        .foregroundStyle(checks == "passing" ? Theme.done : checks == "failing" ? Theme.destructive : Theme.text3)
+                }
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture { if let link { UIApplication.shared.open(link) } }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(link == nil ? [] : .isLink)
+    }
+}
+
+/// The items one card at a time, swiped sideways (snapping to whole cards), with page dots under them. A light haptic
+/// on each page change; the card adds one on Open / Reply. The deck is as tall as its tallest card, cards top-aligned.
+struct NeedsYouDeck: View {
+    @Environment(MobileStore.self) private var store
+    let items: [AttentionItem]
+    var showsProject = false
+    /// Called with the project to show after Open or Reply (a sheet's owner selects it and closes the sheet).
+    var onGo: (String) -> Void = { _ in }
+    /// Each card's measured height, so the deck is as tall as the card on screen (and animates as you swipe).
+    @State private var heights: [String: CGFloat] = [:]
+    /// Each card's left edge in the deck, measured. The card on screen is the one nearest 0. Not `scrollPosition(id:)`:
+    /// opened on the Overview it reported the last card while the first was showing, so the dots and the deck's height
+    /// followed the wrong card (the dots landed on top of it).
+    @State private var lefts: [String: CGFloat] = [:]
+
+    private var current: String? {
+        items.min { abs(lefts[$0.id] ?? .infinity) < abs(lefts[$1.id] ?? .infinity) }?.id ?? items.first?.id
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ScrollView(.horizontal) {
+                // Not lazy: a lazy stack measured only the card on screen, so a taller card further on spilled out of
+                // the deck over what's under it. There are only ever a few cards.
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                        AttentionCard(item: item, index: i, count: items.count, showsProject: showsProject) {
+                            store.jump(to: item)
+                            onGo(item.workspaceId)
+                        } onReply: {
+                            store.reply(to: item)
+                            onGo(item.workspaceId)
+                        }
+                        .containerRelativeFrame(.horizontal)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[item.id] = $0 }
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("needsYouDeck")).minX } action: { lefts[item.id] = $0 }
+                        .id(item.id)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .coordinateSpace(name: "needsYouDeck")
+            .scrollIndicators(.hidden)
+            .scrollClipDisabled()
+            // The card on screen sets the height; until it's measured, the tallest card does (the stack's own height).
+            .frame(height: current.flatMap { heights[$0] }, alignment: .top)
+            .animation(.snappy, value: current)
+            .sensoryFeedback(.selection, trigger: current)
+            if items.count > 1 { dots }
+        }
+        // An item that's gone (decided on the Mac) shouldn't leave the deck on nothing.
+        // (`current` falls back to the first card; here only the gone cards' measurements are dropped.)
+        .onChange(of: items.map(\.id), initial: true) { _, ids in
+            lefts = lefts.filter { ids.contains($0.key) }
+            heights = heights.filter { ids.contains($0.key) }
+        }
+    }
+
+    /// One dot per card, at most 8 (then "i of N"), the current one in the accent.
+    @ViewBuilder private var dots: some View {
+        let i = items.firstIndex { $0.id == current } ?? 0
+        if items.count <= 8 {
+            HStack(spacing: 6) {
+                ForEach(items.indices, id: \.self) { n in
+                    Circle().fill(n == i ? Theme.accent : Theme.surface3).frame(width: 6, height: 6)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Card \(i + 1) of \(items.count)")
+        } else {
+            Text("\(i + 1) of \(items.count)").font(.caption.monospacedDigit()).foregroundStyle(Theme.text3)
+        }
+    }
+}

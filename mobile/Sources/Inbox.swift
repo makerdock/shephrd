@@ -57,19 +57,8 @@ struct InboxView: View {
                                 SectionHeader(title: g.workspace.displayName, count: g.items.count)
                             }
                         }
-                        VStack(spacing: 0) {
-                            ForEach(Array(g.items.enumerated()), id: \.element.id) { i, item in
-                                if i > 0 { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
-                                InboxRow(item: item, session: store.sessionName(item)) {
-                                    store.jump(to: item)
-                                    onGo(item.workspaceId)
-                                } onReply: {
-                                    store.reply(to: item)
-                                    onGo(item.workspaceId)
-                                }
-                            }
-                        }
-                        .card(radius: Theme.Radius.group)
+                        // The Mac's card, one at a time, swiped sideways (AttentionCard.swift).
+                        NeedsYouDeck(items: g.items, onGo: onGo)
                     }
                 }
                 if !groups.isEmpty {

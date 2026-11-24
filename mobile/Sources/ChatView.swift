@@ -8,6 +8,12 @@ struct ChatView: View {
     @FocusState private var focused: Bool
     /// The row the scroll position is kept on, so an older page loading above doesn't move what you're reading.
     @State private var scrollAnchor: String?
+    /// Showing (about) the newest message. Off once you scroll up: the ↓ button shows and new messages stop pulling
+    /// the transcript down.
+    @State private var bottom = ScrollBottomState()
+    private var atBottom: Bool { bottom.atBottom() }
+    /// How many messages there were when you scrolled up, for the ↓ button's count of new ones.
+    @State private var countWhenLeft: Int?
 
     var body: some View {
         let all = (store.chats[workspaceId] ?? []).filter { $0.role == .user || $0.role == .assistant }
@@ -41,23 +47,48 @@ struct ChatView: View {
                         }
                     }
                     Color.clear.frame(height: 1).id("bottom")
+                        // Where the end of the transcript is, for the ↓ button (ScrollToBottom.swift).
+                        .marksScrollBottom($bottom)
                 }
                 .scrollTargetLayout()
                 .padding(.horizontal, Theme.Space.margin)
                 .padding(.vertical, 10)
             }
             .scrollPosition(id: $scrollAnchor)
+            .measuresScrollViewport($bottom)
             .background(Theme.bg)
+            // Scrolled up: a round ↓ over the bottom of the transcript (above the composer) with the count of new
+            // messages; tap it to go to the newest.
+            .overlay(alignment: .bottomTrailing) {
+                if !atBottom {
+                    // New = arrived since you scrolled up and not your own (your message echoes back from the Mac).
+                    JumpToBottomButton(newCount: countWhenLeft.map { n in shown.dropFirst(n).filter { $0.role != .user }.count } ?? 0) {
+                        jumpToBottom(proxy, last: shown.last?.id)
+                    }
+                    .padding(.trailing, Theme.Space.margin).padding(.bottom, 12)
+                }
+            }
+            .animation(.snappy, value: atBottom)
+            .onChange(of: atBottom) { _, now in countWhenLeft = now ? nil : shown.count }
             // Drag the transcript down to put the keyboard away, or tap it (buttons in it still work: the tap is
             // simultaneous, not exclusive).
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(TapGesture().onEnded { focused = false })
             // The keyboard takes the bottom of the transcript: keep the newest message in sight above the composer.
             .keepsVisible(focused ? "bottom" : nil, in: proxy, anchor: .bottom)
-            .onChange(of: shown.last?.id) { proxy.scrollTo("bottom", anchor: .bottom) }
+            // A new message follows you down only when you're at the bottom (or it's your own); scrolled up, it's
+            // counted on the ↓ button instead of pulling you away from what you're reading.
+            .onChange(of: shown.last?.id) {
+                if atBottom || shown.last?.role == .user { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
             .onChange(of: pending.count) { proxy.scrollTo("bottom", anchor: .bottom) }
             .task {
                 await store.loadChat(workspaceId)
+                // Open on the newest message. `proxy.scrollTo("bottom")` alone left a long transcript part-way up (the
+                // lazy stack hadn't built its end); the ↓ button made that visible. Same route as the button.
+                let last = (store.chats[workspaceId] ?? []).last { $0.role == .user || $0.role == .assistant }?.id
+                if let last { scrollAnchor = last }
+                try? await Task.sleep(for: .milliseconds(200))
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
         }
@@ -69,6 +100,25 @@ struct ChatView: View {
             focused = true
         }
         // Title, live badge and the agent's status live on the project page (`ProjectPage`), which embeds this view.
+    }
+
+    /// The ↓ button. From far up, `ScrollViewProxy.scrollTo` didn't move at all (measured: the lazy stack hadn't built
+    /// the rows near the end). The scroll position (`scrollAnchor`, over `scrollTargetLayout`) can go to any row by id,
+    /// built or not: so go to the newest message that way, then settle on the bottom marker once it's built.
+    private func jumpToBottom(_ proxy: ScrollViewProxy, last: String?) {
+        Task { @MainActor in
+            if let last {
+                // Cleared first: when the position already held this id (the chat opened on it), setting it again
+                // was no change, so nothing scrolled.
+                scrollAnchor = nil
+                await Task.yield()
+                withAnimation(.snappy) { scrollAnchor = last }
+            } else {
+                withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            try? await Task.sleep(for: .milliseconds(350))
+            withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
+        }
     }
 
     /// A 44pt capsule with the send button inside it: grey and disabled while empty, the accent once there's text.
@@ -116,12 +166,8 @@ struct MessageView: View {
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 // Agent replies aren't bubbles: full-width text under a byline with the app mark.
-                HStack(spacing: 8) {
-                    AppMarkTile(size: 20)
-                    Text("Workspace agent").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
-                    Text(Date(timeIntervalSince1970: message.ts / 1000), style: .time).font(.footnote).foregroundStyle(Theme.text3)
-                }
-                .accessibilityElement(children: .combine)
+                // No byline any more: this chat has one speaker, the Workspace agent (Sessions' reports fold to
+                // `ReportRow`), so a name on every reply said nothing. The user's own bubbles still set the turns apart.
                 if let rich = message.rich, !rich.isEmpty {
                     ForEach(Array(rich.enumerated()), id: \.offset) { _, seg in SegmentView(segment: seg) }
                 } else if !message.text.isEmpty {
