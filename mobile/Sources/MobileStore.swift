@@ -60,8 +60,8 @@ final class MobileStore {
     private(set) var answeredPrompts: Set<String> = []
     /// A card's Merge after its confirm tap, by PR URL (a PR can be on more than one card): merging, merged, or the error.
     private(set) var merges: [String: CardMerge] = [:]
-    /// The agents' standups by Workspace id (the Overview page: `GET /api/standups`, then `standups` events).
-    private(set) var standups: [String: [Standup]] = [:]
+    /// Each project's standup by Workspace id (the Overview page: `GET /api/standups`, then `standups` events).
+    private(set) var standups: [String: Standup] = [:]
     /// A `GET /api/standups` is in flight.
     private(set) var loadingStandups = false
 
@@ -266,7 +266,7 @@ final class MobileStore {
         case .attention(let workspaceId, let items):
             attention[workspaceId] = items
         case .standups(let workspaceId, let list):
-            standups[workspaceId] = list
+            standups[workspaceId] = list.first
         case .workspaceAgent(let a):
             agents[a.workspaceId] = a
         case .messages(let paneIds, _, let messages):
@@ -477,16 +477,15 @@ final class MobileStore {
 
     // MARK: Standups (Overview)
 
-    /// Re-reads every Workspace's standups (the Overview page's appear and pull-to-refresh).
+    /// Re-reads every project's standup (the Overview page's appear and pull-to-refresh).
     func loadStandups() async {
         guard let client, !loadingStandups else { return }
         loadingStandups = true
         defer { if isCurrent(client) { loadingStandups = false } }
         do {
-            var by: [String: [Standup]] = [:]
-            for s in try await client.standups() { by[s.workspaceId, default: []].append(s) }
+            let list = try await client.standups()
             guard isCurrent(client) else { return }
-            standups = by
+            standups = Dictionary(list.map { ($0.workspaceId, $0) }, uniquingKeysWith: { a, _ in a })
         } catch LanClient.Failure.unauthorized {
             if isCurrent(client) { error = LanClient.Failure.unauthorized.errorDescription }
         } catch {
@@ -504,12 +503,11 @@ final class MobileStore {
         await cards
     }
 
-    /// Every card of an open Workspace: waiting on you first, then blocked, then the most recently active.
+    /// Every open project's card: waiting on you first, then the most recently active.
     var allStandups: [Standup] {
-        workspaces.flatMap { standups[$0.id] ?? [] }
+        workspaces.compactMap { standups[$0.id] }
             .sorted { a, b in
                 if a.needsYou != b.needsYou { return a.needsYou }
-                if (a.blocked != nil) != (b.blocked != nil) { return a.blocked != nil }
                 return a.lastActiveAt > b.lastActiveAt
             }
     }
@@ -519,9 +517,9 @@ final class MobileStore {
         workspaces.flatMap { needsYou($0.id) }.sorted { $0.at > $1.at }
     }
 
-    /// A standup card's tap: its Session in its project's Todo view, or the Workspace agent's Chat.
+    /// A standup card's tap: its project's page, on the Workspace agent's Chat (as the Mac opens its Workspace agent tab).
     func open(_ s: Standup) {
-        focus = InboxFocus(workspaceId: s.workspaceId, orchestratorId: s.orchestratorId, mode: s.orchestratorId == nil ? .chat : .todo)
+        focus = InboxFocus(workspaceId: s.workspaceId, orchestratorId: nil, mode: .chat)
     }
 
     // MARK: Workspace agent chat

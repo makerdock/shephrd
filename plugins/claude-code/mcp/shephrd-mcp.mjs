@@ -155,7 +155,7 @@ const TOOLS = [
       properties: {
         prompt: { type: 'string' },
         label: { type: 'string', description: 'Tab label, e.g. "Share links staging". Defaults to the prompt’s first line.' },
-        kind: { type: 'string', enum: ['claude', 'codex', 'opencode'], description: 'Harness. Default claude.' },
+        kind: { type: 'string', enum: ['claude', 'codex', 'opencode', 'devin'], description: 'Harness. Default claude (Claude Code); codex, opencode or devin when the user asks for one.' },
       },
       required: ['prompt'],
     },
@@ -366,7 +366,7 @@ const TOOLS = [
   },
   {
     name: 'recall',
-    description: "Search the Workspace's local memory (requests, Session reports, PRs, plans, closing replies) for context about earlier work.",
+    description: "Search the Workspace's local long-term memory (the user's preferences and decisions, project facts, delivered outcomes, requests, Session reports, PRs, plans, closing replies) for context about earlier work. Keyword and meaning; newer and more important first.",
     inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } }, required: ['query'] },
     call: (a) => api('GET', `/recall?q=${encodeURIComponent(a.query)}${a.limit ? `&limit=${Number(a.limit)}` : ''}`),
   },

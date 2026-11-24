@@ -32,6 +32,8 @@ import { stats } from './transcripts/stats.ts';
 import { ScreenCache } from './herdr/screen-cache.ts';
 import { StatePublisher } from './state-patch.ts';
 import { dropOpencodeTracker, getOpencodeTracker, opencodePanes, type OpencodeTracker } from './transcripts/opencode.ts';
+import { codexPanes, dropCodexTracker, getCodexTracker, type CodexTracker } from './transcripts/codex.ts';
+import { devinPanes, dropDevinTracker, getDevinTracker, type DevinTracker } from './transcripts/devin.ts';
 import { syncProjectItem } from './store/list-items.ts';
 import { allPlans } from './store/plans.ts';
 import type { TranscriptState } from './audit.ts';
@@ -85,7 +87,7 @@ export class Fleet extends EventEmitter implements CheckSource {
   private lastChecks = new Map<string, LastCheck & { checkId: string }>();
   /** Orchestrators in the first herdr snapshot; their first Status check is a baseline and posts nothing. */
   private bootOrchestrators: Set<string> | null = null;
-  private primed = new WeakSet<TranscriptTracker | OpencodeTracker>();
+  private primed = new WeakSet<AnyTracker>();
   private watcher = new HerdrWatcher();
   private refreshTimer: NodeJS.Timeout | null = null;
   /** Turns each change to `state` into a `state` or `state-patch` event, or nothing when nothing changed. */
@@ -167,13 +169,16 @@ export class Fleet extends EventEmitter implements CheckSource {
   }
 
   /**
-   * The transcript reader for an agent: Claude Code JSONL by session id, OpenCode's database by session id or cwd.
-   * Any other harness (codex, devin, …) has none and is shown as its terminal.
+   * The transcript reader for an agent: Claude Code JSONL by session id; OpenCode's and Devin's databases and Codex's
+   * rollout JSONL by session id or cwd. Any other harness (gemini, droid, …) has none and is shown as its terminal.
    */
-  private trackerFor(agent: { agent: string; sessionId: string | null; cwd: string; paneId?: string }): TranscriptTracker | OpencodeTracker | null {
+  private trackerFor(agent: { agent: string; sessionId: string | null; cwd: string; paneId?: string }): AnyTracker | null {
     // A pane runs interactive Claude Code: never hand it a headless (Agent SDK) transcript herdr bound to it by mistake.
     if (agent.agent === 'claude' && agent.sessionId) return getTracker(agent.sessionId, agent.cwd, { pane: true });
-    if (agent.agent === 'opencode' && agent.paneId) return getOpencodeTracker(agent.paneId, agent.sessionId, agent.cwd);
+    if (!agent.paneId) return null;
+    if (agent.agent === 'opencode') return getOpencodeTracker(agent.paneId, agent.sessionId, agent.cwd);
+    if (agent.agent === 'codex') return getCodexTracker(agent.paneId, agent.sessionId, agent.cwd);
+    if (agent.agent === 'devin') return getDevinTracker(agent.paneId, agent.sessionId, agent.cwd);
     return null;
   }
 
@@ -184,6 +189,8 @@ export class Fleet extends EventEmitter implements CheckSource {
   private fallbackReason(kind: string | undefined, sessionId: string | null, cwd: string): FallbackReason {
     if (!kind || kind === UNKNOWN_AGENT_KIND) return 'not-an-agent';
     if (kind === 'opencode') return 'opencode-not-found';
+    if (kind === 'codex') return 'codex-not-found';
+    if (kind === 'devin') return 'devin-not-found';
     if (kind !== 'claude') return 'no-transcript-harness';
     if (!sessionId) return 'no-session';
     const file = locateTranscript(sessionId, cwd);
@@ -210,12 +217,22 @@ export class Fleet extends EventEmitter implements CheckSource {
   transcriptState(paneId: string): TranscriptState {
     const h = this.herdrAgent(paneId);
     if (!h) return 'missing';
-    if (h.agent !== 'claude' && h.agent !== 'opencode') return 'terminal';
+    if (!TRANSCRIPT_KINDS.has(h.agent)) return 'terminal';
     const sessionId = h.agent_session?.value ?? null;
-    // Claude Code always has a session id once herdr detects it; OpenCode may not (found by cwd instead).
+    // Claude Code always has a session id once herdr detects it; OpenCode, Codex and Devin may not (found by cwd).
     if (h.agent === 'claude' && !sessionId) return 'missing';
     if (this.trackerFor({ agent: h.agent, sessionId, cwd: h.cwd, paneId })) return 'ok';
     return h.agent_status === 'working' ? 'missing' : 'pending';
+  }
+
+  /**
+   * The harness's own session id for a pane, as its transcript reader found it: herdr's when it reports one, else the
+   * Codex rollout or Devin session located by cwd. Null when there is no transcript.
+   */
+  transcriptSessionOf(paneId: string): string | null {
+    const h = this.herdrAgent(paneId);
+    if (!h) return null;
+    return this.trackerFor({ agent: h.agent, sessionId: h.agent_session?.value ?? null, cwd: h.cwd, paneId })?.sessionId ?? null;
   }
 
   /** Every herdr agent by pane, stamped (Workers) included; the last snapshot's. */
@@ -635,13 +652,13 @@ export class Fleet extends EventEmitter implements CheckSource {
     }
   }
 
-  /** Poll transcripts of live claude and opencode agents and push new messages to viewers. */
+  /** Poll transcripts of live claude, opencode, codex and devin agents and push new messages to viewers. */
   private pollTranscripts() {
     const tick = async () => {
-      // Claude agents are keyed by session (two panes can share one); OpenCode agents by pane.
+      // Claude agents are keyed by session (two panes can share one); the others by pane.
       const bySession = new Map<string, { paneIds: string[]; channel: Agent }>();
       for (const { channel } of this.seen.values()) {
-        const key = channel.kind === 'claude' ? channel.sessionId : channel.kind === 'opencode' ? `pane:${channel.paneId}` : null;
+        const key = channel.kind === 'claude' ? channel.sessionId : TRANSCRIPT_KINDS.has(channel.kind) ? `pane:${channel.paneId}` : null;
         if (!key) continue;
         const entry = bySession.get(key);
         if (entry) entry.paneIds.push(channel.paneId);
@@ -672,6 +689,8 @@ export class Fleet extends EventEmitter implements CheckSource {
       // Not every tracker without a pane: Workspace agents and Workers hold theirs too (see `pruneTrackers`).
       pruneTrackers(new Set(bySession.keys()));
       for (const pane of [...opencodePanes()]) if (!bySession.has(`pane:${pane}`)) dropOpencodeTracker(pane);
+      for (const pane of [...codexPanes()]) if (!bySession.has(`pane:${pane}`)) dropCodexTracker(pane);
+      for (const pane of [...devinPanes()]) if (!bySession.has(`pane:${pane}`)) dropDevinTracker(pane);
     };
     const loop = () =>
       tick()
@@ -708,6 +727,12 @@ export class Fleet extends EventEmitter implements CheckSource {
 }
 
 /** When a transcript was last written: the tracker's reading, or the file's mtime before its first poll. */
+/** A transcript reader, whichever harness it reads (all have the same `refresh()` / `messages` shape). */
+type AnyTracker = TranscriptTracker | OpencodeTracker | CodexTracker | DevinTracker;
+
+/** Harnesses Shephrd reads a transcript for; every one but Claude Code is tracked per pane. */
+const TRANSCRIPT_KINDS = new Set(['claude', 'opencode', 'codex', 'devin']);
+
 function transcriptWrittenAt(tracker: { lastWriteAt: number; file: string }): number {
   if (tracker.lastWriteAt) return tracker.lastWriteAt;
   try {

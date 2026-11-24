@@ -172,7 +172,7 @@ final class LanClient: @unchecked Sendable {
         _ = try await send(Ok.self, "POST", "api/attention/merge", body: ["id": id, "url": url], timeout: 75)
     }
 
-    /// `GET /api/standups`: one standup per active agent across every Workspace (the Overview page). The Mac waits at
+    /// `GET /api/standups`: one standup per project (Workspace folder) across every Workspace (the Overview page). The Mac waits at
     /// most ~8 s for regenerations (inside this session's 15 s timeout); the rest arrive as SSE `standups` events.
     func standups() async throws -> [Standup] { try await send([Standup].self, "GET", "api/standups") }
 

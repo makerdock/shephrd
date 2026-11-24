@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Home once paired: the Overview page first (`OverviewPage`: "Needs you" and the agents' standups across every
+/// Home once paired: the Overview page first (`OverviewPage`: "Needs you" and each project's standup across every
 /// project; what the bar's pinned first tile opens), then one page per Workspace ("project"), side by side. Swipe the
 /// page left/right, or tap a tile in the bottom bar, to move between them; the bar follows. The selected page is
 /// remembered across launches (the Overview on first launch).

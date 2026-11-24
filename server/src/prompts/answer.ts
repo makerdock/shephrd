@@ -12,7 +12,8 @@ import type { PromptParser } from './parse.ts';
 
 export class PromptChanged extends Error {}
 
-const CURSOR = /^\s*(❯|›|>|→|●|◉|\*)\s/;
+// `❭` is Devin's cursor.
+const CURSOR = /^\s*(❯|›|❭|>|→|●|◉|\*)\s/;
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
 
 /** Where each option's label sits on the screen, and which one the cursor is on. */
@@ -25,7 +26,7 @@ export function locateOptions(screen: string, labels: string[]): { lines: number
     const want = norm(labels[i]!);
     let found = -1;
     for (let r = limit - 1; r >= Math.max(0, limit - 40); r--) {
-      if (norm(rows[r]!.replace(CURSOR, '').replace(/^\s*\d+[.)]\s*/, '')).startsWith(want.slice(0, 40))) {
+      if (norm(rows[r]!.replace(CURSOR, '').replace(/^\s*\d+([.)]\s*|\s+)/, '')).startsWith(want.slice(0, 40))) {
         found = r;
         break;
       }

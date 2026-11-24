@@ -390,9 +390,20 @@ struct ChatCardView: View {
                     Spacer()
                     Button("Read PRD") { if let url, let u = URL(string: url) { NSWorkspace.shared.open(u) } }
                         .buttonStyle(QuietButtonStyle(fill: Theme.ink3, foreground: Theme.text))
-                    Button("Start project") {
+                    // Click starts it on Claude Code; the arrow picks another harness.
+                    Menu {
+                        ForEach(TabAgentKind.allCases, id: \.self) { kind in
+                            Button("Start on \(kind.displayName)") {
+                                if let ws = store.selectedWorkspace { store.startProject(in: ws, prompt: prompt, kind: kind) }
+                            }
+                        }
+                    } label: {
+                        Text("Start project")
+                    } primaryAction: {
                         if let ws = store.selectedWorkspace { store.startProject(in: ws, prompt: prompt) }
                     }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
                     .buttonStyle(PrimaryButtonStyle())
                 }
                 .padding(14)

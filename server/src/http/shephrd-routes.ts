@@ -1,5 +1,5 @@
 import express, { type Response } from 'express';
-import type { TabAgentKind, WorkerContent } from '@shephrd/shared';
+import { TAB_AGENT_KINDS, type TabAgentKind, type WorkerContent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { HerdrError, readPane } from '../herdr/client.ts';
 import type { Interviews } from '../alignment/interview.ts';
@@ -22,7 +22,7 @@ function fail(res: Response, err: unknown) {
   res.status(status).json({ error: (err as Error).message });
 }
 
-const AGENT_KINDS: readonly TabAgentKind[] = ['claude', 'codex', 'opencode'];
+const AGENT_KINDS = TAB_AGENT_KINDS;
 
 export function shephrdRouter(fleet: Fleet, interviews: Interviews, scheduler: Scheduler) {
   const r = express.Router();

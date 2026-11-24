@@ -259,7 +259,11 @@
           "id": "m7",
           "role": "user",
           "text": "what is the reminders session stuck on?",
-          "ts": 1794999760000
+          "ts": 1794999760000,
+          "ack": {
+            "state": "done",
+            "targets": []
+          }
         },
         {
           "id": "m8",
@@ -272,6 +276,76 @@
               "state": "ok"
             }
           ]
+        },
+        {
+          "id": "m9",
+          "role": "assistant",
+          "ts": 1794999840000,
+          "text": "Two things before you go:\n\n- **Notifications:** the fix is merged, but it needs a redeploy on the server, the Mac app and your iPhone, since the notification format changed on all three.\n- **Bottom bar:** I reopened the reorder Session to bring back the scrolling you liked from before. Reorder becomes its own mode: long-press and the tiles wiggle, like the iOS home screen, then drag and tap Done. Outside that mode, the bar scrolls exactly as it used to. It'll include a recording of both.\n\nUpdate the shephrd Claude Code plugin so it talks to the live server?",
+          "decision": {
+            "requestId": "q-plugin",
+            "card": "ask:q-plugin",
+            "question": "Update the shephrd Claude Code plugin so it talks to the live server?",
+            "choices": [
+              {
+                "key": "a",
+                "label": "Option A: live-server",
+                "description": "One reinstall, and it survives redeploys",
+                "recommended": true
+              },
+              {
+                "key": "b",
+                "label": "Option B: keep the dev path"
+              }
+            ],
+            "chosen": null,
+            "open": true
+          }
+        },
+        {
+          "id": "m10",
+          "role": "user",
+          "ts": 1794999870000,
+          "text": "[report] Session \"Redeploy server, Mac app + iPhone (all merged PRs)\" (ws-shephrd:t9) Server and Mac app redeployed; the iPhone build is on TestFlight. Nothing failed.",
+          "notice": {
+            "kind": "report",
+            "name": "Redeploy server, Mac app + iPhone (all merged PRs)",
+            "tabId": "ws-shephrd:t9",
+            "summary": "Server and Mac app redeployed; the iPhone build is on TestFlight",
+            "body": "Server and Mac app redeployed; the iPhone build is on TestFlight. Nothing failed."
+          }
+        },
+        {
+          "id": "m11",
+          "role": "user",
+          "ts": 1794999890000,
+          "text": "[reminder] Session health check: Look at the Sessions that went quiet in the last hour.",
+          "notice": {
+            "kind": "reminder",
+            "title": "Session health check",
+            "summary": "Look at the Sessions that went quiet in the last hour",
+            "body": "Look at the Sessions that went quiet in the last hour."
+          }
+        },
+        {
+          "id": "m11b",
+          "role": "user",
+          "ts": 1794999900000,
+          "text": "Saw the redeploy, thanks."
+        },
+        {
+          "id": "m12",
+          "role": "user",
+          "ts": 1794999910000,
+          "text": "Run option A: point the shephrd plugin at ~/.shephrd/live-server and reinstall",
+          "replyTo": {
+            "id": "m9",
+            "quote": "Update the shephrd Claude Code plugin so it talks to the live server?"
+          },
+          "ack": {
+            "state": "working",
+            "targets": []
+          }
         }
       ]
     }

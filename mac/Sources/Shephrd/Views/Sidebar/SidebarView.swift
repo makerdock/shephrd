@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Left column: "Overview" (Needs you and the agents' standups across every Workspace), "Today with agents" (the
+/// Left column: "Overview" (Needs you and each project's standup across every Workspace), "Today with agents" (the
 /// calendar), "Workspaces", and the fleet summary footer.
 struct SidebarView: View {
     @Environment(AppStore.self) private var store
@@ -226,7 +226,7 @@ struct OverviewRow: View {
             .padding(8)
         }
         .buttonStyle(RowButtonStyle(selected: store.showOverview))
-        .help("Needs you and the agents' standups, across every Workspace")
+        .help("Needs you and each project's standup, across every Workspace")
     }
 }
 

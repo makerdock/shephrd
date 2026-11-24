@@ -18,6 +18,14 @@ plugins/
   opencode/
     shephrd.js            OpenCode plugin: reports the pane's session id to herdr
     install.sh            MCP into opencode.json (backed up), skills, plugin; --uninstall
+  codex/
+    install.sh            [mcp_servers.shephrd] into ~/.codex/config.toml (env_vars passes HERDR_PANE_ID through),
+                          skills linked into ~/.codex/skills, a shephrd block in ~/.codex/AGENTS.md; <file>.bak first;
+                          --uninstall
+  devin/
+    install.sh            mcpServers.shephrd into ~/.config/devin/mcp_config.json, `mcp__shephrd__*` into
+                          permissions.allow of config.json, skills linked into ~/.config/devin/skills; <file>.bak
+                          first; --uninstall
   herdr/
     herdr-plugin.toml     id local.shephrd: 3 actions, 4 event hooks
     shephrd-herdr.mjs     event → POST /api/hooks/herdr; workspace-created → POST /api/hooks/workspace-created
@@ -97,6 +105,14 @@ hooks.json timeout is 600). On SIGTERM/SIGINT it closes its prompt. Tested end t
 |---|---|
 | Claude Code | `claude plugin marketplace add ~/Documents/code/shephrd` then `claude plugin install shephrd@shephrd` |
 | OpenCode | `plugins/opencode/install.sh` (`--uninstall` to remove) |
+| Codex | `plugins/codex/install.sh` (`--uninstall` to remove) |
+| Devin | `plugins/devin/install.sh` (`--uninstall` to remove) |
+
+The Codex and Devin scripts point at the repo's primary checkout (from git's common dir), not the worktree they run in,
+and link the skills rather than copy them, so they follow `main`. Codex needs `env_vars` because it starts MCP servers
+with a minimal environment; without `HERDR_PANE_ID` every tool answers "not running inside a herdr pane". Neither has
+Claude Code's hooks: their Sessions get the role line in their first message (`server/src/hierarchy/harness.ts`), and
+their questions and permission prompts stay in the terminal (the screen-parsed blocked card).
 | herdr | `herdr plugin link plugins/herdr` |
 
 ## Conventions
@@ -113,5 +129,5 @@ hooks.json timeout is 600). On SIGTERM/SIGINT it closes its prompt. Tested end t
   sections tell agents to fill them in (2–4 artifact-specific `{label, prompt}`, no plain approve/reject on a plan).
 - Both skills end with the same "Rich UI in chat" section: the ```` ```ui ```` block format, the component catalog
   (`packages/shared/src/rich-ui.ts`), when to use it and one example. When the catalog changes, change both copies and the
-  short version in `role()` (`server/src/workspace-agent/agent.ts`) in the same commit. OpenCode gets the same skills
-  through `install.sh`, so it has no copy of its own.
+  short version in `role()` (`server/src/workspace-agent/agent.ts`) in the same commit. OpenCode, Codex and Devin get the same skills
+  through their `install.sh`, so they have no copy of their own.

@@ -325,13 +325,7 @@ struct AgentHeader: View {
     }
 
     private var harness: String {
-        switch orchestrator.lead?.kind {
-        case "claude": return "Claude Code"
-        case "codex": return "Codex"
-        case "opencode": return "OpenCode"
-        case let k?: return k.capitalized
-        case nil: return "agent"
-        }
+        orchestrator.lead.map { TabAgentKind.displayName($0.kind) } ?? "agent"
     }
 
     private var dotColor: Color {

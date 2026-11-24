@@ -259,14 +259,23 @@ export async function sendText(paneId: string, text: string): Promise<void> {
  * Send an agent its first Message once it can take one. A fresh agent may first block on a prompt only you can answer
  * (Claude Code asks whether to trust a new folder); a prompt sent then is refused (`agent_blocked`) and lost. This waits,
  * in the background, until the agent is idle, then sends it. Gives up after `timeoutMs` (default 30 min) and logs why.
+ * herdr can report a fresh Codex `idle`/`done` while a startup menu (folder trust, hook review) is on screen, so it
+ * also waits while the screen's last lines show one (`startupMenuShown`): typed into a menu, the brief would be lost.
  */
 export function deliverWhenReady(paneId: string, text: string, timeoutMs = 30 * 60_000): void {
   const deadline = Date.now() + timeoutMs;
+  // The screen at the last tick that looked ready: it must look ready, unchanged, twice in a row. A fresh agent can
+  // report idle a moment before it draws a startup menu (Codex's hook review), and Enter would pick that menu's option.
+  let settled: string | null = null;
   const tick = async () => {
     const res = await request<{ agent: { agent_status?: string; interactive_ready?: boolean } }>('agent.get', { target: paneId }).catch(() => null);
     if (!res) return console.error(`[deliver] ${paneId} is gone; its first message was not sent`);
     const st = res.agent.agent_status;
-    if ((st === 'idle' || st === 'done') && res.agent.interactive_ready !== false) {
+    const idle = (st === 'idle' || st === 'done') && res.agent.interactive_ready !== false;
+    const screen = idle ? await readPane(paneId, 60).catch(() => '') : '';
+    const ready = idle && !startupMenuShown(screen) && settled === screen;
+    settled = idle && !startupMenuShown(screen) ? screen : null;
+    if (ready) {
       try {
         await promptAgent(paneId, text);
         return;
@@ -280,6 +289,17 @@ export function deliverWhenReady(paneId: string, text: string, timeoutMs = 30 * 
     setTimeout(() => void tick(), 1500);
   };
   void tick();
+}
+
+/**
+ * Whether a pane's screen ends in a numbered choice menu with a cursor on one option (Codex `› 1. Trust and continue`,
+ * Claude Code `❯ 1. Yes, I trust this folder`, Devin `❭ 1 Yes, trust`) or a menu footer (`enter confirm · esc skip`,
+ * `↑↓ select · ↵ confirm · esc cancel`): an agent waiting on a startup prompt.
+ */
+export function startupMenuShown(screen: string): boolean {
+  // Codex draws inline at the top of the pane, so the screen ends in blank rows: look above them.
+  const tail = screen.replace(/\s+$/, '').split('\n').slice(-20).join('\n');
+  return /^\s*(❯|›|❭|>)\s*\d+[.)]?\s+\S/m.test(tail) || /(enter|↵) (to )?(confirm|continue|select)\b.*\besc\b/i.test(tail);
 }
 
 export interface CreatedWorktree {

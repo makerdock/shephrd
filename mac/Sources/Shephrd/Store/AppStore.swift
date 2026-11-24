@@ -130,8 +130,8 @@ final class AppStore {
     var needsYouFocus: NeedsYouFocus?
     /// The tab close sheet (× / ⌘W on an active tab; `TabClose.swift`).
     var tabClose: TabCloseRequest?
-    /// Per Workspace: the agents' standups for the Overview page (`GET /standups`, then `standups` events; `OverviewStore.swift`).
-    var standups: [String: [Standup]] = [:]
+    /// Per Workspace: its project standup for the Overview page (`GET /standups`, then `standups` events; `OverviewStore.swift`).
+    var standups: [String: Standup] = [:]
     /// A `GET /standups` is in flight.
     var loadingStandups = false
     /// The main area shows the Overview page (the sidebar's first entry) instead of the selected Workspace.
@@ -390,7 +390,7 @@ final class AppStore {
         case .artifact(let a):
             upsertArtifact(a)
         case .standups(let wsId, let list):
-            standups[wsId] = list
+            standups[wsId] = list.first
         case .notify(let n):
             MacNotifications.shared.post(n)
         case .unknown:
@@ -818,11 +818,11 @@ final class AppStore {
     }
 
 
-    /// Starts a Project: a new tab whose agent gets `prompt` as its first Message.
-    func startProject(in ws: Workspace, prompt: String) {
-        if demo { toast = "Starting a new project tab (demo)"; return }
+    /// Starts a Project: a new tab whose agent (`kind`, Claude Code by default) gets `prompt` as its first Message.
+    func startProject(in ws: Workspace, prompt: String, kind: TabAgentKind = .claude) {
+        if demo { toast = "Starting a new \(kind.displayName) project tab (demo)"; return }
         Task {
-            do { _ = try await api.newProject(workspaceId: ws.id, prompt: prompt) } catch { report(error) }
+            do { _ = try await api.newProject(workspaceId: ws.id, kind: kind.rawValue, prompt: prompt) } catch { report(error) }
         }
     }
 

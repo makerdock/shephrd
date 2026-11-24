@@ -65,12 +65,13 @@ time, kept current by the server. A delivered Outcome stays until you decide on 
 
 **Overview**:
 The home screen (the iPhone's first page, the Mac sidebar's first entry): "Needs you" across every Workspace, then one
-**Standup** per active agent.
+**Standup** per project (Workspace folder).
 
 **Standup**:
-One agent's short update in its own voice: done since the last standup (the last 24 h), doing now, blocked / needs you.
-One per running Workspace agent and per live Project/Session, built from facts Shephrd already has and summarised by one
-cheap model call, rewritten only when those facts change or every 30 minutes.
+One project's short update, about the project as a whole rather than per Session: done since the last standup (the last
+24 h: merged PRs and delivered work), doing now, needs you / blocked, next. One per Workspace with live agents or recent
+work, built from the facts of every agent in it (and its ledger) and summarised by one cheap model call per Workspace,
+rewritten only when those facts change or every 30 minutes.
 
 **Routine**:
 A yes/no check an orchestrator registers while it waits ("is PR #19 merged?", "has the dispatch merged all 17 tickets?").

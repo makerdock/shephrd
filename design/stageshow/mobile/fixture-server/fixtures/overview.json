@@ -186,38 +186,25 @@
   },
   "standups": [
     {
-      "id": "o-shephrd-revoke",
+      "id": "ws-shephrd",
       "workspaceId": "ws-shephrd",
-      "kind": "project",
-      "orchestratorId": "o-shephrd-revoke",
-      "name": "Revoking a phone ends its pairing",
-      "branch": "fix/revoke-ends-pairing",
-      "status": "waiting",
       "needsYou": true,
+      "agents": 4,
       "done": [
-        "Added the revoke check to the SSE loop."
+        "Phone pairing now checks revocation on every SSE reconnect",
+        "BeforeAfter rich blocks render on iOS, PR #431 opened"
       ],
-      "doing": "Waiting on your call about open streams.",
-      "blocked": "Close the stream on revoke, or at the next reconnect?",
-      "prs": [],
-      "lastActiveAt": 1794999100000,
-      "generatedAt": 1794999200000,
-      "source": "model"
-    },
-    {
-      "id": "o-shephrd-beforeafter",
-      "workspaceId": "ws-shephrd",
-      "kind": "project",
-      "orchestratorId": "o-shephrd-beforeafter",
-      "name": "iOS: BeforeAfter rich blocks",
-      "branch": "feat/ios-before-after",
-      "status": "idle",
-      "needsYou": false,
-      "done": [
-        "Opened PR #431."
+      "doing": [
+        "Reminders follow the Workspace timezone; scheduler tests running across DST",
+        "Revoking a phone: deciding how open streams end"
       ],
-      "doing": "PR #431 is ready for your review.",
-      "blocked": null,
+      "blocked": [
+        "Close a revoked phone's stream right away, or at the next reconnect?"
+      ],
+      "next": [
+        "Review and merge PR #431",
+        "Ship the timezone fix once the DST tests pass"
+      ],
       "prs": [
         {
           "url": "https://github.com/example/shephrd/pull/431",
@@ -226,77 +213,61 @@
           "checks": "passing"
         }
       ],
-      "lastActiveAt": 1794996400000,
+      "lastActiveAt": 1794999800000,
       "generatedAt": 1794999200000,
       "source": "model"
     },
     {
-      "id": "o-shephrd-cron",
-      "workspaceId": "ws-shephrd",
-      "kind": "project",
-      "orchestratorId": "o-shephrd-cron",
-      "name": "Reminders in the Workspace timezone",
-      "branch": "fix/reminder-tz",
-      "status": "working",
-      "needsYou": false,
-      "done": [],
-      "doing": "Running the scheduler tests across DST.",
-      "blocked": null,
-      "prs": [],
-      "lastActiveAt": 1794999800000,
-      "generatedAt": 1794999800000,
-      "source": "model"
-    },
-    {
-      "id": "o-capacitr-checkout",
+      "id": "ws-capacitr",
       "workspaceId": "ws-capacitr",
-      "kind": "project",
-      "orchestratorId": "o-capacitr-checkout",
-      "name": "Stripe checkout for annual plans",
-      "branch": "feat/annual-checkout",
-      "status": "waiting",
       "needsYou": true,
+      "agents": 2,
       "done": [],
-      "doing": "Waiting on which price IDs to use.",
-      "blocked": "Live or test price IDs?",
+      "doing": [
+        "Stripe checkout for annual plans"
+      ],
+      "blocked": [
+        "Live or test price IDs for annual plans?"
+      ],
+      "next": [
+        "Wire the annual plan into the pricing page"
+      ],
       "prs": [],
       "lastActiveAt": 1794998200000,
       "generatedAt": 1794999200000,
       "source": "model"
     },
     {
-      "id": "o-sidequest-map",
+      "id": "ws-sidequest",
       "workspaceId": "ws-sidequest",
-      "kind": "project",
-      "orchestratorId": "o-sidequest-map",
-      "name": "Offline map tiles",
-      "branch": "feat/offline-tiles",
-      "status": "working",
       "needsYou": false,
+      "agents": 1,
       "done": [
-        "Cached tiles for the current region."
+        "Offline tiles cached for the current region"
       ],
-      "doing": "Evicting tiles past the 200 MB cap.",
-      "blocked": null,
+      "doing": [
+        "Evicting tiles past the 200 MB cap"
+      ],
+      "blocked": [],
+      "next": [],
       "prs": [],
       "lastActiveAt": 1794999600000,
-      "generatedAt": 1794999700000,
+      "generatedAt": 1794999200000,
       "source": "model"
     },
     {
-      "id": "o-moneta-digest",
+      "id": "ws-moneta",
       "workspaceId": "ws-moneta",
-      "kind": "project",
-      "orchestratorId": "o-moneta-digest",
-      "name": "Weekly digest email",
-      "branch": "feat/weekly-digest",
-      "status": "idle",
       "needsYou": false,
+      "agents": 1,
       "done": [
-        "Merged #112."
+        "Merged PR #112: the weekly digest email"
       ],
-      "doing": "Idle; the digest ships Mondays.",
-      "blocked": null,
+      "doing": [],
+      "blocked": [],
+      "next": [
+        "The digest goes out Monday"
+      ],
       "prs": [
         {
           "url": "https://github.com/example/moneta/pull/112",
@@ -307,7 +278,7 @@
       ],
       "lastActiveAt": 1794994000000,
       "generatedAt": 1794999200000,
-      "source": "model"
+      "source": "facts"
     }
   ],
   "artifacts": {
