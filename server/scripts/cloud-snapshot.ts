@@ -19,6 +19,12 @@ import { InstaboxProvider, runCli } from '../src/cloud/instabox.ts';
 import { WORK_ROOT, repoDir } from '../src/cloud/prework.ts';
 
 const repo = process.argv[2];
+/** Install the shephrd plugin from this ref instead of the default branch (to test a plugin change before it merges). */
+const pluginRef = process.env.SHEPHRD_SNAPSHOT_PLUGIN_REF || '';
+if (pluginRef && !/^[A-Za-z0-9._/-]{1,100}$/.test(pluginRef)) {
+  console.error('bad SHEPHRD_SNAPSHOT_PLUGIN_REF');
+  process.exit(2);
+}
 if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
   console.error('usage: cloud-snapshot.ts <owner/repo>   e.g. makerdock/shephrd');
   process.exit(2);
@@ -40,9 +46,16 @@ cd '${dir}'
 git fetch --quiet origin
 [ -f package-lock.json ] && npm ci --silent --no-audit --no-fund || true
 # The shephrd plugin: from this repo when it has it, so the box speaks the same outbox protocol as this checkout.
-if [ -d plugins/claude-code ]; then
-  claude plugin marketplace add '${dir}' >/dev/null 2>&1 || true
+plugin_src='${dir}'
+if [ -n '${pluginRef}' ]; then
+  git fetch --quiet origin '${pluginRef}'
+  rm -rf /data/shephrd-plugin && git worktree add --quiet --detach /data/shephrd-plugin FETCH_HEAD
+  plugin_src=/data/shephrd-plugin
+fi
+if [ -d "$plugin_src/plugins/claude-code" ]; then
+  claude plugin marketplace add "$plugin_src" >/dev/null 2>&1 || true
   claude plugin install shephrd@shephrd >/dev/null 2>&1 || echo 'warning: the shephrd plugin did not install; reports will not reach Shephrd' >&2
+  claude plugin list 2>/dev/null | grep -q shephrd && echo 'plugin: shephrd installed' >&2
 fi
 node -e '
 const fs = require("fs"), os = require("os");
@@ -88,7 +101,7 @@ try {
   console.log(`Box ${box.id}: installing and cloning…`);
   const s = await p.exec(box.id, setup, { timeoutMs: 600_000 });
   if (s.code !== 0 || !s.stdout.includes('SHEPHRD_SNAPSHOT_SETUP_OK')) throw new Error(`setup failed (exit ${s.code}): ${s.stderr.trim().split('\n').slice(-8).join(' | ')}`);
-  if (s.stderr.trim()) console.log(s.stderr.trim().split('\n').filter((l) => l.startsWith('warning')).join('\n'));
+  if (s.stderr.trim()) console.log(s.stderr.trim().split('\n').filter((l) => /^(warning|plugin:)/.test(l)).join('\n'));
   const a = await p.exec(box.id, audit, { timeoutMs: 60_000 });
   if (!a.stdout.includes('SHEPHRD_SNAPSHOT_CLEAN')) throw new Error(`refusing to snapshot a box with a saved sign-in:\n${a.stdout.trim()}`);
   console.log(`Saving snapshot ${snapshot}…`);
