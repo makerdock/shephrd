@@ -905,6 +905,9 @@ struct OutcomeDelivery: Codable, Hashable, Sendable {
     var media: [AttentionMedia]? = nil
     var orchestratorId: String?
     var deliveredAt: Double
+    /// The card's text as the Session wrote it (`report_to_workspace` `headline`, ≤ 140 chars); `summary` and
+    /// `details` go under the card's Details.
+    var headline: String? = nil
 }
 
 /// The user's call on a delivery (`OutcomeDecisionKind`), sent with `POST /attention/outcome`.
@@ -995,6 +998,8 @@ struct ChatQuestion: Codable, Hashable, Sendable {
     @DefaultEmpty var choices: [ChatChoice] = []
     var context: String?
     var chosen: String?
+    /// `decision`: the card's short text as the agent wrote it (`ask_decision` `headline`); `context` goes under Details.
+    var headline: String? = nil
 
     var isDecision: Bool { kind == "decision" }
 }
@@ -1353,6 +1358,48 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     /// A `blocked` card for an agent's `request_secret` (id `vault:<id>`): a secure paste field, saved with
     /// `POST /api/secrets/:id/answer`. The value goes into `secret.target` and never comes back on any wire.
     var secret: SecretRequest?
+    /// The card's body: at most two short plain sentences (server card-text.ts: the agent's own headline, else written
+    /// by Haiku, else the summary's first sentence). Nil from an older server: `cardHeadline` falls back the same way.
+    var headline: String? = nil
+    /// One short line for something the agent didn't verify or the user must check, shown as "⚠ Check: …" above the
+    /// buttons. Nil when there's nothing to check.
+    var check: String? = nil
+
+    /// The card's two short lines: `headline`, else the summary's first sentence (≤ 140 chars).
+    var cardHeadline: String {
+        if let h = headline?.trimmingCharacters(in: .whitespacesAndNewlines), !h.isEmpty { return h }
+        return Self.firstSentence(summary)
+    }
+
+    /// What the card keeps under its collapsed Details, in order, each once: the full summary (unless the headline
+    /// already says it), the delivery's summary and details, a decision's context.
+    var cardDetails: [String] {
+        let head = Self.squash(cardHeadline)
+        var out: [String] = []
+        for t in [summary, delivery?.summary, delivery?.details, chat?.context] {
+            guard let t = t?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { continue }
+            let k = Self.squash(t)
+            if k == head || out.contains(where: { Self.squash($0) == k }) { continue }
+            out.append(t)
+        }
+        return out
+    }
+
+    /// The text up to its first sentence end (". " before a capital, so "0.1.0" stays whole), at most 140 characters.
+    static func firstSentence(_ text: String, max: Int = 140) -> String {
+        let t = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        var end = t.endIndex
+        if let r = t.range(of: "[.!?](?=\\s+[\"'(]?[A-Z0-9])", options: .regularExpression) { end = r.upperBound }
+        let first = String(t[..<end])
+        guard first.count > max else { return first }
+        let cut = String(first.prefix(max - 1))
+        let word = cut.range(of: " ", options: .backwards).map { String(cut[..<$0.lowerBound]) } ?? cut
+        return (word.count > max * 6 / 10 ? word : cut) + "…"
+    }
+
+    private static func squash(_ s: String) -> String {
+        s.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
 
     /// A decision the Workspace agent asked for in chat: its buttons send a chat reply, not the approval route.
     var isChatDecision: Bool { chat?.isDecision == true }

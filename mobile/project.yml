@@ -45,6 +45,9 @@ targets:
       # Where a tapped notification lands (Foundation only; tested in the Mac's test target).
       - path: ../mac/Sources/Shephrd/Models/CardFocus.swift
         group: Shared
+      # The wordy Needs-you fixture cards, for `-cardFixtures` screenshots (Foundation only; the Mac renders them too).
+      - path: ../mac/Sources/Shephrd/Models/CardFixtures.swift
+        group: Shared
       # When a chat transcript is at its end, for the "jump to the newest message" button (SwiftUI only).
       - path: ../mac/Sources/Shephrd/Views/Components/ScrollBottom.swift
         group: Shared

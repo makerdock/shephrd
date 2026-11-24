@@ -153,6 +153,11 @@ Media (docs/API.md "Media on cards"): `AttentionMedia` (`kind` image | video, `u
 `AttentionMedia` in `Wire.swift`. The decoder both apps use is `Models/MediaDecode.swift` (ImageIO, downscaled
 thumbnails off the main thread).
 
+Card text (docs/API.md "Card text"): `AttentionItem.headline` (the card's ≤ 2 short sentences) and `AttentionItem.check`
+(the "⚠ Check" line), filled by server `card-text.ts`; the agent-written `OutcomeDelivery.headline`, `ChatCard.headline`
+and `AskDecisionRequest.headline`. Swift mirrors in `Wire.swift`, plus `AttentionItem.cardHeadline` (headline, else the
+summary's first sentence) and `cardDetails` (what goes under Details), which both apps use.
+
 Chat cards (docs/API.md "Chat cards"), types in `shephrd.ts`: `ChatCard` (on `RequestRecord.chat` and
 `AttentionItem.chat`: `kind` `answer` | `decision`, `question`, `refs`, `anchor`, and for a decision `choices`,
 `context`, `chosen`), `ChatRef` (a PR, Session, artifact or link chip), `ChatAnchor` (the chat pane, time and message a

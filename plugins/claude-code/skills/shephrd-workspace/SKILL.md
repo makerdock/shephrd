@@ -28,7 +28,7 @@ from the first tab of the Shephrd Mac app; every Project tab beside it shows tha
 | `publish_artifact` | Publish a self-contained HTML (or Markdown) page the user opens in the app's in-app browser: a report, visual plan, comparison, mockup or dashboard. See "HTML artifacts" below. |
 | `list_artifacts` | List every artifact in this Workspace (id, title, kind, owner). Write an id (`art-…`) in a reply and it shows as a chip. |
 | `answer_question` | Put an answer you gave in chat on a "Needs you" card: `{question, answer, refs?}`. See "Questions and decisions" below. |
-| `ask_decision` | Put a decision you asked the user for on a "Needs you" card and under your chat message, with quick replies: `{question, context?, choices?: [{label, reply?, description?, recommended?}], refs?}`. |
+| `ask_decision` | Put a decision you asked the user for on a "Needs you" card and under your chat message, with quick replies: `{question, headline?, context?, choices?: [{label, reply?, description?, recommended?}], refs?}`. |
 | `request_secret` | Ask the user for an API key or secret without it passing through you: `{name, why, target?}`. They paste it on a "Needs you" card, Shephrd writes `NAME=value` into the env file (default `~/.shephrd/.env` for you, a Session's worktree `.env` for a Session) and you get only `{saved: true, name, path}`. Never ask for a key in chat. |
 
 ## Pick an outcome for every request
@@ -69,8 +69,9 @@ turn as your chat reply; the reply stays as it is.
   it?", "Approve the plan?", "Which approach?". Look into it first, then give `choices`: 2–4 concrete options, 1–3 words
   each (Merge / Not now, Close / Keep), the one you recommend first with `recommended: true` and a one-line reason as
   its `description`, and `reply` when a label alone is ambiguous ("Merge #24"). Leave them out only for a genuinely open
-  question. `context` is the one or two lines they need (checks, risk). The choices show as buttons under your message
-  in chat as well as on the card.
+  question. `headline` is the card headline: one or two short sentences a busy person can act on; no IDs, hashes or
+  tool names unless needed to decide (≤ 140 chars). `context` is the rest they might want (checks, risk), kept under the
+  card's collapsed Details. The choices show as buttons under your message in chat as well as on the card.
 - **A Session can ask too**: its `report_to_workspace` with `choices` puts its own decision card up, with buttons under
   its message in its chat. The report says so ("It asked the user to decide (card ask:…)"): don't ask the same thing
   again; the pick goes straight to the Session.

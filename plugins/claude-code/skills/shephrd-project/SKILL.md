@@ -55,6 +55,19 @@ Done follows it, not whether you opened a PR:
 - **answer** — investigate with evidence, then deliver `{status: "delivered", outcome: "answer", summary}` with the answer
   itself in `summary` (and `artifactId` for a longer report).
 
+Every delivery (and every report with `choices`) also takes a **`headline`**: the card headline, one or two short
+sentences a busy person can act on; no IDs, hashes or tool names unless needed to decide (140 characters at most).
+The card shows the title, the headline, the key link and the buttons; `summary`, `details` and everything else (logs,
+build numbers, warnings) sit under a collapsed Details. If something isn't verified or the user must check it, say so
+in plain words ("Not verified: TestFlight processing. Check the app for build 25.") and the card lifts it into a
+"⚠ Check" line above the buttons. Without a headline Shephrd writes one from your summary, so lead with what matters.
+
+```json
+{"status": "delivered", "outcome": "ops", "headline": "Build 25 is uploaded. It reaches TestFlight in about 15 min.",
+ "summary": "…", "details": "Version 0.1.0 (25), deploy 99833495 healthy, dSYM warnings only. Not verified: TestFlight processing.",
+ "link": "https://appstoreconnect.apple.com/…"}
+```
+
 The delivery lands on the user's "Needs you" card on the Mac and iPhone. You're closed automatically once it's done
 (plan: approved; ops and answers: delivered and verified), so don't report `done` before delivering.
 

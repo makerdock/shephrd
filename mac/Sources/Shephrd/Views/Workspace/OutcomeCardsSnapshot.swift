@@ -145,6 +145,26 @@ enum OutcomeCardsSnapshot {
         exit(ok ? 0 : 1)
     }
 
+    /// `--render-card-fixtures <dir>`: `CardFixtures` with the server's short text (ops, PR, decision) as
+    /// `fixture-<kind>.png`, plus the ops card with Details open, then exits.
+    static func renderFixturesAndExit(to dir: String) -> Never {
+        let url = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let store = AppStore(demo: true)
+        DemoData.load(into: store)
+        store.connection = .demo
+        store.selectedWorkspaceId = "wA"
+        var ok = true
+        for (name, item) in zip(["fixture-ops.png", "fixture-pr.png", "fixture-decision.png"], CardFixtures.items(shortText: true)) {
+            ok = write(NeedsYouCard(item: item, index: 0, count: 3), store: store, to: url, name) && ok
+        }
+        // The ops card with Details open: the full report is still one click away.
+        if let ops = CardFixtures.items(shortText: true).first {
+            ok = write(NeedsYouCard(item: ops, index: 0, count: 3, detailsOpen: true), store: store, to: url, "fixture-ops-details.png") && ok
+        }
+        exit(ok ? 0 : 1)
+    }
+
     private static func writeView(_ view: some View, store: AppStore, to dir: URL, _ name: String, width: CGFloat) -> Bool {
         let r = ImageRenderer(content: view.environment(store).environment(\.renderingSnapshot, true).environment(\.colorScheme, .dark))
         r.scale = 2

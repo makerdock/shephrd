@@ -7,7 +7,9 @@ import SwiftUI
 ///
 /// The card's parts are the ones the phone already shares with the Mac: `OutcomeRowDetail` (a delivered plan/ops/answer
 /// and its decision), `ChatDecisionRowDetail` (a decision from the Workspace agent's chat), `ChatRefRow`, `MediaStrip`
-/// (#26's QA media) and `InboxRow.reason` / `icon` / `color`. Any card with a PR (a PR card, a Session's blocked or done
+/// (#26's QA media) and `InboxRow.reason` / `icon` / `color`. The body is short: the title, the two-line
+/// `cardHeadline`, the key link and the buttons, with the rest behind a collapsed "Details" and a "⚠ Check" line
+/// (`CardExtras`, CardDetails.swift) right above the buttons. Any card with a PR (a PR card, a Session's blocked or done
 /// card, a decision or answer whose refs name one) has the Merge quick action under it (`CardMergeRow`: two taps, through
 /// the allowlisted `/api/attention/merge`), or why it can't be merged. Dismiss isn't on the LAN allowlist.
 struct AttentionCard: View {
@@ -42,12 +44,13 @@ struct AttentionCard: View {
                 } else if let secret = item.secret {
                     // An agent's `request_secret`: a secure paste field instead of the summary and footer.
                     SecretRequestCard(request: secret).id(secret.id)
-                } else if item.delivery == nil, !summary.isEmpty {
-                    // As on the Mac, the summary is a way in: tap it to answer in the chat.
+                } else if item.delivery == nil, !headline.isEmpty {
+                    // As on the Mac, the headline is a way in: tap it to answer in the chat. The long summary is
+                    // under Details.
                     Button(action: reply) {
-                        Text(summary)
+                        Text(headline)
                             .font(.subheadline).foregroundStyle(Theme.text2)
-                            .lineLimit(6).multilineTextAlignment(.leading)
+                            .lineLimit(3).multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -65,7 +68,10 @@ struct AttentionCard: View {
                 if let d = item.delivery {
                     OutcomeRowDetail(item: item, delivery: d)
                 } else if let chat = item.chat, chat.isDecision {
-                    ChatDecisionRowDetail(item: item, chat: chat, onOpen: open)
+                    ChatDecisionRowDetail(item: item, chat: chat, showsHeadline: false, onOpen: open)
+                } else if item.prompt == nil && item.secret == nil {
+                    // Details and the check line, above the footer's buttons.
+                    CardExtras(item: item)
                 }
             }
             .padding(14)
@@ -76,7 +82,7 @@ struct AttentionCard: View {
         .sensoryFeedback(.impact(weight: .light), trigger: tapped)
     }
 
-    private var summary: String { item.summary.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var headline: String { item.cardHeadline }
 
     /// "Needs you  2/5" (the Mac card's header), the project when the deck mixes them, and ⋯.
     private var header: some View {
