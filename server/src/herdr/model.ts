@@ -1,5 +1,5 @@
 import type { Agent, Orchestrator, SessionInfo, SpawnCount, SpawnTally, SpawnedAgent, SessionOutcome, UnattributedCount, WorkKind, Workspace } from '@shephrd/shared';
-import type { HerdrAgent, HerdrPane, HerdrSnapshot, HerdrTab, HerdrWorkspace, RawHerdrAgent, RawHerdrSnapshot } from './types.ts';
+import type { HerdrAgent, HerdrPane, HerdrSnapshot, HerdrTab, HerdrTokens, HerdrWorkspace, RawHerdrAgent, RawHerdrSnapshot } from './types.ts';
 
 /** `Agent.kind` for an agent herdr has not detected yet (its tab is still starting). */
 export const UNKNOWN_AGENT_KIND = 'unknown';
@@ -242,6 +242,35 @@ export const OUTCOME_TOKEN = 'shephrd_outcome';
 /** A cloud Session (`server/src/cloud/`): `shephrd_runner=cloud` and the box it runs on. */
 export const RUNNER_TOKEN = 'shephrd_runner';
 export const BOX_TOKEN = 'shephrd_box';
+
+/**
+ * Ideas (server/src/ideas/): the hidden `Ideas` herdr workspace is marked by `shephrd_role=ideas` on its panes, and each
+ * idea's planning agent pane also carries `shephrd_idea=<idea id>`. That workspace is not a Workspace: Fleet keeps it
+ * out of `FleetState.workspaces` (its agents' chats are still readable by pane id).
+ */
+export const ROLE_TOKEN = 'shephrd_role';
+export const IDEAS_ROLE = 'ideas';
+export const IDEA_TOKEN = 'shephrd_idea';
+
+/** The herdr workspaces that are Shephrd's `Ideas` workspace (normally one): any pane or agent in it is marked. */
+export function ideasWorkspaceIds(snap: Pick<HerdrSnapshot, 'panes' | 'agents'>): Set<string> {
+  const out = new Set<string>();
+  const marked = (t: HerdrTokens | null | undefined) => t?.[ROLE_TOKEN] === IDEAS_ROLE || !!t?.[IDEA_TOKEN];
+  for (const p of snap.panes) if (marked(p.tokens)) out.add(p.workspace_id);
+  for (const a of snap.agents) if (marked(a.tokens)) out.add(a.workspace_id);
+  return out;
+}
+
+/** Each idea's live planning agent pane, by idea id (the first agent pane stamped `shephrd_idea`). */
+export function ideaAgentPanes(snap: Pick<HerdrSnapshot, 'panes' | 'agents'>): Map<string, string> {
+  const out = new Map<string, string>();
+  const tokensOf = new Map(snap.panes.map((p) => [p.pane_id, p.tokens ?? {}]));
+  for (const a of snap.agents) {
+    const id = a.tokens?.[IDEA_TOKEN] ?? tokensOf.get(a.pane_id)?.[IDEA_TOKEN];
+    if (id && !out.has(id)) out.set(id, a.pane_id);
+  }
+  return out;
+}
 
 const workKind = (v: string | undefined): WorkKind | null => (v === 'feature' || v === 'bug' ? v : null);
 const outcomeStamp = (v: string | undefined): SessionOutcome | null => (v === 'pr' || v === 'plan' || v === 'ops' || v === 'answer' ? v : null);

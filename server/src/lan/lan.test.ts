@@ -298,8 +298,8 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/composio/connect', '/api/lan/push'],
-      "eleven writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, a pasted secret an agent asked for, a card's confirmed Merge, a Composio sign-in link (it changes nothing until the user signs in on Composio's page), and the calling device's own push settings",
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/composio/connect', '/api/lan/push', '/api/ideas', '/api/ideas/uploads', '/api/ideas/:id/agent', '/api/ideas/:id/messages'],
+      "fifteen writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, a pasted secret an agent asked for, a card's confirmed Merge, a Composio sign-in link (it changes nothing until the user signs in on Composio's page), the calling device's own push settings, and for ideas: a new idea from a description (a new folder in the ideas folder, never a Workspace), an image for it, starting its planning agent, and a message to that agent",
     );
     assert.ok(isAllowed('GET', '/api/sessions/wA:t1/chat'), 'tab ids carry a colon');
     assert.ok(!isAllowed('POST', '/api/sessions/t1/close'), 'closing stays on the Mac');
@@ -376,6 +376,35 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('POST', '/api/artifact-actions'));
     assert.ok(!isAllowed('POST', '/api/artifact-actions/art-0123456789ab/x'));
     assert.ok(!isAllowed('POST', '/api/Artifact-actions/art-0123456789ab'));
+  });
+
+  it('ideas: list, read, start, upload, files, agent and chat by idea id, nothing wider', () => {
+    for (const [m, p] of [
+      ['GET', '/api/ideas'],
+      ['POST', '/api/ideas'],
+      ['POST', '/api/ideas/uploads'],
+      ['GET', '/api/ideas/streamer-reaction-extension'],
+      ['GET', '/api/ideas/my-idea/files/docs/PRD.md'],
+      ['GET', '/api/ideas/my-idea/files/design/brand/logo-1.png'],
+      ['POST', '/api/ideas/my-idea/agent'],
+      ['GET', '/api/ideas/my-idea/chat'],
+      ['POST', '/api/ideas/my-idea/messages'],
+    ] as const) assert.ok(isAllowed(m, p), `${m} ${p}`);
+    for (const [m, p] of [
+      ['GET', '/api/ideas/my-idea/files'],
+      ['GET', '/api/ideas/my-idea/files/../../x.png'],
+      ['GET', '/api/ideas/my-idea/files/docs/%2e%2e/x.md'],
+      ['GET', '/api/ideas/my-idea/files/docs%2fPRD.md'],
+      ['GET', '/api/ideas/my-idea/files/.git/config'],
+      ['GET', '/api/ideas/my-idea/files/docs/.env'],
+      ['POST', '/api/ideas/my-idea/files/docs/PRD.md'],
+      ['GET', '/api/ideas/my-idea/agent'],
+      ['POST', '/api/ideas/my-idea'],
+      ['POST', '/api/ideas/a/b/agent'],
+      ['GET', '/api/Ideas'],
+      ['GET', '/api/ideas/uploads/x'],
+      ['POST', '/api/mcp/ideas'],
+    ] as const) assert.ok(!isAllowed(m, p), `${m} ${p}`);
   });
 
   it('revoking a device turns its token away and ends its live stream', async () => {

@@ -33,6 +33,7 @@ import { composio } from '../composio/service.ts';
 import { connectAppTool, listAppsTool } from '../composio/agent-tools.ts';
 import type { Approval } from '../composio/proxy.ts';
 import type { GateVerdict } from '../composio/gate.ts';
+import { IDEA_TOOL_HELP, newIdea } from '../ideas/agent.ts';
 
 /**
  * When to pick which harness for a Session (`spawn_session` `harness`). All four read the Session brief and outcome
@@ -536,6 +537,22 @@ export class WorkspaceAgent {
           async (a) => {
             const s = await spawnSession(this.ws(), a);
             return text(JSON.stringify(s));
+          },
+        ),
+        tool(
+          'start_idea_from_description',
+          IDEA_TOOL_HELP,
+          {
+            description: z.string().describe("The idea in the user's words: what it is, who it is for, anything they said about it."),
+            name: z.string().optional().describe('Its name, only when the user gave one.'),
+          },
+          async (a) => {
+            try {
+              const out = await newIdea(this.fleet, a);
+              return text(JSON.stringify({ id: out.idea.id, name: out.idea.name, root: out.idea.root, agentPaneId: out.idea.agentPaneId ?? null, agentError: out.agentError ?? null }));
+            } catch (err) {
+              return text((err as Error).message);
+            }
           },
         ),
         tool(

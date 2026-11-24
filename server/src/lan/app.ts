@@ -53,6 +53,7 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * view the QA media on cards and in chat (`/api/media`, read-only: image and video files under the data dir or a
  * `/tmp/claude-*` scratch dir, and images under the Session worktree and screenshot roots), and decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
  * Register this device's APNs token and mute its pushes (`/lan/push`: answered here, about the calling device only).
+ * Ideas: list, read and start them, attach images, view their images and Markdown, and talk to an idea's planning agent.
  * Read and message a Session's own Lead agent (its chat, opened from the todo list), and read a closed one's transcript.
  * Answer a Session's hook-captured prompt (`/prompts/:id/answer`: AskUserQuestion or a permission, by id, while it waits).
  * Paste an API key an agent asked for (`/secrets/:id/answer`: by id, while it waits, into the file it already names).
@@ -116,6 +117,18 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/server'),
   // The calling device's push notifications: its APNs token and mute switch. Handled in this app, never by the API router.
   route('POST', '/api/lan/push'),
+  // Ideas (ideas/routes.ts): list and read them, start one from a description (a new folder in the ideas folder, made a
+  // git repo, and its planning agent tab; never a Workspace), attach an image to it (the same checks as `/uploads`), read
+  // an idea's images and Markdown (inside its folder only: no `..`, dotfiles or symlinks out), start or restart its
+  // planning agent, and read and message that agent (scoped to the idea's own pane: no raw pane id).
+  route('GET', '/api/ideas'),
+  route('POST', '/api/ideas'),
+  route('POST', '/api/ideas/uploads'),
+  route('GET', '/api/ideas/:id'),
+  subtree('GET', '/api/ideas/:id/files'),
+  route('POST', '/api/ideas/:id/agent'),
+  route('GET', '/api/ideas/:id/chat'),
+  route('POST', '/api/ideas/:id/messages'),
 ];
 
 export function isAllowed(method: string, path: string): boolean {

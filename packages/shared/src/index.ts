@@ -13,7 +13,9 @@ export type * from './server.ts';
 export type * from './workspaces.ts';
 export type * from './artifacts.ts';
 export type * from './composio.ts';
+export type * from './ideas.ts';
 import type { RichSegment } from './rich-ui.ts';
+import type { Idea } from './ideas.ts';
 import type { AgentLevel, ClosedSession, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
@@ -702,6 +704,8 @@ export type ServerEvent =
   | { type: 'pa-message'; message: PaMessage }
   /** Streamed text appended to the PA message `id` while its reply is in flight. */
   | { type: 'pa-delta'; id: string; text: string }
+  /** Every idea, whole, whenever one changed (`GET /api/ideas` gives the same list on connect). */
+  | { type: 'ideas'; ideas: Idea[] }
   | ShephrdEvent;
 
 // ---- PA -----------------------------------------------------------------------

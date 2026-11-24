@@ -281,6 +281,36 @@ POST body is an index, never text); `lan.test.ts` covers it. The headless Worksp
 has `publish_artifact` / `list_artifacts` in its in-process MCP (`workspace-agent/agent.ts`; roots: the Workspace root, every
 Session checkout, the temp dir) and a line about them in `role()`.
 
+## Ideas (ideas/)
+
+Product ideas that are not repos yet (docs/API.md "Ideas"): each is a direct child folder of the ideas folder
+(`SHEPHRD_IDEAS_DIR`, default `~/Documents/code/expeiremnts`) with an `IDEA.md`. No Workspace: each idea's planning agent
+is a tab in one hidden herdr workspace, `Ideas`.
+
+```
+ideas folder ──poll 2 s (IdeasHome.check: names, IDEA.md, item paths, stored rows, agent panes)──▶ SSE `ideas` (Idea[])
+POST /ideas · start_idea_from_description ──newIdea──▶ create.ts (slug, mkdir, git init, IDEA.md, docs/brief/)
+                                                        └─▶ agent.ts startIdeaAgent ──▶ `Ideas` herdr workspace (made once,
+                                                             shephrd_role=ideas) ──tab in the idea folder, shephrd_idea=<id>──▶ Claude Code + brief
+Fleet.refresh ──ideasWorkspaceIds(snap)──▶ that workspace kept out of FleetState.workspaces; its agents stay readable by pane
+```
+
+| File | Purpose |
+|---|---|
+| `src/ideas/idea-md.ts` | IDEA.md, pure. `IDEA_ITEMS` (id, label, default path, keyword regex), `parseIdeaMd(text, folder)` (name from the first `# ` heading minus "— idea", pitch from `## Pitch` or the first paragraph minus a `**Pitch:**` label, items by keyword with their line and the path the line names), `pathOfLine` / `safeRelative` (idea-relative only), `setChecked(text, id, checked)` (only that checkbox, or the item's line added; every other byte kept, CRLF too), `itemLine`, `newIdeaMd(name, pitch)`. |
+| `src/ideas/home.ts` | `ideasDirSetting()`, `resolveIdeasDir(raw, home)` (real path inside home, else `IdeaError` 500; null while missing), `validIdeaId`, `ideaRoot(dir, id)` (a real, non-symlinked direct child with an IDEA.md file), `scanIdeas(dir)`, `readIdeaMd` (256 KB cap), `itemFiles(root, rel)` (the file, or a folder's files: 3 levels, no dotfiles or symlinks, 100 max, never outside the idea), `buildIdea(root, id, stored, agentPaneId)` (IDEA.md wins for done/files; store for working/review/failed, artifacts, brand, estimate, graduation), `ideaFile(root, rel)` (images and Markdown only; no `..`, dotfiles, symlinks out), `ideaFileUrl`, `IdeasHome` (`list`, `get`, `root`, `dir`, `check(force)` emits `ideas`, `start`/`stop` the poll, `configure` for tests; `agentPanes` set in `index.ts`), the `ideasHome` singleton. |
+| `src/ideas/store.ts` | Table `ideas` (`id`, JSON, `updated_at`): `StoredIdea` / `StoredItem`, `getStoredIdea`, `allStoredIdeas`, `updateStoredIdea(id, patch)` (items merge per item). |
+| `src/ideas/create.ts` | `slugify` (`[a-z0-9-]`, 1–48, `idea` when empty), `freeSlug(dir, base)` (`-2`, `-3`…; lstat, so a symlink is taken), `nameFromDescription`, `pitchFromDescription`, `readNewIdea(body)` (400s: no description, a name with `/`, `\`, `..` or NUL), `createIdea(dir, req, attachments)` (non-recursive mkdir, real path must be a direct child, `git init -b main`, IDEA.md, `docs/brief/DESCRIPTION.md` + copied attachments; removes a half-made folder). |
+| `src/ideas/agent.ts` | The planning agent. `ensureIdeasWorkspace` (find by `shephrd_role=ideas`, else `createWorkspace(dir, 'Ideas')` and stamp its first pane before the workspace-created hook settles), `startIdeaAgent(fleet, id, {description, restart})` (`createTab` in the idea folder, `stampPane` `shephrd_role` + `shephrd_idea`, `startWhenShellReady`, `acceptIdeaFolderTrust` → sessions.ts `acceptOwnWorktreeTrust` only for a real idea folder, `deliverWhenReady(firstMessage)`), `ideaBrief`, `firstMessage`, `newIdea(fleet, body)` (the route, MCP and Workspace agent tool share it; the idea stays when the agent can't start: `agentError`), `IDEA_TOOL_HELP`, `IDEAS_UPLOAD_KEY` (`_ideas`). Never uses `spawnSession` (no worktree, no ledger request). |
+| `src/ideas/routes.ts` | `ideasRouter(fleet)`, mounted on the API router in `index.ts`: `GET/POST /ideas`, `POST /ideas/uploads` (uploads.ts helpers, own rate limiter), `GET /ideas/:id`, `GET /ideas/:id/files/*file` (CSP `sandbox`, `nosniff`), `POST /ideas/:id/agent`, `GET /ideas/:id/chat`, `POST /ideas/:id/messages`, `POST /mcp/ideas` (`resolveCaller`). |
+| `src/ideas/ideas.test.ts` | The agent-written IDEA.md fixture (PRD done → `done: 1`), Shephrd's format, unsafe paths, byte-for-byte write-back (CRLF, missing items), the folder scan (unrelated folders, dot folders, symlinked ideas), stored state vs IDEA.md, live `ideas` events, the home check, file hardening, slugs and collisions, creation (git repo with no commit, brief, attachments, symlink escape), the brief, the Ideas workspace stamps and the audit, and the routes. |
+
+Elsewhere: `herdr/model.ts` `ROLE_TOKEN` / `IDEAS_ROLE` / `IDEA_TOKEN`, `ideasWorkspaceIds(snap)`, `ideaAgentPanes(snap)`;
+`fleet.ts` drops those workspaces from `state` and keeps their agents in `ideaAgents` (readable by pane, never in
+`orchestrators()`, so no Status checks or feed posts); `audit.ts` counts them under `ideas` instead of failing;
+`hierarchy/auto-start.ts` skips the Ideas workspace and the ideas folder; `workspace-agent/agent.ts` has the
+`start_idea_from_description` tool; `lan/app.ts` allowlists the idea routes.
+
 ## Composio (composio/)
 
 Any of Composio's 1,800+ apps (Gmail, Slack, Linear, Notion, Google Calendar, HubSpot…) for the Workspace agent and, per

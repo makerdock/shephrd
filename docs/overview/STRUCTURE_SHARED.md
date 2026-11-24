@@ -183,3 +183,17 @@ actions"): `ArtifactAction` (`label`, `prompt`; on `Artifact.suggestedActions` a
 Needs-you notifications (docs/API.md "Needs-you notifications"): `AttentionNotification` (`cardId`, `workspaceId`, `kind`,
 `title`, `body`, `orchestratorId`, `at`) in `shephrd.ts`, and `ShephrdEvent` gained `notify` `{notification}`. Swift
 mirrors: `AttentionNotification` and `ServerEvent.notify` in `Wire.swift`; `LanPush` / `LanPushRequest` in `Lan.swift`.
+
+## ideas.ts
+
+Ideas (docs/API.md "Ideas"), re-exported from `index.ts`: `IdeaItemId` (`prd` | `flows` | `screens` | `brand`, in that
+order), `IdeaItemStatus` (`todo` | `working` | `review` | `done` | `failed`; `done` ⇔ checked in IDEA.md), `IdeaProgress`,
+`IdeaItem` (`id`, `label`, `status`, `files` idea-relative, `artifactId?`, `detail?`, `progress?`, `paneId?`, `media?`
+image URLs under `/api/ideas/:id/files/`), `IdeaBrandOption` (`n` 1-based, `name`, `tagline`, `logoUrl`, `palette`),
+`IdeaEstimate` (`logos`, `screens`, `images`, `secondsPerImage`, `usdPerImageApi`, `billing`: `chatgpt-plan` | `api-key`),
+`Idea` (`id` = folder name, `name`, `pitch`, `root`, the four `items`, `done` 0..4, `agentPaneId?`, `brandOptions?`,
+`brandChoice?`, `estimate?`, `graduatedTo?` `{workspaceId, root, at}`, `createdAt`/`updatedAt` ISO), `NewIdeaRequest`
+(`description`, `name?`, `attachments?`), `NewIdeaResult` (`idea`, `agentError?`), `StartIdeaAgentRequest` (`restart?`),
+`StartIdeaAgentResult` (`paneId`, `tabId`, `started`). `ServerEvent` gained `ideas` `{ideas: Idea[]}`. Swift mirrors:
+`mac/…/Models/Ideas.swift` (same names; `IdeaPaletteColor`, `IdeaGraduation` for the inline objects) and
+`ServerEvent.ideas` in `Wire.swift`, both compiled into `mobile/`. Tests: `mac/Tests/ShephrdTests/IdeaDecodingTests.swift`.

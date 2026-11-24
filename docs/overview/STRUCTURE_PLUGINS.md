@@ -60,6 +60,7 @@ Each tool is one HTTP call to `http://127.0.0.1:$SHEPHRD_PORT/api/mcp/*` with `X
 | `snooze_reminder` | POST `/mcp/reminders/:id/snooze` | Workspace agent (own Workspace's reminders) |
 | `publish_artifact` | POST `/mcp/artifacts` | anyone: a self-contained HTML (or Markdown) page from its checkout or inline; sends its `cwd` |
 | `list_artifacts` | GET `/mcp/artifacts` | anyone: a Project agent its own, the Workspace agent its Workspace's |
+| `start_idea_from_description` | POST `/mcp/ideas` | any agent Shephrd knows: a new idea (a folder in the ideas folder and its planning agent), never a Workspace or Session. The headless Workspace agent has the same tool (`IDEA_TOOL_HELP` in `server/src/ideas/agent.ts` is the shared description). An idea's own planning agent is not in the hierarchy, so the Workspace-scoped tools answer it 403. |
 
 A tool failure, including "Shephrd isn't running", comes back as an `isError` result the model reads, never as a
 protocol error. Outside herdr (no `$HERDR_PANE_ID`), every tool says so.

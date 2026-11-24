@@ -1,10 +1,12 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { TabAgentKind, Workspace } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { startWorkspaceAgent } from './workspace-agent.ts';
+import { ideasHome } from '../ideas/home.ts';
 
 /**
  * Auto-start: every new herdr workspace on a primary checkout gets its Workspace agent the moment it is added. The herdr
@@ -16,6 +18,8 @@ import { startWorkspaceAgent } from './workspace-agent.ts';
  *
  * Skipped, with the reason returned: a workspace that is a linked worktree, has no root, sits at the home directory or
  * `/`, already has a Workspace agent, or is already being started. `SHEPHRD_AUTO_WORKSPACE_AGENT=0` turns it off.
+ * Also Shephrd's hidden `Ideas` workspace (ideas/agent.ts), or any workspace on the ideas folder: ideas have no
+ * Workspace agent.
  */
 
 const run = promisify(execFile);
@@ -54,11 +58,13 @@ export async function autoStartWorkspaceAgent(fleet: Fleet, workspaceId: string,
       const raw = fleet.snapshot?.workspaces.find((w) => w.workspace_id === workspaceId);
       if (!raw) return { started: false, reason: 'workspace is gone' };
       if (raw.worktree?.is_linked_worktree) return { started: false, reason: 'a linked worktree (a fleet task), not a primary checkout' };
+      if (fleet.ideasWorkspaceIds.has(workspaceId)) return { started: false, reason: 'the Ideas workspace' };
     }
     if (!ws) return { started: false, reason: 'not a primary Workspace' };
     if (!ws.root) return { started: false, reason: 'no folder' };
     const root = path.resolve(ws.root);
     if (root === path.resolve(os.homedir()) || root === '/') return { started: false, reason: `its folder is ${root}` };
+    if (isIdeasFolder(root)) return { started: false, reason: 'the ideas folder (ideas have no Workspace agent)' };
     if (await isLinkedWorktree(root)) return { started: false, reason: 'a linked worktree (a fleet task), not a primary checkout' };
     if (ws.workspaceAgentId || ws.workspaceAgent.sessionId) return { started: false, reason: 'it already has a Workspace agent' };
     // The Workspace agent runs headless in this server (workspace-agent/agent.ts); the legacy tab is used only when the
@@ -73,5 +79,15 @@ export async function autoStartWorkspaceAgent(fleet: Fleet, workspaceId: string,
     return { started: true, ...res };
   } finally {
     inflight.delete(workspaceId);
+  }
+}
+
+/** `root` is the ideas folder itself (where the `Ideas` workspace is rooted). */
+function isIdeasFolder(root: string): boolean {
+  try {
+    const dir = ideasHome.dir();
+    return !!dir && (dir === root || fs.realpathSync(root) === dir);
+  } catch {
+    return false;
   }
 }
