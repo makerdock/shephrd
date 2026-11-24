@@ -8,6 +8,7 @@ import SwiftUI
 /// `--render-chat <paneId> <dir>` loads that pane's live content and renders its chat off screen to PNGs, then exits.
 /// `--render-tab-close <dir>` renders the tab close button and its confirmation sheet off screen (demo fixtures).
 /// `--render-todo-open <dir>` renders what clicking a closed todo and a sub-todo opens (demo fixtures).
+/// `--render-notification-open <dir>` renders where clicking a Needs-you notification lands (demo fixtures).
 /// `--render-merge-confirm <dir>` renders the inline merge confirm on the Needs-you and PR cards, in each state (demo fixtures).
 /// `--render-outcome-cards <dir>` renders the Needs-you card for each Session outcome (pr, plan, ops, answer), then exits.
 /// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
@@ -41,6 +42,7 @@ struct ShephrdApp: App {
         }
         if let i = args.firstIndex(of: "--render-tab-close"), i + 1 < args.count { TabCloseSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-todo-open"), i + 1 < args.count { TodoOpenSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-notification-open"), i + 1 < args.count { NotificationOpenSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-merge-confirm"), i + 1 < args.count { MergeConfirmSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-overview"), i + 1 < args.count { OverviewSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-outcome-cards"), i + 1 < args.count { OutcomeCardsSnapshot.renderAndExit(to: args[i + 1]) }

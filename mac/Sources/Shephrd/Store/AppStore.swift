@@ -120,6 +120,9 @@ final class AppStore {
     var composerPrefill: [String: String] = [:]
     /// Bumped to scroll the Needs-you column into view (the header's "K need you").
     var focusNeedsYou = 0
+    /// A notification click's landing (`Notifications.swift`): that Workspace's right column opens and scrolls to Needs
+    /// you, and the card is outlined. Cleared after a moment, so a later visit to the tab doesn't do it again.
+    var needsYouFocus: NeedsYouFocus?
     /// The tab close sheet (× / ⌘W on an active tab; `TabClose.swift`).
     var tabClose: TabCloseRequest?
     /// Per Workspace: the agents' standups for the Overview page (`GET /standups`, then `standups` events; `OverviewStore.swift`).

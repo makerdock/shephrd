@@ -78,8 +78,13 @@ struct NeedsYouCard: View {
         }
         .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Color(hex: 0x1E1E21)))
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.line))
-        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+        // A notification click landed on this card (`AppStore.needsYouFocus`): outlined for a moment.
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.accent, lineWidth: 2).opacity(focused ? 1 : 0))
+        .shadow(color: focused ? Theme.accent.opacity(0.45) : .black.opacity(0.25), radius: focused ? 14 : 10, y: 4)
+        .animation(.easeOut(duration: 0.35), value: focused)
     }
+
+    private var focused: Bool { store.needsYouFocus?.cardId == item.id }
 
     /// A `blocked` item's title is "<tab name>: <question>": show the question, the tab goes in the header.
     /// An outcome card's title is "<Review plan|Needs you to act|…>: <Session>": the badge says the first half.

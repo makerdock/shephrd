@@ -23,6 +23,8 @@ struct ProjectsHome: View {
     @State private var inbox: InboxScope?
     /// The Overview page's navigation stack ("See all" pushes the full "Needs you" list); paging stops while pushed.
     @State private var overviewPath: [OverviewRoute] = []
+    /// A tapped notification's card, for the Overview's deck (`showCard`).
+    @State private var overviewFocus: CardFocus?
 
     var body: some View {
         // The pager follows the bar's order, so a swipe lands on the tile next to this one.
@@ -91,6 +93,8 @@ struct ProjectsHome: View {
             overviewPath = []
             withAnimation(.snappy) { selection = f.workspaceId }
         }
+        // A tapped notification (`MobileStore.cardFocus`): the Overview, its Needs-you deck on that card.
+        .onChange(of: store.cardFocus?.token, initial: true) { _, _ in showCard() }
         .sheet(item: $inbox) { scope in
             NavigationStack {
                 InboxView(workspaceId: scope.workspaceId) { _ in inbox = nil }
@@ -137,6 +141,21 @@ struct ProjectsHome: View {
         .ignoresSafeArea(.keyboard, edges: .bottom)
     }
 
+    /// Hands a tapped notification's card to the Overview page: back to its root, any inbox sheet closed, selected.
+    private func showCard() {
+        guard let f = store.cardFocus else { return }
+        store.cardFocus = nil
+        overviewFocus = f
+        overviewPath = []
+        inbox = nil
+        withAnimation(.snappy) { selection = OverviewPage.id }
+        // Only this once: coming back to the Overview later doesn't swipe or say "Already handled" again.
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if overviewFocus?.token == f.token { overviewFocus = nil }
+        }
+    }
+
     private static func keyboardTop(_ note: Notification) -> CGFloat? {
         (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.minY
     }
@@ -147,7 +166,7 @@ struct ProjectsHome: View {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 0) {
                     NavigationStack(path: $overviewPath) {
-                        OverviewPage(showAll: $showAll)
+                        OverviewPage(showAll: $showAll, focus: overviewFocus)
                             .safeAreaPadding(.bottom, keyboardOverlap)
                     }
                     .containerRelativeFrame(.horizontal)

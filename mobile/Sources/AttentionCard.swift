@@ -194,6 +194,8 @@ struct NeedsYouDeck: View {
     @Environment(MobileStore.self) private var store
     let items: [AttentionItem]
     var showsProject = false
+    /// A tapped notification's card: the deck swipes to it on appear and outlines it for a moment.
+    var focusId: String? = nil
     /// Called with the project to show after Open or Reply (a sheet's owner selects it and closes the sheet).
     var onGo: (String) -> Void = { _ in }
     /// Each card's measured height, so the deck is as tall as the card on screen (and animates as you swipe).
@@ -202,48 +204,67 @@ struct NeedsYouDeck: View {
     /// opened on the Overview it reported the last card while the first was showing, so the dots and the deck's height
     /// followed the wrong card (the dots landed on top of it).
     @State private var lefts: [String: CGFloat] = [:]
+    /// The card outlined right now (`focusId`, until the outline fades).
+    @State private var flashing: String?
 
     private var current: String? {
         items.min { abs(lefts[$0.id] ?? .infinity) < abs(lefts[$1.id] ?? .infinity) }?.id ?? items.first?.id
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            ScrollView(.horizontal) {
-                // Not lazy: a lazy stack measured only the card on screen, so a taller card further on spilled out of
-                // the deck over what's under it. There are only ever a few cards.
-                HStack(alignment: .top, spacing: 10) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                        AttentionCard(item: item, index: i, count: items.count, showsProject: showsProject) {
-                            store.jump(to: item)
-                            onGo(item.workspaceId)
-                        } onReply: {
-                            store.reply(to: item)
-                            onGo(item.workspaceId)
+        ScrollViewReader { proxy in
+            VStack(spacing: 10) {
+                ScrollView(.horizontal) {
+                    // Not lazy: a lazy stack measured only the card on screen, so a taller card further on spilled out of
+                    // the deck over what's under it. There are only ever a few cards.
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                            AttentionCard(item: item, index: i, count: items.count, showsProject: showsProject) {
+                                store.jump(to: item)
+                                onGo(item.workspaceId)
+                            } onReply: {
+                                store.reply(to: item)
+                                onGo(item.workspaceId)
+                            }
+                            .overlay {
+                                RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous)
+                                    .strokeBorder(Theme.accent, lineWidth: 2)
+                                    .opacity(flashing == item.id ? 1 : 0)
+                                    .allowsHitTesting(false)
+                            }
+                            .containerRelativeFrame(.horizontal)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[item.id] = $0 }
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("needsYouDeck")).minX } action: { lefts[item.id] = $0 }
+                            .id(item.id)
                         }
-                        .containerRelativeFrame(.horizontal)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[item.id] = $0 }
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("needsYouDeck")).minX } action: { lefts[item.id] = $0 }
-                        .id(item.id)
                     }
+                    .scrollTargetLayout()
                 }
-                .scrollTargetLayout()
+                .scrollTargetBehavior(.viewAligned)
+                .coordinateSpace(name: "needsYouDeck")
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+                // The card on screen sets the height; until it's measured, the tallest card does (the stack's own height).
+                .frame(height: current.flatMap { heights[$0] }, alignment: .top)
+                .animation(.snappy, value: current)
+                .sensoryFeedback(.selection, trigger: current)
+                if items.count > 1 { dots }
             }
-            .scrollTargetBehavior(.viewAligned)
-            .coordinateSpace(name: "needsYouDeck")
-            .scrollIndicators(.hidden)
-            .scrollClipDisabled()
-            // The card on screen sets the height; until it's measured, the tallest card does (the stack's own height).
-            .frame(height: current.flatMap { heights[$0] }, alignment: .top)
-            .animation(.snappy, value: current)
-            .sensoryFeedback(.selection, trigger: current)
-            if items.count > 1 { dots }
-        }
-        // An item that's gone (decided on the Mac) shouldn't leave the deck on nothing.
-        // (`current` falls back to the first card; here only the gone cards' measurements are dropped.)
-        .onChange(of: items.map(\.id), initial: true) { _, ids in
-            lefts = lefts.filter { ids.contains($0.key) }
-            heights = heights.filter { ids.contains($0.key) }
+            // An item that's gone (decided on the Mac) shouldn't leave the deck on nothing.
+            // (`current` falls back to the first card; here only the gone cards' measurements are dropped.)
+            .onChange(of: items.map(\.id), initial: true) { _, ids in
+                lefts = lefts.filter { ids.contains($0.key) }
+                heights = heights.filter { ids.contains($0.key) }
+            }
+            // A tapped notification: once the cards are laid out (the sheet is still sliding up), swipe to it and outline it.
+            .task(id: focusId) {
+                guard let focusId, items.contains(where: { $0.id == focusId }) else { return }
+                try? await Task.sleep(for: .milliseconds(350))
+                withAnimation(.snappy) { proxy.scrollTo(focusId, anchor: .leading) }
+                withAnimation(.easeOut(duration: 0.25)) { flashing = focusId }
+                try? await Task.sleep(for: .seconds(2.4))
+                withAnimation(.easeOut(duration: 0.6)) { flashing = nil }
+            }
         }
     }
 
