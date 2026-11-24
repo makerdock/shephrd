@@ -429,6 +429,9 @@ final class AppStore {
         case .ideas(let list):
             // The sidebar's Ideas section and the idea page (#80; `IdeasStore.swift`).
             setIdeas(list)
+        case .capabilities:
+            // Nothing shows an agent's capabilities yet (Settings → Agent tools and the chat-header chip come later).
+            break
         case .unknown:
             break
         }

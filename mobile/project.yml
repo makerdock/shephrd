@@ -59,6 +59,9 @@ targets:
       - path: ../mac/Sources/Shephrd/Networking/Pinning.swift
       - path: ../mac/Sources/Shephrd/Models/Composio.swift
         group: Shared
+      # Agent tools (docs/API.md "Agent tools"): MCP servers and skills per harness, policy and agent status (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/Capabilities.swift
+        group: Shared
       # The composer's send rules: clear on send, Return sends, a failed send's words back (Foundation only; tested in
       # the Mac's test target).
       - path: ../mac/Sources/Shephrd/Models/ComposerSend.swift

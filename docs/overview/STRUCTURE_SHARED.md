@@ -78,6 +78,19 @@ also read-only on the LAN listener: `configured`, `keySource`, `userId`, `apps: 
 `ComposioWorkspaceRequest`. `ComposioStatus` also has `envFile` and `keySource: 'env-file'`; connections carry `name`/`logo`. None carries the API key.
 The Swift mirror is `mac/…/Models/Composio.swift`, compiled into both the Mac app and the iOS app.
 
+## capabilities.ts
+
+Agent tools: the MCP servers and skills each harness gives an orchestrator (docs/API.md "Agent tools"), re-exported from
+`index.ts`. Names only: no type here can hold an env value, a header, a URL query string or an argument.
+`CapabilityInventory` (`GET /api/capabilities`: `mcps: McpInventoryEntry[]` with per-harness `McpHarnessEntry`
+`{present, enabled, scope, transport, command}`, `sensitive` + `sensitiveReasons`; `skills: SkillInventoryEntry[]`;
+`errors`; `builtAt`), `WorkspaceCapabilityPolicy` (`{mcp: {deny, optIn}, skills: {deny}}`, all empty = inherit) and
+`WorkspaceCapabilities` (`GET/PUT /api/workspaces/:id/capabilities`), `AgentCapabilities` with `AgentMcp` /
+`AgentSkill` (`GET /api/agents/:paneId/capabilities`, `source: 'live' | 'config'`), `CapabilitiesEvent` (SSE
+`capabilities`, in the `ServerEvent` union), `SkillLinkStatus` / `SkillLinkEntry` (`/api/capabilities/skills-link`).
+The file is the fleet run's shared contract: change it only together with its Swift mirror,
+`mac/…/Models/Capabilities.swift` (compiled into both the Mac app and the iOS app).
+
 ## shephrd.ts
 
 Shephrd's own wire types, re-exported from `index.ts` (`export type *`): `AgentLevel`, `ProjectPlan` / `Wave` / `Todo` /

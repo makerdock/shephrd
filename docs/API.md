@@ -940,6 +940,68 @@ same permission card as its PermissionRequest hook (`PendingPrompt`, tool `Compo
 (10 min, `SHEPHRD_COMPOSIO_APPROVAL_S`) or a dropped connection answers the agent with an error result
 (`Not sent: …`), and nothing reaches Composio. Batched tool calls are refused.
 
+## Agent tools (MCP servers and skills for orchestrators)
+
+Which MCP servers and skills each harness gives an orchestrator (the Workspace agent and Sessions), a per-Workspace
+policy over them, and what each running agent actually has. Wire types: `packages/shared/src/capabilities.ts`. Swift
+mirrors: `mac/Sources/Shephrd/Models/Capabilities.swift` (also compiled into the iOS app). Code: `server/src/capabilities/`.
+
+**Names only.** Nothing on these routes or the event carries an env value, a header, a URL query string or an argument:
+the inventory reads each harness's config for names, scope, transport and a stdio command's basename (`npx`, `uvx`), and
+nothing else. An MCP server whose config holds env vars, headers or a query string is marked sensitive
+(`holds-secrets`), and its values are never read into Shephrd. Shephrd never edits a harness's own config files.
+
+**Types:**
+
+- `CapabilityHarness`: `claude` | `codex` | `devin`. `CapabilityScope`: `user` | `project` | `plugin` | `shephrd` | `composio`.
+  `McpTransport`: `stdio` | `http` | `sse` | `unknown`.
+- `CapabilityInventory` `{mcps, skills, errors, builtAt}`: what every harness is configured with on this machine.
+  - `McpInventoryEntry` `{name, harnesses, sensitive, sensitiveReasons}`: one MCP server by the name its config spells
+    (`figma`, `linear-server`, `plugin:shephrd:shephrd`). `harnesses` maps each harness that lists it to
+    `McpHarnessEntry` `{present, enabled, scope, transport, command}` (`enabled`: not switched off in that harness's own
+    config; `command`: stdio only, the basename, else null).
+  - `sensitiveReasons` (`SensitiveReason[]`, empty when not sensitive): `private-data` (reads the screen, mail, meetings
+    or private notes, or drives the computer), `external-write` (writes to an outside service), `holds-secrets`.
+  - `SkillInventoryEntry` `{name, harnesses}`: a skill's folder name (`fleet-task`, or `plugin:skill`), with where each
+    harness finds it (`{claude: 'user', devin: 'user'}`).
+  - `errors`: harness configs that couldn't be read or parsed, in words, never with file contents.
+- `WorkspaceCapabilityPolicy` `{mcp: {deny, optIn}, skills: {deny}}`. The default, all empty, is "inherit": every
+  orchestrator gets what its harness loads anyway, except that **sensitive MCP servers are off for Sessions until named
+  in `optIn`**. `deny` names are hidden from every orchestrator in the Workspace (its Workspace agent and Sessions).
+  A denied skill is hidden, not blocked: its files stay readable, so clients say "hidden".
+- `WorkspaceCapabilities` `{workspaceId, policy, inventory}`.
+- `AgentCapabilities` `{paneId, workspaceId, harness, mcps, skills, pluginErrors, observedAt, source}`: what one agent
+  has. `paneId` is the Session's lead pane, or `workspace-agent:<workspaceId>`. `harness` may also be `opencode`.
+  `source: 'live'` is what the agent itself reported (the Workspace agent's `init` and `mcpServerStatus()`); `config` is
+  what Shephrd resolved at launch from the inventory and the policy.
+  - `AgentMcp` `{name, status, scope, sensitive?}`, `status` one of `connected` | `failed` | `needs-auth` | `pending` |
+    `denied` | `configured`. `sensitive: true` on a `denied` one means it is off because the Workspace hasn't opted in,
+    rather than named in `deny`.
+  - `AgentSkill` `{name, scope, enabled}`: `enabled: false` when the policy hides it.
+- `SkillLinkStatus` `{linked, toLink, skipped, made}` with `SkillLinkEntry` `{name, target, source}` (`target`
+  `~/.agents/skills/<name>`, `source` `~/.claude/skills/<name>`): the one-time link of the user's Claude skills into
+  `~/.agents/skills`, which Codex and Devin read.
+
+**Routes** (localhost; writes need `X-Shephrd: 1` like every other write, and `server/src/http/guard.ts` is unchanged):
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/api/capabilities` | | `CapabilityInventory` (cached on the config files' mtimes; rebuilt when they change) |
+| GET | `/api/workspaces/:id/capabilities` | | `WorkspaceCapabilities`; 404 an unknown Workspace |
+| PUT | `/api/workspaces/:id/capabilities` | `WorkspaceCapabilityPolicy` | `WorkspaceCapabilities`; 400 a malformed policy, 404 an unknown Workspace. Saved to `<dataDir>/capabilities.json` (mode 0600). Opting a sensitive server in is recorded in the audit log |
+| GET | `/api/agents/:paneId/capabilities` | | `AgentCapabilities` (`paneId` may be `workspace-agent:<workspaceId>`); 404 an unknown agent |
+| GET | `/api/capabilities/skills-link` | | `SkillLinkStatus`: the plan, what linking would add now and what it would skip |
+| POST | `/api/capabilities/skills-link` | | `SkillLinkStatus`: makes the `toLink` symlinks and records them in Shephrd's manifest. Never overwrites: a name `~/.agents/skills` already has is skipped |
+| DELETE | `/api/capabilities/skills-link` | | `SkillLinkStatus`: removes only the symlinks in Shephrd's manifest, and only while each still points where Shephrd pointed it |
+
+SSE `capabilities` `{type: 'capabilities', agent: AgentCapabilities}` (`CapabilitiesEvent`): one agent's MCP servers
+or skills changed. It replaces that agent's capabilities whole.
+
+**Agents can't change their own policy.** `PUT /api/workspaces/:id/capabilities` and the skills-link writes are **not**
+reachable through `/api/mcp` (the supervisor tools), so an agent can't grant itself an MCP server or a skill. On the LAN
+listener the policy PUT and the skills-link writes need a `full`-scope token (see "Device scopes"); a `phone` token never
+reaches them.
+
 ## Calls (a live voice call with a Workspace's agent)
 
 Tap a project's standup card → a voice call with that Workspace's agent context: its Sessions, plans, PRs and
