@@ -407,6 +407,9 @@ struct ProjectBar: View {
     @GestureState private var holding = false
     /// A tile's width: a third of the slider (`containerRelativeFrame(count: 3)`).
     @State private var tileWidth: CGFloat = 0
+    /// The tile at the bar's leading edge. A scroll view keeps that tile where it is when its content is reordered, so
+    /// a drop that moved it jumped the whole row a slot and back; `reordered(_:)` hands the slot to its new tile instead.
+    @State private var leading: String?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -451,12 +454,14 @@ struct ProjectBar: View {
                     .containerRelativeFrame(.horizontal, count: 3, spacing: 0)
                     .buttonStyle(.plain)
                     .accessibilityLabel("Add a project")
+                    .id(Self.addTile)
                 }
                 .scrollTargetLayout()
                 .padding(.top, 10)
                 .padding(.bottom, 4)
             }
             .scrollTargetBehavior(ThirdsSnap())
+            .scrollPosition(id: $leading, anchor: .leading)
             .scrollIndicators(.hidden)
             .scrollDisabled(dragging != nil)
             .onGeometryChange(for: CGFloat.self) { $0.size.width / 3 } action: { tileWidth = $0 }
@@ -526,22 +531,28 @@ struct ProjectBar: View {
     /// Hold, then drag. The long press fails if the finger moves first, which leaves the scroll view its pan.
     private func reorder(_ id: String) -> some Gesture {
         LongPressGesture(minimumDuration: 0.35)
+            // Pick up as soon as the hold succeeds, finger still down: that turns the bar's scrolling off before the
+            // first move, or the scroll view's pan takes the touch and the drag never starts.
+            .onEnded { _ in pickUp(id) }
             .sequenced(before: DragGesture(minimumDistance: 0))
             .updating($holding) { value, state, _ in
                 if case .second(true, _) = value { state = true }
             }
             .onChanged { value in
                 guard case .second(true, let drag) = value else { return }
-                if dragging == nil {
-                    dragX = 0
-                    dragging = id
-                }
+                if dragging == nil { pickUp(id) }
                 guard dragging == id, let from = workspaces.firstIndex(where: { $0.id == id }) else { return }
                 // Kept inside the row: no further left than the first slot, no further right than the last.
                 let w = drag?.translation.width ?? 0
                 dragX = min(max(w, -CGFloat(from) * tileWidth), CGFloat(workspaces.count - 1 - from) * tileWidth)
             }
             .onEnded { _ in drop() }
+    }
+
+    private func pickUp(_ id: String) {
+        guard dragging == nil else { return }
+        dragX = 0
+        dragging = id
     }
 
     /// Where the held tile would land, as an index into `workspaces` (nil while nothing is held).
@@ -568,7 +579,7 @@ struct ProjectBar: View {
         }
         let to = target ?? from
         withAnimation(.snappy(duration: 0.25)) {
-            if to != from { onMove(ProjectOrder.moving(workspaces.map(\.id), from: from, to: to)) }
+            if to != from { reordered(ProjectOrder.moving(workspaces.map(\.id), from: from, to: to)) }
             self.dragging = nil
             dragX = 0
         }
@@ -576,8 +587,17 @@ struct ProjectBar: View {
 
     private func move(_ from: Int, to: Int) {
         guard workspaces.indices.contains(to) else { return }
-        withAnimation(.snappy) { onMove(ProjectOrder.moving(workspaces.map(\.id), from: from, to: to)) }
+        withAnimation(.snappy) { reordered(ProjectOrder.moving(workspaces.map(\.id), from: from, to: to)) }
     }
+
+    /// Saves the new order and keeps the bar where it is: the leading slot goes to whichever tile now sits in it.
+    private func reordered(_ ids: [String]) {
+        let slot = leading.flatMap { id in workspaces.firstIndex { $0.id == id } } ?? (leading == nil ? 0 : nil)
+        onMove(ids)
+        if let slot, ids.indices.contains(slot) { leading = ids[slot] }
+    }
+
+    private static let addTile = "project-bar.add"
 
     static func needsLabel(_ count: Int, fallback: Bool) -> String {
         count > 0 ? ", \(count) need you" : fallback ? ", needs you" : ""
