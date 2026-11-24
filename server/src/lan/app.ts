@@ -56,6 +56,7 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * Read and message a Session's own Lead agent (its chat, opened from the todo list), and read a closed one's transcript.
  * Answer a Session's hook-captured prompt (`/prompts/:id/answer`: AskUserQuestion or a permission, by id, while it waits).
  * Paste an API key an agent asked for (`/secrets/:id/answer`: by id, while it waits, into the file it already names).
+ * Start, read, use and end a voice call with a Workspace's agent (`/calls`, `/calls/:id`, `/calls/:id/tool`, `/calls/:id/end`).
  * Squash-merge a card's PR after an explicit confirm on the phone (`/attention/merge`: that card's PR only, gated like
  * the Mac's). Re-read a card's PR when it comes into view (`/attention/pr-status`), ask its Session to fix
  * conflicts or checks (`/attention/fix`, reopening a closed one), and dismiss a merged or closed PR's card
@@ -130,6 +131,14 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/media'),
   // Which server this is (`ServerInfo`, read-only): the phone tells its connections apart by `id`.
   route('GET', '/api/server'),
+  // Voice calls with a Workspace's agent (calls/): start one (the reply carries a short-lived OpenAI client secret for
+  // that call only, never the API key), read it, run one of its tools, end it. The tools do only what this list already
+  // allows (a message to a Session or the Workspace agent, a hook-held prompt's answer, an outcome decision); every write
+  // needs the user's spoken yes, and merging, closing and pasting keys are not tools.
+  route('POST', '/api/calls'),
+  route('GET', '/api/calls/:id'),
+  route('POST', '/api/calls/:id/tool'),
+  route('POST', '/api/calls/:id/end'),
   // The calling device's push notifications: its APNs token and mute switch. Handled in this app, never by the API router.
   route('POST', '/api/lan/push'),
 ];

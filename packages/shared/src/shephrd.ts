@@ -1040,3 +1040,109 @@ export interface PendingPromptAnswer {
   cancel?: boolean;
   answers?: { choices?: number[]; text?: string }[];
 }
+
+// ---- Calls: a live voice call with a Workspace's agent (OpenAI Realtime), started from its standup card ------------
+
+/** `POST /api/calls`: start a call with this Workspace's agent context. */
+export interface CallStartRequest {
+  workspaceId: string;
+}
+
+/**
+ * One call (`POST /api/calls` → 201, `GET /api/calls/:id`). The device opens `url` with `Authorization: Bearer
+ * <clientSecret>` and streams PCM16 24 kHz audio both ways; tools run on the server (`POST /api/calls/:id/tool`).
+ */
+export interface CallSession {
+  /** `call_xxxxxxxx`. */
+  id: string;
+  workspaceId: string;
+  workspaceName: string;
+  provider: 'openai';
+  /** `gpt-realtime-2.1`. */
+  model: string;
+  /** `marin`. */
+  voice: string;
+  /** Short-lived OpenAI client secret (ek_…) for this call only. Never the API key. Omitted from GET /calls/:id. */
+  clientSecret?: string;
+  /** When the client secret stops working (ms epoch). */
+  expiresAt: number;
+  /**
+   * The realtime WebSocket the device opens with `Authorization: Bearer <clientSecret>`,
+   * e.g. wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1
+   */
+  url: string;
+  /** ms epoch. */
+  startedAt: number;
+  /** Hard cap; the device ends the call at this length. 1800. */
+  maxDurationSec: number;
+  /** The call screen's right rail ("On this call"). */
+  rail: CallRail;
+}
+
+/** The call screen's right rail: what the call is about. */
+export interface CallRail {
+  /** This Workspace's open Needs-you cards. */
+  needsYou: CallRailItem[];
+  /** The Workspace's open PRs (same shape as the standup card's). */
+  prs: StandupPr[];
+}
+
+export interface CallRailItem {
+  /** The Needs-you card id (`answer_card` takes it). */
+  id: string;
+  title: string;
+  detail?: string;
+}
+
+/** `POST /api/calls/:id/tool`: a realtime function call the device received, run on the server. */
+export interface CallToolRequest {
+  /** The realtime function call's call_id. */
+  callId: string;
+  name: string;
+  /** The arguments JSON text exactly as the model sent it. */
+  arguments: string;
+}
+
+/** Always 200: `output` is what the model reads, even when the tool failed or refused. */
+export interface CallToolResult {
+  /** Text handed back to the model as function_call_output. */
+  output: string;
+  /** Set when the tool did something the user should see on the rail ("Sent to Share links: rebase on main"). */
+  action?: CallAction;
+}
+
+/** Something a call's tool did (a message sent, a card answered), shown on the rail with ✓ or ✗. */
+export interface CallAction {
+  id: string;
+  label: string;
+  status: 'done' | 'failed';
+  /** ms epoch. */
+  at: number;
+}
+
+export interface CallTranscriptLine {
+  who: 'user' | 'agent';
+  text: string;
+  /** ms epoch. */
+  at: number;
+}
+
+/** `POST /api/calls/:id/end`: the call's transcript, for the summary posted into the Workspace agent chat. */
+export interface CallEndRequest {
+  transcript: CallTranscriptLine[];
+  reason?: 'user' | 'timeout' | 'error';
+}
+
+export interface CallEndResult {
+  ended: true;
+  /** A summary went into the Workspace agent chat (false when the call was already ended, or the post failed). */
+  summaryPosted: boolean;
+}
+
+export type CallErrorCode = 'no-key' | 'provider-error' | 'not-found' | 'expired';
+
+/** A calls route's error body: 503 `no-key`, 502 `provider-error`, 404 `not-found`, 410 `expired`. Never carries a key. */
+export interface CallError {
+  error: CallErrorCode;
+  message: string;
+}

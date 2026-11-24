@@ -1,0 +1,230 @@
+import { randomBytes } from 'node:crypto';
+import type { CallAction, CallEndRequest, CallEndResult, CallErrorCode, CallSession, CallToolRequest, CallToolResult, CallTranscriptLine } from '@shephrd/shared';
+import { addLiteralSecret, redact } from '../redact.ts';
+import type { WorkspaceFacts } from '../workspace-agent/standups.ts';
+import { callInstructions, callRail } from './context.ts';
+import { ProviderError, scrubKey, type VoiceProvider } from './provider.ts';
+import { CALL_TOOLS, parseArgs, runTool, type ToolDeps } from './tools.ts';
+
+/**
+ * Calls: a live voice call with a Workspace's agent, started from its standup card (docs/API.md "Calls").
+ *
+ * - `start`: the Workspace's call context (its standup facts, Needs-you cards and Sessions, `context.ts`), the tool
+ *   schemas (`tools.ts`), and a short-lived client secret minted by the provider (`openai.ts`) with all of it baked
+ *   in. The secret goes back to the device once, in that response, and is never stored here; the API key never
+ *   leaves this process (registered with `redact.ts` too, so no log, body or event can carry it).
+ * - `tool`: runs one realtime function call on the server and records it (count, and the rail's actions).
+ * - `end`: posts a short summary (what the user said, what was done) into the Workspace agent chat, so the text agent
+ *   knows what was decided, and logs one usage line (duration, tool calls; no secret). Idempotent.
+ * - Calls live in memory only. Each is capped at `MAX_CALL_SEC` (30 min): after the cap (plus a short grace) its tools
+ *   answer `expired`, and a call nobody ended is dropped `KEEP_MS` after its cap, logging its usage line then.
+ */
+
+export const MAX_CALL_SEC = 30 * 60;
+/** Tools still run this long after the cap (a last answer as the device hangs up). */
+const GRACE_MS = 60_000;
+/** A call's record (for `GET` and a late `end`) is kept this long after its cap. */
+const KEEP_MS = 30 * 60_000;
+const MAX_LINES = 400;
+const MAX_LINE = 2000;
+
+export class CallFailure extends Error {
+  status: number;
+  code: CallErrorCode;
+  constructor(status: number, code: CallErrorCode, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export interface CallDeps extends ToolDeps {
+  workspace: (id: string) => { id: string; name: string } | null;
+  /** The provider's API key (`OPENAI_API_KEY`), read per call. Null: no key. */
+  apiKey: () => string | null;
+  provider: VoiceProvider;
+  now?: () => number;
+  /** One line per call start and end. Default `console.log`. */
+  log?: (line: string) => void;
+}
+
+interface CallRecord {
+  /** The session as served by `GET` (no client secret). */
+  session: Omit<CallSession, 'clientSecret'>;
+  tools: number;
+  actions: CallAction[];
+  endedAt: number | null;
+}
+
+const newId = () => `call_${randomBytes(4).toString('hex')}`;
+
+function duration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s` : `${s}s`;
+}
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+/** The transcript as sent, checked and redacted: known speakers, text only, bounded. */
+export function cleanTranscript(raw: unknown): CallTranscriptLine[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((l): l is CallTranscriptLine => !!l && typeof l === 'object' && (l.who === 'user' || l.who === 'agent') && typeof l.text === 'string' && !!l.text.trim())
+    .slice(-MAX_LINES)
+    .map((l) => ({ who: l.who, text: redact(clip(l.text.trim(), MAX_LINE)), at: typeof l.at === 'number' ? l.at : 0 }));
+}
+
+const REASONS: Record<NonNullable<CallEndRequest['reason']>, string> = { user: 'ended by the user', timeout: 'hit the 30-minute cap', error: 'dropped' };
+
+/**
+ * The summary posted into the Workspace agent chat when a call ends: built from the transcript and the actions (no
+ * model call). Null when nothing was said or done.
+ */
+export function callSummary(input: { durationMs: number; reason: CallEndRequest['reason']; transcript: CallTranscriptLine[]; actions: CallAction[] }): string | null {
+  const user = input.transcript.filter((l) => l.who === 'user');
+  if (!user.length && !input.actions.length) return null;
+  const lastAgent = [...input.transcript].reverse().find((l) => l.who === 'agent');
+  const lines = [
+    `Summary of my voice call with you just now (${duration(input.durationMs)}, ${REASONS[input.reason ?? 'user']}). Nothing to do unless something below needs follow-up.`,
+  ];
+  if (input.actions.length) {
+    lines.push('', 'Done on the call:');
+    for (const a of input.actions) lines.push(`- ${a.status === 'done' ? '✓' : '✗ failed:'} ${a.label}`);
+  }
+  if (user.length) {
+    lines.push('', 'What the user said:');
+    // The most recent part of the call matters most; older lines are dropped first.
+    for (const l of user.slice(-10)) lines.push(`- "${clip(oneLine(l.text), 240)}"`);
+  }
+  if (lastAgent) lines.push('', `Last thing said on the call: "${clip(oneLine(lastAgent.text), 300)}"`);
+  return redact(lines.join('\n'));
+}
+
+export class Calls {
+  private deps: CallDeps;
+  private calls = new Map<string, CallRecord>();
+
+  constructor(deps: CallDeps) {
+    this.deps = deps;
+  }
+
+  private now() {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  private log(line: string) {
+    (this.deps.log ?? console.log)(redact(line));
+  }
+
+  private capAt(c: CallRecord) {
+    return c.session.startedAt + c.session.maxDurationSec * 1000;
+  }
+
+  private usage(c: CallRecord, reason: string, endedAt: number) {
+    this.log(`[calls] ${c.session.id} ended (${reason}) after ${duration(endedAt - c.session.startedAt)} · ${c.tools} tool call${c.tools === 1 ? '' : 's'} · ${c.actions.length} action${c.actions.length === 1 ? '' : 's'} · workspace ${c.session.workspaceId} · ${c.session.model}`);
+  }
+
+  /** Drop calls kept past `KEEP_MS` after their cap; one nobody ended logs its usage line now. */
+  prune() {
+    const now = this.now();
+    for (const [id, c] of this.calls) {
+      if (now < this.capAt(c) + KEEP_MS) continue;
+      if (c.endedAt === null) this.usage(c, 'abandoned', Math.min(now, this.capAt(c)));
+      this.calls.delete(id);
+    }
+  }
+
+  private record(id: string): CallRecord {
+    this.prune();
+    const c = this.calls.get(id);
+    if (!c) throw new CallFailure(404, 'not-found', 'No such call.');
+    return c;
+  }
+
+  /** `POST /calls`: mint a call for the Workspace. Throws `CallFailure` (404 not-found, 503 no-key, 502 provider-error). */
+  async start(workspaceId: unknown): Promise<CallSession> {
+    this.prune();
+    const ws = typeof workspaceId === 'string' ? this.deps.workspace(workspaceId) : null;
+    if (!ws) throw new CallFailure(404, 'not-found', 'No such Workspace.');
+    const key = this.deps.apiKey();
+    if (!key) throw new CallFailure(503, 'no-key', 'Calls need an OpenAI API key: add OPENAI_API_KEY to ~/.shephrd/.env.');
+    // From here on, the key is scrubbed from everything `redact` sees (logs, bodies, events).
+    addLiteralSecret(key);
+    const now = this.now();
+    const empty: WorkspaceFacts = { workspaceId: ws.id, agents: [], requests: [] };
+    // A call still starts when a fact source fails: the model can call project_state later.
+    const facts = await this.deps.facts(ws.id).catch(() => empty);
+    const cards = (() => {
+      try {
+        return this.deps.attention(ws.id);
+      } catch {
+        return [];
+      }
+    })();
+    const sessions = this.deps.sessions(ws.id);
+    const instructions = callInstructions({ workspaceName: ws.name, facts, cards, sessions, now });
+    let minted;
+    try {
+      minted = await this.deps.provider.mint({ apiKey: key, instructions, tools: CALL_TOOLS });
+    } catch (err) {
+      const msg = redact(scrubKey(err instanceof ProviderError ? err.message : `Couldn't start the call: ${(err as Error).message ?? String(err)}`, key));
+      this.log(`[calls] mint failed for workspace ${ws.id}: ${msg}`);
+      throw new CallFailure(502, 'provider-error', msg);
+    }
+    const session: Omit<CallSession, 'clientSecret'> = {
+      id: newId(),
+      workspaceId: ws.id,
+      workspaceName: ws.name,
+      provider: this.deps.provider.id,
+      model: this.deps.provider.model,
+      voice: this.deps.provider.voice,
+      expiresAt: minted.expiresAt,
+      url: this.deps.provider.url,
+      startedAt: now,
+      maxDurationSec: MAX_CALL_SEC,
+      rail: callRail(facts, cards),
+    };
+    this.calls.set(session.id, { session, tools: 0, actions: [], endedAt: null });
+    this.log(`[calls] ${session.id} started for workspace ${ws.id} (${session.model}, ${session.voice})`);
+    return { ...session, clientSecret: minted.clientSecret };
+  }
+
+  /** `GET /calls/:id`: the call without its client secret (it is never stored). */
+  get(id: string): Omit<CallSession, 'clientSecret'> {
+    return { ...this.record(id).session };
+  }
+
+  /** `POST /calls/:id/tool`. Throws `CallFailure` only for an unknown (404) or ended/expired (410) call. */
+  async tool(id: string, body: Partial<CallToolRequest> | null | undefined): Promise<CallToolResult> {
+    const c = this.record(id);
+    const now = this.now();
+    if (c.endedAt !== null || now > this.capAt(c) + GRACE_MS) throw new CallFailure(410, 'expired', 'This call has ended.');
+    const name = typeof body?.name === 'string' ? body.name : '';
+    const args = parseArgs(typeof body?.arguments === 'string' ? body.arguments : '');
+    c.tools++;
+    if (args === null) return { output: `Couldn't read the arguments for ${name || 'that tool'}: send them as a JSON object.` };
+    const result = await runTool(this.deps, { workspaceId: c.session.workspaceId, name, args, now });
+    if (result.action) c.actions.push(result.action);
+    return result;
+  }
+
+  /** `POST /calls/:id/end`: the summary into the Workspace agent chat, and the usage line. A second end is a no-op. */
+  async end(id: string, body: Partial<CallEndRequest> | null | undefined): Promise<CallEndResult> {
+    const c = this.record(id);
+    if (c.endedAt !== null) return { ended: true, summaryPosted: false };
+    const now = this.now();
+    c.endedAt = now;
+    const reason = body?.reason === 'timeout' || body?.reason === 'error' ? body.reason : 'user';
+    this.usage(c, reason, now);
+    const summary = callSummary({ durationMs: now - c.session.startedAt, reason, transcript: cleanTranscript(body?.transcript), actions: c.actions });
+    if (!summary) return { ended: true, summaryPosted: false };
+    try {
+      await this.deps.messageWorkspaceAgent(c.session.workspaceId, summary);
+      return { ended: true, summaryPosted: true };
+    } catch (err) {
+      this.log(`[calls] ${c.session.id} summary not posted: ${(err as Error).message}`);
+      return { ended: true, summaryPosted: false };
+    }
+  }
+}

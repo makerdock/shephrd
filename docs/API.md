@@ -767,6 +767,57 @@ same permission card as its PermissionRequest hook (`PendingPrompt`, tool `Compo
 (10 min, `SHEPHRD_COMPOSIO_APPROVAL_S`) or a dropped connection answers the agent with an error result
 (`Not sent: …`), and nothing reaches Composio. Batched tool calls are refused.
 
+## Calls (a live voice call with a Workspace's agent)
+
+Tap a project's standup card → a voice call with that Workspace's agent context: its Sessions, plans, PRs and
+Needs-you cards. Provider: OpenAI Realtime (`gpt-realtime-2.1`, voice `marin`). Wire types: `Call*` in
+`packages/shared/src/shephrd.ts` (Swift mirrors in `mac/Sources/Shephrd/Models/Wire.swift`). Code: `server/src/calls/`.
+All four routes are on the phone's LAN allowlist; `guard.ts` is unchanged.
+
+**The key**: `OPENAI_API_KEY` in the server's env, else in **`~/.shephrd/.env`** (`<dataDir>/.env` or `SHEPHRD_ENV_FILE`,
+read on every call, so a key saved with `request_secret` works without a restart). It is only ever sent to OpenAI in an
+`Authorization` header. The device never gets it: `POST /api/calls` mints a short-lived client secret (`ek_…`,
+`POST https://api.openai.com/v1/realtime/client_secrets`, `expires_after` 600 s) for that call only. No route, log line,
+event or error carries the key (it is registered with `redact.ts` on first use, and provider errors are scrubbed).
+
+**The secret carries the whole session** (the device sends no `session.update`): the instructions (how to talk on a call,
+the confirm rule, and a snapshot of the Workspace's standup facts, Needs-you cards with their ids and the Sessions, so
+the first answer needs no tool call), the five tools, voice `marin`, PCM16 24 kHz in and out, `semantic_vad` turn
+detection and `gpt-4o-mini-transcribe` input transcription (so the user's transcript lines arrive).
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| POST | `/api/calls` | `CallStartRequest` `{workspaceId}` | 201 `CallSession` (with `clientSecret`, `url` = `wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1`, `expiresAt`, `maxDurationSec` 1800, `rail`); `CallError` 503 `no-key`, 502 `provider-error`, 404 `not-found` |
+| GET | `/api/calls/:id` | | `CallSession` without `clientSecret` (it is never stored); 404 `not-found` |
+| POST | `/api/calls/:id/tool` | `CallToolRequest` `{callId, name, arguments}` (the model's arguments JSON text as sent) | 200 `CallToolResult` `{output, action?}`, even when the tool failed or refused (the device sends `output` back as `function_call_output`); 404 unknown call, 410 `expired` (ended, or past the cap + 1 min) |
+| POST | `/api/calls/:id/end` | `CallEndRequest` `{transcript, reason?}` | `CallEndResult` `{ended: true, summaryPosted}`; a second end is a no-op (`summaryPosted: false`) |
+
+`rail` is the call screen's "On this call": `needsYou` (the Workspace's open Needs-you cards: `id`, `title`, `detail`)
+and `prs` (its open PRs, `StandupPr`). `action` on a tool result is what the rail adds with ✓ / ✗ (`CallAction`).
+
+**Tools** (run on the server, through the Workspace agent's own code paths):
+
+- `project_state` — fresh Sessions, Needs-you cards (ids and choices), open PRs and the standup facts. Read-only.
+- `read_session {session, messages?}` — a Session's recent conversation (`readAgentText`), 5–60 messages. Read-only.
+- `send_to_session {session, message, confirmed}` — typed into its Lead as `[from the Workspace agent]` (`sendToSession`);
+  returns at once.
+- `answer_card {card, choice?, decision?, note?, confirmed}` — only what a paired phone may already do: a hook-held prompt
+  (`prompt:<id>`, as `/prompts/:id/answer`; "always allow" refused), a delivered outcome (`outcome:<id>`, as
+  `/attention/outcome`), or a chat decision (`ask:<id>`, as the chat reply `Re: <question> (approval ask:<id>) — <choice>`).
+  PR merges, pasted keys, the Workspace agent's own approvals and screen-parsed prompts stay on the screen.
+- `ask_workspace_agent {request, confirmed}` — a message into the Workspace agent chat (`(From my voice call) …`) for
+  anything long or complex: new Sessions, research, merges, closing.
+
+Every write needs `confirmed: true`; without it nothing happens and the model is told to read the action back and wait
+for a spoken yes. `merge_pr` and `close_session` are not tools on a call. A session is matched by id, Lead pane, branch,
+request id or name (`findSession`), then by a name that contains the spoken words when exactly one does.
+
+**Ending**: the summary (duration, how it ended, what was done, the user's last lines, the last thing said; no model
+call) is posted into the Workspace agent chat so the text agent knows what was decided. A call with nothing said or
+done posts none. Calls live in memory, capped at 30 min; one usage line per call is logged
+(`[calls] call_… ended (user) after 4m12s · 3 tool calls · 1 action · workspace w1 · gpt-realtime-2.1`), and a call
+nobody ended is dropped 30 min after its cap with an `abandoned` line.
+
 ## Phone access (LAN)
 
 Off by default. When the user turns it on (Mac app → Settings → Phone, or `SHEPHRD_LAN=1`), the server opens a **second

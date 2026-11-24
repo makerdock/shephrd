@@ -73,6 +73,13 @@ One project's short update, about the project as a whole rather than per Session
 work, built from the facts of every agent in it (and its ledger) and summarised by one cheap model call per Workspace,
 rewritten only when those facts change or every 30 minutes.
 
+**Call**:
+A live voice conversation with a Workspace's agent, started by tapping the project's standup card (Mac and iPhone). The
+agent knows the standup facts, Needs-you cards and Sessions, can read and message Sessions, answer cards and hand work
+to the Workspace agent, always after a spoken yes; it can't merge or close. Capped at 30 minutes; when it ends, a
+summary goes into the Workspace agent chat.
+_Avoid_: voice mode (that is the Alignment interview), phone call
+
 **Routine**:
 A yes/no check an orchestrator registers while it waits ("is PR #19 merged?", "has the dispatch merged all 17 tickets?").
 Shephrd re-runs it on a timer (a PR check via gh, anything else via one cheap model call that must answer true or false)
