@@ -63,7 +63,7 @@ struct AckLine: View {
     var workspaceId: String?
 
     var body: some View {
-        if let text = Self.text(ack, isSession: { store.orchestrator($0) != nil }) {
+        if let text = Self.text(ack, isSession: { store.chipContext().orchestratorIds.contains($0) }) {
             MarkdownText(text: text, size: 12.5, color: Theme.text, workspaceId: workspaceId)
                 .frame(maxWidth: 460, alignment: .trailing)
         }

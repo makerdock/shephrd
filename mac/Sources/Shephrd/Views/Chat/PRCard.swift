@@ -324,12 +324,13 @@ struct MergeErrorLine: View {
 struct PRCard: View {
     @Environment(AppStore.self) private var store
     var url: String
-    var orchestrator: Orchestrator?
+    /// The Project whose plan the card reads first. An id, not the Orchestrator: its Verdict and activity change often.
+    var orchestratorId: String?
     /// The inline merge confirm is showing (`MergeControl`); `--render-merge-confirm` starts it true.
     @State var mergeArmed = false
 
     var body: some View {
-        let pr = store.prSummary(url: url, orchestrator: orchestrator)
+        let pr = store.prSummary(url: url, orchestrator: orchestratorId.flatMap(store.orchestrator))
         VStack(alignment: .leading, spacing: 12) {
             PRDetail(pr: pr)
             MergeErrorLine(item: pr.mergeItem)

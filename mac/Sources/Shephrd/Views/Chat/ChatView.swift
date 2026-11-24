@@ -52,6 +52,7 @@ struct ChatView: View {
                             NoTranscriptView(paneId: paneId, agent: agent)
                         }
                         TranscriptView(messages: messages, orchestrator: orchestrator, working: working)
+                            .equatable()
                         if let ws = agentWorkspaceId, let wsAgent {
                             AgentActivityRow(workspaceId: ws, state: wsAgent)
                         }

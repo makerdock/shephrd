@@ -575,8 +575,20 @@ export interface FeedPost {
 }
 
 /** Events pushed over `/api/events` (Server-Sent Events). */
+/**
+ * One Workspace's part of a `state-patch`: its top-level fields that changed since the last `state` or `state-patch`,
+ * each replaced whole. A field that went away is sent as `null`. Fields left out are unchanged.
+ */
+export type WorkspacePatch = { id: string } & { [K in Exclude<keyof Workspace, 'id'>]?: Workspace[K] | null };
+
 export type ServerEvent =
   | { type: 'state'; state: FleetState }
+  /**
+   * Part of `state` changed, with the same Workspaces in the same order and the same herdr and Laya fields: apply each
+   * patch to the Workspace with its id. Anything else changing sends a whole `state`, as does connecting, and a whole
+   * `state` follows every few minutes regardless, as a resync point.
+   */
+  | { type: 'state-patch'; workspaces: WorkspacePatch[]; updatedAt: number }
   | { type: 'messages'; paneIds: string[]; sessionId: string; messages: ChatMessage[] }
   | { type: 'feed'; post: FeedPost }
   | { type: 'pa-status'; status: PaStatus }

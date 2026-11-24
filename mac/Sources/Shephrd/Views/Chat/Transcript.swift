@@ -101,13 +101,19 @@ enum ChatItem: Hashable, Identifiable {
 }
 
 /// The thread, without scrolling (ChatView wraps it in a ScrollView; `--render-chat` renders it straight to PNG).
-struct TranscriptView: View {
+/// Equatable on what it draws: an Orchestrator's Verdict or activity time changing doesn't rebuild the thread.
+struct TranscriptView: View, Equatable {
     @Environment(AppStore.self) private var store
     var messages: [ChatMessage]
     var orchestrator: Orchestrator?
     /// The agent is working: the newest work block opens and shows a live spinner.
     var working = false
     var spacing: CGFloat = 22
+
+    nonisolated static func == (a: TranscriptView, b: TranscriptView) -> Bool {
+        a.messages == b.messages && a.orchestrator?.id == b.orchestrator?.id && a.orchestrator?.workspaceId == b.orchestrator?.workspaceId
+            && a.working == b.working && a.spacing == b.spacing
+    }
 
     var body: some View {
         let items = ChatItem.build(messages)
@@ -116,7 +122,9 @@ struct TranscriptView: View {
             ForEach(items) { item in
                 switch item {
                 case .text(let m):
-                    MessageView(message: m, orchestrator: orchestrator).id(m.id)
+                    MessageView(message: m, orchestratorId: orchestrator?.id, workspaceId: orchestrator?.workspaceId)
+                        .equatable()
+                        .id(m.id)
                 case .work(let b):
                     WorkBlockView(block: b, live: working && b.id == lastWork && items.last?.id == b.id,
                                   defaultOpen: working && b.id == lastWork)
@@ -135,10 +143,30 @@ struct TranscriptView: View {
 
 // MARK: - Messages
 
-struct MessageView: View {
+/// "You · 5m ago", kept current by the store's `minuteTick`: `MessageView` redraws only when its message changes. One
+/// shared tick, not a `TimelineView` per message: every frame of any animation on screen walks each time-driven view.
+struct AgoText: View {
+    @Environment(AppStore.self) private var store
+    var prefix: String
+    var ts: Double
+
+    var body: some View {
+        let _ = store.minuteTick
+        Text(prefix + Fmt.ago(ts))
+    }
+}
+
+/// Equatable on what it draws from (the message and two ids), so a thread redraws only the messages that changed. It
+/// takes ids, not the Orchestrator: that changes with every Verdict and activity time, and would redraw every message.
+struct MessageView: View, Equatable {
     @Environment(AppStore.self) private var store
     var message: ChatMessage
-    var orchestrator: Orchestrator?
+    var orchestratorId: String?
+    var workspaceId: String?
+
+    nonisolated static func == (a: MessageView, b: MessageView) -> Bool {
+        a.message == b.message && a.orchestratorId == b.orchestratorId && a.workspaceId == b.workspaceId
+    }
 
     var body: some View {
         switch message.role {
@@ -164,11 +192,11 @@ struct MessageView: View {
                     .frame(maxWidth: 460, alignment: .trailing)
                 }
                 HStack(spacing: 4) {
-                    Text("You · \(Fmt.ago(message.ts))")
+                    AgoText(prefix: "You · ", ts: message.ts)
                     if let ack = message.ack { AckFooter(ack: ack) }
                 }
                 .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
-                if let ack = message.ack { AckLine(ack: ack, workspaceId: orchestrator?.workspaceId) }
+                if let ack = message.ack { AckLine(ack: ack, workspaceId: workspaceId) }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         case .tool:
@@ -182,9 +210,9 @@ struct MessageView: View {
                 if let rich = message.rich, !rich.isEmpty {
                     RichMessageView(segments: rich)
                 } else if !message.text.isEmpty {
-                    MarkdownText(text: message.text, workspaceId: orchestrator?.workspaceId).frame(maxWidth: 620, alignment: .leading)
+                    MarkdownText(text: message.text, workspaceId: workspaceId).frame(maxWidth: 620, alignment: .leading)
                 }
-                ForEach(prLinks, id: \.self) { url in PRCard(url: url, orchestrator: orchestrator) }
+                ForEach(prLinks, id: \.self) { url in PRCard(url: url, orchestratorId: orchestratorId) }
                 ForEach(store.demoCards[message.id] ?? [], id: \.self) { card in ChatCardView(card: card) }
             }
         }

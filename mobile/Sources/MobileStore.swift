@@ -133,9 +133,12 @@ final class MobileStore {
     private func apply(_ ev: ServerEvent) {
         switch ev {
         case .state(let s):
-            state = s
+            setState(s)
             // A Workspace that appeared since the last read has no feed yet.
             loadAttention(s.workspaces.map(\.id).filter { attention[$0] == nil })
+        case .statePatch(let patches, let updatedAt):
+            // Only the changed fields of the Workspaces that changed (the Mac's `state-patch`); a whole state comes first.
+            if let current = state { setState(current.applying(patches, updatedAt: updatedAt)) }
         case .attention(let workspaceId, let items):
             attention[workspaceId] = items
         case .standups(let workspaceId, let list):
@@ -156,6 +159,15 @@ final class MobileStore {
         }
     }
 
+    /// Assigning `state` redraws every view that reads it, so an unchanged one (`updatedAt` aside) is dropped.
+    private func setState(_ s: FleetState) {
+        if var same = state {
+            same.updatedAt = s.updatedAt
+            if same == s { return }
+        }
+        state = s
+    }
+
     private func upsert(_ workspaceId: String, _ incoming: [ChatMessage]) {
         guard chats[workspaceId] != nil else { return } // not opened on the phone yet: it's read in full when opened
         var list = chats[workspaceId] ?? []
@@ -167,7 +179,7 @@ final class MobileStore {
             }
         }
         list.sort { $0.ts < $1.ts }
-        chats[workspaceId] = list
+        if list != chats[workspaceId] { chats[workspaceId] = list }
     }
 
     // MARK: Needs you

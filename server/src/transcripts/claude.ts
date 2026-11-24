@@ -121,6 +121,8 @@ export class TranscriptTracker {
   readonly file: string;
   messages: ChatMessage[] = [];
   lastWriteAt = 0;
+  /** When `getTracker` last handed this tracker out (ms epoch): `pruneTrackers` drops it only once it sits unused. */
+  usedAt = 0;
   private offset = 0;
   private remainder = '';
   private lastAssistantMsgId: string | null = null;
@@ -372,11 +374,16 @@ export function isHeadlessTranscript(file: string): boolean {
  */
 export function getTracker(sessionId: string, cwd?: string, opts: { pane?: boolean } = {}): TranscriptTracker | null {
   const existing = trackers.get(sessionId);
-  if (existing) return opts.pane && isHeadlessTranscript(existing.file) ? null : existing;
+  if (existing) {
+    if (opts.pane && isHeadlessTranscript(existing.file)) return null;
+    existing.usedAt = Date.now();
+    return existing;
+  }
   const file = locateTranscript(sessionId, cwd);
   if (!file) return null;
   if (opts.pane && isHeadlessTranscript(file)) return null;
   const tracker = new TranscriptTracker(sessionId, file);
+  tracker.usedAt = Date.now();
   trackers.set(sessionId, tracker);
   return tracker;
 }
@@ -387,4 +394,17 @@ export function allTrackers(): Iterable<TranscriptTracker> {
 
 export function dropTracker(sessionId: string) {
   trackers.delete(sessionId);
+}
+
+/** How long a tracker no pane holds is kept after its last `getTracker`. */
+export const TRACKER_IDLE_MS = 10 * 60_000;
+
+/**
+ * Drop the trackers nobody uses any more, to bound memory: not in `keep` (the sessions live panes hold) and not asked
+ * for in `idleMs`. A tracker is only ever dropped by age, never because one caller didn't hold it: the Workspace agents'
+ * headless sessions and Workers' transcripts have no pane in the fleet poll, and dropping them each tick made the next
+ * read re-parse the whole JSONL and send every message again (≈27 MB parsed and ≈400 KB/s of SSE, docs/plans/speed.md).
+ */
+export function pruneTrackers(keep: Set<string>, now = Date.now(), idleMs = TRACKER_IDLE_MS) {
+  for (const [sessionId, t] of trackers) if (!keep.has(sessionId) && now - t.usedAt > idleMs) trackers.delete(sessionId);
 }
