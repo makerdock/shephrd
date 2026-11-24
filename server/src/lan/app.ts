@@ -121,6 +121,10 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('POST', '/api/attention/unsnooze'),
   route('GET', '/api/workspaces/:id/attention/snoozed'),
   route('GET', '/api/standups'),
+  // The Overview's Slack summary (slack/): read-only on Slack's side either way. Refresh reads Slack again (at most once a
+  // minute, Composio's read tools only); it never posts, reacts or marks anything read.
+  route('GET', '/api/slack-summary'),
+  route('POST', '/api/slack-summary/refresh'),
   // Composio (composio/): the connected apps and the catalog (read-only), and a sign-in link for one app, which the
   // phone opens in Safari. A link changes nothing until the user signs in on Composio's page. No key, no disconnect, no
   // switches: those stay on the Mac.

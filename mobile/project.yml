@@ -44,6 +44,9 @@ targets:
       # Ideas (`Idea` and its request/result types): the same Codable mirrors as the Mac's (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/Ideas.swift
         group: Shared
+      # The Overview's Slack card (`SlackSummary` and its demo data for `-slackFixture`; Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/SlackSummary.swift
+        group: Shared
       # Idea cards (#90): the idea checklist's approval cards and their answer (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/IdeaCards.swift
         group: Shared

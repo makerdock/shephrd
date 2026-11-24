@@ -14,6 +14,7 @@ export type * from './workspaces.ts';
 export type * from './artifacts.ts';
 export type * from './composio.ts';
 export type * from './ideas.ts';
+export type * from './slack.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';
 import type { AgentLevel, ClosedSession, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';

@@ -4,6 +4,7 @@
 
 import type { AgentStatus, ChatMessage } from './index.ts';
 import type { Artifact } from './artifacts.ts';
+import type { SlackSummary } from './slack.ts';
 
 /**
  * Where an agent sits in the hierarchy.
@@ -214,6 +215,8 @@ export type ShephrdEvent =
   | { type: 'artifact'; artifact: Artifact }
   /** One Workspace's standup changed (a regeneration finished): replaces that Workspace's card (`standups` holds it, or is empty when it has none). */
   | { type: 'standups'; workspaceId: string; standups: Standup[] }
+  /** The Overview's Slack summary changed (a refresh finished, or started: `summary.refreshing`). Replaces it whole. */
+  | { type: 'slack-summary'; summary: SlackSummary }
   /** A Needs-you card appeared for the first time (server `notify/notifier.ts`): the Mac posts a notification for it. */
   | { type: 'notify'; notification: AttentionNotification };
 

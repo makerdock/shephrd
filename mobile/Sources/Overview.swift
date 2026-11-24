@@ -6,7 +6,8 @@ import SwiftUI
 /// `perProject` = 2 of each, "See all N" pushes that project's inbox; "See all" pushes every project's); below, one
 /// standup per project (`ProjectStandupCard`: the project's rolled-up Done / Doing / Needs you / Next, written about the
 /// project as a whole), projects waiting on you first and then the most recent, in the Mac's masonry grid (one column
-/// in portrait, two in landscape). Tap a card to open its project. No
+/// in portrait, two in landscape). Tap a card to open its project. Between the two, the Slack section
+/// (`SlackSummarySection`: DMs, mentions, threads and busy channels since midnight or 12 hours ago, newest first). No
 /// horizontal pager. Pull to refresh re-reads both; regenerated standups arrive live as SSE `standups` events.
 /// Since the swipeable cards: "Needs you" is one `NeedsYouDeck` of the Mac's cards across every project (each card
 /// names its project), not the per-project rows above; "See all" still lists them by project.
@@ -33,6 +34,8 @@ struct OverviewPage: View {
                 // Ideas, below the Overview as on the Mac's sidebar (IdeasList.swift).
                 IdeasEntryRow()
                 needsYou(groups)
+                // Your Slack since midnight or 12 hours ago, newest first (SlackSummaryCard.swift).
+                SlackSummarySection()
                 standups(cards)
             }
             .padding(.vertical, 12)
@@ -59,6 +62,7 @@ struct OverviewPage: View {
         }
         .refreshable { await store.refreshOverview() }
         .task { await store.loadStandups() }
+        .task { await store.loadSlackSummary() }
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(for: OverviewRoute.self) { route in
             switch route {

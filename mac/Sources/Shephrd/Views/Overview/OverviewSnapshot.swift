@@ -9,6 +9,8 @@ import SwiftUI
 /// - `overview-clear.png`: nothing needs you: the sidebar stays and shows All clear.
 /// - `overview-narrow.png`: a narrow width (760 pt): one column of updates, the sidebar folded into "Needs you N".
 /// - `overview-narrow-open.png`: the same with that button pressed: the sidebar over the updates.
+/// - `overview-slack-connect.png`, `overview-slack-empty.png`: the Slack card (first tile) not connected, and with nothing new.
+/// The Slack card's demo summary is made up (`SlackSummary.demo()`): no real Slack content is ever rendered.
 @MainActor
 enum OverviewSnapshot {
     static let now = Date().timeIntervalSince1970 * 1000
@@ -49,6 +51,7 @@ enum OverviewSnapshot {
         store.state?.workspaces += moreWorkspaces()
         for item in moreAttention() { store.attention[item.workspaceId, default: []].append(item) }
         store.standups = Dictionary(standups().map { ($0.workspaceId, $0) }, uniquingKeysWith: { a, _ in a })
+        store.slackSummary = SlackSummary.demo()
         // The sidebar's dragged width and hidden flag are user prefs: render with the defaults, never touching them.
         let closed = DetailColumn(width: .constant(0), hidden: .constant(false), narrowOpen: .constant(false))
         let open = DetailColumn(width: .constant(0), hidden: .constant(false), narrowOpen: .constant(true))
@@ -59,6 +62,13 @@ enum OverviewSnapshot {
         ok = write(OverviewView(renderColumn: hidden), store: store, width: 1480, to: url, "overview-wide-hidden.png") && ok
         ok = write(OverviewView(renderColumn: closed), store: store, width: 760, to: url, "overview-narrow.png") && ok
         ok = write(OverviewView(renderColumn: open), store: store, width: 760, to: url, "overview-narrow-open.png") && ok
+        // The Slack card's other states: Slack not connected, and nothing new.
+        let slack = store.slackSummary
+        store.slackSummary = SlackSummary(state: "not-connected", windowStart: slack?.windowStart ?? now, generatedAt: nil, error: nil, team: nil)
+        ok = write(OverviewView(renderColumn: closed), store: store, width: 1180, to: url, "overview-slack-connect.png") && ok
+        store.slackSummary = SlackSummary(state: "ready", windowStart: slack?.windowStart ?? now, generatedAt: ago(2), source: "model", error: nil, team: "Demo Co")
+        ok = write(OverviewView(renderColumn: closed), store: store, width: 1180, to: url, "overview-slack-empty.png") && ok
+        store.slackSummary = slack
         let attention = store.attention
         store.attention = [:]
         ok = write(OverviewView(renderColumn: closed), store: store, width: 1180, to: url, "overview-clear.png") && ok

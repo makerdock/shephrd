@@ -81,6 +81,10 @@ final class MobileStore {
     private(set) var loadingStandups = false
     /// Projects whose own `GET /api/standups?workspaceId=` (the Standup sheet's open and Refresh) is in flight.
     private(set) var loadingStandupFor: Set<String> = []
+    /// The Overview's Slack card (`GET /api/slack-summary`, then SSE `slack-summary` events).
+    private(set) var slackSummary: SlackSummary?
+    /// A Slack summary read or Refresh is in flight.
+    private(set) var loadingSlackSummary = false
     /// Every idea (Ideas.swift: `GET /api/ideas` on every (re)connect, then SSE `ideas` replaces the list); nil until read.
     private(set) var ideas: [Idea]?
     /// Why an idea's planning agent didn't start (`NewIdeaResult.agentError`, or a failed Start), by idea id.
@@ -190,6 +194,8 @@ final class MobileStore {
         standups = [:]
         loadingStandups = false
         loadingStandupFor = []
+        slackSummary = nil
+        loadingSlackSummary = false
         ideas = nil
         ideaAgentErrors = [:]
         focus = nil
@@ -305,6 +311,8 @@ final class MobileStore {
             if let snoozedItems { snoozed[workspaceId] = snoozedItems }
         case .standups(let workspaceId, let list):
             standups[workspaceId] = list.first
+        case .slackSummary(let summary):
+            slackSummary = summary
         case .workspaceAgent(let a):
             agents[a.workspaceId] = a
         case .messages(let paneIds, _, let messages):
@@ -715,15 +723,36 @@ final class MobileStore {
         }
     }
 
-    /// Pull-to-refresh on the Overview page: the standups and every Workspace's "Needs you".
+    /// The Overview's Slack card: the cached summary, or (`refresh`, the card's button) a fresh read of Slack.
+    func loadSlackSummary(refresh: Bool = false) async {
+        guard let client, !loadingSlackSummary else { return }
+        loadingSlackSummary = true
+        defer { if isCurrent(client) { loadingSlackSummary = false } }
+        do {
+            let s = refresh ? try await client.refreshSlackSummary() : try await client.slackSummary()
+            if isCurrent(client) { slackSummary = s }
+        } catch {
+            // Keep the last summary: the card says when it was read.
+        }
+    }
+
+    /// "Connect Slack": Composio's sign-in page for Slack (opened in Safari by the caller), or nil when it failed.
+    func slackConnectLink() async -> URL? {
+        guard let client, let link = try? await client.composioConnect("slack"), let url = URL(string: link.redirectUrl), url.scheme == "https" else { return nil }
+        return url
+    }
+
+    /// Pull-to-refresh on the Overview page: the standups, the Slack card and every Workspace's "Needs you".
     func refreshOverview() async {
         guard let client else { return }
         async let cards: Void = loadStandups()
+        async let slack: Void = loadSlackSummary()
         for ws in workspaces {
             if let items = try? await client.attention(ws.id), isCurrent(client) { attention[ws.id] = items }
         }
         await loadIdeaCards()
         await cards
+        await slack
     }
 
     /// Every open project's card: waiting on you first, then the most recently active.
