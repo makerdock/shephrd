@@ -363,6 +363,10 @@ here runs a harness CLI or starts an MCP server.
 | `src/capabilities/status.ts` | In-memory `AgentCapabilities` by pane id: `setAgentCapabilities` (emits to every `onCapabilities` listener; a throwing one is skipped), `getAgentCapabilities`, `clearAgentCapabilities`. `configuredCapabilities(paneId, ws, harness, inventory, resolved)`: a Session's `source: 'config'` entry (MCPs the harness lists and enables, `denied`/`configured`, `sensitive` when only sensitivity hid it; skills `enabled: false` when denied). |
 | `src/capabilities/policy.test.ts` | Store (inherit, de-dupe, validation, 0600), the audit log (opt-in/out lines, names only, 0600), `resolve` for both targets. |
 | `src/capabilities/status.test.ts` | Registry set/emit/unsubscribe, `configuredCapabilities` per harness. |
+| `src/capabilities/skills-link.ts` | The one-time, reversible link of `~/.claude/skills/*` into `~/.agents/skills` (Codex and Devin both read it). `planLink(home?, dataDir?)` → `SkillLinkStatus` (reads only); `link()` symlinks each missing name (creating the folder) and never overwrites a file, folder or link (broken ones too); it records what it made in `<dataDir>/skills-link.json` (0600), and a second run is a no-op; `unlink()` removes only manifest links still pointing at their recorded source (lstat + readlink), then clears the manifest. `skillLinkPaths(home, dataDir)`. Explicit user action only, never automatic. |
+| `src/capabilities/skills-link.test.ts` | In a temp HOME + dataDir: links, skips every kind of existing name, idempotent, manifest 0600, unlink leaves a replaced link alone. |
+
+Codex and Devin findings (which skills roots each reads, `-c mcp_servers.<n>.enabled=false`, Devin has no per-launch MCP file): `docs/plans/agent-tools-spikes.md`.
 
 ## Calls (calls/)
 
