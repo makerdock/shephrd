@@ -177,7 +177,10 @@ struct IdeaRow: View {
                 if !idea.pitch.isEmpty {
                     Text(idea.pitch).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2).multilineTextAlignment(.leading)
                 }
-                if let now = idea.underWay {
+                if idea.needsYou != nil {
+                    // One of its agents is stuck on a terminal prompt: its card answers it.
+                    Label("Needs you", systemImage: "exclamationmark.bubble.fill").font(.caption.weight(.semibold)).foregroundStyle(Theme.needs).lineLimit(1)
+                } else if let now = idea.underWay {
                     Label(now, systemImage: "circle.dotted").font(.caption).foregroundStyle(Theme.working).lineLimit(1)
                 }
             }
@@ -207,6 +210,14 @@ extension Idea {
         let enc = { (s: String) in s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? s }
         return "/api/ideas/\(enc(ideaId))/files/" + relative.split(separator: "/").map { enc(String($0)) }.joined(separator: "/")
     }
+}
+
+extension IdeaItem {
+    /// Its agent is stuck on a terminal prompt while it runs: "needs you", not "in progress".
+    var stuck: Bool { needsYou == true && status == .working }
+    var phrase: String { stuck ? "needs you" : status.phrase }
+    var color: Color { stuck ? Theme.needs : status.color }
+    var symbol: String { stuck ? "exclamationmark.bubble.fill" : status.symbol }
 }
 
 extension IdeaItemStatus {

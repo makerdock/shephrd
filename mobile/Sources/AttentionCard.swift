@@ -39,7 +39,8 @@ struct AttentionCard: View {
             Rectangle().fill(Theme.line).frame(height: Theme.hairline)
             VStack(alignment: .leading, spacing: 10) {
                 kindLine(session: session)
-                Text(item.isIdeaCard ? IdeaCards.displayTitle(item, ideaName: item.cardIdeaId.flatMap(store.idea)?.name) : Self.title(item, session: session))
+                Text(item.screenPrompt.map { $0.question ?? "Waiting on something in its terminal" }
+                     ?? (item.isIdeaCard ? IdeaCards.displayTitle(item, ideaName: item.cardIdeaId.flatMap(store.idea)?.name) : Self.title(item, session: session)))
                     .font(.body.weight(.semibold)).foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .named))
@@ -51,6 +52,10 @@ struct AttentionCard: View {
                 } else if let secret = item.secret {
                     // An agent's `request_secret`: a secure paste field instead of the summary and footer.
                     SecretRequestCard(request: secret).id(secret.id)
+                } else if let sp = item.screenPrompt {
+                    // An agent stuck on a terminal prompt read off its screen: its options, or its screen and a reply
+                    // field (ScreenPromptCard.swift), as on the Mac's card.
+                    ScreenPromptCard(item: item, prompt: sp).id(sp.id)
                 } else if item.isIdeaCard {
                     // An idea card (#90): no chat to reply in; the headline is just read. The long summary is under
                     // Details (with its choices, below).
@@ -79,7 +84,9 @@ struct AttentionCard: View {
                     CardMergeRow(item: item, armed: mergeArmed)
                 }
                 if let media = item.media, !media.isEmpty { CardMediaView(media: media) }
-                if item.isIdeaCard {
+                if item.screenPrompt != nil {
+                    // Its own body above; nothing more.
+                } else if item.isIdeaCard {
                     // Details and the check line, then its choices: they go to `/api/ideas/:id/answer`; Redirect /
                     // Request changes ask for a note first.
                     CardExtras(item: item)
@@ -165,8 +172,10 @@ struct AttentionCard: View {
     /// The kind in its colour ("Review", "Kiln asks", "Answer"), then the Session.
     private func kindLine(session: String?) -> some View {
         HStack(spacing: 6) {
-            Label(item.isIdeaCard ? "Idea · " + IdeaCards.itemLabel(item.ideaItem ?? "") : Self.kindLabel(item),
-                  systemImage: item.isIdeaCard ? "lightbulb.fill" : InboxRow.icon(item.kind))
+            // A terminal prompt: "Stuck on a prompt" (who is asking is the card's first line); an idea card: its item.
+            Label(item.screenPrompt != nil ? (item.isIdeaCard ? "Idea · stuck on a prompt" : "Stuck on a prompt")
+                  : item.isIdeaCard ? "Idea · " + IdeaCards.itemLabel(item.ideaItem ?? "") : Self.kindLabel(item),
+                  systemImage: item.screenPrompt != nil ? "terminal" : item.isIdeaCard ? "lightbulb.fill" : InboxRow.icon(item.kind))
                 .font(.footnote.weight(.semibold)).foregroundStyle(InboxRow.color(item.kind))
                 .labelStyle(.titleAndIcon)
             if let session, item.kind != .blocked {
