@@ -346,6 +346,20 @@ reach Composio.
 | `src/composio/agent-config.ts` | `composioMcpServer(workspaceId)`: the Workspace agent's `mcpServers.composio` (local proxy URL, `X-Shephrd-Agent`), only with a key. |
 | `src/composio/composio.test.ts` | Gate, settings (0600, env, `~/.shephrd/.env`), service (catalog, connect, disconnect, session reuse), agent tools, the LAN allowlist, and the proxy end to end through `http/guard.ts`, with Composio faked. |
 
+## Capabilities (capabilities/)
+
+Agent tools: which MCP servers and skills each harness (Claude, Codex, Devin) gives an orchestrator, read from the
+harnesses' own config files, and which servers are sensitive (off for Sessions until a Workspace opts in). Wire types:
+`packages/shared/src/capabilities.ts`; routes and rules: docs/API.md "Agent tools". Names only: no env value, header
+value, argument or URL query string is ever copied into an object; they are only checked for being non-empty. Nothing
+here runs a harness CLI or starts an MCP server.
+
+| File | Purpose |
+|---|---|
+| `src/capabilities/inventory.ts` | `buildInventory(opts)` / `capabilityInventory(opts)` (cached per options, rebuilt when the mtime of any file or folder the last build read changes) → `CapabilityInventory`. Options: injectable `home`, `codexHome`, `dataDir`, `projectDirs`, `now`. Reads Claude `~/.claude.json` (`mcpServers` and `projects[*].mcpServers` only), `~/.claude/settings.json` `enabledPlugins` → each plugin's `.mcp.json` (`plugin:<plugin>:<server>`) and `skills/` (`<plugin>:<skill>`) via `installed_plugins.json` or the plugin cache, `~/.claude/skills`, a repo's `.mcp.json` + `.claude/skills`; Codex `$CODEX_HOME/config.toml` `[mcp_servers.*]` (`codexServers`: a line scanner that reads only table names and `command`/`url`/`enabled`, and sees `env`/`http_headers`/`env_http_headers`/`bearer_token_env_var` only as present), `$CODEX_HOME/skills`, `~/.agents/skills`; Devin `~/.config/devin/mcp_config.json`, `~/.config/devin/skills`, `~/.config/cognition/skills`, `~/.agents/skills`. `commandName` keeps a command's basename only. Errors are words with a `~/` path, never the parser's message. `clearInventoryCache` for tests. |
+| `src/capabilities/sensitive.ts` | `DEFAULT_PRIVATE_DATA`, `DEFAULT_EXTERNAL_WRITE`, `sensitiveLists(dataDir)` (the defaults, each list replaceable from `<dataDir>/capabilities-sensitive.json` `{"private-data", "external-write", "not-sensitive"}`), `sensitiveKeys(name)` (lower-cased, plugin and server parts of `plugin:<p>:<s>`, `-mcp` dropped), `classify(name, holdsSecrets, lists)` → `SensitiveReason[]` (`not-sensitive` wins over every reason). |
+| `src/capabilities/inventory.test.ts` | Fixture HOME with Claude, Codex and Devin configs carrying fake secrets in env, headers, args and URL query strings: the serialised inventory is grepped for each and holds none; transports, scopes, basenames, enabled flags, plugins, skills, TOML traps (multi-line strings and arrays, comments), errors, the mtime cache, and each sensitive reason with the override file. |
+
 ## Calls (calls/)
 
 Live voice calls with a Workspace's agent (OpenAI Realtime), started from its standup card. Routes and rules: docs/API.md
