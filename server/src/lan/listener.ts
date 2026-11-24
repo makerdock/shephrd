@@ -17,22 +17,59 @@ import { Pairing } from './pairing.ts';
  * Phone access over the same Wi-Fi: the opt-in LAN listener's lifecycle. Off unless the user turns it on (Mac app →
  * Settings → Phone, persisted in `<dir>/settings.json`) or `SHEPHRD_LAN=1`. It binds to one LAN IPv4 address (never
  * 0.0.0.0, never loopback), on `SHEPHRD_LAN_PORT` (4849), with TLS from a self-signed certificate made once with the
- * system `openssl`; the pairing link carries the certificate's SHA-256 so the phone pins it. Without openssl it falls
+ * system `openssl` (from PATH, so a Linux box works too); on a remote box it binds the Tailscale address instead
+ * (`SHEPHRD_REMOTE_HOST`, or auto-detected; see `detectBindHost`); the pairing link carries the certificate's SHA-256 so the phone pins it. Without openssl it falls
  * back to plain HTTP and says so (`tls: false`).
  */
 
 const run = promisify(execFile);
 const PRIVATE_V4 = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
+/** Tailscale's CGNAT range, 100.64.0.0/10 (100.64.x – 100.127.x): not all of 100/8. */
+const TAILSCALE_V4 = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
 
-/** The Mac's Wi-Fi/Ethernet IPv4 address: `SHEPHRD_LAN_HOST`, else en0, else the first private non-internal one. */
-export function detectLanHost(env = process.env, ifaces = os.networkInterfaces()): string | null {
-  const wanted = env.SHEPHRD_LAN_HOST?.trim();
+/** How the bind host was chosen: the LAN (`SHEPHRD_LAN_HOST`, en0, a private address), `SHEPHRD_REMOTE_HOST`, or Tailscale. */
+export type BindVia = 'lan' | 'remote-host' | 'tailscale';
+
+/**
+ * The address the listener binds to, and how it was found:
+ * 1. `SHEPHRD_REMOTE_HOST`: exactly that address, even outside RFC 1918 (a Tailscale 100.x), if this machine has it.
+ * 2. `SHEPHRD_LAN_HOST`: exactly that address, if this machine has it.
+ * 3. With `SHEPHRD_REMOTE=1`, the Tailscale address first (below).
+ * 4. en0's private IPv4, else the first private one: the Mac on Wi-Fi, unchanged.
+ * 5. With no private address at all, the Tailscale address: 100.64.0.0/10 on `tailscale0` (Linux), else on a `utun*`
+ *    (macOS). A Mac on Wi-Fi with Tailscale installed still binds en0.
+ * Only non-internal IPv4 addresses of an interface count, so never 0.0.0.0, never loopback. Null when nothing fits.
+ */
+export function detectBindHost(env = process.env, ifaces = os.networkInterfaces()): { host: string; via: BindVia } | null {
   const all = Object.entries(ifaces).flatMap(([name, list]) =>
     (list ?? []).filter((i) => i.family === 'IPv4' && !i.internal).map((i) => ({ name, address: i.address })),
   );
-  if (wanted) return all.some((i) => i.address === wanted) ? wanted : null;
+  const exact = (wanted: string, via: BindVia) => (all.some((i) => i.address === wanted) ? { host: wanted, via } : null);
+  const remoteHost = env.SHEPHRD_REMOTE_HOST?.trim();
+  if (remoteHost) return exact(remoteHost, 'remote-host');
+  const wanted = env.SHEPHRD_LAN_HOST?.trim();
+  if (wanted) return exact(wanted, 'lan');
+  const ts = all.filter((i) => TAILSCALE_V4.test(i.address));
+  const tailscale = (ts.find((i) => i.name === 'tailscale0') ?? ts.find((i) => /^(tailscale|utun)/.test(i.name)))?.address;
+  if (env.SHEPHRD_REMOTE === '1' && tailscale) return { host: tailscale, via: 'tailscale' };
   const priv = all.filter((i) => PRIVATE_V4.test(i.address));
-  return (priv.find((i) => i.name === 'en0') ?? priv[0])?.address ?? null;
+  const lan = (priv.find((i) => i.name === 'en0') ?? priv[0])?.address;
+  if (lan) return { host: lan, via: 'lan' };
+  return tailscale ? { host: tailscale, via: 'tailscale' } : null;
+}
+
+/** The Mac's Wi-Fi/Ethernet IPv4 address (or the remote box's Tailscale one): see `detectBindHost`. */
+export function detectLanHost(env = process.env, ifaces = os.networkInterfaces()): string | null {
+  return detectBindHost(env, ifaces)?.host ?? null;
+}
+
+/**
+ * `SHEPHRD_REMOTE_HOSTNAMES`: extra names (comma-separated, e.g. the box's MagicDNS name) that pass the LAN app's `Host`
+ * check besides the bound IP. Lowercased, trailing dot dropped; DNS names only (an IP never needs listing).
+ */
+export function remoteHostnames(env = process.env): string[] {
+  const names = (env.SHEPHRD_REMOTE_HOSTNAMES ?? '').split(',').map((n) => n.trim().toLowerCase().replace(/\.$/, ''));
+  return [...new Set(names.filter((n) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(n)))];
 }
 
 export function lanPort(env = process.env): number {
@@ -49,7 +86,8 @@ async function ensureCert(dir: string): Promise<Tls | null> {
     if (!fs.existsSync(keyFile) || !fs.existsSync(certFile)) {
       // RSA, not EC: macOS's LibreSSL writes EC keys with explicit curve parameters, which Apple's TLS stack (and so
       // the iPhone) refuses with a decode error.
-      await run('/usr/bin/openssl', [
+      // From PATH: /usr/bin on macOS, wherever the distro puts it on Linux.
+      await run('openssl', [
         'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
         '-days', '825', '-subj', '/CN=Shephrd LAN', '-keyout', keyFile, '-out', certFile,
       ]);
@@ -73,6 +111,8 @@ export class LanListener {
   private server: http.Server | null = null;
   private tls: Tls | null = null;
   private host: string | null = null;
+  private via: BindVia | null = null;
+  private hostnames = remoteHostnames();
   private port = lanPort();
   private error: string | null = null;
   private enabled: boolean;
@@ -84,7 +124,7 @@ export class LanListener {
     this.localPort = opts.localPort;
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     this.devices = new LanDevices(opts.db);
-    this.lanApp = createLanApp({ api: opts.api, devices: this.devices, pairing: this.pairing, host: () => (this.server ? this.host : null) });
+    this.lanApp = createLanApp({ api: opts.api, devices: this.devices, pairing: this.pairing, host: () => (this.server ? this.host : null), hostnames: () => (this.server ? this.hostnames : []) });
     this.enabled = process.env.SHEPHRD_LAN === '1' || this.readSettings().enabled === true;
   }
 
@@ -132,6 +172,10 @@ export class LanListener {
       pairing: this.currentPairing(),
       devices: this.devices.list(),
       allowlist: LAN_ALLOWLIST.map((r) => `${r.method} ${r.path}`),
+      remote: {
+        host: listening && this.via !== 'lan' ? this.host : null,
+        hostnames: this.hostnames,
+      },
     };
   }
 
@@ -151,11 +195,17 @@ export class LanListener {
     await this.stop();
     this.error = null;
     this.port = lanPort();
-    this.host = detectLanHost();
+    this.hostnames = remoteHostnames();
+    const bind = detectBindHost();
+    this.host = bind?.host ?? null;
+    this.via = bind?.via ?? null;
     if (!this.host) {
-      this.error = process.env.SHEPHRD_LAN_HOST
-        ? `SHEPHRD_LAN_HOST=${process.env.SHEPHRD_LAN_HOST} is not an address of this Mac`
-        : 'no Wi-Fi or Ethernet IPv4 address found';
+      const env = process.env;
+      this.error = env.SHEPHRD_REMOTE_HOST?.trim()
+        ? `SHEPHRD_REMOTE_HOST=${env.SHEPHRD_REMOTE_HOST} is not an address of this machine`
+        : env.SHEPHRD_LAN_HOST?.trim()
+          ? `SHEPHRD_LAN_HOST=${env.SHEPHRD_LAN_HOST} is not an address of this Mac`
+          : 'no Wi-Fi, Ethernet or Tailscale IPv4 address found';
       return;
     }
     if (this.port === this.localPort || this.port === 3000) {

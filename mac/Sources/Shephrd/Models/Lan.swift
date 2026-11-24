@@ -40,6 +40,15 @@ struct LanStatus: Codable, Hashable, Sendable {
     var pairing: LanPairing?
     @DefaultEmpty var devices: [LanDevice] = []
     @DefaultEmpty var allowlist: [String] = []
+    /// Optional so an older server (no `remote`) still decodes.
+    var remote: LanRemote?
+}
+
+/// `LanStatus.remote`: how a server on a remote box is reached (Tailscale).
+struct LanRemote: Codable, Hashable, Sendable {
+    /// The bound address when it came from `SHEPHRD_REMOTE_HOST` or Tailscale, not the LAN.
+    var host: String?
+    @DefaultEmpty var hostnames: [String] = []
 }
 
 struct LanSettingsRequest: Encodable, Sendable {

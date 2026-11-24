@@ -397,14 +397,21 @@ listener** on the Mac's LAN IPv4 address (en0's private address, or `SHEPHRD_LAN
 (`server/src/http/guard.ts`) are unchanged: the LAN listener does not go through that guard, it has its own, stricter one
 (`server/src/lan/app.ts`). Wire types: `packages/shared/src/lan.ts`. Code: `server/src/lan/`. Client: `mobile/`.
 
-**TLS.** The listener serves HTTPS with a self-signed RSA-2048 certificate made once with the system `openssl`
+**On a remote box** (Linux, reached over Tailscale) the same listener binds the box's Tailscale address instead
+(`detectBindHost`, in this order): `SHEPHRD_REMOTE_HOST` exactly (any address of the machine, even outside RFC 1918;
+nothing if it isn't one), then `SHEPHRD_LAN_HOST`, then with `SHEPHRD_REMOTE=1` the 100.64.0.0/10 address on
+`tailscale0` (or a macOS `utun*`), then en0 / the first private address as above, and only when there is no private
+address at all, the Tailscale one. A Mac on Wi-Fi with Tailscale installed still binds en0. `SHEPHRD_REMOTE_HOSTNAMES`
+(comma-separated, e.g. the MagicDNS name) also pass the `Host` check; `LanStatus.remote` reports both.
+
+**TLS.** The listener serves HTTPS with a self-signed RSA-2048 certificate made once with `openssl` from PATH
 (`<dataDir>/lan/{key,cert}.pem`, key 0600). The pairing link carries its SHA-256 (`fp`), and the phone accepts that
 certificate and nothing else (pinning; no CA, no hostname check). If `openssl` fails the listener falls back to plain HTTP
 and reports `tls: false`.
 
 **Every request on the LAN listener**, in order:
 
-1. `Host` must be the bound LAN IP (else 403); any `Origin` header → 403; `OPTIONS` → 403 (no CORS, ever).
+1. `Host` must be the bound LAN IP, or a name in `SHEPHRD_REMOTE_HOSTNAMES` (case-insensitive) (else 403); any `Origin` header → 403; `OPTIONS` → 403 (no CORS, ever).
 2. `POST /lan/pair` is the only route without a token (below).
 3. Everything else, GETs included, needs `Authorization: Bearer <token>` → else **401** with `WWW-Authenticate: Bearer`,
    before any routing.
@@ -447,7 +454,7 @@ Management, on the **localhost** listener only (behind the guard; writes need `X
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/api/lan` | | `LanStatus`: `enabled`, `listening`, `url`, `host`, `port`, `tls`, `fingerprint`, `error`, `pairing` (`{code, expiresAt, link}` or null), `devices[]` (`LanDevice`, newest first, revoked/expired included), `allowlist[]` |
+| GET | `/api/lan` | | `LanStatus`: `enabled`, `listening`, `url`, `host`, `port`, `tls`, `fingerprint`, `error`, `pairing` (`{code, expiresAt, link}` or null), `devices[]` (`LanDevice`, newest first, revoked/expired included), `allowlist[]`, `remote` (`LanRemote` `{host, hostnames}`: the bound address when it came from `SHEPHRD_REMOTE_HOST` or Tailscale, else null; the `SHEPHRD_REMOTE_HOSTNAMES`) |
 | PUT | `/api/lan` | `{enabled}` | `LanStatus`. Persisted in `<dataDir>/lan/settings.json`; turning it off closes every LAN connection. |
 | POST | `/api/lan/pairing` | | `LanStatus` with a fresh `pairing` (the old code stops working). 409 while not listening. `link` = `shephrd-mobile://pair?url=<https://ip:port>&code=<code>&fp=<sha-256 hex>`, the QR code's content. |
 | DELETE | `/api/lan/pairing` | | `LanStatus`; cancels the open code. |

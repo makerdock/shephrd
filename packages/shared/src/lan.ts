@@ -46,6 +46,19 @@ export interface LanStatus {
   devices: LanDevice[];
   /** Route patterns the LAN listener answers (`GET /api/state`, …), for the settings screen. */
   allowlist: string[];
+  /** The remote-box side of the listener (a server reached over Tailscale). */
+  remote: LanRemote;
+}
+
+/** `LanStatus.remote`: how a server on a remote box is reached. */
+export interface LanRemote {
+  /**
+   * The bound address when it came from `SHEPHRD_REMOTE_HOST` or Tailscale auto-detection (100.64.0.0/10 on
+   * `tailscale0`), not from the LAN; null on a Mac on Wi-Fi, and while not listening.
+   */
+  host: string | null;
+  /** `SHEPHRD_REMOTE_HOSTNAMES` (e.g. the MagicDNS name): names that pass the Host check besides the bound IP. */
+  hostnames: string[];
 }
 
 /** `PUT /api/lan` (localhost only). */

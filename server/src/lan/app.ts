@@ -7,7 +7,8 @@ import { RateLimiter, type Pairing } from './pairing.ts';
  * The LAN listener's app: the phone's only way in. It does not use `http/guard.ts` (that guard stays exactly as it is
  * on the localhost listener); it replaces it with stricter rules, in this order:
  *
- * 1. `Host` must be the LAN address the listener is bound to (no DNS rebinding), and any `Origin` is refused
+ * 1. `Host` must be the LAN address the listener is bound to, or one of the `hostnames` the user listed
+ *    (`SHEPHRD_REMOTE_HOSTNAMES`, e.g. a MagicDNS name) (no DNS rebinding), and any `Origin` is refused
  *    (the phone app sends none; a web page always does). Preflights are never answered.
  * 2. `POST /lan/pair` is the one route without a token: it trades the Mac's pairing code for a device token,
  *    rate-limited per address and overall.
@@ -94,6 +95,8 @@ export function createLanApp(opts: {
   pairing: Pairing;
   /** The hostname the phone must use (the bound LAN IP). */
   host: () => string | null;
+  /** Extra DNS names that also pass the Host check (lowercase; compared case-insensitively). Only while `host` is set. */
+  hostnames?: () => readonly string[];
   now?: () => number;
 }): LanApp {
   const { devices, pairing } = opts;
@@ -108,7 +111,10 @@ export function createLanApp(opts: {
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     const host = opts.host();
-    if (!host || hostname(req.headers.host) !== host) return void res.status(403).json({ error: 'wrong host' });
+    const name = hostname(req.headers.host);
+    // The IP exactly; a listed DNS name case-insensitively (a trailing dot is the same name).
+    const listed = () => (opts.hostnames?.() ?? []).includes(name.toLowerCase().replace(/\.$/, ''));
+    if (!host || (name !== host && !listed())) return void res.status(403).json({ error: 'wrong host' });
     if (req.headers.origin) return void res.status(403).json({ error: 'cross-origin request refused' });
     if (req.method === 'OPTIONS') return void res.status(403).end();
     next();

@@ -50,7 +50,7 @@ runtime code. The Swift mirror is `mac/…/Models/RichUI.swift`, with `Ui`-prefi
 ## lan.ts
 
 Phone access over the same Wi-Fi (docs/API.md "Phone access (LAN)"), re-exported from `index.ts`: `LanStatus` (`GET /api/lan`,
-localhost only), `LanDevice`, `LanPairing` (`code`, `expiresAt`, `link`: the QR code's `shephrd-mobile://pair?url&code&fp`),
+localhost only; `remote: LanRemote` `{host, hostnames}` for a server on a remote box over Tailscale), `LanDevice`, `LanPairing` (`code`, `expiresAt`, `link`: the QR code's `shephrd-mobile://pair?url&code&fp`),
 `LanSettingsRequest`, `LanPairRequest` / `LanPairResponse` (`POST /lan/pair` on the LAN listener), `LanMe`. The Swift mirror is
 `mac/…/Models/Lan.swift`, compiled into both the Mac app and the iOS app.
 
