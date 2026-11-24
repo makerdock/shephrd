@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct ShephrdMobileApp: App {
+    @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
     @State private var store = MobileStore()
 
     var body: some Scene {
@@ -11,6 +12,9 @@ struct ShephrdMobileApp: App {
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
                 .onOpenURL { store.open($0) }
+                .onAppear { pushDelegate.store = store }
+                // Once paired (again): ask for notifications and register with APNs (Push.swift).
+                .task(id: store.connection?.deviceId) { if store.connection != nil { await Push.start() } }
         }
     }
 }

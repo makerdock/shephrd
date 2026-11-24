@@ -2,3 +2,4 @@
 build/
 Sources/Info.plist
 build.log
+Sources/ShephrdMobile.entitlements

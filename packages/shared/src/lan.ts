@@ -72,4 +72,26 @@ export interface LanMe {
   deviceId: string;
   name: string;
   expiresAt: number;
+  push?: LanPush;
+}
+
+/**
+ * `POST /api/lan/push` on the LAN listener: the calling device's APNs registration and its mute switch. Each field is
+ * optional and only what is sent changes; `token: null` forgets the token. Answers `LanPush`.
+ */
+export interface LanPushRequest {
+  /** The APNs device token, hex. */
+  token?: string | null;
+  /** Which APNs gateway the token belongs to: `sandbox` for development-signed builds, `production` otherwise. */
+  environment?: 'sandbox' | 'production';
+  /** No pushes to this device while true. */
+  muted?: boolean;
+}
+
+/** The calling device's push settings (`POST /api/lan/push`, and `LanMe.push`). */
+export interface LanPush {
+  registered: boolean;
+  muted: boolean;
+  /** The Mac has an APNs key configured (`<dataDir>/apns.json`); without one, nothing is pushed. */
+  configured: boolean;
 }

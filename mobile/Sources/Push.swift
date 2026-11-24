@@ -1,0 +1,134 @@
+import SwiftUI
+import UIKit
+import UserNotifications
+
+/// Needs-you push notifications. The Mac's server pushes one APNs notification per new card (`server/src/notify/`) to
+/// every paired phone that registered its device token and isn't muted, so it arrives while the app is in the
+/// background or closed. This file:
+/// - asks for permission once the phone is paired, and registers with APNs (`registerForRemoteNotifications`);
+/// - hands the device token to the Mac over the paired LAN connection (`POST /api/lan/push`, `MobileStore.registerPush`);
+/// - shows a push as a banner while the app is open (`willPresent`), and a tap opens its card (`MobileStore.openCard`).
+/// The mute switch (⋯ → Notifications) is stored on the Mac, per device, so a muted phone gets nothing at all.
+final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    /// Set by `ShephrdMobileApp` once the store exists; a tap that launched the app waits for it.
+    @MainActor weak var store: MobileStore? {
+        didSet { if let store, let tap = pendingTap { pendingTap = nil; store.openCard(tap.cardId, workspaceId: tap.workspaceId) } }
+    }
+    @MainActor private var pendingTap: (cardId: String, workspaceId: String)?
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Before launch finishes, so a tap that launched the app is delivered here.
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        Task { @MainActor in self.store?.deviceTokenArrived(hex) }
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        NSLog("[shephrd] APNs registration failed: %@", error.localizedDescription)
+    }
+
+    /// A push while the app is open: a banner all the same (the card may be in another project).
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .list]
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        guard let cardId = info["cardId"] as? String, let ws = info["workspaceId"] as? String else { return }
+        await MainActor.run {
+            if let store { store.openCard(cardId, workspaceId: ws) } else { pendingTap = (cardId, ws) }
+        }
+    }
+}
+
+enum Push {
+    /// Asks once (iOS remembers the answer), then registers with APNs whenever allowed: the token can change, and the
+    /// system hands it back at once when it hasn't.
+    @MainActor
+    static func start() async {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        var allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+        if settings.authorizationStatus == .notDetermined {
+            allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        }
+        if allowed { UIApplication.shared.registerForRemoteNotifications() }
+    }
+
+    /// Which APNs gateway this build's token is for: the `aps-environment` in the embedded provisioning profile
+    /// (`development` → sandbox). App Store and TestFlight builds carry no profile and use production.
+    static let environment: String = {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .isoLatin1),
+              let start = text.range(of: "<plist"), let end = text.range(of: "</plist>"),
+              let plist = try? PropertyListSerialization.propertyList(from: Data(text[start.lowerBound..<end.upperBound].utf8), format: nil) as? [String: Any],
+              let ents = plist["Entitlements"] as? [String: Any],
+              let env = ents["aps-environment"] as? String
+        else { return "production" }
+        return env == "development" ? "sandbox" : "production"
+    }()
+}
+
+extension MobileStore {
+    /// The APNs token for this phone, from the app delegate: sent to the Mac when it is new to it.
+    func deviceTokenArrived(_ hex: String) {
+        deviceToken = hex
+        Task { await registerPush() }
+    }
+
+    /// Tells the paired Mac this phone's token (and which gateway it is for). Also reads back the mute switch.
+    func registerPush() async {
+        guard let client, let token = deviceToken else { return }
+        do {
+            push = try await client.push(LanPushRequest(token: token, environment: Push.environment))
+        } catch {
+            NSLog("[shephrd] push registration with the Mac failed: %@", error.localizedDescription)
+        }
+    }
+
+    /// ⋯ → Notifications. Stored on the Mac for this device: the server skips a muted phone.
+    func setPushMuted(_ muted: Bool) async {
+        guard let client else { return }
+        let before = push
+        push = LanPush(registered: before?.registered ?? false, muted: muted, configured: before?.configured ?? false)
+        do {
+            push = try await client.push(LanPushRequest(muted: muted))
+        } catch {
+            push = before
+            fail(error)
+        }
+    }
+
+    /// A tapped notification: its card, as the inbox's Open does (Todo on its Session, or Chat for the Workspace agent's
+    /// own). Reads the project's feed first when the card isn't known yet (the app was closed). A grouped answer card
+    /// is found by any answer in it. A card that is gone by now still opens its project.
+    func openCard(_ cardId: String, workspaceId: String) {
+        let find = { [weak self] () -> AttentionItem? in
+            self?.attention[workspaceId]?.first { $0.id == cardId || ($0.group ?? []).contains { $0.id == cardId } }
+        }
+        if let item = find() { jump(to: item); return }
+        Task {
+            await loadAttentionNow(workspaceId)
+            if let item = find() { jump(to: item) } else {
+                focus = InboxFocus(workspaceId: workspaceId, orchestratorId: nil, mode: .todo)
+            }
+        }
+    }
+}
+
+/// ⋯ menu → Notifications on / off for this phone.
+struct PushToggle: View {
+    @Environment(MobileStore.self) private var store
+
+    var body: some View {
+        if let push = store.push, push.registered || push.muted {
+            Toggle("Notifications", systemImage: "bell", isOn: Binding(get: { !push.muted }, set: { on in Task { await store.setPushMuted(!on) } }))
+            if !push.configured { Text("The Mac has no push key yet") }
+        }
+    }
+}

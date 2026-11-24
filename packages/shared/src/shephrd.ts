@@ -208,7 +208,9 @@ export type ShephrdEvent =
   /** An artifact was published or republished (artifacts.ts): upsert it by id. */
   | { type: 'artifact'; artifact: Artifact }
   /** One Workspace's standups changed (a regeneration finished): replaces that Workspace's cards. */
-  | { type: 'standups'; workspaceId: string; standups: Standup[] };
+  | { type: 'standups'; workspaceId: string; standups: Standup[] }
+  /** A Needs-you card appeared for the first time (server `notify/notifier.ts`): the Mac posts a notification for it. */
+  | { type: 'notify'; notification: AttentionNotification };
 
 // ---- Workspace agent (Claude Agent SDK, one per Workspace) ---------------------------
 
@@ -575,6 +577,24 @@ export interface AttentionItem {
    * the images in its delivered artifact. The apps show the first three as thumbnails, "+N", and a viewer.
    */
   media?: AttentionMedia[] | null;
+}
+
+/**
+ * A notification for one new Needs-you card (`notify` event, and the APNs push to paired phones). Sent once per card id:
+ * never for a re-render, a card that was already there when the server started, or one that comes back soon after it
+ * went away. A grouped answer card notifies once per answer in it (`cardId` is the answer's own `outcome:<requestId>`).
+ */
+export interface AttentionNotification {
+  /** The card's id (`AttentionItem.id`, or a group entry's id): the deep link target. */
+  cardId: string;
+  workspaceId: string;
+  kind: AttentionItem['kind'];
+  /** The card kind and a short subject: "Decision · Pick a database". */
+  title: string;
+  /** One line. */
+  body: string;
+  orchestratorId: string | null;
+  at: number;
 }
 
 /** One answer folded into a grouped answer card (`AttentionItem.group`). */

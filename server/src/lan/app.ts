@@ -1,5 +1,5 @@
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from 'express';
-import type { LanDevice, LanMe, LanPairResponse } from '@shephrd/shared';
+import type { LanDevice, LanMe, LanPairResponse, LanPush } from '@shephrd/shared';
 import type { LanDevices } from './devices.ts';
 import { RateLimiter, type Pairing } from './pairing.ts';
 
@@ -46,6 +46,7 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * Workspace's cards built from its own facts).
  * view the QA media on cards and in chat (`/api/media`, read-only: image and video files under the data dir or a
  * `/tmp/claude-*` scratch dir), and decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
+ * Register this device's APNs token and mute its pushes (`/lan/push`: answered here, about the calling device only).
  * Nothing here merges, discards or spawns: the feed's Merge, Dismiss and Answer stay on the Mac. (An approved plan or a
  * finished ops task then closes the way any delivered Session does: reversibly, never with unsaved work.)
  */
@@ -70,6 +71,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/standups'),
   // QA media on cards and inline in chat (read-only): only image/video files under the data dir or /tmp/claude-* (media.ts).
   route('GET', '/api/media'),
+  // The calling device's push notifications: its APNs token and mute switch. Handled in this app, never by the API router.
+  route('POST', '/api/lan/push'),
 ];
 
 export function isAllowed(method: string, path: string): boolean {
@@ -94,6 +97,8 @@ export function createLanApp(opts: {
   pairing: Pairing;
   /** The hostname the phone must use (the bound LAN IP). */
   host: () => string | null;
+  /** An APNs key is configured on the Mac (notify/apns.ts). */
+  pushConfigured?: () => boolean;
   now?: () => number;
 }): LanApp {
   const { devices, pairing } = opts;
@@ -151,8 +156,30 @@ export function createLanApp(opts: {
 
   app.get('/api/lan/me', (_req, res) => {
     const d = res.locals.device as LanDevice;
-    const body: LanMe = { deviceId: d.id, name: d.name, expiresAt: d.expiresAt };
+    const body: LanMe = { deviceId: d.id, name: d.name, expiresAt: d.expiresAt, push: pushOf(d.id) };
     res.json(body);
+  });
+
+  const pushOf = (id: string): LanPush => ({ ...devices.push(id), configured: opts.pushConfigured?.() ?? false });
+
+  // Only the calling device's own row changes. An APNs token is hex (32 bytes today; Apple says it may grow).
+  app.post('/api/lan/push', express.json({ limit: '2kb' }), (req, res) => {
+    const d = res.locals.device as LanDevice;
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const token = b.token;
+    if (token !== undefined && token !== null && !(typeof token === 'string' && /^[0-9a-fA-F]{64,200}$/.test(token))) {
+      return void res.status(400).json({ error: 'token must be the APNs device token in hex' });
+    }
+    if (b.environment !== undefined && b.environment !== 'sandbox' && b.environment !== 'production') {
+      return void res.status(400).json({ error: 'environment must be sandbox or production' });
+    }
+    if (b.muted !== undefined && typeof b.muted !== 'boolean') return void res.status(400).json({ error: 'muted must be true or false' });
+    devices.setPush(d.id, {
+      token: token === undefined ? undefined : token === null ? null : (token as string).toLowerCase(),
+      environment: b.environment as 'sandbox' | 'production' | undefined,
+      muted: b.muted as boolean | undefined,
+    });
+    res.json(pushOf(d.id));
   });
 
   app.use('/api', opts.api);

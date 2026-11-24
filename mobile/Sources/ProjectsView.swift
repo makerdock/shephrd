@@ -351,6 +351,7 @@ struct ConnectionMenu: View {
                     Text("Paired until \(Date(timeIntervalSince1970: c.expiresAt / 1000).formatted(date: .abbreviated, time: .omitted))")
                 }
             }
+            Section { PushToggle() }
             Button("Unpair this phone", role: .destructive) { store.unpair() }
         } label: {
             Image(systemName: "ellipsis")

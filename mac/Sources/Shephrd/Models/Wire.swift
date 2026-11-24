@@ -1075,6 +1075,18 @@ struct ScheduledItems: Codable, Hashable, Sendable {
     @DefaultEmpty var routines: [Routine] = []
 }
 
+/// One new Needs-you card (`notify` event; the iPhone gets the same as an APNs push). Sent once per card id; a grouped
+/// answer card sends one per answer, `cardId` being the answer's own id. Mirrors `AttentionNotification` (shephrd.ts).
+struct AttentionNotification: Codable, Hashable, Sendable {
+    var cardId: String
+    var workspaceId: String
+    var kind: AttentionKind
+    var title: String
+    var body: String
+    var orchestratorId: String?
+    var at: Double
+}
+
 struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var workspaceId: String
@@ -1514,10 +1526,12 @@ enum ServerEvent: Decodable, Sendable {
     case artifact(Artifact)
     /// One Workspace's standups were regenerated: they replace that Workspace's cards on the Overview page.
     case standups(workspaceId: String, standups: [Standup])
+    /// A Needs-you card appeared for the first time: the Mac posts a notification (`Notifications.swift`).
+    case notify(AttentionNotification)
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request, artifact, standups }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request, artifact, standups, notification }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -1545,6 +1559,7 @@ enum ServerEvent: Decodable, Sendable {
         case "artifact": self = .artifact(try c.decode(Artifact.self, forKey: .artifact))
         case "standups":
             self = .standups(workspaceId: try c.decode(String.self, forKey: .workspaceId), standups: DecodeIssues.list(c, .standups))
+        case "notify": self = .notify(try c.decode(AttentionNotification.self, forKey: .notification))
         default: self = .unknown(type)
         }
     }

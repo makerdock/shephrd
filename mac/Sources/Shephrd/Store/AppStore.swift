@@ -198,6 +198,7 @@ final class AppStore {
             applyLaunchArgumentsOnce()
             return
         }
+        MacNotifications.shared.store = self
         Task { await loadState() }
         auditPoll = Task { [weak self] in
             while !Task.isCancelled {
@@ -344,6 +345,8 @@ final class AppStore {
             upsertArtifact(a)
         case .standups(let wsId, let list):
             standups[wsId] = list
+        case .notify(let n):
+            MacNotifications.shared.post(n)
         case .unknown:
             break
         }

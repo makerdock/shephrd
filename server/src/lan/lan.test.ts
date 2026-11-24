@@ -120,6 +120,10 @@ const FORBIDDEN: [string, string][] = [
   ['GET', '/api/workspaces/w1/attention/x'],
   ['GET', '/api/workspaces/attention'],
   ['GET', '/api/Workspaces/w1/Attention'],
+  // Push registration is one POST about the calling device; nothing else under it.
+  ['GET', '/api/lan/push'],
+  ['POST', '/api/lan/push/other'],
+  ['POST', '/api/lan/devices'],
   // Standups are read-only on the LAN, and only the one list route.
   ['POST', '/api/standups'],
   ['GET', '/api/standups/agent:w1'],
@@ -218,7 +222,12 @@ describe('LAN listener', () => {
     }
     assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'GET /api/orchestrators/t1/plan', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'GET /api/standups', 'GET /api/standups?workspaceId=w1']);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
-    assert.deepEqual(me.body, { deviceId, name: 'Utkarsh iPhone', expiresAt: clock + 60 * 60_000 });
+    assert.deepEqual(me.body, {
+      deviceId,
+      name: 'Utkarsh iPhone',
+      expiresAt: clock + 60 * 60_000,
+      push: { registered: false, muted: false, configured: false },
+    });
 
     hits.length = 0;
     for (const [method, path] of FORBIDDEN) {
@@ -228,6 +237,27 @@ describe('LAN listener', () => {
     assert.deepEqual(hits, [], 'no forbidden route reached the API');
   });
 
+  it('push: the calling device registers its APNs token and mutes itself, and only itself', async () => {
+    hits.length = 0;
+    const hex = 'ab'.repeat(32);
+    const set = (body: unknown, t = token) => request(port, 'POST', '/api/lan/push', { ...auth(t), body });
+    let r = await set({ token: hex.toUpperCase(), environment: 'sandbox' });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, { registered: true, muted: false, configured: false });
+    assert.deepEqual(devices.pushTargets(), [{ deviceId, token: hex, environment: 'sandbox' }]);
+    r = await set({ muted: true });
+    assert.deepEqual(r.body, { registered: true, muted: true, configured: false });
+    assert.deepEqual(devices.pushTargets(), [], 'muted');
+    assert.equal((await request(port, 'GET', '/api/lan/me', auth(token))).body.push.muted, true);
+    r = await set({ muted: false, token: null });
+    assert.deepEqual(r.body, { registered: false, muted: false, configured: false });
+    for (const bad of [{ token: 'not hex' }, { token: 'ab' }, { token: 42 }, { environment: 'prod' }, { muted: 'yes' }]) {
+      assert.equal((await set(bad)).status, 400, JSON.stringify(bad));
+    }
+    assert.equal((await set({ token: hex }, 'nope')).status, 401);
+    assert.deepEqual(hits, [], 'answered by the LAN app, never the API router');
+  });
+
   it('allowlist entries are exact', () => {
     assert.ok(isAllowed('GET', '/api/state'));
     assert.ok(!isAllowed('POST', '/api/state'));
@@ -235,8 +265,8 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/workspaces', '/api/attention/outcome'],
-      'three writes: a message to the Workspace agent, opening a Workspace on an existing repo, and a decision on a delivered outcome',
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces', '/api/attention/outcome', '/api/lan/push'],
+      "four writes: a message to the Workspace agent, opening a Workspace on an existing repo, a decision on a delivered outcome, and the calling device's own push settings",
     );
     assert.ok(isAllowed('POST', '/api/attention/outcome'));
     assert.ok(!isAllowed('POST', '/api/attention/dismiss'), 'Dismiss stays on the Mac');
