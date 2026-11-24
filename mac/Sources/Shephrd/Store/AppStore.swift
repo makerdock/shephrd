@@ -160,6 +160,8 @@ final class AppStore {
     /// A `shephrd://` URL that arrived before the first state.
     @ObservationIgnored var pendingURL: URL?
     var toast: String?
+    /// The full-size image viewer over the window (`ChatMediaViewerOverlay`): a message's images and the one shown.
+    var mediaViewer: ChatMediaViewerState?
     /// Workspace logos by their `logo.url` (which changes when a logo is refetched), loaded once each (`WorkspaceLogos.swift`).
     var logoImages: [String: NSImage] = [:]
     @ObservationIgnored var logoLoads: Set<String> = []

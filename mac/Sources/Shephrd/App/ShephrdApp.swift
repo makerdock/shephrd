@@ -12,6 +12,7 @@ import SwiftUI
 /// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
 /// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
 /// `--render-rich <dir>` renders the rich agent UI fixtures (`RichDemo`) off screen to PNGs, then exits.
+/// `--render-media <dir>` renders inline chat images and videos and the full-size viewer off screen (own fixtures), then exits.
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--orbs` opens only the voice orb gallery (`OrbStatesPanel`), for checking the Thinking Orbs mapping.
 /// Demo-only screenshot helpers: `--tab <n>` opens the n-th project tab, `--voice` enters voice mode, `--palette` opens ⌘K.
@@ -28,6 +29,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--bench-chat"), i + 2 < args.count { ChatBench.runAndExit(workspaceId: args[i + 1], out: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-orbs"), i + 1 < args.count { OrbSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-rich"), i + 1 < args.count { RichSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-media"), i + 1 < args.count { MediaSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-chat"), i + 2 < args.count { ChatSnapshot.renderAndExit(paneId: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-workspace"), i + 2 < args.count {
             WorkspaceSnapshot.renderAndExit(workspaceId: args[i + 1], to: args[i + 2], demo: args.contains("--demo"))
@@ -61,6 +63,8 @@ struct ShephrdApp: App {
                 RootView()
                     // The Playbook sheet: from the Workspace header, the menu (⇧⌘P) or `--playbook`.
                     .modifier(PlaybookSheetPresenter())
+                    // A chat image's full-size viewer (ChatMediaViews.swift), over the whole window.
+                    .overlay { ChatMediaViewerOverlay() }
                     .environment(store)
                     .frame(minWidth: 1180, minHeight: 720)
                     .preferredColorScheme(.dark)

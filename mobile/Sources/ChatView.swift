@@ -124,7 +124,8 @@ struct MessageView: View {
                 if let rich = message.rich, !rich.isEmpty {
                     ForEach(Array(rich.enumerated()), id: \.offset) { _, seg in SegmentView(segment: seg) }
                 } else {
-                    MarkdownText(text: message.text)
+                    // Markdown, with any images and videos it names drawn inline (ChatMediaViews.swift).
+                    MediaText(text: message.text)
                 }
                 ArtifactChips(text: message.text)
                 if let tools = message.tools, !tools.isEmpty {
@@ -145,20 +146,31 @@ struct UserBubble: View {
     var ack: MessageAck? = nil
 
     var body: some View {
+        // Images and videos you named show under the bubble, not as long paths (ChatMediaViews.swift).
+        let segments = MediaText.segments(text)
+        let media = segments.flatMap { s -> [ChatMedia] in if case .media(let m) = s { return m } else { return [] } }
+        let words = media.isEmpty ? text : segments.compactMap { s -> String? in
+            if case .text(let t) = s { return ChatMediaParser.removingBare(t, media) } else { return nil }
+        }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         VStack(alignment: .trailing, spacing: 6) {
-            HStack {
-                Spacer(minLength: 56)
-                Text(MarkdownText.inline(text))
-                    .font(.callout)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(Theme.bubble, in: UnevenRoundedRectangle(
-                        topLeadingRadius: Theme.Radius.bubble, bottomLeadingRadius: Theme.Radius.bubble,
-                        bottomTrailingRadius: Theme.Radius.bubbleTail, topTrailingRadius: Theme.Radius.bubble, style: .continuous))
-                    .foregroundStyle(Theme.onBubble)
-                    .opacity(pending ? 0.55 : 1)
-                    .overlay(alignment: .bottomLeading) {
-                        if let ack { AckReaction(ack: ack).offset(x: -10, y: 10) }
-                    }
+            if !words.isEmpty {
+                HStack {
+                    Spacer(minLength: 56)
+                    Text(MarkdownText.inline(words))
+                        .font(.callout)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(Theme.bubble, in: UnevenRoundedRectangle(
+                            topLeadingRadius: Theme.Radius.bubble, bottomLeadingRadius: Theme.Radius.bubble,
+                            bottomTrailingRadius: Theme.Radius.bubbleTail, topTrailingRadius: Theme.Radius.bubble, style: .continuous))
+                        .foregroundStyle(Theme.onBubble)
+                        .opacity(pending ? 0.55 : 1)
+                        .overlay(alignment: .bottomLeading) {
+                            if let ack { AckReaction(ack: ack).offset(x: -10, y: 10) }
+                        }
+                }
+            }
+            if !media.isEmpty {
+                MediaGroup(items: media, siblings: media.filter { $0.kind == .image }).padding(.leading, 56)
             }
             if let ack, let status = Self.status(ack) {
                 Text(status).font(.caption).foregroundStyle(ack.state == .error ? Palette.destructive : Theme.text3)
@@ -317,7 +329,7 @@ struct SegmentView: View {
     let segment: RichSegment
     var body: some View {
         switch segment {
-        case .markdown(let t): MarkdownText(text: t)
+        case .markdown(let t): MediaText(text: t)
         case .ui(let nodes, _): ForEach(Array(nodes.enumerated()), id: \.offset) { _, n in NodeView(node: n) }
         case .invalid(let t, _), .pending(let t): MarkdownText(text: "```\n\(t)\n```")
         case .unknown: EmptyView()
