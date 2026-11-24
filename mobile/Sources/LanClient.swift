@@ -189,6 +189,16 @@ final class LanClient: @unchecked Sendable {
         try await send([AttentionItem].self, "GET", "api/workspaces/\(workspaceId)/attention")
     }
 
+    /// `GET /api/attention/ideas`: the idea checklist's open cards (#90), newest first.
+    func ideaAttention() async throws -> [AttentionItem] {
+        try await send([AttentionItem].self, "GET", "api/attention/ideas")
+    }
+
+    /// `POST /api/ideas/:id/answer`: a choice on an idea card (a logo pick, Approve, a redirect with its note…).
+    func answerIdea(_ id: String, _ answer: IdeaAnswerRequest) async throws {
+        _ = try await send(Ok.self, "POST", "api/ideas/\(id)/answer", body: answer, timeout: 45)
+    }
+
     /// `POST /api/attention/outcome`: decide on a delivered plan/ops/answer card.
     func decideOutcome(id: String, decision: OutcomeDecisionKind, note: String?) async throws {
         var body = ["id": id, "decision": decision.rawValue]

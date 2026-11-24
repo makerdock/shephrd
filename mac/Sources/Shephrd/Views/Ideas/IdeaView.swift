@@ -39,6 +39,8 @@ struct IdeaView: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 28) {
             IdeaTitleBlock(idea: idea)
+            // This idea's open approval cards (#90), answered in place: above the checklist they gate.
+            IdeaCardsBlock(idea: idea)
             IdeaChecklist(idea: idea, open: open)
             if !idea.brandOptions.isEmpty { IdeaBrandOptions(idea: idea) }
             let mockups = idea.items.first { $0.id == .screens }?.media ?? []

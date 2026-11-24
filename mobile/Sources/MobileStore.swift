@@ -203,6 +203,8 @@ final class MobileStore {
                     self?.error = nil
                     // Every (re)connect re-reads "Needs you": `attention` events only say what changed while the stream was up.
                     self?.loadAttention(s.workspaces.map(\.id))
+                    // And the idea cards (#90): they arrive as `attention` events for the "ideas" scope.
+                    Task { await self?.loadIdeaCards() }
                     // And the ideas: `ideas` events only come when one changes.
                     Task { await self?.loadIdeas() }
                     // The Mac may have forgotten the token (a new pairing, a dead token): tell it again.
@@ -332,8 +334,43 @@ final class MobileStore {
         return (attention[workspaceId] ?? []).sorted { $0.at > $1.at }
     }
 
-    /// Everything waiting on the user, across every open Workspace.
-    var needsYouCount: Int { workspaces.reduce(0) { $0 + needsYou($1.id).count } }
+    /// Everything waiting on the user, across every open Workspace, and the idea cards.
+    var needsYouCount: Int { workspaces.reduce(0) { $0 + needsYou($1.id).count } + ideaCards.count }
+
+    // MARK: Idea cards (#90)
+
+    /// The idea checklist's open cards (`IdeaCards.scope` in `attention`, from `GET /api/attention/ideas` and the
+    /// `attention` event), newest first.
+    var ideaCards: [AttentionItem] { (attention[IdeaCards.scope] ?? []).sorted { $0.at > $1.at } }
+
+    /// One idea's open cards (the top of its `IdeaPage`).
+    func ideaCards(for ideaId: String) -> [AttentionItem] { ideaCards.filter { $0.cardIdeaId == ideaId } }
+
+    func loadIdeaCards() async {
+        guard let client else { return }
+        // An older server has no idea cards (404): leave the scope empty.
+        guard let items = try? await client.ideaAttention(), isCurrent(client) else { return }
+        attention[IdeaCards.scope] = items
+    }
+
+    /// A choice on an idea card (`POST /api/ideas/:id/answer`, on the LAN allowlist): the card leaves at once and comes
+    /// back with the error to show when it fails. Returns nil on success.
+    func answerIdea(_ card: AttentionItem, choice: String, note: String? = nil) async -> String? {
+        guard let client else { return "Not connected to your Mac." }
+        guard let ideaId = card.cardIdeaId, let body = IdeaCards.answer(card, choice: choice, note: note) else {
+            return IdeaCards.needsNote(choice) ? "Say what to change." : "Not an idea card."
+        }
+        do {
+            try await client.answerIdea(ideaId, body)
+            guard isCurrent(client) else { return nil }
+            attention[IdeaCards.scope]?.removeAll { $0.id == card.id }
+            await loadIdeaCards()
+            return nil
+        } catch {
+            if case LanClient.Failure.http(409, _) = error { await loadIdeaCards() }
+            return error.localizedDescription
+        }
+    }
 
     private func loadAttention(_ ids: [String]) {
         guard let client else { return }
@@ -543,6 +580,7 @@ final class MobileStore {
         for ws in workspaces {
             if let items = try? await client.attention(ws.id), isCurrent(client) { attention[ws.id] = items }
         }
+        await loadIdeaCards()
         await cards
     }
 
@@ -557,7 +595,7 @@ final class MobileStore {
 
     /// Everything waiting on the user across every open Workspace, newest first.
     var allNeedsYou: [AttentionItem] {
-        workspaces.flatMap { needsYou($0.id) }.sorted { $0.at > $1.at }
+        (workspaces.flatMap { needsYou($0.id) } + ideaCards).sorted { $0.at > $1.at }
     }
 
     /// A standup card's tap: its project's page, on the Workspace agent's Chat (as the Mac opens its Workspace agent tab).

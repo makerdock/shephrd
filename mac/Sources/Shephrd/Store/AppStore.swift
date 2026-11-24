@@ -278,6 +278,8 @@ final class AppStore {
             Task { await reloadMeetings() }
             // The `ideas` event only fires on a change: read the list on every (re)connect.
             Task { await loadIdeas() }
+            // And the idea cards (#90): they come as `attention` events for the "ideas" scope, only on a change.
+            Task { await loadIdeaCards() }
         case .offline(let reason, _):
             connection = .offline(reason: reason)
         }
