@@ -1,0 +1,190 @@
+import AppKit
+import Foundation
+
+// Ideas (#77, the Mac side is #80): product ideas that are not a repo yet, from `GET /api/ideas` and the SSE `ideas`
+// event (the whole list on every change). The sidebar's Ideas section lists them (`IdeasSection`), the main area shows
+// one (`IdeaView`), and "New idea" makes one (`NewIdeaSheet`). The stored state is on `AppStore` (`ideas`,
+// `selectedIdeaId`); the mirrors are `Models/Ideas.swift` (owned by #78).
+
+extension APIClient {
+    /// `GET /ideas`: every idea, sorted by id. `[]` while the ideas folder doesn't exist.
+    func ideas() async throws -> [Idea] {
+        try await send(DefaultEmpty<Idea>.self, "GET", "ideas").wrappedValue
+    }
+
+    /// `POST /ideas`: makes the idea folder and starts its planning agent. `agentError` says why the agent didn't start.
+    func createIdea(_ req: NewIdeaRequest) async throws -> NewIdeaResult {
+        try await send(NewIdeaResult.self, "POST", "ideas", body: req, timeout: APIClient.slowTimeout)
+    }
+
+    /// `POST /ideas/:id/agent`: starts (or, with `restart`, restarts) the idea's planning agent. 503 when herdr is down.
+    func startIdeaAgent(id: String, restart: Bool = false) async throws -> StartIdeaAgentResult {
+        try await send(StartIdeaAgentResult.self, "POST", "ideas/\(Self.pathSegment(id))/agent",
+                       body: StartIdeaAgentRequest(restart: restart ? true : nil), timeout: APIClient.slowTimeout)
+    }
+
+    /// `POST /ideas/uploads`: one image for a new idea, as raw bytes; the same checks and cleaning as a Workspace upload.
+    func uploadIdeaImage(data: Data, contentType: String) async throws -> UploadedImage {
+        var req = request("POST", "ideas/uploads", timeout: APIClient.slowTimeout)
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        let (body, response) = try await session.upload(for: req, from: data)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            let message = (try? JSONDecoder().decode([String: String].self, from: body))?["error"] ?? String(decoding: body, as: UTF8.self)
+            throw APIError.http(status: http.statusCode, body: message)
+        }
+        return try JSONDecoder().decode(UploadedImage.self, from: body)
+    }
+
+    /// The same-origin URL `GET /api/ideas/:id/files/<path>` serves an idea-relative file at (the server's `ideaFileUrl`).
+    static func ideaFilePath(ideaId: String, file: String) -> String {
+        "/api/ideas/\(pathSegment(ideaId))/files/" + file.split(separator: "/").map { pathSegment(String($0)) }.joined(separator: "/")
+    }
+
+    /// One path segment, percent-encoded like `encodeURIComponent`.
+    static func pathSegment(_ s: String) -> String {
+        s.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_.!~*'()"))) ?? s
+    }
+}
+
+/// What the sidebar row and the idea page say about an idea's progress. Pure, so `IdeasTests` pins it.
+enum IdeaProgressSummary {
+    /// "0/4" … "4/4": done items over the four.
+    static func label(_ idea: Idea) -> String { "\(idea.done)/\(max(idea.items.count, 4))" }
+
+    /// 0…1, for the ring.
+    static func fraction(_ idea: Idea) -> Double {
+        let total = max(idea.items.count, 4)
+        return min(max(Double(idea.done) / Double(total), 0), 1)
+    }
+
+    /// Something is running on it: its planning agent working on an item, or an item's own run.
+    static func isWorking(_ idea: Idea) -> Bool { idea.items.contains { $0.status == .working } }
+
+    /// An item is waiting for your review.
+    static func needsReview(_ idea: Idea) -> Bool { idea.items.contains { $0.status == .review } }
+
+    /// The sidebar row's second line for an idea still being shaped: something waiting on your review wins over a run.
+    enum RowState: Equatable {
+        case review, working, planning
+        var label: String {
+            switch self {
+            case .review: return "Ready for review"
+            case .working: return "Working…"
+            case .planning: return "Planning"
+            }
+        }
+    }
+
+    static func rowState(_ idea: Idea) -> RowState {
+        if needsReview(idea) { return .review }
+        if isWorking(idea) { return .working }
+        return .planning
+    }
+
+    /// "Drafting · 2/5 Onboarding": an item's live run, when it has one.
+    static func itemProgress(_ item: IdeaItem) -> String? {
+        guard let p = item.progress else { return nil }
+        return "\(p.done)/\(p.total)" + (p.current.map { " · \($0)" } ?? "")
+    }
+
+    /// The sidebar order: ideas still being shaped first (most recently changed first), graduated ones last.
+    static func sorted(_ ideas: [Idea]) -> [Idea] {
+        ideas.sorted { a, b in
+            if (a.graduatedTo == nil) != (b.graduatedTo == nil) { return a.graduatedTo == nil }
+            if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+            return a.id < b.id
+        }
+    }
+}
+
+/// The New idea sheet's rules (`NewIdeaRequest`, checked again by the server). Pure, so `IdeasTests` pins it.
+enum NewIdeaForm {
+    static let maxDescription = 20_000
+    static let maxName = 120
+    static let maxAttachments = 5
+
+    /// Why Create is off, or nil when the request can go.
+    static func problem(name: String, description: String, attachments: Int) -> String? {
+        let d = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if d.isEmpty { return "Describe the idea." }
+        if d.count > maxDescription { return "The description is over \(maxDescription) characters." }
+        if n.count > maxName { return "The name is over \(maxName) characters." }
+        if n.contains("/") || n.contains("\\") || n.contains("..") || n.contains("\0") {
+            return "The name can't contain /, \\ or .."
+        }
+        if attachments > maxAttachments { return "At most \(maxAttachments) images." }
+        return nil
+    }
+
+    static func request(name: String, description: String, attachments: [String]) -> NewIdeaRequest {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return NewIdeaRequest(description: description.trimmingCharacters(in: .whitespacesAndNewlines),
+                              name: n.isEmpty ? nil : n,
+                              attachments: attachments.isEmpty ? nil : attachments)
+    }
+}
+
+extension AppStore {
+    var selectedIdea: Idea? { selectedIdeaId.flatMap { id in ideas.first { $0.id == id } } }
+
+    /// The sidebar's Ideas section, in its order (`IdeaProgressSummary.sorted`).
+    var sidebarIdeas: [Idea] { IdeaProgressSummary.sorted(ideas) }
+
+    /// Opens an idea's page in the main area (leaves the Overview; the selected Workspace stays selected underneath).
+    func openIdea(_ id: String) {
+        showOverview = false
+        voice = nil
+        selectedIdeaId = id
+    }
+
+    /// `GET /ideas` on every (re)connect: the `ideas` event fires only when something changes.
+    func loadIdeas() async {
+        guard !demo else { return }
+        let generation = serverGeneration
+        do {
+            let list = try await api.ideas()
+            guard generation == serverGeneration else { return }
+            recordSkipped(type: "GET /ideas")
+            setIdeas(list)
+        } catch {
+            // An older server has no /api/ideas (404), or it is offline: the section stays as it was.
+        }
+    }
+
+    /// A new list (`GET /ideas` or the SSE `ideas` event). Unchanged lists are dropped so views don't redraw.
+    func setIdeas(_ list: [Idea]) {
+        if list != ideas { ideas = list }
+    }
+
+    /// Puts a just-made idea in the list before its `ideas` event arrives, so selecting it shows its page at once.
+    func upsertIdea(_ idea: Idea) {
+        if let i = ideas.firstIndex(where: { $0.id == idea.id }) { ideas[i] = idea } else { ideas.append(idea) }
+    }
+
+    /// "Start agent" on an idea page with no live planning agent. The pane arrives with the next `ideas` event.
+    func startIdeaAgent(_ idea: Idea, restart: Bool = false) async -> String? {
+        if demo { toast = "Starting \(idea.name)'s agent (demo)"; return nil }
+        do {
+            let r = try await api.startIdeaAgent(id: idea.id, restart: restart)
+            if let i = ideas.firstIndex(where: { $0.id == idea.id }) { ideas[i].agentPaneId = r.paneId }
+            return nil
+        } catch {
+            return AddWorkspaceSheet.message(error)
+        }
+    }
+
+    /// An idea's image (a logo, a mockup) from its same-origin `/api/ideas/:id/files/…` URL, loaded once into the
+    /// shared image cache (`logoImages`, keyed by URL). Nil while it loads, or when it failed.
+    func ideaImage(_ url: String) -> NSImage? {
+        if let image = logoImages[url] { return image }
+        guard !demo, !logoLoads.contains(url) else { return nil }
+        logoLoads.insert(url)
+        Task {
+            // `api.logo` is the plain same-origin fetch (the token and pinned session on a remote server).
+            guard let data = try? await api.logo(url), let image = NSImage(data: data) else { return }
+            logoImages[url] = image
+        }
+        return nil
+    }
+}

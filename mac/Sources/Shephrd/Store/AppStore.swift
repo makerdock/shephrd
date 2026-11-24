@@ -137,7 +137,14 @@ final class AppStore {
     /// A `GET /standups` is in flight.
     var loadingStandups = false
     /// The main area shows the Overview page (the sidebar's first entry) instead of the selected Workspace.
-    var showOverview = false
+    /// Every assignment is a navigation (the Overview, or back to a Workspace), so it also leaves an open idea page.
+    var showOverview = false {
+        didSet { selectedIdeaId = nil }
+    }
+    /// Every idea (`GET /ideas`, then the SSE `ideas` event re-sends the whole list; `IdeasStore.swift`).
+    var ideas: [Idea] = []
+    /// The idea whose page the main area shows (the sidebar's Ideas section), over the Overview and the Workspace.
+    var selectedIdeaId: String?
 
     /// Inline cards under chat messages, by message id. Demo mode only (the wire has no cards yet).
     var demoCards: [String: [ChatCard]] = [:]
@@ -269,6 +276,8 @@ final class AppStore {
         case .open:
             connection = .online
             Task { await reloadMeetings() }
+            // The `ideas` event only fires on a change: read the list on every (re)connect.
+            Task { await loadIdeas() }
         case .offline(let reason, _):
             connection = .offline(reason: reason)
         }
@@ -395,9 +404,9 @@ final class AppStore {
             standups[wsId] = list.first
         case .notify(let n):
             MacNotifications.shared.post(n)
-        case .ideas:
-            // Shown by the Ideas page (#80); nothing on the Mac reads them yet.
-            break
+        case .ideas(let list):
+            // The sidebar's Ideas section and the idea page (#80; `IdeasStore.swift`).
+            setIdeas(list)
         case .unknown:
             break
         }
@@ -1079,6 +1088,8 @@ extension AppStore {
         standups = [:]
         loadingStandups = false
         showOverview = false
+        ideas = []
+        selectedIdeaId = nil
         selectedWorkspaceId = nil
         tabByWorkspace = [:]
         voice = nil
