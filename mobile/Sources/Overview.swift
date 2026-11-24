@@ -46,6 +46,10 @@ struct OverviewPage: View {
             Spacer()
             VStack(spacing: 2) {
                 Text("Overview").font(.headline).foregroundStyle(Theme.text)
+                // The active server's name (the Servers menu switches it).
+                if let server = store.connection?.displayName {
+                    Text(server).font(.caption.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1)
+                }
                 Text(Self.subtitle(store)).font(.caption).foregroundStyle(Theme.text2)
             }
             Spacer()
