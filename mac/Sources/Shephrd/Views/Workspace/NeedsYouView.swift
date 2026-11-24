@@ -52,6 +52,9 @@ struct NeedsYouCard: View {
                 if let prompt = item.prompt {
                     // A hook-captured prompt: its question or permission, answered here (PendingPromptView.swift).
                     PendingPromptView(prompt: prompt)
+                } else if let secret = item.secret {
+                    // An agent's `request_secret`: a secure paste field; the value goes straight into the env file.
+                    SecretRequestView(request: secret).id(secret.id)
                 } else if let group = item.group, group.count > 1 {
                     AnswerGroupList(item: item, entries: group)
                 } else if !summary.isEmpty {
@@ -94,6 +97,8 @@ struct NeedsYouCard: View {
             let name = item.orchestratorId.flatMap(store.orchestrator).map(\.displayName) ?? "A Session"
             return p.kind == .permission ? "\(name) needs your permission" : "\(name) is asking you"
         }
+        // An agent's `request_secret`: who asks, and for which key.
+        if let s = item.secret { return "\(s.who) needs \(s.name)" }
         // A chat answer's title is the user's question as is.
         if item.delivery != nil, item.chat == nil, let r = item.title.range(of: ": ") { return String(item.title[r.upperBound...]) }
         return item.kind == .blocked ? store.question(of: item) : item.title
@@ -110,6 +115,7 @@ struct NeedsYouCard: View {
             }
             return item.isChatDecision ? "Workspace agent asks you to decide" : "Workspace agent asks"
         case .blocked:
+            if item.secret != nil { return "API key requested" }
             let name = item.orchestratorId.flatMap(store.orchestrator).map(\.displayName)
             return name.map { "\($0) asks" } ?? "Blocked"
         case .pr: return "Pull request"

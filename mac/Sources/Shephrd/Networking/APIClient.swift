@@ -187,6 +187,12 @@ struct APIClient: Sendable {
         try await raw("POST", "prompts/\(id)/answer", body: answer)
     }
 
+    /// Saves (or cancels) an agent's `request_secret` (`POST /secrets/:id/answer`): the value goes into the env file the
+    /// request names. 409 when it is no longer waiting, 400 for a bad value, 403 when the file stopped being safe.
+    func answerSecret(id: String, answer: SecretAnswer) async throws {
+        try await raw("POST", "secrets/\(id)/answer", body: answer)
+    }
+
     /// Raw keys only (an "Esc" or "Interrupt" control); prompt cards answer through `answerPrompt`.
     func keys(paneId: String, keys: [String]) async throws {
         try await raw("POST", "agents/\(paneId)/keys", body: ["keys": keys])

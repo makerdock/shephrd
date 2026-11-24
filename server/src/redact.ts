@@ -88,10 +88,35 @@ const RULES: Rule[] = [
 /** Cheap pre-check, so text with nothing secret-shaped skips the full rule set. */
 const MAYBE = /sk-|gh[pousr]_|github_pat_|AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AROA|xox|xapp-|hooks\.slack|_live_|_test_|AIza|npm_|\bak_|bearer|authorization|api-key|private-token|auth-token|--|token|secret|passw|_key|apikey|credential|PRIVATE KEY|:\/\/[^\s/@]+:/i;
 
+/**
+ * Exact values to redact wherever they show up, whatever their shape: the secrets users pasted on a `request_secret`
+ * card (secrets/requests.ts). Registered before the value is written and kept for the life of the process, in memory
+ * only, so an agent that later `cat`s the env file still can't carry the value into a transcript, event or store.
+ * Short values (under `MIN_LITERAL` characters) are not registered: redacting every "abc" would wreck ordinary text.
+ */
+const registered = new Set<string>();
+/** `registered`, longest first, so a value that contains another is replaced whole. */
+let literals: string[] = [];
+const MIN_LITERAL = 8;
+const MAX_LITERALS = 256;
+
+/** Redact `value` verbatim from everything `redact` sees from now on. Returns whether it was registered. */
+export function addLiteralSecret(value: string): boolean {
+  if (typeof value !== 'string' || value.length < MIN_LITERAL) return false;
+  registered.delete(value);
+  registered.add(value);
+  // The oldest goes first when there are too many.
+  if (registered.size > MAX_LITERALS) registered.delete(registered.values().next().value!);
+  literals = [...registered].sort((a, b) => b.length - a.length);
+  return true;
+}
+
 /** Redact every secret-shaped substring of `text`. */
 export function redact<T extends string | null | undefined>(text: T): T {
-  if (!text || !MAYBE.test(text)) return text;
+  if (!text) return text;
   let out: string = text;
+  for (const lit of literals) if (out.includes(lit)) out = out.split(lit).join(REDACTED);
+  if (!MAYBE.test(out)) return out as T;
   for (const r of RULES) out = out.replace(r.re, r.to as (substring: string, ...args: string[]) => string);
   return out as T;
 }
