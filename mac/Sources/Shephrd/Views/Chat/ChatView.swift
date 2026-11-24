@@ -28,6 +28,8 @@ struct ChatView: View {
     /// Extra room on the right, outside the content, where the scroller sits (so it never overlaps cards).
     var scrollGutter: CGFloat = 0
     var onMic: (() -> Void)? = nil
+    /// Shown in place of the composer: a read-only chat's action bar (a closed Session's Reopen).
+    var footer: AnyView? = nil
     /// The row the scroll position is kept on (`scrollPosition(id:)`), so a page prepended above doesn't move it.
     @State private var scrollAnchor: String?
     /// Where the end of the transcript is, for the ↓ button (`ScrollBottomState`, shared with the phone).
@@ -145,6 +147,14 @@ struct ChatView: View {
                 }
             }
 
+            if let footer {
+                footer
+                    .frame(maxWidth: maxWidth)
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.trailing, scrollGutter)
+                    .padding(.bottom, 18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
             Composer(
                 placeholder: question != nil || approval != nil ? "Answer the question above"
                     : (replying.map { _ in "Reply…" } ?? placeholder),
@@ -176,6 +186,7 @@ struct ChatView: View {
             .padding(.trailing, scrollGutter)
             .padding(.bottom, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .task(id: paneId) {
             await store.loadContent(paneId: paneId)

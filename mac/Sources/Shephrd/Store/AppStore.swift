@@ -7,6 +7,8 @@ import SwiftUI
 enum TabSelection: Hashable {
     case workspaceAgent
     case project(String)
+    /// A closed Session's transcript, opened from the todo list (`ClosedSession.id`).
+    case closed(String)
 }
 
 /// A voice interview in progress. `alignmentId` is nil while `POST /alignments` is in flight.
@@ -140,6 +142,8 @@ final class AppStore {
     var voice: VoiceSession?
     /// Which agent's chat a Project tab shows, when its tab has several (Lead by default).
     var chatPaneByOrchestrator: [String: String] = [:]
+    /// The todo a Session was opened from (todo list), highlighted in its Todos, by Orchestrator id (`SessionOpen.swift`).
+    var highlightedTodo: [String: String] = [:]
     /// Bumped to put keyboard focus in the visible composer (`requestComposerFocus`, `Navigation.swift`).
     var composerFocusToken = 0
     /// Mirrors the composer's `@FocusState`, so ⌘-arrows and the focus guard know whether the composer is the field
@@ -249,6 +253,7 @@ final class AppStore {
                 switch selectedTab {
                 case .workspaceAgent: return selectedWorkspace.map { AppStore.agentPane($0.id) }
                 case .project(let id): return id
+                case .closed: return nil
                 }
             }()
             if let orchId {
@@ -415,7 +420,7 @@ final class AppStore {
     var selectedTabOrchestratorId: String? {
         switch selectedTab {
         case .project(let id): return id
-        case .workspaceAgent: return nil
+        case .workspaceAgent, .closed: return nil
         }
     }
 

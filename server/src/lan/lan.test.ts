@@ -90,6 +90,14 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/attention/merge'],
   ['POST', '/api/sessions/t1/close'],
   ['POST', '/api/closed-sessions/c1/reopen'],
+  // A Session's chat is reachable only through /sessions/:id/{chat,messages}: never its close, a raw pane or a Worker.
+  ['GET', '/api/sessions/t1/close-preview'],
+  ['GET', '/api/sessions/t1/chat/x'],
+  ['POST', '/api/sessions/t1/chat'],
+  ['GET', '/api/sessions/t1/messages'],
+  ['POST', '/api/Sessions/t1/messages'],
+  ['POST', '/api/closed-sessions/c1/content'],
+  ['GET', '/api/closed-sessions/c1/content/x'],
   ['POST', '/api/pa/messages'],
   ['PUT', '/api/playbook'],
   ['POST', '/api/mcp/message'],
@@ -136,6 +144,9 @@ const ALLOWED: [string, string][] = [
   ['GET', '/api/workspaces/w1/agent'],
   ['POST', '/api/workspaces/w1/agent/messages'],
   ['GET', '/api/orchestrators/t1/plan'],
+  ['GET', '/api/sessions/t1/chat'],
+  ['POST', '/api/sessions/t1/messages'],
+  ['GET', '/api/closed-sessions/c1/content'],
   ['GET', '/api/lan/me'],
   ['GET', '/api/workspaces/known'],
   ['POST', '/api/workspaces'],
@@ -220,7 +231,7 @@ describe('LAN listener', () => {
       const r = await request(port, method, path, { ...auth(token), ...(method === 'POST' ? { body: { text: 'hi' } } : {}) });
       assert.equal(r.status, 200, `${method} ${path}`);
     }
-    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'GET /api/orchestrators/t1/plan', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'GET /api/standups', 'GET /api/standups?workspaceId=w1']);
+    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'GET /api/standups', 'GET /api/standups?workspaceId=w1']);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
     assert.deepEqual(me.body, {
       deviceId,
@@ -265,9 +276,12 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/workspaces', '/api/attention/outcome', '/api/lan/push'],
-      "four writes: a message to the Workspace agent, opening a Workspace on an existing repo, a decision on a delivered outcome, and the calling device's own push settings",
+      ['/api/workspaces/:id/agent/messages', '/api/sessions/:id/messages', '/api/workspaces', '/api/attention/outcome', '/api/lan/push'],
+      "five writes: a message to the Workspace agent or to a Session, opening a Workspace on an existing repo, a decision on a delivered outcome, and the calling device's own push settings",
     );
+    assert.ok(isAllowed('GET', '/api/sessions/wA:t1/chat'), 'tab ids carry a colon');
+    assert.ok(!isAllowed('POST', '/api/sessions/t1/close'), 'closing stays on the Mac');
+    assert.ok(!isAllowed('POST', '/api/closed-sessions/c1/reopen'), 'reopening is asked of the Workspace agent');
     assert.ok(isAllowed('POST', '/api/attention/outcome'));
     assert.ok(!isAllowed('POST', '/api/attention/dismiss'), 'Dismiss stays on the Mac');
     assert.ok(isAllowed('POST', '/api/workspaces'));

@@ -18,6 +18,10 @@ final class MobileStore {
     private(set) var agents: [String: WorkspaceAgentState] = [:]
     /// Messages sent from this phone that haven't come back in the transcript yet.
     private(set) var sending: [String: [String]] = [:]
+    /// A Session chat whose agent has no transcript (`ChannelContent.terminal`), by `ChatTarget.key`: its screen text.
+    private(set) var terminals: [String: String] = [:]
+    /// Which open Session chat (`ChatTarget.key`) a pane's `messages` events go to: its Lead pane, from `SessionChat`.
+    @ObservationIgnored private var sessionPanes: [String: String] = [:]
     /// HTML artifacts by Workspace id, newest first (`GET /api/artifacts`, then `artifact` events).
     private(set) var artifacts: [String: [Artifact]] = [:]
     /// The artifact open in the viewer.
@@ -170,8 +174,12 @@ final class MobileStore {
         case .workspaceAgent(let a):
             agents[a.workspaceId] = a
         case .messages(let paneIds, _, let messages):
-            for pane in paneIds where pane.hasPrefix("agent:") {
-                upsert(String(pane.dropFirst("agent:".count)), messages)
+            for pane in paneIds {
+                if pane.hasPrefix("agent:") {
+                    upsert(String(pane.dropFirst("agent:".count)), messages)
+                } else if let key = sessionPanes[pane] {
+                    upsert(key, messages)
+                }
             }
         case .artifact(let a):
             var list = artifacts[a.workspaceId] ?? []
@@ -386,6 +394,92 @@ final class MobileStore {
         }
     }
 
+    // MARK: Session chat (a todo's Session page)
+
+    /// Opens a chat at its newest page: the Workspace agent's (`loadChat(_ workspaceId:)`), a live Session's Lead, or a
+    /// closed Session's transcript (read-only). A Session chat then stays live through `messages` for its Lead pane.
+    func loadChat(_ target: ChatTarget) async {
+        if case .workspaceAgent(let ws) = target { return await loadChat(ws) }
+        guard let client else { return }
+        let key = target.key
+        do {
+            guard let (content, page) = try await sessionPage(target, client: client, before: nil) else { return }
+            guard case .transcript(_, let messages) = content else {
+                if case .terminal(let text) = content, terminals[key] != text { terminals[key] = text }
+                if chats[key] == nil { chats[key] = [] }
+                return
+            }
+            terminals[key] = nil
+            let cached = chats[key] ?? []
+            let meets = page?.cursor.map { c in cached.contains { $0.id == c } } ?? false
+            if cached.isEmpty || !meets {
+                chats[key] = messages.sorted { $0.ts < $1.ts }
+                chatPages[key] = page ?? TranscriptPage(cursor: nil, hasMore: false)
+            } else {
+                upsert(key, messages)
+            }
+        } catch LanClient.Failure.http(404, _) where target.isClosed {
+            chats[key] = [] // no transcript was kept for it: the page says so
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// "Show earlier" in any chat.
+    func loadOlder(_ target: ChatTarget) async {
+        if case .workspaceAgent(let ws) = target { return await loadOlder(ws) }
+        let key = target.key
+        guard let client, let page = chatPages[key], page.hasMore, let cursor = page.cursor, !loadingOlder.contains(key) else { return }
+        loadingOlder.insert(key)
+        defer { loadingOlder.remove(key) }
+        do {
+            guard let (content, next) = try await sessionPage(target, client: client, before: cursor) else { return }
+            if case .transcript(_, let messages) = content { upsert(key, messages) }
+            chatPages[key] = next ?? TranscriptPage(cursor: nil, hasMore: false)
+        } catch {
+            fail(error)
+        }
+    }
+
+    private func sessionPage(_ target: ChatTarget, client: LanClient, before: String?) async throws -> (ChannelContent, TranscriptPage?)? {
+        switch target {
+        case .workspaceAgent:
+            return nil
+        case .session(let tabId):
+            let chat = try await client.sessionChat(tabId, limit: Self.chatPageSize, before: before)
+            sessionPanes[chat.paneId] = target.key
+            return (chat.content, chat.page)
+        case .closed(let id):
+            let r = try await client.closedContent(id, limit: Self.chatPageSize, before: before)
+            return (r.content, r.page)
+        }
+    }
+
+    /// Sends from a chat's composer: to the Workspace agent, or straight to a live Session's Lead. A closed one has none.
+    func send(_ target: ChatTarget, text: String) async {
+        switch target {
+        case .workspaceAgent(let ws):
+            await send(ws, text: text)
+        case .session(let tabId):
+            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let client, !text.isEmpty else { return }
+            sending[target.key, default: []].append(text)
+            do {
+                try await client.sendToSession(tabId, text: text)
+            } catch {
+                sending[target.key]?.removeAll { $0 == text }
+                fail(error)
+            }
+        case .closed:
+            break
+        }
+    }
+
+    /// Reopening a closed Session isn't a phone route (it starts an agent): the Workspace agent is asked, as you would.
+    func askToReopen(_ closed: ClosedSession) async {
+        await send(closed.workspaceId, text: "Reopen the closed Session \"\(closed.name)\" (\(closed.id)) so I can keep working in it.")
+    }
+
     // MARK: Artifacts
 
     func loadArtifacts(_ workspaceId: String) async {
@@ -437,4 +531,24 @@ final class MobileStore {
             fail(error)
         }
     }
+}
+
+/// Whose chat a `ChatView` shows. `key` is where it is kept in `MobileStore.chats` (a Workspace agent's under its
+/// Workspace id, as before).
+enum ChatTarget: Hashable {
+    case workspaceAgent(String)
+    /// A live Session or Project tab, by Orchestrator id: its Lead agent.
+    case session(String)
+    /// A closed Session, by `ClosedSession.id`: its transcript, read-only.
+    case closed(String)
+
+    var key: String {
+        switch self {
+        case .workspaceAgent(let ws): return ws
+        case .session(let tabId): return "session:\(tabId)"
+        case .closed(let id): return "closed:\(id)"
+        }
+    }
+
+    var isClosed: Bool { if case .closed = self { return true } else { return false } }
 }

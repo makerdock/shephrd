@@ -3,7 +3,7 @@ import os from 'node:os';
 import type { CloseResult, KnownWorkspaces, NewTabResult, ServerEvent, TabAgentKind, VerdictName } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { HerdrError, closeTab, createTab, focusAgent, getSnapshot, promptAgent, readPane, sendKeys, startAgent } from '../herdr/client.ts';
-import { addPost, listPosts } from '../feed/store.ts';
+import { listPosts } from '../feed/store.ts';
 import { Pa, PaBusyError } from '../pa/pa.ts';
 import { parseSettings } from '../pa/settings.ts';
 import { paToolsRouter } from '../pa/tools.ts';
@@ -21,6 +21,7 @@ import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
 import { mediaRouter } from '../media/media.ts';
+import { messageLead, sessionChatRouter } from './session-chat.ts';
 import { markActed } from '../workspace-agent/phase.ts';
 import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { CorrectionError, VERDICTS } from '../triage/status-check.ts';
@@ -111,6 +112,8 @@ export function apiRouter(fleet: Fleet) {
   // QA media on cards and in chat: image/video files under the data dir or a /tmp/claude-* scratch dir, and images under
   // the Session worktree and screenshot roots, only (media.ts).
   r.use(mediaRouter());
+  // A Session's own chat (the todo list opens it): read and message its Lead, read a closed one (session-chat.ts).
+  r.use(sessionChatRouter(fleet));
 
   r.get('/agents/:paneId/content', async (req, res) => {
     try {
@@ -233,9 +236,7 @@ export function apiRouter(fleet: Fleet) {
     const o = fleet.state.workspaces.flatMap((w) => w.orchestrators).find((x) => x.id === req.params.id);
     if (!o) return void res.status(404).json({ error: 'Orchestrator not found' });
     try {
-      await promptAgent(o.leadPaneId, text);
-      const post = addPost({ workspaceId: o.workspaceId, kind: 'message', paneId: o.leadPaneId, orchestratorId: o.id, author: 'You', role: 'you', text, detail: null });
-      fleet.emit('event', { type: 'feed', post });
+      await messageLead(fleet, o, text);
       res.json({ ok: true });
     } catch (err) {
       fail(res, err);

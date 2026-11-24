@@ -659,6 +659,23 @@ struct PagedContent: Decodable, Sendable {
     var page: TranscriptPage?
 }
 
+/// Mirrors `SessionChat` in `packages/shared/src/index.ts`: `GET /sessions/:id/chat`, a live Session's Lead chat (the
+/// iPhone's Session page; also on the LAN). `paneId` is the pane whose `messages` events keep it live.
+struct SessionChat: Decodable, Sendable {
+    var paneId: String
+    var content: ChannelContent
+    var page: TranscriptPage?
+
+    private enum Keys: String, CodingKey { case paneId, page }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        paneId = try c.decode(String.self, forKey: .paneId)
+        content = try ChannelContent(from: decoder)
+        page = try c.decodeIfPresent(TranscriptPage.self, forKey: .page)
+    }
+}
+
 /// Feature or bug, as the Workspace agent classified a request.
 enum WorkKind: String, LenientEnum {
     case feature, bug, unknown

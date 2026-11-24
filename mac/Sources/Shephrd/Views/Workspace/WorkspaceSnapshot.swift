@@ -173,7 +173,7 @@ private struct AllCardsSnapshot: View {
 }
 
 /// A static composer (TextField doesn't render off screen).
-private struct ComposerMock: View {
+struct ComposerMock: View {
     var placeholder: String
     var replying: AttentionItem?
 

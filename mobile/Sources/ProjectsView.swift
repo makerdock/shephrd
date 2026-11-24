@@ -156,6 +156,13 @@ struct ProjectsHome: View {
                                         } else {
                                             ContentUnavailableView("Session gone", systemImage: "questionmark.circle")
                                         }
+                                    case .closed(let id):
+                                        if let c = store.workspace(ws.id)?.closedSessions.first(where: { $0.id == id }) {
+                                            ClosedSessionView(closed: c)
+                                                .safeAreaPadding(.bottom, keyboardOverlap)
+                                        } else {
+                                            ContentUnavailableView("Session gone", systemImage: "questionmark.circle")
+                                        }
                                     }
                                 }
                         }
@@ -182,6 +189,8 @@ struct ProjectsHome: View {
 
 enum ProjectRoute: Hashable {
     case session(String)
+    /// A closed Session, by `ClosedSession.id`: its transcript, read-only.
+    case closed(String)
 }
 
 /// Which "Needs you" list is open: every project (nil) or one.
