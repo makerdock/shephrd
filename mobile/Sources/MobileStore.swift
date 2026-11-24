@@ -40,7 +40,7 @@ final class MobileStore {
     /// Where the inbox asked to go: the project page switches to `mode` and the Todo list scrolls to the Session. Cleared
     /// by whichever view acts on it.
     var focus: InboxFocus?
-    /// A tapped notification's card (`openCard`, Push.swift): `ProjectsHome` selects the project and opens its Needs you
+    /// A tapped notification's card (`openCard`, Push.swift): `ProjectsHome` opens the Overview with its Needs-you deck
     /// on that card, then clears it.
     var cardFocus: CardFocus?
     /// Text the inbox's Reply wants in a project's composer ("@Session "), taken (and cleared) by `ChatView`.

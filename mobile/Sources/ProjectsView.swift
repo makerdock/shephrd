@@ -23,6 +23,8 @@ struct ProjectsHome: View {
     @State private var inbox: InboxScope?
     /// The Overview page's navigation stack ("See all" pushes the full "Needs you" list); paging stops while pushed.
     @State private var overviewPath: [OverviewRoute] = []
+    /// A tapped notification's card, for the Overview's deck (`showCard`).
+    @State private var overviewFocus: CardFocus?
 
     var body: some View {
         // The pager follows the bar's order, so a swipe lands on the tile next to this one.
@@ -91,13 +93,11 @@ struct ProjectsHome: View {
             overviewPath = []
             withAnimation(.snappy) { selection = f.workspaceId }
         }
-        // A tapped notification (`MobileStore.cardFocus`): that project selected, its Needs you open on the card. Also
-        // once the project list arrives, for a tap that launched the app.
-        .onChange(of: store.cardFocus?.token, initial: true) { _, _ in showCard(list) }
-        .onChange(of: list.map(\.id)) { _, _ in showCard(list) }
+        // A tapped notification (`MobileStore.cardFocus`): the Overview, its Needs-you deck on that card.
+        .onChange(of: store.cardFocus?.token, initial: true) { _, _ in showCard() }
         .sheet(item: $inbox) { scope in
             NavigationStack {
-                InboxView(workspaceId: scope.workspaceId, focus: scope.focus) { _ in inbox = nil }
+                InboxView(workspaceId: scope.workspaceId) { _ in inbox = nil }
             }
             .presentationBackground(Theme.sheet)
         }
@@ -141,13 +141,19 @@ struct ProjectsHome: View {
         .ignoresSafeArea(.keyboard, edges: .bottom)
     }
 
-    private func showCard(_ list: [Workspace]) {
-        guard let f = store.cardFocus, list.contains(where: { $0.id == f.workspaceId }) else { return }
+    /// Hands a tapped notification's card to the Overview page: back to its root, any inbox sheet closed, selected.
+    private func showCard() {
+        guard let f = store.cardFocus else { return }
         store.cardFocus = nil
-        paths[f.workspaceId] = []
+        overviewFocus = f
         overviewPath = []
-        withAnimation(.snappy) { selection = f.workspaceId }
-        inbox = InboxScope(workspaceId: f.workspaceId, focus: f)
+        inbox = nil
+        withAnimation(.snappy) { selection = OverviewPage.id }
+        // Only this once: coming back to the Overview later doesn't swipe or say "Already handled" again.
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if overviewFocus?.token == f.token { overviewFocus = nil }
+        }
     }
 
     private static func keyboardTop(_ note: Notification) -> CGFloat? {
@@ -160,7 +166,7 @@ struct ProjectsHome: View {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 0) {
                     NavigationStack(path: $overviewPath) {
-                        OverviewPage(showAll: $showAll)
+                        OverviewPage(showAll: $showAll, focus: overviewFocus)
                             .safeAreaPadding(.bottom, keyboardOverlap)
                     }
                     .containerRelativeFrame(.horizontal)
@@ -221,9 +227,7 @@ enum ProjectRoute: Hashable {
 /// Which "Needs you" list is open: every project (nil) or one.
 struct InboxScope: Identifiable {
     var workspaceId: String?
-    /// A tapped notification's card to swipe to (`CardFocus`); a new tap is a new sheet, even on the same project.
-    var focus: CardFocus? = nil
-    var id: String { (workspaceId ?? "*") + (focus.map { ":\($0.token)" } ?? "") }
+    var id: String { workspaceId ?? "*" }
 }
 
 /// What a project page shows. Remembered per project; Chat by default. Artifacts is its own segment rather than a

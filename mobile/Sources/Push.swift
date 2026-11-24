@@ -104,29 +104,22 @@ extension MobileStore {
         }
     }
 
-    /// A tapped notification: the project's Needs you, swiped to that card and outlined for a moment (`cardFocus`, which
-    /// `ProjectsHome` acts on). A tap that launched the app arrives before the Mac has answered, so this waits for the
-    /// first state, and reads the project's feed when the card isn't in it yet. A grouped answer card is found by any
-    /// answer in it. A card that is gone by now still opens the project's Needs you, with "Already handled".
+    /// A tapped notification: the Overview, its Needs-you deck swiped to that card and outlined for a moment
+    /// (`cardFocus`, which `ProjectsHome` acts on). A tap that launched the app arrives before the Mac has answered, so
+    /// this waits for the first state, and reads the project's feed when the card isn't in it yet. A grouped answer card
+    /// is found by any answer in it. A card that is gone by now still opens the Overview, with "Already handled".
     func openCard(_ cardId: String, workspaceId: String) {
-        let find = { [weak self] () -> AttentionItem? in
-            self?.needsYou(workspaceId).first { $0.id == cardId || ($0.group ?? []).contains { $0.id == cardId } }
-        }
         Task {
-            // Up to 15 s for the first `GET /api/state` (a cold launch); `ProjectsHome` needs the project to select it.
+            // Up to 15 s for the first `GET /api/state` (a cold launch): the Overview's deck needs the projects.
             for _ in 0..<75 where state == nil { try? await Task.sleep(for: .milliseconds(200)) }
-            if find() == nil { await loadAttentionNow(workspaceId) }
-            cardFocus = CardFocus(workspaceId: workspaceId, cardId: find()?.id)
+            var focus = CardFocus.resolving(cardId: cardId, workspaceId: workspaceId, in: needsYou(workspaceId))
+            if focus.cardId == nil {
+                await loadAttentionNow(workspaceId)
+                focus = CardFocus.resolving(cardId: cardId, workspaceId: workspaceId, in: needsYou(workspaceId))
+            }
+            cardFocus = focus
         }
     }
-}
-
-/// Where a tapped notification lands: a project's Needs you, on `cardId` (nil when the card was already handled).
-/// `token` is new per tap, so tapping the same notification twice still moves.
-struct CardFocus: Equatable {
-    var workspaceId: String
-    var cardId: String?
-    var token = UUID()
 }
 
 /// ⋯ menu → Notifications on / off for this phone.
