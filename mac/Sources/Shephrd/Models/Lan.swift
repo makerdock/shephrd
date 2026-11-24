@@ -29,7 +29,8 @@ struct LanDevice: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// The open pairing: a single-use code (5 minutes) and the `shephrd-mobile://pair?…` link its QR code holds.
+/// The open pairing: a single-use code (5 minutes) and the link its QR code holds: `shephrd-mobile://pair?url&code&fp&name`
+/// for a phone code, `shephrd://pair?…` (same parameters) for a full-scope one (the Mac app).
 struct LanPairing: Codable, Hashable, Sendable {
     var code: String
     var expiresAt: Double
@@ -85,6 +86,22 @@ struct LanPairResponse: Codable, Hashable, Sendable {
     var deviceId: String
     var expiresAt: Double
     var scope: String?
+    /// Which server the device paired with; nil from a server older than `GET /api/server`.
+    var server: ServerInfo?
+}
+
+/// `GET /api/server` (packages/shared/src/server.ts): which Shephrd server this is. `id` is a UUID kept in the server's
+/// data dir, stable across restarts and IP changes, so a connection can be matched to its server by it.
+struct ServerInfo: Codable, Hashable, Sendable {
+    var id: String
+    /// `SHEPHRD_SERVER_NAME`, else the hostname.
+    var name: String
+    var hostname: String
+    /// `darwin` or `linux` (`process.platform`).
+    var os: String
+    var version: String
+    /// nil when herdr is missing on the server.
+    var herdrVersion: String?
 }
 
 /// `GET /api/lan/me` on the LAN listener.

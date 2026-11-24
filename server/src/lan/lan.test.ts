@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, before, describe, it } from 'node:test';
 import express, { type Request, type Response } from 'express';
 import { localOnly } from '../http/guard.ts';
-import type { LanScope } from '@shephrd/shared';
+import type { LanScope, ServerInfo } from '@shephrd/shared';
 import { createLanApp, isAllowed, isDeniedForFull, LAN_ALLOWLIST } from './app.ts';
 import { FULL_TTL_MS, LanDevices } from './devices.ts';
 import { detectBindHost, detectLanHost, remoteHostnames, type LanListener } from './listener.ts';
@@ -144,7 +144,11 @@ const ALLOWED: [string, string][] = [
   ['GET', '/api/workspaces/w1/attention'],
   ['GET', '/api/standups'],
   ['GET', '/api/standups?workspaceId=w1'],
+  ['GET', '/api/server'],
 ];
+
+/** A stand-in `ServerInfo` for the pairing answer. */
+const SERVER: ServerInfo = { id: '0f3c2a4e-1b7d-4e8a-9c6f-2d5b8a1e7c30', name: 'box', hostname: 'box', os: 'linux', version: '0.1.0', herdrVersion: '0.9.5' };
 
 // ---- the LAN listener's app ---------------------------------------------------------------------------------
 
@@ -155,7 +159,7 @@ describe('LAN listener', () => {
   const devices = new LanDevices(db, { now, ttlMs: 60 * 60_000 });
   const pairing = new Pairing({ now });
   const hits: string[] = [];
-  const lan = createLanApp({ api: stubApi(hits), devices, pairing, host: () => '127.0.0.1', now });
+  const lan = createLanApp({ api: stubApi(hits), devices, pairing, host: () => '127.0.0.1', server: () => SERVER, now });
   let server: http.Server;
   let port: number;
   let token: string;
@@ -203,6 +207,7 @@ describe('LAN listener', () => {
     assert.equal(ok.status, 200);
     assert.match(ok.body.token, /^[0-9a-f]{16}\.[A-Za-z0-9_-]{43}$/);
     assert.equal(ok.body.expiresAt, clock + 60 * 60_000);
+    assert.deepEqual(ok.body.server, SERVER, 'the answer says which server this is');
     token = ok.body.token;
     deviceId = ok.body.deviceId;
     assert.equal(devices.get(deviceId)!.name, 'Utkarsh iPhone');
@@ -222,7 +227,7 @@ describe('LAN listener', () => {
       const r = await request(port, method, path, { ...auth(token), ...(method === 'POST' ? { body: { text: 'hi' } } : {}) });
       assert.equal(r.status, 200, `${method} ${path}`);
     }
-    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'GET /api/orchestrators/t1/plan', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'GET /api/standups', 'GET /api/standups?workspaceId=w1']);
+    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'GET /api/orchestrators/t1/plan', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server']);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
     assert.deepEqual(me.body, { deviceId, name: 'Utkarsh iPhone', expiresAt: clock + 60 * 60_000, scope: 'phone' });
 
@@ -423,6 +428,28 @@ describe('LAN device scopes', () => {
     // Nothing outside /api, even with a full token.
     assert.equal((await request(port, 'GET', '/', auth(full))).status, 404);
     assert.equal((await request(port, 'GET', '/state', auth(full))).status, 404);
+  });
+
+  it('both scopes reach GET /api/server; neither can write to it', async () => {
+    hits.length = 0;
+    assert.equal((await request(port, 'GET', '/api/server', auth(phone))).status, 200);
+    assert.equal((await request(port, 'GET', '/api/server', auth(full))).status, 200);
+    assert.deepEqual(hits, ['GET /api/server', 'GET /api/server']);
+    assert.equal((await request(port, 'POST', '/api/server', { ...auth(phone), body: {} })).status, 404);
+    assert.ok(!isAllowed('GET', '/api/Server'), 'exact, case-sensitive');
+  });
+
+  it('a pairing answer carries the server identity for either scope', async () => {
+    clock += 61_000; // a fresh pairing rate-limit window (5 a minute per address), so later tests can still pair
+    for (const scope of ['phone', 'full'] as LanScope[]) {
+      const { code } = pairing.start(scope);
+      const r = await request(port, 'POST', '/lan/pair', { body: { code, deviceName: `id-${scope}` } });
+      assert.equal(r.status, 200);
+      // No `server` option given here: the app falls back to this server's own identity.
+      assert.match(r.body.server.id, /^[0-9a-f-]{36}$/);
+      assert.equal(typeof r.body.server.name, 'string');
+      assert.equal(r.body.server.os, process.platform);
+    }
   });
 
   it('a full token is refused PUT /api/lan in every spelling, and the listener setting never changes', async () => {

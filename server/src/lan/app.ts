@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from 'express';
-import type { LanDevice, LanMe, LanPairResponse } from '@shephrd/shared';
+import type { LanDevice, LanMe, LanPairResponse, ServerInfo } from '@shephrd/shared';
+import { serverIdentity } from '../server-info.ts';
 import type { LanDevices } from './devices.ts';
 import { RateLimiter, type Pairing } from './pairing.ts';
 
@@ -12,7 +13,7 @@ import { RateLimiter, type Pairing } from './pairing.ts';
  *    (`SHEPHRD_REMOTE_HOSTNAMES`, e.g. a MagicDNS name) (no DNS rebinding), and any `Origin` is refused
  *    (the phone app sends none; a web page always does). Preflights are never answered.
  * 2. `POST /lan/pair` is the one route without a token: it trades the Mac's pairing code for a device token,
- *    rate-limited per address and overall.
+ *    rate-limited per address and overall. The answer also says which server this is (`ServerInfo`).
  * 3. Everything else, GETs included, needs `Authorization: Bearer <token>` (401 otherwise, before any routing,
  *    so an unpaired caller can't even learn which routes exist).
  * 4. Then the device's scope decides. `phone`: only `LAN_ALLOWLIST` reaches the API router (the same router instance
@@ -75,6 +76,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/standups'),
   // QA media on cards and inline in chat (read-only): only image/video files under the data dir or /tmp/claude-* (media.ts).
   route('GET', '/api/media'),
+  // Which server this is (`ServerInfo`, read-only): the phone tells its connections apart by `id`.
+  route('GET', '/api/server'),
 ];
 
 export function isAllowed(method: string, path: string): boolean {
@@ -134,10 +137,13 @@ export function createLanApp(opts: {
   host: () => string | null;
   /** Extra DNS names that also pass the Host check (lowercase; compared case-insensitively). Only while `host` is set. */
   hostnames?: () => readonly string[];
+  /** This server's identity, returned with every pairing (`serverIdentity()` when not given). */
+  server?: () => ServerInfo;
   now?: () => number;
 }): LanApp {
   const { devices, pairing } = opts;
   const now = opts.now ?? Date.now;
+  const server = opts.server ?? (() => serverIdentity().current());
   const perAddress = new RateLimiter(5, 60_000, now);
   const overall = new RateLimiter(20, 60_000, now);
   const open = new Map<string, Set<Response>>();
@@ -168,7 +174,13 @@ export function createLanApp(opts: {
     const scope = code ? pairing.take(code) : null;
     if (!scope) return void res.status(401).json({ error: 'wrong or expired pairing code' });
     const { device, token } = devices.issue(deviceName, scope);
-    const body: LanPairResponse = { token, deviceId: device.id, expiresAt: device.expiresAt, scope: device.scope };
+    const body: LanPairResponse = {
+      token,
+      deviceId: device.id,
+      expiresAt: device.expiresAt,
+      scope: device.scope,
+      server: server(),
+    };
     res.json(body);
   });
 

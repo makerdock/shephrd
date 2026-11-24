@@ -16,7 +16,8 @@
   "scripts": {
     "dev": "npm run dev -w @shephrd/server",
     "start": "npm run start -w @shephrd/server",
-    "lint": "npm run typecheck --workspaces --if-present",
+    "pair": "node --disable-warning=ExperimentalWarning scripts/pair.ts",
+    "lint": "npm run typecheck --workspaces --if-present && tsc -p scripts",
     "test": "npm run test --workspaces --if-present",
     "mac": "make -C mac run",
     "install:app": "./scripts/install-launchd.sh",
@@ -26,5 +27,8 @@
   },
   "devDependencies": {
     "typescript": "^5.9.2"
+  },
+  "dependencies": {
+    "qrcode-terminal": "0.12.0"
   }
 }

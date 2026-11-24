@@ -12,6 +12,8 @@ import type { LanPairing, LanScope, LanStatus } from '@shephrd/shared';
 import { createLanApp, LAN_ALLOWLIST, type LanApp } from './app.ts';
 import { LanDevices } from './devices.ts';
 import { Pairing } from './pairing.ts';
+import { pairLink } from './link.ts';
+import { serverIdentity } from '../server-info.ts';
 
 /**
  * Phone access over the same Wi-Fi: the opt-in LAN listener's lifecycle. Off unless the user turns it on (Mac app →
@@ -203,9 +205,15 @@ export class LanListener {
   private currentPairing(): LanPairing | null {
     const p = this.pairing.current();
     if (!p || !this.server) return null;
-    const q = new URLSearchParams({ url: this.url(), code: p.code });
-    if (this.tls) q.set('fp', this.tls.fingerprint);
-    return { code: p.code, expiresAt: p.expiresAt, link: `shephrd-mobile://pair?${q}`, scope: p.scope };
+    // The scheme follows the code's scope (the Mac app for `full`, the iPhone app for `phone`); `name` is this server's.
+    const link = pairLink({
+      scope: p.scope,
+      url: this.url(),
+      code: p.code,
+      fingerprint: this.tls?.fingerprint,
+      name: serverIdentity().name,
+    });
+    return { code: p.code, expiresAt: p.expiresAt, link, scope: p.scope };
   }
 
   private async start() {
