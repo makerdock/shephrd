@@ -2,6 +2,7 @@ import express, { type Request, type Response } from 'express';
 import type { ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
+import { pendingPrompts } from '../prompts/pending.ts';
 import { getTracker, type TranscriptTracker } from '../transcripts/claude.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { withAcks } from '../transcripts/ack.ts';
@@ -479,6 +480,10 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const pane = req.headers['x-shephrd-pane'];
     if (typeof pane !== 'string' || !pane || typeof b.event !== 'string') return void res.status(400).json({ error: 'X-Shephrd-Pane and event are required' });
     const str = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : undefined);
+    // A new prompt typed, or the turn ended: no hook on that pane is still waiting (prompts/pending.ts).
+    if (b.event === 'UserPromptSubmit' || b.event === 'Stop') pendingPrompts.clearPane(pane);
+    // That tool ran, so its permission was answered in the terminal.
+    if (b.event === 'PostToolUse') pendingPrompts.ranTool(pane, str(b.tool, 80), str(b.input, 400));
     const known = activity.record({ event: b.event, paneId: pane, tool: str(b.tool, 80), input: str(b.input, 400), output: str(b.output, 2000), prompt: str(b.prompt, 400), message: str(b.message, 400) });
     res.json({ ok: true, known });
   });

@@ -9,6 +9,8 @@ import { parseSettings } from '../pa/settings.ts';
 import { paToolsRouter } from '../pa/tools.ts';
 import { PromptParser } from '../prompts/parse.ts';
 import { PromptChanged, answerPrompt } from '../prompts/answer.ts';
+import { pendingPrompts } from '../prompts/pending.ts';
+import { promptRouter } from '../prompts/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
 import { RootError } from '../workspaces/open.ts';
 import { startProject } from '../hierarchy/projects.ts';
@@ -351,6 +353,8 @@ export function apiRouter(fleet: Fleet) {
   const scheduler = new Scheduler(fleet, interviews, emit);
   scheduler.start();
   // The headless Workspace agent, ledger, recall and the "Needs you" feed (workspace-agent/).
+  // Prompts captured by the plugin's hooks, answered from the app without keys (prompts/pending.ts).
+  r.use(promptRouter(fleet, pendingPrompts));
   r.use(workspaceAgentRouter(fleet, prompts));
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));

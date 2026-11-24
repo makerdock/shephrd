@@ -26,6 +26,45 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | POST | `/agents/:paneId/keys` `{keys[]}` | Raw keys (`pane.send_keys`, which works while blocked): Esc, interrupts. Use `/prompt/answer` for options. |
 | POST | `/agents/:paneId/focus` | Focuses the pane in the herdr TUI ("Open in herdr"). |
 
+### Pending prompts (AskUserQuestion and permission requests, from the plugin's hooks)
+
+A Claude Code Session with the shephrd plugin hands its AskUserQuestion calls and tool permission requests to Shephrd as
+structured data, and the user answers them from the Mac or the iPhone. No key is typed into the pane: the answer goes
+back through the hook. Code: `server/src/prompts/pending.ts`, `routes.ts`; hook `plugins/claude-code/hooks/prompt.mjs`.
+
+- **AskUserQuestion**: a `PreToolUse` hook matched on `AskUserQuestion` gets `tool_input.questions[] {question, header,
+  options[{label, description}], multiSelect}` and returns `permissionDecision: "allow"` with `updatedInput: {questions,
+  answers: {"<question>": "<label>"}}` (multi-select labels joined with `, `, typed text as is). This is the documented way to
+  answer a tool that needs user interaction (https://code.claude.com/docs/en/hooks, "Tools that require user interaction").
+  Cancel returns `deny` with a reason Claude reads.
+- **Permission**: a `PermissionRequest` hook gets `tool_name`, `tool_input` and `permission_suggestions`, and returns
+  `decision {behavior: "allow"}`. "Yes, and don't ask again" adds `updatedPermissions`: the suggestions that only add
+  allow rules or directories, or switch to `acceptEdits`. Bypass, `dontAsk` and `auto` modes are never passed on. The hook
+  can also return `{behavior: "deny", message, interrupt}`: No (`interrupt: false`), No with your words, and Cancel
+  (`interrupt: true`).
+- **Waiting and falling back.** The hook waits `SHEPHRD_PROMPT_WAIT_S` (default 300, at most 540; its hooks.json `timeout`
+  is 600). If nobody answers in that time, the hook closes the prompt and prints nothing, and Claude Code shows its normal
+  terminal prompt. It does the same outside herdr, in a cloud box, with Shephrd down, and for a pane that no Orchestrator
+  owns.
+- **Behaviour checked on Claude Code 2.1.331.** A permission dialog shows in the terminal while the hook waits, so you can
+  still answer there. The hook isn't stopped then, so the server drops the prompt when that tool's `PostToolUse` arrives, or
+  on `Stop` / `UserPromptSubmit`. While an AskUserQuestion hook waits, the terminal shows no menu until the hook returns.
+- **Liveness.** A prompt is live only while its hook polls, at least every 20 s. One not heard from for 30 s is gone, and
+  so is its card. It is held in memory, never stored.
+
+| Method | Path | Does |
+|---|---|---|
+| POST | `/hooks/claude/prompt` `{input: <hook stdin>, waitSeconds}` | The hook registers a prompt (`X-Shephrd-Pane`) → `{id, pollMs}`, or `{id: null}` when it isn't one (another tool, an unknown pane). A pane waits on one prompt at a time. |
+| POST | `/hooks/claude/prompt/:id/poll` | Long poll (≤ 20 s) → `{resolution}` (option indices and text: the hook builds its output from its own unredacted input), `{pending: true}` or `{gone: true}`. |
+| POST | `/hooks/claude/prompt/:id/close` | The hook gave up (deadline, signal): the terminal prompt shows. |
+| POST | `/prompts/:id/answer` `PendingPromptAnswer` | The app's answer: `{cancel: true}` or `{answers: [{choices: [n…]} \| {text}]}`, one per question (a permission takes one). Returns `{ok, kind}` once the Session's hook has taken it, i.e. the prompt is gone. 409 when it is no longer waiting (answered in the terminal, timed out, interrupted, or the hook didn't collect it within 5 s). 400 for an answer that doesn't fit (wrong count, an unknown option number, two picks on a single-select). On the LAN too (below). |
+
+The prompt is on its Orchestrator as `pendingPrompt` (`PendingPrompt {id, paneId, kind: question|permission, title, body,
+options[{n, label, description, effect?}], multiSelect, questions[], tool, command, alwaysRule, freeText, createdAt,
+expiresAt}`), and it sets `needsYou`. It also gets its own Needs-you card: `kind: 'blocked'`, id `prompt:<id>`,
+`prompt` set, and `options` mirrored as `{key: n, label, description}`. That card takes the place of the screen-parsed
+blocked card, which stays for prompts no hook holds (folder trust, Codex, a hook that timed out).
+
 ## Workspaces and Projects
 
 | Method | Path | Does |
@@ -528,15 +567,16 @@ and reports `tls: false`.
 | POST | `/api/lan/push` `LanPushRequest` `{token?, environment?, muted?}` | LAN only, answered by the LAN app (never the API router), about the calling device only: its APNs device token (hex; `null` forgets it), which gateway it is for (`sandbox` / `production`), and its mute switch. Only the fields sent change. → `LanPush` `{registered, muted, configured}`; 400 on a malformed field. A token another pairing of the same phone had moves to this one. |
 | GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
 | POST | `/api/workspaces` `{root}` | Opens a Workspace on an existing git repo under home (checks above; never clones or creates) |
-| GET | `/api/workspaces/:id/attention` | "Needs you" for one Workspace: `AttentionItem[]` (404 for an unknown id). Live through the SSE `attention` event. Its writes (`/api/attention/dismiss`, `/api/attention/merge`, answering a prompt) are not on the LAN. |
+| GET | `/api/workspaces/:id/attention` | "Needs you" for one Workspace: `AttentionItem[]` (404 for an unknown id). Live through the SSE `attention` event. Its writes (`/api/attention/dismiss`, `/api/attention/merge`, answering a screen-parsed prompt) are not on the LAN; a hook-held prompt is answered with `/api/prompts/:id/answer`. |
 | POST | `/api/attention/outcome` `{id, decision, note?}` | A decision on a delivered plan/ops/answer card (Approve / Request changes, Done / Retry, Got it), as on the Mac. Also Got it on a chat answer card (`outcome:<id>`, or `answers:<id>` for a folded burst). A decision card's quick reply is a plain message to the Workspace agent (above), not a new route. |
+| POST | `/api/prompts/:id/answer` `PendingPromptAnswer` | Answers a Session's hook-held AskUserQuestion or permission prompt, by id, only while its hook is still waiting (409 otherwise), with option numbers or text. It sends no keys and reaches no other pane. The screen-typing routes (`/agents/:paneId/prompt*`, `/keys`) stay off the LAN. | |
 | GET | `/api/media?path=` | A local image or video, under the same rule as on localhost (data dir, `/tmp/claude-*`, or an image under the worktree and screenshot roots). Read-only. |
 | GET | `/api/standups[?workspaceId=]` | The agents' standups (`Standup[]`, the Overview page). Read-only; live through the SSE `standups` event. |
 
-The six writes are a message to the Workspace agent, an image for a message (one new file under the data dir, nothing else), a message to a Session's Lead agent (approved by the user for the
+The seven writes are a message to the Workspace agent, an image for a message (one new file under the data dir, nothing else), a message to a Session's Lead agent (approved by the user for the
 todo list's Session page; scoped to a Session or Project tab's Lead pane), opening a Workspace on a repo that already
 exists under the Mac user's home, a decision on a delivered outcome (which passes the user's note to its Session, as a
-chat message would), and the calling device's own push settings. Not on the LAN: closing, merging, discarding, spawning
+chat message would), an answer to a Session's hook-held prompt (by id, while it waits; never keys), and the calling device's own push settings. Not on the LAN: closing, merging, discarding, spawning
 or reopening Sessions, typing into any other pane (`/agents/:paneId/*`, `/orchestrators/:id/message`), keys, approvals, the
 playbook, the PA, MCP routes (publishing artifacts included), and every `/api/lan` management route below.
 

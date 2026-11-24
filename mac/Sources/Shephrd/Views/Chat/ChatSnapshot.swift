@@ -95,7 +95,9 @@ enum ChatSnapshot {
                 out.state = try await api.state()
                 out.content = try await api.content(paneId: paneId)
                 let blocked = out.state?.workspaces.flatMap(\.orchestrators).flatMap(\.agents).first { $0.paneId == paneId }?.status == .blocked
-                if blocked {
+                // A hook-held prompt is in the state already: no screen to parse.
+                let held = out.state?.workspaces.flatMap(\.orchestrators).contains { $0.pendingPrompt?.paneId == paneId } == true
+                if blocked && !held {
                     for _ in 0..<12 {
                         let p = try await api.panePrompt(paneId: paneId)
                         out.prompt = p
@@ -132,7 +134,9 @@ private struct ChatSnapshotView: View {
             Rectangle().fill(Theme.line).frame(height: 1)
             if messages.isEmpty { NoTranscriptView(paneId: paneId, agent: agent) }
             TranscriptView(messages: messages, orchestrator: orchestrator, working: agent?.status == .working)
-            if agent?.status == .blocked {
+            if let pending = orchestrator?.pendingPrompt, pending.paneId == paneId {
+                PendingPromptBlock(prompt: pending, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
+            } else if agent?.status == .blocked {
                 PromptCard(paneId: paneId, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
             }
         }

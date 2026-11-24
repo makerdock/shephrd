@@ -49,7 +49,10 @@ struct NeedsYouCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text(Fmt.agoLong(item.at)).font(Theme.font(12)).foregroundStyle(Theme.textFaint)
                 if let d = item.delivery { outcomeBadge(d) }
-                if let group = item.group, group.count > 1 {
+                if let prompt = item.prompt {
+                    // A hook-captured prompt: its question or permission, answered here (PendingPromptView.swift).
+                    PendingPromptView(prompt: prompt)
+                } else if let group = item.group, group.count > 1 {
                     AnswerGroupList(item: item, entries: group)
                 } else if !summary.isEmpty {
                     Button { store.startReply(to: item) } label: {
@@ -66,7 +69,7 @@ struct NeedsYouCard: View {
                 if let pr = item.pr { PRMiniCard(pr: pr) }
                 if let media = item.media, !media.isEmpty { MediaStrip(media: media) }
                 if let d = item.delivery { OutcomeDetail(delivery: d) }
-                if !item.options.isEmpty && (item.kind == .approval || item.kind == .blocked) {
+                if item.prompt == nil, !item.options.isEmpty && (item.kind == .approval || item.kind == .blocked) {
                     options
                 }
             }
@@ -81,6 +84,11 @@ struct NeedsYouCard: View {
     /// A `blocked` item's title is "<tab name>: <question>": show the question, the tab goes in the header.
     /// An outcome card's title is "<Review plan|Needs you to act|…>: <Session>": the badge says the first half.
     private var displayTitle: String {
+        // A hook-captured prompt: who is asking; the question itself is in the prompt block below.
+        if let p = item.prompt {
+            let name = item.orchestratorId.flatMap(store.orchestrator).map(\.displayName) ?? "A Session"
+            return p.kind == .permission ? "\(name) needs your permission" : "\(name) is asking you"
+        }
         // A chat answer's title is the user's question as is.
         if item.delivery != nil, item.chat == nil, let r = item.title.range(of: ": ") { return String(item.title[r.upperBound...]) }
         return item.kind == .blocked ? store.question(of: item) : item.title

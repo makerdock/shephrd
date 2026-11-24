@@ -10,7 +10,9 @@ plugins/
     .mcp.json             registers the shephrd MCP server
     mcp/shephrd-mcp.mjs   stdio MCP server, no deps; also used by OpenCode
     hooks/hooks.json      SessionStart → hooks/session-start.mjs; UserPromptSubmit, PostToolUse, Notification, Stop,
-                          SubagentStop → hooks/activity.mjs (POST /api/hooks/claude: live activity, 1.5 s cap, silent)
+                          SubagentStop → hooks/activity.mjs (POST /api/hooks/claude: live activity, 1.5 s cap, silent);
+                          PreToolUse[AskUserQuestion], PermissionRequest → hooks/prompt.mjs (the prompt on the app,
+                          answered back as the hook's decision; docs/API.md "Pending prompts")
     skills/shephrd-workspace/SKILL.md   the Workspace agent's role
     skills/shephrd-project/SKILL.md     the Project agent's reporting and message protocol, and delivering its outcome
   opencode/
@@ -78,6 +80,16 @@ Workspace agent only (403 for anyone else): `answer_question {question, answer, 
 `ask_decision {question, context?, choices?, refs?}` → `POST /api/mcp/decision` put an answer it gave, or a decision it
 asks for, on the user's "Needs you" card (docs/API.md "Chat cards"). `skills/shephrd-workspace/SKILL.md` ("Questions
 and decisions") says when to call them: every factual answer, every ask for a decision, never small talk.
+
+## Prompt hook (`claude-code/hooks/prompt.mjs`)
+
+Blocking, unlike `activity.mjs`. On PreToolUse for `AskUserQuestion` and on every PermissionRequest it POSTs the hook input
+to `/api/hooks/claude/prompt`, long-polls `/poll` until the app answers, then prints the decision: `allow` +
+`updatedInput.answers` for a question, `decision {behavior, updatedPermissions | message, interrupt}` for a permission.
+`hookOutput()` and `safeSuggestions()` are exported (pure); the server's `safeSuggestions` in `prompts/pending.ts` is the
+same filter, so change both together. It prints nothing, so the terminal prompt shows, when: Shephrd is down, it is
+outside herdr or in a cloud box, the pane is unknown, or `SHEPHRD_PROMPT_WAIT_S` passes (default 300, at most 540; the
+hooks.json timeout is 600). On SIGTERM/SIGINT it closes its prompt. Tested end to end by `server/src/prompts/pending.test.ts`.
 
 ## Install
 

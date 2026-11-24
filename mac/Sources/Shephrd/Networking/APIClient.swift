@@ -120,6 +120,12 @@ struct APIClient: Sendable {
         try await raw("POST", "agents/\(paneId)/prompt/answer", body: PromptAnswer(optionIndex: optionIndex, text: text, expect: expect))
     }
 
+    /// Answers a hook-captured prompt (`POST /prompts/:id/answer`). Returns once the Session's hook took it; 409 when it
+    /// is no longer waiting (answered in the terminal, timed out), 400 for an answer that doesn't fit.
+    func answerPendingPrompt(id: String, answer: PendingPromptAnswer) async throws {
+        try await raw("POST", "prompts/\(id)/answer", body: answer)
+    }
+
     /// Raw keys only (an "Esc" or "Interrupt" control); prompt cards answer through `answerPrompt`.
     func keys(paneId: String, keys: [String]) async throws {
         try await raw("POST", "agents/\(paneId)/keys", body: ["keys": keys])

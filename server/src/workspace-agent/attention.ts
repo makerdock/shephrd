@@ -4,6 +4,7 @@ import type { Agent, AgentStatus, AttentionItem, AttentionMedia, AttentionPr, Ch
 import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
 import type { PromptParser } from '../prompts/parse.ts';
+import { promptCard } from '../prompts/pending.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
@@ -594,6 +595,12 @@ export class Attention {
       for (const o of ws.orchestrators) {
         if (!o.needsYou) continue;
         const lead = o.agents[0];
+        // A prompt the plugin's hooks captured (prompts/pending.ts): its own card, answered without touching the screen.
+        const card = promptCard(ws.id, o);
+        if (card) {
+          items.push(card);
+          continue;
+        }
         const blockedPane = lead?.status === 'blocked' ? lead.paneId : (o.spawned.find((w) => w.status === 'blocked')?.paneId ?? null);
         if (!blockedPane) continue;
         const parsed = this.fleet.channel(blockedPane) ? await this.prompts.prompt(blockedPane).catch(() => null) : null;

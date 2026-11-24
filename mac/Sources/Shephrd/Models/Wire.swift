@@ -203,6 +203,8 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     var completedAt: Double?
     var archivedAt: Double?
     var progress: ItemProgress?
+    /// The AskUserQuestion or permission prompt it is waiting on, from the plugin's hooks. Absent on older servers.
+    var pendingPrompt: PendingPrompt?
 
     var isWorkspaceAgent: Bool { level == .workspace }
     var lead: Agent? { agents.first }
@@ -1268,6 +1270,8 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var group: [AttentionGroupEntry]?
     /// QA media for the card (reported, from the PR body, from the artifact), at most 12: thumbnails and a viewer.
     var media: [AttentionMedia]?
+    /// A `blocked` card for a hook-captured prompt (id `prompt:<id>`): answered with `POST /api/prompts/:id/answer`.
+    var prompt: PendingPrompt?
 
     /// A decision the Workspace agent asked for in chat: its buttons send a chat reply, not the approval route.
     var isChatDecision: Bool { chat?.isDecision == true }
@@ -1356,6 +1360,106 @@ enum PanePrompt: Decodable, Hashable, Sendable {
     }
 
     var parsed: ParsedPrompt? { if case .ready(let p) = self { return p } else { return nil } }
+}
+
+/// A prompt a Claude Code Session is waiting on, captured by the shephrd plugin's hooks as structured data
+/// (`PendingPrompt` in packages/shared, server `prompts/pending.ts`): an AskUserQuestion call (`question`) or a tool
+/// permission request (`permission`). Answered with `POST /api/prompts/:id/answer`; no keys are typed into its pane.
+/// `title` / `body` / `options` / `multiSelect` are the first question's; `questions` has all of them.
+struct PendingPrompt: Codable, Hashable, Sendable, Identifiable {
+    enum Kind: String, LenientEnum {
+        case question, permission, unknown
+        static let unknownCase = Kind.unknown
+    }
+
+    var id: String
+    var paneId: String
+    var kind: Kind
+    var title: String
+    var body: String
+    @DefaultEmpty var options: [PendingPromptOption] = []
+    var multiSelect: Bool
+    @DefaultEmpty var questions: [PendingPromptQuestion] = []
+    /// Permission: the tool asking and exactly what it wants to run or touch.
+    var tool: String?
+    var command: String?
+    /// Permission: what "Yes, and don't ask again" adds, e.g. `Bash(npm run lint:*)`.
+    var alwaysRule: String?
+    var freeText: Bool
+    var createdAt: Double
+    var expiresAt: Double
+
+    private enum Keys: String, CodingKey { case id, paneId, kind, title, body, options, multiSelect, questions, tool, command, alwaysRule, freeText, createdAt, expiresAt }
+
+    init(id: String, paneId: String, kind: Kind, title: String, body: String, options: [PendingPromptOption], multiSelect: Bool = false,
+         questions: [PendingPromptQuestion] = [], tool: String? = nil, command: String? = nil, alwaysRule: String? = nil,
+         freeText: Bool = true, createdAt: Double = 0, expiresAt: Double = 0) {
+        self.id = id; self.paneId = paneId; self.kind = kind; self.title = title; self.body = body
+        self.options = options; self.multiSelect = multiSelect; self.tool = tool; self.command = command
+        self.alwaysRule = alwaysRule; self.freeText = freeText; self.createdAt = createdAt; self.expiresAt = expiresAt
+        self.questions = questions.isEmpty ? [PendingPromptQuestion(header: tool, question: title, options: options, multiSelect: multiSelect)] : questions
+    }
+
+    /// Lenient: only `id` and `paneId` are required, so an odd prompt never drops the Orchestrator it rides on.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        paneId = try c.decode(String.self, forKey: .paneId)
+        kind = (try? c.decodeIfPresent(Kind.self, forKey: .kind)) ?? .unknown
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? "Question"
+        body = (try? c.decodeIfPresent(String.self, forKey: .body)) ?? ""
+        _options = try c.decode(DefaultEmpty<PendingPromptOption>.self, forKey: .options)
+        multiSelect = (try? c.decodeIfPresent(Bool.self, forKey: .multiSelect)) ?? false
+        _questions = try c.decode(DefaultEmpty<PendingPromptQuestion>.self, forKey: .questions)
+        tool = try? c.decodeIfPresent(String.self, forKey: .tool)
+        command = try? c.decodeIfPresent(String.self, forKey: .command)
+        alwaysRule = try? c.decodeIfPresent(String.self, forKey: .alwaysRule)
+        freeText = (try? c.decodeIfPresent(Bool.self, forKey: .freeText)) ?? true
+        createdAt = (try? c.decodeIfPresent(Double.self, forKey: .createdAt)) ?? 0
+        expiresAt = (try? c.decodeIfPresent(Double.self, forKey: .expiresAt)) ?? 0
+        if questions.isEmpty { questions = [PendingPromptQuestion(header: tool, question: kind == .permission ? title : body, options: options, multiSelect: multiSelect)] }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(id, forKey: .id); try c.encode(paneId, forKey: .paneId); try c.encode(kind, forKey: .kind)
+        try c.encode(title, forKey: .title); try c.encode(body, forKey: .body); try c.encode(options, forKey: .options)
+        try c.encode(multiSelect, forKey: .multiSelect); try c.encode(questions, forKey: .questions)
+        try c.encodeIfPresent(tool, forKey: .tool); try c.encodeIfPresent(command, forKey: .command)
+        try c.encodeIfPresent(alwaysRule, forKey: .alwaysRule); try c.encode(freeText, forKey: .freeText)
+        try c.encode(createdAt, forKey: .createdAt); try c.encode(expiresAt, forKey: .expiresAt)
+    }
+}
+
+/// One choice: `n` is its number; on a permission, `effect` is `allow`, `allow-always` (drawn apart) or `deny`.
+struct PendingPromptOption: Codable, Hashable, Sendable {
+    enum Effect: String, LenientEnum {
+        case allow, allowAlways = "allow-always", deny, unknown
+        static let unknownCase = Effect.unknown
+    }
+
+    var n: Int
+    var label: String
+    var description: String?
+    var effect: Effect?
+}
+
+struct PendingPromptQuestion: Codable, Hashable, Sendable {
+    var header: String?
+    var question: String
+    @DefaultEmpty var options: [PendingPromptOption] = []
+    var multiSelect: Bool
+}
+
+/// `POST /api/prompts/:id/answer` (`PendingPromptAnswer`): `cancel`, or one answer per question (option numbers or text).
+struct PendingPromptAnswer: Encodable, Sendable {
+    struct One: Encodable, Sendable {
+        var choices: [Int]?
+        var text: String?
+    }
+
+    var cancel: Bool?
+    var answers: [One]?
 }
 
 /// The subset of `FeedPost` the app reads (the Group chat is not shown yet).

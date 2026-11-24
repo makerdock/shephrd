@@ -48,7 +48,8 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * `/tmp/claude-*` scratch dir, and images under the Session worktree and screenshot roots), and decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
  * Register this device's APNs token and mute its pushes (`/lan/push`: answered here, about the calling device only).
  * Read and message a Session's own Lead agent (its chat, opened from the todo list), and read a closed one's transcript.
- * Nothing here merges, discards or spawns: the feed's Merge, Dismiss and Answer stay on the Mac. (An approved plan or a
+ * Answer a Session's hook-captured prompt (`/prompts/:id/answer`: AskUserQuestion or a permission, by id, while it waits).
+ * Nothing here merges, discards or spawns: the feed's Merge and Dismiss, and answering a screen-parsed prompt, stay on the Mac. (An approved plan or a
  * finished ops task then closes the way any delivered Session does: reversibly, never with unsaved work.)
  */
 export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
@@ -82,6 +83,9 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // A delivered plan/ops/answer card's decision (approve / request changes, done / retry, got it): recorded on its
   // request and passed to its Session, as a message would be. Nothing merges, discards or force-closes.
   route('POST', '/api/attention/outcome'),
+  // Answer a Session's AskUserQuestion or permission prompt that its hook is holding open (prompts/pending.ts): by id,
+  // only while that prompt is still waiting, as option numbers or text. It sends no keys and can't reach any other pane.
+  route('POST', '/api/prompts/:id/answer'),
   route('GET', '/api/standups'),
   // QA media on cards and inline in chat (read-only): only image/video files under the data dir or /tmp/claude-*, and images
   // under the Session worktree and screenshot roots (media.ts).
