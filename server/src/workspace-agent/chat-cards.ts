@@ -1,4 +1,4 @@
-import type { AttentionGroupEntry, AttentionItem, ChatAnchor, ChatCard, ChatChoice, ChatMessage, ChatRef, RequestRecord } from '@shephrd/shared';
+import type { AttentionItem, ChatAnchor, ChatCard, ChatChoice, ChatMessage, ChatRef, RequestRecord } from '@shephrd/shared';
 import { OutcomeError } from './outcomes.ts';
 
 /**
@@ -8,7 +8,8 @@ import { OutcomeError } from './outcomes.ts';
  * - `answer_question {question, answer, refs?}` records a ledger request with outcome `answer`, delivered at once, with
  *   no Session. Its "Needs you" card is the usual answer card: the question as the title, the answer as the summary,
  *   chips for the PRs, Sessions and artifacts it mentions, and a link back to the message. "Got it" archives it.
- *   Answers written close together (`BURST_MS`) fold into one card (`groupAnswers`).
+ *   Every answer is its own card, even when several are written close together: they are separate questions, each read
+ *   and acknowledged on its own.
  * - `ask_decision {question, context?, choices?, refs?}` records a request in `review`. Its card reuses the `approval`
  *   kind (id `ask:<requestId>`) with the choices as quick-reply buttons. A button sends its reply as a chat message
  *   tagged with the card id (the Reply format, `Re: <title> (approval ask:<id>) — <text>`), so the iPhone needs no new
@@ -17,9 +18,6 @@ import { OutcomeError } from './outcomes.ts';
  *
  * Pure apart from the types. `attention.ts` builds the cards, and `routes.ts` / `agent.ts` do the I/O.
  */
-
-/** Answers written within this long of the previous one fold into one card. */
-export const BURST_MS = 3 * 60_000;
 
 const MAX_REFS = 8;
 const MAX_CHOICES = 4;
@@ -152,64 +150,27 @@ export function sameDecision(pending: readonly RequestRecord[], question: string
 
 // ---- Cards ---------------------------------------------------------------------------------
 
-/**
- * Pending chat answers in bursts: sorted oldest first, and a new burst starts after a gap of more than `gapMs`, or when
- * the answer was written in another chat (pane). Returns the bursts newest first, each newest first.
- */
-export function groupAnswers(records: readonly RequestRecord[], gapMs = BURST_MS): RequestRecord[][] {
-  const answers = records.filter((r) => r.chat?.kind === 'answer' && pendingChat(r)).sort((a, b) => at(a) - at(b));
-  const bursts: RequestRecord[][] = [];
-  for (const r of answers) {
-    const last = bursts.at(-1);
-    const prev = last?.at(-1);
-    if (last && prev && at(r) - at(prev) <= gapMs && prev.chat!.anchor.paneId === r.chat!.anchor.paneId) last.push(r);
-    else bursts.push([r]);
-  }
-  return bursts.map((b) => b.reverse()).reverse();
-}
-
 const at = (r: RequestRecord) => r.chat?.anchor.at ?? r.createdAt;
 
 /** The orchestrator a chat card belongs to: a herdr Workspace agent's tab, or none for the headless one. */
 type Owner = { orchestratorId: string | null; paneId: string | null };
 
-/** One card for a burst: the answer's own card when it is alone, else a folded card listing every answer. */
-export function answerItem(burst: readonly RequestRecord[], workspaceId: string, owner: Owner = { orchestratorId: null, paneId: null }): AttentionItem {
-  const newest = burst[0]!;
-  if (burst.length === 1) {
-    return {
-      id: `outcome:${newest.id}`,
-      workspaceId,
-      kind: 'answer',
-      title: newest.chat!.question,
-      summary: newest.delivery!.summary,
-      at: at(newest),
-      ...owner,
-      requestId: newest.id,
-      pr: null,
-      options: [],
-      actions: ['acknowledge', 'dismiss'],
-      delivery: newest.delivery,
-      chat: newest.chat,
-    };
-  }
-  const oldest = burst.at(-1)!;
-  const group: AttentionGroupEntry[] = burst.map((r) => ({ id: `outcome:${r.id}`, requestId: r.id, title: r.chat!.question, summary: r.delivery!.summary, at: at(r), chat: r.chat! }));
+/** An answer's card (`outcome:<requestId>`): one per answer, never folded with another, so each has its own Got it. */
+export function answerItem(r: RequestRecord, workspaceId: string, owner: Owner = { orchestratorId: null, paneId: null }): AttentionItem {
   return {
-    id: `answers:${oldest.id}`,
+    id: `outcome:${r.id}`,
     workspaceId,
     kind: 'answer',
-    title: `${burst.length} answers`,
-    summary: burst.map((r) => `${r.chat!.question} ${firstSentence(r.delivery!.summary)}`).join('\n'),
-    at: at(newest),
+    title: r.chat!.question,
+    summary: r.delivery!.summary,
+    at: at(r),
     ...owner,
-    requestId: newest.id,
+    requestId: r.id,
     pr: null,
     options: [],
     actions: ['acknowledge', 'dismiss'],
-    delivery: newest.delivery,
-    chat: newest.chat,
-    group,
+    delivery: r.delivery,
+    chat: r.chat,
   };
 }
 
@@ -230,13 +191,6 @@ export function decisionItem(r: RequestRecord, workspaceId: string, owner: Owner
     actions: ['answer', 'dismiss'],
     chat: c,
   };
-}
-
-function firstSentence(s: string, n = 140): string {
-  const t = s.replace(/\s+/g, ' ').trim();
-  const m = /^(.+?[.!?])(\s|$)/.exec(t);
-  const one = m ? m[1]! : t;
-  return one.length > n ? `${one.slice(0, n - 1)}…` : one;
 }
 
 // ---- Replies -------------------------------------------------------------------------------

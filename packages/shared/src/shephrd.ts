@@ -568,6 +568,8 @@ export interface AttentionItem {
   /**
    * Several chat answers from one burst, folded into one card (id `answers:<first requestId>`, newest first). "Got it"
    * on the card acknowledges every one of them. Absent on a single card.
+   * Deprecated: the server no longer folds answers (each is its own `outcome:<requestId>` card with its own Got it), so
+   * this is never set. Kept optional until the apps drop their group views.
    */
   group?: AttentionGroupEntry[] | null;
   /**

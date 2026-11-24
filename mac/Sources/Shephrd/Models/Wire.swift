@@ -1096,6 +1096,7 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     /// (`ask_decision`, id `ask:<requestId>`; `options` are its choices, answered by a tagged chat message).
     var chat: ChatQuestion?
     /// Several chat answers from one burst folded into this card (id `answers:<id>`), newest first.
+    /// Deprecated: the server no longer folds answers (each is its own `outcome:<id>` card), so this is never set.
     var group: [AttentionGroupEntry]?
     /// QA media for the card (reported, from the PR body, from the artifact), at most 12: thumbnails and a viewer.
     var media: [AttentionMedia]?

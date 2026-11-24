@@ -345,10 +345,9 @@ has the tools `answer_question` and `ask_decision`. A herdr-tab Workspace agent 
 
 - **Refs** (`ChatRef`): the ones passed, then PR URLs, `#24` (in the Workspace's repo), `art-…` ids and Session names
   found in the text. Deduped, max 8.
-- **Bursts**: pending answers written within 3 min of each other in the same chat fold into one card,
-  `answers:<oldest requestId>`, with `AttentionItem.group` (`AttentionGroupEntry[]`, newest first). `POST
-  /attention/outcome {id: "answers:…", decision: "acknowledge"}` acknowledges every one. A chat answer's Got it is not
-  reported back to the agent.
+- **One card per answer**: answers are never folded together, even when written seconds apart: each is its own
+  `outcome:<requestId>` card with its own Got it and its own place in the pager. `AttentionItem.group` (and the
+  `answers:<id>` card id) is no longer produced. A chat answer's Got it is not reported back to the agent.
 - **Show in chat**: `ChatAnchor {paneId, at, messageId}`. The feed fills `messageId` with the transcript message holding
   the tool call once it appears, and the app scrolls there, or to the message closest to `at` until then.
 - **Quick replies**: a choice button sends `Re: <question> (approval ask:<id>) — <reply or label>` as an ordinary chat
