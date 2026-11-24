@@ -18,6 +18,7 @@ import { shephrdRouter } from './shephrd-routes.ts';
 import { mcpRouter } from './mcp-routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
 import { playbookRouter } from '../playbook/routes.ts';
+import { logoRouter } from '../workspaces/logo-routes.ts';
 import { markActed } from '../workspace-agent/phase.ts';
 import { CorrectionError, VERDICTS } from '../triage/status-check.ts';
 import { redactJsonBodies, sseFrame } from './redact-out.ts';
@@ -97,21 +98,8 @@ export function apiRouter(fleet: Fleet) {
     }
   });
 
-  /**
-   * A Workspace's logo, as its profile found it (`workspaces/profile.ts`). A repo's SVG is untrusted, so it is served
-   * sandboxed: opened directly, it can't run script on this origin.
-   */
-  r.get('/workspaces/:id/logo', (req, res) => {
-    const logo = fleet.workspaceLogo(req.params.id);
-    if (!logo) return void res.status(404).json({ error: 'no logo' });
-    res.set({
-      'Content-Type': logo.type,
-      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-      'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': 'private, max-age=31536000, immutable',
-    });
-    res.sendFile(logo.file);
-  });
+  // A Workspace's logo and "Refetch logo" (`workspaces/logo-routes.ts`).
+  r.use(logoRouter(fleet));
 
   r.get('/agents/:paneId/content', async (req, res) => {
     try {

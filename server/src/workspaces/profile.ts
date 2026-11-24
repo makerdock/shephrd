@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,14 +10,13 @@ import { headOf, syncRepo } from './sync.ts';
 
 /**
  * The Workspace profiler: when a Workspace first appears, an agent reads its code in the background and finds the
- * project's name, a one-line description and its logo, so the rail and sidebar show the project rather than a herdr
- * label and initials. It never blocks a refresh: profiles run one at a time, off the snapshot path, and the Workspace
- * simply looks plain until its profile is `ready`.
+ * project's name and a one-line description, so the rail and sidebar show the project rather than a herdr label. Its
+ * logo is found separately, once per Workspace, by `logos.ts`. It never blocks a refresh: profiles run one at a time,
+ * off the snapshot path, and the Workspace simply looks plain until its profile is `ready`.
  *
  * The agent is a one-shot `acpx <agent> exec` in the repo with read-only tools (`AcpxTarget.readOnly`): it can list,
  * search and read files, nothing else. The GitHub repo comes from `git remote`, not the model. Profiles are keyed by
- * root path and kept in `<dataDir>/workspaces/profiles.json`, so each repo is profiled once, not on every restart;
- * the chosen logo is copied into `<dataDir>/workspaces/logos/`, so serving it never reads the repo.
+ * root path and kept in `<dataDir>/workspaces/profiles.json`, so each repo is profiled once, not on every restart.
  *
  * When the app starts (`refreshAll`), every checkout is first synced with its remote (`sync.ts`: fetched, and
  * fast-forwarded when safe), and read again only when its HEAD is no longer the commit its profile was read at.
@@ -28,16 +26,6 @@ import { headOf, syncRepo } from './sync.ts';
 const TIMEOUT_SECONDS = 180;
 /** `refreshAll` syncs a root at most this often: the server's own start and the app opening right after are one refresh. */
 const REFRESH_MS = 10 * 60_000;
-const MAX_LOGO_BYTES = 1024 * 1024;
-const LOGO_TYPES: Record<string, string> = {
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-  '.ico': 'image/x-icon',
-};
 /** The cheapest model that explores well; Codex runs on its default. */
 const MODEL: Record<PaAgent, string | null> = { claude: 'haiku', codex: null };
 
@@ -52,11 +40,8 @@ function instructions(github: string | null): string {
     'Find:',
     '- "name": the product or project name as its authors write it for people ("Shephrd", not "shephrd"). Prefer the README title or app display name over a package id.',
     '- "description": one plain line on what it is, at most 80 characters, or null.',
-    '- "logo": the repo-relative path of the image that best serves as its square brand mark: a logo, app icon or favicon (svg or png preferred, the largest square one).',
-    '  Never a screenshot, banner, diagram, badge, or an image from a dependency. Skip node_modules, vendor, dist, build, .next and other generated folders.',
-    '  null when there is no such image.',
     'Reply with JSON only, in exactly this shape:',
-    '{"name": string, "description": string | null, "logo": string | null}',
+    '{"name": string, "description": string | null}',
   ]
     .filter(Boolean)
     .join('\n');
@@ -65,7 +50,6 @@ function instructions(github: string | null): string {
 interface Reply {
   name: string | null;
   description: string | null;
-  logo: string | null;
 }
 
 /** The agent's reply, or undefined when it isn't the JSON asked for. */
@@ -83,7 +67,7 @@ export function readReply(reply: string): Reply | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
   const str = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
-  return { name: str(r.name, 60), description: str(r.description, 140), logo: str(r.logo, 400) };
+  return { name: str(r.name, 60), description: str(r.description, 140) };
 }
 
 /** `owner/repo` from a GitHub remote URL (ssh, https or git), or null. */
@@ -101,7 +85,7 @@ function git(root: string, args: string[]): Promise<string | null> {
 }
 
 /** The GitHub repo of `origin`, or of the first remote on GitHub. */
-async function remoteRepo(root: string): Promise<string | null> {
+export async function remoteRepo(root: string): Promise<string | null> {
   const origin = await git(root, ['remote', 'get-url', 'origin']);
   if (origin && gitHubRepo(origin)) return gitHubRepo(origin);
   const all = (await git(root, ['remote', '-v'])) ?? '';
@@ -112,13 +96,13 @@ async function remoteRepo(root: string): Promise<string | null> {
   return null;
 }
 
-/** What is kept per root. `logo` is a file name in the logos directory. */
+/** What is kept per root. `logo` is legacy (the profiler used to find logos; `logos.ts` does now) and is ignored. */
 interface Stored {
   state: 'ready' | 'failed';
   name: string | null;
   description: string | null;
   github: string | null;
-  logo: string | null;
+  logo?: string | null;
   profiledAt: number;
   /** HEAD when it was profiled; null outside git. */
   sha: string | null;
@@ -129,7 +113,6 @@ interface Stored {
 export class WorkspaceProfiler {
   private readonly dir = path.join(config.dataDir, 'workspaces');
   private readonly file = path.join(this.dir, 'profiles.json');
-  private readonly logos = path.join(this.dir, 'logos');
   private stored: Record<string, Stored>;
   /** Roots with a refresh queued or running, and what it is doing. */
   private jobs = new Map<string, 'syncing' | 'profiling'>();
@@ -143,7 +126,7 @@ export class WorkspaceProfiler {
   constructor(onChange: () => void, canPull: (root: string) => boolean) {
     this.onChange = onChange;
     this.canPull = canPull;
-    fs.mkdirSync(this.logos, { recursive: true });
+    fs.mkdirSync(this.dir, { recursive: true });
     try {
       this.stored = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Record<string, Stored>;
     } catch {
@@ -166,8 +149,11 @@ export class WorkspaceProfiler {
     }
   }
 
-  /** The profile shown for a Workspace on `root`. While it refreshes, the previous one stays up. */
-  profile(workspaceId: string, root: string | null): WorkspaceProfile | undefined {
+  /**
+   * The profile shown for a Workspace on `root`. While it refreshes, the previous one stays up. `logoUrl` is the
+   * Workspace's logo from `logos.ts` (`Fleet.applyProfiles` passes it in).
+   */
+  profile(root: string | null, logoUrl: string | null = null): WorkspaceProfile | undefined {
     if (!root || !profilable(root)) return undefined;
     const job = this.jobs.get(root);
     const s = this.stored[root];
@@ -177,19 +163,10 @@ export class WorkspaceProfiler {
       name: s?.name ?? null,
       description: s?.description ?? null,
       github: s?.github ?? null,
-      logoUrl: s?.logo ? `/api/workspaces/${encodeURIComponent(workspaceId)}/logo?v=${s.profiledAt}` : null,
+      logoUrl,
       sha: s?.sha ?? null,
       sync: s?.sync ?? null,
     };
-  }
-
-  /** The logo file for `root` and its content type, or null. */
-  logo(root: string | null): { file: string; type: string } | null {
-    const name = root ? this.stored[root]?.logo : null;
-    if (!name) return null;
-    const type = LOGO_TYPES[path.extname(name).toLowerCase()];
-    const file = path.join(this.logos, name);
-    return type && fs.existsSync(file) ? { file, type } : null;
   }
 
   /**
@@ -222,7 +199,7 @@ export class WorkspaceProfiler {
           console.error(`[profile] ${root}:`, (err as Error).message);
           // A failed re-profile keeps what the last good one found, at its old sha, so the next start tries again.
           if (s?.state !== 'ready') {
-            this.stored[root] = { state: 'failed', name: null, description: null, github: null, logo: null, profiledAt: Date.now(), sha: null, sync, error: (err as Error).message };
+            this.stored[root] = { state: 'failed', name: null, description: null, github: null, profiledAt: Date.now(), sha: null, sync, error: (err as Error).message };
           }
         }
         this.save();
@@ -253,58 +230,7 @@ export class WorkspaceProfiler {
     );
     const found = readReply(reply);
     if (!found) throw new Error("the agent's reply wasn't the JSON asked for");
-    const logo = (found.logo && this.copyLogo(root, found.logo)) || (github && (await this.orgAvatar(root, github))) || null;
-    return { state: 'ready', name: found.name, description: found.description, github, logo, profiledAt: Date.now(), sha: null, sync: null };
-  }
-
-  /** Copy the repo's logo into the logos directory. Only an image file inside `root` qualifies. */
-  private copyLogo(root: string, rel: string): string | null {
-    const ext = path.extname(rel).toLowerCase();
-    if (!LOGO_TYPES[ext]) return null;
-    try {
-      const real = fs.realpathSync(path.resolve(root, rel));
-      const realRoot = fs.realpathSync(root);
-      if (!real.startsWith(realRoot + path.sep)) return null;
-      const st = fs.statSync(real);
-      if (!st.isFile() || st.size === 0 || st.size > MAX_LOGO_BYTES) return null;
-      const name = `${key(root)}${ext}`;
-      this.dropLogos(root);
-      fs.copyFileSync(real, path.join(this.logos, name));
-      return name;
-    } catch {
-      return null;
-    }
-  }
-
-  /** No logo in the repo: an organisation's GitHub avatar is its logo. A person's avatar is not, so it is skipped. */
-  private async orgAvatar(root: string, github: string): Promise<string | null> {
-    const owner = github.split('/')[0]!;
-    try {
-      const user = await fetch(`https://api.github.com/users/${encodeURIComponent(owner)}`, {
-        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'shephrd' },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!user.ok) return null;
-      const info = (await user.json()) as { type?: string; avatar_url?: string };
-      if (info.type !== 'Organization' || !info.avatar_url) return null;
-      const img = await fetch(`${info.avatar_url}${info.avatar_url.includes('?') ? '&' : '?'}s=128`, { signal: AbortSignal.timeout(8000) });
-      const type = img.headers.get('content-type') ?? '';
-      const ext = Object.entries(LOGO_TYPES).find(([, t]) => type.startsWith(t))?.[0];
-      if (!img.ok || !ext || ext === '.svg') return null;
-      const bytes = Buffer.from(await img.arrayBuffer());
-      if (bytes.length > MAX_LOGO_BYTES) return null;
-      const name = `${key(root)}${ext}`;
-      this.dropLogos(root);
-      fs.writeFileSync(path.join(this.logos, name), bytes);
-      return name;
-    } catch {
-      return null; // offline or rate-limited: initials it is
-    }
-  }
-
-  private dropLogos(root: string) {
-    const k = key(root);
-    for (const f of fs.readdirSync(this.logos)) if (f.startsWith(`${k}.`)) fs.rmSync(path.join(this.logos, f), { force: true });
+    return { state: 'ready', name: found.name, description: found.description, github, profiledAt: Date.now(), sha: null, sync: null };
   }
 
   private save() {
@@ -314,10 +240,8 @@ export class WorkspaceProfiler {
   }
 }
 
-const key = (root: string) => createHash('sha1').update(root).digest('hex').slice(0, 16);
-
 /** The home directory or the filesystem root is where a shell starts, not a project. */
-function profilable(root: string): boolean {
+export function profilable(root: string): boolean {
   const r = path.resolve(root);
   return r !== path.parse(r).root && r !== os.homedir();
 }

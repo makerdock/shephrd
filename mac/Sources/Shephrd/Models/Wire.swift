@@ -216,8 +216,53 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     /// Reminders and routines for the "Scheduled" section (absent on older servers).
     var scheduled: ScheduledItems?
     var profile: WorkspaceProfile?
+    /// The project's logo, found once by the server's logo run (absent on older servers and for Workspaces with no repo).
+    var logo: WorkspaceLogo?
 
     var displayName: String { profile?.name ?? name }
+    /// The repo's folder name ("capacitr-app"), else the herdr label: what the monogram is made from.
+    var repoName: String { root.map { URL(fileURLWithPath: $0).lastPathComponent }.flatMap { $0.isEmpty ? nil : $0 } ?? name }
+    /// The tile drawn until (or instead of) a logo.
+    var monogram: Monogram { Monogram(name: repoName) }
+    /// The found logo's same-origin URL (`/api/workspaces/:id/logo?v=…`), relative to the server; nil without one.
+    var logoURL: URL? { logo?.isFound == true ? logo?.url.flatMap { URL(string: $0) } : nil }
+}
+
+/// Mirrors `WorkspaceLogo` in `packages/shared/src/index.ts`. `url` is same-origin (`/api/workspaces/:id/logo?v=…`).
+struct WorkspaceLogo: Codable, Hashable, Sendable {
+    /// `pending` · `fetching` · `found` · `none` · `failed` (a plain string: anything unknown just means "no logo yet").
+    var status: String
+    var url: String?
+    /// `app-icon` · `logo` · `favicon` · `readme` · `manifest` · `agent` · `social` · `github`.
+    var kind: String?
+    /// Repo-relative path, `github:<owner>`, or `override:<file>`.
+    var source: String?
+    /// `dark` (light marks on transparent) · `light` (dark marks on transparent) · nil (opaque, reads on either).
+    var ground: String?
+    var foundAt: Double?
+    var attemptedAt: Double?
+    var error: String?
+
+    var isFound: Bool { status == "found" && url != nil }
+    var isFetching: Bool { status == "pending" || status == "fetching" }
+}
+
+/// A Workspace's monogram tile: up to two initials and a stable hue from the repo name. Pure Foundation, so the Mac and
+/// the iPhone (which compiles this file) draw the same tile for the same repo.
+struct Monogram: Hashable, Sendable {
+    var initials: String
+    /// 0..<1, for `Color(hue:saturation:brightness:)`.
+    var hue: Double
+
+    init(name: String) {
+        let words = name.split { !($0.isLetter || $0.isNumber) }
+        let letters = words.prefix(2).compactMap(\.first).map { String($0).uppercased() }
+        initials = letters.isEmpty ? "?" : letters.joined()
+        // FNV-1a over the lowercased name: the same repo gets the same colour on every launch and device.
+        var h: UInt32 = 2_166_136_261
+        for b in name.lowercased().utf8 { h = (h ^ UInt32(b)) &* 16_777_619 }
+        hue = Double(h % 360) / 360
+    }
 }
 
 struct FleetState: Codable, Hashable, Sendable {

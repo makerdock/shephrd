@@ -129,6 +129,9 @@ final class AppStore {
     /// A `shephrd://` URL that arrived before the first state.
     @ObservationIgnored var pendingURL: URL?
     var toast: String?
+    /// Workspace logos by their `logo.url` (which changes when a logo is refetched), loaded once each (`WorkspaceLogos.swift`).
+    var logoImages: [String: NSImage] = [:]
+    @ObservationIgnored var logoLoads: Set<String> = []
     /// Messages you sent that the transcript hasn't echoed yet, by pane.
     var pending: [String: [ChatMessage]] = [:]
     /// Workspaces archived from the sidebar, by `archiveKey` (the root path, which outlives herdr's ids). Kept in

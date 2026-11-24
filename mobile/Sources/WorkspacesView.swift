@@ -15,7 +15,7 @@ struct WorkspacesView: View {
             ForEach(sorted) { ws in
                 Button { onSelect(ws.id) } label: {
                     HStack(spacing: 12) {
-                        ProjectIcon(name: ws.displayName, imageURL: nil, size: 34)
+                        ProjectIcon(name: ws.displayName, imageURL: ws.logoURL, ground: ws.logo?.ground, size: 34)
                         WorkspaceRow(workspace: ws)
                     }
                 }

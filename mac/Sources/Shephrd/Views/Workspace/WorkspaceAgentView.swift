@@ -65,6 +65,7 @@ struct WorkspaceHeader: View {
         let agent = store.agentState(workspace.id)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
+                WorkspaceLogoView(workspace: workspace, size: 28)
                 Text(workspace.displayName).font(Theme.font(23, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 Pill(text: "Workspace agent", fill: Theme.ink3, color: Theme.textStrong, size: 12.5)
                 Spacer()

@@ -9,7 +9,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/state` | `FleetState`. `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. Each Workspace carries `scheduled: ScheduledItems` (its active reminders and routines, see "Scheduled" below; always present, empty by default), so the app gets it live with every `state` event. |
+| GET | `/state` | `FleetState`. `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. Each Workspace carries `scheduled: ScheduledItems` (its active reminders and routines, see "Scheduled" below; always present, empty by default), so the app gets it live with every `state` event. A Workspace with a repo folder also carries `logo?: WorkspaceLogo` (see `/workspaces/:id/logo`). |
 | GET | `/audit` | Coverage: `{ok, herdr, shown, missing[{paneId, reason}], notes[], transcripts{paneId: ok\|pending\|missing\|terminal}}`; every herdr agent placed or explained. |
 | GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). |
 
@@ -33,7 +33,8 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | POST | `/hooks/workspace-created` `{workspaceId, kind?}` | Called by the herdr plugin on `workspace.created`: starts the new Workspace's Workspace agent unless it's a linked worktree, has no folder, is home or `/`, already has one, or `SHEPHRD_AUTO_WORKSPACE_AGENT=0`. Returns `{started: true, tabId, paneId}` or `{started: false, reason}`. |
 | POST | `/workspaces/:id/tabs` `{kind, prompt, images?}` | Starts a Project: a new tab with an agent, `prompt` as its first Message. Returns `NewTabResult`. |
 | GET | `/workspaces/:id/feed?before=` | The Workspace's Group chat (`FeedPost[]`). |
-| GET | `/workspaces/:id/logo` | Logo image, 404 without one. |
+| GET | `/workspaces/:id/logo` | The Workspace's logo (`Workspace.logo.url`): a 256 px PNG, or `?original=1` the file as found in the repo. Sandboxing CSP, `nosniff`, immutable (the URL carries `?v=<foundAt>`). 404 without one. Also on the LAN allowlist. |
+| POST | `/workspaces/:id/logo/refetch` | "Refetch logo": run the Workspace's logo run again now (a headless read-only Claude Code run over its repo, plus a scan of the usual places). 202 `{ok}`; the result arrives in `Workspace.logo` with the next `state`. 404 for an unknown Workspace, 400 when it has no repo folder. |
 | GET | `/workspaces/known` | `KnownWorkspaces` `{known: KnownWorkspace[], home}`: repos a Workspace agent has run in (`workspace_agents`), newest first, that have no Workspace open now and still pass the checks below. `KnownWorkspace` = `{root, name, lastSeenAt}`. Also on the LAN. |
 | POST | `/workspaces` `{root}` | `OpenWorkspaceRequest` → `OpenWorkspaceResult` `{workspaceId, root}`: opens a herdr workspace (`workspace.create`, unfocused, labelled with the folder name) on an **existing** git repo and returns once it is in `state`. `root` is absolute or `~/…`. Refused with `{error}`: 400 not a path, relative, or containing `..` (checked before `~` is expanded); 403 outside home after resolving symlinks (home itself too); 404 no such folder; 422 not a git repo or a linked worktree (`.git` is a file); 409 already open (`workspaceId` of the open one) or being opened. Never clones or creates. The herdr plugin's `workspace.created` hook then starts its Workspace agent as for any new workspace. Code: `server/src/workspaces/open.ts`. Also on the LAN. |
 | POST | `/orchestrators/:id/message` `{text}` | Message to an Orchestrator's Lead agent. |
@@ -266,6 +267,7 @@ and reports `tls: false`.
 | GET | `/api/workspaces/:id/agent` | Workspace agent state + chat |
 | POST | `/api/workspaces/:id/agent/messages` `{text}` | Message to the Workspace agent |
 | GET | `/api/orchestrators/:id/plan` | `ProjectPlan` |
+| GET | `/api/workspaces/:id/logo` | The Workspace's logo PNG (the row icon in the phone's Workspace list) |
 | GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt}` for the calling token |
 | GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
 | POST | `/api/workspaces` `{root}` | Opens a Workspace on an existing git repo under home (checks above; never clones or creates) |

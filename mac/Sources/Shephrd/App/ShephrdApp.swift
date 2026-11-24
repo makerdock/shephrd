@@ -32,6 +32,13 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-tab-close"), i + 1 < args.count { TabCloseSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-phone-access"), i + 1 < args.count { PhoneAccessSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-logo-sheet"), i + 2 < args.count {
+            LogoSheetSnapshot.renderAndExit(sheet: args[i + 1], to: args[i + 2])
+        }
+        if let i = args.firstIndex(of: "--render-sidebar"), i + 1 < args.count {
+            let logos = args.firstIndex(of: "--logos").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+            SidebarSnapshot.renderAndExit(to: args[i + 1], logos: logos)
+        }
         let demo = args.contains("--demo") || ProcessInfo.processInfo.environment["SHEPHRD_DEMO"] == "1"
         _store = State(initialValue: AppStore(demo: demo))
     }

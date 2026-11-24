@@ -39,6 +39,7 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/workspaces/:id/agent'),
   route('POST', '/api/workspaces/:id/agent/messages'),
   route('GET', '/api/orchestrators/:id/plan'),
+  route('GET', '/api/workspaces/:id/logo'),
   route('GET', '/api/lan/me'),
   route('GET', '/api/workspaces/known'),
   route('POST', '/api/workspaces'),

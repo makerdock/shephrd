@@ -210,6 +210,46 @@ export interface Workspace {
    * Absent for a Workspace that is never profiled (no root, or the home directory).
    */
   profile?: WorkspaceProfile;
+  /**
+   * The project's logo, found once by a headless read-only Claude Code run over `root` (`workspaces/logos.ts`) and kept
+   * in Shephrd's data dir. Absent for a Workspace with no profilable root; clients draw a monogram tile until `found`.
+   */
+  logo?: WorkspaceLogo;
+}
+
+/**
+ * Where a Workspace's logo came from, best first: an app icon (AppIcon.appiconset, .icns, Android mipmap, Expo icon), a
+ * file named `logo`, a web favicon/apple-touch icon, an image the README shows, an icon a manifest declares
+ * (package.json, app.json, web manifest, Tauri), a path only the agent found, a social/og image, then the GitHub
+ * organisation's avatar. `manual` is a per-Workspace override (`scripts/fetch-logos.ts --override`), only for a repo
+ * with no usable logo of its own.
+ */
+export type WorkspaceLogoKind = 'app-icon' | 'logo' | 'favicon' | 'readme' | 'manifest' | 'agent' | 'social' | 'github' | 'manual';
+
+/**
+ * A Workspace's logo (`workspaces/logos.ts`). Fetched once per Workspace, never generated: `none` means nothing in the
+ * repo or on GitHub qualified, and clients show the monogram. Re-run only by `POST /workspaces/:id/logo/refetch`, when the
+ * Workspace's root changes, or a day after a `none`/`failed` attempt.
+ */
+export interface WorkspaceLogo {
+  /** `pending` is queued, `fetching` while the run reads the repo. */
+  status: 'pending' | 'fetching' | 'found' | 'none' | 'failed';
+  /** `GET /api/workspaces/:id/logo?v=…` (a 256 px PNG when it could be made), or null when there is none yet. */
+  url: string | null;
+  kind: WorkspaceLogoKind | null;
+  /** Repo-relative path of the chosen file, `github:<owner>` for an organisation avatar, or `override:<file>`. */
+  source: string | null;
+  /**
+   * The ground to draw it on: `dark` for light marks on transparent, `light` for dark marks on transparent, null when it
+   * is opaque or reads on either. Without it a white glyph vanishes on a light tile, and a black one on a dark tile.
+   */
+  ground: 'dark' | 'light' | null;
+  /** When it was found (epoch ms). */
+  foundAt: number | null;
+  /** When the last run started (epoch ms). */
+  attemptedAt: number | null;
+  /** Why the last run failed (`failed` only). */
+  error: string | null;
 }
 
 /**
@@ -226,7 +266,7 @@ export interface WorkspaceProfile {
   description: string | null;
   /** `owner/repo` of the GitHub remote. */
   github: string | null;
-  /** Same-origin URL of the logo (`GET /api/workspaces/:id/logo`), or null for initials. */
+  /** Same-origin URL of the logo (`GET /api/workspaces/:id/logo`), or null for initials. Mirrors `Workspace.logo.url`. */
   logoUrl: string | null;
   /** The commit the profile was read at; a new HEAD after a sync means it is read again. */
   sha: string | null;
