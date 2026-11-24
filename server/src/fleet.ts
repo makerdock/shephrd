@@ -124,6 +124,8 @@ export class Fleet extends EventEmitter implements CheckSource {
   scheduled: ((workspaceId: string) => Workspace['scheduled']) | null = null;
   /** Set by the Workspace agent routes: attaches the decisions asked in a pane's chat to their messages (chat-decisions.ts). */
   decorateMessages: ((paneId: string, messages: ChatMessage[]) => ChatMessage[]) | null = null;
+  /** Set by the prompt routes: the hook-captured prompt waiting on any of these panes (prompts/pending.ts). */
+  pendingPrompt: ((paneIds: string[]) => Orchestrator['pendingPrompt']) | null = null;
 
   /** Called by the PA on construction, so Status check Verdicts can wake it. */
   attachPa(pa: PaWaker) {
@@ -295,6 +297,15 @@ export class Fleet extends EventEmitter implements CheckSource {
     if (this.workspaceAgentState) for (const ws of workspaces) ws.workspaceAgent = this.workspaceAgentState(ws.id);
     if (this.closedSessions) for (const ws of workspaces) ws.closedSessions = this.closedSessions(ws.id);
     if (this.scheduled) for (const ws of workspaces) ws.scheduled = this.scheduled(ws.id);
+    // A hook-captured prompt is waiting on its Lead or a Worker: it needs you, even while herdr still says working.
+    if (this.pendingPrompt) {
+      for (const ws of workspaces) {
+        for (const o of ws.orchestrators) {
+          o.pendingPrompt = this.pendingPrompt([...o.agents.map((a) => a.paneId), ...o.spawned.map((w) => w.paneId)]);
+          if (o.pendingPrompt) o.needsYou = true;
+        }
+      }
+    }
     if (this.sessionPhase) for (const ws of workspaces) for (const o of ws.orchestrators) if (o.level === 'project') o.phase = this.sessionPhase(o);
     // Each Project as a todo-list item: completion recorded once, archive state, progress from its children.
     for (const ws of workspaces) for (const o of ws.orchestrators) if (o.level === 'project') Object.assign(o, syncProjectItem(o));

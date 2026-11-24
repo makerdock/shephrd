@@ -146,6 +146,12 @@ options, a UI mockup, a small dashboard. A short answer, a table or a checklist 
 - Shephrd copies it into its own data dir, so it survives your worktree being removed. To revise, publish again with
   `id` (same id, new version).
 - Write the id (`art-…`) in your reply: the app turns it into a chip that opens the page. `list_artifacts` lists yours.
+- **Fill in `suggestedActions`** (2–4 `{label, prompt}`): the viewer's bar shows them as buttons, and a tap sends the
+  prompt back to you, citing the artifact. Make them
+  specific to this page, the next step its reader would want: a plan → "Ask to split T3", "Request a cheaper option"; a
+  report → "Dig into the slowest route", "Turn this into tickets"; a mockup → "Build this", "Try a dark variant". Labels
+  2–5 words (≤ 40 characters); the prompt names the exact item in the user's voice. Skip plain approve / request changes
+  on a plan: its "Needs you" card has them. Without them Shephrd asks a cheap model to suggest some, which is less sharp.
 - Links to other sites open in the user's browser, not inside the page. JavaScript runs, but the page can't reach
   Shephrd, the network, cookies or storage beyond itself.
 

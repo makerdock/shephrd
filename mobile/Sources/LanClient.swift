@@ -40,7 +40,7 @@ final class LanClient: @unchecked Sendable {
         self.init(base: c.url, fingerprint: c.fingerprint, token: c.token)
     }
 
-    private func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil) -> URLRequest {
+    private func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil, timeout: TimeInterval? = nil) -> URLRequest {
         var url = base.appendingPathComponent(path)
         if !query.isEmpty, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             c.queryItems = query
@@ -48,6 +48,7 @@ final class LanClient: @unchecked Sendable {
         }
         var req = URLRequest(url: url)
         req.httpMethod = method
+        if let timeout { req.timeoutInterval = timeout }
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -56,8 +57,8 @@ final class LanClient: @unchecked Sendable {
         return req
     }
 
-    private func send<T: Decodable>(_ type: T.Type, _ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil) async throws -> T {
-        let (data, response) = try await session.data(for: request(method, path, query: query, body: body))
+    private func send<T: Decodable>(_ type: T.Type, _ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil, timeout: TimeInterval? = nil) async throws -> T {
+        let (data, response) = try await session.data(for: request(method, path, query: query, body: body, timeout: timeout))
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             if http.statusCode == 401 && token != nil { throw Failure.unauthorized }
             let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? String(decoding: data, as: UTF8.self)
@@ -100,8 +101,26 @@ final class LanClient: @unchecked Sendable {
         return try await send(WorkspaceAgentContent.self, "GET", "api/workspaces/\(workspaceId)/agent", query: query)
     }
 
-    func sendToWorkspaceAgent(_ workspaceId: String, text: String) async throws {
-        _ = try await send(Ok.self, "POST", "api/workspaces/\(workspaceId)/agent/messages", body: ["text": text])
+    /// `attachments`: `UploadedImage.path`s from `upload` (at most 5); the Mac puts them after the text for the agent.
+    func sendToWorkspaceAgent(_ workspaceId: String, text: String, attachments: [String] = []) async throws {
+        let body = WorkspaceAgentMessageRequest(text: text, attachments: attachments.isEmpty ? nil : attachments)
+        _ = try await send(Ok.self, "POST", "api/workspaces/\(workspaceId)/agent/messages", body: body)
+    }
+
+    /// `POST /api/workspaces/:id/uploads`: one image (raw bytes, `image/jpeg` or `image/png`), with upload progress 0…1.
+    /// The Mac cleans and stores it and answers with its path for the next message.
+    func upload(_ workspaceId: String, data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedImage {
+        var req = request("POST", "api/workspaces/\(workspaceId)/uploads")
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        // A few MB over Wi-Fi can take longer than the 15 s the other requests get.
+        req.timeoutInterval = 120
+        let (body, response) = try await session.upload(for: req, from: data, delegate: UploadProgress(progress))
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            if http.statusCode == 401 && token != nil { throw Failure.unauthorized }
+            let message = (try? JSONDecoder().decode([String: String].self, from: body))?["error"] ?? ""
+            throw Failure.http(http.statusCode, message)
+        }
+        return try JSONDecoder().decode(UploadedImage.self, from: body)
     }
 
     /// `GET /api/sessions/:id/chat`: a live Session's Lead chat, one page (`SessionChat`: its pane id, content, page).
@@ -110,8 +129,9 @@ final class LanClient: @unchecked Sendable {
     }
 
     /// `POST /api/sessions/:id/messages`: a message to the Session's Lead agent.
-    func sendToSession(_ tabId: String, text: String) async throws {
-        _ = try await send(Ok.self, "POST", "api/sessions/\(tabId)/messages", body: ["text": text])
+    func sendToSession(_ tabId: String, text: String, attachments: [String] = []) async throws {
+        let body = WorkspaceAgentMessageRequest(text: text, attachments: attachments.isEmpty ? nil : attachments)
+        _ = try await send(Ok.self, "POST", "api/sessions/\(tabId)/messages", body: body)
     }
 
     /// `GET /api/closed-sessions/:id/content`: a closed Session's transcript, read-only, one page.
@@ -137,6 +157,19 @@ final class LanClient: @unchecked Sendable {
         var body = ["id": id, "decision": decision.rawValue]
         if let note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { body["note"] = note }
         _ = try await send(Ok.self, "POST", "api/attention/outcome", body: body)
+    }
+
+    /// `POST /api/prompts/:id/answer`: answers a Session's hook-held AskUserQuestion or permission prompt (no keys are
+    /// sent). Returns once its hook took the answer; `Failure.http(409, …)` when it is no longer waiting.
+    func answerPrompt(id: String, answer: PendingPromptAnswer) async throws {
+        _ = try await send(Ok.self, "POST", "api/prompts/\(id)/answer", body: answer)
+    }
+
+    /// `POST /api/attention/merge` (on the LAN allowlist): squash-merge a card's PR after the confirm tap. `url` pins the
+    /// PR the confirm showed; the Mac refuses any other, and any PR that is a draft, conflicting or failing checks.
+    /// `gh pr merge` can take a while, so this waits longer than the session's 15 s.
+    func mergeAttention(id: String, url: String) async throws {
+        _ = try await send(Ok.self, "POST", "api/attention/merge", body: ["id": id, "url": url], timeout: 75)
     }
 
     /// `GET /api/standups`: one standup per active agent across every Workspace (the Overview page). The Mac waits at
@@ -179,6 +212,16 @@ final class LanClient: @unchecked Sendable {
             throw http.statusCode == 401 && token != nil ? Failure.unauthorized : Failure.http(http.statusCode, String(decoding: data, as: UTF8.self))
         }
         return try JSONDecoder().decode([Artifact].self, from: data)
+    }
+
+    /// `GET /api/artifact-actions/:id`: the artifact's quick actions (the first call may wait on the Mac's model run).
+    func artifactActions(_ id: String) async throws -> ArtifactActions {
+        try await send(ArtifactActions.self, "GET", "api/artifact-actions/\(id)")
+    }
+
+    /// `POST /api/artifact-actions/:id`: run one by index; the Mac sends its prompt to the artifact's owner.
+    func runArtifactAction(_ id: String, index: Int, version: Int) async throws -> RunArtifactActionResult {
+        try await send(RunArtifactActionResult.self, "POST", "api/artifact-actions/\(id)", body: RunArtifactActionRequest(index: index, version: version))
     }
 
     /// The in-app viewer's fetch (`ArtifactSchemeHandler`): one file of an artifact, `api/<path>`, over the pinned
@@ -241,5 +284,16 @@ final class LanClient: @unchecked Sendable {
         let value: Encodable
         init(_ value: Encodable) { self.value = value }
         func encode(to encoder: Encoder) throws { try value.encode(to: encoder) }
+    }
+}
+
+/// A task delegate that only reports bytes sent; the certificate pin stays with the session's `PinningDelegate`.
+private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let report: @Sendable (Double) -> Void
+    init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        report(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
     }
 }

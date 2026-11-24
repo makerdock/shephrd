@@ -36,10 +36,13 @@ extension APIClient {
         try await raw("POST", "attention/dismiss", body: ["id": id])
     }
 
-    /// Squash-merges the item's PR. Returns the server's `output`.
-    func mergeAttention(id: String) async throws -> String {
+    /// Squash-merges the item's PR. `url` pins the PR the confirm showed (the server refuses any other). Returns the
+    /// server's `output`.
+    func mergeAttention(id: String, url: String?) async throws -> String {
         struct Out: Decodable { var output: String?; var error: String? }
-        let out = try await send(Out.self, "POST", "attention/merge", body: ["id": id], timeout: APIClient.slowTimeout)
+        var body = ["id": id]
+        if let url { body["url"] = url }
+        let out = try await send(Out.self, "POST", "attention/merge", body: body, timeout: APIClient.slowTimeout)
         return out.output ?? out.error ?? "Merged"
     }
 
@@ -179,7 +182,8 @@ extension AppStore {
             // The current one went away (answered, merged): keep the position, show what is now there.
             attentionCurrent[workspaceId] = nil
         }
-        if let r = replyTo[workspaceId], !ids.contains(r.id) { replyTo[workspaceId] = nil }
+        // A reply to a card that went away (answered, merged) is dropped.
+        for (pane, d) in replyDrafts where d.item?.workspaceId == workspaceId && !ids.contains(d.ref.id) { replyDrafts[pane] = nil }
     }
 
     func loadAttention(workspaceId: String) async {
@@ -248,7 +252,7 @@ extension AppStore {
                 return
             }
             do {
-                _ = try await api.mergeAttention(id: item.id)
+                _ = try await api.mergeAttention(id: item.id, url: item.pr?.url)
                 mergeProgress[key] = .merged
                 try? await Task.sleep(for: .seconds(1.5))
                 await loadAttention(workspaceId: item.workspaceId)
@@ -326,7 +330,7 @@ extension AppStore {
 
     /// The composer's reply mode: "Re: <title> (<kind> <id>) — <text>".
     func replyText(_ text: String, to item: AttentionItem) -> String {
-        "Re: \(item.title) (\(item.kind.rawValue) \(item.id)) — \(text)"
+        ReplyDraft(item: item, toWorkspaceAgent: true).wireText(text)
     }
 
     // MARK: Ledger

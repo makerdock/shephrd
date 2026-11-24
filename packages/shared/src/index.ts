@@ -13,7 +13,7 @@ export type * from './server.ts';
 export type * from './workspaces.ts';
 export type * from './artifacts.ts';
 import type { RichSegment } from './rich-ui.ts';
-import type { AgentLevel, ClosedSession, ListItemFields, MessageDecision, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
+import type { AgentLevel, ClosedSession, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 
@@ -105,6 +105,11 @@ export interface Orchestrator extends ListItemFields {
    * "Needs you" shows a Project's finished/PR cards only in `ready-for-review` and `idle`.
    */
   phase?: SessionPhase;
+  /**
+   * The AskUserQuestion or permission prompt its Lead (or a Worker) is waiting on, captured by the plugin's hooks; absent
+   * or null when none. Its own Needs-you card and the inline block in its chat answer it (`POST /api/prompts/:id/answer`).
+   */
+  pendingPrompt?: PendingPrompt | null;
 }
 
 // ---- Status checks ------------------------------------------------------------
@@ -355,6 +360,41 @@ export interface ChatMessage {
    * its choices render as buttons under the bubble. Attached on the server from the ledger (chat-decisions.ts).
    */
   decision?: MessageDecision;
+  /**
+   * The message this one replies to (yours only). The apps send the reply as text with a one-line header the agent
+   * reads (`[reply to <id>] "<quote>"`, or the Needs-you `Re: <title> (<kind> <id>) — …`). The server takes the header
+   * out of `text` and puts it here (docs/API.md "Replies").
+   */
+  replyTo?: ReplyRef;
+  /**
+   * Set on a user turn Shephrd wrote, not the user: a `[report]` (Session reports, routines) or a `[reminder]` that
+   * fired. Both apps fold it to one row from these fields instead of showing the raw text as your bubble. Parsed on the
+   * server (transcripts/notice.ts), so the Mac and the iPhone fold the same turns the same way.
+   */
+  notice?: ChatNotice;
+}
+
+/**
+ * What a reply quotes: the original's id (a transcript message id, or a Needs-you item id such as `outcome:req_…`)
+ * and a short one-line quote of it. Clients scroll to `id` when the quote is tapped, if that message is loaded.
+ */
+export interface ReplyRef {
+  id: string;
+  quote: string;
+}
+
+/**
+ * A `[report]` / `[reminder]` turn, parsed (transcripts/notice.ts). `summary` is the one line a folded row shows;
+ * `body` is the whole text without its tag, shown when the row is opened. `name` / `tabId` are the Session or Project it
+ * is about, when the text names one. `title` is a reminder's title ("Session health check"); absent on a report.
+ */
+export interface ChatNotice {
+  kind: 'report' | 'reminder';
+  summary: string;
+  body: string;
+  name?: string;
+  tabId?: string;
+  title?: string;
 }
 
 /** A Session the Workspace agent acted on while handling a message: the tab id when known, and its name. */

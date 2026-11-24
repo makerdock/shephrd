@@ -203,6 +203,8 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     var completedAt: Double?
     var archivedAt: Double?
     var progress: ItemProgress?
+    /// The AskUserQuestion or permission prompt it is waiting on, from the plugin's hooks. Absent on older servers.
+    var pendingPrompt: PendingPrompt?
 
     var isWorkspaceAgent: Bool { level == .workspace }
     var lead: Agent? { agents.first }
@@ -472,13 +474,19 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     var ack: MessageAck?
     /// The decision this message asked the user for: its choices render as buttons under the bubble. See `MessageDecision`.
     var decision: MessageDecision?
+    /// The message this one replies to (yours only); `text` is then what you typed, without the reply header.
+    var replyTo: ReplyRef?
+    /// A `[report]` / `[reminder]` turn Shephrd wrote, parsed on the server (`ChatNotice`): both apps fold it to one row.
+    var notice: ChatNotice?
 
-    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, ack, decision }
+    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, ack, decision, replyTo, notice }
 
     init(id: String, role: ChatRole, text: String, ts: Double, tools: [ToolCall]? = nil, prUrl: String? = nil,
-         rich: [RichSegment]? = nil, ack: MessageAck? = nil, decision: MessageDecision? = nil) {
+         rich: [RichSegment]? = nil, ack: MessageAck? = nil, decision: MessageDecision? = nil, replyTo: ReplyRef? = nil,
+         notice: ChatNotice? = nil) {
         self.id = id; self.role = role; self.text = text; self.ts = ts
-        self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.ack = ack; self.decision = decision
+        self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.ack = ack; self.decision = decision; self.replyTo = replyTo
+        self.notice = notice
     }
 
     init(from decoder: Decoder) throws {
@@ -494,6 +502,125 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
         ack = (try? c.decodeIfPresent(MessageAck.self, forKey: .ack)) ?? nil
         // Same for a decision: the message still shows, just without its buttons.
         decision = (try? c.decodeIfPresent(MessageDecision.self, forKey: .decision)) ?? nil
+        replyTo = (try? c.decodeIfPresent(ReplyRef.self, forKey: .replyTo)) ?? nil
+        // And for a notice: the turn then shows by its `[report]` / `[reminder]` prefix (`ChatNotice.of`).
+        notice = (try? c.decodeIfPresent(ChatNotice.self, forKey: .notice)) ?? nil
+    }
+
+    /// The notice to fold this turn into: the server's, or for an older server (and the demo data) one read from the
+    /// tag alone, with no Session and the first line as its summary. Nil for anything that isn't Shephrd's own turn.
+    var folded: ChatNotice? {
+        guard role == .user else { return nil }
+        return notice ?? ChatNotice.of(text)
+    }
+}
+
+/// A `[report]` / `[reminder]` turn Shephrd wrote into a chat (`ChatNotice` in packages/shared, parsed in
+/// server/src/transcripts/notice.ts). `summary` is the folded row's one line; `body` the whole text without its tag.
+struct ChatNotice: Codable, Hashable, Sendable {
+    enum Kind: String, Codable, Sendable { case report, reminder }
+    var kind: Kind
+    var summary: String
+    var body: String
+    /// The Session or Project it is about, and its tab id, when the text names one.
+    var name: String?
+    var tabId: String?
+    /// A reminder's title ("Session health check").
+    var title: String?
+
+    /// The fallback when the server sent no notice: the tag, and the body's first line as the summary.
+    static func of(_ text: String) -> ChatNotice? {
+        let kind: Kind
+        if text.hasPrefix("[report]") { kind = .report } else if text.hasPrefix("[reminder]") { kind = .reminder } else { return nil }
+        let body = String(text.dropFirst(kind == .report ? "[report]".count : "[reminder]".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = body.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? body
+        return ChatNotice(kind: kind, summary: first, body: body, name: nil, tabId: nil, title: kind == .reminder ? "Reminder" : nil)
+    }
+}
+
+/// What a reply quotes (`ReplyRef` in packages/shared, docs/API.md "Replies"): the original's id (a message id, or a
+/// Needs-you item id) and a one-line quote.
+struct ReplyRef: Codable, Hashable, Sendable {
+    var id: String
+    var quote: String
+
+    /// The server's `QUOTE_MAX` (server/src/transcripts/reply.ts).
+    static let quoteMax = 140
+
+    init(id: String, quote: String) {
+        self.id = id
+        self.quote = ReplyRef.oneLine(quote)
+    }
+
+    /// One line, at most `quoteMax` characters, with … when cut.
+    static func oneLine(_ s: String) -> String {
+        let one = s.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        guard one.count > quoteMax else { return one }
+        return String(one.prefix(quoteMax - 1)).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    /// The text sent to the agent: `[reply to <id>] "<quote>"`, a newline, then yours.
+    func compose(_ text: String) -> String { "[reply to \(id)] \"\(quote)\"\n\(text)" }
+
+    private static let header = try! NSRegularExpression(pattern: #"^\[reply to ([^\s\]]+)\] "(.*)"[ \t]*\r?\n"#)
+    private static let reCard = try! NSRegularExpression(pattern: #"^Re: (.+?) \(([a-z][\w-]*) ([^\s)]+)\) [—-] ([\s\S]+)$"#)
+
+    /// The reply header in text about to be sent, and the words after it: the server's `parseReply` (reply.ts), so a
+    /// pending bubble shows the quote and matches its echo (which comes back with the header taken out).
+    static func parse(_ text: String) -> (ref: ReplyRef, text: String)? {
+        let ns = text as NSString
+        let all = NSRange(location: 0, length: ns.length)
+        if let m = header.firstMatch(in: text, range: all) {
+            // The words may be empty: a reply with only images, whose paths the server appends after them.
+            let body = ns.substring(from: m.range.upperBound).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (ReplyRef(id: ns.substring(with: m.range(at: 1)), quote: ns.substring(with: m.range(at: 2))), body)
+        }
+        if let m = reCard.firstMatch(in: text, range: all) {
+            let body = ns.substring(with: m.range(at: 4)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !body.isEmpty else { return nil }
+            return (ReplyRef(id: ns.substring(with: m.range(at: 3)), quote: ns.substring(with: m.range(at: 1))), body)
+        }
+        return nil
+    }
+}
+
+/// The composer's reply: what it quotes, whose it was, and, for a Needs-you card answered in the Workspace agent's
+/// chat, the card (sent in the `Re:` format its decision buttons use, so the card resolves).
+struct ReplyDraft: Hashable, Sendable {
+    var ref: ReplyRef
+    /// "You", the agent's name, or the card's kind ("Needs you").
+    var author: String
+    /// Set for a Needs-you card sent to the Workspace agent.
+    var item: AttentionItem?
+
+    init(message: ChatMessage, author: String) {
+        let text = ReplyDraft.plain(message.text)
+        ref = ReplyRef(id: message.id, quote: text.isEmpty ? (message.prUrl ?? "") : text)
+        self.author = author
+    }
+
+    /// The words of a markdown message, for a quote: fenced blocks (code, rich UI JSON) become "…", links their
+    /// label, and emphasis, code ticks, heading and list marks go.
+    static func plain(_ markdown: String) -> String {
+        var s = markdown.replacingOccurrences(of: "```[\\s\\S]*?(```|$)", with: " … ", options: .regularExpression)
+        s = s.replacingOccurrences(of: "!?\\[([^\\]]*)\\]\\([^)]*\\)", with: "$1", options: .regularExpression)
+        s = s.replacingOccurrences(of: "(?m)^\\s{0,3}(#{1,6}\\s+|>\\s?|[-*+]\\s+|\\d+\\.\\s+)", with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: "(\\*\\*|__|\\*|`|~~)", with: "", options: .regularExpression)
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A Needs-you card. `toWorkspaceAgent` keeps the `Re:` format; a Session gets the plain reply header. `author`
+    /// names where the card came from (the Session's name), else "Needs you".
+    init(item: AttentionItem, toWorkspaceAgent: Bool, author: String = "Needs you") {
+        ref = ReplyRef(id: item.id, quote: item.title)
+        self.author = author
+        self.item = toWorkspaceAgent ? item : nil
+    }
+
+    /// What is sent for `text`.
+    func wireText(_ text: String) -> String {
+        if let item { return "Re: \(item.title) (\(item.kind.rawValue) \(item.id)) — \(text)" }
+        return ref.compose(text)
     }
 }
 
@@ -705,6 +832,27 @@ struct AttentionMedia: Codable, Hashable, Sendable {
     var isVideo: Bool { kind == "video" }
     /// Same-origin: fetched from the Shephrd server (with the phone's token on the LAN), not straight from the web.
     var isLocal: Bool { url.hasPrefix("/") }
+}
+
+/// `POST /api/workspaces/:id/uploads` (`UploadedImage` in packages/shared): an image stored, cleaned (HEIC as JPEG, WebP
+/// as PNG, no Exif/XMP/IPTC or PNG text), under `<dataDir>/uploads/<workspaceId>/`. `path` is absolute on the Mac.
+struct UploadedImage: Codable, Hashable, Sendable {
+    var id: String
+    var path: String
+    var url: String
+    /// `image/png` or `image/jpeg`.
+    var contentType: String
+    var bytes: Int
+    var width: Double?
+    var height: Double?
+}
+
+/// `POST /api/workspaces/:id/agent/messages` and `POST /api/sessions/:id/messages` (`WorkspaceAgentMessageRequest`):
+/// `attachments` are `UploadedImage.path`s from that Workspace's uploads (at most 5); the agent gets each on its own line
+/// after the text.
+struct WorkspaceAgentMessageRequest: Codable, Hashable, Sendable {
+    var text: String
+    var attachments: [String]?
 }
 
 struct OutcomeDelivery: Codable, Hashable, Sendable {
@@ -1143,7 +1291,11 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var orchestratorId: String?
     var paneId: String?
     var requestId: String?
+    /// The card's PR: a PR card's, a Session's open PR on its blocked/done card, or the first PR in a chat card's refs.
     var pr: AttentionPr?
+    /// With a `pr`: nil when Merge is offered (`actions` has `merge`), else why not ("draft", "conflicts",
+    /// "checks failing", "merged", "closed"), shown as a muted chip in place of the button (server merge-gate.ts).
+    var mergeBlocker: String?
     @DefaultEmpty var options: [PromptOption] = []
     /// `answer`, `merge`, `open`, `close`, `dismiss`, and the outcome decisions `approve`, `request-changes`, `done`,
     /// `retry`, `acknowledge`.
@@ -1158,6 +1310,8 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var group: [AttentionGroupEntry]?
     /// QA media for the card (reported, from the PR body, from the artifact), at most 12: thumbnails and a viewer.
     var media: [AttentionMedia]?
+    /// A `blocked` card for a hook-captured prompt (id `prompt:<id>`): answered with `POST /api/prompts/:id/answer`.
+    var prompt: PendingPrompt?
 
     /// A decision the Workspace agent asked for in chat: its buttons send a chat reply, not the approval route.
     var isChatDecision: Bool { chat?.isDecision == true }
@@ -1168,6 +1322,12 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
         let c = chat.choices[index]
         return "Re: \(title) (\(kind.rawValue) \(id)) — \(c.reply ?? c.label)"
     }
+
+    /// The card offers the Merge quick action on its PR (`POST /attention/merge`, two taps: Merge, then Confirm).
+    var canMerge: Bool { pr != nil && actions.contains("merge") }
+
+    /// "#12" for the merge confirm ("Squash-merge #12?"), else "this PR".
+    var prLabel: String { pr?.number.map { "#\($0)" } ?? "this PR" }
 
     /// The outcome decisions this card offers, in button order.
     var decisions: [OutcomeDecisionKind] {
@@ -1246,6 +1406,106 @@ enum PanePrompt: Decodable, Hashable, Sendable {
     }
 
     var parsed: ParsedPrompt? { if case .ready(let p) = self { return p } else { return nil } }
+}
+
+/// A prompt a Claude Code Session is waiting on, captured by the shephrd plugin's hooks as structured data
+/// (`PendingPrompt` in packages/shared, server `prompts/pending.ts`): an AskUserQuestion call (`question`) or a tool
+/// permission request (`permission`). Answered with `POST /api/prompts/:id/answer`; no keys are typed into its pane.
+/// `title` / `body` / `options` / `multiSelect` are the first question's; `questions` has all of them.
+struct PendingPrompt: Codable, Hashable, Sendable, Identifiable {
+    enum Kind: String, LenientEnum {
+        case question, permission, unknown
+        static let unknownCase = Kind.unknown
+    }
+
+    var id: String
+    var paneId: String
+    var kind: Kind
+    var title: String
+    var body: String
+    @DefaultEmpty var options: [PendingPromptOption] = []
+    var multiSelect: Bool
+    @DefaultEmpty var questions: [PendingPromptQuestion] = []
+    /// Permission: the tool asking and exactly what it wants to run or touch.
+    var tool: String?
+    var command: String?
+    /// Permission: what "Yes, and don't ask again" adds, e.g. `Bash(npm run lint:*)`.
+    var alwaysRule: String?
+    var freeText: Bool
+    var createdAt: Double
+    var expiresAt: Double
+
+    private enum Keys: String, CodingKey { case id, paneId, kind, title, body, options, multiSelect, questions, tool, command, alwaysRule, freeText, createdAt, expiresAt }
+
+    init(id: String, paneId: String, kind: Kind, title: String, body: String, options: [PendingPromptOption], multiSelect: Bool = false,
+         questions: [PendingPromptQuestion] = [], tool: String? = nil, command: String? = nil, alwaysRule: String? = nil,
+         freeText: Bool = true, createdAt: Double = 0, expiresAt: Double = 0) {
+        self.id = id; self.paneId = paneId; self.kind = kind; self.title = title; self.body = body
+        self.options = options; self.multiSelect = multiSelect; self.tool = tool; self.command = command
+        self.alwaysRule = alwaysRule; self.freeText = freeText; self.createdAt = createdAt; self.expiresAt = expiresAt
+        self.questions = questions.isEmpty ? [PendingPromptQuestion(header: tool, question: title, options: options, multiSelect: multiSelect)] : questions
+    }
+
+    /// Lenient: only `id` and `paneId` are required, so an odd prompt never drops the Orchestrator it rides on.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        paneId = try c.decode(String.self, forKey: .paneId)
+        kind = (try? c.decodeIfPresent(Kind.self, forKey: .kind)) ?? .unknown
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? "Question"
+        body = (try? c.decodeIfPresent(String.self, forKey: .body)) ?? ""
+        _options = try c.decode(DefaultEmpty<PendingPromptOption>.self, forKey: .options)
+        multiSelect = (try? c.decodeIfPresent(Bool.self, forKey: .multiSelect)) ?? false
+        _questions = try c.decode(DefaultEmpty<PendingPromptQuestion>.self, forKey: .questions)
+        tool = try? c.decodeIfPresent(String.self, forKey: .tool)
+        command = try? c.decodeIfPresent(String.self, forKey: .command)
+        alwaysRule = try? c.decodeIfPresent(String.self, forKey: .alwaysRule)
+        freeText = (try? c.decodeIfPresent(Bool.self, forKey: .freeText)) ?? true
+        createdAt = (try? c.decodeIfPresent(Double.self, forKey: .createdAt)) ?? 0
+        expiresAt = (try? c.decodeIfPresent(Double.self, forKey: .expiresAt)) ?? 0
+        if questions.isEmpty { questions = [PendingPromptQuestion(header: tool, question: kind == .permission ? title : body, options: options, multiSelect: multiSelect)] }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(id, forKey: .id); try c.encode(paneId, forKey: .paneId); try c.encode(kind, forKey: .kind)
+        try c.encode(title, forKey: .title); try c.encode(body, forKey: .body); try c.encode(options, forKey: .options)
+        try c.encode(multiSelect, forKey: .multiSelect); try c.encode(questions, forKey: .questions)
+        try c.encodeIfPresent(tool, forKey: .tool); try c.encodeIfPresent(command, forKey: .command)
+        try c.encodeIfPresent(alwaysRule, forKey: .alwaysRule); try c.encode(freeText, forKey: .freeText)
+        try c.encode(createdAt, forKey: .createdAt); try c.encode(expiresAt, forKey: .expiresAt)
+    }
+}
+
+/// One choice: `n` is its number; on a permission, `effect` is `allow`, `allow-always` (drawn apart) or `deny`.
+struct PendingPromptOption: Codable, Hashable, Sendable {
+    enum Effect: String, LenientEnum {
+        case allow, allowAlways = "allow-always", deny, unknown
+        static let unknownCase = Effect.unknown
+    }
+
+    var n: Int
+    var label: String
+    var description: String?
+    var effect: Effect?
+}
+
+struct PendingPromptQuestion: Codable, Hashable, Sendable {
+    var header: String?
+    var question: String
+    @DefaultEmpty var options: [PendingPromptOption] = []
+    var multiSelect: Bool
+}
+
+/// `POST /api/prompts/:id/answer` (`PendingPromptAnswer`): `cancel`, or one answer per question (option numbers or text).
+struct PendingPromptAnswer: Encodable, Sendable {
+    struct One: Encodable, Sendable {
+        var choices: [Int]?
+        var text: String?
+    }
+
+    var cancel: Bool?
+    var answers: [One]?
 }
 
 /// The subset of `FeedPost` the app reads (the Group chat is not shown yet).
@@ -1526,6 +1786,8 @@ struct Artifact: Codable, Hashable, Identifiable, Sendable {
     var createdAt: Double
     var updatedAt: Double
     var path: String
+    /// Quick actions the publisher supplied for this version (nil when it gave none: the server then generates some).
+    var suggestedActions: [ArtifactAction]?
 
     var updatedDate: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
 
@@ -1553,6 +1815,43 @@ struct Artifact: Codable, Hashable, Identifiable, Sendable {
         case .other, .unknown: return "Page"
         }
     }
+}
+
+/// A quick action on an artifact: a button in the viewer's bar that sends `prompt` to the artifact's owner (its Session,
+/// or the Workspace agent). `ArtifactAction` in packages/shared/src/artifacts.ts.
+struct ArtifactAction: Codable, Hashable, Sendable {
+    var label: String
+    var prompt: String
+}
+
+/// Where an artifact's actions came from (`ArtifactActionsSource`). `nothing` is the wire's `none`.
+enum ArtifactActionsSource: String, LenientEnum {
+    case publisher, generated
+    case nothing = "none"
+    case unknown
+    static let unknownCase = ArtifactActionsSource.unknown
+}
+
+/// `GET /artifact-actions/:id`: the quick actions for the artifact's current version (2–4, or none).
+struct ArtifactActions: Codable, Sendable {
+    var artifactId: String
+    var version: Int
+    var source: ArtifactActionsSource
+    var actions: [ArtifactAction]
+}
+
+/// `POST /artifact-actions/:id`: run action `index` of `version` (409 once the artifact was republished).
+struct RunArtifactActionRequest: Codable, Sendable {
+    var index: Int
+    var version: Int
+}
+
+struct RunArtifactActionResult: Codable, Sendable {
+    /// `session` or `workspace-agent`.
+    var sentTo: String
+    var orchestratorId: String?
+    /// Who got it ("Speed plan", "Workspace agent"), for the toast.
+    var name: String
 }
 
 enum ServerEvent: Decodable, Sendable {

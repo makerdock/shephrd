@@ -2,6 +2,7 @@ import express, { type Request, type Response } from 'express';
 import type { ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
+import { pendingPrompts } from '../prompts/pending.ts';
 import { getTracker, type TranscriptTracker } from '../transcripts/claude.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { withAcks } from '../transcripts/ack.ts';
@@ -12,10 +13,14 @@ import { listRequests, memoriesOf, newRequest, recall, remember, requestForSessi
 import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes.ts';
 import { getArtifact } from '../artifacts/store.ts';
 import { publishAndAnnounce, publisherFor } from '../artifacts/routes.ts';
+import { ArtifactSuggestions, SUGGEST_MODEL, artifactActionRouter } from '../artifacts/actions.ts';
+import { promptAgent } from '../herdr/client.ts';
+import { askHaiku } from './cheap-model.ts';
 import { wireReports } from './reports.ts';
 import { recordAnswer, recordDecision, replyToDecision } from './chat-ask.ts';
 import { decorate, watchDecisions } from './chat-decisions.ts';
 import { mergeMedia, readMedia } from '../media/media.ts';
+import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
 import { closeFromApp, closePreview } from './sessions.ts';
@@ -56,6 +61,16 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   fleet.sessionPhase = (o) => attention.phase(o);
   fleet.closedSessions = (id) => listClosed(id);
   fleet.scheduled = (id) => scheduledItems(id);
+  // Artifact quick actions (artifacts/actions.ts): here, because a tap may go to the Workspace agent.
+  r.use(
+    artifactActionRouter({
+      suggestions: new ArtifactSuggestions((prompt) => askHaiku(prompt, SUGGEST_MODEL)),
+      orchestrator: (id) => fleet.state.workspaces.flatMap((w) => w.orchestrators).find((o) => o.id === id && o.level === 'project'),
+      toSession: (paneId, text) => promptAgent(paneId, text),
+      toWorkspaceAgent: (workspaceId, text) => agents.get(workspaceId).send(text),
+      hasWorkspace: (id) => fleet.state.workspaces.some((w) => w.id === id),
+    }),
+  );
   // The built-in Session health check (health.ts): classify every active Session, wake the agent only with changes.
   setBuiltinHandler('health', async (rm) => {
     const out = await runHealthCheck(rm.workspaceId, {
@@ -172,9 +187,16 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const w = ws(req, res);
     if (!w) return;
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-    if (!text) return void res.status(400).json({ error: 'text is required' });
+    // Images uploaded first (`POST /workspaces/:id/uploads`): their paths go after the text, one per line (uploads.ts).
+    let images: string[];
     try {
-      agents.get(w.id).send(text);
+      images = attachmentPaths(w.id, req.body?.attachments);
+    } catch (err) {
+      return void res.status(err instanceof UploadError ? err.status : 400).json({ error: (err as Error).message });
+    }
+    if (!text && !images.length) return void res.status(400).json({ error: 'text is required' });
+    try {
+      agents.get(w.id).send(withAttachments(text, images));
       // A quick reply (or a typed choice) answers one of the agent's decision cards: the card goes away (chat-ask.ts).
       replyToDecision(fleet, w.id, text, agentPane(w.id));
       res.json({ ok: true, agent: agents.state(w.id) });
@@ -235,9 +257,12 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
   });
 
+  // Merge a card's PR (you confirmed it on the card). Also on the LAN for a paired phone (lan/app.ts): `url` pins the PR
+  // the confirm showed, and the PR is re-read and refused unless it is open, not a draft, without conflicts and not failing.
   r.post('/attention/merge', async (req, res) => {
+    const url = typeof req.body?.url === 'string' ? req.body.url : null;
     try {
-      res.json({ ok: true, output: await attention.merge(String(req.body?.id ?? '')) });
+      res.json({ ok: true, output: await attention.merge(String(req.body?.id ?? ''), url) });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
@@ -458,6 +483,10 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const pane = req.headers['x-shephrd-pane'];
     if (typeof pane !== 'string' || !pane || typeof b.event !== 'string') return void res.status(400).json({ error: 'X-Shephrd-Pane and event are required' });
     const str = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : undefined);
+    // A new prompt typed, or the turn ended: no hook on that pane is still waiting (prompts/pending.ts).
+    if (b.event === 'UserPromptSubmit' || b.event === 'Stop') pendingPrompts.clearPane(pane);
+    // That tool ran, so its permission was answered in the terminal.
+    if (b.event === 'PostToolUse') pendingPrompts.ranTool(pane, str(b.tool, 80), str(b.input, 400));
     const known = activity.record({ event: b.event, paneId: pane, tool: str(b.tool, 80), input: str(b.input, 400), output: str(b.output, 2000), prompt: str(b.prompt, 400), message: str(b.message, 400) });
     res.json({ ok: true, known });
   });
@@ -607,7 +636,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
           // for it as an artifact, so the card opens it inline and it outlives the worktree.
           const source = d.path ? { path: d.path, cwd: typeof body.cwd === 'string' ? body.cwd : undefined } : { content: body.content as string, format: 'markdown' };
           const title = `${d.outcome === 'plan' ? 'Plan' : d.outcome === 'ops' ? 'Ops' : 'Answer'}: ${o.name}`;
-          const out = publishAndAnnounce(fleet, { title, kind: d.outcome === 'plan' ? 'plan' : 'report', summary: d.summary.slice(0, 200), ...source }, publisherFor(fleet, caller));
+          const out = publishAndAnnounce(fleet, { title, kind: d.outcome === 'plan' ? 'plan' : 'report', summary: d.summary.slice(0, 200), suggestedActions: body.suggestedActions, ...source }, publisherFor(fleet, caller));
           d.artifactId = out.artifact.id;
         }
         if (!reqRec) {

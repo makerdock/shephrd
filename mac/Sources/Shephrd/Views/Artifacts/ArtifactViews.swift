@@ -3,8 +3,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
-// HTML artifacts on the Mac: the Project column's "Artifacts" section, and the in-app browser sheet (back/forward,
-// reload, find in page, save the HTML, open it in Safari). The sandbox itself is `Models/ArtifactWeb.swift`.
+// HTML artifacts on the Mac: the Project column's "Artifacts" section, and the in-app browser sheet (the artifact's
+// suggested quick actions, then a ⋯ menu with back/forward, reload, find in page, save the HTML, open it in Safari).
+// The sandbox itself is `Models/ArtifactWeb.swift`.
 
 /// The right column's list of a Project's artifacts, newest first. Hidden when it has none.
 struct ArtifactsSection: View {
@@ -162,6 +163,7 @@ struct ArtifactViewer: View {
     @Environment(\.dismiss) private var dismiss
     @State private var browser: ArtifactBrowser
     @State private var showFind = false
+    @State private var quick = ArtifactQuickActions()
     @FocusState private var findFocused: Bool
 
     init(artifact: Artifact, api: APIClient) {
@@ -194,36 +196,84 @@ struct ArtifactViewer: View {
     private var toolbar: some View {
         let a = browser.artifact
         return HStack(spacing: 6) {
-            iconButton("chevron.left", "Back", enabled: browser.canGoBack) { browser.webView.goBack() }
-                .keyboardShortcut("[", modifiers: .command)
-            iconButton("chevron.right", "Forward", enabled: browser.canGoForward) { browser.webView.goForward() }
-                .keyboardShortcut("]", modifiers: .command)
-            iconButton(browser.loading ? "xmark" : "arrow.clockwise", browser.loading ? "Stop" : "Reload") {
-                if browser.loading { browser.webView.stopLoading() } else { browser.reload() }
-            }
-            .keyboardShortcut("r", modifiers: .command)
             VStack(alignment: .leading, spacing: 1) {
                 Text(a.title).font(Theme.font(13.5, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 Text([a.kindLabel, a.ownerName, a.version > 1 ? "v\(a.version)" : nil].compactMap { $0 }.joined(separator: " · "))
                     .font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(1)
             }
-            .padding(.leading, 8)
-            Spacer()
-            iconButton("magnifyingglass", "Find in page (⌘F)") {
-                showFind.toggle()
-                findFocused = showFind
-            }
-            .keyboardShortcut("f", modifiers: .command)
-            iconButton("square.and.arrow.down", "Save HTML…") { save() }
-                .keyboardShortcut("s", modifiers: .command)
-            // A browser can't send a remote server's bearer token (it would get a 401), so only for This Mac.
-            if !store.isRemote { iconButton("safari", "Open in Safari") { openInBrowser() } }
+            .frame(minWidth: 170, alignment: .leading)
+            .padding(.leading, 4)
+            Spacer(minLength: 12)
+            // What the AI suggests for this artifact (as many as fit; all of them in the ⋯ menu), then the menu with
+            // the generic browser controls.
+            ArtifactActionBar(artifact: a, quick: quick).layoutPriority(1)
+            moreMenu.fixedSize()
             Button("Done") { dismiss() }
                 .keyboardShortcut(.cancelAction)
                 .padding(.leading, 6)
+                .fixedSize()
         }
+        .task(id: "\(a.id)@\(a.version)") { await quick.load(a, store: store) }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+        .background { shortcuts }
+    }
+
+    /// Back, forward, reload, find, save and open in Safari.
+    private var moreMenu: some View {
+        Menu {
+            if let actions = quick.actions, !actions.isEmpty {
+                Section("Suggested") {
+                    ForEach(Array(actions.enumerated()), id: \.offset) { i, action in
+                        Button(action.label) { quick.run(i, browser.artifact, store: store) }.disabled(quick.sending != nil)
+                    }
+                }
+            }
+            Button { browser.webView.goBack() } label: { Label("Back", systemImage: "chevron.left") }
+                .disabled(!browser.canGoBack)
+            Button { browser.webView.goForward() } label: { Label("Forward", systemImage: "chevron.right") }
+                .disabled(!browser.canGoForward)
+            Button { reloadOrStop() } label: {
+                Label(browser.loading ? "Stop" : "Reload", systemImage: browser.loading ? "xmark" : "arrow.clockwise")
+            }
+            Divider()
+            Button { toggleFind() } label: { Label("Find in Page", systemImage: "magnifyingglass") }
+            Button { save() } label: { Label("Save HTML…", systemImage: "square.and.arrow.down") }
+            // A browser can't send a remote server's bearer token (it would get a 401), so only for This Mac.
+            if !store.isRemote { Button { openInBrowser() } label: { Label("Open in Safari", systemImage: "safari") } }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textStrong)
+                .frame(width: 28, height: 24).contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More: every suggested action, back, forward, reload, find, save, open in Safari")
+    }
+
+    /// The menu's keyboard shortcuts (⌘[ ⌘] ⌘R ⌘F ⌘S), which a closed menu doesn't handle: zero-size buttons behind the bar.
+    private var shortcuts: some View {
+        ZStack {
+            Button("") { browser.webView.goBack() }.keyboardShortcut("[", modifiers: .command).disabled(!browser.canGoBack)
+            Button("") { browser.webView.goForward() }.keyboardShortcut("]", modifiers: .command).disabled(!browser.canGoForward)
+            Button("") { reloadOrStop() }.keyboardShortcut("r", modifiers: .command)
+            Button("") { toggleFind() }.keyboardShortcut("f", modifiers: .command)
+            Button("") { save() }.keyboardShortcut("s", modifiers: .command)
+        }
+        .buttonStyle(.plain)
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    private func reloadOrStop() {
+        if browser.loading { browser.webView.stopLoading() } else { browser.reload() }
+    }
+
+    private func toggleFind() {
+        showFind.toggle()
+        findFocused = showFind
     }
 
     private var findBar: some View {
@@ -291,6 +341,94 @@ struct ArtifactViewer: View {
     static func fileName(_ title: String) -> String {
         let cleaned = title.components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>")).joined(separator: "-").trimmingCharacters(in: .whitespaces)
         return cleaned.isEmpty ? "artifact" : String(cleaned.prefix(80))
+    }
+}
+
+/// The viewer's quick actions for one artifact version: loaded once (`GET /artifact-actions/:id`), run by index. Shared by
+/// the bar and the ⋯ menu.
+@MainActor
+@Observable
+final class ArtifactQuickActions {
+    /// nil while loading; empty when there are none.
+    var actions: [ArtifactAction]?
+    var sending: Int?
+    var sent: Int?
+
+    func load(_ a: Artifact, store: AppStore) async {
+        actions = nil
+        sent = nil
+        actions = await store.artifactActions(a)
+    }
+
+    func run(_ i: Int, _ a: Artifact, store: AppStore) {
+        guard sending == nil, let list = actions, list.indices.contains(i) else { return }
+        let action = list[i]
+        sending = i
+        Task {
+            if await store.runArtifactAction(a, index: i, label: action.label) { sent = i }
+            sending = nil
+        }
+    }
+}
+
+/// The viewer's quick actions: the 2–4 buttons the publisher (or the server's model) suggested for this artifact, as
+/// many as fit the toolbar (the ⋯ menu lists every one). A tap sends the action's prompt to the artifact's owner
+/// (`POST /artifact-actions/:id`). A small spinner while they load, nothing at all when there are none.
+struct ArtifactActionBar: View {
+    @Environment(AppStore.self) private var store
+    var artifact: Artifact
+    var quick: ArtifactQuickActions
+
+    var body: some View {
+        if let actions = quick.actions {
+            // The longest prefix that fits, so the title and Done never get squeezed out.
+            ViewThatFits(in: .horizontal) {
+                ForEach((0...actions.count).reversed(), id: \.self) { n in
+                    HStack(spacing: 6) {
+                        ForEach(Array(actions.prefix(n).enumerated()), id: \.offset) { i, a in button(a, index: i) }
+                    }
+                }
+            }
+        } else {
+            Spinner(size: 10, color: Theme.textFaint).help("Suggesting actions…")
+        }
+    }
+
+    private func button(_ a: ArtifactAction, index i: Int) -> some View {
+        ArtifactActionButton(action: a, primary: i == 0, sending: quick.sending == i, sent: quick.sent == i) {
+            quick.run(i, artifact, store: store)
+        }
+        .disabled(quick.sending != nil)
+    }
+}
+
+/// One quick action, styled like the chat's decision buttons (`DecisionChoiceButton`): the first filled in the accent,
+/// the rest outlined. Its prompt is the tooltip.
+struct ArtifactActionButton: View {
+    var action: ArtifactAction
+    var primary: Bool
+    var sending: Bool
+    var sent: Bool
+    var run: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: run) {
+            HStack(spacing: 5) {
+                if sending { Spinner(size: 9, color: primary ? Color.white : Theme.textStrong) }
+                else if sent { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
+                Text(action.label).font(Theme.font(12.5, .medium)).lineLimit(1)
+            }
+            .foregroundStyle(primary ? Color.white : Theme.textStrong)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Capsule().fill(primary ? Theme.accent.opacity(hover ? 0.9 : 1) : (hover ? Theme.ink4 : Theme.ink2)))
+            .overlay(Capsule().strokeBorder(primary ? Color.clear : Theme.line))
+            .contentShape(Capsule())
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(action.prompt)
     }
 }
 

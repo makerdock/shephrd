@@ -46,22 +46,28 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
 
 /**
  * The routes a paired phone can use: read Workspaces, Sessions and plans, read and write the Workspace agent chat, and
- * open a Workspace on an existing repo under home (list the reopenable ones, open one; workspaces/open.ts checks the
+ * attach images to that chat (`/uploads`: an image file into the data dir, nothing else), open a Workspace on an existing repo under home (list the reopenable ones, open one; workspaces/open.ts checks the
  * path), read one Workspace's "Needs you" feed (the Mac's card; scoped to that Workspace's id, 404 for an unknown one),
- * list and view HTML artifacts (read-only), and read the agents' standups (the Overview page; read-only, each
+ * list and view HTML artifacts (read-only) and run one of an artifact's quick actions (by index), and read the agents' standups (the Overview page; read-only, each
  * Workspace's cards built from its own facts).
  * view the QA media on cards and in chat (`/api/media`, read-only: image and video files under the data dir or a
  * `/tmp/claude-*` scratch dir, and images under the Session worktree and screenshot roots), and decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
  * Register this device's APNs token and mute its pushes (`/lan/push`: answered here, about the calling device only).
  * Read and message a Session's own Lead agent (its chat, opened from the todo list), and read a closed one's transcript.
- * Nothing here merges, discards or spawns: the feed's Merge, Dismiss and Answer stay on the Mac. (An approved plan or a
- * finished ops task then closes the way any delivered Session does: reversibly, never with unsaved work.)
+ * Answer a Session's hook-captured prompt (`/prompts/:id/answer`: AskUserQuestion or a permission, by id, while it waits).
+ * Squash-merge a card's PR after an explicit confirm on the phone (`/attention/merge`: that card's PR only, gated like
+ * the Mac's). Nothing else here merges, and nothing discards or spawns: the feed's Dismiss, and answering a
+ * screen-parsed prompt, stay on the Mac. (An approved plan or a finished ops task then closes the way any delivered
+ * Session does: reversibly, never with unsaved work.)
  */
 export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/state'),
   route('GET', '/api/events'),
   route('GET', '/api/workspaces/:id/agent'),
   route('POST', '/api/workspaces/:id/agent/messages'),
+  // An image for the next message: raw bytes, png/jpeg/heic/webp only, 15 MB, rate-limited, stored under the data dir
+  // with its metadata removed (uploads/uploads.ts). It writes one new file there and nothing else.
+  route('POST', '/api/workspaces/:id/uploads'),
   route('GET', '/api/orchestrators/:id/plan'),
   // A Session's own chat (tapping a todo): its Lead's transcript and a message to it, scoped to a Session/Project tab's
   // Lead pane (session-chat.ts): no raw pane id, Worker, close or keys. A closed Session's transcript is read-only;
@@ -74,6 +80,10 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/artifacts'),
   route('GET', '/api/artifacts/:id'),
   subtree('GET', '/api/artifacts/:id'),
+  // An artifact's quick actions: read them, and run one by index. The body is `{index, version}`, never text: the
+  // server sends the action's own prompt to the artifact's owner, so the phone can only replay what the artifact offers.
+  route('GET', '/api/artifact-actions/:id'),
+  route('POST', '/api/artifact-actions/:id'),
   route('GET', '/api/lan/me'),
   route('GET', '/api/workspaces/known'),
   route('POST', '/api/workspaces'),
@@ -81,6 +91,13 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // A delivered plan/ops/answer card's decision (approve / request changes, done / retry, got it): recorded on its
   // request and passed to its Session, as a message would be. Nothing merges, discards or force-closes.
   route('POST', '/api/attention/outcome'),
+  // Answer a Session's AskUserQuestion or permission prompt that its hook is holding open (prompts/pending.ts): by id,
+  // only while that prompt is still waiting, as option numbers or text. It sends no keys and can't reach any other pane.
+  route('POST', '/api/prompts/:id/answer'),
+  // A Needs-you card's Merge, after the phone's explicit confirm tap: the same route the Mac's card uses (no second
+  // merge path). It merges only the card's own PR (`url` must match it), in the Workspace's repo, and only when it is
+  // open, not a draft, without conflicts and not failing checks (merge-gate.ts). Dismiss, close and discard stay on the Mac.
+  route('POST', '/api/attention/merge'),
   route('GET', '/api/standups'),
   // QA media on cards and inline in chat (read-only): only image/video files under the data dir or /tmp/claude-*, and images
   // under the Session worktree and screenshot roots (media.ts).

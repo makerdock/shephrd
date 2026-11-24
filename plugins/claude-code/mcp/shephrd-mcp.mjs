@@ -116,6 +116,10 @@ const REF = {
   required: ['kind', 'label'],
 };
 
+/** `suggestedActions` (server: `ARTIFACT_ACTIONS_HELP` in artifacts/routes.ts says the same). */
+const ACTIONS_HELP =
+  "Quick-action buttons for the viewer's bar: 2–4 `{label, prompt}` specific to this artifact, the next steps its reader would most likely want. label: 2–5 words, imperative, ≤ 40 characters (\"Ask to split T3\", \"Turn this into tickets\", \"Try a dark variant\"). prompt: what you are asked to do when the user taps it, in their voice, naming the specific item (≤ 600 characters). Tapping one sends its prompt to you (or the Workspace agent once your Session is gone), citing the artifact. For a plan, skip plain approve / request changes: its card already has them. Omit this and Shephrd suggests some itself.";
+
 const TOOLS = [
   {
     name: 'hierarchy',
@@ -209,6 +213,12 @@ const TOOLS = [
         link: { type: 'string', description: '`delivered`, ops: the result URL (TestFlight, deploy, run).' },
         details: { type: 'string', description: '`delivered`, ops: version, build number, what you verified.' },
         command: { type: 'string', description: '`delivered`, ops: the exact step or command the user must run, when the last step is theirs.' },
+        suggestedActions: {
+          type: 'array',
+          maxItems: 4,
+          description: '`delivered` with `path` or `content`: quick actions for the artifact Shephrd publishes for you. ' + ACTIONS_HELP,
+          items: { type: 'object', properties: { label: { type: 'string' }, prompt: { type: 'string' } }, required: ['label', 'prompt'] },
+        },
         media: {
           type: 'array',
           maxItems: 20,
@@ -265,7 +275,7 @@ const TOOLS = [
   {
     name: 'publish_artifact',
     description:
-      "Publish a self-contained HTML page (or Markdown, rendered to HTML) that the user opens in the Shephrd app's in-app browser on the Mac and iPhone: a rich report, a visual plan, a comparison, a mockup, a dashboard. It must render with no network: inline the CSS, JS and images (data: URIs), or publish a folder with an index.html and its files; external fetches, CDNs, web fonts and forms are blocked. Give `path` (an .html/.htm/.md file or a folder, inside your checkout) or `content`. Shephrd copies it, so it outlives your worktree. Returns its id (art-…): write the id in your reply and the app shows a chip that opens it. Republish with `id` to update it.",
+      "Publish a self-contained HTML page (or Markdown, rendered to HTML) that the user opens in the Shephrd app's in-app browser on the Mac and iPhone: a rich report, a visual plan, a comparison, a mockup, a dashboard. It must render with no network: inline the CSS, JS and images (data: URIs), or publish a folder with an index.html and its files; external fetches, CDNs, web fonts and forms are blocked. Give `path` (an .html/.htm/.md file or a folder, inside your checkout) or `content`. Shephrd copies it, so it outlives your worktree. Returns its id (art-…): write the id in your reply and the app shows a chip that opens it. Republish with `id` to update it. Pass `suggestedActions` too: the viewer shows them as quick-action buttons.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -276,6 +286,12 @@ const TOOLS = [
         kind: { type: 'string', enum: ['report', 'plan', 'mockup', 'dashboard', 'comparison', 'other'], description: 'Default report.' },
         summary: { type: 'string', description: 'One line.' },
         id: { type: 'string', description: 'Republish over this artifact of yours (art-…).' },
+        suggestedActions: {
+          type: 'array',
+          maxItems: 4,
+          description: ACTIONS_HELP,
+          items: { type: 'object', properties: { label: { type: 'string' }, prompt: { type: 'string' } }, required: ['label', 'prompt'] },
+        },
       },
       required: ['title'],
     },

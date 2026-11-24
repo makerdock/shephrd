@@ -49,10 +49,13 @@ struct NeedsYouCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text(Fmt.agoLong(item.at)).font(Theme.font(12)).foregroundStyle(Theme.textFaint)
                 if let d = item.delivery { outcomeBadge(d) }
-                if let group = item.group, group.count > 1 {
+                if let prompt = item.prompt {
+                    // A hook-captured prompt: its question or permission, answered here (PendingPromptView.swift).
+                    PendingPromptView(prompt: prompt)
+                } else if let group = item.group, group.count > 1 {
                     AnswerGroupList(item: item, entries: group)
                 } else if !summary.isEmpty {
-                    Button { store.replyTo[item.workspaceId] = item } label: {
+                    Button { store.startReply(to: item) } label: {
                         Text(summary).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
                             .multilineTextAlignment(.leading)
                             .lineLimit(item.kind == .answer ? 16 : (snapshot ? 6 : 8))
@@ -66,7 +69,7 @@ struct NeedsYouCard: View {
                 if let pr = item.pr { PRMiniCard(pr: pr) }
                 if let media = item.media, !media.isEmpty { MediaStrip(media: media) }
                 if let d = item.delivery { OutcomeDetail(delivery: d) }
-                if !item.options.isEmpty && (item.kind == .approval || item.kind == .blocked) {
+                if item.prompt == nil, !item.options.isEmpty && (item.kind == .approval || item.kind == .blocked) {
                     options
                 }
             }
@@ -75,12 +78,22 @@ struct NeedsYouCard: View {
         }
         .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Color(hex: 0x1E1E21)))
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.line))
-        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+        // A notification click landed on this card (`AppStore.needsYouFocus`): outlined for a moment.
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.accent, lineWidth: 2).opacity(focused ? 1 : 0))
+        .shadow(color: focused ? Theme.accent.opacity(0.45) : .black.opacity(0.25), radius: focused ? 14 : 10, y: 4)
+        .animation(.easeOut(duration: 0.35), value: focused)
     }
+
+    private var focused: Bool { store.needsYouFocus?.cardId == item.id }
 
     /// A `blocked` item's title is "<tab name>: <question>": show the question, the tab goes in the header.
     /// An outcome card's title is "<Review plan|Needs you to act|…>: <Session>": the badge says the first half.
     private var displayTitle: String {
+        // A hook-captured prompt: who is asking; the question itself is in the prompt block below.
+        if let p = item.prompt {
+            let name = item.orchestratorId.flatMap(store.orchestrator).map(\.displayName) ?? "A Session"
+            return p.kind == .permission ? "\(name) needs your permission" : "\(name) is asking you"
+        }
         // A chat answer's title is the user's question as is.
         if item.delivery != nil, item.chat == nil, let r = item.title.range(of: ": ") { return String(item.title[r.upperBound...]) }
         return item.kind == .blocked ? store.question(of: item) : item.title
@@ -138,7 +151,7 @@ struct NeedsYouCard: View {
                     .frame(width: 22, height: 22)
             } else {
             Menu {
-                Button("Reply") { store.replyTo[item.workspaceId] = item }
+                Button("Reply") { store.startReply(to: item) }
                 if item.orchestratorId != nil { Button("Open its tab") { store.openAttention(item) } }
                 if let url = item.pr?.url, let u = URL(string: url) { Button("Open the pull request") { NSWorkspace.shared.open(u) } }
                 Divider()
@@ -210,8 +223,18 @@ struct NeedsYouCard: View {
 
     @ViewBuilder private var footer: some View {
         if item.delivery != nil {
-            OutcomeActions(item: item, noting: outcomeNoting, note: outcomeNoting == nil ? "" : "Make alerts re-arm after they fire, and leave push out of v1: email only.")
-                .padding(.horizontal, 14).padding(.bottom, 14)
+            VStack(alignment: .leading, spacing: 10) {
+                // An answer whose refs name a PR: Merge sits above its decisions.
+                if item.pr != nil {
+                    MergeErrorLine(item: item)
+                    HStack {
+                        Spacer()
+                        CardMergeSlot(item: item, armed: $mergeArmed)
+                    }
+                }
+                OutcomeActions(item: item, noting: outcomeNoting, note: outcomeNoting == nil ? "" : "Make alerts re-arm after they fire, and leave push out of v1: email only.")
+            }
+            .padding(.horizontal, 14).padding(.bottom, 14)
         } else {
             prFooter
         }
@@ -231,12 +254,10 @@ struct NeedsYouCard: View {
                 }
                 Spacer()
                 if !mergeArmed { DismissSplitButton(item: item) }
-                if item.kind == .pr, item.actions.contains("merge") {
-                    MergeControl(item: item, label: item.pr?.number.map { "#\($0)" } ?? "this PR",
-                                 detail: [item.pr.map { "\($0.repo ?? "")#\($0.number.map(String.init) ?? "")" }, item.pr?.title ?? item.title]
-                                     .compactMap { $0 }.joined(separator: " · "),
-                                 armed: $mergeArmed)
-                } else if item.kind == .done || (item.kind == .pr && item.actions.contains("open")) {
+                // Any card with a PR: Merge (two taps), or why not as a muted chip.
+                if item.pr != nil { CardMergeSlot(item: item, armed: $mergeArmed) }
+                if item.pr == nil || !(item.canMerge || store.mergeProgress[AppStore.mergeKey(item)] != nil),
+                   item.kind == .done || (item.kind == .pr && item.actions.contains("open")) {
                     Button { store.openAttention(item) } label: {
                         Text("Open").font(Theme.font(13, .semibold)).foregroundStyle(Theme.page)
                             .padding(.horizontal, 16).padding(.vertical, 7)

@@ -2,7 +2,8 @@
 // Serves fixtures/*.json on 127.0.0.1:4877 over plain HTTP. Any Bearer token is accepted; any pairing code works.
 // Never touches the real server (4848/4849) or any Shephrd data dir.
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -87,6 +88,20 @@ function fakeReply(wsId, text) {
   }, 2500);
 }
 
+// Chat attachments (`POST /api/workspaces/:id/uploads`, server/src/uploads/uploads.ts): the raw bytes are stored as is
+// (the real server also converts HEIC and strips metadata) under a /tmp/claude-* dir, so `/api/media` serves them back.
+// UPLOAD_DELAY_MS slows each upload down (to see the progress ring); UPLOAD_FAIL=n fails every n-th upload with a 500
+// (to see retry).
+const UPLOADS = '/tmp/claude-shephrd-fixture/uploads';
+const UPLOAD_DELAY_MS = Number(process.env.UPLOAD_DELAY_MS ?? 0);
+const UPLOAD_FAIL = Number(process.env.UPLOAD_FAIL ?? 0);
+let uploadCount = 0;
+async function readRaw(req) {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  return Buffer.concat(chunks);
+}
+
 // ---- routes ----
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://${HOST}:${PORT}`);
@@ -127,9 +142,28 @@ const server = createServer(async (req, res) => {
     const id = decodeURIComponent(r[1]);
     const body = await readBody(req);
     if (!agents[id]) return json(res, 404, { error: 'No such workspace' });
-    if (!body || typeof body.text !== 'string' || !body.text.trim()) return json(res, 400, { error: 'text is required' });
-    fakeReply(id, body.text.trim());
+    const attachments = Array.isArray(body?.attachments) ? body.attachments : [];
+    if (attachments.some((p) => typeof p !== 'string' || !p.startsWith(`${UPLOADS}/${id}/`) || p.includes('..'))) return json(res, 400, { error: 'no such upload' });
+    const text = typeof body?.text === 'string' ? body.text.trim() : '';
+    if (!text && !attachments.length) return json(res, 400, { error: 'text is required' });
+    // As the real server's `withAttachments`: the text, a blank line, then each path on its own line.
+    fakeReply(id, [text, attachments.join('\n')].filter(Boolean).join('\n\n'));
     return json(res, 200, { ok: true });
+  }
+  if (m === 'POST' && (r = path.match(/^\/api\/workspaces\/([^/]+)\/uploads$/))) {
+    const id = decodeURIComponent(r[1]);
+    if (!agents[id]) return json(res, 404, { error: 'Workspace not found' });
+    const type = (req.headers['content-type'] ?? '').split(';')[0].trim();
+    const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/heic': 'jpg', 'image/webp': 'png' }[type];
+    if (!ext) return json(res, 415, { error: 'Content-Type must be one of image/png, image/jpeg, image/heic, image/webp' });
+    const bytes = await readRaw(req);
+    if (bytes.length > 15 * 1024 * 1024) return json(res, 413, { error: 'over 15 MB' });
+    if (UPLOAD_DELAY_MS) await new Promise((r) => setTimeout(r, UPLOAD_DELAY_MS));
+    if (UPLOAD_FAIL && ++uploadCount % UPLOAD_FAIL === 0) return json(res, 500, { error: 'fixture: failed on purpose (UPLOAD_FAIL)' });
+    mkdirSync(`${UPLOADS}/${id}`, { recursive: true });
+    const file = `${UPLOADS}/${id}/${randomBytes(8).toString('hex')}.${ext}`;
+    writeFileSync(file, bytes);
+    return json(res, 200, { id: file.split('/').pop().split('.')[0], path: file, url: `/api/media?path=${encodeURIComponent(file)}`, contentType: ext === 'png' ? 'image/png' : 'image/jpeg', bytes: bytes.length, width: null, height: null });
   }
   if (m === 'GET' && (r = path.match(/^\/api\/orchestrators\/([^/]+)\/plan$/))) {
     const o = findOrch(decodeURIComponent(r[1]));
@@ -149,6 +183,21 @@ const server = createServer(async (req, res) => {
   // The Overview's feeds (fixtures/overview.json): "Needs you" per Workspace, standups, artifacts.
   if (m === 'GET' && (r = path.match(/^\/api\/workspaces\/([^/]+)\/attention$/))) {
     return json(res, 200, overview.attention[decodeURIComponent(r[1])] ?? []);
+  }
+  // A card's Merge (the real route: server/src/workspace-agent/routes.ts). Refuses a blocked PR or a different `url`, like the
+  // real one; a PR whose title has "fail merge" in it fails, so the inline error can be shot. A merged card leaves the feed.
+  if (m === 'POST' && path === '/api/attention/merge') {
+    const body = await readBody(req);
+    const ws = Object.keys(overview.attention).find((k) => overview.attention[k].some((i) => i.id === body?.id));
+    const item = ws ? overview.attention[ws].find((i) => i.id === body.id) : null;
+    if (!item?.pr) return json(res, 400, { error: 'not a PR item' });
+    if (body.url && body.url !== item.pr.url) return json(res, 400, { error: `That card's PR is ${item.pr.url}, not ${body.url}.` });
+    if (item.mergeBlocker) return json(res, 400, { error: `It can't be merged: ${item.mergeBlocker}.` });
+    await new Promise((ok) => setTimeout(ok, 1500));
+    if (/fail merge/i.test(item.pr.title)) return json(res, 400, { error: 'Pull request is not mergeable: the base branch policy requires a review.' });
+    overview.attention[ws] = overview.attention[ws].filter((i) => i.id !== item.id);
+    broadcast({ type: 'attention', workspaceId: ws, items: overview.attention[ws] });
+    return json(res, 200, { ok: true, output: `Merged ${item.pr.url}` });
   }
   if (m === 'GET' && path === '/api/standups') return json(res, 200, overview.standups);
   if (m === 'GET' && path === '/api/artifacts') return json(res, 200, overview.artifacts[url.searchParams.get('workspace')] ?? []);

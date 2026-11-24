@@ -127,7 +127,8 @@ struct ReportRow: View {
     @State private var open = false
 
     var body: some View {
-        let parsed = Self.parse(message.text)
+        // The server's parse (`ChatMessage.notice`, shared with the iPhone); the local one for the demo data.
+        let parsed = message.notice.map(Self.parsed) ?? Self.parse(message.text)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("↳").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
@@ -152,6 +153,10 @@ struct ReportRow: View {
     }
 
     struct Parsed { var name: String?; var tabId: String?; var summary: String; var rest: String }
+
+    static func parsed(_ n: ChatNotice) -> Parsed {
+        Parsed(name: n.name, tabId: n.tabId, summary: n.summary, rest: n.body)
+    }
 
     static let pattern = try! NSRegularExpression(pattern: #"^\[report\]\s*(?:Session|Project)\s+"([^"]+)"\s*\(([^,)]+)(?:,[^)]*)?\)\s*(.*)$"#, options: [.dotMatchesLineSeparators])
 
@@ -182,7 +187,8 @@ struct ReminderRow: View {
     @State private var open = false
 
     var body: some View {
-        let parsed = Self.parse(message.text)
+        // The server's parse (`ChatMessage.notice`, shared with the iPhone); the local one for the demo data.
+        let parsed = message.notice.map(Self.parsed) ?? Self.parse(message.text)
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Image(systemName: "bell.fill").font(.system(size: 10.5)).foregroundStyle(Theme.accent)
@@ -217,6 +223,13 @@ struct ReminderRow: View {
     }
 
     struct Parsed { var title: String; var summary: String; var rest: String; var sessionName: String?; var sessionId: String? }
+
+    /// From the server's notice: the lines after the first are `rest`, as `parse` does.
+    static func parsed(_ n: ChatNotice) -> Parsed {
+        let lines = n.body.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        let rest = lines.count > 1 ? lines[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        return Parsed(title: n.title ?? "Reminder", summary: n.summary, rest: rest, sessionName: n.name, sessionId: n.tabId)
+    }
 
     static let about = try! NSRegularExpression(pattern: #"\s*\(about\s+"([^"]+)"\s*\[([^\]]+)\]\)"#)
 

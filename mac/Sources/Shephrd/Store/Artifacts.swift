@@ -63,6 +63,29 @@ extension AppStore {
         }
     }
 
+    /// The quick actions for the viewer's bar (`GET /artifact-actions/:id`): the publisher's, or ones the server generates
+    /// once per version (the first call can take a few seconds). Empty on any failure: the bar then shows none.
+    func artifactActions(_ a: Artifact) async -> [ArtifactAction] {
+        if demo { return a.suggestedActions ?? [] }
+        let r = try? await api.send(ArtifactActions.self, "GET", "artifact-actions/\(a.id)", timeout: APIClient.slowTimeout)
+        return r?.version == a.version ? r?.actions ?? [] : []
+    }
+
+    /// Runs action `index` (`POST /artifact-actions/:id`): the server sends its prompt to the artifact's owner, the
+    /// publishing Session or the Workspace agent. Returns whether it went; the toast says where.
+    func runArtifactAction(_ a: Artifact, index: Int, label: String) async -> Bool {
+        if demo { toast = "Sent “\(label)” (demo)"; return true }
+        do {
+            let r = try await api.send(RunArtifactActionResult.self, "POST", "artifact-actions/\(a.id)",
+                                       body: RunArtifactActionRequest(index: index, version: a.version))
+            toast = "Sent “\(label)” to \(r.name)"
+            return true
+        } catch {
+            report(error)
+            return false
+        }
+    }
+
     /// The artifact's page on the local server, for "Open in Browser" (served there under the same CSP and sandbox).
     /// Nil on a remote server: a browser can't send its token.
     func artifactBrowserURL(_ a: Artifact) -> URL? {

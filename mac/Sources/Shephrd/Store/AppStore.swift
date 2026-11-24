@@ -61,6 +61,9 @@ final class AppStore {
     var prompts: [String: PanePrompt] = [:]
     /// Panes whose prompt answer is in flight (the card shows a spinner).
     var answering: Set<String> = []
+    /// Hook-captured prompts (`PendingPrompt`) being answered, and those answered here, hidden until the state drops them.
+    var answeringPrompts: Set<String> = []
+    var answeredPrompts: Set<String> = []
     @ObservationIgnored var answeredAt: [String: Date] = [:]
     var workers: [String: [WorkerContent]] = [:]
     /// Live PR status by URL (`GET /prs`, and every `attention` list's PRs): the chat's PR cards and chip popovers.
@@ -110,8 +113,8 @@ final class AppStore {
     var optimisticHidden: [String: Date] = [:]
     /// Per Workspace: the request ledger (`GET /requests`).
     var requests: [String: [RequestRecord]] = [:]
-    /// Per Workspace: the Needs-you item the composer is replying to.
-    var replyTo: [String: AttentionItem] = [:]
+    /// Per chat pane: the message or Needs-you item the composer is replying to (`startReply`, ReplyViews.swift).
+    var replyDrafts: [String: ReplyDraft] = [:]
     /// Per chat pane: the message a chat card's "Show in chat" asked to scroll to (`ChatCardViews.swift`).
     var chatFocus: [String: ChatFocus] = [:]
     /// A choice picked under a chat message, by decision request id, until the server's copy shows it (`DecisionButtons`).
@@ -122,6 +125,9 @@ final class AppStore {
     var composerPrefill: [String: String] = [:]
     /// Bumped to scroll the Needs-you column into view (the header's "K need you").
     var focusNeedsYou = 0
+    /// A notification click's landing (`Notifications.swift`): that Workspace's right column opens and scrolls to Needs
+    /// you, and the card is outlined. Cleared after a moment, so a later visit to the tab doesn't do it again.
+    var needsYouFocus: NeedsYouFocus?
     /// The tab close sheet (× / ⌘W on an active tab; `TabClose.swift`).
     var tabClose: TabCloseRequest?
     /// Per Workspace: the agents' standups for the Overview page (`GET /standups`, then `standups` events; `OverviewStore.swift`).
@@ -697,10 +703,14 @@ final class AppStore {
     }
 
     /// Sends `text` to `paneId` as a prompt (typed + Enter). Shows it right away as a pending bubble in `showIn`.
+    /// A reply (`ReplyDraft.wireText`, or a decision card's `Re:` quick reply) goes with its header (docs/API.md
+    /// "Replies"); the bubble shows the quote and your words, which is what the server's echo carries.
     func send(_ text: String, to paneId: String, showIn chatPane: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let msg = ChatMessage(id: "local-\(UUID().uuidString)", role: .user, text: trimmed, ts: Date().timeIntervalSince1970 * 1000)
+        let reply = ReplyRef.parse(trimmed)
+        let msg = ChatMessage(id: "local-\(UUID().uuidString)", role: .user, text: reply?.text ?? trimmed,
+                              ts: Date().timeIntervalSince1970 * 1000, replyTo: reply?.ref)
         pending[chatPane, default: []].append(msg)
         // Talking to an archived Workspace's agent brings the Workspace back.
         if let ws = workspaces.first(where: { isArchived($0) && AppStore.agentPane($0.id) == paneId }) {
@@ -1052,7 +1062,10 @@ extension AppStore {
         dismissedAttention = []
         optimisticHidden = [:]
         requests = [:]
-        replyTo = [:]
+        replyDrafts = [:]
+        answeredPrompts = []
+        answeringPrompts = []
+        needsYouFocus = nil
         chatFocus = [:]
         answeringApproval = []
         composerPrefill = [:]

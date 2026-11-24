@@ -4,10 +4,12 @@ import type { Agent, AgentStatus, AttentionItem, AttentionMedia, AttentionPr, Ch
 import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
 import type { PromptParser } from '../prompts/parse.ts';
+import { promptCard } from '../prompts/pending.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
-import { anchorMessage, answerItem, decisionItem, pendingChat } from './chat-cards.ts';
+import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
+import { gateMerge, mergeBlocker, mergeChoice, pickCardPr, prRefUrls } from './merge-gate.ts';
 import { asksUser, markDone, phaseOf, showsCards, stillRunning } from './phase.ts';
 import { closeSession, sendToSession, unsaved } from './sessions.ts';
 import { applyDecision, autoCloseReason, awaitingUser, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
@@ -396,19 +398,52 @@ export class Attention {
     return false;
   }
 
-  /** Merge a PR item's PR with `gh pr merge` (method from SHEPHRD_MERGE_METHOD: squash by default). You clicked Merge. */
-  async merge(id: string): Promise<string> {
+  /**
+   * Merge a card's PR with `gh pr merge` (method from SHEPHRD_MERGE_METHOD: squash by default). You clicked Merge and
+   * confirmed it, on the Mac or a paired phone. Any card with a PR (`AttentionItem.pr`): a PR card, a Session's blocked
+   * or done card, a chat decision or answer that names one. `url`, when sent, must be the card's PR, so a confirm
+   * never merges a different PR than the one it showed. The PR is re-read first and refused when it can't be merged
+   * (`mergeBlocker`). Afterwards a chat card resolves itself (an answer is acknowledged, a decision is answered with its
+   * merge choice), and the Workspace agent hears about it; a PR, done or blocked card goes on the next rebuild, and the
+   * Session auto-closes as any merged one does.
+   */
+  async merge(id: string, url?: string | null): Promise<string> {
     const item = [...this.items.values()].flat().find((i) => i.id === id);
     if (!item?.pr) throw new Error('not a PR item');
+    const prUrl = item.pr.url;
+    if (url && url !== prUrl) throw new Error(`That card's PR is ${prUrl}, not ${url}.`);
     const ws = [...this.items.entries()].find(([, list]) => list.includes(item))?.[0];
     const root = this.fleet.state.workspaces.find((w) => w.id === ws)?.root ?? null;
     const scope = await workspaceRepos(root);
-    if (!prInScope(item.pr.url, scope)) throw new Error(foreignReason(item.pr.url, scope));
+    if (!prInScope(prUrl, scope)) throw new Error(foreignReason(prUrl, scope));
+    prCache.delete(prUrl);
+    const pr = await prInfo(prUrl);
+    if (!pr) throw new Error('gh could not read that PR.');
+    if (pr.state === 'merged') {
+      this.resolveMerged(item, pr);
+      return 'already merged';
+    }
+    const blocker = mergeBlocker(pr);
+    if (blocker) throw new Error(`It can't be merged: ${blocker}.`);
     const method = process.env.SHEPHRD_MERGE_METHOD ?? 'squash';
-    const { stdout, stderr } = await run('gh', ['pr', 'merge', item.pr.url, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
-    prCache.delete(item.pr.url);
-    this.soon();
+    const { stdout, stderr } = await run('gh', ['pr', 'merge', prUrl, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
+    prCache.delete(prUrl);
+    this.resolveMerged(item, pr);
     return (stdout || stderr).trim();
+  }
+
+  /** A chat card whose PR was just merged from it: acknowledge the answer, or answer the decision with its merge choice. */
+  private resolveMerged(item: AttentionItem, pr: AttentionPr) {
+    const r = item.chat && item.requestId ? getRequest(item.requestId) : null;
+    if (r?.chat && pendingChat(r)) {
+      if (r.chat.kind === 'answer') applyDecision(r, 'acknowledge', null);
+      else resolveDecision(r, mergeChoice(r.chat.choices));
+      saveRequest(r);
+      this.emit({ type: 'request', request: r });
+      const ref = `${pr.repo ?? ''}#${pr.number ?? ''}`;
+      this.agents.get(r.workspaceId).report(`The user merged ${ref} (${pr.url}) from the Needs-you card "${r.chat.question}". That card is resolved.`);
+    }
+    this.soon();
   }
 
   /**
@@ -546,7 +581,8 @@ export class Attention {
   }
 
   private fingerprint(i: AttentionItem): string {
-    return i.pr ? `${i.pr.state}:${i.pr.checks}:${i.pr.additions}:${i.pr.deletions}` : `${i.summary.length}:${i.summary.slice(0, 60)}`;
+    // A chat card keys on its text, not its PR: a dismissed decision doesn't come back because a check finished.
+    return i.pr && !i.chat ? `${i.pr.state}:${i.pr.checks}:${i.pr.additions}:${i.pr.deletions}` : `${i.summary.length}:${i.summary.slice(0, 60)}`;
   }
 
   private dismissed(i: AttentionItem): boolean {
@@ -594,6 +630,12 @@ export class Attention {
       for (const o of ws.orchestrators) {
         if (!o.needsYou) continue;
         const lead = o.agents[0];
+        // A prompt the plugin's hooks captured (prompts/pending.ts): its own card, answered without touching the screen.
+        const card = promptCard(ws.id, o);
+        if (card) {
+          items.push(card);
+          continue;
+        }
         const blockedPane = lead?.status === 'blocked' ? lead.paneId : (o.spawned.find((w) => w.status === 'blocked')?.paneId ?? null);
         if (!blockedPane) continue;
         const parsed = this.fleet.channel(blockedPane) ? await this.prompts.prompt(blockedPane).catch(() => null) : null;
@@ -682,7 +724,17 @@ export class Attention {
         });
       }
 
-      items.push(...(await this.chatCards(ws.id, ws.orchestrators)));
+      const chat = await this.chatCards(ws.id, ws.orchestrators);
+      // A decision or answer that names a PR in this Workspace's repo carries it, so the card can offer Merge.
+      for (const item of chat) {
+        const named = prRefUrls(item.chat?.refs);
+        if (!named.length) continue;
+        const scope = await workspaceRepos(ws.root);
+        const urls = named.filter((u) => prInScope(u, scope));
+        if (!urls.length) continue;
+        item.pr = pickCardPr((await Promise.all(urls.map((u) => prInfo(u)))).filter((p): p is AttentionPr => !!p));
+      }
+      items.push(...chat);
 
       const done = db.prepare(`SELECT json FROM attention_done WHERE workspace_id = ?`).all(ws.id) as { json: string }[];
       for (const row of done) {
@@ -714,6 +766,8 @@ export class Attention {
       }
 
       for (const item of items) {
+        // Every card with a PR: Merge when it can be merged, else the reason (merge-gate.ts).
+        gateMerge(item);
         const media = this.mediaFor(item, ws.orchestrators);
         if (media.length) item.media = media;
       }

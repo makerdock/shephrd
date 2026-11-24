@@ -30,6 +30,12 @@ final class MobileStore {
     private(set) var terminals: [String: String] = [:]
     /// Which open Session chat (`ChatTarget.key`) a pane's `messages` events go to: its Lead pane, from `SessionChat`.
     @ObservationIgnored private var sessionPanes: [String: String] = [:]
+    /// A pending message's quote, by chat (`ChatTarget.key`) and its text (the words after the reply header), so its bubble shows it.
+    private(set) var sendingQuotes: [String: [String: ReplyRef]] = [:]
+    /// Per chat (`ChatTarget.key`; a Workspace agent's is its Workspace id): the message or Needs-you card the composer is replying to (swipe or long-press → Reply).
+    var replyDrafts: [String: ReplyDraft] = [:]
+    /// A message is being swiped to reply: the project pager holds still so the swipe doesn't change project.
+    var swipingMessage = false
     /// HTML artifacts by Workspace id, newest first (`GET /api/artifacts`, then `artifact` events).
     private(set) var artifacts: [String: [Artifact]] = [:]
     /// The artifact open in the viewer.
@@ -42,10 +48,18 @@ final class MobileStore {
     /// Where the inbox asked to go: the project page switches to `mode` and the Todo list scrolls to the Session. Cleared
     /// by whichever view acts on it.
     var focus: InboxFocus?
+    /// A tapped notification's card (`openCard`, Push.swift): `ProjectsHome` opens the Overview with its Needs-you deck
+    /// on that card, then clears it.
+    var cardFocus: CardFocus?
     /// Text the inbox's Reply wants in a project's composer ("@Session "), taken (and cleared) by `ChatView`.
     var replySeed: [String: String] = [:]
     /// A choice picked under a chat message, by decision request id, until the server's copy of the message shows it.
     private(set) var decisionPicks: [String: String] = [:]
+    /// Hook-held prompts (`PendingPrompt`) being answered, and those answered here, hidden until the state drops them.
+    private(set) var answeringPrompts: Set<String> = []
+    private(set) var answeredPrompts: Set<String> = []
+    /// A card's Merge after its confirm tap, by PR URL (a PR can be on more than one card): merging, merged, or the error.
+    private(set) var merges: [String: CardMerge] = [:]
     /// The agents' standups by Workspace id (the Overview page: `GET /api/standups`, then `standups` events).
     private(set) var standups: [String: [Standup]] = [:]
     /// A `GET /api/standups` is in flight.
@@ -139,6 +153,10 @@ final class MobileStore {
         loadingOlder = []
         agents = [:]
         sending = [:]
+        sendingQuotes = [:]
+        answeringPrompts = []
+        answeredPrompts = []
+        merges = [:]
         terminals = [:]
         sessionPanes = [:]
         decisionPicks = [:]
@@ -147,7 +165,9 @@ final class MobileStore {
         standups = [:]
         loadingStandups = false
         focus = nil
+        cardFocus = nil
         replySeed = [:]
+        replyDrafts = [:]
         artifacts = [:]
         viewingArtifact = nil
         push = nil
@@ -282,8 +302,9 @@ final class MobileStore {
         for m in incoming {
             if let i = list.firstIndex(where: { $0.id == m.id }) { list[i] = m } else { list.append(m) }
             if m.role == .user, var pending = sending[workspaceId], let i = pending.firstIndex(where: { m.text.contains($0) }) {
-                pending.remove(at: i)
+                let echoed = pending.remove(at: i)
                 sending[workspaceId] = pending
+                if !pending.contains(echoed) { sendingQuotes[workspaceId]?[echoed] = nil }
             }
         }
         list.sort { $0.ts < $1.ts }
@@ -336,10 +357,76 @@ final class MobileStore {
         }
     }
 
+    /// Answers a Session's hook-held AskUserQuestion or permission prompt (`POST /api/prompts/:id/answer`, the one
+    /// prompt route on the LAN: by id, only while it waits, no keys). Its card leaves the inbox at once. Returns the error
+    /// to show, or nil; a 409 (answered in the terminal, timed out) also hides it.
+    func answerPrompt(_ prompt: PendingPrompt, _ answer: PendingPromptAnswer) async -> String? {
+        guard let client else { return "Not connected to your Mac." }
+        answeringPrompts.insert(prompt.id)
+        defer { answeringPrompts.remove(prompt.id) }
+        do {
+            try await client.answerPrompt(id: prompt.id, answer: answer)
+        } catch LanClient.Failure.http(409, _) {
+            hidePrompt(prompt)
+            return "It's no longer waiting: it was answered in the terminal or timed out."
+        } catch {
+            return error.localizedDescription
+        }
+        hidePrompt(prompt)
+        return nil
+    }
+
+    private func hidePrompt(_ prompt: PendingPrompt) {
+        answeredPrompts.insert(prompt.id)
+        for ws in attention.keys { attention[ws]?.removeAll { $0.prompt?.id == prompt.id } }
+    }
+
+    /// The prompt a Session is waiting on, unless it was just answered here.
+    func pendingPrompt(of o: Orchestrator) -> PendingPrompt? {
+        guard let p = o.pendingPrompt, !answeredPrompts.contains(p.id) else { return nil }
+        return p
+    }
+
+    /// A card's Merge, after the explicit confirm tap (`POST /api/attention/merge`, on the LAN allowlist; the Mac checks
+    /// the PR again and refuses one it can't merge). On success the card shows ✓ briefly, then the feed is re-read: the
+    /// server has resolved it (and the Session closes itself as any merged one does). On failure the error stays on the card.
+    func merge(_ item: AttentionItem) async {
+        guard let url = item.pr?.url, merges[url] != .merging else { return }
+        guard let client else { merges[url] = .failed("Not connected to your Mac."); return }
+        merges[url] = .merging
+        do {
+            try await client.mergeAttention(id: item.id, url: url)
+            merges[url] = .merged
+            try? await Task.sleep(for: .seconds(1.5))
+            if let items = try? await client.attention(item.workspaceId) { attention[item.workspaceId] = items }
+        } catch LanClient.Failure.http(_, let message) {
+            merges[url] = .failed(message)
+        } catch {
+            merges[url] = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Clears a failed merge so the card offers Merge again.
+    func clearMerge(_ item: AttentionItem) {
+        if let url = item.pr?.url, case .failed? = merges[url] { merges[url] = nil }
+    }
+
     /// Opens an artifact by id in the viewer, reading its Workspace's list first when it isn't loaded.
     func openArtifact(_ id: String, workspaceId: String) async {
         if artifact(id) == nil { await loadArtifacts(workspaceId) }
         if let a = artifact(id) { viewingArtifact = a } else { error = "No artifact \(id)" }
+    }
+
+    /// The viewer's quick actions for an artifact's current version; empty on any failure (the bar then shows none).
+    func artifactActions(_ a: Artifact) async -> [ArtifactAction] {
+        guard let client, let r = try? await client.artifactActions(a.id), r.version == a.version else { return [] }
+        return r.actions
+    }
+
+    /// Runs one of them. Returns who got it ("Speed plan", "Workspace agent"), or throws with the Mac's reason.
+    func runArtifactAction(_ a: Artifact, index: Int) async throws -> String {
+        guard let client else { throw LanClient.Failure.http(0, "Not connected to your Mac.") }
+        return try await client.runArtifactAction(a.id, index: index, version: a.version).name
     }
 
     /// A decision card's quick reply: sent to the Workspace agent as a chat message tagged with the card, and the card
@@ -364,9 +451,18 @@ final class MobileStore {
     }
 
     /// Reply: go to the project's Chat with the Session mentioned in the composer; the Workspace agent passes it on.
+    /// The card is quoted above the composer and sent in the `Re:` format (the phone has no Session chat: a Session's
+    /// card goes to it through the Workspace agent, which is all the LAN allowlist lets the phone type into).
     func reply(to item: AttentionItem) {
-        if let name = sessionName(item) { replySeed[item.workspaceId] = "@\(name) " }
+        let name = sessionName(item)
+        if let name { replySeed[item.workspaceId] = "@\(name) " }
+        replyDrafts[item.workspaceId] = ReplyDraft(item: item, toWorkspaceAgent: true, author: name ?? "Needs you")
         focus = InboxFocus(workspaceId: item.workspaceId, orchestratorId: nil, mode: .chat)
+    }
+
+    /// Reply to a message in a chat (`ChatTarget.key`): the quote goes above that chat's composer.
+    func startReply(to message: ChatMessage, in key: String, author: String) {
+        replyDrafts[key] = ReplyDraft(message: message, author: author)
     }
 
     func takeReplySeed(_ workspaceId: String) -> String? {
@@ -537,23 +633,34 @@ final class MobileStore {
     }
 
     /// Sends from a chat's composer: to the Workspace agent, or straight to a live Session's Lead. A closed one has none.
-    func send(_ target: ChatTarget, text: String) async {
+    /// `attachments` are uploaded images' Mac paths (the Session's Workspace's uploads, for a Session). False when it
+    /// failed, so the composer can give the text and images back.
+    @discardableResult
+    func send(_ target: ChatTarget, text: String, attachments: [String] = []) async -> Bool {
         switch target {
         case .workspaceAgent(let ws):
-            await send(ws, text: text)
+            return await send(ws, text: text, attachments: attachments)
         case .session(let tabId):
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let client, !text.isEmpty else { return }
-            sending[target.key, default: []].append(text)
+            guard let client, !text.isEmpty || !attachments.isEmpty else { return false }
+            // What the Lead gets (as the server's `withAttachments` writes it), so the pending bubble shows the images.
+            // As for the Workspace agent: a reply's echo is its words plus `replyTo`, so wait for those words.
+            let reply = ReplyRef.parse(text)
+            let shown = [reply?.text ?? text, attachments.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            sending[target.key, default: []].append(shown)
+            if let reply { sendingQuotes[target.key, default: [:]][shown] = reply.ref }
             do {
-                try await client.sendToSession(tabId, text: text)
+                try await client.sendToSession(tabId, text: text, attachments: attachments)
+                return true
             } catch {
-                guard isCurrent(client) else { return }
-                sending[target.key]?.removeAll { $0 == text }
+                // A failure from the server we just switched away from: its state is gone, nothing to undo.
+                guard isCurrent(client) else { return false }
+                sending[target.key]?.removeAll { $0 == shown }
                 fail(error)
+                return false
             }
         case .closed:
-            break
+            return false
         }
     }
 
@@ -604,17 +711,34 @@ final class MobileStore {
         try? await client?.data(url)
     }
 
-    func send(_ workspaceId: String, text: String) async {
+    /// Sends a message, with any uploaded images (`attachments`: their Mac paths). The pending bubble holds what the
+    /// agent will get, the text then each path on its own line (as the server's `withAttachments` writes it), so it shows
+    /// the images and is matched to the sent message when it comes back. False when it failed (the composer keeps them).
+    @discardableResult
+    func send(_ workspaceId: String, text: String, attachments: [String] = []) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let client, !text.isEmpty else { return }
-        sending[workspaceId, default: []].append(text)
+        guard let client, !text.isEmpty || !attachments.isEmpty else { return false }
+        // A reply (or a card's `Re:` quick reply) comes back as its words plus `replyTo`: wait for those words.
+        let reply = ReplyRef.parse(text)
+        let shown = [reply?.text ?? text, attachments.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        sending[workspaceId, default: []].append(shown)
+        if let reply { sendingQuotes[workspaceId, default: [:]][shown] = reply.ref }
         do {
-            try await client.sendToWorkspaceAgent(workspaceId, text: text)
+            try await client.sendToWorkspaceAgent(workspaceId, text: text, attachments: attachments)
+            return true
         } catch {
-            guard isCurrent(client) else { return }
-            sending[workspaceId]?.removeAll { $0 == text }
+            // A failure from the server we just switched away from: its state is gone, nothing to undo.
+            guard isCurrent(client) else { return false }
+            sending[workspaceId]?.removeAll { $0 == shown }
             fail(error)
+            return false
         }
+    }
+
+    /// Uploads one composer image (`POST /api/workspaces/:id/uploads`).
+    func upload(_ workspaceId: String, data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedImage {
+        guard let client else { throw LanClient.Failure.http(0, "Not connected") }
+        return try await client.upload(workspaceId, data: data, contentType: contentType, progress: progress)
     }
 }
 

@@ -62,7 +62,7 @@ struct ChatView: View {
         let approval = wsAgent?.approval
         let blocked = agent?.status == .blocked
         let question = blocked ? store.prompts[paneId]?.parsed : nil
-        let replying = agentWorkspaceId.flatMap { store.replyTo[$0] }
+        let replying = store.replyDrafts[paneId]
         let working = agent?.status == .working || wsAgent?.status == .working || wsAgent?.status == .starting
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
@@ -93,7 +93,10 @@ struct ChatView: View {
                             AgentApprovalCard(workspaceId: ws, approval: approval)
                         }
                         ForEach(trailingCards, id: \.self) { card in ChatCardView(card: card) }
-                        if blocked {
+                        // A prompt the plugin's hooks hold open answers without the screen; else the screen-read card.
+                        if let pending = store.pendingPrompt(paneId: paneId) {
+                            PendingPromptBlock(prompt: pending, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
+                        } else if blocked {
                             PromptCard(paneId: paneId, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
                         }
                         Color.clear.frame(height: 1).id("chat-bottom")
@@ -163,13 +166,13 @@ struct ChatView: View {
                 mentionInsertsText: agentWorkspaceId != nil,
                 prefill: store.composerPrefill[paneId],
                 onPrefillUsed: { store.composerPrefill[paneId] = nil },
-                accessory: replying.map { item in AnyView(ReplyBar(item: item)) },
+                accessory: replying.map { draft in AnyView(ReplyBar(paneId: paneId, draft: draft)) },
                 onSend: { text, target in
-                    if let ws = agentWorkspaceId, let item = store.replyTo[ws] {
-                        store.replyTo[ws] = nil
+                    if let draft = store.replyDrafts[paneId], target == nil {
+                        store.replyDrafts[paneId] = nil
                         // The reply hands the work off: hide the card until the server's next list confirms it.
-                        store.hideOptimistically(item.id)
-                        store.send(store.replyText(text, to: item), to: paneId, showIn: paneId)
+                        if let item = draft.item { store.hideOptimistically(item.id) }
+                        store.send(draft.wireText(text), to: paneId, showIn: paneId)
                     } else if question?.freeText == true && target == nil {
                         store.answerPrompt(paneId: paneId, text: text)
                     } else if let target {
@@ -179,7 +182,8 @@ struct ChatView: View {
                         store.send(text, to: paneId, showIn: paneId)
                     }
                 },
-                onMic: onMic
+                onMic: onMic,
+                uploadWorkspaceId: agentWorkspaceId ?? orchestrator?.workspaceId
             )
             .frame(maxWidth: maxWidth)
             .padding(.horizontal, horizontalPadding)
@@ -332,22 +336,27 @@ struct AgentApprovalCard: View {
 }
 
 /// "Replying to <title>  ×" above the composer.
+/// "Replying to <author>" over a one-line quote of the message or card, and × to cancel.
 struct ReplyBar: View {
     @Environment(AppStore.self) private var store
-    var item: AttentionItem
+    var paneId: String
+    var draft: ReplyDraft
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "arrowshape.turn.up.left").font(.system(size: 10.5)).foregroundStyle(Theme.accent)
-            Text("Replying to").font(Theme.font(12.5)).foregroundStyle(Theme.text)
-            Text(item.title).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Replying to \(draft.author)").font(Theme.font(11.5, .medium)).foregroundStyle(Theme.accent)
+                Text(draft.ref.quote).font(Theme.font(12.5)).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.tail)
+            }
             Spacer()
-            Button { store.replyTo[item.workspaceId] = nil } label: {
+            Button { store.replyDrafts[paneId] = nil } label: {
                 Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.text)
                     .frame(width: 18, height: 18).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Cancel the reply")
+            .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 12).padding(.vertical, 7)
         .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.accent.opacity(0.10)))

@@ -13,7 +13,12 @@ import SwiftUI
 struct OverviewPage: View {
     @Environment(MobileStore.self) private var store
     @Binding var showAll: Bool
+    /// A tapped notification's card (`CardFocus`, from `ProjectsHome`): the deck swipes to it and outlines it, or
+    /// "Already handled" shows when it's gone.
+    var focus: CardFocus? = nil
     @State private var expanded: Set<String> = []
+    @State private var handled = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The pager's id for this page (next to the Workspace ids).
     static let id = "__overview__"
@@ -30,6 +35,25 @@ struct OverviewPage: View {
             .padding(.vertical, 12)
         }
         .background(Theme.bg)
+        .overlay(alignment: .top) {
+            if handled {
+                Label("Already handled", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(Theme.surface2, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.line, lineWidth: Theme.hairline))
+                    .padding(.top, 8)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+        }
+        // The tapped notification's card is gone (decided on the Mac, or by another reply): say so for a moment.
+        .task(id: focus?.token) {
+            guard let focus, focus.cardId == nil else { return }
+            withAnimation(.snappy) { handled = true }
+            AccessibilityNotification.Announcement("Already handled").post()
+            try? await Task.sleep(for: .seconds(2.5))
+            withAnimation(.easeOut) { handled = false }
+        }
         .refreshable { await store.refreshOverview() }
         .task { await store.loadStandups() }
         .toolbar(.hidden, for: .navigationBar)
@@ -91,7 +115,7 @@ struct OverviewPage: View {
                 // The inbox's own grouping (InboxView.groups): the project with the newest item first.
                 // One deck of the Mac's cards across every project, each card naming its project; "See all" lists them
                 // by project.
-                NeedsYouDeck(items: groups.flatMap(\.items), showsProject: true)
+                NeedsYouDeck(items: groups.flatMap(\.items), showsProject: true, focusId: focus?.cardId)
             }
         }
         .padding(.horizontal, Theme.Space.margin)

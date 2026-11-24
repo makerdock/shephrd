@@ -19,12 +19,15 @@ PA's `send_revive_request` tool both send it, so it lives here once. Keep its te
 | `WorkspaceSync` | One sync of a Workspace's checkout with its remote at app start: `head` after it, `branch`, `upstream`, `ahead` / `behind`, `pulled` (commits fast-forwarded), and `note` (why it wasn't fetched or pulled). |
 | `FleetState` | Everything in the sidebar and rail, plus the herdr connection flag and Laya's status. |
 | `ChatMessage` / `ToolCall` | Transcript entries. `role: 'tool'` groups consecutive tool calls. |
+| `ReplyRef` | `ChatMessage.replyTo`: the message one of yours replies to (`id`: a message id or a Needs-you item id; `quote`: one line, ≤ 140 chars). Derived by the server from the reply header in your text; see docs/API.md "Replies". Swift mirror `ReplyRef` in `Wire.swift`. |
+| `ChatNotice` | `ChatMessage.notice`: a `[report]` / `[reminder]` user turn Shephrd wrote, parsed on the server (`server/src/transcripts/notice.ts`): `kind`, the one-line `summary`, `body` (the text without its tag), `name` / `tabId` (the Session it is about), `title` (a reminder's). Both apps fold the turn to one row from it. |
 | `MessageAck` / `AckTarget` | `ChatMessage.ack`: how the Workspace agent handled a message you sent (`state` working/done/error, `kind` replied/sent/started/noted, `targets`, `error`). Workspace agent chat only; see docs/API.md "Message acks". |
 | `ChannelContent` | Either `transcript` (structured) or `terminal` (raw pane text). |
 | `TabAgentKind` / `NewTabImage` / `NewTabRequest` / `NewTabResult` | `POST /api/workspaces/:id/tabs`: the harness (`claude`, `codex`), the first Message (required; the tab is labelled from it) and optional base64 images; back come the herdr tab id and the agent's pane. |
 | `CloseCheck` / `CloseFinding` / `CloseResult` | The Close check before a tab is closed from the app. Each finding has a `kind` (`uncommitted`, `unpushed`, `open-pr`, `working`, `blocked`, `spawned`, `laya`), a `severity` (`warn` pauses the close, `info` never does), a line of text, and optional `detail` and `url`. `laya` carries Laya's P(unsaved) and P(pending), or the `problem` when it didn't run. `CloseResult.closed` is false when a warning paused the close. |
 | `ClosePreview` / `ClosePreviewFacts` / `ClosePreviewSummaryStatus` / `CloseSessionRequest` / `CloseSessionResult` | The tab close button (`/api/sessions/:id/close-preview`, `/close`). It covers whether the tab is `active` and why (`reasons`), the facts from herdr, git and the plan (`branch`, `uncommitted`, `unpushed`, `workers`, `plan`, `working`, `waiting`, `gitRead`), whether closing is `lossy`, and the optional AI `summary` with its `summaryStatus` (`ready`, `timeout`, `failed`, `skipped`). The close result carries the `closedId`, `removedWorktree`, `stoppedWorkers`, and a fresh `preview` when an unconfirmed close met an active tab. Mirrored in `mac/…/Models/Wire.swift`. |
 | `PanePrompt` / `PromptOption` | `GET /api/agents/:paneId/prompt`: `parsing`, `failed` (with `error`), or `ready` with the parsed `prompt` (`question`, `options[]` of `{key, label, description}`, `freeText`), or `prompt: null` when the screen isn't waiting on a choice. `key` is the keystroke that picks the option. |
+| `PendingPrompt` / `PendingPromptOption` / `PendingPromptQuestion` / `PendingPromptAnswer` | A Claude Code prompt held open by the plugin's hooks (in `shephrd.ts`): `kind` `question` (AskUserQuestion; every question in `questions`, the first one's `title` = header, `body` = question, `options`, `multiSelect`) or `permission` (`tool`, the exact `command`, `alwaysRule` for "don't ask again", options with `effect` `allow` / `allow-always` / `deny`). On `Orchestrator.pendingPrompt` and `AttentionItem.prompt`. `PendingPromptAnswer` is `POST /api/prompts/:id/answer`'s body (`cancel`, or `answers[]` of `choices` / `text`). Swift mirror in `Wire.swift`. |
 | `FeedPost` / `FeedKind` | Group chat (#fleet-updates) Updates, keyed by `workspaceId`, naming their Orchestrator in `orchestratorId` (null on older rows). Posted kinds: `needs-you`, `run-done`, `progress`, `pr`, and the PA's announcements (`role: 'pa'`, with `origin`): `pa-command` (a fallback shell / herdr CLI command, in `detail`) and `pa-action` (a Message or Revive request it sent), and `message` (`role: 'you'`: your `@name` Message to one Orchestrator from the Group chat, #12). The rest only render older rows. |
 | `ServerEvent` | The SSE union: `state`, `messages`, `feed`, and the PA's `pa-status`, `pa-message` (whole message, new or replaced) and `pa-delta` (text appended to a streaming reply). |
 | `PaAgent` | The PA's harness: `claude` or `codex`. |
@@ -123,6 +126,10 @@ Session outcomes (docs/API.md "Session outcomes"), types in `shephrd.ts`: `Sessi
 button order) and `sessionOutcome(v)` (anything unknown or absent is `pr`). Swift mirrors: `SessionOutcome`,
 `OutcomeDelivery`, `OutcomeDecisionKind`, `OutcomeDecision` and the new fields in `Wire.swift` (shared with `mobile/`).
 
+Chat attachments (docs/API.md "Chat attachments"): `UploadedImage` (`POST /api/workspaces/:id/uploads`: `id`, `path`,
+`url`, `contentType`, `bytes`, `width`, `height`) and `WorkspaceAgentMessageRequest` (`{text, attachments?}`). Swift
+mirrors in `Wire.swift`.
+
 Media (docs/API.md "Media on cards"): `AttentionMedia` (`kind` image | video, `url` remote or same-origin, `caption`,
 `width`, `height`, `source` report | pr | artifact) on `AttentionItem.media`, `RequestRecord.media` and
 `OutcomeDelivery.media`, and `MediaInput` (a `report_to_workspace` `media` entry: `path` or `url`). Swift mirror:
@@ -137,6 +144,11 @@ into `AttentionItem.group`), and the tool bodies `AnswerQuestionRequest` / `AskD
 `Wire.swift`: `ChatQuestion` (= `ChatCard`; Swift's `ChatCard` is the chat's inline card), `ChatCardRef` (= `ChatRef`;
 Swift's `ChatRef` is a chat chip), `ChatAnchor`, `ChatChoice`, `MessageDecision` (with `reply(_:)`), `AttentionGroupEntry`, plus `AttentionItem.chatReply`.
 
+The Merge quick action (docs/API.md `/attention/merge`): `AttentionItem.pr` is any card's PR (a PR card's, a Session's
+blocked/done card's, or the first in-repo PR among a chat decision's or answer's `refs`), and `AttentionItem.mergeBlocker`
+(set with a `pr`: null when `actions` has `merge`, else "draft" | "conflicts" | "checks failing" | "merged" | "closed",
+shown as a muted chip). Swift mirror: `AttentionItem.mergeBlocker`, plus `canMerge` and `prLabel` ("#12").
+
 ## artifacts.ts
 
 HTML artifacts (docs/API.md "Artifacts"), re-exported from `index.ts`: `Artifact` (`id` `art-` + 12 hex, `workspaceId`,
@@ -144,7 +156,11 @@ HTML artifacts (docs/API.md "Artifacts"), re-exported from `index.ts`: `Artifact
 `version`, `createdAt`, `updatedAt`, `path` = `/api/artifacts/<id>/`), `ArtifactKind` (`report`, `plan`, `mockup`,
 `dashboard`, `comparison`, `other`), `ArtifactFormat` (`html` | `markdown`), `PublishArtifactRequest` (the
 `publish_artifact` body: `path` or `content`, `title`, `kind?`, `format?`, `summary?`, `id?` to republish, `cwd?`) and
-`PublishArtifactResult`. `ShephrdEvent` gained `artifact` `{artifact}`. Swift mirrors (`Artifact`, `ArtifactKind`,
+`PublishArtifactResult`. `ShephrdEvent` gained `artifact` `{artifact}`. Quick actions (docs/API.md "Artifact quick
+actions"): `ArtifactAction` (`label`, `prompt`; on `Artifact.suggestedActions` and `PublishArtifactRequest.suggestedActions`),
+`ArtifactActionsSource` (`publisher` | `generated` | `none`), `ArtifactActions` (`GET /artifact-actions/:id`),
+`RunArtifactActionRequest` / `RunArtifactActionResult` (`POST`). Swift mirrors: the same names in `Wire.swift`
+(`ArtifactActionsSource.nothing` is the wire's `none`). Swift mirrors (`Artifact`, `ArtifactKind`,
 `ArtifactFormat`, `ServerEvent.artifact`) are in `mac/…/Models/Wire.swift`, also compiled into `mobile/`.
 
 Needs-you notifications (docs/API.md "Needs-you notifications"): `AttentionNotification` (`cardId`, `workspaceId`, `kind`,

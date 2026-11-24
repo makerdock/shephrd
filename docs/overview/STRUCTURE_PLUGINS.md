@@ -10,7 +10,9 @@ plugins/
     .mcp.json             registers the shephrd MCP server
     mcp/shephrd-mcp.mjs   stdio MCP server, no deps; also used by OpenCode
     hooks/hooks.json      SessionStart → hooks/session-start.mjs; UserPromptSubmit, PostToolUse, Notification, Stop,
-                          SubagentStop → hooks/activity.mjs (POST /api/hooks/claude: live activity, 1.5 s cap, silent)
+                          SubagentStop → hooks/activity.mjs (POST /api/hooks/claude: live activity, 1.5 s cap, silent);
+                          PreToolUse[AskUserQuestion], PermissionRequest → hooks/prompt.mjs (the prompt on the app,
+                          answered back as the hook's decision; docs/API.md "Pending prompts")
     skills/shephrd-workspace/SKILL.md   the Workspace agent's role
     skills/shephrd-project/SKILL.md     the Project agent's reporting and message protocol, and delivering its outcome
   opencode/
@@ -62,6 +64,7 @@ other tool with an `isError` saying it isn't available in a box; `activity.mjs` 
 `report_to_workspace` takes `status: 'delivered'` for a plan/ops/answer Session's outcome, with `outcome`, `artifactId`,
 `path`, `content`, `link`, `details` and `command` (docs/API.md "Session outcomes"); locally it also sends `cwd` so a
 `path` resolves in the agent's checkout. From a box, where `publish_artifact` isn't available, a plan goes as `content`.
+With `path`/`content` it also takes `suggestedActions`, passed to the artifact the server publishes for it.
 
 `report_to_workspace` also takes `media` (`[{path | url, kind?, caption?, width?, height?}]`): QA screenshots and
 recordings for the user's card. `skills/shephrd-project/SKILL.md` ("Attach your QA media") asks Sessions to send them
@@ -77,6 +80,16 @@ Workspace agent only (403 for anyone else): `answer_question {question, answer, 
 `ask_decision {question, context?, choices?, refs?}` → `POST /api/mcp/decision` put an answer it gave, or a decision it
 asks for, on the user's "Needs you" card (docs/API.md "Chat cards"). `skills/shephrd-workspace/SKILL.md` ("Questions
 and decisions") says when to call them: every factual answer, every ask for a decision, never small talk.
+
+## Prompt hook (`claude-code/hooks/prompt.mjs`)
+
+Blocking, unlike `activity.mjs`. On PreToolUse for `AskUserQuestion` and on every PermissionRequest it POSTs the hook input
+to `/api/hooks/claude/prompt`, long-polls `/poll` until the app answers, then prints the decision: `allow` +
+`updatedInput.answers` for a question, `decision {behavior, updatedPermissions | message, interrupt}` for a permission.
+`hookOutput()` and `safeSuggestions()` are exported (pure); the server's `safeSuggestions` in `prompts/pending.ts` is the
+same filter, so change both together. It prints nothing, so the terminal prompt shows, when: Shephrd is down, it is
+outside herdr or in a cloud box, the pane is unknown, or `SHEPHRD_PROMPT_WAIT_S` passes (default 300, at most 540; the
+hooks.json timeout is 600). On SIGTERM/SIGINT it closes its prompt. Tested end to end by `server/src/prompts/pending.test.ts`.
 
 ## Install
 
@@ -95,7 +108,9 @@ and decisions") says when to call them: every factual answer, every ask for a de
   change the skill in the same commit.
 - Both skills carry the same "HTML artifacts (the in-app browser)" section (when to publish, self-contained only, ids
   become chips). The headless Workspace agent's in-process tool shares its description (`ARTIFACT_TOOL_HELP`,
-  `server/src/artifacts/routes.ts`) with the plugin's; keep the three in step.
+  `server/src/artifacts/routes.ts`) with the plugin's; keep the three in step. The same goes for `suggestedActions`:
+  `ACTIONS_HELP` in `shephrd-mcp.mjs` and `ARTIFACT_ACTIONS_HELP` in `routes.ts` say the same thing, and both skills'
+  sections tell agents to fill them in (2–4 artifact-specific `{label, prompt}`, no plain approve/reject on a plan).
 - Both skills end with the same "Rich UI in chat" section: the ```` ```ui ```` block format, the component catalog
   (`packages/shared/src/rich-ui.ts`), when to use it and one example. When the catalog changes, change both copies and the
   short version in `role()` (`server/src/workspace-agent/agent.ts`) in the same commit. OpenCode gets the same skills

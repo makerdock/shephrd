@@ -9,6 +9,8 @@ import { parseSettings } from '../pa/settings.ts';
 import { paToolsRouter } from '../pa/tools.ts';
 import { PromptParser } from '../prompts/parse.ts';
 import { PromptChanged, answerPrompt } from '../prompts/answer.ts';
+import { pendingPrompts } from '../prompts/pending.ts';
+import { promptRouter } from '../prompts/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
 import { RootError } from '../workspaces/open.ts';
 import { startProject } from '../hierarchy/projects.ts';
@@ -22,6 +24,7 @@ import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
 import { mediaRouter } from '../media/media.ts';
 import { messageLead, sessionChatRouter } from './session-chat.ts';
+import { uploadsRouter } from '../uploads/uploads.ts';
 import { markActed } from '../workspace-agent/phase.ts';
 import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { CorrectionError, VERDICTS } from '../triage/status-check.ts';
@@ -119,6 +122,8 @@ export function apiRouter(fleet: Fleet) {
   r.use(mediaRouter());
   // A Session's own chat (the todo list opens it): read and message its Lead, read a closed one (session-chat.ts).
   r.use(sessionChatRouter(fleet));
+  // Images attached to a chat message (raw bytes, cleaned and stored under <dataDir>/uploads; uploads.ts).
+  r.use(uploadsRouter(fleet));
 
   r.get('/agents/:paneId/content', async (req, res) => {
     try {
@@ -353,6 +358,8 @@ export function apiRouter(fleet: Fleet) {
   const scheduler = new Scheduler(fleet, interviews, emit);
   scheduler.start();
   // The headless Workspace agent, ledger, recall and the "Needs you" feed (workspace-agent/).
+  // Prompts captured by the plugin's hooks, answered from the app without keys (prompts/pending.ts).
+  r.use(promptRouter(fleet, pendingPrompts));
   r.use(workspaceAgentRouter(fleet, prompts));
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));

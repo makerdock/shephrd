@@ -3,8 +3,8 @@ import SwiftUI
 /// "Needs you" on the phone: the Mac's attention feed (`AttentionItem`, `GET /api/workspaces/:id/attention` plus the
 /// `attention` event) across every project. The bar's first tile (`OverviewTile`) opens the Overview page, whose
 /// "Needs you" section shows the newest and pushes `InboxView` for all of them ("See all"); a project page's
-/// `NeedsYouStrip` opens it filtered to that project. Merge, Dismiss and answering a prompt stay on the Mac (not on the
-/// LAN allowlist); a delivered plan/ops/answer card's decision (Approve / Request changes, Done / Retry, Got it) works
+/// `NeedsYouStrip` opens it filtered to that project. Dismiss and answering a prompt stay on the Mac (not on the
+/// LAN allowlist); a card's PR merges from the card (`CardMergeRow`, two taps); a delivered plan/ops/answer card's decision (Approve / Request changes, Done / Retry, Got it) works
 /// here too (`OutcomeRowDetail`, Outcome.swift). Open jumps to the item; Reply opens the project's Chat with the Session
 /// mentioned, and the Workspace agent passes the answer on. Cards from the Workspace agent's chat (ChatCards.swift):
 /// an answer (or a burst of them) with Got it, and a decision whose quick replies go out as a tagged chat message.
@@ -62,7 +62,7 @@ struct InboxView: View {
                     }
                 }
                 if !groups.isEmpty {
-                    Text("Merge, dismiss and answering a prompt stay on your Mac. Plans, ops results and answers can be decided here.")
+                    Text("Dismiss and answering a prompt stay on your Mac. Merge a PR, and decide plans, ops results and answers, here.")
                         .font(.footnote).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity)
                 }
@@ -118,7 +118,10 @@ struct InboxRow: View {
             if let media = item.media, !media.isEmpty {
                 MediaStrip(media: media)
             }
-            if let d = item.delivery {
+            if let prompt = item.prompt {
+                // A Session's AskUserQuestion or permission, answered here (PendingPromptCard.swift).
+                PendingPromptCard(prompt: prompt)
+            } else if let d = item.delivery {
                 OutcomeRowDetail(item: item, delivery: d)
             } else if let chat = item.chat, chat.isDecision {
                 ChatDecisionRowDetail(item: item, chat: chat, onOpen: onOpen)
@@ -132,19 +135,22 @@ struct InboxRow: View {
         .padding(.vertical, 12).padding(.horizontal, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .onTapGesture { if item.delivery == nil && item.chat == nil { onOpen() } }
-        .accessibilityElement(children: item.delivery == nil && item.chat == nil ? .combine : .contain)
+        .onTapGesture { if item.delivery == nil && item.chat == nil && item.prompt == nil { onOpen() } }
+        .accessibilityElement(children: item.delivery == nil && item.chat == nil && item.prompt == nil ? .combine : .contain)
         .accessibilityAction(named: "Reply", onReply)
     }
 
     /// One line on why it waits: the question (without the "<Session>: " prefix the chip already shows), the PR to review,
     /// or, for a Session that ended its turn asking something, the start of its question.
-    static func reason(_ item: AttentionItem, session: String?) -> String {
+    /// `summaryForDone: false` keeps a `done` item's own title: for a card that shows the summary under it anyway.
+    static func reason(_ item: AttentionItem, session: String?, summaryForDone: Bool = true) -> String {
+        // A hook-held prompt: the question itself is in the card below (PendingPromptCard).
+        if let p = item.prompt { return p.kind == .permission ? "Needs your permission" : "Asking you" }
         var title = item.title
         if let session, title.hasPrefix("\(session): ") { title.removeFirst(session.count + 2) }
         let summary = item.summary.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         switch item.kind {
-        case .done: return summary.isEmpty ? title : summary
+        case .done: return summary.isEmpty || !summaryForDone ? title : summary
         case .pr, .plan, .ops, .answer: return title
         default: return title.isEmpty ? summary : title
         }

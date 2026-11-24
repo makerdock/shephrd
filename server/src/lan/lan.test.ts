@@ -87,13 +87,15 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/agents/p1/prompt'],
   ['POST', '/api/agents/p1/prompt/answer'],
   ['POST', '/api/agents/p1/keys'],
+  ['POST', '/api/hooks/claude/prompt'],
+  ['POST', '/api/hooks/claude/prompt/x/poll'],
+  ['POST', '/api/hooks/claude/prompt/x/close'],
   ['GET', '/api/agents/p1/screen'],
   ['GET', '/api/agents/p1/content'],
   ['POST', '/api/workspaces/w1/tabs'],
   ['POST', '/api/workspaces/w1/workspace-agent'],
   ['POST', '/api/workspaces/w1/agent/approval'],
   ['POST', '/api/workspaces/w1/agent/interrupt'],
-  ['POST', '/api/attention/merge'],
   ['POST', '/api/sessions/t1/close'],
   ['POST', '/api/closed-sessions/c1/reopen'],
   // A Session's chat is reachable only through /sessions/:id/{chat,messages}: never its close, a raw pane or a Worker.
@@ -143,12 +145,19 @@ const FORBIDDEN: [string, string][] = [
   ['GET', '/api/standups/agent:w1'],
   ['GET', '/api/Standups'],
   ['GET', '/api/workspaces/w1/standups'],
+  // Uploads: only POST, only one Workspace's collection; never reading or listing them back through this route.
+  ['GET', '/api/workspaces/w1/uploads'],
+  ['POST', '/api/workspaces/w1/uploads/x'],
+  ['DELETE', '/api/workspaces/w1/uploads'],
+  ['POST', '/api/Workspaces/w1/Uploads'],
+  ['POST', '/api/workspaces/uploads'],
 ];
 
 const ALLOWED: [string, string][] = [
   ['GET', '/api/state'],
   ['GET', '/api/workspaces/w1/agent'],
   ['POST', '/api/workspaces/w1/agent/messages'],
+  ['POST', '/api/workspaces/w1/uploads'],
   ['GET', '/api/orchestrators/t1/plan'],
   ['GET', '/api/sessions/t1/chat'],
   ['POST', '/api/sessions/t1/messages'],
@@ -157,6 +166,7 @@ const ALLOWED: [string, string][] = [
   ['GET', '/api/workspaces/known'],
   ['POST', '/api/workspaces'],
   ['GET', '/api/workspaces/w1/attention'],
+  ['POST', '/api/attention/merge'],
   ['GET', '/api/standups'],
   ['GET', '/api/standups?workspaceId=w1'],
   ['GET', '/api/server'],
@@ -242,7 +252,7 @@ describe('LAN listener', () => {
       const r = await request(port, method, path, { ...auth(token), ...(method === 'POST' ? { body: { text: 'hi' } } : {}) });
       assert.equal(r.status, 200, `${method} ${path}`);
     }
-    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server']);
+    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'POST /api/workspaces/w1/uploads', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'POST /api/attention/merge', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server']);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
     assert.deepEqual(me.body, {
       deviceId,
@@ -288,23 +298,38 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/sessions/:id/messages', '/api/workspaces', '/api/attention/outcome', '/api/lan/push'],
-      "five writes: a message to the Workspace agent or to a Session, opening a Workspace on an existing repo, a decision on a delivered outcome, and the calling device's own push settings",
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/attention/merge', '/api/lan/push'],
+      "nine writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, a card's confirmed Merge, and the calling device's own push settings",
     );
     assert.ok(isAllowed('GET', '/api/sessions/wA:t1/chat'), 'tab ids carry a colon');
     assert.ok(!isAllowed('POST', '/api/sessions/t1/close'), 'closing stays on the Mac');
     assert.ok(!isAllowed('POST', '/api/closed-sessions/c1/reopen'), 'reopening is asked of the Workspace agent');
+    // A hook-held prompt's answer, by id: exact, never the screen-typing routes.
+    assert.ok(isAllowed('POST', '/api/prompts/0b6e7c1a-1f2d-4c3b-9a8e-7d6c5b4a3f21/answer'));
+    assert.ok(!isAllowed('POST', '/api/prompts/a/b/answer'));
+    assert.ok(!isAllowed('POST', '/api/prompts/a/answer/x'));
+    assert.ok(!isAllowed('POST', '/api/Prompts/a/answer'));
+    assert.ok(!isAllowed('GET', '/api/prompts/a/answer'));
+    assert.ok(!isAllowed('POST', '/api/hooks/claude/prompt'), 'the hook routes stay on localhost');
+    assert.ok(!isAllowed('POST', '/api/hooks/claude/prompt/a/poll'));
     assert.ok(isAllowed('POST', '/api/attention/outcome'));
     assert.ok(!isAllowed('POST', '/api/attention/dismiss'), 'Dismiss stays on the Mac');
     assert.ok(isAllowed('POST', '/api/workspaces'));
     assert.ok(!isAllowed('POST', '/api/workspaces/w1'));
     assert.ok(!isAllowed('POST', '/api/Workspaces'));
     assert.ok(isAllowed('GET', '/api/workspaces/w1/attention'));
-    assert.ok(!isAllowed('POST', '/api/attention/merge'), 'Merge stays on the Mac');
+    assert.ok(isAllowed('POST', '/api/attention/merge'), "a card's Merge, after the phone's confirm");
+    assert.ok(!isAllowed('POST', '/api/attention/merge/x'));
+    assert.ok(!isAllowed('POST', '/api/Attention/merge'));
+    assert.ok(!isAllowed('GET', '/api/attention/merge'));
+    assert.ok(!isAllowed('POST', '/api/sessions/t1/close'), 'closing stays on the Mac');
     assert.ok(!isAllowed('GET', '/api/workspaces/w1/w2/attention'));
     assert.ok(isAllowed('GET', '/api/standups'), 'the Overview page reads the standups');
     assert.ok(!isAllowed('POST', '/api/standups'));
     assert.ok(!isAllowed('GET', '/api/standups/x'));
+    assert.ok(isAllowed('POST', '/api/workspaces/w1/uploads'));
+    assert.ok(!isAllowed('GET', '/api/workspaces/w1/uploads'), 'uploads are write-only here; they are read through /api/media');
+    assert.ok(!isAllowed('POST', '/api/workspaces/w1/uploads/x'));
   });
 
   it('artifacts: the list and pages need a token, and only plain paths under an artifact get through', async () => {
@@ -343,6 +368,14 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('POST', '/api/mcp/artifacts'), 'publishing stays on the Mac');
     assert.ok(!isAllowed('GET', '/api/mcp/artifacts'));
     assert.deepEqual(hits, [], 'no refused path reached the API');
+  });
+
+  it('artifact quick actions: read and run one by id, nothing wider', () => {
+    assert.ok(isAllowed('GET', '/api/artifact-actions/art-0123456789ab'));
+    assert.ok(isAllowed('POST', '/api/artifact-actions/art-0123456789ab'));
+    assert.ok(!isAllowed('POST', '/api/artifact-actions'));
+    assert.ok(!isAllowed('POST', '/api/artifact-actions/art-0123456789ab/x'));
+    assert.ok(!isAllowed('POST', '/api/Artifact-actions/art-0123456789ab'));
   });
 
   it('revoking a device turns its token away and ends its live stream', async () => {

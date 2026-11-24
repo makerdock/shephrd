@@ -37,6 +37,9 @@ targets:
         group: Shared
       # Certificate pinning for the LAN listener (`PinningDelegate`), Foundation + CryptoKit + Security only.
       - path: ../mac/Sources/Shephrd/Networking/Pinning.swift
+      # Where a tapped notification lands (Foundation only; tested in the Mac's test target).
+      - path: ../mac/Sources/Shephrd/Models/CardFocus.swift
+        group: Shared
       # When a chat transcript is at its end, for the "jump to the newest message" button (SwiftUI only).
       - path: ../mac/Sources/Shephrd/Views/Components/ScrollBottom.swift
         group: Shared
@@ -66,6 +69,8 @@ targets:
         UILaunchScreen: {}
         # iOS asks once before the app may talk to the Mac on the local network.
         NSLocalNetworkUsageDescription: Shephrd connects to the Shephrd app on your Mac over this Wi-Fi.
+        # The composer's "+" → Take Photo (Photo Library and Screenshots use the system picker, which needs no permission).
+        NSCameraUsageDescription: Take a photo to send to your agents.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         # Only standard TLS (URLSession), which is exempt: TestFlight and App Store uploads skip the export-compliance question.
