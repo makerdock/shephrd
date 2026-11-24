@@ -11,13 +11,14 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 |---|---|---|
 | GET | `/state` | `FleetState`. `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. Each Workspace carries `scheduled: ScheduledItems` (its active reminders and routines, see "Scheduled" below; always present, empty by default), so the app gets it live with every `state` event. A Workspace with a repo folder also carries `logo?: WorkspaceLogo` (see `/workspaces/:id/logo`). |
 | GET | `/audit` | Coverage: `{ok, herdr, shown, missing[{paneId, reason}], notes[], transcripts{paneId: ok\|pending\|missing\|terminal}}`; every herdr agent placed or explained. |
-| GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). `standups` `{workspaceId, standups}` replaces one Workspace's standup cards after a rewrite. |
+| GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `state-patch`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). `standups` `{workspaceId, standups}` replaces one Workspace's standup cards after a rewrite. `state-patch` `{workspaces: WorkspacePatch[], updatedAt}`: only Workspaces' fields changed (same Workspaces, same order, same herdr and Laya fields), so each `WorkspacePatch` `{id, …fields}` carries just its top-level fields that changed, replaced whole (`null` = the field went away, absent = unchanged); apply it to the last `state`. Anything else changing sends a whole `state`, and so does the first change after 5 minutes, as a resync point (`server/src/state-patch.ts`). `messages` carries only messages that are new or changed since the last event (a message's `ack` changing re-sends it), never the whole thread again. |
 
 ## Agents (any level: Workspace agent, Project agent, Worker)
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/agents/:paneId/content` | `ChannelContent` for a Lead/Co-located agent, or for a Worker pane: `{mode:'transcript', sessionId, messages}` (Claude Code JSONL, OpenCode DB) or `{mode:'terminal', text}`. |
+| GET | `/agents/:paneId/content` | `ChannelContent` for a Lead/Co-located agent, or for a Worker pane: `{mode:'transcript', sessionId, messages}` (Claude Code JSONL, OpenCode DB) or `{mode:'terminal', text}`. Paged with `?limit=<n>&before=<message id>` (max 500): the newest `n` messages before `before` (the newest overall without it), oldest first, plus `page: TranscriptPage` `{cursor, hasMore}`; `cursor` (the page's oldest message id) is `before` for the page before it. Without `limit`, the whole transcript as before. The apps open a chat at its newest page and load older ones as you scroll up (`server/src/transcripts/page.ts`). |
+| GET | `/stats/transcripts` | `TranscriptStats`, read-only: since the server started, transcript polls (`unchanged` = a `stat` only), bytes parsed and trackers made; screen reads (`pane.read`) sent, served from the cache and joined; and every fallback to a screen read, by `FallbackReason` and per pane (reason, the session herdr bound, cwd, count). The same summary is logged every 5 minutes. Code: `server/src/transcripts/stats.ts`. |
 | GET | `/agents/:paneId/screen?lines=` | Raw terminal text. |
 | GET | `/agents/:paneId/prompt` | `PanePrompt` for a blocked agent (poll while `parsing`). |
 | POST | `/agents/:paneId/prompt` `{text}` | Types `text` into the agent and presses Enter. |
@@ -46,7 +47,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/workspaces/:id/agent` | `{agent: WorkspaceAgentState, paneId: "agent:<id>", content: ChannelContent}`. |
+| GET | `/workspaces/:id/agent` | `{agent: WorkspaceAgentState, paneId: "agent:<id>", content: ChannelContent}`. `content` pages like `/agents/:paneId/content` (`?limit=&before=`, `content.page`); acks are worked out on the whole thread, then paged. |
 | POST | `/workspaces/:id/agent/messages` `{text}` | Sends your message (starts the agent on first use). Live: SSE `workspace-agent` and `messages` for pane `agent:<id>`. |
 | POST | `/workspaces/:id/agent/approval` `{approvalId, key}` | Answers `agent.approval`. 409 when no longer open. |
 | POST | `/workspaces/:id/agent/interrupt` | Stops the current turn. |

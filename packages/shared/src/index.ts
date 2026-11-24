@@ -372,8 +372,40 @@ export interface MessageAck {
   error?: string | null;
 }
 
+/**
+ * Where a page of a transcript sits (`?limit=&before=` on the content routes): `cursor` is the oldest message's id in
+ * this page, passed as `before` for the page before it; `hasMore` says whether there is one.
+ */
+export interface TranscriptPage {
+  cursor: string | null;
+  hasMore: boolean;
+}
+
+/**
+ * Why an agent's chat was read from its screen (herdr `pane.read`) instead of a transcript:
+ * - `no-session`: a Claude Code pane herdr reports no session id for (yet);
+ * - `transcript-not-found`: no transcript file for its session id;
+ * - `headless-refused`: the session herdr bound to the pane is a headless (Agent SDK / `claude -p`) run, refused;
+ * - `opencode-not-found`: an OpenCode pane with no session in its database;
+ * - `no-transcript-harness`: a harness Shephrd reads no transcript for (codex, devin, a shell…);
+ * - `not-an-agent`: herdr reports no agent on the pane.
+ */
+export type FallbackReason = 'no-session' | 'transcript-not-found' | 'headless-refused' | 'opencode-not-found' | 'no-transcript-harness' | 'not-an-agent';
+
+/** `GET /api/stats/transcripts`: how chats were read since the server started (`server/src/transcripts/stats.ts`). */
+export interface TranscriptStats {
+  since: number;
+  /** Transcript reads: `refresh` calls, how many found nothing new (a `stat` only), bytes parsed, trackers made. */
+  transcripts: { polls: number; unchanged: number; bytesRead: number; trackersCreated: number };
+  /** Screen reads (`pane.read`): reads sent to herdr, served from the cache, and joined to one already in flight. */
+  screens: { reads: number; cacheHits: number; coalesced: number; bytes: number };
+  /** Every fallback to a screen read, by reason, and per pane (with its reason and the session herdr bound). */
+  fallbacks: { total: number; byReason: Partial<Record<FallbackReason, number>>; byPane: { paneId: string; reason: FallbackReason; count: number; sessionId: string | null; cwd: string | null; lastAt: number }[] };
+}
+
 export type ChannelContent =
-  | { mode: 'transcript'; sessionId: string; messages: ChatMessage[] }
+  /** `page` is set when the request asked for one (`limit`); without it `messages` is the whole transcript. */
+  | { mode: 'transcript'; sessionId: string; messages: ChatMessage[]; page?: TranscriptPage }
   | { mode: 'terminal'; text: string };
 
 // ---- Tabs: new and closed from the app ------------------------------------------
@@ -575,8 +607,20 @@ export interface FeedPost {
 }
 
 /** Events pushed over `/api/events` (Server-Sent Events). */
+/**
+ * One Workspace's part of a `state-patch`: its top-level fields that changed since the last `state` or `state-patch`,
+ * each replaced whole. A field that went away is sent as `null`. Fields left out are unchanged.
+ */
+export type WorkspacePatch = { id: string } & { [K in Exclude<keyof Workspace, 'id'>]?: Workspace[K] | null };
+
 export type ServerEvent =
   | { type: 'state'; state: FleetState }
+  /**
+   * Part of `state` changed, with the same Workspaces in the same order and the same herdr and Laya fields: apply each
+   * patch to the Workspace with its id. Anything else changing sends a whole `state`, as does connecting, and a whole
+   * `state` follows every few minutes regardless, as a resync point.
+   */
+  | { type: 'state-patch'; workspaces: WorkspacePatch[]; updatedAt: number }
   | { type: 'messages'; paneIds: string[]; sessionId: string; messages: ChatMessage[] }
   | { type: 'feed'; post: FeedPost }
   | { type: 'pa-status'; status: PaStatus }

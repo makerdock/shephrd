@@ -228,7 +228,7 @@ export class Attention {
     this.prompts = prompts;
     this.emit = emit;
     fleet.on('event', (ev: ServerEvent) => {
-      if (ev.type === 'state' || ev.type === 'workspace-agent' || ev.type === 'request' || ev.type === 'plan') this.soon();
+      if (ev.type === 'state' || ev.type === 'state-patch' || ev.type === 'workspace-agent' || ev.type === 'request' || ev.type === 'plan') this.soon();
     });
     fleet.on('agent-status', (e: { orchestrator: Orchestrator; agent: Agent; from: AgentStatus; to: AgentStatus }) => this.onStatus(e));
     setInterval(() => this.soon(), 60_000);

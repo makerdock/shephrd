@@ -72,26 +72,57 @@ enum Coverage {
     }
 
     static func rawCounts(_ data: Data) -> Counts? {
+        rawCountsByWorkspace(data).map(total)
+    }
+
+    /// Raw counts per Workspace id, straight from the JSON: of a whole state (a bare FleetState or a `{type:"state",
+    /// state}` event), so a `state-patch` can replace the counts of the Workspaces whose Orchestrators it carries.
+    static func rawCountsByWorkspace(_ data: Data) -> [(id: String, counts: Counts)]? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        // Accept either a bare FleetState or a `{type:"state", state}` event.
         let state = (obj["state"] as? [String: Any]) ?? obj
         guard let wss = state["workspaces"] as? [[String: Any]] else { return nil }
+        return wss.map { ((($0["id"] as? String) ?? ""), counts(ofWorkspace: $0)) }
+    }
+
+    /// Raw counts of a `state-patch` event, by Workspace id, for the patches that carry `orchestrators`.
+    static func rawPatchCounts(_ data: Data) -> [String: Counts] {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let wss = obj["workspaces"] as? [[String: Any]] else { return [:] }
+        var out: [String: Counts] = [:]
+        for ws in wss where ws["orchestrators"] != nil { if let id = ws["id"] as? String { out[id] = counts(ofWorkspace: ws) } }
+        return out
+    }
+
+    static func total(_ list: [(id: String, counts: Counts)]) -> Counts {
         var c = Counts()
-        c.workspaces = wss.count
-        for ws in wss {
-            let orchs = ws["orchestrators"] as? [[String: Any]] ?? []
-            c.orchestrators += orchs.count
-            for o in orchs {
-                c.agents += (o["agents"] as? [Any])?.count ?? 0
-                c.workers += (o["spawned"] as? [Any])?.count ?? 0
-            }
+        c.workspaces = list.count
+        for (_, w) in list {
+            c.orchestrators += w.orchestrators
+            c.agents += w.agents
+            c.workers += w.workers
+        }
+        return c
+    }
+
+    private static func counts(ofWorkspace ws: [String: Any]) -> Counts {
+        var c = Counts()
+        let orchs = ws["orchestrators"] as? [[String: Any]] ?? []
+        c.orchestrators = orchs.count
+        for o in orchs {
+            c.agents += (o["agents"] as? [Any])?.count ?? 0
+            c.workers += (o["spawned"] as? [Any])?.count ?? 0
         }
         return c
     }
 
     static func check(raw data: Data?, decoded state: FleetState?, decodeFailures: [String]) -> SelfCheck {
+        check(rawCounts: data.flatMap(rawCounts), decoded: state, decodeFailures: decodeFailures)
+    }
+
+    /// `rawCounts` nil: no raw JSON to compare with (demo data), so only decoded against shown is checked.
+    static func check(rawCounts: Counts?, decoded state: FleetState?, decodeFailures: [String]) -> SelfCheck {
         var mismatches: [String] = []
-        let raw = data.flatMap(rawCounts) ?? Counts()
+        let raw = rawCounts ?? Counts()
         var decoded = Counts(), shown = Counts()
         if let state {
             decoded.workspaces = state.workspaces.count
@@ -122,7 +153,7 @@ enum Coverage {
         } else {
             mismatches.append("No FleetState decoded")
         }
-        if data != nil {
+        if rawCounts != nil {
             for (name, r, d) in [("workspaces", raw.workspaces, decoded.workspaces), ("orchestrators", raw.orchestrators, decoded.orchestrators),
                                  ("agents", raw.agents, decoded.agents), ("workers", raw.workers, decoded.workers)] where r != d {
                 mismatches.append("\(name): \(r) in the JSON, \(d) decoded")

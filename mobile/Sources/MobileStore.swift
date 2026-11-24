@@ -6,6 +6,9 @@ import Observation
 @MainActor @Observable
 final class MobileStore {
     private(set) var connection: Connection?
+    /// Per Workspace: where its loaded chat starts (server pages, newest first).
+    var chatPages: [String: TranscriptPage] = [:]
+    var loadingOlder: Set<String> = []
     private(set) var state: FleetState?
     /// The event stream is up.
     private(set) var live = false
@@ -133,9 +136,12 @@ final class MobileStore {
     private func apply(_ ev: ServerEvent) {
         switch ev {
         case .state(let s):
-            state = s
+            setState(s)
             // A Workspace that appeared since the last read has no feed yet.
             loadAttention(s.workspaces.map(\.id).filter { attention[$0] == nil })
+        case .statePatch(let patches, let updatedAt):
+            // Only the changed fields of the Workspaces that changed (the Mac's `state-patch`); a whole state comes first.
+            if let current = state { setState(current.applying(patches, updatedAt: updatedAt)) }
         case .attention(let workspaceId, let items):
             attention[workspaceId] = items
         case .standups(let workspaceId, let list):
@@ -156,6 +162,15 @@ final class MobileStore {
         }
     }
 
+    /// Assigning `state` redraws every view that reads it, so an unchanged one (`updatedAt` aside) is dropped.
+    private func setState(_ s: FleetState) {
+        if var same = state {
+            same.updatedAt = s.updatedAt
+            if same == s { return }
+        }
+        state = s
+    }
+
     private func upsert(_ workspaceId: String, _ incoming: [ChatMessage]) {
         guard chats[workspaceId] != nil else { return } // not opened on the phone yet: it's read in full when opened
         var list = chats[workspaceId] ?? []
@@ -167,7 +182,7 @@ final class MobileStore {
             }
         }
         list.sort { $0.ts < $1.ts }
-        chats[workspaceId] = list
+        if list != chats[workspaceId] { chats[workspaceId] = list }
     }
 
     // MARK: Needs you
@@ -281,16 +296,44 @@ final class MobileStore {
 
     // MARK: Workspace agent chat
 
+    /// Opens a chat at its newest page. A chat already loaded keeps what it has (switching back is instant) and takes
+    /// the newest page in, unless that page doesn't meet it (a gap), which replaces it.
     func loadChat(_ workspaceId: String) async {
         guard let client else { return }
         do {
-            let reply = try await client.workspaceAgent(workspaceId)
+            let reply = try await client.workspaceAgent(workspaceId, limit: Self.chatPageSize, before: nil)
             agents[workspaceId] = reply.agent
-            if case .transcript(_, let messages) = reply.content {
-                chats[workspaceId] = messages.sorted { $0.ts < $1.ts }
-            } else {
+            guard case .transcript(_, let messages) = reply.content else {
                 chats[workspaceId] = []
+                return
             }
+            let cached = chats[workspaceId] ?? []
+            let meets = reply.page?.cursor.map { c in cached.contains { $0.id == c } } ?? false
+            if cached.isEmpty || !meets {
+                chats[workspaceId] = messages.sorted { $0.ts < $1.ts }
+                chatPages[workspaceId] = reply.page ?? TranscriptPage(cursor: nil, hasMore: false)
+            } else {
+                upsert(workspaceId, messages)
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    static let chatPageSize = 60
+
+    /// Whether the server has messages older than the ones loaded.
+    func hasOlder(_ workspaceId: String) -> Bool { chatPages[workspaceId]?.hasMore == true }
+
+    /// "Show earlier": the page before the oldest loaded message.
+    func loadOlder(_ workspaceId: String) async {
+        guard let client, let page = chatPages[workspaceId], page.hasMore, let cursor = page.cursor, !loadingOlder.contains(workspaceId) else { return }
+        loadingOlder.insert(workspaceId)
+        defer { loadingOlder.remove(workspaceId) }
+        do {
+            let reply = try await client.workspaceAgent(workspaceId, limit: Self.chatPageSize, before: cursor)
+            if case .transcript(_, let messages) = reply.content { upsert(workspaceId, messages) }
+            chatPages[workspaceId] = reply.page ?? TranscriptPage(cursor: nil, hasMore: false)
         } catch {
             self.error = error.localizedDescription
         }

@@ -78,6 +78,75 @@ struct KnownPR: Hashable {
     var state: ChipPRState
     /// The Project whose plan lists it, opened when there is no URL.
     var orchestratorId: String?
+
+    /// First source wins; a later one only fills in what it left out.
+    static func add(_ p: KnownPR, to out: inout [Int: KnownPR]) {
+        if var cur = out[p.number] {
+            cur.url = cur.url ?? p.url
+            cur.title = cur.title ?? p.title
+            if cur.state == .unknown { cur.state = p.state }
+            out[p.number] = cur
+        } else { out[p.number] = p }
+    }
+
+    /// The PR links in `text`, added last.
+    static func addLinks(in text: String, to out: inout [Int: KnownPR]) {
+        for u in Links.prURLs(in: text) {
+            if let n = Int(u.split(separator: "/").last ?? "") { add(KnownPR(number: n, url: u, title: nil, state: .unknown), to: &out) }
+        }
+    }
+}
+
+/// Everything chat chips and links resolve against, derived from the fleet state, plans, PR status, Needs you and the
+/// ledger. Chat text depends on this instead of on `state`: a Verdict or an activity time changes `state` about once
+/// a second, and every message re-parsing its markdown on each change was most of the app's idle main-thread time.
+/// `AppStore.trackChips` rebuilds it whenever one of its inputs changes and announces it (`chipEpoch`) only when it
+/// differs, so a message redraws only when one of its chips or links could have changed.
+struct ChipContext: Equatable {
+    struct Target: Equatable {
+        var name: String
+        var url: URL
+        var mark: ProjectMark?
+    }
+    struct Mention: Equatable {
+        var orchestratorId: String
+        var slug: String
+    }
+    /// The Workspace a message without one resolves in (`selectedWorkspace`).
+    var selectedWorkspaceId: String?
+    /// herdr tab and pane ids (Projects, their agents, Workers) → chip, first match winning as in `herdrTarget`.
+    var targets: [String: Target] = [:]
+    /// Open Orchestrators' tab ids.
+    var orchestratorIds: Set<String> = []
+    /// Projects by lowercased title (`sessionsByName`).
+    var byName: [String: Target] = [:]
+    /// `@mention` candidates in `mentionTarget`'s order: the selected Workspace's first.
+    var mentions: [Mention] = []
+    /// PRs each Workspace knows, before a message's own links (`knownPRs` with no text).
+    var known: [String: [Int: KnownPR]] = [:]
+    /// Each Workspace's GitHub repo, when its profile has one.
+    var github: [String: String] = [:]
+    /// Published artifacts' titles by id (`AppStore.artifact`).
+    var artifactTitles: [String: String] = [:]
+
+    /// `mentionTarget` over the context: a tab id, a title slug, or (4+ characters) a slug's prefix.
+    func mention(_ token: String) -> String? {
+        let t = token.lowercased()
+        return mentions.first { $0.orchestratorId.lowercased() == t || $0.slug == t || (t.count >= 4 && $0.slug.hasPrefix(t)) }?.orchestratorId
+    }
+}
+
+/// The current `ChipContext` and the segments made from it. A plain reference, outside observation: reading it never
+/// makes a view depend on anything but `chipEpoch`.
+final class ChipCache: @unchecked Sendable {
+    /// What segments are made from.
+    var context = ChipContext()
+    /// What `chipEpoch` last announced.
+    var published = ChipContext()
+    /// An input changed since `context` was built.
+    var dirty = true
+    /// Segments by Workspace id + text, cleared whenever `context` changes.
+    var segments: [String: [ChatSegment]] = [:]
 }
 
 extension Links {
@@ -107,14 +176,7 @@ extension AppStore {
     /// states), Needs you, the ledger, closed Sessions, the text.
     func knownPRs(workspaceId: String?, text: String) -> [Int: KnownPR] {
         var out: [Int: KnownPR] = [:]
-        func add(_ p: KnownPR) {
-            if var cur = out[p.number] {
-                cur.url = cur.url ?? p.url
-                cur.title = cur.title ?? p.title
-                if cur.state == .unknown { cur.state = p.state }
-                out[p.number] = cur
-            } else { out[p.number] = p }
-        }
+        func add(_ p: KnownPR) { KnownPR.add(p, to: &out) }
         if let ws = workspaces.first(where: { $0.id == workspaceId }) {
             // Live status (`GET /prs`, the Needs-you feed) for this Workspace's repo beats what a plan last said.
             let repo = ws.profile?.github
@@ -145,9 +207,7 @@ extension AppStore {
                 }
             }
         }
-        for u in Links.prURLs(in: text) {
-            if let n = Int(u.split(separator: "/").last ?? "") { add(KnownPR(number: n, url: u, title: nil, state: .unknown)) }
-        }
+        KnownPR.addLinks(in: text, to: &out)
         return out
     }
 
@@ -171,30 +231,106 @@ extension AppStore {
 
     /// A message as text and chip segments: inline markdown, file/URL/@mention links on the text, and chips for every
     /// Session and PR reference that resolves (never inside inline code or a markdown link).
+    /// Builds the chips' context from the store, tracking what it read: any change to those inputs rebuilds it on the
+    /// next main-actor turn, and `chipEpoch` moves only when the result differs.
+    func trackChips() {
+        let ctx = withObservationTracking { buildChipContext() } onChange: { [chipCache, weak self] in
+            chipCache.dirty = true
+            Task { @MainActor in self?.trackChips() }
+        }
+        chipCache.dirty = false
+        if ctx != chipCache.context {
+            chipCache.context = ctx
+            chipCache.segments.removeAll()
+        }
+        if ctx != chipCache.published {
+            chipCache.published = ctx
+            chipEpoch &+= 1
+        }
+    }
+
+    /// The context chat text resolves against. Reading it makes a view depend on `chipEpoch` only. Between an input
+    /// changing and `trackChips` running (one main-actor turn) it is rebuilt here, so a view drawn right after a change
+    /// (or an off-screen render) is never stale; `trackChips` still announces the change to the views drawn before it.
+    func chipContext() -> ChipContext {
+        _ = chipEpoch
+        if chipCache.dirty {
+            chipCache.dirty = false
+            let ctx = buildChipContext()
+            if ctx != chipCache.context {
+                chipCache.context = ctx
+                chipCache.segments.removeAll()
+            }
+        }
+        return chipCache.context
+    }
+
+    func buildChipContext() -> ChipContext {
+        var c = ChipContext()
+        let selected = selectedWorkspace
+        c.selectedWorkspaceId = selected?.id
+        var marks: [String: ProjectMark] = [:], paneMarks: [String: ProjectMark] = [:]
+        for ws in workspaces {
+            if let g = ws.profile?.github, !g.isEmpty { c.github[ws.id] = g }
+            c.known[ws.id] = knownPRs(workspaceId: ws.id, text: "")
+            for o in ws.orchestrators {
+                let mark = ProjectMark.of(o, plan: plan(for: o))
+                let t = title(of: o)
+                c.orchestratorIds.insert(o.id)
+                if marks[o.id] == nil { marks[o.id] = mark }
+                for a in o.agents where paneMarks[a.paneId] == nil { paneMarks[a.paneId] = mark }
+                if c.targets[o.id] == nil { c.targets[o.id] = .init(name: t, url: Links.orchestrator(o.id)) }
+                for a in o.agents where c.targets[a.paneId] == nil { c.targets[a.paneId] = .init(name: t, url: Links.agent(a.paneId)) }
+                for w in o.spawned where c.targets[w.paneId] == nil {
+                    c.targets[w.paneId] = .init(name: w.topic ?? "\(w.kind) Worker", url: Links.agent(w.paneId))
+                }
+            }
+        }
+        for (id, t) in c.targets { c.targets[id]?.mark = marks[id] ?? paneMarks[id] ?? t.mark }
+        for (key, o) in sessionsByName() {
+            c.byName[key] = .init(name: title(of: o), url: Links.orchestrator(o.id), mark: ProjectMark.of(o, plan: plan(for: o)))
+        }
+        for list in artifacts.values { for a in list where c.artifactTitles[a.id] == nil { c.artifactTitles[a.id] = a.title } }
+        let ordered = (selected.map { [$0] } ?? []) + workspaces.filter { $0.id != selected?.id }
+        c.mentions = ordered.flatMap { ws in ws.orchestrators.map { ChipContext.Mention(orchestratorId: $0.id, slug: Links.slug(title(of: $0))) } }
+        return c
+    }
+
     func chatSegments(_ text: String, workspaceId: String? = nil) -> [ChatSegment] {
+        let ctx = chipContext()
+        let wsId = workspaceId ?? ctx.selectedWorkspaceId
+        let key = "\(wsId ?? "")\u{1}\(text)"
+        if let hit = chipCache.segments[key] { return hit }
+        let out = segments(text, workspaceId: wsId, context: ctx)
+        if chipCache.segments.count > 5000 { chipCache.segments.removeAll() }
+        chipCache.segments[key] = out
+        return out
+    }
+
+    /// A message as segments, from `ctx` alone (never from the store, so a cached result stays right until it changes).
+    private func segments(_ text: String, workspaceId wsId: String?, context ctx: ChipContext) -> [ChatSegment] {
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         var attr = (try? AttributedString(markdown: text, options: opts)) ?? AttributedString(text)
         let plain = String(attr.characters)
-        let wsId = workspaceId ?? selectedWorkspace?.id
-        let known = knownPRs(workspaceId: wsId, text: text)
-        let repo = contextRepo(workspaceId: wsId, known: known)
-        let names = sessionsByName()
+        var known = wsId.flatMap { ctx.known[$0] } ?? [:]
+        KnownPR.addLinks(in: text, to: &known)
+        let repo = wsId.flatMap { ctx.github[$0] } ?? known.values.compactMap { $0.url.flatMap(Links.repo(ofPR:)) }.first
 
         let context = ChatRefContext(
-            isSession: { [unowned self] in herdrTarget($0) != nil },
-            sessionNames: Array(names.values.map { title(of: $0) }),
+            isSession: { ctx.targets[$0] != nil },
+            sessionNames: Array(ctx.byName.values.map(\.name)),
             isPR: { n, explicit in known[n] != nil || (explicit && repo != nil) },
-            isArtifact: { [unowned self] in artifact($0) != nil }
+            isArtifact: { ctx.artifactTitles[$0] != nil }
         )
         let skip = ChatRefs.codeRanges(in: attr) + ChatRefs.linkRanges(in: attr)
         let matches = ChatRefs.find(in: plain, skipping: skip, context: context)
 
-        applyLinks(&attr, plain: plain, excluding: matches.map(\.range))
+        applyLinks(&attr, plain: plain, excluding: matches.map(\.range), mention: ctx.mention)
 
         var out: [ChatSegment] = []
         var cursor = attr.startIndex
         for m in matches {
-            guard let chip = chip(for: m.ref, known: known, repo: repo, names: names, workspaceId: wsId),
+            guard let chip = chip(for: m.ref, known: known, repo: repo, context: ctx, workspaceId: wsId),
                   let r = Range(m.range, in: plain),
                   let lower = AttributedString.Index(r.lowerBound, within: attr),
                   let upper = AttributedString.Index(r.upperBound, within: attr) else { continue }
@@ -206,16 +342,15 @@ extension AppStore {
         return out
     }
 
-    private func chip(for ref: ChatRef, known: [Int: KnownPR], repo: String?, names: [String: Orchestrator], workspaceId: String?) -> ChatChip? {
+    private func chip(for ref: ChatRef, known: [Int: KnownPR], repo: String?, context ctx: ChipContext, workspaceId: String?) -> ChatChip? {
         func cut(_ s: String) -> String { s.count > Self.chipMaxLabel ? String(s.prefix(Self.chipMaxLabel - 1)) + "…" : s }
         switch ref {
         case .session(let id):
-            guard let (name, url) = herdrTarget(id) else { return nil }
-            let o = orchestrator(id) ?? workspaces.lazy.flatMap(\.orchestrators).first { $0.agents.contains { $0.paneId == id } }
-            return ChatChip(label: cut(name), url: url, style: .session(o.map { ProjectMark.of($0, plan: plan(for: $0)) }))
+            guard let t = ctx.targets[id] else { return nil }
+            return ChatChip(label: cut(t.name), url: t.url, style: .session(t.mark))
         case .sessionName(let written):
-            guard let o = names[written.lowercased()] else { return nil }
-            return ChatChip(label: cut(title(of: o)), url: Links.orchestrator(o.id), style: .session(ProjectMark.of(o, plan: plan(for: o))))
+            guard let t = ctx.byName[written.lowercased()] else { return nil }
+            return ChatChip(label: cut(t.name), url: t.url, style: .session(t.mark))
         case .pr(let n, _):
             let k = known[n]
             let url = k?.url ?? repo.map { "https://github.com/\($0)/pull/\(n)" }
@@ -225,8 +360,8 @@ extension AppStore {
             return ChatChip(label: label, url: Links.pr(url: url, workspaceId: workspaceId, orchestratorId: k?.orchestratorId),
                             style: .pr(k?.state ?? .unknown), prURL: url)
         case .artifact(let id):
-            guard let a = artifact(id) else { return nil }
-            return ChatChip(label: cut(a.title), url: Links.artifact(id), style: .artifact)
+            guard let title = ctx.artifactTitles[id] else { return nil }
+            return ChatChip(label: cut(title), url: Links.artifact(id), style: .artifact)
         }
     }
 

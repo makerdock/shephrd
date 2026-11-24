@@ -140,7 +140,7 @@ struct ReportRow: View {
                 }
                 Text(parsed.summary).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).lineLimit(open ? nil : 1)
                 Spacer(minLength: 4)
-                Text(Fmt.ago(message.ts)).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
+                AgoText(prefix: "", ts: message.ts).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
             }
             .contentShape(Rectangle())
             .onTapGesture { open.toggle() }
@@ -192,7 +192,7 @@ struct ReminderRow: View {
                     Text(parsed.summary).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(open ? nil : 1)
                 }
                 Spacer(minLength: 4)
-                Text(Fmt.ago(message.ts)).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
+                AgoText(prefix: "", ts: message.ts).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
             }
             if open {
                 if !parsed.rest.isEmpty {

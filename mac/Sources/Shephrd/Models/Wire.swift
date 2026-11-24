@@ -297,6 +297,66 @@ struct FleetState: Codable, Hashable, Sendable {
     var herdrVersion: String?
     @DefaultEmpty var workspaces: [Workspace] = []
     var updatedAt: Double?
+
+    /// `state` with a `state-patch` applied: each patch replaces the fields it carries on the Workspace with its id.
+    func applying(_ patches: [WorkspacePatch], updatedAt: Double?) -> FleetState {
+        var out = self
+        for p in patches {
+            guard let i = out.workspaces.firstIndex(where: { $0.id == p.id }) else { continue }
+            p.apply(to: &out.workspaces[i])
+        }
+        if let updatedAt { out.updatedAt = updatedAt }
+        return out
+    }
+}
+
+/// Mirrors `WorkspacePatch` in `packages/shared/src/index.ts`: one Workspace's top-level fields that changed, each
+/// replaced whole; a field sent as `null` went away; a field not sent is unchanged. Fields this build doesn't mirror
+/// are ignored, as in a whole `Workspace`.
+struct WorkspacePatch: Decodable, Hashable, Sendable {
+    var id: String
+    var name: String?
+    var root: String??
+    var orchestrators: [Orchestrator]?
+    var workspaceAgentId: String??
+    var workspaceAgent: WorkspaceAgentState??
+    var closedSessions: [ClosedSession]?
+    var scheduled: ScheduledItems??
+    var profile: WorkspaceProfile??
+    var logo: WorkspaceLogo??
+
+    private enum Keys: String, CodingKey { case id, name, root, orchestrators, workspaceAgentId, workspaceAgent, closedSessions, scheduled, profile, logo }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        /// Present → `.some(value or nil)`; absent → nil (unchanged).
+        func field<T: Decodable>(_ key: Keys) throws -> T?? {
+            c.contains(key) ? .some(try c.decodeIfPresent(T.self, forKey: key)) : nil
+        }
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        root = try field(.root)
+        // Lists decode leniently, like `Workspace`'s: one odd Orchestrator is skipped (and recorded), not the patch.
+        orchestrators = c.contains(.orchestrators) ? DecodeIssues.list(c, .orchestrators) : nil
+        workspaceAgentId = try field(.workspaceAgentId)
+        workspaceAgent = try field(.workspaceAgent)
+        closedSessions = c.contains(.closedSessions) ? DecodeIssues.list(c, .closedSessions) : nil
+        scheduled = try field(.scheduled)
+        profile = try field(.profile)
+        logo = try field(.logo)
+    }
+
+    func apply(to ws: inout Workspace) {
+        if let name { ws.name = name }
+        if let root { ws.root = root }
+        if let orchestrators { ws.orchestrators = orchestrators }
+        if let workspaceAgentId { ws.workspaceAgentId = workspaceAgentId }
+        if let workspaceAgent { ws.workspaceAgent = workspaceAgent }
+        if let closedSessions { ws.closedSessions = closedSessions }
+        if let scheduled { ws.scheduled = scheduled }
+        if let profile { ws.profile = profile }
+        if let logo { ws.logo = logo }
+    }
 }
 
 /// `GET /workspaces/known` (packages/shared `workspaces.ts`): repos that had a Workspace and aren't open now.
@@ -544,11 +604,34 @@ struct WorkspaceAgentState: Codable, Hashable, Sendable {
     }
 }
 
-/// `GET /workspaces/:id/agent`.
+/// `GET /workspaces/:id/agent`. `page` is the content's page (`?limit=&before=`), when one was asked for.
 struct WorkspaceAgentContent: Decodable, Sendable {
     var agent: WorkspaceAgentState
     var paneId: String?
     var content: ChannelContent?
+    var page: TranscriptPage?
+
+    private enum Keys: String, CodingKey { case agent, paneId, content }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        agent = try c.decode(WorkspaceAgentState.self, forKey: .agent)
+        paneId = try c.decodeIfPresent(String.self, forKey: .paneId)
+        content = try c.decodeIfPresent(ChannelContent.self, forKey: .content)
+        page = (try? c.decodeIfPresent(PagedContent.self, forKey: .content))??.page
+    }
+}
+
+/// Mirrors `TranscriptPage` in `packages/shared/src/index.ts`: `cursor` (the page's oldest message id) is `before` for
+/// the page before it; `hasMore` says there is one.
+struct TranscriptPage: Codable, Hashable, Sendable {
+    var cursor: String?
+    var hasMore: Bool
+}
+
+/// The `page` of a transcript `ChannelContent`, read beside it from the same JSON.
+struct PagedContent: Decodable, Sendable {
+    var page: TranscriptPage?
 }
 
 /// Feature or bug, as the Workspace agent classified a request.
@@ -1326,6 +1409,8 @@ struct Artifact: Codable, Hashable, Identifiable, Sendable {
 
 enum ServerEvent: Decodable, Sendable {
     case state(FleetState)
+    /// Part of the state changed (`FleetState.applying`); a whole `state` follows on anything else.
+    case statePatch(workspaces: [WorkspacePatch], updatedAt: Double?)
     case messages(paneIds: [String], sessionId: String, messages: [ChatMessage])
     case feed(FeedPost)
     case plan(ProjectPlan)
@@ -1343,13 +1428,16 @@ enum ServerEvent: Decodable, Sendable {
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request, artifact, standups }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, request, artifact, standups }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         let type = try c.decode(String.self, forKey: .type)
         switch type {
         case "state": self = .state(try c.decode(FleetState.self, forKey: .state))
+        case "state-patch":
+            self = .statePatch(workspaces: try c.decode([WorkspacePatch].self, forKey: .workspaces),
+                               updatedAt: try c.decodeIfPresent(Double.self, forKey: .updatedAt))
         case "messages":
             self = .messages(
                 paneIds: try c.decodeIfPresent([String].self, forKey: .paneIds) ?? [],

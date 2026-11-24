@@ -9,6 +9,11 @@ extension APIClient {
         try await send(WorkspaceAgentContent.self, "GET", "workspaces/\(workspaceId)/agent")
     }
 
+    /// The agent and one page of its chat (`APIClient.content(paneId:limit:before:)`).
+    func workspaceAgent(_ workspaceId: String, limit: Int, before: String?) async throws -> WorkspaceAgentContent {
+        try await send(WorkspaceAgentContent.self, "GET", "workspaces/\(workspaceId)/agent", query: Self.pageQuery(limit: limit, before: before))
+    }
+
     /// The first message starts the agent; there is no separate start.
     func sendToWorkspaceAgent(_ workspaceId: String, text: String) async throws {
         try await raw("POST", "workspaces/\(workspaceId)/agent/messages", body: ["text": text], timeout: APIClient.slowTimeout)
@@ -87,13 +92,12 @@ extension AppStore {
     func loadAgent(workspaceId: String) async {
         guard !demo else { return }
         do {
-            let r = try await api.workspaceAgent(workspaceId)
+            let r = try await api.workspaceAgent(workspaceId, limit: Self.chatPageSize, before: nil)
             recordSkipped(type: "GET /workspaces/\(workspaceId)/agent")
             workspaceAgents[workspaceId] = r.agent
             let pane = r.paneId ?? AppStore.agentPane(workspaceId)
-            if case .transcript(_, let messages)? = r.content {
-                transcripts[pane] = []
-                merge(messages, into: pane)
+            if case .transcript(let sessionId, let messages)? = r.content {
+                applyNewestPage(messages, sessionId: sessionId, page: r.page, into: pane)
             }
         } catch { report(error) }
     }

@@ -4,6 +4,35 @@ import type { HerdrAgent, HerdrPane, HerdrSnapshot, HerdrTab, HerdrWorkspace, Ra
 /** `Agent.kind` for an agent herdr has not detected yet (its tab is still starting). */
 export const UNKNOWN_AGENT_KIND = 'unknown';
 
+const basename = (p: string) => p.replace(/\/+$/, '').split('/').pop() ?? '';
+
+/**
+ * A Workspace's repo: its main checkout, the same whichever of its checkouts herdr looks at. `repo_key` is the repo's
+ * common git dir (`<main checkout>/.git`) from every linked worktree; `checkout_path` is whichever checkout herdr saw
+ * (a Session's worktree once the primary checkout's tab closed), so it moved the Workspace's root and name.
+ */
+export function mainCheckout(ws: Pick<HerdrWorkspace, 'worktree'>): string | null {
+  const wt = ws.worktree;
+  if (!wt) return null;
+  if (wt.repo_key?.endsWith('/.git')) return wt.repo_key.slice(0, -'/.git'.length);
+  return wt.is_linked_worktree ? (wt.repo_root ?? null) : (wt.checkout_path ?? null);
+}
+
+/**
+ * A Workspace's name: its repo's (the main checkout's folder), unless you named the herdr workspace yourself. herdr
+ * labels a workspace after a pane's folder on its own, so a label that is just one of its panes' folder names (or its
+ * checkout's) is herdr's, not yours, and the repo's name wins: closing the primary checkout's tab renamed "shephrd" to a
+ * Session's worktree folder ("fix-fix-mac-app-ui-lag-a523").
+ */
+export function workspaceName(ws: Pick<HerdrWorkspace, 'workspace_id' | 'label' | 'worktree'>, paneCwds: string[]): string {
+  const main = mainCheckout(ws);
+  const repo = (main ? basename(main) : '') || ws.worktree?.repo_name || '';
+  const label = ws.label?.trim() ?? '';
+  if (!repo) return label || ws.workspace_id;
+  const automatic = new Set([...paneCwds, ws.worktree?.checkout_path ?? ''].filter(Boolean).map(basename));
+  return label && !automatic.has(label) ? label : repo;
+}
+
 /** herdr's agent kind, or `UNKNOWN_AGENT_KIND` when herdr left it out or sent null or an empty string. */
 export function agentKind(agent: RawHerdrAgent): string {
   return agent.agent?.trim() || UNKNOWN_AGENT_KIND;
@@ -358,10 +387,11 @@ export function buildWorkspaces(
       for (const o of orchestrators) if (o.level === 'workspace' && o !== orchestrators[wsAgentIdx]) o.level = 'project';
       if (wsAgentIdx > 0) orchestrators.unshift(...orchestrators.splice(wsAgentIdx, 1));
       const firstPane = snap.panes.find((p) => p.workspace_id === ws.workspace_id);
+      const cwds = snap.panes.filter((p) => p.workspace_id === ws.workspace_id).map((p) => p.cwd);
       return {
         id: ws.workspace_id,
-        name: ws.label || ws.worktree?.repo_name || ws.workspace_id,
-        root: ws.worktree?.checkout_path ?? firstPane?.cwd ?? null,
+        name: workspaceName(ws, cwds),
+        root: mainCheckout(ws) ?? firstPane?.cwd ?? null,
         orchestrators,
         workspaceAgentId: wsAgentIdx >= 0 ? orchestrators[0]!.id : null,
         unattributed: unattributed.get(unattributedKey(ws)) ?? emptyUnattributedCount(),
