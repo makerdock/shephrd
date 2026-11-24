@@ -14,6 +14,7 @@ import { wireNotifications } from './notify/wire.ts';
 import { db } from './store/db.ts';
 import { describePurge, runPurgeOnce } from './store/purge-secrets.ts';
 import { startCloud } from './cloud/session.ts';
+import { backfillChatMedia } from './media/chat-media.ts';
 import { stats } from './transcripts/stats.ts';
 
 const fleet = new Fleet();
@@ -38,6 +39,13 @@ try {
 } catch (err) {
   console.error('[shephrd] secret purge failed:', (err as Error).message);
 }
+// Chat images: once per data dir, store the images recent transcripts still name while their files exist, so a Session
+// closing later doesn't take them out of the chat (media/chat-media.ts). In the background, after startup settles.
+setTimeout(() => {
+  backfillChatMedia()
+    .then((r) => r && console.log(`[shephrd] chat images backfill: ${r.stored} of ${r.images} stored from ${r.files} transcripts`))
+    .catch((err) => console.error('[shephrd] chat images backfill failed:', (err as Error).message));
+}, 15_000).unref();
 const apns = new Apns();
 // Full-scope devices (a Mac driving this server remotely) get the management router over the LAN too, minus
 // `PUT /api/lan`; their writes are logged to <dataDir>/remote-audit.jsonl.

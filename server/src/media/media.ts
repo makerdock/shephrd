@@ -16,7 +16,8 @@ import { config } from '../config.ts';
  *   arbitrary files. It is behind `guard.ts` like every API route, and on the phone's LAN allowlist (read-only,
  *   token-gated).
  * - `importMedia`: a `report_to_workspace` `media` path in the agent's own checkout is copied into
- *   `<dataDir>/media/<hash>.<ext>`, so it is servable and outlives the worktree.
+ *   `<dataDir>/media/<hash>.<ext>`, so it is servable and outlives the worktree. `storeMediaFile` makes that copy; chat
+ *   images use it too (chat-media.ts).
  * - `prBodyMedia`: the images and videos linked in a PR body (GitHub hosts only, so no badges or tracking pixels), with
  *   repo paths (`docs/screens/x.png`) as raw.githubusercontent URLs on the PR's head branch.
  * - `artifactMedia`: the image files inside an artifact, served by the artifact route.
@@ -133,12 +134,25 @@ export function importMedia(raw: string, cwd: string | undefined, roots: string[
     }
   });
   if (!realRoots.some((r) => isInside(real, r)) && !servablePath(real, dataDir)) throw new MediaError(`${raw}: outside your checkout`);
-  const hash = crypto.createHash('sha256').update(fs.readFileSync(real)).digest('hex').slice(0, 24);
+  return mediaUrl(storeMediaFile(real, dataDir));
+}
+
+/**
+ * Copies a (checked) real file into the content-addressed store, `<dataDir>/media/<sha256 prefix>.<ext>`, once, and
+ * returns the stored path. The same bytes always land at the same path, so storing again is a no-op.
+ */
+export function storeMediaFile(real: string, dataDir = config.dataDir, bytes: Buffer = fs.readFileSync(real)): string {
+  const hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 24);
   const dir = path.join(dataDir, 'media');
   fs.mkdirSync(dir, { recursive: true });
   const dest = path.join(dir, `${hash}${path.extname(real).toLowerCase()}`);
-  if (!fs.existsSync(dest)) fs.copyFileSync(real, dest);
-  return mediaUrl(dest);
+  if (!fs.existsSync(dest)) {
+    // Write to a temp name and rename, so a reader never sees half a file.
+    const tmp = `${dest}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, bytes);
+    fs.renameSync(tmp, dest);
+  }
+  return dest;
 }
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : null);

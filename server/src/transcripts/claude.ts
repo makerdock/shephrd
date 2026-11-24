@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { ChatMessage, ToolCall } from '@shephrd/shared';
 import { config } from '../config.ts';
+import { withChatMedia } from '../media/chat-media.ts';
 import { withRich } from '../rich-ui/attach.ts';
 import { withReply } from './reply.ts';
 import { withNotice } from './notice.ts';
@@ -305,7 +306,9 @@ export class TranscriptTracker {
       const text = cleanUserText(raw);
       // A reply's header becomes `replyTo` (reply.ts); a `[report]` / `[reminder]` Shephrd wrote carries its parsed
       // `notice` (notice.ts): both apps fold it the same way. A compaction summary is flagged by Claude Code itself.
-      if (text) out.push(this.push(withNotice(withReply({ id, role: 'user', text, ts }), line.isCompactSummary === true)));
+      // Its local markdown images point at their stored copies, like assistant text (`withRich` does that there), before
+      // `withNotice` copies a report's body out of the text.
+      if (text) out.push(this.push(withNotice(withChatMedia(withReply({ id, role: 'user', text, ts })), line.isCompactSummary === true)));
       return out;
     }
 
