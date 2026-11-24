@@ -722,13 +722,22 @@ path straight into the text, for the Workspace agent and Sessions alike.
 1. what its Session reported (`RequestRecord.media`, then `delivery.media`);
 2. the images inside its delivered artifact (`/api/artifacts/<id>/<file>`);
 3. the images and videos in its PR's body, read in the same cached `gh pr view` as the PR's status (`media.ts`
-   `prBodyMedia`). Only GitHub hosts count, so badges and tracking pixels are skipped. A repo path becomes the
-   Session's worktree copy (`/api/media`) when it is there, else a raw.githubusercontent URL on the head branch. So is an
+   `prBodyMedia`). Only GitHub hosts count, so badges and tracking pixels are skipped. A repo path image is stored from
+   the Session's worktree like a chat image (below) when it is there, so the card keeps it after the worktree is
+   removed (a video there is served in place), else a raw.githubusercontent URL on the head branch. So is an
    absolute link to a file on the PR's own head branch (`github.com/<repo>/blob/<head>/…?raw=true`, raw.githubusercontent):
    a private repo's raw URL is a 404 without a token. A file that won't load shows "No longer available" in the apps.
 
 Same-origin URLs (`/api/media?path=`, `/api/artifacts/…`) are fetched from the server, with the token on the LAN.
-`https://` URLs load directly. The apps show three thumbnails and "+N"; a click or tap opens a full-size viewer.
+`https://` URLs load directly.
+
+**One pipeline with chat images.** Every card image that names a local file goes through the same store as chat images
+(`persistCardMedia` / `cardPrMedia` in `server/src/media/chat-media.ts`) on each feed build: it is copied the first time
+a card shows it and its `url` becomes `/api/media?path=<stored copy>&from=<original path>`, exactly like a chat image.
+The cards already open are stored on the first build after an upgrade. The Mac and iPhone draw card media with the
+chat's own views (`CardMediaView`): the same thumbnails and sizing rule (capped for the card), the same "Image no
+longer available · <file name>" line, inline muted video, and the chat's full-size viewer (zoom; Esc or a click outside
+the image closes it on the Mac, swipe down on the iPhone). The first four show; "+N more" opens the viewer on the next.
 
 ### Chat images that outlive their Sessions
 

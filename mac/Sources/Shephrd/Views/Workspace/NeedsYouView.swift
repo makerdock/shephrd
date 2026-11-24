@@ -94,7 +94,7 @@ struct NeedsYouCard: View {
                 }
                 if item.group == nil, let refs = item.chat?.refs, !refs.isEmpty { ChatRefChips(refs: refs) }
                 if let pr = item.pr { PRMiniCard(pr: pr) }
-                if let media = item.media, !media.isEmpty { MediaStrip(media: media) }
+                if let media = item.media, !media.isEmpty { CardMediaView(media: media) }
                 if let d = item.delivery { OutcomeDetail(delivery: d) }
                 if showsShortText {
                     CardDetailsDisclosure(item: item, open: detailsOpen)

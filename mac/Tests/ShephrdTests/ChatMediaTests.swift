@@ -182,4 +182,40 @@ final class ChatMediaViewerTests: XCTestCase {
         XCTAssertTrue(v.isBackground(NSPoint(x: 400, y: 580)), "above the image")
         XCTAssertTrue(v.isBackground(NSPoint(x: 780, y: 300)), "beside the image")
     }
+
+    // MARK: Needs-you cards draw their media as chat media
+
+    func testCardMediaBecomesChatMedia() {
+        let stored = AttentionMedia(kind: "image", url: "/api/media?path=%2Fdata%2Fmedia%2Fab12.png&from=%2Ftmp%2Fclaude-1%2Fs%2Fafter.png",
+                                    caption: nil, width: 1200, height: 800, source: "pr")
+        let m = ChatMedia(attention: stored)
+        XCTAssertEqual(m.kind, .image)
+        XCTAssertEqual(m.localPath, "/data/media/ab12.png", "This Mac reads the stored copy from disk")
+        XCTAssertEqual(m.originalPath, "/tmp/claude-1/s/after.png")
+        XCTAssertEqual(m.fileName, "after.png", "the placeholder names the original")
+        XCTAssertEqual(m.caption, "/tmp/claude-1/s/after.png")
+        XCTAssertEqual(ChatMediaCache().pixelSize(m), CGSize(width: 1200, height: 800), "the card's size, before any bytes")
+
+        let captioned = ChatMedia(attention: AttentionMedia(kind: "video", url: "https://github.com/user-attachments/assets/abc", caption: "Flow"))
+        XCTAssertEqual(captioned.kind, .video)
+        XCTAssertEqual(captioned.caption, "Flow")
+        XCTAssertNil(captioned.localPath)
+    }
+
+    func testServedCardMediaIsFetchedFromTheServer() {
+        let art = ChatMedia(attention: AttentionMedia(kind: "image", url: "/api/artifacts/art-1/shots/a%20b.png", caption: "a b.png"))
+        XCTAssertTrue(art.isServed)
+        XCTAssertNil(art.localPath, "not a file on this disk")
+        XCTAssertEqual(art.attention?.url, "/api/artifacts/art-1/shots/a%20b.png")
+        let api = APIClient(baseURL: URL(string: "http://127.0.0.1:4848/api")!, token: nil, fingerprint: nil, isRemote: false)
+        XCTAssertEqual(art.remoteURL(on: api)?.absoluteString, "http://127.0.0.1:4848/api/artifacts/art-1/shots/a%20b.png")
+        XCTAssertFalse(ChatMedia(src: "/api/media?path=%2Fx.png", alt: "", kind: .image).isServed)
+        XCTAssertFalse(ChatMedia(src: "/Users/me/x.png", alt: "", kind: .image).isServed)
+    }
+
+    func testCardMediaListIsDedupedInOrder() {
+        let a = AttentionMedia(kind: "image", url: "/api/media?path=%2Fa.png", caption: "A")
+        let b = AttentionMedia(kind: "image", url: "https://example.com/b.png", caption: "B")
+        XCTAssertEqual(ChatMedia.card([a, b, a]).map(\.alt), ["A", "B"])
+    }
 }

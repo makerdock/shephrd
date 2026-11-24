@@ -223,9 +223,9 @@ enum IdeaSnapshot {
         IdeaFixtures.load(into: store)
         let cards = IdeaFixtures.cards()
         store.attention[IdeaCards.scope] = cards
-        // The card's thumbnails read the media cache by URL: put the drawn logos there.
+        // The card's thumbnails read the chat's image cache by source (`CardMediaView`): put the drawn logos there.
         for m in cards.flatMap({ $0.media ?? [] }) {
-            if let url = store.mediaURL(m), let image = store.logoImages[m.url] { MediaCache.shared.store(image, for: url) }
+            if let image = store.logoImages[m.url] { ChatMediaCache.shared.seed(image, for: ChatMedia(attention: m)) }
         }
         let brand = cards[0]
         var ok = write(NeedsYouCard(item: brand, index: 0, count: cards.count).padding(18).background(Theme.canvas),

@@ -15,15 +15,46 @@ struct ChatMedia: Hashable, Identifiable, Sendable {
     /// The markdown alt text, or "" for a bare path or URL.
     var alt: String
     var kind: ChatMediaKind
+    /// The image's size in pixels when the source says (a Needs-you card's `AttentionMedia.width`/`height`), so its tile
+    /// has the right shape before the bytes arrive. Nil: read from the file's header, or unknown.
+    var pixelWidth: Double? = nil
+    var pixelHeight: Double? = nil
 
     var id: String { src }
 
     var isRemote: Bool { src.lowercased().hasPrefix("http://") || src.lowercased().hasPrefix("https://") }
 
+    /// A file the server serves from its own routes other than `/api/media` (an artifact's image,
+    /// `/api/artifacts/<id>/<file>`; an idea's logo, `/api/ideas/<id>/files/<file>`): always fetched from the server,
+    /// never read from the disk.
+    var isServed: Bool { src.hasPrefix("/api/") && !src.hasPrefix("/api/media?") }
+
+    /// A Needs-you card's media item (`AttentionItem.media`) as a chat image, so cards and chat draw it with the same
+    /// thumbnail, placeholder and viewer. Its caption is the alt text; a stored copy's `from` names the original.
+    init(attention m: AttentionMedia) {
+        src = m.url
+        alt = m.caption ?? ""
+        kind = m.isVideo ? .video : .image
+        pixelWidth = m.width
+        pixelHeight = m.height
+    }
+
+    init(src: String, alt: String, kind: ChatMediaKind) {
+        self.src = src
+        self.alt = alt
+        self.kind = kind
+    }
+
+    /// A card's media as chat media, in order, each source once (the views key on it).
+    static func card(_ media: [AttentionMedia]) -> [ChatMedia] {
+        var seen = Set<String>()
+        return media.map(ChatMedia.init(attention:)).filter { seen.insert($0.src).inserted }
+    }
+
     /// The file on the Mac this names: the path itself (`~` expanded), or the `path` of a `/api/media?path=` URL. Nil for
-    /// a remote URL.
+    /// a remote URL or a file served by another route (`isServed`).
     var localPath: String? {
-        if isRemote { return nil }
+        if isRemote || isServed { return nil }
         if src.hasPrefix("/api/media?") || src.hasPrefix("api/media?") {
             let q = URLComponents(string: src)?.queryItems?.first { $0.name == "path" }?.value
             return q.map { ($0 as NSString).expandingTildeInPath }
@@ -36,6 +67,7 @@ struct ChatMedia: Hashable, Identifiable, Sendable {
     var attention: AttentionMedia? {
         let kind = self.kind == .video ? "video" : "image"
         if isRemote { return src.lowercased().hasPrefix("https://") ? AttentionMedia(kind: kind, url: src, caption: caption) : nil }
+        if isServed { return AttentionMedia(kind: kind, url: src, caption: caption) }
         guard let path = localPath, path.hasPrefix("/") else { return nil }
         // Like the server's `mediaUrl` (encodeURIComponent): `+` and `&` must not reach the query parser bare.
         var allowed = CharacterSet.alphanumerics

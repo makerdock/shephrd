@@ -90,19 +90,17 @@ enum OutcomeCardsSnapshot {
     }
 
     /// The fixture thumbnails: the repo's own card screenshots (docs/screens), else a plain tile.
-    static func seedThumbnails(_ item: AttentionItem, store: AppStore) -> [String: NSImage] {
-        var full: [String: NSImage] = [:]
+    static func seedThumbnails(_ item: AttentionItem, store: AppStore) {
         let cwd = FileManager.default.currentDirectoryPath
         for m in item.media ?? [] {
-            guard let url = store.mediaURL(m) else { continue }
+            guard let url = MediaDecode.resolve(m.url, base: store.api.baseURL) else { continue }
             let name = url.lastPathComponent
             let file = ["\(cwd)/docs/screens/outcome-cards/\(name).png", "\(cwd)/../docs/screens/outcome-cards/\(name).png", "\(cwd)/docs/screens/outcome-cards/chat-answers.png", "\(cwd)/../docs/screens/outcome-cards/chat-answers.png"]
                 .first { FileManager.default.fileExists(atPath: $0) }
-            guard let file, let data = FileManager.default.contents(atPath: file), let cg = MediaDecode.thumbnail(data, maxPixel: 320), let fullCG = MediaDecode.full(data) else { continue }
-            MediaCache.shared.store(NSImage(cgImage: cg, size: NSSize(width: cg.width / 2, height: cg.height / 2)), for: url)
-            full[m.url] = NSImage(cgImage: fullCG, size: NSSize(width: fullCG.width / 2, height: fullCG.height / 2))
+            guard let file, let data = FileManager.default.contents(atPath: file), let cg = MediaDecode.full(data) else { continue }
+            // The chat's image cache, which the card's thumbnails and the viewer read (`CardMediaView`).
+            ChatMediaCache.shared.seed(NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)), for: ChatMedia(attention: m))
         }
-        return full
     }
 
     static func renderAndExit(to dir: String) -> Never {
@@ -138,9 +136,11 @@ enum OutcomeCardsSnapshot {
             ok = write(NeedsYouCard(item: item, index: i, count: 3), store: store, to: url, name) && ok
         }
         let media = mediaItem()
-        let full = seedThumbnails(media, store: store)
+        seedThumbnails(media, store: store)
         ok = write(NeedsYouCard(item: media, index: 0, count: 2), store: store, to: url, "media-card.png") && ok
-        let viewer = MediaViewer(media: media.media ?? [], index: 0, onClose: {}, image: full[media.media?.first?.url ?? ""])
+        // The card's viewer is the chat's (`ChatMediaViewer`), on the card's images.
+        let images = ChatMedia.card(media.media ?? []).filter { $0.kind == .image }
+        let viewer = ChatMediaViewer(state: ChatMediaViewerState(items: images, index: 0), close: {}, move: { _ in })
         ok = writeView(viewer.frame(width: 760, height: 540), store: store, to: url, "media-viewer.png", width: 760) && ok
         exit(ok ? 0 : 1)
     }

@@ -6,8 +6,8 @@ import SwiftUI
 /// project page's strip (through the inbox sheet) and the Overview all show this deck.
 ///
 /// The card's parts are the ones the phone already shares with the Mac: `OutcomeRowDetail` (a delivered plan/ops/answer
-/// and its decision), `ChatDecisionRowDetail` (a decision from the Workspace agent's chat), `ChatRefRow`, `MediaStrip`
-/// (#26's QA media) and `InboxRow.reason` / `icon` / `color`. The body is short: the title, the two-line
+/// and its decision), `ChatDecisionRowDetail` (a decision from the Workspace agent's chat), `ChatRefRow`, `CardMediaView`
+/// (#26's QA media, drawn by the chat's own image views) and `InboxRow.reason` / `icon` / `color`. The body is short: the title, the two-line
 /// `cardHeadline`, the key link and the buttons, with the rest behind a collapsed "Details" and a "⚠ Check" line
 /// (`CardExtras`, CardDetails.swift) right above the buttons. Any card with a PR (a PR card, a Session's blocked or done
 /// card, a decision or answer whose refs name one) has the Merge quick action under it (`CardMergeRow`: two taps, through
@@ -78,7 +78,7 @@ struct AttentionCard: View {
                     PRSummary(pr: pr)
                     CardMergeRow(item: item, armed: mergeArmed)
                 }
-                if let media = item.media, !media.isEmpty { MediaStrip(media: media) }
+                if let media = item.media, !media.isEmpty { CardMediaView(media: media) }
                 if item.isIdeaCard {
                     // Details and the check line, then its choices: they go to `/api/ideas/:id/answer`; Redirect /
                     // Request changes ask for a note first.

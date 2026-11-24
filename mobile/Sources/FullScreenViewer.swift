@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Every full-screen image and video viewer on the phone (`ChatMediaViewer` for chat images, `MediaViewer` for a
-/// Needs-you card's screenshots and recordings) is built on this, so they all close the same way, as Photos does:
+/// Every full-screen image viewer on the phone (`ChatMediaViewer`, for chat images and a Needs-you card's screenshots
+/// alike) is built on this, so they all close the same way, as Photos does:
 /// - Swipe down: the media follows your finger and shrinks a little, the black behind it fades and the bars fade out.
 ///   Let go past `SwipeDismiss.distance` (or flick faster than `SwipeDismiss.velocity`) and it closes; otherwise it springs
 ///   back. Drags that start sideways stay with the pages (swipe between images); an upward drag does nothing.

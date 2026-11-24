@@ -3,7 +3,7 @@ import SwiftUI
 // One idea on the phone (pushed from `IdeasList`, `OverviewRoute.idea`): its pitch and progress, the planning agent
 // (its chat in a sheet: the same `ChatView` as a Session's, `ChatTarget.idea`), the four-item checklist with status,
 // the files each item made (Markdown opens in `IdeaFileView`, an artifact in the in-app viewer), mockups and logos as
-// thumbnails that open the full-screen viewer (`MediaStrip` / `MediaViewer`), the branding directions and the estimate.
+// thumbnails that open the full-screen viewer (`CardMediaView` / `ChatMediaViewer`, the chat's own image views), the branding directions and the estimate.
 // Live: the page reads `MobileStore.ideas`, which the SSE `ideas` event replaces.
 
 struct IdeaPage: View {
@@ -312,7 +312,7 @@ struct IdeaItemRow: View {
                     .tint(Theme.accent)
                 }
                 if !item.media.isEmpty {
-                    MediaStrip(media: item.media.map { AttentionMedia(kind: "image", url: $0, caption: Self.fileName($0)) })
+                    CardMediaView(media: item.media.map { AttentionMedia(kind: "image", url: $0, caption: Self.fileName($0)) })
                 }
             }
         }
@@ -336,12 +336,12 @@ struct IdeaBrandRow: View {
     let chosen: Bool
     /// Every direction's logo, for the viewer.
     let logos: [AttentionMedia]
-    @State private var viewing: Int?
+    @State private var viewing: ChatMedia?
 
     var body: some View {
         HStack(alignment: .top, spacing: Theme.Space.m) {
             if let url = option.logoUrl {
-                Button { viewing = logos.firstIndex { $0.url == url } ?? 0 } label: {
+                Button { viewing = ChatMedia.card(logos).first { $0.src == url } ?? ChatMedia(src: url, alt: option.name, kind: .image) } label: {
                     IdeaImage(url: url).frame(width: 72, height: 72)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
@@ -377,8 +377,9 @@ struct IdeaBrandRow: View {
         .overlay {
             if chosen { RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous).strokeBorder(Theme.done, lineWidth: 1.5) }
         }
-        .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
-            MediaViewer(media: logos, index: viewing ?? 0)
+        .fullScreenCover(item: $viewing) { m in
+            let all = ChatMedia.card(logos)
+            ChatMediaViewer(items: all.contains(m) ? all : [m], selection: m.src)
         }
     }
 }

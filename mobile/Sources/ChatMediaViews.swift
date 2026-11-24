@@ -7,7 +7,8 @@ import UIKit
 // mac/Sources/Shephrd/Models/ChatMedia.swift, compiled in here). Local files come from the Mac through
 // `GET /api/media?path=` (token-gated, read-only, and only for files under Shephrd's data dir or `/tmp/claude-*`; anything
 // else is a 404 and shows as a small "Image no longer available" line). Chat images the server stored are
-// `/api/media?path=<stored copy>&from=<original>` (server/src/media/chat-media.ts), so they outlive their Session, fetched through the Needs-you media's `PhoneMediaCache` (Media.swift). Each tile is a fixed full-width 16:10 box (the size isn't known before the
+// `/api/media?path=<stored copy>&from=<original>` (server/src/media/chat-media.ts), so they outlive their Session, fetched through `PhoneMediaCache` (Media.swift).
+// Needs-you cards draw their media with these same views (`CardMediaView`, CardMediaView.swift). Each tile is a fixed full-width 16:10 box (the size isn't known before the
 // bytes arrive), so a thumbnail arriving never re-lays out the list. Tap opens `ChatMediaViewer`.
 
 /// Chat thumbnails by source and size (full width, so larger than the Needs-you strip's), decoded off the main thread
@@ -17,9 +18,14 @@ import UIKit
 final class ChatMediaCache {
     static let shared = ChatMediaCache()
     private let images = NSCache<NSString, UIImage>()
+    /// Images put in by hand (`-cardFixture media`), by source, at any size.
+    private var seeded: [String: UIImage] = [:]
     init() { images.countLimit = 200 }
 
-    func cached(_ m: ChatMedia, maxPixel: Int) -> UIImage? { images.object(forKey: "\(m.src)|\(maxPixel)" as NSString) }
+    func cached(_ m: ChatMedia, maxPixel: Int) -> UIImage? { seeded[m.src] ?? images.object(forKey: "\(m.src)|\(maxPixel)" as NSString) }
+
+    /// An image put in by hand for a fixture screenshot, used at every size.
+    func seed(_ image: UIImage, for m: ChatMedia) { seeded[m.src] = image }
 
     func image(_ m: ChatMedia, maxPixel: Int, store: MobileStore) async -> UIImage? {
         if let hit = cached(m, maxPixel: maxPixel) { return hit }
@@ -64,13 +70,16 @@ struct MediaText: View {
 }
 
 /// A run of media, one under another at full width. `siblings` are the message's images, for paging in the viewer.
+/// `columns` 2: two tiles across, each the same 16:10 tile at half width (a Needs-you card, `CardMediaView`).
 struct MediaGroup: View {
     let items: [ChatMedia]
     let siblings: [ChatMedia]
+    var columns = 1
     @State private var viewing: ChatMedia?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: max(1, columns)),
+                  alignment: .leading, spacing: 12) {
             ForEach(items) { m in
                 switch m.kind {
                 case .image: MediaTile(media: m) { viewing = m }
