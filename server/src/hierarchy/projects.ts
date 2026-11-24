@@ -12,7 +12,7 @@ export async function startProject(ws: Workspace, kind: TabAgentKind, prompt: st
   const name = freeAgentName(kind, await getSnapshot());
   const tab = await createTab(ws.id, ws.root, label?.trim() || tabLabelFrom(prompt));
   try {
-    await startAgent(tab.paneId, kind, name, 60_000, launchArgs(kind));
+    await startAgent(tab.paneId, kind, name, 60_000, launchArgs(kind, ws.id, { cwd: ws.root, paneId: tab.paneId }));
     // Sent once the agent is ready: it may first block on a prompt you answer (folder trust).
     deliverWhenReady(tab.paneId, `${rolePreamble(kind, ws.name)}${withImagePaths(prompt, imagePaths)}`);
     return { tabId: tab.tabId, paneId: tab.paneId };

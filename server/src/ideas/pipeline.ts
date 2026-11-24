@@ -771,7 +771,7 @@ export async function startCodexJob(fleet: Pick<Fleet, 'sync'>, id: string, root
   const tab = await createTab(workspaceId, root, tabLabel.slice(0, 48));
   try {
     await stampPane(tab.paneId, { [ROLE_TOKEN]: IDEAS_ROLE, [IDEA_JOB_TOKEN]: id });
-    await startWhenShellReady(tab.paneId, 'codex', freeAgentName('codex', await getSnapshot()), launchArgs('codex'));
+    await startWhenShellReady(tab.paneId, 'codex', freeAgentName('codex', await getSnapshot()), launchArgs('codex', workspaceId, { cwd: root, paneId: tab.paneId }));
   } catch (err) {
     await closeTab(tab.tabId).catch(() => {});
     throw err;
