@@ -2,7 +2,8 @@ import SwiftUI
 
 // MARK: - ⌘K
 
-/// "Jump to project": a filterable palette over every Project in every Workspace.
+/// "Jump to project": a filterable palette over every Project in every Workspace, then "Standup: <workspace>" for
+/// each Workspace (its Standup quick action, `AppStore.openStandup`).
 struct CommandPalette: View {
     @Environment(AppStore.self) private var store
     @State private var query = ""
@@ -13,19 +14,25 @@ struct CommandPalette: View {
         var id: String
         var title: String
         var workspace: String
-        var orchestrator: Orchestrator
+        /// nil: a "Standup: <workspace>" row (`id` is `standup:<workspace id>`).
+        var orchestrator: Orchestrator?
         var plan: ProjectPlan?
+        var workspaceRef: Workspace?
     }
 
     private var items: [Item] {
-        let all = store.workspaces.flatMap { ws in
+        let projects = store.workspaces.flatMap { ws in
             store.projects(in: ws).map { o in
                 Item(id: o.id, title: store.plan(for: o)?.title ?? o.displayName, workspace: ws.displayName, orchestrator: o, plan: store.plan(for: o))
             }
         }
+        let standups = store.workspaces.map { ws in
+            Item(id: "standup:\(ws.id)", title: "Standup: \(ws.displayName)", workspace: "", orchestrator: nil, plan: nil, workspaceRef: ws)
+        }
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return all }
-        return all.filter { $0.title.lowercased().contains(q) || $0.workspace.lowercased().contains(q) }
+        guard !q.isEmpty else { return projects + standups }
+        // Typing "standup" lists every Workspace's; a Workspace's name lists its standup after its projects.
+        return (projects + standups).filter { $0.title.lowercased().contains(q) || $0.workspace.lowercased().contains(q) }
     }
 
     var body: some View {
@@ -35,7 +42,7 @@ struct CommandPalette: View {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Theme.icon)
-                    TextField("", text: $query, prompt: Text("Jump to project…").foregroundStyle(Theme.textFaint))
+                    TextField("", text: $query, prompt: Text("Jump to project or standup…").foregroundStyle(Theme.textFaint))
                         .textFieldStyle(.plain).font(Theme.font(16)).foregroundStyle(Theme.textStrong)
                         .focused($focused)
                         .onSubmit(open)
@@ -50,13 +57,21 @@ struct CommandPalette: View {
                     VStack(spacing: 2) {
                         let list = items
                         ForEach(Array(list.enumerated()), id: \.element.id) { i, item in
-                            Button { store.jump(to: item.id); store.showPalette = false } label: {
+                            Button { run(item) } label: {
                                 HStack(spacing: 12) {
-                                    ProjectMarkIcon(mark: .of(item.orchestrator, plan: item.plan))
+                                    if let o = item.orchestrator {
+                                        ProjectMarkIcon(mark: .of(o, plan: item.plan))
+                                    } else if let ws = item.workspaceRef {
+                                        WorkspaceLogoView(workspace: ws, size: 16)
+                                    }
                                     Text(item.title).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
                                     Text(item.workspace).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
                                     Spacer()
-                                    Text(ProjectSummary.fraction(item.plan)).font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                                    if item.orchestrator != nil {
+                                        Text(ProjectSummary.fraction(item.plan)).font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                                    } else {
+                                        Image(systemName: "text.badge.checkmark").font(.system(size: 12)).foregroundStyle(Theme.icon)
+                                    }
                                 }
                                 .padding(.horizontal, 12).padding(.vertical, 9)
                                 .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(i == highlighted ? Theme.ink3 : .clear))
@@ -65,7 +80,7 @@ struct CommandPalette: View {
                             .buttonStyle(.plain)
                         }
                         if list.isEmpty {
-                            Text("No project matches").font(Theme.font(13)).foregroundStyle(Theme.textFaint).padding(16)
+                            Text("No project or Workspace matches").font(Theme.font(13)).foregroundStyle(Theme.textFaint).padding(16)
                         }
                     }
                     .padding(6)
@@ -91,8 +106,13 @@ struct CommandPalette: View {
     private func open() {
         let list = items
         guard !list.isEmpty else { return }
-        store.jump(to: list[min(highlighted, list.count - 1)].id)
+        run(list[min(highlighted, list.count - 1)])
+    }
+
+    /// A project row jumps to its tab; a "Standup: <workspace>" row opens that Workspace's Standup popover.
+    private func run(_ item: Item) {
         store.showPalette = false
+        if let ws = item.workspaceRef { store.openStandup(ws.id) } else { store.jump(to: item.id) }
     }
 }
 

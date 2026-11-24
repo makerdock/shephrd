@@ -39,6 +39,8 @@ enum DemoData {
         store.prStatus = prStatus()
         store.demoCards = cards()
         store.demoPlaybook = playbook()
+        // The Overview's standup cards and the Workspace tab's Standup popover (`--demo` never calls `GET /standups`).
+        store.standups = Dictionary(StandupFixtures.standups().map { ($0.workspaceId, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
     // MARK: Fleet

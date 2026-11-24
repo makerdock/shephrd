@@ -267,6 +267,8 @@ struct WorkspaceRow: View {
         }
         .buttonStyle(RowButtonStyle(selected: !store.showOverview && store.selectedIdeaId == nil && store.selectedWorkspace?.id == workspace.id))
         .contextMenu {
+            Button("Standup") { store.openStandup(workspace.id) }
+            Divider()
             if store.isArchived(workspace) {
                 Button("Unarchive") { store.unarchive(workspace) }
             } else {
