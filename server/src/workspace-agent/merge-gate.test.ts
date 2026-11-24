@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AttentionItem, AttentionPr } from '@shephrd/shared';
-import { gateMerge, mergeBlocker, mergeChoice, pickCardPr, prRefUrls } from './merge-gate.ts';
+import { fixPrompt, friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 
 const pr = (p: Partial<AttentionPr> = {}): AttentionPr => ({
   url: 'https://github.com/o/r/pull/12',
@@ -89,5 +89,55 @@ describe('merge gate', () => {
     assert.equal(mergeChoice([{ key: 'emerge', label: 'Re-emerged' }]), 'reply', 'whole words only');
     assert.equal(mergeChoice([]), 'reply');
     assert.equal(mergeChoice(undefined), 'reply');
+  });
+
+  it("counts GitHub's DIRTY merge state as conflicts even before `mergeable` is known", () => {
+    assert.equal(mergeBlocker(pr({ mergeable: null, mergeState: 'DIRTY' })), 'conflicts');
+    assert.equal(mergeBlocker(pr({ mergeable: null, mergeState: 'BLOCKED' })), null, 'branch rules: gh decides');
+  });
+
+  it('gives a merged or closed card Dismiss, and never Merge', () => {
+    const merged = gateMerge(card(pr({ state: 'merged' }), ['merge', 'open']));
+    assert.equal(merged.mergeBlocker, 'merged');
+    assert.deepEqual(merged.actions, ['open', 'dismiss']);
+    assert.deepEqual(gateMerge(card(pr({ state: 'closed' }), ['open', 'dismiss'])).actions, ['open', 'dismiss'], 'not twice');
+    assert.equal(gateMerge(card(pr({ mergeable: false }), ['open'])).actions.includes('dismiss'), false, 'an open PR keeps what it had');
+    assert.equal(settled(pr({ state: 'merged' })), true);
+    assert.equal(settled(pr({ state: 'draft' })), false);
+    assert.equal(settled(null), false);
+  });
+
+  it('says why a merge failed in one plain line, never with raw gh output', () => {
+    const raw = 'Command failed: gh pr merge https://github.com/o/r/pull/84 --squash\nX Pull request o/r#84 is not mergeable: the merge commit cannot be cleanly created.';
+    assert.equal(friendlyMergeError(pr({ mergeable: false }), raw), "Can't merge: it conflicts with main.");
+    assert.equal(friendlyMergeError(pr({ mergeable: null, base: 'develop' }), raw), "Can't merge: it conflicts with develop.", 'from what gh said when GitHub has not decided yet');
+    assert.equal(friendlyMergeError(pr({ state: 'merged' }), raw), 'Already merged.');
+    assert.equal(friendlyMergeError(pr({ state: 'closed' }), ''), "Can't merge: the PR was closed.");
+    assert.equal(friendlyMergeError(pr({ state: 'draft' }), ''), "Can't merge: it's still a draft.");
+    assert.equal(friendlyMergeError(pr({ checks: 'failing' }), ''), "Can't merge: checks are failing.");
+    assert.equal(friendlyMergeError(pr({ mergeState: 'BEHIND' }), ''), "Can't merge: it's behind main and needs updating first.");
+    assert.equal(friendlyMergeError(pr({ mergeState: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED' }), ''), "Can't merge: it needs an approving review.");
+    assert.equal(friendlyMergeError(pr({ checks: 'pending' }), 'Required status check "ci" is expected.'), "Can't merge yet: checks are still running.");
+    assert.equal(friendlyMergeError(null, 'gh: connect ETIMEDOUT'), "Couldn't reach GitHub. Try again.");
+    assert.equal(friendlyMergeError(null, ''), "Couldn't read the PR from GitHub.");
+    for (const line of [friendlyMergeError(pr(), raw), friendlyMergeError(pr(), 'weird failure')]) {
+      assert.ok(!/gh pr merge|Command failed|https:/.test(line), line);
+    }
+  });
+
+  it("keeps gh's words for Details, without the command line", () => {
+    assert.equal(mergeDetail('Command failed: gh pr merge https://github.com/o/r/pull/84 --squash\nX not mergeable'), 'X not mergeable');
+    assert.equal(mergeDetail('plain'), 'plain');
+    assert.equal(mergeDetail('   '), null);
+  });
+
+  it('asks the Session to bring the base in and report when mergeable, naming the PR', () => {
+    const p = pr({ url: 'https://github.com/o/r/pull/84', base: 'main' });
+    const c = fixPrompt('conflicts', p);
+    assert.match(c, /origin\/main/);
+    assert.match(c, /MERGEABLE/);
+    assert.ok(c.includes(p.url));
+    assert.ok(fixPrompt('checks', p).includes(p.url));
+    assert.match(fixPrompt('checks', p), /failing checks/);
   });
 });

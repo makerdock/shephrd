@@ -1,4 +1,4 @@
-import type { AttentionItem, AttentionPr, ChatChoice, ChatRef } from '@shephrd/shared';
+import type { AttentionFixProblem, AttentionItem, AttentionPr, ChatChoice, ChatRef } from '@shephrd/shared';
 import { norm } from './chat-cards.ts';
 
 /**
@@ -14,19 +14,67 @@ export function mergeBlocker(pr: AttentionPr): string | null {
   if (pr.state === 'merged') return 'merged';
   if (pr.state === 'closed') return 'closed';
   if (pr.state === 'draft') return 'draft';
-  if (pr.mergeable === false) return 'conflicts';
+  if (pr.mergeable === false || pr.mergeState === 'DIRTY') return 'conflicts';
   if (pr.checks === 'failing') return 'checks failing';
   return null;
 }
 
-/** Sets a PR card's `mergeBlocker` and keeps `merge` in its actions only when nothing blocks it. Cards without a PR are left alone. */
+/**
+ * Sets a PR card's `mergeBlocker` and keeps `merge` in its actions only when nothing blocks it. A merged or closed PR
+ * always gets `dismiss` (the card shows "✓ Merged" / "Closed" and is yours to clear). Cards without a PR are left alone.
+ */
 export function gateMerge(item: AttentionItem): AttentionItem {
   if (!item.pr) return item;
   const blocker = mergeBlocker(item.pr);
   item.mergeBlocker = blocker;
   const rest = item.actions.filter((a) => a !== 'merge');
   item.actions = blocker ? rest : ['merge', ...rest];
+  if (settled(item.pr) && !item.actions.includes('dismiss')) item.actions = [...item.actions, 'dismiss'];
   return item;
+}
+
+/** The PR is finished one way or the other: merged, or closed without merging. */
+export const settled = (pr: AttentionPr | null | undefined): boolean => pr?.state === 'merged' || pr?.state === 'closed';
+
+/**
+ * One short plain line for a Merge that was refused or failed ("Can't merge: it conflicts with main"), from the PR as
+ * read again right after (`pr`, null when it couldn't be read) and what `gh` said (`raw`). Raw `gh` output never goes
+ * in this line: it goes in the error's `detail`, which the apps show only under Details.
+ */
+export function friendlyMergeError(pr: AttentionPr | null, raw: string): string {
+  const base = pr?.base || 'main';
+  const blocker = pr ? mergeBlocker(pr) : null;
+  if (blocker === 'merged') return 'Already merged.';
+  if (blocker === 'closed') return "Can't merge: the PR was closed.";
+  if (blocker === 'draft') return "Can't merge: it's still a draft.";
+  if (blocker === 'conflicts' || /conflict|not mergeable|dirty/i.test(raw)) return `Can't merge: it conflicts with ${base}.`;
+  if (blocker === 'checks failing') return "Can't merge: checks are failing.";
+  if (pr?.mergeState === 'BEHIND' || /not up to date|behind/i.test(raw)) return `Can't merge: it's behind ${base} and needs updating first.`;
+  if (/review/i.test(raw) || (pr?.mergeState === 'BLOCKED' && pr.reviewDecision === 'REVIEW_REQUIRED')) return "Can't merge: it needs an approving review.";
+  if (pr?.checks === 'pending' || /status check|checks? (?:are|is) (?:pending|in progress|expected)/i.test(raw)) return "Can't merge yet: checks are still running.";
+  if (pr?.mergeState === 'BLOCKED' || /protected branch|branch protection|rule/i.test(raw)) return `Can't merge: ${base}'s branch rules block it.`;
+  if (/auth|login|credentials|token/i.test(raw)) return "Can't merge: GitHub sign-in on this Mac needs fixing (gh auth login).";
+  if (/timed? ?out|ETIMEDOUT|network|could not resolve/i.test(raw)) return "Couldn't reach GitHub. Try again.";
+  if (!pr) return "Couldn't read the PR from GitHub.";
+  return "Can't merge right now: GitHub refused it.";
+}
+
+/** `gh`'s message without the command line that ran it ("Command failed: gh pr merge … --squash"), for Details. */
+export function mergeDetail(raw: string): string | null {
+  const text = raw.replace(/^Command failed: gh [^\n]*\n?/, '').trim();
+  return (text || raw.trim()).slice(0, 1200) || null;
+}
+
+/**
+ * What "Fix conflicts" / "Fix checks" sends the card's Session: fix its PR and report when it is mergeable. The PR is
+ * named by URL so a Session with several PRs fixes the right one.
+ */
+export function fixPrompt(problem: AttentionFixProblem, pr: AttentionPr): string {
+  const base = pr.base || 'main';
+  if (problem === 'conflicts') {
+    return `Your PR ${pr.url} conflicts with ${base}. Bring origin/${base} in (fetch, then merge or rebase it into your branch), resolve the conflicts keeping both sides' intent, re-run lint and the tests, push, and report when GitHub shows the PR as MERGEABLE.`;
+  }
+  return `Look into the failing checks on ${pr.url}: find why they fail, fix it, push, and report when they're green and the PR is mergeable.`;
 }
 
 const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;

@@ -6,39 +6,117 @@ enum CardMerge: Equatable {
     case failed(String)
 }
 
+/// A refused or failed merge as the card shows it (`MobileStore.mergeFailures`): one plain line, and `gh`'s own words
+/// behind Details only.
+struct CardMergeFailure: Equatable {
+    var message: String
+    var detail: String?
+}
+
 /// The Merge quick action under a Needs-you card's PR, the phone's version of the Mac's `MergeControl`
 /// (mac/…/Views/Chat/PRCard.swift). Merging is an outward action, so it always takes two taps: **Merge**, then
 /// "Squash-merge #n?" with **Confirm** (or ×), which reverts by itself after a few seconds. Then a spinner, "Merged #n",
-/// or the error inline with Retry. A PR the Mac says can't be merged (`AttentionItem.mergeBlocker`) shows the reason as a
-/// muted chip instead of the button.
-/// Except failing checks: the PR row above already shows them, so the card offers "Fix checks" (sent to its live
-/// Session) or nothing, never the reason twice.
+/// or one plain line ("Can't merge: it conflicts with main.") with `gh`'s words behind Details, and Retry only while the
+/// PR could still merge. A PR the Mac says can't be merged (`AttentionItem.mergeBlocker`) shows the reason as a muted
+/// chip instead of the button.
+/// Live (the card reads its PR again when it comes into view, `AttentionCard`): a PR merged or closed elsewhere shows
+/// "✓ Merged #n" / "Closed #n" with Dismiss (`/api/attention/pr-dismiss`); conflicts offer "Fix conflicts" and failing
+/// checks "Fix checks" (`/api/attention/fix`: its Session, reopened if it closed), never the reason twice.
 struct CardMergeRow: View {
     @Environment(MobileStore.self) private var store
     let item: AttentionItem
     /// The confirm row is showing. Starts true only for previews and screenshots.
     @State var armed = false
+    @State private var fixError: String?
+    @State private var showDetail = false
 
     var body: some View {
         let progress = item.pr.flatMap { store.merges[$0.url] }
-        Group {
-            if item.canMerge || progress != nil {
-                control(progress)
-            } else if item.blockedByChecks {
-                if let session = liveSession {
-                    Button("Fix checks", systemImage: "wrench.and.screwdriver") {
-                        Task { await store.send(.session(session), text: item.fixChecksPrompt) }
-                    }
-                    .buttonStyle(CapsuleButtonStyle(filled: false, height: 34))
-                    .accessibilityHint("Asks the Session to look into the failing checks")
+        VStack(alignment: .leading, spacing: 8) {
+            if !item.prSettled, let failure = failure(progress) { failureLine(failure) }
+            Group {
+                if item.prSettled {
+                    settledRow
+                } else if item.canMerge || progress != nil {
+                    control(progress)
+                } else if item.fixProblem != nil, canFix {
+                    fixButton
+                } else if item.blockedByChecks {
+                    // The PR row above already shows the failing checks, and there is no Session to ask.
+                    EmptyView()
+                } else if let reason = item.mergeBlocker {
+                    MergeBlockedChip(reason: reason)
                 }
-            } else if let reason = item.mergeBlocker {
-                MergeBlockedChip(reason: reason)
+            }
+            if let fixError {
+                Text(fixError).font(.footnote).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
             }
         }
         .animation(.snappy(duration: 0.2), value: armed)
         .animation(.snappy(duration: 0.2), value: progress)
+        .animation(.snappy(duration: 0.2), value: item.mergeBlocker)
         .sensoryFeedback(.success, trigger: progress == .merged)
+    }
+
+    /// The store's refusal for this PR; a bare `.failed` shows its text.
+    private func failure(_ progress: CardMerge?) -> CardMergeFailure? {
+        if let url = item.pr?.url, let f = store.mergeFailures[url] { return f }
+        if case .failed(let e)? = progress { return CardMergeFailure(message: e, detail: nil) }
+        return nil
+    }
+
+    /// "⚠ Can't merge: it conflicts with main.  Details": `gh`'s words only when asked for.
+    private func failureLine(_ f: CardMergeFailure) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Theme.needs)
+                Text(f.message).font(.footnote.weight(.medium)).foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if f.detail != nil {
+                    Button(showDetail ? "Hide" : "Details") { showDetail.toggle() }
+                        .font(.footnote).foregroundStyle(Theme.text3).buttonStyle(.plain)
+                }
+            }
+            if showDetail, let d = f.detail {
+                Text(d).font(.caption.monospaced()).foregroundStyle(Theme.text2)
+                    .lineLimit(8).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    /// "✓ Merged #n" (or "Closed #n") and Dismiss: the PR is finished, the card is yours to clear.
+    private var settledRow: some View {
+        let merged = item.mergeBlocker == "merged" || item.pr?.state == "merged"
+        return HStack(spacing: 8) {
+            Label(merged ? "Merged \(item.prLabel)" : "Closed \(item.prLabel)", systemImage: merged ? "checkmark.circle.fill" : "xmark.circle")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                .padding(.horizontal, 12).frame(minHeight: 34)
+                .background(Theme.surface2, in: Capsule())
+            Spacer(minLength: 4)
+            Button("Dismiss", systemImage: "xmark") { Task { await store.dismissSettled(item) } }
+                .buttonStyle(CapsuleButtonStyle(filled: true, height: 34))
+        }
+    }
+
+    /// "Fix conflicts" / "Fix checks": a live Session is asked; a closed one is reopened to receive it.
+    private var canFix: Bool { liveSession != nil || item.closedId != nil }
+
+    private var fixButton: some View {
+        let conflicts = item.fixProblem == .conflicts
+        let sending = store.fixing.contains(item.id)
+        return Button {
+            fixError = nil
+            Task { fixError = await store.fix(item) }
+        } label: {
+            if sending { ProgressView().controlSize(.small) } else {
+                Label(conflicts ? "Fix conflicts" : "Fix checks", systemImage: conflicts ? "arrow.triangle.merge" : "wrench.and.screwdriver")
+            }
+        }
+        .buttonStyle(CapsuleButtonStyle(filled: false, height: 34))
+        .disabled(sending)
+        .accessibilityHint(conflicts ? "Asks the Session to bring main in, resolve the conflicts and push" : "Asks the Session to look into the failing checks")
     }
 
     /// The card's Session, while its tab is open (the server never sends a closed one's id).
@@ -60,12 +138,9 @@ struct CardMergeRow: View {
                 .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
                 .padding(.horizontal, 12).frame(minHeight: 34)
                 .background(Theme.surface2, in: Capsule())
-        case .failed(let error):
+        case .failed:
+            // The plain line (and Details) is `failureLine`, above; here only the way back in.
             VStack(alignment: .leading, spacing: 8) {
-                Label("Couldn't merge: \(error)", systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote).foregroundStyle(Theme.destructive)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
                 if armed { confirmRow } else {
                     Button("Retry merge", systemImage: "arrow.clockwise") {
                         store.clearMerge(item)

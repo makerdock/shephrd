@@ -36,6 +36,16 @@ extension APIClient {
         try await raw("POST", "attention/dismiss", body: ["id": id])
     }
 
+    /// `GET /attention/pr-status?id=`: the card again with its PR read fresh (≤ 15 s old on the server).
+    func attentionPrStatus(id: String) async throws -> AttentionItem {
+        try await send(AttentionPrStatus.self, "GET", "attention/pr-status", query: [URLQueryItem(name: "id", value: id)], timeout: APIClient.slowTimeout).item
+    }
+
+    /// `POST /attention/fix`: "Fix conflicts" / "Fix checks" (a closed Session is reopened first).
+    func fixAttention(id: String, problem: AttentionFixProblem) async throws -> AttentionFixResult {
+        try await send(AttentionFixResult.self, "POST", "attention/fix", body: ["id": id, "problem": problem.rawValue], timeout: APIClient.slowTimeout)
+    }
+
     /// Squash-merges the item's PR. `url` pins the PR the confirm showed (the server refuses any other). Returns the
     /// server's `output`.
     func mergeAttention(id: String, url: String?) async throws -> String {
@@ -251,6 +261,7 @@ extension AppStore {
                 dismissedAttention.insert(item.id)
                 return
             }
+            mergeFailures[key] = nil
             do {
                 _ = try await api.mergeAttention(id: item.id, url: item.pr?.url)
                 mergeProgress[key] = .merged
@@ -258,12 +269,50 @@ extension AppStore {
                 await loadAttention(workspaceId: item.workspaceId)
                 if let url = item.pr?.url { await refreshPRs([url], force: true) }
             } catch APIClient.APIError.http(_, let body) {
-                struct E: Decodable { var error: String? }
-                mergeProgress[key] = .failed((try? JSONDecoder().decode(E.self, from: Data(body.utf8)))?.error ?? body)
+                // One plain line on the card; `gh`'s words only under Details; the card as GitHub sees it now.
+                let e = (try? JSONDecoder().decode(AttentionMergeError.self, from: Data(body.utf8)))
+                    ?? AttentionMergeError(error: "Couldn't merge. Try again.", detail: body.isEmpty ? nil : body, item: nil)
+                failMerge(key, e)
             } catch {
-                mergeProgress[key] = .failed(error.localizedDescription)
+                failMerge(key, AttentionMergeError(error: "Couldn't reach the server. Try again.", detail: error.localizedDescription, item: nil))
             }
         }
+    }
+
+    /// A refused or failed merge: the line and its Details, the card as re-read, and Retry only while it could still
+    /// merge (a conflicting or merged PR shows Fix conflicts or ✓ Merged instead).
+    func failMerge(_ key: String, _ e: AttentionMergeError) {
+        if let fresh = e.item { replaceAttentionItem(fresh) }
+        if e.item?.prSettled == true {
+            mergeFailures[key] = nil
+            mergeProgress[key] = nil
+            return
+        }
+        mergeFailures[key] = MergeFailure(message: e.error, detail: e.detail)
+        mergeProgress[key] = (e.item.map(\.canMerge) ?? true) ? .failed(e.error) : nil
+    }
+
+    /// One card as the server sent it again (`pr-status`, a merge error), in place; its PR feeds the chat's PR cards.
+    func replaceAttentionItem(_ item: AttentionItem) {
+        guard var list = attention[item.workspaceId], let i = list.firstIndex(where: { $0.id == item.id }) else { return }
+        list[i] = item
+        attention[item.workspaceId] = list
+        if let pr = item.pr {
+            prStatus[pr.url] = pr
+            prStatusAt[pr.url] = Date()
+        }
+    }
+
+    /// A card with a PR came into view, or the app came to the front: ask the server to read the PR again (it serves
+    /// a read ≤ 15 s old and pushes the change to every app). At most every 5 s per card unless `force`.
+    func refreshCardPr(_ item: AttentionItem, force: Bool = false) async {
+        guard !demo, item.pr != nil else { return }
+        let now = Date()
+        if !force, let at = prStatusAskedAt[item.id], now.timeIntervalSince(at) < 5 { return }
+        prStatusAskedAt[item.id] = now
+        guard let fresh = try? await api.attentionPrStatus(id: item.id) else { return }
+        replaceAttentionItem(fresh)
+        if fresh.prSettled { mergeFailures[Self.mergeKey(fresh)] = nil }
     }
 
     /// An option on an `approval` (the Workspace agent's question) or `blocked` (a Session's prompt) item.
@@ -344,16 +393,38 @@ extension AppStore {
         tabByWorkspace[workspaceId] = .closed(closedId)
     }
 
-    /// "Fix checks" on a card whose PR's checks fail: the Session is asked to look into them (and the card waits for its
-    /// next turn, `phase.ts` handed-off). Only with a live Session to ask.
-    func canFixChecks(_ item: AttentionItem) -> Bool {
-        item.blockedByChecks && item.orchestratorId.flatMap(orchestrator) != nil
+    /// "Fix conflicts" / "Fix checks" on a card whose PR conflicts or fails checks: the Session is asked to fix it (and
+    /// the card waits for its next turn, `phase.ts` handed-off). A live Session, or a closed one to reopen.
+    func canFix(_ item: AttentionItem) -> Bool {
+        guard item.fixProblem != nil, !item.prSettled else { return false }
+        return item.orchestratorId.flatMap(orchestrator) != nil || item.closedId != nil
     }
 
-    func fixChecks(_ item: AttentionItem) {
-        guard let o = item.orchestratorId.flatMap(orchestrator) else { return }
-        send(item.fixChecksPrompt, to: o.leadPaneId, showIn: o.leadPaneId)
+    /// Kept for callers that only know about checks.
+    func canFixChecks(_ item: AttentionItem) -> Bool { item.blockedByChecks && canFix(item) }
+
+    /// Sends the card's Fix (`POST /attention/fix`); the server reopens a closed Session first. `fixing` holds the
+    /// card's id meanwhile, for the button's spinner.
+    func fix(_ item: AttentionItem) {
+        guard let problem = item.fixProblem else { return }
+        let what = problem == .conflicts ? "fix the conflicts" : "fix the checks"
+        if demo { toast = "Asked the Session to \(what) (demo)"; return }
+        fixing.insert(item.id)
+        Task {
+            defer { fixing.remove(item.id) }
+            do {
+                let out = try await api.fixAttention(id: item.id, problem: problem)
+                let name = item.orchestratorId.flatMap(orchestrator)?.displayName ?? "the Session"
+                toast = out.reopened ? "Reopened \(name) to \(what)" : "Asked \(name) to \(what)"
+            } catch APIClient.APIError.http(_, let body) {
+                struct E: Decodable { var error: String? }
+                toast = (try? JSONDecoder().decode(E.self, from: Data(body.utf8)))?.error ?? "Couldn't send it. Try again."
+                await refreshCardPr(item, force: true)
+            } catch { report(error) }
+        }
     }
+
+    func fixChecks(_ item: AttentionItem) { fix(item) }
 
     /// Goes through the agent (its Close check asks before anything could be lost).
     func closeSession(_ item: AttentionItem) {

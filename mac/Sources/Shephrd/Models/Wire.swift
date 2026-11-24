@@ -1056,6 +1056,10 @@ struct AttentionPr: Codable, Hashable, Sendable {
     var checks: String?
     var reviewDecision: String?
     var mergeable: Bool?
+    /// GitHub's `mergeStateStatus` (`CLEAN`, `DIRTY` = conflicts, `BEHIND`, `BLOCKED`, …); nil when not read.
+    var mergeState: String? = nil
+    /// When the server last read it from GitHub, ms epoch.
+    var readAt: Double? = nil
     /// The branch it merges into.
     var base: String?
     /// The branch it merges from.
@@ -1424,6 +1428,19 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     /// offers "Fix checks" (the Session is asked to look into them) or stays quiet, never "checks failing" a second time.
     var blockedByChecks: Bool { mergeBlocker == "checks failing" }
 
+    /// The PR is finished: merged, or closed without merging. The card shows "✓ Merged" / "Closed" and Dismiss.
+    var prSettled: Bool {
+        mergeBlocker == "merged" || mergeBlocker == "closed" || pr?.state == "merged" || pr?.state == "closed"
+    }
+
+    /// The PR conflicts with its base: the card offers "Fix conflicts" (`POST /attention/fix`).
+    var blockedByConflicts: Bool { mergeBlocker == "conflicts" }
+
+    /// What "Fix conflicts" / "Fix checks" asks for, when this card's PR has that problem.
+    var fixProblem: AttentionFixProblem? {
+        blockedByConflicts ? .conflicts : blockedByChecks ? .checks : nil
+    }
+
     /// What the card's Session is sent by "Fix checks".
     var fixChecksPrompt: String {
         "Look into the failing checks\(pr.map { " on \($0.url)" } ?? ""): find why they fail, fix it, push, and tell me when they're green."
@@ -1436,6 +1453,31 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var decisions: [OutcomeDecisionKind] {
         actions.compactMap { OutcomeDecisionKind(rawValue: $0) }.filter { $0 != .unknown }
     }
+}
+
+/// `GET /attention/pr-status?id=`: the card again with its PR read fresh (`AttentionPrStatus` in packages/shared).
+struct AttentionPrStatus: Codable, Sendable {
+    var item: AttentionItem
+}
+
+/// A refused or failed Merge (`POST /attention/merge`, 400; `AttentionMergeError`): one plain line for the card, what
+/// `gh` said (Details only), and the card read again right after.
+struct AttentionMergeError: Codable, Sendable {
+    var error: String
+    var detail: String?
+    var item: AttentionItem?
+}
+
+/// What "Fix conflicts" / "Fix checks" asks the card's Session to fix (`POST /attention/fix`).
+enum AttentionFixProblem: String, Codable, Sendable {
+    case conflicts, checks
+}
+
+/// `POST /attention/fix`'s answer: the tab the message went to, and whether a closed Session was reopened for it.
+struct AttentionFixResult: Codable, Sendable {
+    var ok: Bool
+    var sentTo: String
+    var reopened: Bool
 }
 
 /// One project's standup for the Overview page (`Standup` in packages/shared, `GET /api/standups`, SSE `standups`):

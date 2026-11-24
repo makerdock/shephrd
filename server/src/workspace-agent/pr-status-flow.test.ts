@@ -1,0 +1,175 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { AttentionItem, ServerEvent } from '@shephrd/shared';
+
+/**
+ * Live PR status on a Needs-you card, through the real `Attention` feed and ledger with a fake `gh` on PATH:
+ * - a card's PR is read again when it comes into view (`prStatus`), every list that changed is pushed, and one PR is
+ *   read once however many cards ask at the same moment;
+ * - a PR merged elsewhere flips its card to "merged" with Dismiss, and the card stays (`attention_settled`) until
+ *   dismissed, through rebuilds;
+ * - a merge that `gh` refuses answers one plain line, `gh`'s words only as `detail`, and the card read again
+ *   (conflicts), never the raw command.
+ */
+
+const bin = mkdtempSync(path.join(tmpdir(), 'shephrd-fake-gh-'));
+const stateFile = path.join(bin, 'state.json');
+const callsFile = path.join(bin, 'calls.log');
+writeFileSync(callsFile, '');
+writeFileSync(
+  path.join(bin, 'gh'),
+  `#!/usr/bin/env node
+const fs = require('node:fs');
+const [cmd, sub, url] = process.argv.slice(2);
+const state = JSON.parse(fs.readFileSync(${JSON.stringify(stateFile)}, 'utf8'));
+fs.appendFileSync(${JSON.stringify(callsFile)}, cmd + ' ' + sub + ' ' + (url || '') + '\\n');
+if (cmd === 'pr' && sub === 'view' && state.prs[url]) {
+  setTimeout(() => process.stdout.write(JSON.stringify(state.prs[url])), state.delayMs || 0);
+} else if (cmd === 'pr' && sub === 'merge' && state.prs[url]) {
+  if (state.mergeFail) {
+    if (state.afterFail) Object.assign(state.prs[url], state.afterFail);
+    fs.writeFileSync(${JSON.stringify(stateFile)}, JSON.stringify(state));
+    process.stderr.write(state.mergeFail);
+    process.exit(1);
+  }
+  state.prs[url].state = 'MERGED';
+  fs.writeFileSync(${JSON.stringify(stateFile)}, JSON.stringify(state));
+  process.stdout.write('merged');
+} else {
+  process.stderr.write('not found');
+  process.exit(1);
+}
+`,
+);
+chmodSync(path.join(bin, 'gh'), 0o755);
+// attention.ts and scope.ts read PATH when they load.
+process.env.PATH = `${bin}:${process.env.PATH}`;
+
+const realInterval = globalThis.setInterval;
+globalThis.setInterval = ((fn: () => void, ms: number) => realInterval(fn, ms).unref()) as typeof setInterval;
+
+const { Attention, MergeError, prInfo } = await import('./attention.ts');
+const { newRequest, saveRequest } = await import('./ledger.ts');
+
+const URL_A = 'https://github.com/o/r/pull/84';
+const URL_B = 'https://github.com/o/r/pull/85';
+const view = (number: number, p: Record<string, unknown> = {}) => ({
+  number,
+  title: `PR ${number}`,
+  additions: 3,
+  deletions: 1,
+  author: { login: 'a' },
+  state: 'OPEN',
+  isDraft: false,
+  reviewDecision: null,
+  mergeable: 'MERGEABLE',
+  mergeStateStatus: 'CLEAN',
+  statusCheckRollup: [{ conclusion: 'SUCCESS', status: 'COMPLETED' }],
+  baseRefName: 'main',
+  headRefName: `b${number}`,
+  updatedAt: '2026-11-24T10:00:00Z',
+  body: '',
+  ...p,
+});
+const setState = (s: object) => writeFileSync(stateFile, JSON.stringify(s));
+const readState = () => JSON.parse(readFileSync(stateFile, 'utf8'));
+const calls = (what: string) => readFileSync(callsFile, 'utf8').split('\n').filter((l) => l === what).length;
+
+test('a card flips to Merged with Dismiss when its PR merged elsewhere, conflicts read as one plain line', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'shephrd-ws-'));
+  execFileSync('git', ['init', '-q', root]);
+  execFileSync('git', ['-C', root, 'remote', 'add', 'origin', 'https://github.com/o/r.git']);
+  setState({ prs: { [URL_A]: view(84), [URL_B]: view(85) } });
+
+  const ws = { id: 'wP', name: 'PRs', root, orchestrators: [] as unknown[] };
+  const fleet = Object.assign(new EventEmitter(), {
+    state: { workspaces: [ws] },
+    orchestrators: () => [],
+    content: async () => null,
+    channel: () => null,
+    lastMessage: async () => null,
+    publishStateSoon: () => {},
+    refreshNow: () => {},
+  });
+  const events: ServerEvent[] = [];
+  const agents = { state: () => ({ approval: null, lastActivityAt: 0 }), get: () => ({ report: () => {} }) };
+  const attention = new Attention(fleet as never, agents as never, {} as never, (ev: ServerEvent) => events.push(ev));
+  const settle = () => new Promise((r) => setTimeout(r, 1300));
+  // A rebuild runs `gh` once per PR (a process each): wait for what it should show, not for a fixed time.
+  const until = async (ok: () => boolean, what: string) => {
+    for (let t = Date.now(); !ok(); await new Promise((r) => setTimeout(r, 100))) if (Date.now() - t > 10_000) assert.fail(`timed out: ${what}`);
+  };
+
+  const r = newRequest('wP', 'Short cards', null);
+  r.prs = [
+    { url: URL_A, number: 84, title: 'Short cards' },
+    { url: URL_B, number: 85, title: 'Other' },
+  ];
+  saveRequest(r);
+  const card = (id: string) => attention.list('wP').find((i: AttentionItem) => i.id === id);
+  await until(() => !!card(`pr:${URL_A}`) && !!card(`pr:${URL_B}`), 'both PR cards');
+  assert.deepEqual(card(`pr:${URL_A}`)?.actions.includes('merge'), true, 'open and green: Merge');
+
+  // In view within 15 s of the feed's read: no new gh call.
+  const before = calls(`pr view ${URL_A}`);
+  assert.equal((await attention.prStatus(`pr:${URL_A}`)).pr?.state, 'open');
+  assert.equal(calls(`pr view ${URL_A}`), before, 'fresh enough: served from the cache');
+
+  // Concurrent reads of one PR share one gh call.
+  setState({ ...readState(), delayMs: 150 });
+  const n = calls(`pr view ${URL_B}`);
+  await Promise.all([prInfo(URL_B, 0), prInfo(URL_B, 0), prInfo(URL_B, 0)]);
+  assert.equal(calls(`pr view ${URL_B}`), n + 1, 'de-duped per PR');
+  setState({ ...readState(), delayMs: 0 });
+
+  // Merged on GitHub: the card says so as soon as it is looked at again, and the change is pushed.
+  setState({ ...readState(), prs: { ...readState().prs, [URL_A]: view(84, { state: 'MERGED' }) } });
+  events.length = 0;
+  const merged = await attention.prStatus(`pr:${URL_A}`, 0);
+  assert.equal(merged.pr?.state, 'merged');
+  assert.equal(merged.mergeBlocker, 'merged');
+  assert.ok(merged.actions.includes('dismiss') && !merged.actions.includes('merge'));
+  const pushed = events.find((e) => e.type === 'attention') as Extract<ServerEvent, { type: 'attention' }> | undefined;
+  assert.equal(pushed?.items.find((i) => i.id === `pr:${URL_A}`)?.pr?.state, 'merged', 'other apps hear it over SSE');
+
+  // It stays through a rebuild (the feed alone would drop a merged PR) until dismissed.
+  attention.soon();
+  await settle();
+  assert.equal(card(`pr:${URL_A}`)?.mergeBlocker, 'merged', 'kept after a rebuild');
+  assert.throws(() => attention.dismissSettled(`pr:${URL_B}`), /only a merged or closed/, 'the LAN dismiss clears finished PRs only');
+  assert.equal(attention.dismissSettled(`pr:${URL_A}`), true);
+  assert.equal(card(`pr:${URL_A}`), undefined, 'gone at once');
+  attention.soon();
+  await settle();
+  assert.equal(card(`pr:${URL_A}`), undefined, 'and stays gone');
+
+  // A merge gh refuses for conflicts: one plain line, gh's words as detail, the card read again.
+  setState({
+    ...readState(),
+    mergeFail: 'X Pull request o/r#85 is not mergeable: the merge commit cannot be cleanly created.',
+    afterFail: { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' },
+  });
+  await assert.rejects(attention.merge(`pr:${URL_B}`, URL_B), (err: unknown) => {
+    assert.ok(err instanceof MergeError);
+    assert.equal(err.message, "Can't merge: it conflicts with main.");
+    assert.ok(!/gh pr merge|Command failed/.test(err.message));
+    assert.match(err.detail ?? '', /not mergeable/);
+    assert.equal(err.item?.mergeBlocker, 'conflicts');
+    assert.equal(err.item?.actions.includes('merge'), false);
+    return true;
+  });
+  assert.equal(card(`pr:${URL_B}`)?.mergeBlocker, 'conflicts', 'the list shows it too');
+
+  // A card's merge refused before gh runs (conflicts already known) says the same, with nothing raw.
+  await assert.rejects(attention.merge(`pr:${URL_B}`, URL_B), /^MergeError: Can't merge: it conflicts with main\.$|Can't merge: it conflicts with main\./);
+
+  // Fix conflicts on a card with no Session to send it to: refused, nothing sent.
+  await assert.rejects(attention.fix(`pr:${URL_B}`, 'conflicts'), /no Session/);
+  // A PR outside the Workspace's repo is never read for a card.
+  await assert.rejects(attention.prStatus('pr:nope'), /no such item/);
+});

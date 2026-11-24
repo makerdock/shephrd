@@ -298,6 +298,40 @@ export interface OutcomeDecision {
   at: number;
 }
 
+/**
+ * `GET /attention/pr-status?id=`: the card again, with its PR read fresh from GitHub (at most ~15 s old, one read per PR
+ * at a time). Every other card with the same PR is updated too, and the lists that changed are pushed as SSE `attention`.
+ */
+export interface AttentionPrStatus {
+  item: AttentionItem;
+}
+
+/**
+ * A refused or failed Merge (`POST /attention/merge`, 400): `error` is one short plain line for the card ("Can't merge:
+ * it conflicts with main"); `detail` is what `gh` said, for a Details disclosure only; `item` is the card with its PR
+ * read again right after the failure (null when the card is gone).
+ */
+export interface AttentionMergeError {
+  error: string;
+  detail: string | null;
+  item: AttentionItem | null;
+}
+
+/** What "Fix conflicts" / "Fix checks" asks the card's Session to fix (`POST /attention/fix`). */
+export type AttentionFixProblem = 'conflicts' | 'checks';
+
+/**
+ * `POST /attention/fix {id, problem}`: the card's Session is asked to fix its PR (bring the base in and resolve, or make
+ * the checks green), and to report when it is mergeable. A closed Session is reopened first and gets the message when
+ * its agent is ready. → `{ok, sentTo, reopened}`.
+ */
+export interface AttentionFixResult {
+  ok: true;
+  /** The tab the message went to (the reopened one's new tab when `reopened`). */
+  sentTo: string;
+  reopened: boolean;
+}
+
 /** `POST /attention/outcome`: decide on a plan/ops/answer card. */
 export interface OutcomeDecisionRequest {
   /** The attention item id (`outcome:<requestId>`). */
@@ -577,6 +611,13 @@ export interface AttentionPr {
   checks: 'passing' | 'failing' | 'pending' | null;
   reviewDecision: string | null;
   mergeable: boolean | null;
+  /**
+   * GitHub's `mergeStateStatus`, as read: `CLEAN`, `DIRTY` (conflicts), `BEHIND`, `BLOCKED` (branch rules, e.g. a
+   * required review), `UNSTABLE` (non-required checks failing), `DRAFT`, `HAS_HOOKS`, `UNKNOWN`. Null when not read.
+   */
+  mergeState?: string | null;
+  /** When the server last read this from GitHub, ms epoch (`GET /attention/pr-status?id=` reads it again when stale). */
+  readAt?: number | null;
   /** The branch it merges into (`main`). */
   base?: string | null;
   /** The branch it merges from. */
@@ -660,7 +701,9 @@ export interface AttentionItem {
   /**
    * Set when the card has a `pr`: null when Merge is offered (`actions` has `merge`: open, not a draft, no conflicts,
    * checks not failing), else why not ("draft", "conflicts", "checks failing", "merged", "closed"), which the apps show
-   * as a muted chip in place of the button (merge-gate.ts).
+   * as a muted chip in place of the button (merge-gate.ts). "merged" / "closed": the card shows "✓ Merged" / "Closed"
+   * and its `actions` always have `dismiss`; such a card stays (kept server side, `attention_settled`) until dismissed.
+   * "conflicts": the card offers "Fix conflicts" (`POST /attention/fix`).
    */
   mergeBlocker?: string | null;
   /** For `blocked`/`approval`: the choices, answered via `/agents/:paneId/prompt/answer` or `/workspaces/:id/agent/approval`. */

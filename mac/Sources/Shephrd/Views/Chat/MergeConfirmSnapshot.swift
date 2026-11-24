@@ -6,6 +6,7 @@ import SwiftUI
 /// - `needs-you-<state>.png`: the Needs-you card; `pr-card-<state>.png`: the chat's PR card.
 /// - `decision-<idle|confirm>.png`: a chat decision whose refs name the PR; `needs-you-blocked-<reason>.png`: the
 ///   not-mergeable chip (conflicts, draft, checks failing) in place of Merge.
+/// - `needs-you-live-<merged|closed|conflicts|conflicts-error>.png`: the card after its live PR status (see below).
 /// - states: `idle` (Merge), `confirm` ("Squash-merge #2477? × Confirm"), `merging` (spinner), `merged` (✓), `failed` (error + Retry).
 @MainActor
 enum MergeConfirmSnapshot {
@@ -68,6 +69,28 @@ enum MergeConfirmSnapshot {
             let card = NeedsYouCard(item: b, index: 0, count: 1).padding(16).frame(width: 380).background(Theme.surface)
             ok = write(card, size: ProposedViewSize(width: 380, height: nil), store: store, to: url, "needs-you-blocked-\(name).png") && ok
         }
+        // Live status (`GET /attention/pr-status`): what a card shows once its PR is read again on coming into view.
+        // - `live-merged` / `live-closed`: merged or closed elsewhere: "✓ Merged #n" / "Closed #n" beside Dismiss.
+        // - `live-conflicts`: conflicting: "Fix conflicts" (its Session is asked to bring main in).
+        // - `live-conflicts-error`: a Merge the server refused: one plain line, Details closed, then Fix conflicts.
+        let live: [(String, (inout AttentionItem) -> Void)] = [
+            ("merged", { $0.pr?.state = "merged"; $0.mergeBlocker = "merged" }),
+            ("closed", { $0.pr?.state = "closed"; $0.mergeBlocker = "closed" }),
+            ("conflicts", { $0.pr?.mergeable = false; $0.pr?.mergeState = "DIRTY"; $0.mergeBlocker = "conflicts" }),
+            ("conflicts-error", { $0.pr?.mergeable = false; $0.pr?.mergeState = "DIRTY"; $0.mergeBlocker = "conflicts" }),
+        ]
+        for (name, change) in live {
+            var b = item
+            change(&b)
+            b.actions = b.actions.filter { $0 != "merge" }
+            if b.prSettled, !b.actions.contains("dismiss") { b.actions.append("dismiss") }
+            store.mergeFailures[key] = name == "conflicts-error"
+                ? MergeFailure(message: "Can't merge: it conflicts with main.", detail: "X Pull request makerdock/shephrd#2477 is not mergeable: the merge commit cannot be cleanly created.")
+                : nil
+            let card = NeedsYouCard(item: b, index: 0, count: 1).padding(16).frame(width: 380).background(Theme.surface)
+            ok = write(card, size: ProposedViewSize(width: 380, height: nil), store: store, to: url, "needs-you-live-\(name).png") && ok
+        }
+        store.mergeFailures[key] = nil
         exit(ok ? 0 : 1)
     }
 

@@ -61,6 +61,8 @@ final class AppStore {
     var prompts: [String: PanePrompt] = [:]
     /// Panes whose prompt answer is in flight (the card shows a spinner).
     var answering: Set<String> = []
+    /// Needs-you cards whose "Fix conflicts" / "Fix checks" is being sent (`AppStore.fix`), by card id.
+    var fixing: Set<String> = []
     /// Hook-captured prompts (`PendingPrompt`) being answered, and those answered here, hidden until the state drops them.
     var answeringPrompts: Set<String> = []
     var answeredPrompts: Set<String> = []
@@ -186,6 +188,10 @@ final class AppStore {
     @ObservationIgnored var logoLoads: Set<String> = []
     /// The inline merge on PR cards (Needs you, chat): merging, merged or the error, by `AppStore.mergeKey`.
     var mergeProgress: [String: MergeProgress] = [:]
+    /// A refused or failed merge's plain line and `gh`'s words (Details), by `AppStore.mergeKey`.
+    var mergeFailures: [String: MergeFailure] = [:]
+    /// When each card last asked for its PR's live status (`refreshCardPr`), by card id: at most every few seconds.
+    @ObservationIgnored var prStatusAskedAt: [String: Date] = [:]
     /// Messages you sent that the transcript hasn't echoed yet, by pane.
     var pending: [String: [ChatMessage]] = [:]
     /// Workspaces archived from the sidebar, by `archiveKey` (the root path, which outlives herdr's ids). Kept in
@@ -1091,6 +1097,8 @@ extension AppStore {
         logoImages = [:]
         logoLoads = []
         mergeProgress = [:]
+        mergeFailures = [:]
+        prStatusAskedAt = [:]
         pending = [:]
         chipEpoch &+= 1
     }

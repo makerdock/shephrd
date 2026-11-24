@@ -48,18 +48,38 @@ struct RootView: View {
 #if DEBUG
 /// The three wordy fixture cards (`CardFixtures`, shared with the Mac), one per page, in the real deck.
 /// `-cardFixtures` alone shows the ops card; `-cardFixture pr` / `decision` picks another; `-cardRaw` leaves out the
-/// server's short text.
+/// server's short text. Live PR status: `pr-merged` (merged elsewhere: ✓ Merged + Dismiss) and `pr-conflicts` (a Merge
+/// the server refused: the plain line, then Fix conflicts).
 struct CardFixturesScreen: View {
+    @Environment(MobileStore.self) private var store
+
     var body: some View {
         let args = ProcessInfo.processInfo.arguments
         // With the server's short text (headline, check), unless `-cardRaw`: the cards as an older server sent them.
         let items = CardFixtures.items(shortText: !args.contains("-cardRaw"))
         let pick = args.firstIndex(of: "-cardFixture").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "ops"
-        let index = ["ops": 0, "pr": 1, "decision": 2][pick] ?? 0
-        ScrollView {
-            NeedsYouDeck(items: [items[index]]).padding(16)
+        let index = ["ops": 0, "pr": 1, "pr-merged": 1, "pr-conflicts": 1, "decision": 2][pick] ?? 0
+        var item = items[index]
+        if pick == "pr-merged" {
+            item.pr?.state = "merged"
+            item.mergeBlocker = "merged"
+            item.actions = ["open", "dismiss"]
+        } else if pick == "pr-conflicts" {
+            item.pr?.mergeable = false
+            item.pr?.mergeState = "DIRTY"
+            item.mergeBlocker = "conflicts"
+            item.actions = ["open", "dismiss"]
+            if item.orchestratorId == nil { item.closedId = "cs_fixture" }
+        }
+        return ScrollView {
+            NeedsYouDeck(items: [item]).padding(16)
         }
         .background(Theme.bg)
+        .onAppear {
+            if pick == "pr-conflicts", let url = item.pr?.url {
+                store.showMergeFailure(CardMergeFailure(message: "Can't merge: it conflicts with main.", detail: "X Pull request is not mergeable: the merge commit cannot be cleanly created."), for: url)
+            }
+        }
     }
 }
 #endif

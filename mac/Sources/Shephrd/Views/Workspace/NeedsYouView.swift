@@ -93,6 +93,13 @@ struct NeedsYouCard: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.accent, lineWidth: 2).opacity(focused ? 1 : 0))
         .shadow(color: focused ? Theme.accent.opacity(0.45) : .black.opacity(0.25), radius: focused ? 14 : 10, y: 4)
         .animation(.easeOut(duration: 0.35), value: focused)
+        // Its PR as GitHub has it now, each time the card comes into view and when the app comes to the front: a PR
+        // merged elsewhere flips to "✓ Merged", a conflicting one to "Fix conflicts" (`GET /attention/pr-status`).
+        .task(id: item.id) { if !snapshot { await store.refreshCardPr(item) } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard !snapshot else { return }
+            Task { await store.refreshCardPr(item, force: true) }
+        }
     }
 
     private var focused: Bool { store.needsYouFocus?.cardId == item.id }
@@ -295,7 +302,8 @@ struct NeedsYouCard: View {
     @ViewBuilder private var trailingActions: some View {
         // Any card with a PR: Merge (two taps), or why not as a muted chip.
         if item.pr != nil { CardMergeSlot(item: item, armed: $mergeArmed) }
-        if item.pr == nil || !(item.canMerge || store.mergeProgress[AppStore.mergeKey(item)] != nil),
+        // A merged or closed PR's card: its ✓ and Dismiss are the actions, no primary Open.
+        if !item.prSettled, item.pr == nil || !(item.canMerge || store.mergeProgress[AppStore.mergeKey(item)] != nil),
            item.kind == .done || (item.kind == .pr && item.actions.contains("open")),
            store.canOpenSession(item) || item.pr != nil {
             Button { store.openAttention(item) } label: {
