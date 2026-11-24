@@ -241,6 +241,63 @@ export type SessionPhase = 'needs-you' | 'working' | 'handed-off' | 'ready-for-r
 export type WorkKind = 'feature' | 'bug';
 
 /**
+ * What a Session ends in, declared when it is spawned (`spawn_session {outcome}`); everything downstream follows from it
+ * (its brief, when it counts as done, the health check's nudges, its "Needs you" card). A closed set:
+ *
+ * - `pr`: a code change. Done = its PR merged (the default, and every Session from before outcomes).
+ * - `plan`: a plan or design doc for the user to approve or reject. No PR. Done = the user approved it.
+ * - `ops`: CLI/ops work (a TestFlight upload, a deploy, a cloud test, a cleanup). Done = the action completed and was
+ *   verified, with the result recorded (a link, a version). No PR unless it also needed a code change.
+ * - `answer`: research or a question. Done = the report or answer delivered.
+ */
+export type SessionOutcome = 'pr' | 'plan' | 'ops' | 'answer';
+
+/**
+ * A Session's non-PR result, from `report_to_workspace {status: 'delivered', …}` (a `pr` Session delivers its PR as
+ * before). Which fields are set depends on `outcome`:
+ *
+ * - `plan`: `summary` plus `artifactId` (an `art-…` it published) and/or `path` (a markdown file in its checkout).
+ * - `ops`: `summary` and `details` (version, build number, what was verified), `link` (a TestFlight or deploy URL)
+ *   when there is one; `command` when the last step is the user's to run (then it isn't verified yet).
+ * - `answer`: `summary` (the answer itself) and optionally `artifactId` for a longer report.
+ */
+export interface OutcomeDelivery {
+  outcome: Exclude<SessionOutcome, 'pr'>;
+  summary: string;
+  artifactId?: string | null;
+  path?: string | null;
+  link?: string | null;
+  details?: string | null;
+  command?: string | null;
+  /** The Session that delivered it (tab id). */
+  orchestratorId: string | null;
+  deliveredAt: number;
+}
+
+/**
+ * What the user said about a delivery, from its "Needs you" card (`POST /attention/outcome`).
+ * `approve` / `request-changes` (plan), `done` / `retry` (ops), `acknowledge` (answer: "Got it"); which ones each
+ * outcome offers is `OUTCOME_DECISIONS` (outcomes.ts).
+ */
+export type OutcomeDecisionKind = 'approve' | 'request-changes' | 'done' | 'retry' | 'acknowledge';
+
+
+export interface OutcomeDecision {
+  kind: OutcomeDecisionKind;
+  /** Request changes / retry: what to change, in the user's words. */
+  note: string | null;
+  at: number;
+}
+
+/** `POST /attention/outcome`: decide on a plan/ops/answer card. */
+export interface OutcomeDecisionRequest {
+  /** The attention item id (`outcome:<requestId>`). */
+  id: string;
+  decision: OutcomeDecisionKind;
+  note?: string | null;
+}
+
+/**
  * What makes a Project a spawned Session, stamped `shephrd_parent` on its pane: either a tab in its Workspace's own herdr
  * workspace (`inTab`, the default now; its Claude Code runs in a git worktree, or in the primary checkout when the repo
  * has no commits yet), or an older Session opened as its own herdr worktree workspace.
@@ -255,6 +312,8 @@ export interface SessionInfo {
   inTab?: boolean;
   /** Feature or bug, as the Workspace agent classified it; null for Sessions from before classification. */
   kind?: WorkKind | null;
+  /** What it ends in (`shephrd_outcome` stamp); absent for Sessions from before outcomes, which are `pr`. */
+  outcome?: SessionOutcome | null;
   /** Set when the Session runs in a cloud box instead of a local worktree (☁︎ in the app). Absent for local Sessions. */
   cloud?: CloudSessionInfo;
 }
@@ -280,9 +339,15 @@ export interface RequestRecord {
   prompt: string | null;
   /** Feature or bug, when the Workspace agent classified it (every request that spawned a Session). */
   kind?: WorkKind | null;
+  /** What its Session ends in; absent (= `pr`) for requests from before outcomes. */
+  outcome?: SessionOutcome | null;
   status: 'open' | 'in-progress' | 'review' | 'done' | 'cancelled';
   sessions: { orchestratorId: string; paneId: string; label: string }[];
   prs: { url: string; number: number | null; title: string | null }[];
+  /** A plan/ops/answer Session's result (`report_to_workspace` `delivered`); the latest one wins. */
+  delivery?: OutcomeDelivery | null;
+  /** The user's call on `delivery`, from its card. Cleared by a new delivery. */
+  decision?: OutcomeDecision | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -364,13 +429,14 @@ export interface ClosedSession {
 
 /**
  * One thing that needs you, newest first. `blocked` and `approval` items come from live state and go away by themselves;
- * `pr` and `done` items stay until you act or dismiss them.
+ * `pr` and `done` items stay until you act or dismiss them. `plan`, `ops` and `answer` are a Session's delivered
+ * non-PR outcome (`delivery`), keyed `outcome:<requestId>`, and stay until you decide on them (`POST /attention/outcome`).
  */
 export interface AttentionItem {
   /** Stable while the underlying thing is the same (dismissals key on it). */
   id: string;
   workspaceId: string;
-  kind: 'approval' | 'blocked' | 'pr' | 'done';
+  kind: 'approval' | 'blocked' | 'pr' | 'done' | 'plan' | 'ops' | 'answer';
   title: string;
   summary: string;
   at: number;
@@ -380,7 +446,10 @@ export interface AttentionItem {
   pr: AttentionPr | null;
   /** For `blocked`/`approval`: the choices, answered via `/agents/:paneId/prompt/answer` or `/workspaces/:id/agent/approval`. */
   options: { key: string; label: string; description: string | null }[];
-  actions: ('answer' | 'merge' | 'open' | 'close' | 'dismiss')[];
+  /** `approve` … `acknowledge`: the outcome decisions this card offers (`OUTCOME_DECISIONS`, outcomes.ts). */
+  actions: ('answer' | 'merge' | 'open' | 'close' | 'dismiss' | OutcomeDecisionKind)[];
+  /** `plan` / `ops` / `answer`: what the Session delivered. Absent on the other kinds. */
+  delivery?: OutcomeDelivery | null;
 }
 
 // ---- Routines: yes/no checks re-run until true ------------------------------------------

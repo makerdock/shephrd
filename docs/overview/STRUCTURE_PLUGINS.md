@@ -12,7 +12,7 @@ plugins/
     hooks/hooks.json      SessionStart → hooks/session-start.mjs; UserPromptSubmit, PostToolUse, Notification, Stop,
                           SubagentStop → hooks/activity.mjs (POST /api/hooks/claude: live activity, 1.5 s cap, silent)
     skills/shephrd-workspace/SKILL.md   the Workspace agent's role
-    skills/shephrd-project/SKILL.md     the Project agent's reporting and message protocol
+    skills/shephrd-project/SKILL.md     the Project agent's reporting and message protocol, and delivering its outcome
   opencode/
     shephrd.js            OpenCode plugin: reports the pane's session id to herdr
     install.sh            MCP into opencode.json (backed up), skills, plugin; --uninstall
@@ -58,6 +58,10 @@ Inside a cloud Session's box there is no herdr pane and no Shephrd to call. `she
 other tool with an `isError` saying it isn't available in a box; `activity.mjs` appends each hook event the same way
 (`kind: 'hook'`). The server's bridge (`server/src/cloud/bridge.ts`) reads the file over exec. The format is mirrored in
 `server/src/cloud/outbox.ts`; change both together.
+
+`report_to_workspace` takes `status: 'delivered'` for a plan/ops/answer Session's outcome, with `outcome`, `artifactId`,
+`path`, `content`, `link`, `details` and `command` (docs/API.md "Session outcomes"); locally it also sends `cwd` so a
+`path` resolves in the agent's checkout. From a box, where `publish_artifact` isn't available, a plan goes as `content`.
 
 ## Install
 

@@ -33,6 +33,9 @@ function facts(id: string, over: Partial<SessionFacts> = {}): SessionFacts {
     quietMs: 30 * MIN,
     lastReply: null,
     leadAlive: true,
+    outcome: 'pr',
+    delivery: null,
+    decision: null,
     ...over,
   };
 }

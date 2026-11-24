@@ -1,4 +1,4 @@
-import type { Agent, Orchestrator, SessionInfo, SpawnCount, SpawnTally, SpawnedAgent, UnattributedCount, WorkKind, Workspace } from '@shephrd/shared';
+import type { Agent, Orchestrator, SessionInfo, SpawnCount, SpawnTally, SpawnedAgent, SessionOutcome, UnattributedCount, WorkKind, Workspace } from '@shephrd/shared';
 import type { HerdrAgent, HerdrPane, HerdrSnapshot, HerdrTab, HerdrWorkspace, RawHerdrAgent, RawHerdrSnapshot } from './types.ts';
 
 /** `Agent.kind` for an agent herdr has not detected yet (its tab is still starting). */
@@ -208,11 +208,14 @@ export const REQUEST_TOKEN = 'shephrd_request';
 /** A tab Session's branch (null in a repo with no commits, where it runs in the primary checkout) and its kind. */
 export const BRANCH_TOKEN = 'shephrd_branch';
 export const KIND_TOKEN = 'shephrd_kind';
+/** What a tab Session ends in (`SessionOutcome`: pr, plan, ops, answer). Absent on Sessions from before outcomes (pr). */
+export const OUTCOME_TOKEN = 'shephrd_outcome';
 /** A cloud Session (`server/src/cloud/`): `shephrd_runner=cloud` and the box it runs on. */
 export const RUNNER_TOKEN = 'shephrd_runner';
 export const BOX_TOKEN = 'shephrd_box';
 
 const workKind = (v: string | undefined): WorkKind | null => (v === 'feature' || v === 'bug' ? v : null);
+const outcomeStamp = (v: string | undefined): SessionOutcome | null => (v === 'pr' || v === 'plan' || v === 'ops' || v === 'answer' ? v : null);
 
 /**
  * A tab Session: a tab in a Workspace whose Lead pane is stamped `shephrd_parent` with that same Workspace. Its Claude
@@ -222,7 +225,7 @@ function tabSession(workspaceId: string, lead: HerdrAgent, pane: HerdrPane | und
   const t = { ...(pane?.tokens ?? {}), ...(lead.tokens ?? {}) } as Record<string, string | undefined>;
   if (t[PARENT_TOKEN] !== workspaceId) return null;
   const cloud = t[RUNNER_TOKEN] === 'cloud' && t[BOX_TOKEN] ? { box: t[BOX_TOKEN], provider: 'instabox' as const } : undefined;
-  return { herdrWorkspaceId: workspaceId, branch: t[BRANCH_TOKEN] || null, path: lead.cwd ?? pane?.cwd ?? '', requestId: t[REQUEST_TOKEN] ?? null, inTab: true, kind: workKind(t[KIND_TOKEN]), ...(cloud ? { cloud } : {}) };
+  return { herdrWorkspaceId: workspaceId, branch: t[BRANCH_TOKEN] || null, path: lead.cwd ?? pane?.cwd ?? '', requestId: t[REQUEST_TOKEN] ?? null, inTab: true, kind: workKind(t[KIND_TOKEN]), outcome: outcomeStamp(t[OUTCOME_TOKEN]), ...(cloud ? { cloud } : {}) };
 }
 
 /**

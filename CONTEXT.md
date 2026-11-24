@@ -40,18 +40,28 @@ question and records the spoken answer, and the agent writes the answers into th
 A piece of work the Workspace agent spawned for one feature or bug (it classifies every new request): a new herdr tab in
 the Workspace running Claude Code in its own git worktree on a `feat/…` or `fix/…` branch, shown as a Project. In a repo
 with no commits it runs in the primary checkout and doesn't commit. Older Sessions were their own herdr workspaces.
-Closed (tab closed, worktree removed) when its request is delivered, after the Close check; automatically once its PRs merge.
-A Session ending a turn is not it being done: **done** means its PR merged, or it says the request is delivered with
-nothing still running (no live Workers, no unfinished fleet run or plan).
+Closed (tab closed, worktree removed) when its request is delivered, after the Close check; automatically once its
+**Outcome** is delivered. A Session ending a turn is not it being done: **done** follows its Outcome (a `pr` Session's PR
+merged; a plan approved; ops done and verified; an answer delivered), with nothing still running (no live Workers, no
+unfinished fleet run or plan).
 _Avoid_: task tab, worker (a Worker is a Session's spawned agent)
+
+**Outcome**:
+What a Session ends in, declared when it is spawned and fixed for its life: `pr` (a code change; done when its PR
+merges), `plan` (a plan or design doc the user approves or sends back; no PR), `ops` (an action done and verified, like a
+TestFlight upload or a deploy, with the result recorded; a PR only if it needed a code change) or `answer` (research or a
+question, done when answered). A non-PR Session hands its result over with `report_to_workspace` `delivered`; a
+supporting PR merging never finishes it.
+_Avoid_: deliverable type, task type (a Session's feature/bug **kind** is a different axis)
 
 **Request**:
 What you asked the Workspace agent, logged in the ledger with its refined prompt, the Session(s) it went to and the PRs
 that came out.
 
 **Needs you**:
-The right column of the Workspace agent tab: approvals, blocked agents, PRs to review, and Projects that ended a turn
-asking you something, one card at a time, kept current by the server. Finished or delivered work never shows here.
+The right column of the Workspace agent tab: approvals, blocked agents, PRs to review, delivered plans to approve, ops
+steps to do or results to check, answers to read, and Projects that ended a turn asking you something, one card at a
+time, kept current by the server. A delivered Outcome stays until you decide on it.
 
 **Overview**:
 The home screen (the iPhone's first page, the Mac sidebar's first entry): "Needs you" across every Workspace, then one

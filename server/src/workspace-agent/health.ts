@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { AttentionPr, Orchestrator } from '@shephrd/shared';
+import type { AttentionPr, OutcomeDecision, OutcomeDelivery, Orchestrator, SessionOutcome } from '@shephrd/shared';
+import { closeReady, needsUserStep } from './outcomes.ts';
 import { db } from '../store/db.ts';
 import type { ActivityLine } from './activity.ts';
 import { asksUser, stillRunning } from './phase.ts';
@@ -27,6 +28,10 @@ import { prInScope, refWorkspace, scopePrs } from './scope.ts';
  *   GitHub remote), other repos' PR links in the reply and activity are redacted, facts about another Workspace's
  *   Session are dropped, and `scopeAction` never lets a `merge_pr` through for a PR that isn't one of the Session's
  *   own open PRs.
+ *
+ * - Outcome-aware (`outcomes.ts`): a `pr` Session is judged by its PRs as before. A plan/ops/answer Session is judged by
+ *   its delivery: no PR is never "stuck" for it, a supporting PR merging never makes it "done", and the nudge is
+ *   "deliver it" (`report_to_workspace` status `delivered`), not "commit, push and open a PR".
  *
  * Importable without a live herdr or the Agent SDK (tests import it): the live inputs are injected, and the SDK is
  * loaded only when the Haiku classifier actually runs.
@@ -76,6 +81,11 @@ export interface SessionFacts {
   quietMs: number;
   lastReply: string | null;
   leadAlive: boolean;
+  /** What it ends in; `pr` for Sessions from before outcomes. */
+  outcome: SessionOutcome;
+  /** Its plan/ops/answer delivery and the user's decision on it, when there is one. */
+  delivery: Pick<OutcomeDelivery, 'outcome' | 'command' | 'deliveredAt'> | null;
+  decision: Pick<OutcomeDecision, 'kind' | 'note'> | null;
 }
 
 export interface Classification {
@@ -127,6 +137,8 @@ export interface FactSources {
   isTestCommand: (cmd: string) => boolean;
   /** The Workspace's repos (`scope.ts` `workspaceRepos`): PRs elsewhere are not this Session's. Empty: no remote. */
   repos: ReadonlySet<string>;
+  /** Its outcome, delivery and decision (from its ledger request). Absent: the pane stamp, else `pr`. */
+  outcome?: (o: Orchestrator) => { outcome: SessionOutcome; delivery: OutcomeDelivery | null; decision: OutcomeDecision | null };
 }
 
 const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
@@ -147,6 +159,7 @@ export async function gatherFacts(o: Orchestrator, since: number | null, src: Fa
   const prs = scopePrs(ship.prs, src.repos);
   const todos = o.plan?.waves.flatMap((w) => w.todos) ?? [];
   const bash = lines.filter((l) => l.text.startsWith('Bash ')).map((l) => l.text.slice(5));
+  const out = src.outcome?.(o) ?? { outcome: o.session?.outcome ?? 'pr', delivery: null, decision: null };
   return {
     id: o.id,
     workspaceId: o.workspaceId,
@@ -171,6 +184,9 @@ export async function gatherFacts(o: Orchestrator, since: number | null, src: Fa
     quietMs: Math.max(0, now - (lead?.lastActivityAt ?? o.lastActivityAt)),
     lastReply: reply ? tail(reply) : null,
     leadAlive: !!lead,
+    outcome: out.outcome,
+    delivery: out.delivery ? { outcome: out.delivery.outcome, command: out.delivery.command ?? null, deliveredAt: out.delivery.deliveredAt } : null,
+    decision: out.decision ? { kind: out.decision.kind, note: out.decision.note } : null,
   };
 }
 
@@ -193,6 +209,9 @@ export function fingerprint(f: SessionFacts): string {
     quietBucket(f.quietMs),
     f.lastReply,
     f.leadAlive,
+    f.outcome,
+    f.delivery?.deliveredAt ?? null,
+    f.decision?.kind ?? null,
   ]);
   return createHash('sha1').update(key).digest('hex').slice(0, 16);
 }
@@ -206,6 +225,8 @@ function describeFactsRaw(f: SessionFacts): string {
   const prs = f.prs.map((p) => `#${p.number ?? p.url} ${p.state}, checks ${p.checks ?? 'none'}${p.mergeable === false ? ', conflicts' : p.mergeable ? ', mergeable' : ''}`);
   return [
     `${f.isSession ? 'Session' : 'Project'} "${f.name}" [${f.id}]: lead ${f.leadAlive ? f.status : 'pane is gone'}${f.needsYou ? ', blocked on the user' : ''}`,
+    `Outcome: ${f.outcome}${f.outcome === 'pr' ? ' (done = its PR merged)' : ` (no PR expected; done = ${OUTCOME_DONE[f.outcome]})`}`,
+    f.outcome !== 'pr' ? `Delivered: ${describeDelivery(f)}` : null,
     f.prompt ? `Prompt it shows: ${f.prompt}` : null,
     `Still running: ${f.stillRunning ?? 'no'}`,
     `Plan: ${f.plan ?? 'none reported'}`,
@@ -219,6 +240,20 @@ function describeFactsRaw(f: SessionFacts): string {
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/** What done means for a non-PR outcome, for the model. */
+const OUTCOME_DONE: Record<Exclude<SessionOutcome, 'pr'>, string> = {
+  plan: 'the user approved its plan',
+  ops: 'the action is done and verified, with the result recorded',
+  answer: 'the answer delivered',
+};
+
+function describeDelivery(f: SessionFacts): string {
+  if (!f.delivery) return 'not yet';
+  const what = needsUserStep(f.delivery as OutcomeDelivery) ? `yes, but the last step is the user's (${f.delivery.command})` : 'yes';
+  const decided = f.decision ? `; the user said ${f.decision.kind}${f.decision.note ? `: ${f.decision.note}` : ''}` : '; waiting on the user\'s call on its card';
+  return `${what}${decided}`;
 }
 
 // ---- Classification -------------------------------------------------------------------------
@@ -244,6 +279,10 @@ export function heuristic(f: SessionFacts): Classification {
     if (f.failedTests >= 3) return c('stuck', 'failing-tests', `looping on a failing test (${f.failedTests} failing runs since the last check)`, 'send_to_session: stop, read the failure, and fix the cause before re-running');
     return c('moving', 'working', f.stillRunning ?? 'working', 'none');
   }
+  if (f.outcome !== 'pr') {
+    const outcome = nonPr(f);
+    if (outcome) return outcome;
+  }
   const open = f.prs.filter((p) => p.state === 'open' || p.state === 'draft');
   if (f.lastReply && asksUser(f.lastReply) && f.quietMs >= STUCK_QUIET_MS)
     return c('waiting', `asks:${norm(f.lastReply).slice(-80)}`, 'its last reply asks a question', 'answer it if it is a small call; otherwise bring it to the user', tail(f.lastReply, 300));
@@ -257,11 +296,33 @@ export function heuristic(f: SessionFacts): Classification {
     if (p.checks !== 'pending' && p.mergeable === true) return c('stuck', `green:${p.url}`, `${pr} is green and mergeable`, 'merge_pr it unless something in the session says to wait');
     return c('moving', `pr:${p.url}`, `${pr} checks are ${p.checks ?? 'pending'}`, 'none');
   }
+  if (f.outcome !== 'pr') {
+    // Nothing delivered yet. A supporting PR that landed is not the outcome, and having no PR is normal.
+    const deliver = `send_to_session: deliver the ${f.outcome} with report_to_workspace status delivered (or say what is in the way)`;
+    if (f.prs.some((p) => p.state === 'merged')) return c('stuck', 'support-landed', `its supporting PR merged but the ${f.outcome} isn't delivered`, deliver);
+    if (f.quietMs >= IDLE_MS || (f.lastReply && f.quietMs >= STUCK_QUIET_MS)) return c('stuck', 'undelivered', `quiet with its ${f.outcome} not delivered`, deliver);
+    return c('moving', 'quiet', 'quiet, nothing delivered yet', 'none');
+  }
   if (f.prs.length && f.prs.every((p) => p.state === 'merged' || p.state === 'closed')) return c('done', 'prs-landed', 'its PRs are merged or closed', 'close_session');
   const work = f.unsaved.filter((d) => d !== 'branch not pushed' || f.prs.length === 0);
   if (work.length) return c('stuck', 'unsaved', `${work.join(', ')} and no open PR`, "send_to_session: commit, push and open the PR, or close_session with discard if it's abandoned");
   if (f.quietMs >= IDLE_MS) return c('stuck', 'idle', 'idle for over an hour with nothing to ship', 'send_to_session to finish it, or close_session');
   return c('moving', 'quiet', 'quiet, nothing pending', 'none');
+}
+
+/** A plan/ops/answer Session that delivered: done (closes by itself), waiting on the user's call, or stuck on a note. */
+function nonPr(f: SessionFacts): Classification | null {
+  const d = f.delivery;
+  if (!d) return null;
+  const k = (state: HealthState, key: string, reason: string, action: string, question: string | null = null): Classification => ({ state, reason, question, sameAsBefore: false, action, key: `${state}:${key}` });
+  const ready = closeReady({ delivery: d as OutcomeDelivery, decision: f.decision ? { ...f.decision, at: 0 } : null });
+  if (ready) return k('done', `delivered:${f.outcome}`, ready, 'none: Shephrd closes it by itself; close_session it if it is still open');
+  if (f.decision && (f.decision.kind === 'request-changes' || f.decision.kind === 'retry')) {
+    if (f.quietMs < STUCK_QUIET_MS) return k('moving', 'revising', `revising after the user's ${f.decision.kind}`, 'none');
+    return k('stuck', `after-${f.decision.kind}`, `quiet since the user asked for ${f.decision.kind === 'retry' ? 'a retry' : 'changes'}`, `send_to_session: apply the user's note${f.decision.note ? ` ("${clip(f.decision.note, 120)}")` : ''} and deliver again`);
+  }
+  const q = f.outcome === 'plan' ? 'Approve the plan or request changes (its Needs you card)' : needsUserStep(d as OutcomeDelivery) ? `Run the last step: ${d.command}` : 'Check the result (its Needs you card)';
+  return k('waiting', `delivered:${f.outcome}:${d.deliveredAt}`, `its ${f.outcome} is delivered and waits on the user`, 'it is on the user\'s Needs you card; mention it once, no nudging the Session', q);
 }
 
 const STATES: HealthState[] = ['moving', 'stuck', 'waiting', 'done'];
@@ -297,8 +358,9 @@ export const classifyWithHaiku: Classifier = async (facts, prev) => {
         `{"state": "moving"|"stuck"|"waiting"|"done", "reason": "<one short sentence citing the evidence>", "question": "<the exact question it asks the user, or null>", "sameAsBefore": true|false, "action": "<what the supervisor should do, one line>"}.\n` +
         `- moving: making real progress (commits, pushes, passing work, a plan advancing, a Worker running).\n` +
         `- stuck: not progressing — looping on a failing test, no activity, a crashed or missing pane, unsaved work with no PR, a PR with failing checks/conflicts/draft, or a green PR nobody merged. The action is a specific instruction to send it (send_to_session: ...) or merge_pr.\n` +
+        `- The Outcome line decides what finished means. For plan, ops and answer, no PR is expected: never call one stuck for having no PR or unsaved notes, never call it done because a supporting PR merged; nudge it to deliver (send_to_session: deliver it with report_to_workspace status delivered). Delivered and waiting on the user's call is waiting.\n` +
         `- waiting: it asked the user something or shows a permission/input prompt. Put the exact question in "question".\n` +
-        `- done: its work is delivered (PRs merged) and it should be closed (action: close_session).\n` +
+        `- done: its outcome is delivered (pr: PRs merged; plan: approved; ops: done and verified; answer: delivered) and it should be closed (action: close_session).\n` +
         `A turn ending is not the work being done. "sameAsBefore": true when the state and blocker are the same as the previous classification below (same question, same failure), even if worded differently.\n\n` +
         `Previous classification: ${prev ? JSON.stringify({ state: prev.state, reason: prev.reason, question: prev.question }) : 'none (first check)'}\n\n` +
         describeFacts(facts),

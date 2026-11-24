@@ -5,6 +5,7 @@ import { linkPr, remember, requestForSession } from './ledger.ts';
 import { redact } from '../redact.ts';
 import { asksUser, stillRunning } from './phase.ts';
 import { prInScope, refWorkspace, workspaceRepos } from './scope.ts';
+import { outcomeOf } from './outcomes.ts';
 
 /**
  * The Workspace agent listens to every session in its Workspace — Sessions it spawned, every other Project tab, and their
@@ -58,7 +59,7 @@ export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
     if (!b.facts.includes(fact)) b.facts.push(fact);
   };
 
-  const label = (o: Orchestrator) => (o.session ? `Session "${o.name}" (${o.session.branch})` : `"${o.name}"`);
+  const label = (o: Orchestrator) => (o.session ? `Session "${o.name}" (${o.session.branch}${o.session.outcome && o.session.outcome !== 'pr' ? `, outcome ${o.session.outcome}` : ''})` : `"${o.name}"`);
 
   fleet.on('agent-status', async (e: { orchestrator: Orchestrator; agent: Agent; from: AgentStatus; to: AgentStatus }) => {
     const o = e.orchestrator;
@@ -75,7 +76,9 @@ export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
         ? `ended a turn but is NOT done: ${running}`
         : reply && asksUser(reply)
           ? 'ended a turn with a question for the user'
-          : 'ended a turn (not necessarily done: done means its PR merged or it says the request is delivered)';
+          : outcomeOf(requestForSession(o.session?.requestId ?? null, o.leadPaneId), o.session?.outcome) === 'pr'
+            ? 'ended a turn (not necessarily done: done means its PR merged or it says the request is delivered)'
+            : `ended a turn (not necessarily done: its outcome is ${outcomeOf(requestForSession(o.session?.requestId ?? null, o.leadPaneId), o.session?.outcome)}, done when it reports it delivered, not when a PR merges)`;
       note(o.workspaceId, o.id, `${label(o)} [${o.id}] ${state}.${reply ? ` It said: ${reply.slice(0, 700)}` : ''}`);
     }
     // "Started working" is not reported: it fires on every turn of every agent and would cost a Workspace agent turn each time.

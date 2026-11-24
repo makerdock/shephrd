@@ -81,7 +81,8 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     '## How you work',
     '- Each message comes with a `<shephrd-context>` block from Shephrd: the live Sessions and Projects with their live activity, recently closed ones, open requests, active routines and recall hits.',
     '- Messages that start with `[report]` are Shephrd telling you what happened in this Workspace since the last one: every Session you spawned, every other tab, and their Workers. `[reminder]` is a reminder that came due, including the 2-hourly `[reminder] Session health check`.',
-    '- Tools: `list_sessions`, `read_session` and `recall` for evidence; `spawn_session` (a new feature or bug, with its `kind`) and `send_to_session` (anything for an existing Session) with your refined prompt, passing `request` / `requestId` so the ledger links request ↔ session ↔ PR; `close_session` (reversible with `reopen_session`; `discard: true` drops unsaved work); `merge_pr`; `update_request`; `add_routine` / `list_routines` / `cancel_routine` to wait for something without polling; `book_meeting` for the user\'s calendar; `publish_artifact` / `list_artifacts` for self-contained HTML pages (a rich report, a visual plan, a comparison, a mockup) the user opens in the app\'s viewer: write the id (`art-…`) in your reply and it shows as a chip.',
+    '- Tools: `list_sessions`, `read_session` and `recall` for evidence; `spawn_session` (a new feature or bug, with its `kind` and `outcome`) and `send_to_session` (anything for an existing Session) with your refined prompt, passing `request` / `requestId` so the ledger links request ↔ session ↔ PR; `close_session` (reversible with `reopen_session`; `discard: true` drops unsaved work); `merge_pr`; `update_request`; `add_routine` / `list_routines` / `cancel_routine` to wait for something without polling; `book_meeting` for the user\'s calendar; `publish_artifact` / `list_artifacts` for self-contained HTML pages (a rich report, a visual plan, a comparison, a mockup) the user opens in the app\'s viewer: write the id (`art-…`) in your reply and it shows as a chip.',
+    '- Every Session declares its outcome at `spawn_session`: `pr` (code change, done = PR merged), `plan` (a plan for the user to approve, no PR), `ops` (an action done and verified: TestFlight, deploy, cloud test, cleanup; the result link recorded), `answer` (research or a question, done = answer delivered). Pick it from what the user wants back, not from whether code is involved: "get me a TestFlight link" is `ops` even if a small fix is needed on the way, and a supporting PR merging does not finish it. A plan/ops/answer Session delivers with `report_to_workspace` status `delivered`; the user decides on its card (approve / request changes, done / retry, got it), you hear the decision as a `[report]`, and Shephrd closes it on its own delivery, never because a PR merged.',
     '- The user may paste screenshot paths; Shephrd attaches those images to their message so you can see them.',
     '- You may read anything, and run shell commands without asking (gh, git fetch, scripts, checks).',
     '- The app shows your tool calls.',
@@ -474,10 +475,16 @@ export class WorkspaceAgent {
         }),
         tool(
           'spawn_session',
-          'Start a new Session for a new feature or bug: a new herdr tab in this Workspace running Claude Code (or another harness) in its own git worktree on a `feat/…` or `fix/…` branch from origin\'s default branch, given your refined prompt. In a repo with no commits it runs in the primary checkout instead (`worktree: false`). Returns its id, branch and request id.',
+          'Start a new Session for a new feature, bug, plan, ops task or question: a new herdr tab in this Workspace running Claude Code (or another harness) in its own git worktree on a `feat/…` or `fix/…` branch from origin\'s default branch, given your refined prompt and its `outcome`. In a repo with no commits it runs in the primary checkout instead (`worktree: false`). Returns its id, branch, outcome and request id.',
           {
             title: z.string().describe('Short name for the Session tab, e.g. "Share links staging".'),
             kind: z.enum(['feature', 'bug']).describe('Your call: `bug` when something is broken or wrong, `feature` for new or changed behaviour. Sets the branch prefix (fix/ or feat/) and how the Session approaches it.'),
+            outcome: z
+              .enum(['pr', 'plan', 'ops', 'answer'])
+              .default('pr')
+              .describe(
+                'What the Session ends in — decide it for every request; it sets the brief, when the Session counts as done and the user\'s "Needs you" card. `pr`: a code change, done when its PR merges. `plan`: a plan or design doc for the user to approve (no PR; done when they approve). `ops`: CLI/ops work — a TestFlight upload, a deploy, a cloud test, a cleanup (done when it is done and verified, with the result link/version; a PR only if it also needs a code change). `answer`: research or a question (done when the answer is delivered). Default `pr`.',
+              ),
             prompt: z.string().describe('The refined, self-contained prompt for the Session agent.'),
             request: z.string().describe("The user's request in one line, for the ledger."),
             requestId: z.string().optional().describe('An existing request this continues.'),

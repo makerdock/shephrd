@@ -164,17 +164,24 @@ const TOOLS = [
   {
     name: 'report_to_workspace',
     description:
-      'Report to your Workspace agent (the supervisor the user talks to): when you start, when you are blocked on a decision, when you open a PR, and when you are done. It queues behind whatever the user is saying, so report freely but briefly.',
+      'Report to your Workspace agent (the supervisor the user talks to): when you start, when you are blocked on a decision, when you open a PR, and when you are done. It queues behind whatever the user is saying, so report freely but briefly. A plan, ops or answer Session (its brief says "Outcome: …") hands its result over with status `delivered` and the outcome\'s fields: plan → `artifactId` (publish_artifact first), `path` to a markdown file, or the plan as Markdown in `content`; ops → `link` and/or `details`, or `command` when the last step is the user\'s; answer → the answer itself in `summary` (plus `artifactId` for a longer report). It lands on the user\'s "Needs you" card; their decision comes back to you as a message.',
     inputSchema: {
       type: 'object',
       properties: {
-        status: { type: 'string', enum: ['started', 'progress', 'blocked', 'pr-opened', 'done'] },
-        summary: { type: 'string', description: 'One to three sentences: what happened, where (branch, PR).' },
+        status: { type: 'string', enum: ['started', 'progress', 'blocked', 'pr-opened', 'delivered', 'done'] },
+        summary: { type: 'string', description: 'One to three sentences: what happened, where (branch, PR). For `delivered`: the plan summary, the ops result, or the answer itself.' },
         needs: { type: 'string', description: 'What you need from the user, if anything.' },
+        outcome: { type: 'string', enum: ['plan', 'ops', 'answer'], description: '`delivered` only. Defaults to the outcome your Session was started with.' },
+        artifactId: { type: 'string', description: '`delivered`: the art-… you published (a plan, a long report).' },
+        path: { type: 'string', description: '`delivered`, plan: a markdown file in your checkout; Shephrd publishes it for you.' },
+        content: { type: 'string', description: '`delivered`, plan: the plan itself as Markdown, instead of artifactId/path (the only way from a cloud box).' },
+        link: { type: 'string', description: '`delivered`, ops: the result URL (TestFlight, deploy, run).' },
+        details: { type: 'string', description: '`delivered`, ops: version, build number, what you verified.' },
+        command: { type: 'string', description: '`delivered`, ops: the exact step or command the user must run, when the last step is theirs.' },
       },
       required: ['status', 'summary'],
     },
-    call: (a) => api('POST', '/report', a),
+    call: (a) => api('POST', '/report', CLOUD ? a : { ...a, cwd: process.cwd() }),
   },
   {
     name: 'publish_artifact',

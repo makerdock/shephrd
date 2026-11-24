@@ -194,6 +194,26 @@ final class MobileStore {
         }
     }
 
+    /// A delivered plan/ops/answer card's decision (`POST /api/attention/outcome`, on the LAN allowlist): Approve /
+    /// Request changes, Done / Retry, Got it. Returns nil on success (the card goes away) or the error to show.
+    func decide(_ item: AttentionItem, _ decision: OutcomeDecisionKind, note: String? = nil) async -> String? {
+        guard let client else { return "Not connected to your Mac." }
+        do {
+            try await client.decideOutcome(id: item.id, decision: decision, note: note)
+            attention[item.workspaceId]?.removeAll { $0.id == item.id }
+            if let items = try? await client.attention(item.workspaceId) { attention[item.workspaceId] = items }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Opens an artifact by id in the viewer, reading its Workspace's list first when it isn't loaded.
+    func openArtifact(_ id: String, workspaceId: String) async {
+        if artifact(id) == nil { await loadArtifacts(workspaceId) }
+        if let a = artifact(id) { viewingArtifact = a } else { error = "No artifact \(id)" }
+    }
+
     /// Open: go to the item's project, in the view that shows it (Chat for the Workspace agent, Todo for a Session).
     func jump(to item: AttentionItem) {
         focus = InboxFocus(item)
