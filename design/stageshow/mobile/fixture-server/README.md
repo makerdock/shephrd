@@ -15,5 +15,6 @@
   `ws-capacitr` card whose PR has conflicts, for the Merge button, its confirm and the not-mergeable chip.
 - `POST /api/workspaces` opens any `~/code/<name>` (try `~/code/lumen`); anything else gets a 403 refusal text.
 - `POST /api/workspaces/:id/uploads` (chat attachments) stores the raw bytes under `/tmp/claude-shephrd-fixture/uploads/<ws>/`, so `/api/media` serves them, and a message's `attachments` are appended as paths like the real server. `UPLOAD_DELAY_MS=1500` slows each upload (progress ring); `UPLOAD_FAIL=3` fails every 3rd with a 500 (retry).
+- `media/` holds two sample images, copied at start to `/tmp/claude-shephrd-fixture/media/` (served by `/api/media`): `ws-shephrd`'s chat ends on a message showing both (the chat image viewer: zoom, paging, swipe down), and the first Needs-you card has them as `media` (the card's viewer).
 - State is in memory: restart the server to reset it.
 - Never point this at ports 3000, 4848 or 4849 (the real server); `PORT=` overrides 4877 and refuses those.

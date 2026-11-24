@@ -32,27 +32,28 @@ struct SwipeToReply: ViewModifier {
                     .accessibilityHidden(true)
             }
             .sensoryFeedback(.impact(weight: .light), trigger: dx >= trigger) { _, armed in armed }
-            .simultaneousGesture(drag, including: enabled ? .all : .subviews)
+            // A right-only pan (DirectionalPan.swift): a SwiftUI drag here kept the chat from scrolling at all when
+            // the drag started on a message.
+            .directionalPan(.right, enabled: enabled, DirectionalDrag(changed: changed, ended: { _, _ in ended() }))
     }
 
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .local)
-            .onChanged { v in
-                if horizontal == nil {
-                    horizontal = v.translation.width > 0 && abs(v.translation.width) > abs(v.translation.height) * 1.5
-                    if horizontal == true { store.swipingMessage = true }
-                }
-                guard horizontal == true else { return }
-                let w = max(0, v.translation.width)
-                // Past `travel` it rubber-bands.
-                dx = w > travel ? travel + (w - travel) * 0.15 : w
-            }
-            .onEnded { _ in
-                if horizontal == true && dx >= trigger { action() }
-                withAnimation(.spring(duration: 0.28)) { dx = 0 }
-                horizontal = nil
-                store.swipingMessage = false
-            }
+    private func changed(_ t: CGSize) {
+        // The SwiftUI drag (iOS 17) reports every direction: decide on its first move.
+        if horizontal == nil {
+            horizontal = DragDirection.right.matches(t)
+            if horizontal == true { store.swipingMessage = true }
+        }
+        guard horizontal == true else { return }
+        let w = max(0, t.width)
+        // Past `travel` it rubber-bands.
+        dx = w > travel ? travel + (w - travel) * 0.15 : w
+    }
+
+    private func ended() {
+        if horizontal == true && dx >= trigger { action() }
+        withAnimation(.spring(duration: 0.28)) { dx = 0 }
+        horizontal = nil
+        store.swipingMessage = false
     }
 }
 
@@ -140,9 +141,10 @@ struct PhoneReplyBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Theme.accent.frame(width: 3).clipShape(Capsule())
+            Capsule().fill(Theme.accent).frame(width: 3)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Replying to \(draft.author)").font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
+                    .lineLimit(1).truncationMode(.tail)
                 Text(draft.ref.quote).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 4)
@@ -153,6 +155,10 @@ struct PhoneReplyBar: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Cancel reply")
         }
+        // As tall as its two lines, never more. The accent rule is a shape with no height of its own, and the composer
+        // sits in the chat's bottom safe-area inset, which offers all the height there is: without this the bar grew to
+        // fill the screen over the transcript (a Needs-you card's Reply made it a green-ruled box with no messages).
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 8)
         .frame(minHeight: 44)
         .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 16, style: .continuous))

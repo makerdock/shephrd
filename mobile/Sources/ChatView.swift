@@ -31,6 +31,8 @@ struct ChatView: View {
     @State private var picking: PHPickerFilter?
     @State private var picked: [PhotosPickerItem] = []
     @State private var camera = false
+    /// Showing the newest message as the keyboard started to go away: it is brought back into view once it's gone.
+    @State private var bottomWhenKeyboardHid = false
     /// The message a tapped reply quote scrolled to, tinted for a moment.
     @State private var highlighted: String?
 
@@ -158,6 +160,15 @@ struct ChatView: View {
             .simultaneousGesture(TapGesture().onEnded { focused = false })
             // The keyboard takes the bottom of the transcript: keep the newest message in sight above the composer.
             .keepsVisible(focused ? "bottom" : nil, in: proxy, anchor: .bottom)
+            // And when it goes away (after a send, or dragged down), the transcript grows back: re-anchor on the newest
+            // message if you were at the bottom. Without this the scroll position stayed where the shorter, keyboard-up
+            // view had it, past the rows the lazy stack had built, and the transcript showed blank until the ↓ button.
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                bottomWhenKeyboardHid = atBottom
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+                if bottomWhenKeyboardHid { jumpToBottom(proxy, last: entries.last?.id) }
+            }
             // A new message follows you down only when you're at the bottom (or it's your own); scrolled up, it's
             // counted on the ↓ button instead of pulling you away from what you're reading.
             .onChange(of: shown.last?.id) {

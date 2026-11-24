@@ -2,7 +2,7 @@
 // Serves fixtures/*.json on 127.0.0.1:4877 over plain HTTP. Any Bearer token is accepted; any pairing code works.
 // Never touches the real server (4848/4849) or any Shephrd data dir.
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync, readdirSync, copyFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -93,6 +93,13 @@ function fakeReply(wsId, text) {
 // UPLOAD_DELAY_MS slows each upload down (to see the progress ring); UPLOAD_FAIL=n fails every n-th upload with a 500
 // (to see retry).
 const UPLOADS = '/tmp/claude-shephrd-fixture/uploads';
+// Sample images for the media viewers (chat images, a Needs-you card's screenshots): media/ is copied under the /tmp/claude-*
+// root `/api/media` serves, so fixtures can name them as `/tmp/claude-shephrd-fixture/media/<file>`.
+const MEDIA = '/tmp/claude-shephrd-fixture/media';
+mkdirSync(MEDIA, { recursive: true });
+for (const f of readdirSync(join(dirname(fileURLToPath(import.meta.url)), 'media'))) {
+  copyFileSync(join(dirname(fileURLToPath(import.meta.url)), 'media', f), join(MEDIA, f));
+}
 const UPLOAD_DELAY_MS = Number(process.env.UPLOAD_DELAY_MS ?? 0);
 const UPLOAD_FAIL = Number(process.env.UPLOAD_FAIL ?? 0);
 let uploadCount = 0;
