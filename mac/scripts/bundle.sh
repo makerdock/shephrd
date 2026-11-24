@@ -30,7 +30,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSMicrophoneUsageDescription</key><string>Shephrd listens to your answers when an agent interviews you in voice mode.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Shephrd listens when you call a Workspace's agent, and to your answers when an agent interviews you in voice mode.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Shephrd turns your spoken answers into text for the agent interviewing you.</string>
   <key>CFBundleURLTypes</key>
   <array>

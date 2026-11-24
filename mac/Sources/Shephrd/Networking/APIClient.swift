@@ -330,6 +330,27 @@ struct APIClient: Sendable {
         try await send(OpenWorkspaceResult.self, "POST", "workspaces", body: OpenWorkspaceRequest(root: root), timeout: APIClient.slowTimeout)
     }
 
+    // MARK: Calls (a voice call with a Workspace's agent, docs/API.md "Calls"). Errors are `APIError.http` whose body is
+    // a `CallError` (`no-key` 503, `provider-error` 502, `not-found` 404); `CallController.startErrorMessage` reads it.
+
+    /// `POST /calls`: mints a call for the Workspace. The answer carries the short-lived client secret; never log it.
+    func startCall(workspaceId: String) async throws -> CallSession {
+        try await send(CallSession.self, "POST", "calls", body: CallStartRequest(workspaceId: workspaceId), timeout: APIClient.slowTimeout)
+    }
+
+    /// `GET /calls/:id`: the call without its client secret.
+    func getCall(_ callId: String) async throws -> CallSession { try await send(CallSession.self, "GET", "calls/\(callId)") }
+
+    /// `POST /calls/:id/tool`: runs one realtime function call on the server. Always 200 with an `output` for the model.
+    func callTool(callId: String, _ req: CallToolRequest) async throws -> CallToolResult {
+        try await send(CallToolResult.self, "POST", "calls/\(callId)/tool", body: req, timeout: APIClient.slowTimeout)
+    }
+
+    /// `POST /calls/:id/end`: the transcript; the server posts the call's summary into the Workspace agent chat.
+    func endCall(callId: String, _ req: CallEndRequest) async throws -> CallEndResult {
+        try await send(CallEndResult.self, "POST", "calls/\(callId)/end", body: req, timeout: APIClient.slowTimeout)
+    }
+
     private struct PlaybookUndo: Encodable {
         var changeId: String
         var workspaceId: String?
