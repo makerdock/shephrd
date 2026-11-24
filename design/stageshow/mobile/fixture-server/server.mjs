@@ -2,7 +2,8 @@
 // Serves fixtures/*.json on 127.0.0.1:4877 over plain HTTP. Any Bearer token is accepted; any pairing code works.
 // Never touches the real server (4848/4849) or any Shephrd data dir.
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -87,6 +88,20 @@ function fakeReply(wsId, text) {
   }, 2500);
 }
 
+// Chat attachments (`POST /api/workspaces/:id/uploads`, server/src/uploads/uploads.ts): the raw bytes are stored as is
+// (the real server also converts HEIC and strips metadata) under a /tmp/claude-* dir, so `/api/media` serves them back.
+// UPLOAD_DELAY_MS slows each upload down (to see the progress ring); UPLOAD_FAIL=n fails every n-th upload with a 500
+// (to see retry).
+const UPLOADS = '/tmp/claude-shephrd-fixture/uploads';
+const UPLOAD_DELAY_MS = Number(process.env.UPLOAD_DELAY_MS ?? 0);
+const UPLOAD_FAIL = Number(process.env.UPLOAD_FAIL ?? 0);
+let uploadCount = 0;
+async function readRaw(req) {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  return Buffer.concat(chunks);
+}
+
 // ---- routes ----
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://${HOST}:${PORT}`);
@@ -127,9 +142,28 @@ const server = createServer(async (req, res) => {
     const id = decodeURIComponent(r[1]);
     const body = await readBody(req);
     if (!agents[id]) return json(res, 404, { error: 'No such workspace' });
-    if (!body || typeof body.text !== 'string' || !body.text.trim()) return json(res, 400, { error: 'text is required' });
-    fakeReply(id, body.text.trim());
+    const attachments = Array.isArray(body?.attachments) ? body.attachments : [];
+    if (attachments.some((p) => typeof p !== 'string' || !p.startsWith(`${UPLOADS}/${id}/`) || p.includes('..'))) return json(res, 400, { error: 'no such upload' });
+    const text = typeof body?.text === 'string' ? body.text.trim() : '';
+    if (!text && !attachments.length) return json(res, 400, { error: 'text is required' });
+    // As the real server's `withAttachments`: the text, a blank line, then each path on its own line.
+    fakeReply(id, [text, attachments.join('\n')].filter(Boolean).join('\n\n'));
     return json(res, 200, { ok: true });
+  }
+  if (m === 'POST' && (r = path.match(/^\/api\/workspaces\/([^/]+)\/uploads$/))) {
+    const id = decodeURIComponent(r[1]);
+    if (!agents[id]) return json(res, 404, { error: 'Workspace not found' });
+    const type = (req.headers['content-type'] ?? '').split(';')[0].trim();
+    const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/heic': 'jpg', 'image/webp': 'png' }[type];
+    if (!ext) return json(res, 415, { error: 'Content-Type must be one of image/png, image/jpeg, image/heic, image/webp' });
+    const bytes = await readRaw(req);
+    if (bytes.length > 15 * 1024 * 1024) return json(res, 413, { error: 'over 15 MB' });
+    if (UPLOAD_DELAY_MS) await new Promise((r) => setTimeout(r, UPLOAD_DELAY_MS));
+    if (UPLOAD_FAIL && ++uploadCount % UPLOAD_FAIL === 0) return json(res, 500, { error: 'fixture: failed on purpose (UPLOAD_FAIL)' });
+    mkdirSync(`${UPLOADS}/${id}`, { recursive: true });
+    const file = `${UPLOADS}/${id}/${randomBytes(8).toString('hex')}.${ext}`;
+    writeFileSync(file, bytes);
+    return json(res, 200, { id: file.split('/').pop().split('.')[0], path: file, url: `/api/media?path=${encodeURIComponent(file)}`, contentType: ext === 'png' ? 'image/png' : 'image/jpeg', bytes: bytes.length, width: null, height: null });
   }
   if (m === 'GET' && (r = path.match(/^\/api\/orchestrators\/([^/]+)\/plan$/))) {
     const o = findOrch(decodeURIComponent(r[1]));

@@ -9,5 +9,6 @@
 - `/api/media?path=` serves image and video files under a `/tmp/claude-*` scratch dir only, the real server's rule (`server/src/media/media.ts`); anything else is a 404.
 - Sending a chat message echoes it over SSE, flips the agent to working, and posts a canned reply after 2.5 s. Lines of the message with a markdown image or a media path are repeated in the reply, so inline chat media can be checked on both sides.
 - `POST /api/workspaces` opens any `~/code/<name>` (try `~/code/lumen`); anything else gets a 403 refusal text.
+- `POST /api/workspaces/:id/uploads` (chat attachments) stores the raw bytes under `/tmp/claude-shephrd-fixture/uploads/<ws>/`, so `/api/media` serves them, and a message's `attachments` are appended as paths like the real server. `UPLOAD_DELAY_MS=1500` slows each upload (progress ring); `UPLOAD_FAIL=3` fails every 3rd with a 500 (retry).
 - State is in memory: restart the server to reset it.
 - Never point this at ports 3000, 4848 or 4849 (the real server); `PORT=` overrides 4877 and refuses those.
