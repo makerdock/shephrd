@@ -269,6 +269,8 @@ export interface OutcomeDelivery {
   link?: string | null;
   details?: string | null;
   command?: string | null;
+  /** QA screenshots and recordings it sent with the delivery. */
+  media?: AttentionMedia[] | null;
   /** The Session that delivered it (tab id). */
   orchestratorId: string | null;
   deliveredAt: number;
@@ -328,6 +330,109 @@ export interface CloudSessionInfo {
   provider: 'instabox';
 }
 
+// ---- Media: QA screenshots and recordings on cards and in chat ------------------------------
+
+/**
+ * An image or video shown on a "Needs you" card (`AttentionItem.media`). `url` is either a remote `https://` URL
+ * (loaded directly) or same-origin: `/api/media?path=<absolute path>` for a local file, or `/api/artifacts/<id>/<file>`
+ * for an artifact's image. `GET /api/media` serves only image and video files under the data dir (Session worktrees
+ * included) and `/tmp/claude-*` scratch dirs.
+ */
+export interface AttentionMedia {
+  kind: 'image' | 'video';
+  url: string;
+  caption?: string | null;
+  width?: number | null;
+  height?: number | null;
+  /** Where it came from: a `report_to_workspace` `media` entry, the PR body, or an artifact. */
+  source?: 'report' | 'pr' | 'artifact' | null;
+}
+
+/**
+ * One `media` entry on `report_to_workspace` (and so on an outcome delivery): a `path` in the agent's checkout or
+ * scratch dir, or an `https://` `url`. A local file is copied into the data dir, so it outlives the worktree.
+ */
+export interface MediaInput {
+  kind?: 'image' | 'video';
+  url?: string;
+  path?: string;
+  caption?: string;
+  width?: number;
+  height?: number;
+}
+
+// ---- Chat cards: questions answered, and decisions asked, in the Workspace agent's chat -----
+
+/**
+ * A PR, Session, artifact or link that a chat answer or decision mentions. The card shows each one as a chip. `url` is
+ * set for `pr` and `link`, `id` for `session` (its tab id) and `artifact` (`art-…`).
+ */
+export interface ChatRef {
+  kind: 'pr' | 'session' | 'artifact' | 'link';
+  label: string;
+  url?: string | null;
+  id?: string | null;
+}
+
+/**
+ * Where in an agent's chat a card was written, so the card can jump back to that message. `paneId` is the chat's pane:
+ * `agent:<workspaceId>` for the headless Workspace agent, or a herdr Workspace agent's Lead pane. `messageId` is the
+ * transcript message that holds the tool call. The server fills it in once the transcript has that message; until then
+ * the app scrolls to the message closest to `at`.
+ */
+export interface ChatAnchor {
+  paneId: string;
+  at: number;
+  messageId?: string | null;
+}
+
+/** One quick-reply button on a decision card. `reply` is what the button sends in chat (default: `label`). */
+export interface ChatChoice {
+  key: string;
+  label: string;
+  reply?: string | null;
+  description?: string | null;
+}
+
+/**
+ * A question from the Workspace agent's chat that became a ledger request with no Session (`RequestRecord.chat`).
+ *
+ * - `answer` (`answer_question`): the user asked something and the agent answered it with facts. The request has
+ *   outcome `answer` and is delivered at once (`delivery.summary` is the short answer). Its card is the usual answer
+ *   card, and "Got it" archives it.
+ * - `decision` (`ask_decision`): the agent asked the user to decide something ("Merge #24?"). The request stays in
+ *   `review` until the user picks a `choices` button or replies in chat. Its card reuses the `approval` kind.
+ */
+export interface ChatCard {
+  kind: 'answer' | 'decision';
+  question: string;
+  refs: ChatRef[];
+  anchor: ChatAnchor;
+  /** `decision`: the quick replies, primary first. Empty when the choices aren't clear-cut (the user replies in chat). */
+  choices?: ChatChoice[];
+  /** `decision`: the context under the question, in a line or two. */
+  context?: string | null;
+  /** `decision`: the `key` the user picked, or `reply` when they answered in their own words. */
+  chosen?: string | null;
+}
+
+/** `POST /api/mcp/answer` (the plugin's `answer_question`) and the headless agent's `answer_question` tool. */
+export interface AnswerQuestionRequest {
+  question: string;
+  /** The answer in a few plain sentences (the card's summary). */
+  answer: string;
+  refs?: ChatRef[];
+}
+
+/** `POST /api/mcp/decision` (the plugin's `ask_decision`) and the headless agent's `ask_decision` tool. */
+export interface AskDecisionRequest {
+  question: string;
+  context?: string | null;
+  /** Up to 4 quick replies, primary first. Leave it empty when the answer is open-ended. */
+  choices?: { label: string; reply?: string | null; description?: string | null }[];
+  refs?: ChatRef[];
+}
+
 // ---- Ledger: request ↔ session ↔ PR ---------------------------------------------------
 
 export interface RequestRecord {
@@ -348,6 +453,10 @@ export interface RequestRecord {
   delivery?: OutcomeDelivery | null;
   /** The user's call on `delivery`, from its card. Cleared by a new delivery. */
   decision?: OutcomeDecision | null;
+  /** Set when the request came from the Workspace agent's chat (`answer_question`, `ask_decision`), with no Session. */
+  chat?: ChatCard | null;
+  /** QA media its Session sent with `report_to_workspace` (`media`), newest last, at most 20. */
+  media?: AttentionMedia[] | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -450,6 +559,33 @@ export interface AttentionItem {
   actions: ('answer' | 'merge' | 'open' | 'close' | 'dismiss' | OutcomeDecisionKind)[];
   /** `plan` / `ops` / `answer`: what the Session delivered. Absent on the other kinds. */
   delivery?: OutcomeDelivery | null;
+  /**
+   * Set on a card that came from the Workspace agent's chat: an `answer` (`answer_question`) or an `approval` that is a
+   * decision (`ask_decision`, id `ask:<requestId>`, `options` are its choices). The card shows its refs and links back
+   * to the message.
+   */
+  chat?: ChatCard | null;
+  /**
+   * Several chat answers from one burst, folded into one card (id `answers:<first requestId>`, newest first). "Got it"
+   * on the card acknowledges every one of them. Absent on a single card.
+   */
+  group?: AttentionGroupEntry[] | null;
+  /**
+   * QA media for the card, at most 12: what its Session reported (`media`), the images and videos in its PR's body, and
+   * the images in its delivered artifact. The apps show the first three as thumbnails, "+N", and a viewer.
+   */
+  media?: AttentionMedia[] | null;
+}
+
+/** One answer folded into a grouped answer card (`AttentionItem.group`). */
+export interface AttentionGroupEntry {
+  /** The answer's own card id (`outcome:<requestId>`). */
+  id: string;
+  requestId: string;
+  title: string;
+  summary: string;
+  at: number;
+  chat: ChatCard;
 }
 
 // ---- Routines: yes/no checks re-run until true ------------------------------------------

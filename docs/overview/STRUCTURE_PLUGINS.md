@@ -63,6 +63,15 @@ other tool with an `isError` saying it isn't available in a box; `activity.mjs` 
 `path`, `content`, `link`, `details` and `command` (docs/API.md "Session outcomes"); locally it also sends `cwd` so a
 `path` resolves in the agent's checkout. From a box, where `publish_artifact` isn't available, a plan goes as `content`.
 
+`report_to_workspace` also takes `media` (`[{path | url, kind?, caption?, width?, height?}]`): QA screenshots and
+recordings for the user's card. `skills/shephrd-project/SKILL.md` ("Attach your QA media") asks Sessions to send them
+with every PR, plan and ops report.
+
+Workspace agent only (403 for anyone else): `answer_question {question, answer, refs?}` → `POST /api/mcp/answer` and
+`ask_decision {question, context?, choices?, refs?}` → `POST /api/mcp/decision` put an answer it gave, or a decision it
+asks for, on the user's "Needs you" card (docs/API.md "Chat cards"). `skills/shephrd-workspace/SKILL.md` ("Questions
+and decisions") says when to call them: every factual answer, every ask for a decision, never small talk.
+
 ## Install
 
 | Harness | Command |

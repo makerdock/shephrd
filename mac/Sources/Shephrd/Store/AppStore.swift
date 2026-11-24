@@ -105,6 +105,8 @@ final class AppStore {
     var requests: [String: [RequestRecord]] = [:]
     /// Per Workspace: the Needs-you item the composer is replying to.
     var replyTo: [String: AttentionItem] = [:]
+    /// Per chat pane: the message a chat card's "Show in chat" asked to scroll to (`ChatCardViews.swift`).
+    var chatFocus: [String: ChatFocus] = [:]
     /// The Workspace agent's approval answer in flight.
     var answeringApproval: Set<String> = []
     /// Text a suggestion chip puts in a pane's composer.

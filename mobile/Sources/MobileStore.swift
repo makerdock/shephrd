@@ -229,6 +229,14 @@ final class MobileStore {
         if let a = artifact(id) { viewingArtifact = a } else { error = "No artifact \(id)" }
     }
 
+    /// A decision card's quick reply: sent to the Workspace agent as a chat message tagged with the card, and the card
+    /// leaves the list now (the server drops it when the message lands).
+    func quickReply(_ item: AttentionItem, optionIndex: Int) async {
+        guard let text = item.chatReply(optionIndex: optionIndex) else { return }
+        attention[item.workspaceId]?.removeAll { $0.id == item.id }
+        await send(item.workspaceId, text: text)
+    }
+
     /// Open: go to the item's project, in the view that shows it (Chat for the Workspace agent, Todo for a Session).
     func jump(to item: AttentionItem) {
         focus = InboxFocus(item)

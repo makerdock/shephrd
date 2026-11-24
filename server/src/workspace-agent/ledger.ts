@@ -137,3 +137,13 @@ export function recall(query: string, workspaceId: string | null, limit = 8): Me
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
 }
+
+/**
+ * The requests that came from the Workspace agent's chat (`RequestRecord.chat`: `answer_question`, `ask_decision`),
+ * newest first. They are kept apart from `listRequests` so a run of chat answers never pushes a Session's request out
+ * of the "Needs you" window.
+ */
+export function listChatRequests(workspaceId: string, limit = 100): RequestRecord[] {
+  const rows = db.prepare(`SELECT json FROM requests WHERE workspace_id = ? AND json LIKE '%"chat":{%' ORDER BY updated_at DESC LIMIT ?`).all(workspaceId, limit) as { json: string }[];
+  return rows.map((r) => parseJson<RequestRecord>(r.json));
+}

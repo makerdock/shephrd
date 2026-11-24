@@ -87,6 +87,18 @@ const PR = {
   required: ['number', 'title'],
 };
 
+/** A PR, Session, artifact or link a chat card mentions (`ChatRef`). */
+const REF = {
+  type: 'object',
+  properties: {
+    kind: { type: 'string', enum: ['pr', 'session', 'artifact', 'link'] },
+    label: { type: 'string' },
+    url: { type: 'string', description: 'pr / link: the URL.' },
+    id: { type: 'string', description: 'session: its tab id; artifact: art-…' },
+  },
+  required: ['kind', 'label'],
+};
+
 const TOOLS = [
   {
     name: 'hierarchy',
@@ -178,10 +190,67 @@ const TOOLS = [
         link: { type: 'string', description: '`delivered`, ops: the result URL (TestFlight, deploy, run).' },
         details: { type: 'string', description: '`delivered`, ops: version, build number, what you verified.' },
         command: { type: 'string', description: '`delivered`, ops: the exact step or command the user must run, when the last step is theirs.' },
+        media: {
+          type: 'array',
+          maxItems: 20,
+          description:
+            'QA screenshots and screen recordings for the user\'s "Needs you" card (any status: send them with pr-opened and delivered). Each `{path | url, kind?, caption?, width?, height?}`: `path` is a file in your checkout or scratch dir (png, jpg, gif, webp, heic, mp4, mov, m4v, webm; copied into Shephrd), `url` an https link. Images in your PR body are picked up too.',
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              url: { type: 'string' },
+              kind: { type: 'string', enum: ['image', 'video'] },
+              caption: { type: 'string', description: 'What it shows, e.g. "Answer card, dark mode".' },
+              width: { type: 'number' },
+              height: { type: 'number' },
+            },
+          },
+        },
       },
       required: ['status', 'summary'],
     },
     call: (a) => api('POST', '/report', CLOUD ? a : { ...a, cwd: process.cwd() }),
+  },
+  {
+    name: 'answer_question',
+    description:
+      'Workspace agent only: track a question the user asked you that you answered with facts (status, an explanation, a comparison: "#18 and #20 are the same?"), so the answer shows on a "Needs you" card instead of scrolling away. Call it once per answered question, in the same turn as your reply; not for small talk or acknowledgments. Records a delivered `answer` request with no Session; PRs (#24, URLs), Session names and artifact ids in the text become chips on the card.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: "The user's question, in a line, in their words." },
+        answer: { type: 'string', description: 'The answer in 1–4 plain sentences (the card summary).' },
+        refs: { type: 'array', items: REF, description: 'PRs, Sessions, artifacts or links it is about, beyond what the text names.' },
+      },
+      required: ['question', 'answer'],
+    },
+    call: (a) => api('POST', '/answer', a),
+  },
+  {
+    name: 'ask_decision',
+    description:
+      'Workspace agent only: put a decision you are asking the user for on a "Needs you" card ("Merge #24?", "Close the duplicate?"), with up to 4 quick-reply buttons when the choices are clear (Merge / Not now). Call it whenever your reply asks the user to decide something, in the same turn. A button types its `reply` (or label) into your tab as `Re: <question> (approval ask:<id>) — <choice>`. Asking the same question again updates the card.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: 'What to decide, in a line.' },
+        context: { type: 'string', description: 'One or two lines the user needs to decide.' },
+        choices: {
+          type: 'array',
+          maxItems: 4,
+          items: {
+            type: 'object',
+            properties: { label: { type: 'string', description: 'Button text, 1–3 words.' }, reply: { type: 'string', description: 'What the button sends you, when the label alone is ambiguous.' }, description: { type: 'string' } },
+            required: ['label'],
+          },
+          description: 'Primary first. Leave it out when the answer is open-ended.',
+        },
+        refs: { type: 'array', items: REF },
+      },
+      required: ['question'],
+    },
+    call: (a) => api('POST', '/decision', a),
   },
   {
     name: 'publish_artifact',

@@ -96,6 +96,16 @@ struct ChatView: View {
                 .onChange(of: messages.last?.id) { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } }
                 .onChange(of: blocked) { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } }
                 .onChange(of: approval?.id) { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } }
+                // A chat card's "Show in chat": scroll to its message (ChatCardViews.swift).
+                .onChange(of: store.chatFocus[paneId]) { _, focus in
+                    guard let focus, let id = ChatItem.scrollTarget(ChatItem.build(messages), messages: messages, focus: focus) else { return }
+                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                }
+                .onAppear {
+                    // Opened by "Show in chat": land on the message, not the bottom.
+                    guard let focus = store.chatFocus[paneId], let id = ChatItem.scrollTarget(ChatItem.build(messages), messages: messages, focus: focus) else { return }
+                    DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
+                }
             }
 
             Composer(

@@ -49,7 +49,9 @@ struct NeedsYouCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text(Fmt.agoLong(item.at)).font(Theme.font(12)).foregroundStyle(Theme.textFaint)
                 if let d = item.delivery { outcomeBadge(d) }
-                if !summary.isEmpty {
+                if let group = item.group, group.count > 1 {
+                    AnswerGroupList(item: item, entries: group)
+                } else if !summary.isEmpty {
                     Button { store.replyTo[item.workspaceId] = item } label: {
                         Text(summary).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
                             .multilineTextAlignment(.leading)
@@ -60,7 +62,9 @@ struct NeedsYouCard: View {
                     .buttonStyle(.plain)
                     .help("Reply to this in the Workspace agent's chat")
                 }
+                if item.group == nil, let refs = item.chat?.refs, !refs.isEmpty { ChatRefChips(refs: refs) }
                 if let pr = item.pr { PRMiniCard(pr: pr) }
+                if let media = item.media, !media.isEmpty { MediaStrip(media: media) }
                 if let d = item.delivery { OutcomeDetail(delivery: d) }
                 if !item.options.isEmpty && (item.kind == .approval || item.kind == .blocked) {
                     options
@@ -77,7 +81,8 @@ struct NeedsYouCard: View {
     /// A `blocked` item's title is "<tab name>: <question>": show the question, the tab goes in the header.
     /// An outcome card's title is "<Review plan|Needs you to act|…>: <Session>": the badge says the first half.
     private var displayTitle: String {
-        if item.delivery != nil, let r = item.title.range(of: ": ") { return String(item.title[r.upperBound...]) }
+        // A chat answer's title is the user's question as is.
+        if item.delivery != nil, item.chat == nil, let r = item.title.range(of: ": ") { return String(item.title[r.upperBound...]) }
         return item.kind == .blocked ? store.question(of: item) : item.title
     }
 
@@ -85,7 +90,7 @@ struct NeedsYouCard: View {
 
     private var kindLabel: String {
         switch item.kind {
-        case .approval: return "Workspace agent asks"
+        case .approval: return item.isChatDecision ? "Workspace agent asks you to decide" : "Workspace agent asks"
         case .blocked:
             let name = item.orchestratorId.flatMap(store.orchestrator).map(\.displayName)
             return name.map { "\($0) asks" } ?? "Blocked"
@@ -211,7 +216,8 @@ struct NeedsYouCard: View {
         VStack(alignment: .leading, spacing: 10) {
             MergeErrorLine(item: item)
             HStack(spacing: 8) {
-                if item.orchestratorId != nil, item.kind != .done, !mergeArmed {
+                if item.chat != nil { ShowInChatButton(item: item) }
+                if item.orchestratorId != nil, item.kind != .done, !mergeArmed, item.chat == nil {
                     Button { store.openAttention(item) } label: {
                         Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).foregroundStyle(Theme.text)
                     }

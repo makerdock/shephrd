@@ -648,6 +648,23 @@ enum SessionOutcome: String, LenientEnum {
 
 /// A plan/ops/answer Session's result (`OutcomeDelivery`): plan → `artifactId`; ops → `link` / `details`, or the
 /// `command` the user must run; answer → `summary` is the answer.
+/// An image or video on a Needs-you card (`AttentionMedia` in packages/shared). `url` is remote (`https://`, loaded
+/// directly) or same-origin (`/api/media?path=…`, `/api/artifacts/<id>/<file>`), resolved against the server.
+struct AttentionMedia: Codable, Hashable, Sendable {
+    /// `image` or `video`.
+    var kind: String
+    var url: String
+    var caption: String?
+    var width: Double?
+    var height: Double?
+    /// `report`, `pr` or `artifact`.
+    var source: String?
+
+    var isVideo: Bool { kind == "video" }
+    /// Same-origin: fetched from the Shephrd server (with the phone's token on the LAN), not straight from the web.
+    var isLocal: Bool { url.hasPrefix("/") }
+}
+
 struct OutcomeDelivery: Codable, Hashable, Sendable {
     var outcome: SessionOutcome
     var summary: String
@@ -656,6 +673,8 @@ struct OutcomeDelivery: Codable, Hashable, Sendable {
     var link: String?
     var details: String?
     var command: String?
+    /// QA screenshots and recordings sent with the delivery.
+    var media: [AttentionMedia]? = nil
     var orchestratorId: String?
     var deliveredAt: Double
 }
@@ -709,6 +728,55 @@ struct RequestPR: Codable, Hashable, Sendable {
     var title: String?
 }
 
+/// A PR, Session, artifact or link a chat card mentions (`ChatRef` in packages/shared; `ChatCardRef` here, `ChatRef` is the chat-chip type). `url` for pr/link, `id` for
+/// session (tab id) and artifact (`art-…`).
+struct ChatCardRef: Codable, Hashable, Sendable {
+    /// `pr`, `session`, `artifact`, `link`.
+    var kind: String
+    var label: String
+    var url: String?
+    var id: String?
+}
+
+/// Where in an agent's chat a card was written (`ChatAnchor`): the chat's pane, when, and the message once known.
+struct ChatAnchor: Codable, Hashable, Sendable {
+    var paneId: String
+    var at: Double
+    var messageId: String?
+}
+
+/// One quick-reply button on a decision card. `reply` is what it sends in chat (default: `label`).
+struct ChatChoice: Codable, Hashable, Sendable {
+    var key: String
+    var label: String
+    var reply: String?
+    var description: String?
+}
+
+/// A question from the Workspace agent's chat (`ChatCard` in packages/shared; `ChatQuestion` here, `ChatCard` is the chat's inline card): an `answer` it gave, or a `decision` it asked for.
+struct ChatQuestion: Codable, Hashable, Sendable {
+    /// `answer` or `decision`.
+    var kind: String
+    var question: String
+    @DefaultEmpty var refs: [ChatCardRef] = []
+    var anchor: ChatAnchor
+    @DefaultEmpty var choices: [ChatChoice] = []
+    var context: String?
+    var chosen: String?
+
+    var isDecision: Bool { kind == "decision" }
+}
+
+/// One answer folded into a grouped answer card (`AttentionItem.group`).
+struct AttentionGroupEntry: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var requestId: String
+    var title: String
+    var summary: String
+    var at: Double
+    var chat: ChatQuestion
+}
+
 struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var workspaceId: String
@@ -721,6 +789,10 @@ struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     @DefaultEmpty var prs: [RequestPR] = []
     var delivery: OutcomeDelivery?
     var decision: OutcomeDecision?
+    /// Set when it came from the Workspace agent's chat (`answer_question`, `ask_decision`), with no Session.
+    var chat: ChatQuestion?
+    /// QA media its Session reported (`report_to_workspace` `media`).
+    var media: [AttentionMedia]?
     var createdAt: Double?
     var updatedAt: Double?
 }
@@ -1020,6 +1092,23 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     @DefaultEmpty var actions: [String] = []
     /// `plan` / `ops` / `answer`: what the Session delivered.
     var delivery: OutcomeDelivery?
+    /// From the Workspace agent's chat: an `answer` card (`answer_question`) or an `approval` that is a decision
+    /// (`ask_decision`, id `ask:<requestId>`; `options` are its choices, answered by a tagged chat message).
+    var chat: ChatQuestion?
+    /// Several chat answers from one burst folded into this card (id `answers:<id>`), newest first.
+    var group: [AttentionGroupEntry]?
+    /// QA media for the card (reported, from the PR body, from the artifact), at most 12: thumbnails and a viewer.
+    var media: [AttentionMedia]?
+
+    /// A decision the Workspace agent asked for in chat: its buttons send a chat reply, not the approval route.
+    var isChatDecision: Bool { chat?.isDecision == true }
+
+    /// The chat message a quick reply sends for option `index` (the Reply format the server matches: chat-cards.ts).
+    func chatReply(optionIndex index: Int) -> String? {
+        guard let chat, chat.isDecision, chat.choices.indices.contains(index) else { return nil }
+        let c = chat.choices[index]
+        return "Re: \(title) (\(kind.rawValue) \(id)) — \(c.reply ?? c.label)"
+    }
 
     /// The outcome decisions this card offers, in button order.
     var decisions: [OutcomeDecisionKind] {

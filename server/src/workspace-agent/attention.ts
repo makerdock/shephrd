@@ -1,16 +1,20 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Agent, AgentStatus, AttentionItem, AttentionPr, OutcomeDecisionKind, Orchestrator, ServerEvent } from '@shephrd/shared';
+import type { Agent, AgentStatus, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
 import type { PromptParser } from '../prompts/parse.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import { getRequest, listRequests, requestForSession, saveRequest } from './ledger.ts';
+import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
+import { anchorMessage, answerItem, decisionItem, groupAnswers, pendingChat } from './chat-cards.ts';
 import { asksUser, markDone, phaseOf, showsCards, stillRunning } from './phase.ts';
 import { closeSession, sendToSession, unsaved } from './sessions.ts';
 import { applyDecision, autoCloseReason, awaitingUser, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
 import { wasReopened } from './archive.ts';
+import { artifactMedia, mediaUrl, mergeMedia, prBodyMedia, servablePath, type PrMedia } from '../media/media.ts';
+import { artifactDir, getArtifact } from '../artifacts/store.ts';
+import path from 'node:path';
 import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
 
 /**
@@ -23,6 +27,9 @@ import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
  * - `plan` / `ops` / `answer`: a Session delivered its non-PR outcome (`report_to_workspace` `delivered`): the plan to
  *   approve or send back, the ops step to do or result to check (Done / Retry), the answer to read (Got it). One per
  *   request, until you decide (`decide`).
+ * - Chat cards (chat-cards.ts): a question the Workspace agent answered in its chat (`answer_question`, an `answer`
+ *   card; answers from one burst fold into one card, `answers:<id>`), and a decision it asked the user for
+ *   (`ask_decision`, an `approval` card `ask:<id>` with quick replies). From `listChatRequests`, not the Session window.
  * - `done` (shown as "X is asking you"): a Project ended a turn with a question for you. A turn ending is not the work
  *   being finished, so a plain turn end, or one while `stillRunning`, makes no card: the Workspace agent hears it as a
  *   report. Delivered work shows as its PR card, and a Session whose PRs all merged is closed automatically.
@@ -108,12 +115,18 @@ async function defaultBranch(root: string | null): Promise<string> {
   return b;
 }
 
+/** The images and videos in each PR's body, read with its status (`prInfo`). */
+const prMediaCache = new Map<string, PrMedia[]>();
+
+/** The QA media a PR's body shows (empty until `prInfo` has read it). */
+export const prMedia = (url: string): PrMedia[] => prMediaCache.get(url) ?? [];
+
 export async function prInfo(url: string): Promise<AttentionPr | null> {
   const hit = prCache.get(url);
   if (hit && Date.now() - hit.at < PR_TTL_MS) return hit.pr;
   let pr: AttentionPr | null = null;
   try {
-    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRepository,headRepositoryOwner,baseRefName,headRefName,updatedAt'], {
+    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRepository,headRepositoryOwner,baseRefName,headRefName,updatedAt,body'], {
       timeout: 15_000,
       env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' },
     });
@@ -142,6 +155,7 @@ export async function prInfo(url: string): Promise<AttentionPr | null> {
       checkCounts: checks.length ? { passing: checks.length - failingCount - pendingCount, failing: failingCount, pending: pendingCount } : null,
       updatedAt: j.updatedAt ? Date.parse(j.updatedAt) || null : null,
     };
+    prMediaCache.set(url, prBodyMedia(typeof j.body === 'string' ? j.body : '', pr.repo, pr.head ?? null));
   } catch {
     pr = null;
   }
@@ -214,6 +228,11 @@ export class Attention {
   private last = new Map<string, string>();
   private timer: NodeJS.Timeout | null = null;
   private items = new Map<string, AttentionItem[]>();
+  /**
+   * An agent chat's messages, by pane (`agent:<workspaceId>` for the headless Workspace agent): set by routes.ts so a
+   * chat card can find the message it links back to (`ChatAnchor.messageId`).
+   */
+  chatMessages: ((paneId: string) => Promise<ChatMessage[]>) | null = null;
   /** Whether each Orchestrator had an open PR at the last rebuild (for `phase`, which the fleet engine reads synchronously). */
   private openPr = new Map<string, boolean>();
 
@@ -398,12 +417,33 @@ export class Attention {
    * Got it make the Session closable (`autoCloseReason`), which the next rebuild does.
    */
   async decide(id: string, kind: OutcomeDecisionKind, note: string | null): Promise<{ decision: OutcomeDecisionKind; sentTo: string | null }> {
+    // A folded card of chat answers: "Got it" acknowledges every one of them.
+    if (id.startsWith('answers:')) {
+      const item = [...this.items.values()].flat().find((i) => i.id === id);
+      if (!item?.group?.length) throw new OutcomeError(404, 'no such answers card');
+      if (kind !== 'acknowledge') throw new OutcomeError(400, `Answers take acknowledge, not ${kind}.`);
+      for (const e of item.group) {
+        const r = getRequest(e.requestId);
+        if (!r?.delivery || r.decision) continue;
+        applyDecision(r, 'acknowledge', null);
+        saveRequest(r);
+        this.emit({ type: 'request', request: r });
+      }
+      this.soon();
+      return { decision: 'acknowledge', sentTo: null };
+    }
     const requestId = id.startsWith('outcome:') ? id.slice('outcome:'.length) : '';
     const r = requestId ? getRequest(requestId) : null;
     if (!r || !r.delivery) throw new OutcomeError(404, 'no such delivered outcome');
     const d = r.delivery;
     const decision = applyDecision(r, kind, note);
     saveRequest(r);
+    // An answer from the Workspace agent's own chat: nothing to pass on, and the agent needn't hear "the user read it".
+    if (r.chat) {
+      this.emit({ type: 'request', request: r });
+      this.soon();
+      return { decision: decision.kind, sentTo: null };
+    }
     const oid = d.orchestratorId ?? r.sessions.at(-1)?.orchestratorId ?? null;
     const o = oid ? this.fleet.orchestrators().find((x) => x.id === oid) : undefined;
     const prompt = decisionPrompt(d, decision);
@@ -466,6 +506,55 @@ export class Attention {
         ? content.messages.slice(-8).map((m) => `${m.role}: ${m.text.slice(0, 600)}${m.tools?.length ? ` [${m.tools.map((t) => t.hint || t.name).join('; ').slice(0, 200)}]` : ''}`).join('\n')
         : (content?.mode === 'terminal' ? content.text.slice(-1500) : '');
     return `Agent: ${o.name}${o.session ? ` (branch ${o.session.branch})` : ''}\n${req ? `Request: ${req.text}\n` : ''}Question it is asking: ${question}\n\nRecent conversation:\n${recent}`;
+  }
+
+  /**
+   * The chat cards of one Workspace (chat-cards.ts): answers folded by burst, then decisions. A card written by a herdr
+   * Workspace agent (a tab, not the headless one) belongs to that tab. The message each links back to is looked up
+   * once the transcript has it, and saved on its request.
+   */
+  private async chatCards(workspaceId: string, orchestrators: readonly Orchestrator[]): Promise<AttentionItem[]> {
+    const pending = listChatRequests(workspaceId).filter(pendingChat);
+    for (const r of pending) await this.anchor(r);
+    const owner = (r: RequestRecord) => {
+      const pane = r.chat!.anchor.paneId;
+      const o = pane.startsWith('agent:') ? undefined : orchestrators.find((x) => x.leadPaneId === pane);
+      return { orchestratorId: o?.id ?? null, paneId: o?.leadPaneId ?? null };
+    };
+    const out = groupAnswers(pending).map((burst) => answerItem(burst, workspaceId, owner(burst[0]!)));
+    for (const r of pending) if (r.chat?.kind === 'decision') out.push(decisionItem(r, workspaceId, owner(r)));
+    return out;
+  }
+
+  /**
+   * A card's QA media: what its Session reported (`RequestRecord.media`, the delivery's), the images in its delivered
+   * artifact, and the images and videos in its PR's body. A PR image that is a path in the repo is served from the
+   * Session's worktree when it is there (a private repo's raw URL wouldn't load), else from raw.githubusercontent.
+   */
+  private mediaFor(item: AttentionItem, orchestrators: readonly Orchestrator[]): AttentionMedia[] {
+    const req = item.requestId ? getRequest(item.requestId) : null;
+    const artifactId = item.delivery?.artifactId ?? req?.delivery?.artifactId ?? null;
+    const a = artifactId ? getArtifact(artifactId) : null;
+    const o = item.orchestratorId ? orchestrators.find((x) => x.id === item.orchestratorId) : undefined;
+    const worktree = o?.session?.path ?? null;
+    const fromPr = item.pr
+      ? prMedia(item.pr.url).map(({ repoPath, ...m }) => {
+          const local = repoPath && worktree ? servablePath(path.join(worktree, repoPath)) : null;
+          return local ? { ...m, url: mediaUrl(local) } : m;
+        })
+      : [];
+    return mergeMedia([req?.media, item.delivery?.media ?? req?.delivery?.media, a ? artifactMedia(a, artifactDir(a)) : null, fromPr]);
+  }
+
+  /** Fill in the message a chat card links back to, when the transcript has it. */
+  private async anchor(r: RequestRecord) {
+    const a = r.chat?.anchor;
+    if (!a || a.messageId || !this.chatMessages || Date.now() - a.at > 30 * 60_000) return;
+    const messages = await this.chatMessages(a.paneId).catch(() => []);
+    const id = anchorMessage(messages, a.at);
+    if (!id) return;
+    a.messageId = id;
+    saveRequest(r);
   }
 
   private fingerprint(i: AttentionItem): string {
@@ -584,7 +673,7 @@ export class Attention {
       // Delivered outcomes (plan / ops / answer): one card per request until you decide on it.
       for (const r of listRequests(ws.id, 40)) {
         const d = r.delivery;
-        if (!d || !awaitingUser(r) || r.status === 'cancelled') continue;
+        if (r.chat || !d || !awaitingUser(r) || r.status === 'cancelled') continue;
         const oid = d.orchestratorId ?? r.sessions.at(-1)?.orchestratorId ?? null;
         const o = oid ? ws.orchestrators.find((x) => x.id === oid) : undefined;
         const name = o?.name ?? r.sessions.find((x) => x.orchestratorId === oid)?.label ?? r.text;
@@ -604,6 +693,8 @@ export class Attention {
           delivery: d,
         });
       }
+
+      items.push(...(await this.chatCards(ws.id, ws.orchestrators)));
 
       const done = db.prepare(`SELECT json FROM attention_done WHERE workspace_id = ?`).all(ws.id) as { json: string }[];
       for (const row of done) {
@@ -632,6 +723,11 @@ export class Attention {
           if (dup >= 0) items.splice(dup, 1);
         }
         items.push(item);
+      }
+
+      for (const item of items) {
+        const media = this.mediaFor(item, ws.orchestrators);
+        if (media.length) item.media = media;
       }
 
       const order = { approval: 0, blocked: 1, plan: 2, ops: 2, pr: 3, answer: 4, done: 5 } as const;

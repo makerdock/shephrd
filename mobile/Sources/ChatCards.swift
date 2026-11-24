@@ -1,0 +1,101 @@
+import SwiftUI
+
+/// Cards from the Workspace agent's chat on the phone (server chat-cards.ts), mirroring the Mac's ChatCardViews.swift:
+/// - `ChatRefRow`: the PRs, Sessions, artifacts and links an answer or decision mentions.
+/// - `AnswerGroupRows`: several answers from one burst on one row (`item.group`), the first three shown; "Got it"
+///   (`OutcomeRowDetail`) acknowledges all of them.
+/// - `ChatDecisionRowDetail`: a decision the agent asked for, with its quick replies. A reply goes out as an ordinary
+///   chat message tagged with the card (`POST /api/workspaces/:id/agent/messages`, already on the LAN allowlist), and the
+///   server resolves the card when it arrives. No new route.
+
+struct ChatRefRow: View {
+    @Environment(MobileStore.self) private var store
+    let workspaceId: String
+    let refs: [ChatCardRef]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(refs, id: \.self) { ref in
+                    Button { open(ref) } label: {
+                        Pill(text: ref.label, color: ref.kind == "pr" ? Theme.review : .secondary, systemImage: Self.symbol(ref.kind))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func open(_ ref: ChatCardRef) {
+        switch ref.kind {
+        case "artifact": if let id = ref.id { Task { await store.openArtifact(id, workspaceId: workspaceId) } }
+        case "session": if let id = ref.id { store.focus = InboxFocus(workspaceId: workspaceId, orchestratorId: id, mode: .todo) }
+        default: if let u = ref.url.flatMap(URL.init(string:)) { UIApplication.shared.open(u) }
+        }
+    }
+
+    static func symbol(_ kind: String) -> String {
+        switch kind {
+        case "pr": return "arrow.triangle.pull"
+        case "session": return "square.stack"
+        case "artifact": return "doc.richtext"
+        default: return "link"
+        }
+    }
+}
+
+struct AnswerGroupRows: View {
+    let item: AttentionItem
+    let entries: [AttentionGroupEntry]
+    @State private var expanded = false
+
+    var body: some View {
+        let shown = expanded ? entries : Array(entries.prefix(3))
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(shown) { e in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(e.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    Text(e.summary).font(.footnote).foregroundStyle(Theme.text2).lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !e.chat.refs.isEmpty { ChatRefRow(workspaceId: item.workspaceId, refs: e.chat.refs) }
+                }
+            }
+            if entries.count > 3 {
+                Button(expanded ? "Show fewer" : "+\(entries.count - 3) more") { expanded.toggle() }
+                    .font(.footnote.weight(.semibold)).tint(Theme.accent)
+            }
+        }
+    }
+}
+
+struct ChatDecisionRowDetail: View {
+    @Environment(MobileStore.self) private var store
+    let item: AttentionItem
+    let chat: ChatQuestion
+    var onOpen: () -> Void
+    @State private var sent: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let c = chat.context {
+                Text(c).font(.subheadline).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            }
+            if !chat.refs.isEmpty { ChatRefRow(workspaceId: item.workspaceId, refs: chat.refs) }
+            HStack(spacing: 8) {
+                // Only the headless Workspace agent takes chat messages from the phone; a herdr tab's decision opens it.
+                if chat.anchor.paneId.hasPrefix("agent:") && !chat.choices.isEmpty {
+                    ForEach(Array(chat.choices.enumerated()), id: \.offset) { i, c in
+                        Button {
+                            sent = i
+                            Task { await store.quickReply(item, optionIndex: i) }
+                        } label: { Text(c.label) }
+                            .buttonStyle(CapsuleButtonStyle(filled: i == 0, height: 32))
+                            .disabled(sent != nil)
+                    }
+                } else {
+                    Button("Open", action: onOpen).buttonStyle(CapsuleButtonStyle(filled: true, height: 32))
+                }
+            }
+        }
+    }
+}
