@@ -27,6 +27,8 @@ struct OverviewPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 header
+                // Ideas, below the Overview as on the Mac's sidebar (IdeasList.swift).
+                IdeasEntryRow()
                 needsYou(groups)
                 standups(cards)
             }
@@ -59,6 +61,8 @@ struct OverviewPage: View {
             switch route {
             case .needsYou: InboxView(workspaceId: nil, closable: false) { _ in }
             case .project(let id): InboxView(workspaceId: id, closable: false) { _ in }
+            case .ideas: IdeasList()
+            case .idea(let id): IdeaPage(ideaId: id)
             }
         }
     }
@@ -150,6 +154,9 @@ enum OverviewRoute: Hashable {
     case needsYou
     /// One project's "Needs you" (a group's "See all N").
     case project(String)
+    /// Every idea (IdeasList.swift), and one idea's page (IdeaPage.swift).
+    case ideas
+    case idea(String)
 }
 
 /// The bar's first tile, pinned left of the projects: opens the Overview, with the total "Needs you" count.
