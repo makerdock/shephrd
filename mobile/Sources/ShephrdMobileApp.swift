@@ -32,6 +32,11 @@ struct RootView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-callFixture") {
             // `-callFixture`: the call screen on a scripted demo call (no key, no Mac); `-callFixture noKey` the no-key screen.
             CallFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-standupFixture") {
+            // `-standupFixture [full|quiet|empty|bar]`: the Standup sheet on `StandupFixtures` (StandupSheet.swift).
+            StandupFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-slackFixture") {
+            SlackFixtureScreen()
         } else {
             home
         }
@@ -52,7 +57,7 @@ struct RootView: View {
 
 #if DEBUG
 /// The three wordy fixture cards (`CardFixtures`, shared with the Mac), one per page, in the real deck.
-/// `-cardFixtures` alone shows the ops card; `-cardFixture pr` / `decision` picks another; `-cardRaw` leaves out the
+/// `-cardFixtures` alone shows the ops card; `-cardFixture pr` / `decision` / `media` (the ops card with screenshots) picks another; `-cardRaw` leaves out the
 /// server's short text. Live PR status: `pr-merged` (merged elsewhere: ✓ Merged + Dismiss) and `pr-conflicts` (a Merge
 /// the server refused: the plain line, then Fix conflicts).
 struct CardFixturesScreen: View {
@@ -63,8 +68,13 @@ struct CardFixturesScreen: View {
         // With the server's short text (headline, check), unless `-cardRaw`: the cards as an older server sent them.
         let items = CardFixtures.items(shortText: !args.contains("-cardRaw"))
         let pick = args.firstIndex(of: "-cardFixture").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "ops"
-        let index = ["ops": 0, "pr": 1, "pr-merged": 1, "pr-conflicts": 1, "decision": 2][pick] ?? 0
+        let index = ["ops": 0, "media": 0, "pr": 1, "pr-merged": 1, "pr-conflicts": 1, "decision": 2][pick] ?? 0
         var item = items[index]
+        if pick == "media" {
+            // QA screenshots on the card (CardMediaFixtures.swift): three stored copies and one that is gone.
+            item.media = CardMediaFixtures.media()
+            CardMediaFixtures.seed()
+        }
         if pick == "pr-merged" {
             item.pr?.state = "merged"
             item.mergeBlocker = "merged"
@@ -85,6 +95,25 @@ struct CardFixturesScreen: View {
                 store.showMergeFailure(CardMergeFailure(message: "Can't merge: it conflicts with main.", detail: "X Pull request is not mergeable: the merge commit cannot be cleanly created."), for: url)
             }
         }
+    }
+}
+#endif
+
+#if DEBUG
+/// `-slackFixture`: the Overview's Slack section on made-up data (`SlackSummary.demo()`, no server, no real Slack
+/// content), for screenshots: the summary, then the "Connect Slack" and "nothing new" states.
+struct SlackFixtureScreen: View {
+    var body: some View {
+        let demo = SlackSummary.demo()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                SlackSummarySection(fixture: demo)
+                SlackSummarySection(fixture: SlackSummary(state: "not-connected", windowStart: demo.windowStart, generatedAt: nil, error: nil, team: nil))
+                SlackSummarySection(fixture: SlackSummary(state: "ready", windowStart: demo.windowStart, generatedAt: demo.generatedAt, source: "model", error: nil, team: nil))
+            }
+            .padding(.vertical, 16)
+        }
+        .background(Theme.bg)
     }
 }
 #endif

@@ -12,6 +12,9 @@ import SwiftUI
 // URLs name a local file too. With a remote server active the files are on that box, so every path goes through its
 // `/api/media` route with the token and pin (`ChatMedia.remoteURL(on:)`, `APIClient.fetch`), like the iPhone; videos
 // are downloaded to a temp file first (`RemoteMediaFile`), since AVFoundation can't send the token.
+//
+// Needs-you cards draw their media with the same views (`CardMediaView`, CardMediaView.swift): the same thumbnail,
+// "Image no longer available" line, inline video and full-size viewer, with the card lane's size cap.
 
 // MARK: - Layout
 
@@ -22,6 +25,8 @@ enum MediaLayout {
     static let captionHeight: CGFloat = 16
     /// A video, or an image whose size isn't known up front (a remote URL): a fixed 16:9 box.
     static let unknownAspect: CGFloat = 9.0 / 16.0
+    /// A Needs-you card's tiles (`CardMediaView`): the same rule, capped so two sit side by side in the card.
+    static let cardMaxSide: CGFloat = 150
 
     /// The tile for an image of `pixels` (nil: unknown): 2 pixels per point (screenshots are retina), at most
     /// `maxWidth` × `maxHeight`, aspect kept.
@@ -45,7 +50,11 @@ final class ChatMediaCache: @unchecked Sendable {
 
     private let images = NSCache<NSString, NSImage>()
     private var sizes: [String: CGSize] = [:]
+    /// Images put in by hand for off-screen renders (`seed`), by source, at any size.
+    private var seeded: [String: NSImage] = [:]
     private let lock = NSLock()
+    /// This Mac's own server, for files served by a route other than `/api/media` (`ChatMedia.isServed`).
+    private static let local = APIClient()
 
     init() { images.countLimit = 300 }
 
@@ -59,6 +68,7 @@ final class ChatMediaCache: @unchecked Sendable {
     /// `api`: the active server's client when it is remote (nil for This Mac), so a path is keyed by its served URL.
     private func key(_ m: ChatMedia, api: APIClient? = nil) -> String? {
         if let api, let u = m.remoteURL(on: api) { return u.absoluteString }
+        if m.isServed { return m.src }
         if let p = m.localPath { return Self.fileKey(p) }
         return m.src
     }
@@ -66,6 +76,9 @@ final class ChatMediaCache: @unchecked Sendable {
     /// The image's pixel size from its header (no decode), for a local file; nil for remote or unreadable. Cheap
     /// enough for the main thread (a stat, and a header read once per path + mtime).
     func pixelSize(_ m: ChatMedia, api: APIClient? = nil) -> CGSize? {
+        if let w = m.pixelWidth, let h = m.pixelHeight, w > 0, h > 0 { return CGSize(width: w, height: h) }
+        lock.lock(); let seed = seeded[m.src]; lock.unlock()
+        if let seed { return seed.representations.first.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? seed.size }
         if let api, m.remoteURL(on: api) != nil { return nil }
         guard m.kind == .image, let path = m.localPath, let k = Self.fileKey(path) else { return nil }
         lock.lock(); let hit = sizes[k]; lock.unlock()
@@ -83,6 +96,8 @@ final class ChatMediaCache: @unchecked Sendable {
 
     /// A thumbnail already decoded at `maxPixel`, so a row built again (scrolling back) draws it in its first frame.
     func cached(_ m: ChatMedia, maxPixel: Int, api: APIClient? = nil) -> NSImage? {
+        lock.lock(); let seed = seeded[m.src]; lock.unlock()
+        if let seed { return seed }
         guard let k = key(m, api: api) else { return nil }
         return images.object(forKey: "\(k)|\(maxPixel)" as NSString)
     }
@@ -91,10 +106,12 @@ final class ChatMediaCache: @unchecked Sendable {
     /// `api`: the active server's client when it is remote; a path is then fetched from its `/api/media`, not the disk.
     func image(_ m: ChatMedia, maxPixel: Int, api: APIClient? = nil) async -> NSImage? {
         if let hit = cached(m, maxPixel: maxPixel, api: api) { return hit }
-        let served = api.flatMap { m.remoteURL(on: $0) }
+        // A remote server's file, or one This Mac serves from another route (an artifact's image, an idea's logo).
+        let server = api ?? (m.isServed ? Self.local : nil)
+        let served = server.flatMap { m.remoteURL(on: $0) }
         let path = served == nil ? m.localPath : nil, src = m.src
         let decoded: NSImage? = await Task.detached(priority: .utility) { () -> NSImage? in
-            if let served, let api {
+            if let served, let api = server {
                 guard let (data, response) = try? await api.fetch(served), (200..<300).contains(response.statusCode),
                       let cg = MediaDecode.thumbnail(data, maxPixel: maxPixel) else { return nil }
                 let img = NSImage(size: NSSize(width: cg.width, height: cg.height))
@@ -117,6 +134,11 @@ final class ChatMediaCache: @unchecked Sendable {
         }.value
         if let decoded, let k = key(m, api: api) { images.setObject(decoded, forKey: "\(k)|\(maxPixel)" as NSString) }
         return decoded
+    }
+
+    /// An image put in by hand for an off-screen render (the card fixtures' thumbnails and logos), used at every size.
+    func seed(_ image: NSImage, for m: ChatMedia) {
+        lock.lock(); seeded[m.src] = image; lock.unlock()
     }
 
     /// Synchronous decode for off-screen renders (`--render-media`), which can't wait for a task.
@@ -192,18 +214,20 @@ struct MediaGroupView: View {
     var items: [ChatMedia]
     var siblings: [ChatMedia]
     var alignment: HorizontalAlignment = .leading
+    /// The largest tile: the chat lane's by default, a Needs-you card's in `CardMediaView`.
+    var maxSize = CGSize(width: MediaLayout.maxWidth, height: MediaLayout.maxHeight)
 
     var body: some View {
         FlowRow(spacing: 10) {
             ForEach(items) { m in
                 switch m.kind {
                 case .image:
-                    ChatMediaThumb(media: m, api: store.remoteAPI) {
+                    ChatMediaThumb(media: m, api: store.remoteAPI, maxSize: maxSize) {
                         let all = siblings.isEmpty ? [m] : siblings
                         store.mediaViewer = ChatMediaViewerState(items: all, index: all.firstIndex(of: m) ?? 0)
                     }
                 case .video:
-                    InlineVideo(media: m)
+                    InlineVideo(media: m, maxWidth: maxSize.width)
                 }
             }
         }
@@ -217,16 +241,19 @@ struct ChatMediaThumb: View {
     var api: APIClient? = nil
     var open: () -> Void
     private let size: CGSize
+    private let maxSize: CGSize
     private let maxPixel: Int
     @State private var image: NSImage?
     @State private var missing = false
 
-    init(media: ChatMedia, api: APIClient? = nil, open: @escaping () -> Void) {
+    init(media: ChatMedia, api: APIClient? = nil, maxSize: CGSize = CGSize(width: MediaLayout.maxWidth, height: MediaLayout.maxHeight),
+         open: @escaping () -> Void) {
         self.media = media
         self.api = api
         self.open = open
         let pixels = ChatMediaCache.shared.pixelSize(media, api: api)
-        size = MediaLayout.size(pixels: pixels)
+        self.maxSize = maxSize
+        size = MediaLayout.size(pixels: pixels, maxWidth: maxSize.width, maxHeight: maxSize.height)
         maxPixel = Int(max(size.width, size.height) * 2)
         let cached = ChatMediaCache.shared.cached(media, maxPixel: maxPixel, api: api)
         _image = State(initialValue: cached)
@@ -261,9 +288,10 @@ struct ChatMediaThumb: View {
                 .contentShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(media.alt.isEmpty ? "Image \(media.fileName)" : media.alt)
             .help(api == nil ? (media.originalPath ?? media.localPath ?? media.src) : media.src)
             .contextMenu { MediaMenu(media: media) }
-            MediaCaption(text: media.caption, width: size.width)
+            MediaCaption(text: media.caption, width: size.width, minWidth: min(160, maxSize.width))
         }
         .task(id: media.src) {
             guard image == nil, !missing else { return }
@@ -297,12 +325,14 @@ struct MissingMediaChip: View {
 struct MediaCaption: View {
     var text: String
     var width: CGFloat
+    /// A short caption under a narrow tile still gets this much room (no wider than the tile's lane allows).
+    var minWidth: CGFloat = 160
 
     var body: some View {
         Text(text)
             .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
             .lineLimit(1).truncationMode(.middle)
-            .frame(width: max(width, 160), height: MediaLayout.captionHeight, alignment: .leading)
+            .frame(width: max(width, minWidth), height: MediaLayout.captionHeight, alignment: .leading)
     }
 }
 
@@ -312,7 +342,10 @@ struct MediaMenu: View {
     var media: ChatMedia
 
     var body: some View {
-        if store?.isRemote == true, !media.isRemote {
+        if media.isServed {
+            // An artifact's image or an idea's logo: on the server, with no file path of its own to open or copy.
+            EmptyView()
+        } else if store?.isRemote == true, !media.isRemote {
             Button("Copy Path") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(media.src, forType: .string) }
         } else if let p = media.localPath {
             Button("Open in Default App") { NSWorkspace.shared.open(URL(fileURLWithPath: p)) }
@@ -333,9 +366,10 @@ struct InlineVideo: View {
     @Environment(\.renderingSnapshot) private var snapshot
     @Environment(AppStore.self) private var store: AppStore?
     var media: ChatMedia
+    var maxWidth: CGFloat = MediaLayout.maxWidth
     /// On a remote server: the video downloaded through its `/api/media` (`RemoteMediaFile`).
     @State private var downloaded: URL?
-    private var size: CGSize { MediaLayout.size(pixels: nil) }
+    private var size: CGSize { MediaLayout.size(pixels: nil, maxWidth: maxWidth) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -353,15 +387,16 @@ struct InlineVideo: View {
             .clipShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
             .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).stroke(Theme.line, lineWidth: 1))
             .contextMenu { MediaMenu(media: media) }
-            MediaCaption(text: media.caption, width: size.width)
+            MediaCaption(text: media.caption, width: size.width, minWidth: min(160, maxWidth))
         }
         .task(id: media.src) {
-            guard !snapshot, let api = store?.remoteAPI, let served = media.remoteURL(on: api) else { return }
+            guard !snapshot, let api = store?.remoteAPI ?? (media.isServed ? store?.api : nil), let served = media.remoteURL(on: api) else { return }
             downloaded = await RemoteMediaFile.shared.local(served, api: api)
         }
     }
 
     private var url: URL? {
+        if media.isServed { return downloaded }
         if let api = store?.remoteAPI, media.remoteURL(on: api) != nil { return downloaded }
         if let p = media.localPath { return FileManager.default.fileExists(atPath: p) ? URL(fileURLWithPath: p) : nil }
         return URL(string: media.src)
@@ -645,7 +680,7 @@ extension ChatMedia {
     /// sent as written (`~` is expanded by the server, to its own home). Nil for an http(s) URL, which loads as before.
     func remoteURL(on api: APIClient) -> URL? {
         if isRemote { return nil }
-        if src.hasPrefix("/api/media?") || src.hasPrefix("api/media?") {
+        if src.hasPrefix("/api/media?") || src.hasPrefix("api/media?") || isServed {
             return MediaDecode.resolve(src.hasPrefix("/") ? src : "/" + src, base: api.baseURL)
         }
         // Like the server's `mediaUrl` (encodeURIComponent).

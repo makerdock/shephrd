@@ -19,9 +19,9 @@ import { deliverWhenReady } from '../herdr/client.ts';
 import { systemTurn } from '../transcripts/notice.ts';
 import { closedForGood, retarget, type TargetSources } from './card-targets.ts';
 import { learnDecision, learnOutcome } from '../memory/learn.ts';
-import { artifactMedia, mediaUrl, mergeMedia, prBodyMedia, servablePath, type PrMedia } from '../media/media.ts';
+import { artifactMedia, mergeMedia, prBodyMedia, type PrMedia } from '../media/media.ts';
+import { cardPrMedia, persistCardMedia } from '../media/chat-media.ts';
 import { artifactDir, getArtifact } from '../artifacts/store.ts';
-import path from 'node:path';
 import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
 import { CardText, HEADLINE_MAX } from './card-text.ts';
 import { deleteSnooze, expireSnoozes, getSnooze, saveSnooze, snoozesFor, splitSnoozed, validUntil, wakeSession } from './snooze.ts';
@@ -879,8 +879,10 @@ export class Attention {
 
   /**
    * A card's QA media: what its Session reported (`RequestRecord.media`, the delivery's), the images in its delivered
-   * artifact, and the images and videos in its PR's body. A PR image that is a path in the repo is served from the
+   * artifact, and the images and videos in its PR's body. A PR image that is a path in the repo is taken from the
    * Session's worktree when it is there (a private repo's raw URL wouldn't load), else from raw.githubusercontent.
+   * Every local image goes through the chat images' store (`persistCardMedia` / `cardPrMedia`, chat-media.ts): stored
+   * on first sight, so the card keeps it after the Session's worktree or scratchpad is gone, like the chat does.
    */
   private mediaFor(item: AttentionItem, orchestrators: readonly Orchestrator[]): AttentionMedia[] {
     const req = item.requestId ? getRequest(item.requestId) : null;
@@ -888,13 +890,10 @@ export class Attention {
     const a = artifactId ? getArtifact(artifactId) : null;
     const o = item.orchestratorId ? orchestrators.find((x) => x.id === item.orchestratorId) : undefined;
     const worktree = o?.session?.path ?? null;
-    const fromPr = item.pr
-      ? prMedia(item.pr.url).map(({ repoPath, ...m }) => {
-          const local = repoPath && worktree ? servablePath(path.join(worktree, repoPath)) : null;
-          return local ? { ...m, url: mediaUrl(local) } : m;
-        })
-      : [];
-    return mergeMedia([req?.media, item.delivery?.media ?? req?.delivery?.media, a ? artifactMedia(a, artifactDir(a)) : null, fromPr]);
+    const fromPr = item.pr ? prMedia(item.pr.url).map((m) => cardPrMedia(m, worktree)) : [];
+    const found = mergeMedia([req?.media, item.delivery?.media ?? req?.delivery?.media, a ? artifactMedia(a, artifactDir(a)) : null, fromPr]);
+    // A kept card (✓ Merged, its Session gone) may have nothing to read again: what it carried is stored the same way.
+    return mergeMedia([persistCardMedia(found.length ? found : (item.media ?? []))]);
   }
 
   /** Fill in the message a chat card links back to, when the transcript has it. */

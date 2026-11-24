@@ -298,6 +298,18 @@ final class LanClient: @unchecked Sendable {
     /// `GET /api/standups`: one standup per project (Workspace folder) across every Workspace (the Overview page). The Mac waits at
     /// most ~8 s for regenerations (inside this session's 15 s timeout); the rest arrive as SSE `standups` events.
     func standups() async throws -> [Standup] { try await send([Standup].self, "GET", "api/standups") }
+    /// `GET /api/standups?workspaceId=`: one project's standup (empty when it has nothing to report).
+    func standups(workspaceId: String) async throws -> [Standup] {
+        try await send([Standup].self, "GET", "api/standups", query: [URLQueryItem(name: "workspaceId", value: workspaceId)])
+    }
+
+    /// `GET /api/slack-summary` (on the LAN allowlist, read-only): the Overview's Slack card, cached on the server.
+    func slackSummary() async throws -> SlackSummary { try await send(SlackSummary.self, "GET", "api/slack-summary") }
+
+    /// `POST /api/slack-summary/refresh`: reads Slack again (at most once a minute; reads only), waiting up to ~25 s.
+    func refreshSlackSummary() async throws -> SlackSummary {
+        try await send(SlackSummary.self, "POST", "api/slack-summary/refresh", timeout: 40)
+    }
 
     // MARK: Calls (docs/API.md "Calls"; on the LAN allowlist)
 

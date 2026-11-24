@@ -6,9 +6,10 @@ import SwiftUI
 /// under each Workspace's logo and name, in its own scrolling column. Updates are one `ProjectStandupCard` per
 /// Workspace (folder): the project's rolled-up Done / Doing / Needs you / Next, written about the project as a whole;
 /// projects waiting on you first, then the most recent, in a masonry grid (`MasonryLayout`: equal columns, natural
-/// heights, each card in the shortest column). Its header opens the Workspace agent tab. No horizontal
-/// carousel (it replaced the PR #15 card strip, docs/screens/overview/). Clicking a card's body starts a voice call with
-/// that Workspace's agent: `CallView` in a sheet (`CallController`; fixtures and the scripted call in demo mode).
+/// heights, each card in the shortest column), after the Slack card (`SlackSummaryCard`: your DMs, mentions, threads
+/// and busy channels since midnight or 12 hours ago, newest first). Its header opens the Workspace agent tab. No horizontal
+/// carousel (it replaced the PR #15 card strip, docs/screens/overview/). Clicking a card's body starts a voice call
+/// with that Workspace's agent: `CallView` in a sheet (`CallController`; fixtures and the scripted call in demo mode).
 ///
 /// The two columns are a `ChatDetailSplit` (the Workspace agent tab's split, `layout.overview.*`): the sidebar is
 /// resizable and can be hidden. In a narrow window it folds into the "Needs you N" button in the Updates header and
@@ -56,6 +57,7 @@ struct OverviewView: View {
                 // Closing while the call is live (Esc) ends it, so it never keeps listening off screen.
                 .onDisappear { c.hangUp() }
         }
+        .task { await store.loadSlackSummary() }
         // The card's summary starts a reply in that Workspace agent's chat: go there, so the composer is in view.
         // (`startReply(to:)` opens the tab itself now: the Workspace agent's, or the Session's the card came from.)
     }
@@ -90,18 +92,19 @@ struct OverviewView: View {
             if list.isEmpty {
                 Text(store.loadingStandups ? "Asking the agents…" : "No active projects right now.")
                     .font(Theme.font(13)).foregroundStyle(Theme.text).padding(.vertical, 6)
-            } else {
-                // Pinterest-style: equal columns, natural heights, each card into the shortest column, so the
-                // waiting-on-you and newest projects read left to right across the top. A change in the column count
-                // (window or sidebar resize) slides the cards to their new places; within a count they just reflow.
-                masonry {
-                    ForEach(list) { s in
-                        ProjectStandupCard(standup: s, workspace: store.workspaces.first { $0.id == s.workspaceId },
-                                           onCall: snapshot ? nil : { startCall(s) })
-                    }
-                }
-                .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: masonry.columnCount(for: inner))
             }
+            // Pinterest-style: equal columns, natural heights, each card into the shortest column, so the
+            // waiting-on-you and newest projects read left to right across the top. A change in the column count
+            // (window or sidebar resize) slides the cards to their new places; within a count they just reflow.
+            // The Slack card is the first tile (top left), next to the projects (SlackSummaryCard.swift).
+            masonry {
+                SlackSummaryCard(summary: store.slackSummary)
+                ForEach(list) { s in
+                    ProjectStandupCard(standup: s, workspace: store.workspaces.first { $0.id == s.workspaceId },
+                                       onCall: snapshot ? nil : { startCall(s) })
+                }
+            }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: masonry.columnCount(for: inner))
         }
         .padding(.horizontal, Self.pagePadding)
         .padding(.bottom, 24)

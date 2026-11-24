@@ -67,7 +67,10 @@ enum WorkspaceSnapshot {
         guard !media.isEmpty else { return }
         var done = false
         Task { @MainActor in
-            for m in media { if let url = store.mediaURL(m) { _ = await MediaCache.shared.thumbnail(m, url: url) } }
+            // The chat's image cache, which the cards' thumbnails read (`CardMediaView`); a file that is gone stays out.
+            for m in media.map(ChatMedia.init(attention:)) where m.kind == .image {
+                if let image = await ChatMediaCache.shared.image(m, maxPixel: 640, api: store.remoteAPI) { ChatMediaCache.shared.seed(image, for: m) }
+            }
             done = true
         }
         let deadline = Date().addingTimeInterval(30)

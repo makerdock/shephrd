@@ -10,6 +10,12 @@ extension APIClient {
     func standups() async throws -> [Standup] {
         try await send(DefaultEmpty<Standup>.self, "GET", "standups", timeout: APIClient.slowTimeout).wrappedValue
     }
+
+    /// `GET /standups?workspaceId=`: that one Workspace's standup (empty when it has nothing to report).
+    func standups(workspaceId: String) async throws -> [Standup] {
+        try await send(DefaultEmpty<Standup>.self, "GET", "standups", query: [URLQueryItem(name: "workspaceId", value: workspaceId)],
+                       timeout: APIClient.slowTimeout).wrappedValue
+    }
 }
 
 extension AppStore {
@@ -31,6 +37,28 @@ extension AppStore {
         } catch {
             // Keep the last cards; the page says nothing more than that they may be stale.
         }
+    }
+
+    /// Re-reads one Workspace's standup (the Standup quick action's open and its Refresh). Nothing to report clears it.
+    func loadStandup(workspaceId: String) async {
+        guard !demo, !loadingStandupFor.contains(workspaceId) else { return }
+        loadingStandupFor.insert(workspaceId)
+        defer { loadingStandupFor.remove(workspaceId) }
+        do {
+            let list = try await api.standups(workspaceId: workspaceId)
+            recordSkipped(type: "GET /standups?workspaceId=")
+            standups[workspaceId] = list.first
+        } catch {
+            // Keep the last card; the popover shows when it was written.
+        }
+    }
+
+    /// The Standup quick action from anywhere (⌘K, the sidebar row's context menu): that Workspace's agent tab, with its
+    /// Standup popover open under the header button.
+    func openStandup(_ workspaceId: String) {
+        guard workspaces.contains(where: { $0.id == workspaceId }) else { return }
+        openWorkspaceAgentTab(workspaceId)
+        standupFor = workspaceId
     }
 
     /// Every project's card, waiting-on-you first, then the most recently active.

@@ -8,6 +8,7 @@ import SwiftUI
 /// `--render-chat <paneId> <dir>` loads that pane's live content and renders its chat off screen to PNGs, then exits.
 /// `--render-tab-close <dir>` renders the tab close button and its confirmation sheet off screen (demo fixtures).
 /// `--render-todo-open <dir>` renders what clicking a closed todo and a sub-todo opens (demo fixtures).
+/// `--test-notification` posts one sample Needs-you notification locally, with Shephrd's sound (bundled app only).
 /// `--render-notification-open <dir>` renders where clicking a Needs-you notification lands (demo fixtures).
 /// `--render-merge-confirm <dir>` renders the inline merge confirm on the Needs-you and PR cards, in each state (demo fixtures).
 /// `--render-outcome-cards <dir>` renders the Needs-you card for each Session outcome (pr, plan, ops, answer), then exits.
@@ -59,6 +60,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-notification-open"), i + 1 < args.count { NotificationOpenSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-merge-confirm"), i + 1 < args.count { MergeConfirmSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-overview"), i + 1 < args.count { OverviewSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-workspace-standup"), i + 1 < args.count { WorkspaceStandupSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-outcome-cards"), i + 1 < args.count { OutcomeCardsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-card-fixtures"), i + 1 < args.count { OutcomeCardsSnapshot.renderFixturesAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-needs-you-narrow"), i + 1 < args.count { NeedsYouNarrowSnapshot.renderAndExit(to: args[i + 1]) }
@@ -222,6 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         // Needs-you notifications: become their delegate before a click that launched the app is delivered.
         MacNotifications.shared.install()
+        if CommandLine.arguments.contains("--test-notification") { MacNotifications.shared.postTest() }
         // `SHEPHRD_NO_ACTIVATE=1`: open the window without taking focus (measurement and screenshot runs while you work).
         if ProcessInfo.processInfo.environment["SHEPHRD_NO_ACTIVATE"] != "1" { NSApp.activate(ignoringOtherApps: true) }
         applyWindowSize()

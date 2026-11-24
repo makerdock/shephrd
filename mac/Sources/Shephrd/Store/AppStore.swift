@@ -140,6 +140,15 @@ final class AppStore {
     var standups: [String: Standup] = [:]
     /// A `GET /standups` is in flight.
     var loadingStandups = false
+    /// Workspaces whose own `GET /standups?workspaceId=` (the Workspace tab's Standup quick action) is in flight.
+    var loadingStandupFor: Set<String> = []
+    /// The Workspace whose Standup popover is open in its Workspace agent tab header (the header button, ⌘K
+    /// "Standup: <workspace>", the sidebar row's context menu; `OverviewStore.swift`).
+    var standupFor: String?
+    /// The Overview's Slack card (`GET /slack-summary`, then `slack-summary` events; `SlackSummaryStore.swift`).
+    var slackSummary: SlackSummary?
+    /// A `GET /slack-summary` or a Refresh is in flight.
+    var loadingSlackSummary = false
     /// The main area shows the Overview page (the sidebar's first entry) instead of the selected Workspace.
     /// Every assignment is a navigation (the Overview, or back to a Workspace), so it also leaves an open idea page.
     var showOverview = false {
@@ -413,6 +422,8 @@ final class AppStore {
             upsertArtifact(a)
         case .standups(let wsId, let list):
             standups[wsId] = list.first
+        case .slackSummary(let s):
+            slackSummary = s
         case .notify(let n):
             MacNotifications.shared.post(n)
         case .ideas(let list):
@@ -1099,6 +1110,10 @@ extension AppStore {
         tabClose = nil
         standups = [:]
         loadingStandups = false
+        loadingStandupFor = []
+        standupFor = nil
+        slackSummary = nil
+        loadingSlackSummary = false
         showOverview = false
         ideas = []
         selectedIdeaId = nil

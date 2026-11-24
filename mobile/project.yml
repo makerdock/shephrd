@@ -49,6 +49,9 @@ targets:
       # Ideas (`Idea` and its request/result types): the same Codable mirrors as the Mac's (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/Ideas.swift
         group: Shared
+      # The Overview's Slack card (`SlackSummary` and its demo data for `-slackFixture`; Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/SlackSummary.swift
+        group: Shared
       # Idea cards (#90): the idea checklist's approval cards and their answer (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/IdeaCards.swift
         group: Shared
@@ -56,11 +59,18 @@ targets:
       - path: ../mac/Sources/Shephrd/Networking/Pinning.swift
       - path: ../mac/Sources/Shephrd/Models/Composio.swift
         group: Shared
+      # The composer's send rules: clear on send, Return sends, a failed send's words back (Foundation only; tested in
+      # the Mac's test target).
+      - path: ../mac/Sources/Shephrd/Models/ComposerSend.swift
+        group: Shared
       # Where a tapped notification lands (Foundation only; tested in the Mac's test target).
       - path: ../mac/Sources/Shephrd/Models/CardFocus.swift
         group: Shared
       # The wordy Needs-you fixture cards, for `-cardFixtures` screenshots (Foundation only; the Mac renders them too).
       - path: ../mac/Sources/Shephrd/Models/CardFixtures.swift
+        group: Shared
+      # Demo project standups, for `-standupFixture` screenshots (Foundation only; the Mac's demo and renders use them too).
+      - path: ../mac/Sources/Shephrd/Models/StandupFixtures.swift
         group: Shared
       # When a chat transcript is at its end, for the "jump to the newest message" button (SwiftUI only).
       - path: ../mac/Sources/Shephrd/Views/Components/ScrollBottom.swift
@@ -89,6 +99,13 @@ targets:
         group: Shared
       - path: ../mac/Sources/Shephrd/Voice/RealtimeFakes.swift
         group: Shared
+      # Shephrd's notification sound: `ShephrdSound` (UserNotifications only) and the chime itself, bundled as a resource
+      # so a push's `aps.sound: shephrd-notify.caf` plays it (assets/sound/compose-notification.mjs makes it).
+      - path: ../mac/Sources/Shephrd/Models/NotificationSound.swift
+        group: Shared
+      - path: ../mac/Resources/shephrd-notify.caf
+        group: Shared
+        buildPhase: resources
     dependencies:
       - package: ThinkingOrbs
     settings:

@@ -147,6 +147,20 @@ export class Composio {
     return mine.length;
   }
 
+  /**
+   * Whether the user has a working (ACTIVE) connection to `toolkit`: one `connected_accounts` call, no catalog lookup.
+   * Throws `ComposioError(409)` when Composio isn't set up.
+   */
+  async isConnected(toolkit: string): Promise<boolean> {
+    const c = this.need();
+    return (await c.connections(this.userId())).some((x) => x.toolkit === toolkit && x.status === 'ACTIVE');
+  }
+
+  /** Runs one Composio tool as this Shephrd's user (`ComposioClient.execute`). */
+  async execute<T = unknown>(slug: string, args: Record<string, unknown>): Promise<T> {
+    return this.need().execute<T>(slug, this.userId(), args);
+  }
+
   /** The user's connections, with each app's name and logo when Composio gives them. */
   async connections(): Promise<ComposioConnection[]> {
     const c = this.need();

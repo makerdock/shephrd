@@ -36,6 +36,8 @@ final class MobileStore {
     @ObservationIgnored private var sessionPanes: [String: String] = [:]
     /// A pending message's quote, by chat (`ChatTarget.key`) and its text (the words after the reply header), so its bubble shows it.
     private(set) var sendingQuotes: [String: [String: ReplyRef]] = [:]
+    /// Why a chat's last send failed, by `ChatTarget.key` (the composer shows it with Retry); cleared by the next send.
+    private(set) var sendFailures: [String: String] = [:]
     /// Per chat (`ChatTarget.key`; a Workspace agent's is its Workspace id): the message or Needs-you card the composer is replying to (swipe or long-press → Reply).
     var replyDrafts: [String: ReplyDraft] = [:]
     /// A message is being swiped to reply: the project pager holds still so the swipe doesn't change project.
@@ -84,6 +86,12 @@ final class MobileStore {
     private(set) var standups: [String: Standup] = [:]
     /// A `GET /api/standups` is in flight.
     private(set) var loadingStandups = false
+    /// Projects whose own `GET /api/standups?workspaceId=` (the Standup sheet's open and Refresh) is in flight.
+    private(set) var loadingStandupFor: Set<String> = []
+    /// The Overview's Slack card (`GET /api/slack-summary`, then SSE `slack-summary` events).
+    private(set) var slackSummary: SlackSummary?
+    /// A Slack summary read or Refresh is in flight.
+    private(set) var loadingSlackSummary = false
     /// Every idea (Ideas.swift: `GET /api/ideas` on every (re)connect, then SSE `ideas` replaces the list); nil until read.
     private(set) var ideas: [Idea]?
     /// Why an idea's planning agent didn't start (`NewIdeaResult.agentError`, or a failed Start), by idea id.
@@ -194,6 +202,9 @@ final class MobileStore {
         loadingAttention = []
         standups = [:]
         loadingStandups = false
+        loadingStandupFor = []
+        slackSummary = nil
+        loadingSlackSummary = false
         ideas = nil
         ideaAgentErrors = [:]
         focus = nil
@@ -275,6 +286,11 @@ final class MobileStore {
         self.error = error.localizedDescription
     }
 
+    /// A failed send's line under the composer: the server's reason, or a plain one for a cancelled request.
+    static func sendFailure(_ error: Error) -> String {
+        isCancellation(error) ? "The request was cancelled." : error.localizedDescription
+    }
+
     static func isCancellation(_ error: Error) -> Bool {
         error is CancellationError || (error as? URLError)?.code == .cancelled
     }
@@ -305,6 +321,8 @@ final class MobileStore {
             if let snoozedItems { snoozed[workspaceId] = snoozedItems }
         case .standups(let workspaceId, let list):
             standups[workspaceId] = list.first
+        case .slackSummary(let summary):
+            slackSummary = summary
         case .workspaceAgent(let a):
             agents[a.workspaceId] = a
         case .messages(let paneIds, _, let messages):
@@ -699,15 +717,52 @@ final class MobileStore {
         }
     }
 
-    /// Pull-to-refresh on the Overview page: the standups and every Workspace's "Needs you".
+    /// Re-reads one project's standup (the Standup sheet: a project page's header button, a long-press on its tile or row).
+    func loadStandup(_ workspaceId: String) async {
+        guard let client, !loadingStandupFor.contains(workspaceId) else { return }
+        loadingStandupFor.insert(workspaceId)
+        defer { if isCurrent(client) { loadingStandupFor.remove(workspaceId) } }
+        do {
+            let list = try await client.standups(workspaceId: workspaceId)
+            guard isCurrent(client) else { return }
+            standups[workspaceId] = list.first
+        } catch LanClient.Failure.unauthorized {
+            if isCurrent(client) { error = LanClient.Failure.unauthorized.errorDescription }
+        } catch {
+            // Keep the last card; the sheet shows when it was written.
+        }
+    }
+
+    /// The Overview's Slack card: the cached summary, or (`refresh`, the card's button) a fresh read of Slack.
+    func loadSlackSummary(refresh: Bool = false) async {
+        guard let client, !loadingSlackSummary else { return }
+        loadingSlackSummary = true
+        defer { if isCurrent(client) { loadingSlackSummary = false } }
+        do {
+            let s = refresh ? try await client.refreshSlackSummary() : try await client.slackSummary()
+            if isCurrent(client) { slackSummary = s }
+        } catch {
+            // Keep the last summary: the card says when it was read.
+        }
+    }
+
+    /// "Connect Slack": Composio's sign-in page for Slack (opened in Safari by the caller), or nil when it failed.
+    func slackConnectLink() async -> URL? {
+        guard let client, let link = try? await client.composioConnect("slack"), let url = URL(string: link.redirectUrl), url.scheme == "https" else { return nil }
+        return url
+    }
+
+    /// Pull-to-refresh on the Overview page: the standups, the Slack card and every Workspace's "Needs you".
     func refreshOverview() async {
         guard let client else { return }
         async let cards: Void = loadStandups()
+        async let slack: Void = loadSlackSummary()
         for ws in workspaces {
             if let items = try? await client.attention(ws.id), isCurrent(client) { attention[ws.id] = items }
         }
         await loadIdeaCards()
         await cards
+        await slack
     }
 
     /// Every open project's card: waiting on you first, then the most recently active.
@@ -880,6 +935,7 @@ final class MobileStore {
             let shown = [reply?.text ?? text, attachments.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
             sending[target.key, default: []].append(shown)
             if let reply { sendingQuotes[target.key, default: [:]][shown] = reply.ref }
+            sendFailures[target.key] = nil
             do {
                 switch target {
                 case .idea(let id): try await client.sendToIdea(id, text: text, attachments: attachments)
@@ -891,6 +947,7 @@ final class MobileStore {
                 // A failure from the server we just switched away from: its state is gone, nothing to undo.
                 guard isCurrent(client) else { return false }
                 sending[target.key]?.removeAll { $0 == shown }
+                sendFailures[target.key] = Self.sendFailure(error)
                 fail(error)
                 return false
             }
@@ -958,6 +1015,7 @@ final class MobileStore {
         let shown = [reply?.text ?? text, attachments.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
         sending[workspaceId, default: []].append(shown)
         if let reply { sendingQuotes[workspaceId, default: [:]][shown] = reply.ref }
+        sendFailures[workspaceId] = nil
         do {
             try await client.sendToWorkspaceAgent(workspaceId, text: text, attachments: attachments)
             return true
@@ -965,6 +1023,7 @@ final class MobileStore {
             // A failure from the server we just switched away from: its state is gone, nothing to undo.
             guard isCurrent(client) else { return false }
             sending[workspaceId]?.removeAll { $0 == shown }
+            sendFailures[workspaceId] = Self.sendFailure(error)
             fail(error)
             return false
         }

@@ -113,10 +113,12 @@ struct IdeaLink: Identifiable, Hashable {
 }
 
 /// "Jot an idea…" (#96): Return saves what was typed as a note idea (first line the title, the rest the note).
+/// Optimistic, like the chat composer (`ComposerSend`): the field clears at once and stays usable while the note saves;
+/// a failed save puts the words back (ahead of anything typed since) with the reason and Retry.
 struct IdeaQuickAddField: View {
     @Environment(MobileStore.self) private var store
     @State private var text = ""
-    @State private var saving = false
+    @State private var saving = 0
     @State private var error: String?
 
     var body: some View {
@@ -126,23 +128,29 @@ struct IdeaQuickAddField: View {
                 TextField("Jot an idea…", text: $text)
                     .submitLabel(.done)
                     .onSubmit(save)
-                    .disabled(saving)
-                if saving { ProgressView().controlSize(.small) }
+                if saving > 0 { ProgressView().controlSize(.small) }
             }
             .padding(.horizontal, Theme.Space.l)
             .padding(.vertical, Theme.Space.m)
             .card()
-            if let error { Text(error).font(.caption).foregroundStyle(Theme.destructive) }
+            if let error {
+                SendFailureRow(message: error, retry: save) { self.error = nil }
+                    .padding(.horizontal, Theme.Space.s)
+            }
         }
     }
 
     private func save() {
-        guard IdeaQuickAdd.request(text) != nil, !saving else { return }
-        saving = true
+        guard IdeaQuickAdd.request(text) != nil, let typed = ComposerSend.take(text) else { return }
+        text = ""
+        error = nil
+        saving += 1
         Task {
-            error = await store.jotIdea(text)
-            if error == nil { text = "" }
-            saving = false
+            if let failure = await store.jotIdea(typed) {
+                text = ComposerSend.restored(typed, into: text)
+                error = failure
+            }
+            saving -= 1
         }
     }
 }

@@ -1,12 +1,14 @@
 import SwiftUI
 
 /// "All projects" (⋯ menu): every Workspace as a list, busiest first, with its Workspace agent and how many Sessions are
-/// moving or need you. Tapping one switches the pager to it (`ProjectsHome`).
+/// moving or need you. Tapping one switches the pager to it (`ProjectsHome`); a long-press offers its Standup.
 struct WorkspacesView: View {
     @Environment(MobileStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let onSelect: (String) -> Void
     @State private var composio: ComposioStatus?
+    /// A row's long-press "Standup": that project's Standup sheet, over this list.
+    @State private var standup: StandupScope?
 
     var body: some View {
         List {
@@ -22,6 +24,9 @@ struct WorkspacesView: View {
                 }
                 .tint(.primary)
                 .listRowBackground(Theme.surface1)
+                .contextMenu {
+                    Button("Standup", systemImage: "text.badge.checkmark") { standup = StandupScope(workspaceId: ws.id) }
+                }
             }
             ConnectedAppsSection(status: composio) { await loadComposio() }
         }
@@ -38,6 +43,11 @@ struct WorkspacesView: View {
             await loadComposio()
         }
         .task { await loadComposio() }
+        .sheet(item: $standup) { scope in
+            NavigationStack { StandupSheet(workspaceId: scope.workspaceId) }
+                .presentationBackground(Theme.sheet)
+                .presentationDetents([.medium, .large])
+        }
     }
 
     /// Connected apps (Composio). An older server without Composio, or no network, just leaves the section out.

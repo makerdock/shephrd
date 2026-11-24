@@ -2226,6 +2226,8 @@ enum ServerEvent: Decodable, Sendable {
     case artifact(Artifact)
     /// One Workspace's standup was regenerated: it replaces that Workspace's card on the Overview page (empty: no card).
     case standups(workspaceId: String, standups: [Standup])
+    /// The Overview's Slack summary changed (a refresh started or finished): it replaces the card's summary whole.
+    case slackSummary(SlackSummary)
     /// A Needs-you card appeared for the first time: the Mac posts a notification (`Notifications.swift`).
     case notify(AttentionNotification)
     /// Every idea, whole, after any of them changed (`Ideas.swift`; `GET /api/ideas` gives the same list on connect).
@@ -2233,7 +2235,7 @@ enum ServerEvent: Decodable, Sendable {
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, request, artifact, standups, notification, ideas }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, request, artifact, standups, notification, ideas, summary }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -2262,6 +2264,7 @@ enum ServerEvent: Decodable, Sendable {
         case "artifact": self = .artifact(try c.decode(Artifact.self, forKey: .artifact))
         case "standups":
             self = .standups(workspaceId: try c.decode(String.self, forKey: .workspaceId), standups: DecodeIssues.list(c, .standups))
+        case "slack-summary": self = .slackSummary(try c.decode(SlackSummary.self, forKey: .summary))
         case "notify": self = .notify(try c.decode(AttentionNotification.self, forKey: .notification))
         case "ideas": self = .ideas(DecodeIssues.list(c, .ideas))
         default: self = .unknown(type)
