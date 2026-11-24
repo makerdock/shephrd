@@ -270,6 +270,14 @@ decision-card matcher reads it). When the transcript is read back, either header
 `text` and returned as `replyTo: ReplyRef` `{id, quote}`, so `text` is what you typed and the apps draw the quote above
 the bubble (tap it to scroll to `id` when that message is loaded). Code: `server/src/transcripts/reply.ts`.
 
+### Shephrd's own turns (`ChatMessage.notice`)
+
+A `user` message Shephrd wrote, not you, carries `notice` (`ChatNotice`): a `[report]` (Session reports, routines,
+decisions) or a `[reminder]` that fired. `kind`, a one-line `summary`, `body` (the text without its tag), and when the
+text names one, the Session's `name` and `tabId`; a reminder also has its `title`. Every route that returns a transcript
+(`/agents/:paneId/content`, `/workspaces/:id/agent`, `/sessions/:id/chat`, `/closed-sessions/:id/content`) and the SSE
+`messages` event set it, so the Mac and the iPhone fold the same turns into the same row. `text` is unchanged.
+
 ### Message acks (`ChatMessage.ack`, Workspace agent chat only)
 
 Every message you send to the Workspace agent carries `ack: MessageAck` (`server/src/transcripts/ack.ts`), so a turn that

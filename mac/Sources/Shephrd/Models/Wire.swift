@@ -476,13 +476,17 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     var decision: MessageDecision?
     /// The message this one replies to (yours only); `text` is then what you typed, without the reply header.
     var replyTo: ReplyRef?
+    /// A `[report]` / `[reminder]` turn Shephrd wrote, parsed on the server (`ChatNotice`): both apps fold it to one row.
+    var notice: ChatNotice?
 
-    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, ack, decision, replyTo }
+    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, ack, decision, replyTo, notice }
 
     init(id: String, role: ChatRole, text: String, ts: Double, tools: [ToolCall]? = nil, prUrl: String? = nil,
-         rich: [RichSegment]? = nil, ack: MessageAck? = nil, decision: MessageDecision? = nil, replyTo: ReplyRef? = nil) {
+         rich: [RichSegment]? = nil, ack: MessageAck? = nil, decision: MessageDecision? = nil, replyTo: ReplyRef? = nil,
+         notice: ChatNotice? = nil) {
         self.id = id; self.role = role; self.text = text; self.ts = ts
         self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.ack = ack; self.decision = decision; self.replyTo = replyTo
+        self.notice = notice
     }
 
     init(from decoder: Decoder) throws {
@@ -499,6 +503,38 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
         // Same for a decision: the message still shows, just without its buttons.
         decision = (try? c.decodeIfPresent(MessageDecision.self, forKey: .decision)) ?? nil
         replyTo = (try? c.decodeIfPresent(ReplyRef.self, forKey: .replyTo)) ?? nil
+        // And for a notice: the turn then shows by its `[report]` / `[reminder]` prefix (`ChatNotice.of`).
+        notice = (try? c.decodeIfPresent(ChatNotice.self, forKey: .notice)) ?? nil
+    }
+
+    /// The notice to fold this turn into: the server's, or for an older server (and the demo data) one read from the
+    /// tag alone, with no Session and the first line as its summary. Nil for anything that isn't Shephrd's own turn.
+    var folded: ChatNotice? {
+        guard role == .user else { return nil }
+        return notice ?? ChatNotice.of(text)
+    }
+}
+
+/// A `[report]` / `[reminder]` turn Shephrd wrote into a chat (`ChatNotice` in packages/shared, parsed in
+/// server/src/transcripts/notice.ts). `summary` is the folded row's one line; `body` the whole text without its tag.
+struct ChatNotice: Codable, Hashable, Sendable {
+    enum Kind: String, Codable, Sendable { case report, reminder }
+    var kind: Kind
+    var summary: String
+    var body: String
+    /// The Session or Project it is about, and its tab id, when the text names one.
+    var name: String?
+    var tabId: String?
+    /// A reminder's title ("Session health check").
+    var title: String?
+
+    /// The fallback when the server sent no notice: the tag, and the body's first line as the summary.
+    static func of(_ text: String) -> ChatNotice? {
+        let kind: Kind
+        if text.hasPrefix("[report]") { kind = .report } else if text.hasPrefix("[reminder]") { kind = .reminder } else { return nil }
+        let body = String(text.dropFirst(kind == .report ? "[report]".count : "[reminder]".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = body.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? body
+        return ChatNotice(kind: kind, summary: first, body: body, name: nil, tabId: nil, title: kind == .reminder ? "Reminder" : nil)
     }
 }
 
