@@ -103,6 +103,16 @@ Cloud Sessions: `SessionInfo.cloud?: CloudSessionInfo` (`{box, provider: 'instab
 `shephrd_box` pane stamps) and `SessionRunner` (`local` | `cloud`, the Workspace agent's `spawn_session` `runner`).
 Swift mirror: `CloudSessionInfo` in `mac/Sources/Shephrd/Models/Wire.swift`.
 
+Session outcomes (docs/API.md "Session outcomes"), types in `shephrd.ts`: `SessionOutcome` (`pr` | `plan` | `ops` |
+`answer`; on `SessionInfo.outcome` from the `shephrd_outcome` stamp and on `RequestRecord.outcome`), `OutcomeDelivery`
+(a plan/ops/answer result: `summary` plus `artifactId` / `path` / `link` / `details` / `command`, on
+`RequestRecord.delivery` and `AttentionItem.delivery`), `OutcomeDecisionKind` / `OutcomeDecision` (the user's call, on
+`RequestRecord.decision`) and `OutcomeDecisionRequest` (`POST /attention/outcome`). `AttentionItem.kind` gains `plan`,
+`ops` and `answer`, and its `actions` the decisions. Values in `outcomes.ts` (exported as values from `index.ts`, since
+`shephrd.ts` is `export type *`): `SESSION_OUTCOMES`, `OUTCOME_DECISIONS` (which decisions each outcome offers, in
+button order) and `sessionOutcome(v)` (anything unknown or absent is `pr`). Swift mirrors: `SessionOutcome`,
+`OutcomeDelivery`, `OutcomeDecisionKind`, `OutcomeDecision` and the new fields in `Wire.swift` (shared with `mobile/`).
+
 ## artifacts.ts
 
 HTML artifacts (docs/API.md "Artifacts"), re-exported from `index.ts`: `Artifact` (`id` `art-` + 12 hex, `workspaceId`,

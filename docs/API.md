@@ -54,10 +54,11 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | GET | `/recall?q=&workspaceId=&limit=` | Local memory search: `MemoryHit[]`. |
 | GET | `/workspaces/:id/attention` | "Needs you": `AttentionItem[]` for that one Workspace (404 for an unknown id). Live: SSE `attention` `{workspaceId, items}`. Also on the LAN (read-only). |
 | POST | `/attention/dismiss` `{id}` | Dismiss an item (it returns if the thing behind it changes). |
+| POST | `/attention/outcome` `{id, decision, note?}` | Decide on a delivered plan/ops/answer card (`OutcomeDecisionRequest`; `id` is `outcome:<requestId>`). `decision`: `approve` / `request-changes` (plan; `note` required), `done` / `retry` (ops), `acknowledge` (answer). Records `RequestRecord.decision`, sends `request-changes` / `retry` with the note to the Session (or tells the Workspace agent to reopen it when its tab is gone), and reports the decision to the Workspace agent. → `{ok, decision, sentTo}`; 400 for a decision the outcome doesn't take, 404 for no delivered outcome. Also on the LAN. |
 | POST | `/attention/merge` `{id}` | `gh pr merge --squash` the item's PR (you clicked Merge). Refused (error) when the PR is not in the Workspace's own repo (`scope.ts`; a Workspace with no GitHub remote owns no PR). Items only ever list PRs in that repo. |
 | GET | `/standups[?workspaceId=]` | The Overview page's standups: `Standup[]`, one per active agent (each Workspace agent that has started, and each live Project/Session) across every Workspace (or one; 404 for an unknown id), waiting-on-you first, then most recently active. Each card: `done` (since the last standup, i.e. the last 24 h), `doing`, `blocked` (or null), plus `name`, `branch`, `status`, `needsYou`, `prs` (only the Workspace's own repo), `lastActiveAt`, `generatedAt`, `source` (`model` / `facts`). Built from facts the server has (plan todos and their `completedAt`, reports, PRs, Needs you, activity, the last reply) and summarised by one Haiku turn; cached per agent by a fingerprint of those facts and rewritten only when they change (at most every 2 min) or every 30 min. The request waits up to 8 s for rewrites, then answers with the stale or facts-only words; finished rewrites go out as SSE `standups` `{workspaceId, standups}` (that Workspace's whole list). A failed model call stores a facts-only card (`source: 'facts'`). Scoped: a Workspace's cards use only its own agents and repo. Secrets are redacted (`redact.ts`) in the facts, the model's prompt and every card served. Also on the LAN (read-only). |
 | GET | `/prs?url=<pr url>&url=…` | PR status for the chat's PR cards and chips: `AttentionPr[]` (title, repo, state, `checks` + `checkCounts`, `mergeable`, `reviewDecision`, `head` → `base`, +/−, author, `updatedAt`). Answered from the same cached `gh pr view` (90 s) the Needs-you feed refreshes every minute, so it never polls GitHub on its own. Only `https://github.com/<owner>/<repo>/pull/<n>` URLs are read (max 20); unknown or unreadable PRs are left out. |
-| POST | `/mcp/report` `{status, summary, needs?}` | Session-side: report to the Workspace agent (`X-Shephrd-Pane`). |
+| POST | `/mcp/report` `{status, summary, needs?}` | Session-side: report to the Workspace agent (`X-Shephrd-Pane`). `status: 'delivered'` hands over a plan/ops/answer outcome (see "Session outcomes"): plus `outcome?`, `artifactId?`, `path?`, `content?`, `link?`, `details?`, `command?`. Checked against the Session's declared outcome (400 with what to fix); a `path` or `content` is published as an artifact; stored as `RequestRecord.delivery`. |
 | POST | `/mcp/routines` `{title, prUrl? \| question?, everyMin?, hours?}` | Project agent's `add_routine`: a check on its own Project; when true the Workspace agent is pinged. `{id, everyMin, expiresAt}`. |
 | GET | `/workspaces/:id/routines` | `Routine[]`, newest first (active and finished). |
 | POST | `/hooks/claude` `{event, tool?, input?, output?, prompt?, message?}` | The shephrd Claude Code plugin's activity hook (`X-Shephrd-Pane`). `{ok, known}`. |
@@ -291,6 +292,29 @@ by tab id so it outlives the tab). `Orchestrator` and `ClosedSession` carry `com
 | POST | `/api/projects/:tabId/unarchive` | | `{ ok, completedAt, archivedAt: null }`. Restores it to the list; `completedAt` stays. |
 | POST | `/api/workspaces/:id/archive-done` | | `{ ok, archived }`: archives every done item of the Workspace that isn't archived yet. |
 
+### Session outcomes
+
+Every Session declares what it ends in at `spawn_session {outcome}` (`SessionOutcome`: `pr` default, `plan`, `ops`,
+`answer`). It is stamped on the pane (`shephrd_outcome`, read back as `SessionInfo.outcome`) and stored on the request
+(`RequestRecord.outcome`). It picks the brief (`pr`: the feature/bug brief; the others: their own, saying no PR is
+expected) and decides what done means (`server/src/workspace-agent/outcomes.ts`):
+
+| Outcome | Delivered by | Done (auto-closed) when | Needs-you card (`AttentionItem.kind`) |
+|---|---|---|---|
+| `pr` | its PR | every PR merged into main, none open | `pr`: Merge |
+| `plan` | `report_to_workspace` `delivered` + `artifactId` / `path` / `content` | the user approves | `plan`: Approve / Request changes |
+| `ops` | `delivered` + `link` / `details`, or `command` for a step that is the user's | delivered with no `command` left, or the user says Done | `ops`: the command or the result link (copy), Done / Retry |
+| `answer` | `delivered`, the answer in `summary` (+ `artifactId`) | delivered | `answer`: Got it |
+
+- A merged PR never closes a plan/ops/answer Session or marks its request done; only its own delivery does. A
+  supporting PR still open keeps it open.
+- `RequestRecord.delivery` holds the latest delivery (a new one clears `decision`, so a revised plan asks again);
+  `RequestRecord.status` is `review` while the user has a call to make, `done` once it's finished.
+- The card is `outcome:<requestId>` with `delivery` and the decisions in `actions`, and stays until the user decides
+  (`POST /attention/outcome`) or dismisses it, also after the Session closed.
+- The health check judges a plan/ops/answer Session by its delivery: no PR is never "stuck" for it, and its nudge is
+  "deliver it" rather than "commit, push and open a PR".
+
 ### Ship it or drop it (Workspace agent mode)
 
 Work is never parked. `close_session` refuses when a worktree has uncommitted or unpushed work. The Workspace agent then either gets the work committed, pushed and PR'd, or closes the session with `discard: true` (force-removes the worktree; committed work stays on its local branch). `merge_pr` squash-merges on the remote, and only when the PR is open, not a draft, mergeable, and its checks are green or absent. Everything the Workspace agent sees and merges is scoped to its Workspace's repo (`workspace-agent/scope.ts`): PRs from other repos never reach the health check, "Needs you", the context block or reports, and `merge_pr` refuses them (a Workspace with no GitHub remote owns no PR). The Session health check (a built-in reminder, every 2 h by default; `health.ts`) replaced the old 5-minute `[sweep]`. It classifies every active Project as moving, stuck (a draft PR, failing checks, conflicts, a green PR ready to merge, unsaved work with no PR, looping on a failing test, idle, a crashed pane), waiting on the user (with the exact question) or done, and sends the Workspace agent one `[reminder] Session health check: …` with only what changed. An unchanged blocker is re-surfaced at most once a day.
@@ -357,10 +381,12 @@ and reports `tls: false`.
 | GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
 | POST | `/api/workspaces` `{root}` | Opens a Workspace on an existing git repo under home (checks above; never clones or creates) |
 | GET | `/api/workspaces/:id/attention` | "Needs you" for one Workspace: `AttentionItem[]` (404 for an unknown id). Live through the SSE `attention` event. Its writes (`/api/attention/dismiss`, `/api/attention/merge`, answering a prompt) are not on the LAN. |
+| POST | `/api/attention/outcome` `{id, decision, note?}` | A decision on a delivered plan/ops/answer card (Approve / Request changes, Done / Retry, Got it), as on the Mac. |
 | GET | `/api/standups[?workspaceId=]` | The agents' standups (`Standup[]`, the Overview page). Read-only; live through the SSE `standups` event. |
 
-The two writes are a message to the Workspace agent and opening a Workspace on a repo that already exists under the
-Mac user's home. Not on the LAN: closing, merging, discarding, spawning Sessions, typing into agents, keys, approvals, the
+The three writes are a message to the Workspace agent, opening a Workspace on a repo that already exists under the
+Mac user's home, and a decision on a delivered outcome (which passes the user's note to its Session, as a chat message
+would). Not on the LAN: closing, merging, discarding, spawning Sessions, typing into agents, keys, approvals, the
 playbook, the PA, MCP routes (publishing artifacts included), and every `/api/lan` management route below.
 
 **Pairing.** `POST /lan/pair` `LanPairRequest` `{code, deviceName}` → `LanPairResponse` `{token, deviceId, expiresAt}`; a

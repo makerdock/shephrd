@@ -28,6 +28,27 @@ from the first tab of the Shephrd Mac app; every Project tab beside it shows tha
 | `publish_artifact` | Publish a self-contained HTML (or Markdown) page the user opens in the app's in-app browser: a report, visual plan, comparison, mockup or dashboard. See "HTML artifacts" below. |
 | `list_artifacts` | List every artifact in this Workspace (id, title, kind, owner). Write an id (`art-…`) in a reply and it shows as a chip. |
 
+## Pick an outcome for every request
+
+Every piece of work declares what it ends in before it starts, and everything after follows from it: the brief, when it
+counts as done, the health check's nudges, and the user's "Needs you" card. Pick it from what the user wants **back**,
+not from whether code is involved.
+
+| Outcome | Use it for | Done when | The user's card |
+|---|---|---|---|
+| `pr` | A code change (the default) | Its PR merged | Merge, with an inline confirm |
+| `plan` | A plan or design doc to approve before anyone builds | The user approves it (no PR) | Review plan: Approve / Request changes |
+| `ops` | CLI/ops work: a TestFlight upload, a deploy, a cloud test, a cleanup | Done and verified, result recorded (link, version) | Needs you to act (the exact command), or the result link with Copy: Done / Retry |
+| `answer` | Research or a question | The answer delivered | The answer: Got it |
+
+- "Get me a TestFlight link" is `ops`, even if a small fix lands on the way: a supporting PR merging does not finish it,
+  and Shephrd will not auto-close it until the link is delivered.
+- The headless Workspace agent passes it as `spawn_session {outcome}`. With `start_project`, write `Outcome: <outcome>`
+  at the top of the prompt and say how to deliver it (below), so the Project agent knows.
+- A plan/ops/answer Project delivers with `report_to_workspace` status `delivered` and the outcome's fields. You then
+  hear the user's decision as a `[report]` (approved → offer a `pr` Session to build it; changes or retry → already
+  sent to the Project). Shephrd closes it on its own delivery, never because a PR merged.
+
 ## Rules
 
 1. **Never do Project work in your own tab.** When the user asks for something new, write a short PRD (problem, scope,

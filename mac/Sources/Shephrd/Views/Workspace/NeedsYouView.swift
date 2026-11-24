@@ -4,6 +4,8 @@ import SwiftUI
 /// "Needs you": the top of the Workspace agent tab's right column. One dark rounded card at a time from
 /// `GET /workspaces/:id/attention` (live via `attention` events): header with "1/N", ↑/↓ paging, a ⋯ menu and ×;
 /// title, age, summary (click to reply); a nested PR card; footer actions (split Dismiss, Merge / options / Open).
+/// A delivered plan/ops/answer outcome (`item.delivery`) shows its own detail and decision buttons instead
+/// (`OutcomeDetail`, `OutcomeActions` in OutcomeCard.swift).
 struct NeedsYouView: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
@@ -35,6 +37,8 @@ struct NeedsYouCard: View {
     /// The inline merge confirm is showing (`MergeControl`): the footer drops Dismiss to make room.
     /// `--render-merge-confirm` starts it true.
     @State var mergeArmed = false
+    /// `--render-outcome-cards`: open the outcome card's note field (Request changes / Retry) for the snapshot.
+    var outcomeNoting: OutcomeDecisionKind? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -44,11 +48,12 @@ struct NeedsYouCard: View {
                 Text(displayTitle).font(Theme.font(14.5, .semibold)).foregroundStyle(Theme.textStrong)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(Fmt.agoLong(item.at)).font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                if let d = item.delivery { outcomeBadge(d) }
                 if !summary.isEmpty {
                     Button { store.replyTo[item.workspaceId] = item } label: {
                         Text(summary).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
                             .multilineTextAlignment(.leading)
-                            .lineLimit(snapshot ? 6 : 8)
+                            .lineLimit(item.kind == .answer ? 16 : (snapshot ? 6 : 8))
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -56,6 +61,7 @@ struct NeedsYouCard: View {
                     .help("Reply to this in the Workspace agent's chat")
                 }
                 if let pr = item.pr { PRMiniCard(pr: pr) }
+                if let d = item.delivery { OutcomeDetail(delivery: d) }
                 if !item.options.isEmpty && (item.kind == .approval || item.kind == .blocked) {
                     options
                 }
@@ -69,8 +75,10 @@ struct NeedsYouCard: View {
     }
 
     /// A `blocked` item's title is "<tab name>: <question>": show the question, the tab goes in the header.
+    /// An outcome card's title is "<Review plan|Needs you to act|…>: <Session>": the badge says the first half.
     private var displayTitle: String {
-        item.kind == .blocked ? store.question(of: item) : item.title
+        if item.delivery != nil, let r = item.title.range(of: ": ") { return String(item.title[r.upperBound...]) }
+        return item.kind == .blocked ? store.question(of: item) : item.title
     }
 
     private var summary: String { item.summary.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -83,7 +91,28 @@ struct NeedsYouCard: View {
             return name.map { "\($0) asks" } ?? "Blocked"
         case .pr: return "Pull request"
         case .done: return "Done"
+        case .plan: return "Review plan"
+        case .ops: return item.delivery?.command != nil ? "Needs you to act" : "Ops result"
+        case .answer: return "Answer"
         case .unknown: return "Needs you"
+        }
+    }
+
+    /// The outcome's label over the title: "Review plan", "Needs you to act", "Answer".
+    private func outcomeBadge(_ d: OutcomeDelivery) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: Self.outcomeSymbol(item.kind)).font(.system(size: 10.5, weight: .semibold))
+            Text(kindLabel).font(Theme.font(11.5, .medium))
+        }
+        .foregroundStyle(kindColor)
+    }
+
+    static func outcomeSymbol(_ kind: AttentionKind) -> String {
+        switch kind {
+        case .plan: return "doc.text.magnifyingglass"
+        case .ops: return "terminal"
+        case .answer: return "text.bubble"
+        default: return "circle"
         }
     }
 
@@ -122,6 +151,9 @@ struct NeedsYouCard: View {
         case .approval, .blocked: return Theme.warning
         case .pr: return Theme.accent
         case .done: return Theme.ok
+        case .plan: return Theme.accent
+        case .ops: return item.delivery?.command != nil ? Theme.warning : Theme.ok
+        case .answer: return Theme.ok
         case .unknown: return Theme.text
         }
     }
@@ -166,7 +198,16 @@ struct NeedsYouCard: View {
         }
     }
 
-    private var footer: some View {
+    @ViewBuilder private var footer: some View {
+        if item.delivery != nil {
+            OutcomeActions(item: item, noting: outcomeNoting, note: outcomeNoting == nil ? "" : "Make alerts re-arm after they fire, and leave push out of v1: email only.")
+                .padding(.horizontal, 14).padding(.bottom, 14)
+        } else {
+            prFooter
+        }
+    }
+
+    private var prFooter: some View {
         VStack(alignment: .leading, spacing: 10) {
             MergeErrorLine(item: item)
             HStack(spacing: 8) {

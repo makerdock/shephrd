@@ -1,5 +1,5 @@
 import express, { type Request, type Response } from 'express';
-import type { ChannelContent, ServerEvent } from '@shephrd/shared';
+import type { ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
 import { getTracker, type TranscriptTracker } from '../transcripts/claude.ts';
@@ -7,7 +7,10 @@ import { withAcks } from '../transcripts/ack.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { Attention, prInfo } from './attention.ts';
-import { listRequests, memoriesOf, recall, remember, requestForSession } from './ledger.ts';
+import { listRequests, memoriesOf, newRequest, recall, remember, requestForSession, saveRequest } from './ledger.ts';
+import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes.ts';
+import { getArtifact } from '../artifacts/store.ts';
+import { publishAndAnnounce, publisherFor } from '../artifacts/routes.ts';
 import { wireReports } from './reports.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
@@ -61,6 +64,10 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
           failedTests: (id: string, ms: number) => activity.failedTests(id, ms),
           lastMessage: (pane: string) => fleet.lastMessage(pane),
           isTestCommand,
+          outcome: (o: Parameters<typeof attention.shipFacts>[0]) => {
+            const r = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
+            return { outcome: outcomeOf(r, o.session?.outcome), delivery: r?.delivery ?? null, decision: r?.decision ?? null };
+          },
         };
         return Promise.all(sessions.map((o) => gatherFacts(o, since(o.id), sources)));
       },
@@ -185,6 +192,18 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   r.post('/attention/dismiss', (req, res) => {
     if (!attention.dismiss(String(req.body?.id ?? ''))) return void res.status(404).json({ error: 'no such item' });
     res.json({ ok: true });
+  });
+
+  // A delivered plan/ops/answer card's buttons: approve / request-changes, done / retry, acknowledge.
+  r.post('/attention/outcome', async (req, res) => {
+    const { id, decision, note } = req.body ?? {};
+    const kinds: OutcomeDecisionKind[] = ['approve', 'request-changes', 'done', 'retry', 'acknowledge'];
+    if (typeof id !== 'string' || !kinds.includes(decision)) return void res.status(400).json({ error: `id and decision (${kinds.join(', ')}) are required` });
+    try {
+      res.json({ ok: true, ...(await attention.decide(id, decision, typeof note === 'string' ? note : null)) });
+    } catch (err) {
+      res.status(err instanceof OutcomeError ? err.status : 500).json({ error: (err as Error).message });
+    }
   });
 
   r.post('/attention/merge', async (req, res) => {
@@ -500,15 +519,42 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       const pane = req.headers['x-shephrd-pane'];
       const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
       const o = caller.orchestrator;
-      const { status, summary, needs } = req.body ?? {};
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const { status, summary, needs } = body;
       if (typeof summary !== 'string' || !summary.trim()) throw new ScopeError(400, 'summary is required');
-      const text = `"${o.name}" (${o.id}) reports [${typeof status === 'string' ? status : 'update'}]: ${summary.trim()}${typeof needs === 'string' && needs.trim() ? ` — needs: ${needs.trim()}` : ''}`;
+      let reqRec = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
+      let delivered = '';
+      if (status === 'delivered') {
+        // A plan/ops/answer Session hands its result over: checked against its declared outcome, stored on its request.
+        const d = readDelivery(body, outcomeOf(reqRec, o.session?.outcome), o.id);
+        if (d.artifactId) {
+          const a = getArtifact(d.artifactId);
+          if (!a || a.workspaceId !== o.workspaceId) throw new OutcomeError(400, `No artifact ${d.artifactId} in this Workspace: publish it with publish_artifact first.`);
+        } else if (d.path || (typeof body.content === 'string' && body.content.trim())) {
+          // A markdown file in the checkout, or the document itself (`content`, all a cloud box can send), is published
+          // for it as an artifact, so the card opens it inline and it outlives the worktree.
+          const source = d.path ? { path: d.path, cwd: typeof body.cwd === 'string' ? body.cwd : undefined } : { content: body.content as string, format: 'markdown' };
+          const title = `${d.outcome === 'plan' ? 'Plan' : d.outcome === 'ops' ? 'Ops' : 'Answer'}: ${o.name}`;
+          const out = publishAndAnnounce(fleet, { title, kind: d.outcome === 'plan' ? 'plan' : 'report', summary: d.summary.slice(0, 200), ...source }, publisherFor(fleet, caller));
+          d.artifactId = out.artifact.id;
+        }
+        if (!reqRec) {
+          reqRec = newRequest(o.workspaceId, o.name, null);
+          reqRec.sessions.push({ orchestratorId: o.id, paneId: o.leadPaneId, label: o.name });
+        }
+        applyDelivery(reqRec, d);
+        saveRequest(reqRec);
+        emit({ type: 'request', request: reqRec });
+        attention.soon();
+        delivered = ` Delivered ${d.outcome}${d.artifactId ? ` ${d.artifactId}` : ''}${d.link ? ` ${d.link}` : ''}${d.details ? ` (${d.details.slice(0, 200)})` : ''}${d.command ? `; the user must run: ${d.command.slice(0, 300)}` : ''}. It is on the user's "Needs you" card.`;
+      }
+      const text = `"${o.name}" (${o.id}) reports [${typeof status === 'string' ? status : 'update'}]: ${summary.trim()}${typeof needs === 'string' && needs.trim() ? ` — needs: ${needs.trim()}` : ''}${delivered}`;
       remember({ kind: 'report', ref: o.id, workspaceId: o.workspaceId, text });
-      const reqRec = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
       agents.get(o.workspaceId).report(`${text}${reqRec ? ` (request ${reqRec.id})` : ''}`);
-      res.json({ ok: true, delivered: 'workspace agent' });
+      res.json({ ok: true, delivered: 'workspace agent', ...(reqRec?.delivery && status === 'delivered' ? { outcome: reqRec.delivery.outcome, artifactId: reqRec.delivery.artifactId ?? null } : {}) });
     } catch (err) {
-      res.status(err instanceof ScopeError ? err.status : 500).json({ error: (err as Error).message });
+      const code = err instanceof ScopeError || err instanceof OutcomeError ? err.status : (err as { status?: number }).status ?? 500;
+      res.status(code).json({ error: (err as Error).message });
     }
   });
 

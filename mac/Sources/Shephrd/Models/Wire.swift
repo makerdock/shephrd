@@ -557,6 +557,38 @@ enum WorkKind: String, LenientEnum {
     static let unknownCase = WorkKind.unknown
 }
 
+/// What a Session ends in (`SessionOutcome` in packages/shared), declared at `spawn_session`. Absent = `pr`.
+enum SessionOutcome: String, LenientEnum {
+    case pr, plan, ops, answer, unknown
+    static let unknownCase = SessionOutcome.unknown
+}
+
+/// A plan/ops/answer Session's result (`OutcomeDelivery`): plan → `artifactId`; ops → `link` / `details`, or the
+/// `command` the user must run; answer → `summary` is the answer.
+struct OutcomeDelivery: Codable, Hashable, Sendable {
+    var outcome: SessionOutcome
+    var summary: String
+    var artifactId: String?
+    var path: String?
+    var link: String?
+    var details: String?
+    var command: String?
+    var orchestratorId: String?
+    var deliveredAt: Double
+}
+
+/// The user's call on a delivery (`OutcomeDecisionKind`), sent with `POST /attention/outcome`.
+enum OutcomeDecisionKind: String, LenientEnum {
+    case approve, requestChanges = "request-changes", done, retry, acknowledge, unknown
+    static let unknownCase = OutcomeDecisionKind.unknown
+}
+
+struct OutcomeDecision: Codable, Hashable, Sendable {
+    var kind: OutcomeDecisionKind
+    var note: String?
+    var at: Double
+}
+
 struct SessionInfo: Codable, Hashable, Sendable {
     var herdrWorkspaceId: String?
     var branch: String?
@@ -565,6 +597,8 @@ struct SessionInfo: Codable, Hashable, Sendable {
     /// A tab in its Workspace's own herdr workspace (the default for new Sessions).
     var inTab: Bool?
     var kind: WorkKind?
+    /// What it ends in; nil for Sessions from before outcomes (`pr`).
+    var outcome: SessionOutcome?
     /// Set when the Session runs in a cloud box (☁︎) instead of a local worktree.
     var cloud: CloudSessionInfo?
 }
@@ -598,15 +632,19 @@ struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     var text: String
     var prompt: String?
     var kind: WorkKind?
+    var outcome: SessionOutcome?
     var status: RequestStatus
     @DefaultEmpty var sessions: [RequestSession] = []
     @DefaultEmpty var prs: [RequestPR] = []
+    var delivery: OutcomeDelivery?
+    var decision: OutcomeDecision?
     var createdAt: Double?
     var updatedAt: Double?
 }
 
 enum AttentionKind: String, LenientEnum {
-    case approval, blocked, pr, done, unknown
+    /// `plan` / `ops` / `answer`: a Session's delivered non-PR outcome (`AttentionItem.delivery`).
+    case approval, blocked, pr, done, plan, ops, answer, unknown
     static let unknownCase = AttentionKind.unknown
 }
 
@@ -894,8 +932,16 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var requestId: String?
     var pr: AttentionPr?
     @DefaultEmpty var options: [PromptOption] = []
-    /// `answer`, `merge`, `open`, `close`, `dismiss`.
+    /// `answer`, `merge`, `open`, `close`, `dismiss`, and the outcome decisions `approve`, `request-changes`, `done`,
+    /// `retry`, `acknowledge`.
     @DefaultEmpty var actions: [String] = []
+    /// `plan` / `ops` / `answer`: what the Session delivered.
+    var delivery: OutcomeDelivery?
+
+    /// The outcome decisions this card offers, in button order.
+    var decisions: [OutcomeDecisionKind] {
+        actions.compactMap { OutcomeDecisionKind(rawValue: $0) }.filter { $0 != .unknown }
+    }
 }
 
 /// One agent's standup for the Overview page (`Standup` in packages/shared, `GET /api/standups`, SSE `standups`).

@@ -159,11 +159,12 @@ struct OverviewNeedsYouRow: View {
         case .blocked: return "exclamationmark.bubble.fill"
         case .pr: return "arrow.triangle.pull"
         case .done: return "questionmark.bubble.fill"
+        case .plan, .ops, .answer: return NeedsYouCard.outcomeSymbol(item.kind)
         case .unknown: return "circle.fill"
         }
     }
 
-    private var color: Color { item.kind == .pr ? Theme.accent : Theme.warning }
+    private var color: Color { item.kind == .pr || item.kind == .plan ? Theme.accent : item.kind == .answer ? Theme.ok : Theme.warning }
 }
 
 /// One agent's standup: who (Workspace · Session chip, branch), status and last active, then Done / Doing / Blocked,

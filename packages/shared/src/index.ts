@@ -4,6 +4,7 @@
 // the PA's Revive request tool both send.
 
 export { REVIVE_REQUEST } from './revive.ts';
+export { OUTCOME_DECISIONS, SESSION_OUTCOMES, sessionOutcome } from './outcomes.ts';
 export type * from './shephrd.ts';
 export type * from './playbook.ts';
 export type * from './rich-ui.ts';

@@ -12,10 +12,10 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Orchestrator, WorkKind, Workspace } from '@shephrd/shared';
+import type { Orchestrator, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { closeTab, createTab, getSnapshot, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
-import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
+import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
 import { CloudBridge } from './bridge.ts';
 import { InstaboxProvider } from './instabox.ts';
 import { type CloseBoxOutcome, CloudBoxes, CloudError } from './lifecycle.ts';
@@ -87,6 +87,8 @@ export interface CloudSpawnInput {
   ws: Workspace;
   title: string;
   kind: WorkKind;
+  /** What it ends in; stamped `shephrd_outcome`. Default `pr`. */
+  outcome?: SessionOutcome;
   branch: string;
   base: string;
   repo: string;
@@ -120,6 +122,7 @@ export async function spawnCloud(input: CloudSpawnInput): Promise<CloudSpawned> 
       [PARENT_TOKEN]: input.ws.id,
       [REQUEST_TOKEN]: input.requestId,
       [KIND_TOKEN]: input.kind,
+      [OUTCOME_TOKEN]: input.outcome ?? 'pr',
       [BRANCH_TOKEN]: input.branch,
       [RUNNER_TOKEN]: 'cloud',
       [BOX_TOKEN]: box.id,

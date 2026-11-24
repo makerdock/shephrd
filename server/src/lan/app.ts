@@ -44,7 +44,9 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * path), read one Workspace's "Needs you" feed (the Mac's card; scoped to that Workspace's id, 404 for an unknown one),
  * list and view HTML artifacts (read-only), and read the agents' standups (the Overview page; read-only, each
  * Workspace's cards built from its own facts).
- * Nothing here closes, merges, discards or spawns: the feed's Merge, Dismiss and Answer stay on the Mac.
+ * decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
+ * Nothing here merges, discards or spawns: the feed's Merge, Dismiss and Answer stay on the Mac. (An approved plan or a
+ * finished ops task then closes the way any delivered Session does: reversibly, never with unsaved work.)
  */
 export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/state'),
@@ -61,6 +63,9 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/workspaces/known'),
   route('POST', '/api/workspaces'),
   route('GET', '/api/workspaces/:id/attention'),
+  // A delivered plan/ops/answer card's decision (approve / request changes, done / retry, got it): recorded on its
+  // request and passed to its Session, as a message would be. Nothing merges, discards or force-closes.
+  route('POST', '/api/attention/outcome'),
   route('GET', '/api/standups'),
 ];
 

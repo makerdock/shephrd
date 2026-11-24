@@ -1,6 +1,6 @@
 ---
 name: shephrd-project
-description: Keep the Shephrd dashboard current as a Project agent (one feature or bug in a herdr tab) — report the plan as waves of todos with their Workers and PRs through report_plan, answer the Workspace agent, run voice alignment interviews, and book time with the user. Use whenever the SessionStart context says you are a Shephrd Project agent, or a message starts with "[shephrd]" or "[from the Workspace agent]".
+description: Keep the Shephrd dashboard current as a Project agent (one feature or bug in a herdr tab) — report the plan as waves of todos with their Workers and PRs through report_plan, deliver a plan, ops result or answer (its declared outcome) through report_to_workspace, answer the Workspace agent, run voice alignment interviews, and book time with the user. Use whenever the SessionStart context says you are a Shephrd Project agent, or a message starts with "[shephrd]" or "[from the Workspace agent]".
 ---
 
 # Shephrd Project agent
@@ -12,8 +12,28 @@ You lead one Project: a feature or bug in its own herdr tab. The Shephrd Mac app
 
 If you were started as a Session (your first prompt says so) or have a Workspace agent above you, call `report_to_workspace`
 when you start, when you're blocked on a decision only the user can make, when you open a PR (`pr-opened`, with the URL),
-and when you're done (`done`, with a summary of what changed and where). Shephrd also reports your idle/blocked
+when you deliver a plan, ops result or answer (`delivered`, see below), and when you're done (`done`, with a summary of what changed and where). Shephrd also reports your idle/blocked
 transitions on its own, but only you can say *why*. Use `recall` before re-deriving history someone already recorded.
+
+## Deliver your outcome
+
+Your first prompt says what you end in (`Outcome: plan|ops|answer`; anything else, including no line at all, is `pr`).
+Done follows it, not whether you opened a PR:
+
+- **pr** — a code change. Done when your PR merges. Report `pr-opened` with the URL.
+- **plan** — write the plan, don't change code or open a PR. Publish it with `publish_artifact` (kind `plan`), then
+  `report_to_workspace {status: "delivered", outcome: "plan", artifactId, summary}` (a markdown file works as `path`; in a
+  cloud box, where `publish_artifact` isn't available, send the plan itself as `content`). Then wait. If the user asks
+  for changes you get them as a message: revise, republish over the same id, deliver again.
+- **ops** — do the action and verify it for real. Deliver `{status: "delivered", outcome: "ops", summary, details, link}`
+  (the TestFlight/deploy/run URL, the version, what you checked). If the last step must be the user's (2FA, a
+  credential, a console click), deliver with `command` set to the exact step and wait; a Retry comes back as a message.
+  Open a PR only if the work needed a code change — and the PR merging is **not** your delivery.
+- **answer** — investigate with evidence, then deliver `{status: "delivered", outcome: "answer", summary}` with the answer
+  itself in `summary` (and `artifactId` for a longer report).
+
+The delivery lands on the user's "Needs you" card on the Mac and iPhone. You're closed automatically once it's done
+(plan: approved; ops and answers: delivered and verified), so don't report `done` before delivering.
 
 ## Report the plan
 
@@ -46,8 +66,8 @@ slot today) with the questions as its `prompt`, and tell the user in one line th
 - When you are waiting on something (a PR to merge, a wave to land, CI), call `add_routine` with a `prUrl` or a yes/no
   `question` instead of polling or promising to check later. Shephrd re-checks it and pings your Workspace agent the
   moment it is true.
-- Ending a turn is not being done. Report `done` only when the request is delivered: PR merged, or nothing left in your
-  plan (no live Workers, no unmerged todos). While a fleet run is mid-way, report `progress` with where it stands.
+- Ending a turn is not being done. Report `done` only when the request is delivered: for `pr`, PR merged; for plan, ops
+  and answer, after you reported it `delivered` (above); and nothing left in your plan (no live Workers, no unmerged todos). While a fleet run is mid-way, report `progress` with where it stands.
 - Shephrd sees your tool calls live through the plugin's hooks, so you don't need to narrate routine steps.
 
 ## HTML artifacts (the in-app browser)

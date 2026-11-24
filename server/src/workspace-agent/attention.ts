@@ -1,14 +1,15 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Agent, AgentStatus, AttentionItem, AttentionPr, Orchestrator, ServerEvent } from '@shephrd/shared';
+import type { Agent, AgentStatus, AttentionItem, AttentionPr, OutcomeDecisionKind, Orchestrator, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
 import type { PromptParser } from '../prompts/parse.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import { getRequest, listRequests, requestForSession } from './ledger.ts';
+import { getRequest, listRequests, requestForSession, saveRequest } from './ledger.ts';
 import { asksUser, markDone, phaseOf, showsCards, stillRunning } from './phase.ts';
-import { closeSession, unsaved } from './sessions.ts';
+import { closeSession, sendToSession, unsaved } from './sessions.ts';
+import { applyDecision, autoCloseReason, awaitingUser, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
 import { wasReopened } from './archive.ts';
 import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
 
@@ -19,6 +20,9 @@ import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
  * - `approval`: the Workspace agent is waiting on your answer.
  * - `blocked`: a Project, Session or Worker is blocked (with the parsed question and its options when available).
  * - `pr`: an open PR from a request in the ledger or a Project's plan: title, +/−, checks, author (`gh pr view`).
+ * - `plan` / `ops` / `answer`: a Session delivered its non-PR outcome (`report_to_workspace` `delivered`): the plan to
+ *   approve or send back, the ops step to do or result to check (Done / Retry), the answer to read (Got it). One per
+ *   request, until you decide (`decide`).
  * - `done` (shown as "X is asking you"): a Project ended a turn with a question for you. A turn ending is not the work
  *   being finished, so a plain turn end, or one while `stillRunning`, makes no card: the Workspace agent hears it as a
  *   report. Delivered work shows as its PR card, and a Session whose PRs all merged is closed automatically.
@@ -290,31 +294,45 @@ export class Attention {
    * merged to main — idle for a minute, nothing running, at least one PR, none still open, and every merged one went
    * into the default branch. Closing is reversible (`reopenSession`, the Closed list in the app), and a worktree with
    * anything unsaved stays on disk, so there is nothing to confirm. A tab you reopened is left alone.
+   *
+   * With outcomes (`outcomes.ts` `autoCloseReason`): that rule is the `pr` outcome's. A plan/ops/answer Session closes
+   * on its own delivery instead (plan: once you approve it; ops/answer: once delivered and verified), never because a
+   * supporting PR merged.
    */
   private autoCloseTried = new Set<string>();
+  /** Sessions the Workspace agent was already told can't auto-close (unsaved work), so it hears it once. */
+  private autoCloseRefused = new Set<string>();
   private async autoClose(o: Orchestrator) {
     if (o.needsYou || o.status === 'working' || stillRunning(o) || this.autoCloseTried.has(o.id) || wasReopened(o.id)) return;
     const lead = o.agents.find((a) => a.paneId === o.leadPaneId);
     if (lead && Date.now() - lead.lastActivityAt < AUTO_CLOSE_QUIET_MS) return;
     const prs = await this.prsOf(o);
-    if (!prs.length || prs.some((p) => p.state === 'open' || p.state === 'draft')) return;
-    const merged = prs.filter((p) => p.state === 'merged');
+    const req = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
+    const outcome = outcomeOf(req, o.session?.outcome);
+    // A non-PR Session with no PR and nothing delivered has nothing to decide on: skip the git lookup.
+    if (outcome === 'pr' && !prs.length) return;
     const main = await defaultBranch(this.fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null);
-    if (!merged.length || merged.some((p) => p.base && p.base !== main)) return;
+    // Outcome first: a merged supporting PR never closes a plan/ops/answer Session; only its own delivery does.
+    const reason = autoCloseReason(outcome, req, prs, main);
+    if (!reason) return;
     this.autoCloseTried.add(o.id);
-    const list = merged.map((p) => `#${p.number ?? p.url}`).join(', ');
     try {
       const out = await closeSession(this.fleet, o, {
-        reason: `PR ${list} merged to ${main}`,
+        reason,
         auto: true,
         prs: prs.map((p) => ({ url: p.url, number: p.number, state: p.state })),
       });
       if (!out.closed) {
         this.autoCloseTried.delete(o.id);
+        // A delivered plan/ops/answer Session that can't close (work left in its worktree): say so once.
+        if (outcome !== 'pr' && !this.autoCloseRefused.has(o.id)) {
+          this.autoCloseRefused.add(o.id);
+          this.agents.get(o.workspaceId).report(`"${o.name}" [${o.id}] is done (${reason}) but was not closed: ${out.reason}`);
+        }
         return;
       }
       this.agents.get(o.workspaceId).report(
-        `"${o.name}" [${o.id}] was closed automatically: PR ${list} merged to ${main}.${out.kept.length ? ` Its worktree stays on disk (${out.kept.join(', ')}).` : ''} Reopenable as ${out.closedId}.`,
+        `"${o.name}" [${o.id}] was closed automatically: ${reason}.${out.kept.length ? ` Its worktree stays on disk (${out.kept.join(', ')}).` : ''} Reopenable as ${out.closedId}.`,
       );
       this.fleet.refreshNow?.();
     } catch (err) {
@@ -372,6 +390,33 @@ export class Attention {
     prCache.delete(item.pr.url);
     this.soon();
     return (stdout || stderr).trim();
+  }
+
+  /**
+   * Your call on a delivered plan/ops/answer card (`POST /attention/outcome`): recorded on its request, passed to the
+   * Session when it has something to do (request changes, retry), and told to the Workspace agent. Approve / Done /
+   * Got it make the Session closable (`autoCloseReason`), which the next rebuild does.
+   */
+  async decide(id: string, kind: OutcomeDecisionKind, note: string | null): Promise<{ decision: OutcomeDecisionKind; sentTo: string | null }> {
+    const requestId = id.startsWith('outcome:') ? id.slice('outcome:'.length) : '';
+    const r = requestId ? getRequest(requestId) : null;
+    if (!r || !r.delivery) throw new OutcomeError(404, 'no such delivered outcome');
+    const d = r.delivery;
+    const decision = applyDecision(r, kind, note);
+    saveRequest(r);
+    const oid = d.orchestratorId ?? r.sessions.at(-1)?.orchestratorId ?? null;
+    const o = oid ? this.fleet.orchestrators().find((x) => x.id === oid) : undefined;
+    const prompt = decisionPrompt(d, decision);
+    let sentTo: string | null = null;
+    if (prompt && o) {
+      await sendToSession(o, prompt, null);
+      sentTo = o.id;
+    }
+    const name = o?.name ?? r.sessions.find((x) => x.orchestratorId === oid)?.label ?? r.text;
+    this.agents.get(r.workspaceId).report(decisionReport(name, oid, r.id, d, decision, !!o));
+    this.emit({ type: 'request', request: r });
+    this.soon();
+    return { decision: decision.kind, sentTo };
   }
 
   /**
@@ -440,7 +485,9 @@ export class Attention {
       const phase = new Map<string, ReturnType<typeof phaseOf>>();
       for (const o of ws.orchestrators) {
         if (o.level !== 'project') continue;
-        this.openPr.set(o.id, !!(await this.prFor(o)));
+        // A delivered plan/ops/answer waiting on your call is ready for review like an open PR.
+        const req = o.session?.requestId ? getRequest(o.session.requestId) : null;
+        this.openPr.set(o.id, !!(await this.prFor(o)) || awaitingUser(req));
         const p = phaseOf(o, this.openPr.get(o.id)!);
         if (o.phase !== p) phasesChanged = true;
         o.phase = p;
@@ -534,6 +581,30 @@ export class Attention {
         });
       }
 
+      // Delivered outcomes (plan / ops / answer): one card per request until you decide on it.
+      for (const r of listRequests(ws.id, 40)) {
+        const d = r.delivery;
+        if (!d || !awaitingUser(r) || r.status === 'cancelled') continue;
+        const oid = d.orchestratorId ?? r.sessions.at(-1)?.orchestratorId ?? null;
+        const o = oid ? ws.orchestrators.find((x) => x.id === oid) : undefined;
+        const name = o?.name ?? r.sessions.find((x) => x.orchestratorId === oid)?.label ?? r.text;
+        items.push({
+          id: `outcome:${r.id}`,
+          workspaceId: ws.id,
+          kind: d.outcome,
+          title: deliveryTitle(d, name),
+          summary: d.summary,
+          at: d.deliveredAt,
+          orchestratorId: o?.id ?? null,
+          paneId: o?.leadPaneId ?? null,
+          requestId: r.id,
+          pr: null,
+          options: [],
+          actions: [...decisionsFor(d), ...(o ? (['open'] as const) : []), 'dismiss'],
+          delivery: d,
+        });
+      }
+
       const done = db.prepare(`SELECT json FROM attention_done WHERE workspace_id = ?`).all(ws.id) as { json: string }[];
       for (const row of done) {
         let item = JSON.parse(row.json) as AttentionItem;
@@ -563,7 +634,7 @@ export class Attention {
         items.push(item);
       }
 
-      const order = { approval: 0, blocked: 1, pr: 2, done: 3 } as const;
+      const order = { approval: 0, blocked: 1, plan: 2, ops: 2, pr: 3, answer: 4, done: 5 } as const;
       if (phasesChanged) this.fleet.publishStateSoon();
       const visible = items.filter((i) => !this.dismissed(i)).sort((a, b) => order[a.kind] - order[b.kind] || b.at - a.at);
       const json = JSON.stringify(visible);

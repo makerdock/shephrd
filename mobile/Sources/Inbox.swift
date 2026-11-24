@@ -3,8 +3,9 @@ import SwiftUI
 /// "Needs you" on the phone: the Mac's attention feed (`AttentionItem`, `GET /api/workspaces/:id/attention` plus the
 /// `attention` event) across every project. The bar's first tile (`OverviewTile`) opens the Overview page, whose
 /// "Needs you" section shows the newest and pushes `InboxView` for all of them ("See all"); a project page's
-/// `NeedsYouStrip` opens it filtered to that project. Read-only: Merge, Dismiss and answering a prompt
-/// stay on the Mac (not on the LAN allowlist). Open jumps to the item; Reply opens the project's Chat with the Session
+/// `NeedsYouStrip` opens it filtered to that project. Merge, Dismiss and answering a prompt stay on the Mac (not on the
+/// LAN allowlist); a delivered plan/ops/answer card's decision (Approve / Request changes, Done / Retry, Got it) works
+/// here too (`OutcomeRowDetail`, Outcome.swift). Open jumps to the item; Reply opens the project's Chat with the Session
 /// mentioned, and the Workspace agent passes the answer on.
 
 /// Where the inbox sends a project page: which view, and (in Todo) which Session to scroll to.
@@ -71,7 +72,7 @@ struct InboxView: View {
                     }
                 }
                 if !groups.isEmpty {
-                    Text("Merge, dismiss and answering a prompt stay on your Mac.")
+                    Text("Merge, dismiss and answering a prompt stay on your Mac. Plans, ops results and answers can be decided here.")
                         .font(.footnote).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity)
                 }
@@ -119,20 +120,24 @@ struct InboxRow: View {
                     .font(.caption).foregroundStyle(Theme.text3)
             }
             Text(Self.reason(item, session: session))
-                .font(.subheadline).foregroundStyle(Theme.text)
+                .font(.subheadline.weight(item.delivery == nil ? .regular : .semibold)).foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .padding(.leading, 26)
-            HStack(spacing: 8) {
-                Button("Open", action: onOpen).buttonStyle(CapsuleButtonStyle(filled: true, height: 32))
-                Button("Reply", action: onReply).buttonStyle(CapsuleButtonStyle(filled: false, height: 32))
+            if let d = item.delivery {
+                OutcomeRowDetail(item: item, delivery: d).padding(.leading, 26)
+            } else {
+                HStack(spacing: 8) {
+                    Button("Open", action: onOpen).buttonStyle(CapsuleButtonStyle(filled: true, height: 32))
+                    Button("Reply", action: onReply).buttonStyle(CapsuleButtonStyle(filled: false, height: 32))
+                }
+                .padding(.leading, 26)
             }
-            .padding(.leading, 26)
         }
         .padding(.vertical, 12).padding(.horizontal, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .onTapGesture(perform: onOpen)
-        .accessibilityElement(children: .combine)
+        .onTapGesture { if item.delivery == nil { onOpen() } }
+        .accessibilityElement(children: item.delivery == nil ? .combine : .contain)
         .accessibilityAction(named: "Reply", onReply)
     }
 
@@ -144,7 +149,7 @@ struct InboxRow: View {
         let summary = item.summary.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         switch item.kind {
         case .done: return summary.isEmpty ? title : summary
-        case .pr: return title
+        case .pr, .plan, .ops, .answer: return title
         default: return title.isEmpty ? summary : title
         }
     }
@@ -155,12 +160,19 @@ struct InboxRow: View {
         case .blocked: return "exclamationmark.bubble.fill"
         case .pr: return "arrow.triangle.pull"
         case .done: return "questionmark.bubble.fill"
+        case .plan: return "doc.text.magnifyingglass"
+        case .ops: return "terminal.fill"
+        case .answer: return "text.bubble.fill"
         case .unknown: return "circle.fill"
         }
     }
 
     static func color(_ kind: AttentionKind) -> Color {
-        kind == .pr ? Theme.review : Theme.needs
+        switch kind {
+        case .pr, .plan: return Theme.review
+        case .answer: return Theme.done
+        default: return Theme.needs
+        }
     }
 }
 

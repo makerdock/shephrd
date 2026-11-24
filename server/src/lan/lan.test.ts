@@ -235,9 +235,11 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/workspaces'],
-      'two writes: a message to the Workspace agent, and opening a Workspace on an existing repo',
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces', '/api/attention/outcome'],
+      'three writes: a message to the Workspace agent, opening a Workspace on an existing repo, and a decision on a delivered outcome',
     );
+    assert.ok(isAllowed('POST', '/api/attention/outcome'));
+    assert.ok(!isAllowed('POST', '/api/attention/dismiss'), 'Dismiss stays on the Mac');
     assert.ok(isAllowed('POST', '/api/workspaces'));
     assert.ok(!isAllowed('POST', '/api/workspaces/w1'));
     assert.ok(!isAllowed('POST', '/api/Workspaces'));

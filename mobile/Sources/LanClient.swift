@@ -89,6 +89,13 @@ final class LanClient: @unchecked Sendable {
         try await send([AttentionItem].self, "GET", "api/workspaces/\(workspaceId)/attention")
     }
 
+    /// `POST /api/attention/outcome`: decide on a delivered plan/ops/answer card.
+    func decideOutcome(id: String, decision: OutcomeDecisionKind, note: String?) async throws {
+        var body = ["id": id, "decision": decision.rawValue]
+        if let note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { body["note"] = note }
+        _ = try await send(Ok.self, "POST", "api/attention/outcome", body: body)
+    }
+
     /// `GET /api/standups`: one standup per active agent across every Workspace (the Overview page). The Mac waits at
     /// most ~8 s for regenerations (inside this session's 15 s timeout); the rest arrive as SSE `standups` events.
     func standups() async throws -> [Standup] { try await send([Standup].self, "GET", "api/standups") }

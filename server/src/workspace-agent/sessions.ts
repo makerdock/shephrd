@@ -3,12 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import type { ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionRunner, TabAgentKind, WorkKind, Workspace } from '@shephrd/shared';
+import type { ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
 import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, promptAgent, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
 import { locateOptions } from '../prompts/answer.ts';
-import { BRANCH_TOKEN, KIND_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
+import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
+import { OUTCOME_BRIEF, deliverNote, outcomeFooter } from './outcomes.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { type UnsavedFacts, describeUnsaved, previewFacts, summaryPrompt, withSummary } from '../tabs/close-preview.ts';
 import { getRequest, newRequest, remember, saveRequest } from './ledger.ts';
@@ -32,7 +33,7 @@ import { originDefault, originRepo } from '../cloud/repo.ts';
 
 const run = promisify(execFile);
 
-/** What each Session's first prompt ends with, so it reports back. */
+/** What each Session's first prompt ends with, so it reports back. (The `pr` outcome's footer; `outcomeFooter` in outcomes.ts has every outcome's.) */
 export const REPORTING_FOOTER = [
   '',
   '---',
@@ -54,6 +55,12 @@ export const KIND_BRIEF: Record<WorkKind, string> = {
   bug: 'Type: bug fix. Reproduce the bug first and say how you reproduced it. Find the root cause instead of patching the symptom, fix it, add a regression test where the project has tests, verify the fix, and open a PR titled `fix: …`.',
   feature: 'Type: feature. Restate the goal and acceptance criteria in a line or two, build it in small verified steps, check it end to end, and open a PR titled `feat: …`. If it turns out to be several independent tickets, plan it with fleet-planner and run it with fleet-dispatch.',
 };
+
+/**
+ * The brief a Session starts with: a `pr` Session gets its feature/bug `KIND_BRIEF` (build, verify, open a PR); a
+ * plan/ops/answer Session gets its outcome's own (`OUTCOME_BRIEF`: what to deliver, and that no PR is expected).
+ */
+export const briefFor = (kind: WorkKind, outcome: SessionOutcome = 'pr') => (outcome === 'pr' ? KIND_BRIEF[kind] : OUTCOME_BRIEF[outcome]);
 
 const slugify = (s: string) =>
   s
@@ -121,6 +128,8 @@ export interface Spawned {
   path: string;
   requestId: string;
   kind: WorkKind;
+  /** What it ends in (stamped `shephrd_outcome`, stored on the request). */
+  outcome: SessionOutcome;
   /** False when the repo has no commits yet: the Session shares the primary checkout and won't commit. */
   worktree: boolean;
   /** `cloud`: the Session runs in its own sandbox box (`box`), not on this Mac. */
@@ -145,9 +154,10 @@ const worktreeDir = (ws: Workspace, branch: string) => path.join(config.dataDir,
 
 export async function spawnSession(
   ws: Workspace,
-  opts: { title: string; prompt: string; request: string; kind: WorkKind; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner },
+  opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner },
 ): Promise<Spawned> {
   if (!ws.root) throw new Error(`${ws.name} has no folder`);
+  const outcome = opts.outcome ?? 'pr';
   if (opts.runner === 'cloud') return spawnCloudSession(ws, opts);
   const root = ws.root;
   const existing = opts.requestId ? getRequest(opts.requestId) : null;
@@ -167,7 +177,7 @@ export async function spawnSession(
   try {
     req = existing ?? newRequest(ws.id, opts.request, opts.prompt);
     tab = await createTab(ws.id, cwd, opts.title.slice(0, 48));
-    await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, ...(branch ? { [BRANCH_TOKEN]: branch } : {}) });
+    await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, ...(branch ? { [BRANCH_TOKEN]: branch } : {}) });
     await startWhenShellReady(tab.paneId, kind, freeAgentName(kind, await getSnapshot()));
   } catch (err) {
     // Leave nothing half-made behind: the tab and the new (empty) worktree and branch go, and a new request is cancelled.
@@ -183,9 +193,10 @@ export async function spawnSession(
     throw err;
   }
   if (branch) acceptOwnWorktreeTrust(tab.paneId, cwd);
-  deliverWhenReady(tab.paneId, `${KIND_BRIEF[opts.kind]}\n\n${opts.prompt}${branch ? REPORTING_FOOTER : NO_COMMITS_FOOTER}`);
+  deliverWhenReady(tab.paneId, `${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`);
   req.prompt ??= opts.prompt;
   req.kind = opts.kind;
+  req.outcome = outcome;
   req.status = 'in-progress';
   req.sessions.push({ orchestratorId: tab.tabId, paneId: tab.paneId, label: opts.title });
   saveRequest(req);
@@ -193,9 +204,9 @@ export async function spawnSession(
     kind: 'note',
     ref: req.id,
     workspaceId: ws.id,
-    text: `${opts.kind === 'bug' ? 'Bug' : 'Feature'} Session "${opts.title}" (${branch ?? 'primary checkout, no commits yet'}, ${tab.tabId}) started for request ${req.id}: ${opts.request}`,
+    text: `${opts.kind === 'bug' ? 'Bug' : 'Feature'} Session "${opts.title}" (outcome ${outcome}; ${branch ?? 'primary checkout, no commits yet'}, ${tab.tabId}) started for request ${req.id}: ${opts.request}`,
   });
-  return { orchestratorId: tab.tabId, paneId: tab.paneId, herdrWorkspaceId: ws.id, branch, path: cwd, requestId: req.id, kind: opts.kind, worktree: !!branch, runner: 'local' };
+  return { orchestratorId: tab.tabId, paneId: tab.paneId, herdrWorkspaceId: ws.id, branch, path: cwd, requestId: req.id, kind: opts.kind, outcome, worktree: !!branch, runner: 'local' };
 }
 
 /**
@@ -203,8 +214,9 @@ export async function spawnSession(
  * and Claude Code live in a sandbox box and the tab mirrors it over SSH. Needs a GitHub `origin` (the box clones it) and
  * Claude Code (no other harness runs in the box yet). Caps refuse with a 429 `CloudError`; nothing is left behind.
  */
-async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: string; request: string; kind: WorkKind; requestId?: string; harness?: TabAgentKind }): Promise<Spawned> {
+async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; requestId?: string; harness?: TabAgentKind }): Promise<Spawned> {
   const root = ws.root!;
+  const outcome = opts.outcome ?? 'pr';
   if (opts.harness && opts.harness !== 'claude') throw new Error('A cloud Session runs Claude Code only; drop `harness` or use runner: local.');
   const repo = await originRepo(root);
   if (!repo) throw new Error(`${ws.name} has no GitHub origin remote, so a cloud box has nothing to clone. Use runner: local.`);
@@ -216,7 +228,7 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: s
   const branch = `${opts.kind === 'bug' ? 'fix' : 'feat'}/${slugify(opts.title)}-${req.id.slice(-4).toLowerCase().replace(/[^a-z0-9]/g, '0')}`;
   let out: Awaited<ReturnType<typeof spawnCloud>>;
   try {
-    out = await spawnCloud({ ws, title: opts.title, kind: opts.kind, branch, base, repo, requestId: req.id, brief: `${KIND_BRIEF[opts.kind]}\n\n${opts.prompt}${CLOUD_FOOTER}` });
+    out = await spawnCloud({ ws, title: opts.title, kind: opts.kind, outcome, branch, base, repo, requestId: req.id, brief: `${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
   } catch (err) {
     if (!existing) {
       req.status = 'cancelled';
@@ -226,6 +238,7 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: s
   }
   req.prompt ??= opts.prompt;
   req.kind = opts.kind;
+  req.outcome = outcome;
   req.status = 'in-progress';
   req.sessions.push({ orchestratorId: out.tabId, paneId: out.paneId, label: opts.title });
   saveRequest(req);
@@ -235,8 +248,11 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: s
     workspaceId: ws.id,
     text: `${opts.kind === 'bug' ? 'Bug' : 'Feature'} cloud Session "${opts.title}" (${branch}, box ${out.box}, ${out.tabId}) started for request ${req.id}: ${opts.request}`,
   });
-  return { orchestratorId: out.tabId, paneId: out.paneId, herdrWorkspaceId: ws.id, branch, path: '', requestId: req.id, kind: opts.kind, worktree: false, runner: 'cloud', box: out.box, warning: out.warning };
+  return { orchestratorId: out.tabId, paneId: out.paneId, herdrWorkspaceId: ws.id, branch, path: '', requestId: req.id, kind: opts.kind, outcome, worktree: false, runner: 'cloud', box: out.box, warning: out.warning };
 }
+
+/** A cloud box has no `publish_artifact`: its plan or long report goes inline in the delivery. */
+const CLOUD_DOC_NOTE = '\nIn a cloud box `publish_artifact` is not available: deliver the document itself as Markdown in `content` and Shephrd publishes it.';
 
 /** Route a refined prompt to an existing Session (or any Project of the Workspace) and log it on the request. */
 export async function sendToSession(o: Orchestrator, prompt: string, request: { text: string; requestId?: string } | null): Promise<string | null> {
