@@ -986,10 +986,10 @@ nothing else. An MCP server whose config holds env vars, headers or a query stri
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/api/capabilities` | | `CapabilityInventory` (cached on the config files' mtimes; rebuilt when they change) |
-| GET | `/api/workspaces/:id/capabilities` | | `WorkspaceCapabilities`; 404 an unknown Workspace |
-| PUT | `/api/workspaces/:id/capabilities` | `WorkspaceCapabilityPolicy` | `WorkspaceCapabilities`; 400 a malformed policy, 404 an unknown Workspace. Saved to `<dataDir>/capabilities.json` (mode 0600). Opting a sensitive server in is recorded in the audit log |
-| GET | `/api/agents/:paneId/capabilities` | | `AgentCapabilities` (`paneId` may be `workspace-agent:<workspaceId>`); 404 an unknown agent |
+| GET | `/api/capabilities[?refresh=1]` | | `CapabilityInventory` over every harness, with each open Workspace's root as a project dir (cached on the config files' mtimes; rebuilt when they change, or on `refresh=1`) |
+| GET | `/api/workspaces/:id/capabilities` | | `WorkspaceCapabilities` (the inventory with that Workspace's root as the project dir); 404 an unknown Workspace |
+| PUT | `/api/workspaces/:id/capabilities` | `WorkspaceCapabilityPolicy` | `WorkspaceCapabilities`; 400 a malformed policy, 404 an unknown Workspace. Saved to `<dataDir>/capabilities.json` (mode 0600). Opting a sensitive server in or out is recorded in the audit log, `by` `user` from the Mac or `device:<id>` from a full-scope LAN device |
+| GET | `/api/agents/:paneId/capabilities` | | `AgentCapabilities` (`paneId` may be `workspace-agent:<workspaceId>`): what the agent last reported, else a `source: 'config'` entry resolved now from the inventory and the policy (a Session's lead or a Workspace agent; an OpenCode lead gets an empty one). 404 an unknown agent or a Worker's pane |
 | GET | `/api/capabilities/skills-link` | | `SkillLinkStatus`: the plan, what linking would add now and what it would skip |
 | POST | `/api/capabilities/skills-link` | | `SkillLinkStatus`: makes the `toLink` symlinks and records them in Shephrd's manifest. Never overwrites: a name `~/.agents/skills` already has is skipped |
 | DELETE | `/api/capabilities/skills-link` | | `SkillLinkStatus`: removes only the symlinks in Shephrd's manifest, and only while each still points where Shephrd pointed it |
@@ -1143,6 +1143,7 @@ and reports `tls: false`.
 | GET | `/api/composio` | Composio's connected apps (`ComposioStatus`), read-only: no key. |
 | GET | `/api/composio/toolkits` | Composio's catalog, searched (`ComposioToolkitPage`). Read-only. |
 | POST | `/api/composio/connect` | A sign-in link for one app (`{redirectUrl}`), which the phone opens in Safari. It changes nothing until the user signs in on Composio's page. Disconnecting, the key and the switches stay on the Mac. |
+| GET | `/api/capabilities`, `/api/workspaces/:id/capabilities`, `/api/agents/:paneId/capabilities`, `/api/capabilities/skills-link` | Agent tools, read-only (see "Agent tools"): names only. Changing a policy and linking or unlinking skills need a `full`-scope token or the Mac. |
 
 The eight writes are a message to the Workspace agent, an image for a message (one new file under the data dir, nothing else), a message to a Session's Lead agent (approved by the user for the
 todo list's Session page; scoped to a Session or Project tab's Lead pane), opening a Workspace on a repo that already

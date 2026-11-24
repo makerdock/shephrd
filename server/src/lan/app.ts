@@ -56,6 +56,7 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * Ideas: list, read and start them, attach images, view their images and Markdown, and talk to an idea's planning agent;
  * read and answer the idea checklist's cards, and start its next item.
  * Read and message a Session's own Lead agent (its chat, opened from the todo list), and read a closed one's transcript.
+ * Read the Agent tools (MCP servers and skills: the inventory, a Workspace's policy, one agent's, the skills-link plan); never change them.
  * Answer a Session's hook-captured prompt (`/prompts/:id/answer`: AskUserQuestion or a permission, by id, while it waits).
  * Paste an API key an agent asked for (`/secrets/:id/answer`: by id, while it waits, into the file it already names).
  * Start, read, use, resume (after a dropped socket) and end a voice call with a Workspace's agent (`/calls`, `/calls/:id`,
@@ -133,6 +134,13 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/composio'),
   route('GET', '/api/composio/toolkits'),
   route('POST', '/api/composio/connect'),
+  // Agent tools (capabilities/routes.ts), read-only: the MCP/skill inventory (names only, never a value), a Workspace's
+  // policy, what one agent has, and the skills-link plan. Changing the policy and linking or unlinking skills are not
+  // here: they need a full-scope device (or the Mac).
+  route('GET', '/api/capabilities'),
+  route('GET', '/api/workspaces/:id/capabilities'),
+  route('GET', '/api/agents/:paneId/capabilities'),
+  route('GET', '/api/capabilities/skills-link'),
   // QA media on cards and inline in chat (read-only): only image/video files under the data dir or /tmp/claude-*, and images
   // under the Session worktree and screenshot roots (media.ts).
   route('GET', '/api/media'),
