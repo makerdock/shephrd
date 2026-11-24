@@ -6,11 +6,13 @@ import { config } from '../config.ts';
 import { readPane } from '../herdr/client.ts';
 import { newSession, runPrompt, type AcpxTarget } from '../pa/acpx.ts';
 import { backgroundHarness } from '../pa/settings.ts';
+import { parseScreen } from './screen.ts';
 
 /**
  * Turns the choice a blocked agent's terminal is waiting on (Claude Code's AskUserQuestion, a permission menu,
  * a Codex approval...) into structured options, so the blocked panel can show one button per option instead of
- * raw terminal text. The screen goes to a model through acpx: one named, tool-less session kept warm between
+ * raw terminal text. A screen whose prompt screen.ts recognises (a `❯` menu, a y/n question) is answered from that
+ * straight away, with no model call. Any other screen goes to a model through acpx: one named, tool-less session kept warm between
  * parses (~6 s warm; the first parse also starts the harness, ~30 s). Results are cached per pane by the screen's
  * tail, so polling the endpoint never re-asks the model for a screen it has already read.
  */
@@ -99,6 +101,13 @@ export class PromptParser {
       .digest('hex');
     const hit = this.cache.get(paneId);
     if (hit?.key === key) return hit.result;
+    // A menu or y/n question read off the screen needs no model.
+    const known = parseScreen(screen);
+    if (known.kind !== 'unknown') {
+      const result: PanePrompt = { status: 'ready', prompt: { question: known.question, options: known.options, freeText: known.freeText } };
+      this.cache.set(paneId, { key, result });
+      return result;
+    }
     const entry = { key, result: { status: 'parsing' } as PanePrompt };
     this.cache.set(paneId, entry);
     const run = this.queue.then(async () => {

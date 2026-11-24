@@ -57,6 +57,8 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * read and answer the idea checklist's cards, and start its next item.
  * Read and message a Session's own Lead agent (its chat, opened from the todo list), and read a closed one's transcript.
  * Answer a Session's hook-captured prompt (`/prompts/:id/answer`: AskUserQuestion or a permission, by id, while it waits).
+ * Answer a terminal prompt a stuck agent is waiting on (`/screen-prompts/:id/answer`: a menu option, y/n or a reply, by the
+ * card's prompt id, while that prompt is still on screen).
  * Paste an API key an agent asked for (`/secrets/:id/answer`: by id, while it waits, into the file it already names).
  * Start, read, use, resume (after a dropped socket) and end a voice call with a Workspace's agent (`/calls`, `/calls/:id`,
  * `/calls/:id/tool`, `/calls/:id/resume`, `/calls/:id/end`).
@@ -65,7 +67,7 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * conflicts or checks (`/attention/fix`, reopening a closed one), and dismiss a merged or closed PR's card
  * (`/attention/pr-dismiss`). Snooze a card or bring it back (`/attention/snooze`, `/attention/unsnooze`, and the
  * snoozed list). Nothing else here merges, and nothing discards or spawns: the feed's general Dismiss, and
- * answering a screen-parsed prompt, stay on the Mac. (An approved plan or a finished ops task then closes the way any delivered
+ * raw keys to a pane (`/agents/:paneId/keys`, `/agents/:paneId/prompt/answer`), stay on the Mac. (An approved plan or a finished ops task then closes the way any delivered
  * Session does: reversibly, never with unsaved work.)
  */
 export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
@@ -102,6 +104,10 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // Answer a Session's AskUserQuestion or permission prompt that its hook is holding open (prompts/pending.ts): by id,
   // only while that prompt is still waiting, as option numbers or text. It sends no keys and can't reach any other pane.
   route('POST', '/api/prompts/:id/answer'),
+  // Answer a terminal prompt an agent is stuck on, read off its screen (prompts/stuck.ts): by id, only a prompt Shephrd put
+  // on a card (a Workspace's Lead or Worker, an idea's agent) and only while that exact prompt is still on screen. The
+  // body is an option index or text; the server types that prompt's own answer into that prompt's pane, nothing else.
+  route('POST', '/api/screen-prompts/:id/answer'),
   // Save or cancel an agent's `request_secret` (secrets/requests.ts): by id, only while that request is open, into the env
   // file the request already names (the body has no path). The value is written and never sent back or logged.
   route('POST', '/api/secrets/:id/answer'),

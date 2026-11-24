@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Idea, IdeaItem } from '@shephrd/shared';
+import type { Idea, IdeaItem, ScreenPrompt } from '@shephrd/shared';
 import { IDEA_ITEMS, parseIdeaMd, safeRelative } from './idea-md.ts';
 import { allStoredIdeas, getIdeaNote, getStoredIdea, listIdeaNotes, type IdeaNote, type StoredIdea } from './store.ts';
 
@@ -163,7 +163,7 @@ const mtime = (p: string) => {
 };
 
 /** One idea, from its folder, IDEA.md and stored state. `agentPaneId`: its live planning agent, if any. */
-export function buildIdea(root: string, id: string, stored: StoredIdea | null, agentPaneId: string | null): Idea {
+export function buildIdea(root: string, id: string, stored: StoredIdea | null, agentPaneId: string | null, stuck: ScreenPrompt | null = null): Idea {
   const parsed = parseIdeaMd(readIdeaMd(root), id);
   let updated = Math.max(mtime(path.join(root, 'IDEA.md')), stored?.updatedAt ?? 0);
   const items = IDEA_ITEMS.map((spec): IdeaItem => {
@@ -182,6 +182,8 @@ export function buildIdea(root: string, id: string, stored: StoredIdea | null, a
       progress: s?.progress ?? null,
       paneId: s?.paneId ?? null,
       ...(media.length ? { media } : {}),
+      // Its agent is stuck on a terminal prompt: "Needs you", not "Working".
+      ...(stuck && !p.checked && s?.status === 'working' && s.paneId === stuck.paneId ? { needsYou: true } : {}),
     };
   });
   let created = stored?.createdAt ?? 0;
@@ -201,6 +203,7 @@ export function buildIdea(root: string, id: string, stored: StoredIdea | null, a
     items,
     done: items.filter((i) => i.status === 'done').length,
     agentPaneId,
+    needsYou: stuck,
     ...(stored?.brandOptions ? { brandOptions: stored.brandOptions } : {}),
     brandChoice: stored?.brandChoice ?? null,
     estimate: stored?.estimate ?? null,
@@ -279,6 +282,9 @@ export class IdeasHome extends EventEmitter {
   /** Set by the server once Fleet is up: the idea agents it can see. */
   agentPanes: (() => Map<string, string>) | null = null;
 
+  /** Set by the idea pipeline: the terminal prompt one of an idea's agents is stuck on (`Idea.needsYou`). */
+  stuckOf: ((id: string) => ScreenPrompt | null) | null = null;
+
   /** The ideas folder's real path, or null while it doesn't exist. Throws `IdeaError` when misconfigured. */
   dir(): string | null {
     return resolveIdeasDir(this.opts.dir?.() ?? ideasDirSetting(), this.opts.home ?? os.homedir());
@@ -311,7 +317,7 @@ export class IdeasHome extends EventEmitter {
       const root = ideaRoot(dir, id);
       if (!root) continue;
       try {
-        out.push(buildIdea(root, id, stored.get(id) ?? null, this.agentOf(id, stored.get(id) ?? null, live)));
+        out.push(buildIdea(root, id, stored.get(id) ?? null, this.agentOf(id, stored.get(id) ?? null, live), this.stuckOf?.(id) ?? null));
       } catch (err) {
         console.error(`[ideas] reading ${id} failed:`, (err as Error).message);
       }
@@ -334,7 +340,7 @@ export class IdeasHome extends EventEmitter {
       const note = getIdeaNote(id);
       return graduatedIdea(stored) ?? (note ? noteIdea(note) : null);
     }
-    return buildIdea(root, id, stored, this.agentOf(id, stored, this.panes()));
+    return buildIdea(root, id, stored, this.agentOf(id, stored, this.panes()), this.stuckOf?.(id) ?? null);
   }
 
   /** The idea folder's real path, or null. */
@@ -379,7 +385,7 @@ export class IdeasHome extends EventEmitter {
       } catch {
         // unreadable: the mtime and size above still move when it changes
       }
-      parts.push(`${id}|${mtime(md)}|${size}|${dirs.join(',')}|${paths}|${stored.get(id)?.updatedAt ?? 0}|${live.get(id) ?? ''}`);
+      parts.push(`${id}|${mtime(md)}|${size}|${dirs.join(',')}|${paths}|${stored.get(id)?.updatedAt ?? 0}|${live.get(id) ?? ''}|${this.stuckOf?.(id)?.id ?? ''}`);
     }
     return parts.join('\n');
   }

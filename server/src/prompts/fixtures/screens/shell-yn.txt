@@ -1,0 +1,2 @@
+Migrating 3 tables in ./data/app.db
+Overwrite existing migrations? [y/N]

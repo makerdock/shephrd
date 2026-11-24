@@ -765,6 +765,12 @@ export interface AttentionItem {
   /** A `blocked` card for a hook-captured prompt (id `prompt:<id>`): answer it with `POST /api/prompts/:id/answer`. */
   prompt?: PendingPrompt | null;
   /**
+   * A `blocked` card for an agent stuck on a terminal prompt read off its screen (`ScreenPrompt`): its question and
+   * options, answered with `POST /api/screen-prompts/:id/answer`. On a Workspace's Lead or Worker (id `blocked:<pane>`)
+   * and on an idea's agent (id `stuck:<ideaId>:<prompt id>`, in the Ideas scope).
+   */
+  screenPrompt?: ScreenPrompt | null;
+  /**
    * A `blocked` card for an agent's `request_secret` (id `vault:<id>`): a secure paste field, answered with
    * `POST /api/secrets/:id/answer`. The value goes straight into `target` and never comes back on any wire.
    */
@@ -937,6 +943,63 @@ export interface StandupPr {
   number: number | null;
   state: AttentionPr['state'];
   checks: AttentionPr['checks'];
+}
+
+// ---- Screen prompts: an agent stuck on an interactive terminal prompt, read off its screen -------------------------
+
+/**
+ * A prompt an agent pane is stuck on, read off its visible screen (server/src/prompts/screen.ts) while herdr reports the
+ * agent `blocked`: a TUI menu (a `❯` cursor over options, "Enter to confirm · Esc to cancel"; Claude Code's folder-trust
+ * and permission menus, Codex's trust and hook review), a `(y/n)` question, or, when the screen matches none of those,
+ * `unknown` (the screen's last lines and a reply box). Answered with `POST /api/screen-prompts/:id/answer`: the server
+ * re-reads the screen, refuses if the prompt changed, sends the keys (arrows then Enter, `y`/`n` then Enter, or the text
+ * then Enter), and re-reads it again to say whether the agent moved on. One per stuck prompt: `id` changes when the
+ * prompt on screen does (moving its cursor doesn't), and the card goes when the screen no longer shows it.
+ */
+export interface ScreenPrompt {
+  /** `sp_<12 hex>`: the pane and what the prompt asks (question, options), not where the cursor is. */
+  id: string;
+  paneId: string;
+  kind: 'menu' | 'yesno' | 'unknown';
+  /** What is being asked, in plain words ("Trust this folder so Claude Code can work in it?"); null for `unknown`. */
+  question: string | null;
+  /** The exact thing at stake under the question: a command, a folder, a package. Null when there is none. */
+  detail: string | null;
+  /** In screen order. `key`: the option's own key as shown ("1", "y"), else its 1-based position. */
+  options: { key: string; label: string; description: string | null }[];
+  /** Takes typed text plus Enter (an `unknown` screen); menus and y/n questions take one of their options. */
+  freeText: boolean;
+  /**
+   * Looks destructive or sensitive (deleting, force, `rm`, overwriting, credentials, permission to run commands or to
+   * trust a folder): the apps show `reason`, give no option a default look, and only an explicit tap answers it.
+   * Shephrd never answers one on its own.
+   */
+  destructive: boolean;
+  /** Why it is `destructive` ("Deletes files", "Force-pushes"), else null. */
+  reason: string | null;
+  /** The screen's last non-blank lines (at most 20), as the agent shows them: the card's Details, and all of `unknown`. */
+  screen: string;
+  /** Which agent is asking, as the card names it ("claude-7 · adhd cooking assist"). */
+  agent: string | null;
+  /** When it was first seen, ms. */
+  at: number;
+}
+
+/** `POST /api/screen-prompts/:id/answer`: one of `option` (0-based index into `options`) or `text`. */
+export interface ScreenPromptAnswer {
+  option?: number;
+  text?: string;
+}
+
+/**
+ * The answer was typed. `movedOn`: the screen no longer shows that prompt a moment later (re-read up to a few seconds);
+ * false means the keys went in but the prompt is still there, and `prompt` is what is on screen now (null: nothing).
+ */
+export interface ScreenPromptAnswerResult {
+  ok: true;
+  keys: string[];
+  movedOn: boolean;
+  prompt: ScreenPrompt | null;
 }
 
 // ---- Pending prompts: Claude Code's AskUserQuestion and permission requests, answered from the app ----------------
