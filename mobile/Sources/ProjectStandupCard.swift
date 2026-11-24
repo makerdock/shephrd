@@ -4,9 +4,13 @@ import SwiftUI
 /// name, how many agents it was built from and when it was last active, a "Needs you" capsule when something waits on
 /// you, then the rolled-up summary in four sections — Done since last standup, Doing now, Needs you / blocked (amber),
 /// Next — and its PR pills. Empty sections are left out. Tap opens the project (`MobileStore.open(_:)`).
+/// On the Overview the tap starts a voice call with the project's Workspace agent instead (`CallScreen`, whose Chat
+/// opens the project): `tapHint` says so to VoiceOver.
 struct ProjectStandupCard: View {
     let standup: Standup
     let workspace: Workspace?
+    /// What VoiceOver says the tap does (the project's name is appended).
+    var tapHint = "Opens"
     var onOpen: () -> Void
 
     var body: some View {
@@ -60,7 +64,7 @@ struct ProjectStandupCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens \(name)")
+        .accessibilityHint("\(tapHint) \(name)")
     }
 
     private var name: String { workspace?.displayName ?? standup.workspaceId }

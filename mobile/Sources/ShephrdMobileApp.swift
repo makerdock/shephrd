@@ -27,6 +27,9 @@ struct RootView: View {
         // `-cardFixtures`: the Needs-you deck on `CardFixtures` (no server), for before/after screenshots of the cards.
         if ProcessInfo.processInfo.arguments.contains("-cardFixtures") {
             CardFixturesScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-callFixture") {
+            // `-callFixture`: the call screen on a scripted demo call (no key, no Mac); `-callFixture noKey` the no-key screen.
+            CallFixtureScreen()
         } else {
             home
         }
