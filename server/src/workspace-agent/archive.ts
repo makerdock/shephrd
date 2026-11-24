@@ -58,6 +58,17 @@ export function wasReopened(tabId: string): boolean {
   return !!db.prepare(`SELECT 1 FROM closed_sessions WHERE reopened_as = ?`).get(tabId);
 }
 
+/**
+ * Where a closed tab went: the tab it was reopened as, or its newest closed record if it wasn't reopened. Null for a
+ * tab that was never closed. Needs-you cards follow it (`card-targets.ts`), so a card never names a tab that is gone.
+ */
+export function closedTab(tabId: string): { closedId: string; reopenedAs: string | null } | null {
+  const row = db
+    .prepare(`SELECT id, reopened_as FROM closed_sessions WHERE json_extract(json, '$.orchestratorId') = ? ORDER BY closed_at DESC LIMIT 1`)
+    .get(tabId) as { id: string; reopened_as: string | null } | undefined;
+  return row ? { closedId: row.id, reopenedAs: row.reopened_as } : null;
+}
+
 /** How many archived closed ones each Workspace lists (done ones not yet archived are always listed, up to `OPEN_LIMIT`). */
 const LIST_LIMIT = 25;
 const OPEN_LIMIT = 100;

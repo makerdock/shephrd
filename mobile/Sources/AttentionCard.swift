@@ -92,7 +92,7 @@ struct AttentionCard: View {
             }
             Menu {
                 Button("Reply", systemImage: "arrowshape.turn.up.left", action: reply)
-                Button(item.orchestratorId == nil ? "Open the chat" : "Open its Session", systemImage: "arrow.up.forward.square", action: open)
+                Button(item.closedId != nil ? "Open its transcript" : item.orchestratorId == nil ? "Open the chat" : "Open its Session", systemImage: "arrow.up.forward.square", action: open)
                 if let url = item.pr.flatMap({ URL(string: $0.url) }) {
                     Link(destination: url) { Label("Open the pull request", systemImage: "arrow.triangle.pull") }
                 }

@@ -177,7 +177,8 @@ export function apiRouter(fleet: Fleet) {
       await promptAgent(req.params.paneId, text);
       // A reply to a herdr Workspace agent or a Session can answer a decision it asked (chat-ask.ts).
       const lead = fleet.orchestratorOf(req.params.paneId);
-      if (lead) replyToDecision(fleet, lead.workspaceId, text, req.params.paneId);
+      // Typed into a Session's own Lead (not a herdr Workspace agent tab, not a Worker): any reply answers its decision.
+      if (lead) replyToDecision(fleet, lead.workspaceId, text, req.params.paneId, lead.level === 'project' && lead.leadPaneId === req.params.paneId);
       actedOn(req.params.paneId);
       cloudActed(req.params.paneId);
       res.json({ ok: true });

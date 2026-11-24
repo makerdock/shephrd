@@ -68,6 +68,8 @@ extension AppStore {
     func openOverviewItem(_ item: AttentionItem) {
         if let o = item.orchestratorId, orchestrator(o) != nil {
             jump(to: o)
+        } else if let closedId = item.closedId {
+            openClosedCard(closedId, workspaceId: item.workspaceId)
         } else {
             select(workspace: item.workspaceId)
             tabByWorkspace[item.workspaceId] = .workspaceAgent
