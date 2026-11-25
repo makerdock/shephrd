@@ -6,6 +6,7 @@ import type { HerdrError } from '../herdr/client.ts';
 import { startIdeaChecklist } from './agent.ts';
 import { MAX_DESCRIPTION, MAX_NAME, createIdea, pitchFromDescription } from './create.ts';
 import { IdeaError, ideasDirSetting, ideasHome, noteIdea } from './home.ts';
+import { aiNamer, type IdeaNamer } from './naming.ts';
 import { deleteIdeaNote, getIdeaNote, insertIdeaNote, updateIdeaNote } from './store.ts';
 
 /**
@@ -76,12 +77,12 @@ export function deleteNote(id: string): void {
 }
 
 /**
- * Start a note's checklist: make it a real idea in the ideas folder (its title as the name, its note as the pitch and
+ * Start a note's checklist: make it a real idea in the ideas folder (its title as the name when it is short, else an AI name as for a new idea; its note as the pitch and
  * the brief's description), start its planning agent and the first item (`startIdeaChecklist`, as for a new idea),
  * and drop the note. The result's `idea` has the new id (its folder name). The idea stays when its agent can't start
  * (`agentError`, as `POST /api/ideas`).
  */
-export async function startNote(fleet: Pick<Fleet, 'sync'>, id: string): Promise<NewIdeaResult> {
+export async function startNote(fleet: Pick<Fleet, 'sync'>, id: string, namer: IdeaNamer = aiNamer()): Promise<NewIdeaResult> {
   const n = noteOrFail(id);
   let dir = ideasHome.dir();
   if (!dir) {
@@ -90,7 +91,9 @@ export async function startNote(fleet: Pick<Fleet, 'sync'>, id: string): Promise
     if (!dir) throw new IdeaError(500, 'Could not create the ideas folder');
   }
   const description = n.note ? `${n.title}\n\n${n.note}` : n.title;
-  const made = await createIdea(dir, { description, name: n.title, pitch: n.note ? pitchFromDescription(n.note) : null });
+  // The title is kept as the name only when it is short; a jotted line ("a game that teaches…") is the description, and
+  // the AI names the idea as for a new one (`createIdea` `autoFilledName`).
+  const made = await createIdea(dir, { description, name: n.title, pitch: n.note ? pitchFromDescription(n.note) : null }, [], Date.now(), namer);
   // The note is now the idea: drop it before anything slow, so it is never listed twice.
   deleteIdeaNote(id);
   let agentError: string | null = null;

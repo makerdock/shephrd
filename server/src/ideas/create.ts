@@ -80,6 +80,29 @@ export function pitchFromDescription(description: string): string {
   return one.length > 600 ? `${one.slice(0, 599).replace(/\s+\S*$/, '')}…` : one;
 }
 
+/** Lower case, one space, without a trailing ellipsis or punctuation: for comparing a name with a description. */
+const plainWords = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/(?:…|\.{3}|[.!?,;:])+$/u, '')
+    .trim();
+
+/** Words a typed name can have and still be kept when it is also how the description starts ("Fern Friend: …"). */
+const ECHO_WORDS = 4;
+
+/**
+ * True when `name` is the description echoed back rather than a name someone typed: more than `ECHO_WORDS` words and
+ * the start of the description (case and spacing aside, a trailing "…" allowed). That is a note's title (the whole
+ * jotted line, `notes.ts` `startNote`), or a name an agent or a form filled in from the description. Such a name goes
+ * through the namer like no name at all; a short one ("Fern Friend") is kept even when the description opens with it.
+ */
+export function autoFilledName(name: string, description: string): boolean {
+  const n = plainWords(name);
+  if (!n || n.split(' ').length <= ECHO_WORDS) return false;
+  return plainWords(description).startsWith(n) || plainWords(description.split(/\r?\n/)[0] ?? '') === n;
+}
+
 /** The checked request, or an `IdeaError` (400). */
 export function readNewIdea(body: unknown): { description: string; name: string | null; attachments: unknown } {
   const b = (body ?? {}) as Record<string, unknown>;
@@ -111,7 +134,8 @@ export interface CreatedIdea {
  * (a note idea's note, `notes.ts`). `attachments` are already-checked real paths of
  * uploads (`attachmentPaths`). A name the request gives is kept as it is; without one, `namer` names the idea from the
  * description (`newIdea` passes the AI namer, `naming.ts`; the default is the heuristic) and the folder, IDEA.md and
- * the agent's tab all use that name. Throws `IdeaError`; a half-made folder is removed.
+ * the agent's tab all use that name. A "name" that only echoes the description (`autoFilledName`: a jotted note's
+ * whole line) counts as no name. Throws `IdeaError`; a half-made folder is removed.
  */
 export async function createIdea(
   dir: string,
@@ -120,7 +144,8 @@ export async function createIdea(
   now = Date.now(),
   namer: IdeaNamer = heuristicNamer,
 ): Promise<CreatedIdea> {
-  const named = req.name ? { name: req.name, slug: null } : await namer(req.description);
+  const typed = req.name && !autoFilledName(req.name, req.description) ? req.name : null;
+  const named = typed ? { name: typed, slug: null } : await namer(req.description);
   const name = named.name;
   const base = slugForName(name, named.slug);
   let id = '';
