@@ -24,11 +24,8 @@ final class CommandPaletteTests: XCTestCase {
         }
     }
 
-    private var windows: [NSWindow] = []
-
     override func tearDown() {
-        windows.forEach { $0.orderOut(nil) }
-        windows = []
+        TestWindow.closeAll()
         super.tearDown()
     }
 
@@ -41,15 +38,9 @@ final class CommandPaletteTests: XCTestCase {
         return store
     }
 
-    private func window(_ store: AppStore, key: Bool = true) -> NSWindow {
-        _ = NSApplication.shared
-        NSApp.setActivationPolicy(.accessory)
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled],
-                         backing: .buffered, defer: false)
-        w.isReleasedWhenClosed = false
-        w.contentView = NSHostingView(rootView: Host().environment(store))
-        if key { w.makeKeyAndOrderFront(nil) } else { w.orderFront(nil) }
-        windows.append(w)
+    /// A real window, off screen and transparent (`TestWindow`), so focus can be checked without showing the user anything.
+    private func window(_ store: AppStore, key: Bool = true) -> TestWindow {
+        let w = TestWindow.make(Host().environment(store), size: NSSize(width: 900, height: 700), key: key)
         spin(0.3)
         return w
     }
@@ -97,7 +88,7 @@ final class CommandPaletteTests: XCTestCase {
         let w = window(store, key: false)
         store.showPalette = true
         spin(0.3)
-        w.makeKeyAndOrderFront(nil)
+        TestWindow.show(w, key: true)
         spin()
         XCTAssertNotNil(paletteEditor(w))
     }

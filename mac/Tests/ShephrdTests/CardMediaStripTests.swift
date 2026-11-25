@@ -38,12 +38,10 @@ final class CardMediaStripTests: XCTestCase {
         .frame(width: 340, height: 500)
         .environment(store)
 
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        // Off screen and transparent (`TestWindow`): the scroll routing needs a real window, the user must not see it.
         let host = NSHostingView(rootView: lane)
-        window.contentView = host
-        window.orderFrontRegardless()
-        defer { window.close() }
+        let window = TestWindow.make(host: host, size: NSSize(width: 340, height: 500))
+        defer { TestWindow.closeAll() }
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
 
