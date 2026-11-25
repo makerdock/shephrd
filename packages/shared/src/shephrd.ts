@@ -202,9 +202,10 @@ export type ShephrdEvent =
   /**
    * `items` is the visible list (badges and pushes count it). `snoozed` is the Workspace's snoozed cards, each with
    * `snooze` set, for the "Snoozed (n)" row; absent from older servers. `quiet` names cards that came back because you
-   * unsnoozed them yourself, so no notification is sent for them.
+   * unsnoozed them yourself, so no notification is sent for them. `cleared` is the Workspace's recently auto-dismissed
+   * cards (merged PRs, ended requests), newest first, for the "Cleared (n)" history row; absent from older servers.
    */
-  | { type: 'attention'; workspaceId: string; items: AttentionItem[]; snoozed?: AttentionItem[]; quiet?: string[] }
+  | { type: 'attention'; workspaceId: string; items: AttentionItem[]; snoozed?: AttentionItem[]; quiet?: string[]; cleared?: AttentionCleared[] }
   | { type: 'request'; request: RequestRecord }
   | { type: 'plan'; plan: ProjectPlan }
   | { type: 'meetings'; meetings: Meeting[] }
@@ -333,6 +334,29 @@ export interface AttentionMergeError {
 export interface AttentionSnooze {
   until: number;
   /** When it was snoozed. */
+  at: number;
+}
+
+/**
+ * A card the server took off "Needs you" by itself (`attention_cleared`), kept as history so nothing is lost: its PR
+ * merged (every PR it covers, for a card that covers several), or its request was done or cancelled. Newest first in
+ * the `attention` event's `cleared` and `GET /workspaces/:id/attention/cleared`; kept 7 days, at most 50 per Workspace.
+ */
+export interface AttentionCleared {
+  /** The card's id (`AttentionItem.id`). */
+  id: string;
+  workspaceId: string;
+  kind: AttentionItem['kind'];
+  title: string;
+  /** One short line for the history row: "Merged #155 · auto-dismissed", "Request cancelled · auto-dismissed". */
+  label: string;
+  reason: 'merged' | 'request-done' | 'request-cancelled';
+  /** The merged PRs the card covered (empty for a request that ended). */
+  prs: { url: string; number: number | null; repo: string | null; title: string }[];
+  /** The Session tab the card was about, when it had one (it may be closed now). */
+  orchestratorId: string | null;
+  requestId: string | null;
+  /** When it was cleared. */
   at: number;
 }
 

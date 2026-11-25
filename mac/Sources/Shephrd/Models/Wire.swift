@@ -1489,6 +1489,31 @@ struct AttentionMergeError: Codable, Sendable {
 
 /// A snoozed card (`AttentionSnooze` in packages/shared): hidden from Needs you, badges and pushes until `until`
 /// (epoch ms), or until the thing behind it changes, whichever comes first.
+/// A Needs-you card the server took off by itself and keeps as history (`AttentionCleared`, server cleared.ts): its PR
+/// merged (every PR it covers), or its request was done or cancelled. Listed under "Cleared (n)", newest first.
+struct AttentionCleared: Codable, Hashable, Sendable, Identifiable {
+    struct ClearedPr: Codable, Hashable, Sendable {
+        var url: String
+        var number: Int?
+        var repo: String?
+        var title: String
+    }
+    var id: String
+    var workspaceId: String
+    /// Kept as a string so a kind this build doesn't know still decodes.
+    var kind: String
+    var title: String
+    /// "Merged #155 · auto-dismissed", "Request cancelled · auto-dismissed".
+    var label: String
+    /// `merged`, `request-done` or `request-cancelled`.
+    var reason: String
+    var prs: [ClearedPr]
+    var orchestratorId: String?
+    var requestId: String?
+    /// When it was cleared (epoch ms).
+    var at: Double
+}
+
 struct AttentionSnooze: Codable, Hashable, Sendable {
     var until: Double
     /// When it was snoozed.
@@ -2221,8 +2246,9 @@ enum ServerEvent: Decodable, Sendable {
     case meetings([Meeting])
     case alignment(Alignment)
     case workspaceAgent(WorkspaceAgentState)
-    /// `items` is the visible list; `snoozed` the Workspace's snoozed cards (nil from a server without snooze).
-    case attention(workspaceId: String, items: [AttentionItem], snoozed: [AttentionItem]?)
+    /// `items` is the visible list; `snoozed` the Workspace's snoozed cards (nil from a server without snooze);
+    /// `cleared` the cards the server took off by itself, newest first (nil from a server without it).
+    case attention(workspaceId: String, items: [AttentionItem], snoozed: [AttentionItem]?, cleared: [AttentionCleared]?)
     case request(RequestRecord)
     /// A playbook change was recorded (`workspaceId` nil for the global playbook): the open Playbook sheet re-reads it.
     case playbook(workspaceId: String?)
@@ -2241,7 +2267,7 @@ enum ServerEvent: Decodable, Sendable {
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, request, artifact, standups, notification, ideas, summary }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, cleared, request, artifact, standups, notification, ideas, summary }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -2264,7 +2290,8 @@ enum ServerEvent: Decodable, Sendable {
         case "workspace-agent": self = .workspaceAgent(try c.decode(WorkspaceAgentState.self, forKey: .agent))
         case "attention":
             self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items),
-                              snoozed: c.contains(.snoozed) ? DecodeIssues.list(c, .snoozed) : nil)
+                              snoozed: c.contains(.snoozed) ? DecodeIssues.list(c, .snoozed) : nil,
+                              cleared: c.contains(.cleared) ? DecodeIssues.list(c, .cleared) : nil)
         case "request": self = .request(try c.decode(RequestRecord.self, forKey: .request))
         case "playbook": self = .playbook(workspaceId: try c.decodeIfPresent(String.self, forKey: .workspaceId))
         case "artifact": self = .artifact(try c.decode(Artifact.self, forKey: .artifact))

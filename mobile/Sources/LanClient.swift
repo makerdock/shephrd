@@ -229,6 +229,12 @@ final class LanClient: @unchecked Sendable {
         _ = try await send(Ok.self, "POST", "api/ideas/\(id)/answer", body: answer, timeout: 45)
     }
 
+    /// `GET /api/workspaces/:id/attention/cleared`: the cards that cleared themselves ("Cleared (n)"). Live via SSE
+    /// `attention` `cleared`.
+    func clearedAttention(_ workspaceId: String) async throws -> [AttentionCleared] {
+        try await send([AttentionCleared].self, "GET", "api/workspaces/\(workspaceId)/attention/cleared")
+    }
+
     /// `GET /api/workspaces/:id/attention/snoozed`: that Workspace's snoozed cards ("Snoozed (n)"). Live via SSE `attention` `snoozed`.
     func snoozedAttention(_ workspaceId: String) async throws -> [AttentionItem] {
         try await send([AttentionItem].self, "GET", "api/workspaces/\(workspaceId)/attention/snoozed")

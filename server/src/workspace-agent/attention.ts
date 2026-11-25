@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Agent, AgentStatus, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent } from '@shephrd/shared';
+import type { Agent, AgentStatus, AttentionCleared, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
 import type { PromptParser } from '../prompts/parse.ts';
@@ -26,6 +26,7 @@ import { cacheGithubImages, githubCardImage, githubMediaEvents } from '../media/
 import { artifactDir, getArtifact } from '../artifacts/store.ts';
 import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
 import { CardText, HEADLINE_MAX } from './card-text.ts';
+import { allMerged, clearedEntry, clearedFor, clearsOnMerge, endedRequest, saveCleared } from './cleared.ts';
 import { deleteSnooze, expireSnoozes, getSnooze, saveSnooze, snoozesFor, splitSnoozed, validUntil, wakeSession } from './snooze.ts';
 
 /**
@@ -232,6 +233,12 @@ async function readPr(url: string): Promise<AttentionPr | null> {
  * `gh` is asked anything, and so is every PR URL when the repo is unknown (no GitHub remote). Without a `cwd` there is
  * no Workspace to check against, so nothing is merged.
  */
+/**
+ * Told when the agent's `merge_pr` merges a PR (or finds it merged): `Attention` clears the cards it covered at once,
+ * into the history (cleared.ts), instead of waiting for the next PR-status read. Set by the `Attention` constructor.
+ */
+export const prMerged: { fn: ((pr: AttentionPr) => void) | null } = { fn: null };
+
 export async function mergePr(ref: string, cwd?: string): Promise<{ merged: boolean; url?: string; reason?: string; output?: string }> {
   let url = ref.trim();
   if (!cwd) return { merged: false, reason: 'No Workspace repo to check this PR against; refusing to merge.' };
@@ -250,7 +257,10 @@ export async function mergePr(ref: string, cwd?: string): Promise<{ merged: bool
   prCache.delete(url);
   const pr = await prInfo(url);
   if (!pr) return { merged: false, url, reason: 'gh could not read that PR.' };
-  if (pr.state === 'merged') return { merged: true, url, output: 'already merged' };
+  if (pr.state === 'merged') {
+    prMerged.fn?.(pr);
+    return { merged: true, url, output: 'already merged' };
+  }
   if (pr.state !== 'open') return { merged: false, url, reason: `It is ${pr.state}.` };
   if (pr.checks === 'failing') return { merged: false, url, reason: 'Checks are failing: send the Session to fix them.' };
   if (pr.checks === 'pending') return { merged: false, url, reason: 'Checks are still running: add a routine and merge when green.' };
@@ -259,6 +269,7 @@ export async function mergePr(ref: string, cwd?: string): Promise<{ merged: bool
   try {
     const { stdout, stderr } = await run('gh', ['pr', 'merge', url, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
     prCache.delete(url);
+    prMerged.fn?.({ ...pr, state: 'merged' });
     return { merged: true, url, output: (stdout || stderr).trim() };
   } catch (err) {
     return { merged: false, url, reason: (err as Error).message.slice(0, 400) };
@@ -346,6 +357,8 @@ export class Attention {
     });
     // A PR body image from GitHub was stored: its card can show it now.
     githubMediaEvents.on('stored', () => this.soon());
+    // The agent's `merge_pr` merged a PR: the cards it covered go now, into the history.
+    prMerged.fn = (pr) => void this.applyPr(pr);
     setInterval(() => this.soon(), 60_000);
     // The old `[sweep]` of stuck Sessions is gone: the Session health check (health.ts, a built-in reminder) replaced it.
     this.soon();
@@ -387,10 +400,16 @@ export class Attention {
     this.cardPanes = new Set(all.flatMap((i) => (i.paneId ? [i.paneId] : [])));
     for (const o of this.fleet.orchestrators()) if (all.some((i) => i.orchestratorId === o.id)) this.cardPanes.add(o.leadPaneId);
     const snoozed = this.snoozedItems.get(workspaceId) ?? [];
-    const json = JSON.stringify({ items, snoozed });
+    const cleared = clearedFor(workspaceId);
+    const json = JSON.stringify({ items, snoozed, cleared });
     if (this.last.get(workspaceId) === json) return;
     this.last.set(workspaceId, json);
-    this.emit({ type: 'attention', workspaceId, items, snoozed, ...(quiet.length ? { quiet } : {}) });
+    this.emit({ type: 'attention', workspaceId, items, snoozed, cleared, ...(quiet.length ? { quiet } : {}) });
+  }
+
+  /** A Workspace's auto-dismissed cards, newest first (`GET /workspaces/:id/attention/cleared`, cleared.ts). */
+  listCleared(workspaceId: string): AttentionCleared[] {
+    return clearedFor(workspaceId);
   }
 
   /** A Workspace's snoozed cards (`GET /workspaces/:id/attention/snoozed`), retargeted like the list. */
@@ -600,21 +619,67 @@ export class Attention {
     for (const list of this.items.values()) {
       const item = list.find((i) => i.id === id);
       if (!item) continue;
-      db.prepare(`INSERT OR REPLACE INTO attention_dismissed (id, fingerprint, at) VALUES (?, ?, ?)`).run(id, this.fingerprint(item), Date.now());
-      if (item.kind === 'done') db.prepare(`DELETE FROM attention_done WHERE id = ?`).run(id);
-      db.prepare(`DELETE FROM attention_settled WHERE id = ?`).run(id);
-      deleteSnooze(id);
-      // Gone from the list now, not on the next rebuild (which may wait on `gh`).
-      const ws = [...this.items.entries()].find(([, l]) => l.includes(item))?.[0];
-      if (ws) {
-        const next = this.items.get(ws)!.filter((i) => i.id !== id);
-        this.items.set(ws, next);
-        this.publish(ws, next);
-      }
+      this.drop(item);
       this.soon();
       return true;
     }
     return false;
+  }
+
+  /** Record a card as dismissed (it stays gone while it is the same thing) and take it off its list now. */
+  private drop(item: AttentionItem) {
+    const id = item.id;
+    db.prepare(`INSERT OR REPLACE INTO attention_dismissed (id, fingerprint, at) VALUES (?, ?, ?)`).run(id, this.fingerprint(item), Date.now());
+    if (item.kind === 'done') db.prepare(`DELETE FROM attention_done WHERE id = ?`).run(id);
+    db.prepare(`DELETE FROM attention_settled WHERE id = ?`).run(id);
+    deleteSnooze(id);
+    // Gone from the list now, not on the next rebuild (which may wait on `gh`).
+    const ws = [...this.items.entries()].find(([, l]) => l.some((i) => i.id === id))?.[0] ?? item.workspaceId;
+    const next = (this.items.get(ws) ?? []).filter((i) => i.id !== id);
+    this.items.set(ws, next);
+    this.publish(ws, next);
+  }
+
+  /**
+   * Take a card off "Needs you" by itself and keep it in the history (cleared.ts): its PRs merged, or its request
+   * ended. Pushed at once, so the apps drop it live. A card already dismissed is left alone (no second history entry).
+   */
+  private autoClear(item: AttentionItem, reason: AttentionCleared['reason'], prs: AttentionPr[]) {
+    if (this.dismissed(item)) {
+      db.prepare(`DELETE FROM attention_settled WHERE id = ?`).run(item.id);
+      return;
+    }
+    saveCleared(clearedEntry(item, reason, prs));
+    this.drop(item);
+  }
+
+  /** Every in-repo PR a card covers: a chat card's named PRs, a Session's linked PRs, else just its own. */
+  private async coveredPrs(item: AttentionItem): Promise<string[]> {
+    if (!item.pr) return [];
+    let urls: string[] = [];
+    if (item.chat) {
+      const root = this.fleet.state.workspaces.find((w) => w.id === item.workspaceId)?.root ?? null;
+      const scope = await workspaceRepos(root);
+      urls = prRefUrls(item.chat.refs).filter((u) => prInScope(u, scope));
+    } else if (item.kind === 'done' && item.orchestratorId) {
+      const o = this.fleet.orchestrators().find((x) => x.id === item.orchestratorId);
+      if (o) urls = await this.prUrls(o);
+    }
+    return [...new Set([item.pr.url, ...urls])];
+  }
+
+  /**
+   * A card whose PR (`merged`) just read as merged: cleared into the history when every PR it covers is merged (true).
+   * Otherwise it stays (false), and the next rebuild gives it its next open PR.
+   */
+  private async clearIfMerged(item: AttentionItem, merged: AttentionPr): Promise<boolean> {
+    if (!clearsOnMerge(item) || merged.state !== 'merged') return false;
+    const urls = await this.coveredPrs({ ...item, pr: merged });
+    const read = new Map<string, AttentionPr | null>([[merged.url, merged]]);
+    for (const u of urls) if (!read.has(u)) read.set(u, await prInfo(u));
+    if (!allMerged(urls, (u) => read.get(u) ?? null)) return false;
+    this.autoClear(item, 'merged', urls.map((u) => read.get(u)!));
+    return true;
   }
 
   /**
@@ -635,7 +700,7 @@ export class Attention {
     const scope = await workspaceRepos(root);
     if (!prInScope(prUrl, scope)) throw new MergeError("Can't merge: that PR isn't in this Workspace's repo.", foreignReason(prUrl, scope), item);
     const pr = await prInfo(prUrl, 0);
-    if (pr) this.applyPr(pr);
+    if (pr) await this.applyPr(pr);
     if (!pr) throw new MergeError(friendlyMergeError(null, ''), 'gh could not read that PR.', this.find(id));
     if (pr.state === 'merged') {
       this.resolveMerged(item, pr);
@@ -651,7 +716,7 @@ export class Attention {
       const e = err as Error & { stderr?: string };
       const raw = `${e.stderr || ''}\n${e.message}`.trim();
       const fresh = await prInfo(prUrl, 0);
-      if (fresh) this.applyPr(fresh);
+      if (fresh) await this.applyPr(fresh);
       if (fresh?.state === 'merged') {
         this.resolveMerged(item, fresh);
         return 'already merged';
@@ -660,6 +725,8 @@ export class Attention {
     }
     this.mergedHere.add(prUrl);
     prCache.delete(prUrl);
+    // Every card that carried it goes now, into the history (a card covering other open PRs stays with the next one).
+    await this.applyPr({ ...pr, state: 'merged' });
     this.resolveMerged(item, pr);
     return (out.stdout || out.stderr).trim();
   }
@@ -689,28 +756,37 @@ export class Attention {
     const scope = await workspaceRepos(root);
     if (!prInScope(item.pr.url, scope)) throw new OutcomeError(403, foreignReason(item.pr.url, scope));
     const pr = await prInfo(item.pr.url, maxAgeMs);
-    if (pr) this.applyPr(pr);
-    return this.find(id) ?? item;
+    if (pr) await this.applyPr(pr);
+    // Cleared because it merged: answer with the merged card, which the apps drop (the push already did).
+    return this.find(id) ?? (pr ? gateMerge({ ...item, pr, actions: [...item.actions] }) : item);
   }
 
   /**
    * Put a fresh read of a PR on every card that carries it, and push the lists that changed. A card whose PR just
    * merged or closed (and wasn't merged from a card here) is kept as a "✓ Merged" / "Closed" card until dismissed.
+   * Merged: a PR card, a Session's question or a chat card is cleared instead, into the history, once every PR it
+   * covers is merged (cleared.ts); one with another open PR gets it on the rebuild this starts. Only a closed PR (or a
+   * live prompt's card) is still kept.
    */
-  private applyPr(pr: AttentionPr) {
+  private async applyPr(pr: AttentionPr) {
+    const merged: AttentionItem[] = [];
     for (const [wsId, list] of this.items) {
       let changed = false;
       const next = list.map((i) => {
         if (i.pr?.url !== pr.url || JSON.stringify({ ...i.pr, readAt: 0 }) === JSON.stringify({ ...pr, readAt: 0 })) return i;
         changed = true;
         const updated = gateMerge({ ...i, pr, actions: [...i.actions] });
-        if (settled(pr) && !settled(i.pr)) this.settle(updated);
+        if (pr.state === 'merged' && clearsOnMerge(updated)) merged.push(updated);
+        else if (settled(pr) && !settled(i.pr)) this.settle(updated);
         return updated;
       });
       if (!changed) continue;
       this.items.set(wsId, next);
       this.publish(wsId, next);
     }
+    let rebuild = false;
+    for (const item of merged) if (!(await this.clearIfMerged(item, pr))) rebuild = true;
+    if (rebuild) this.soon();
   }
 
   /** Keep a card whose PR merged or closed elsewhere, so it can say so and be dismissed (`attention_settled`). */
@@ -958,7 +1034,7 @@ export class Attention {
     let phasesChanged = false;
     const targets = this.targets(ws.id);
     {
-      const items: AttentionItem[] = [];
+      let items: AttentionItem[] = [];
       // Phase first: it decides which of a Project's cards belong here at all.
       const phase = new Map<string, ReturnType<typeof phaseOf>>();
       for (const o of ws.orchestrators) {
@@ -1162,21 +1238,44 @@ export class Attention {
         items.push(item);
       }
 
+      // Cards cleared into the history during this build (cleared.ts): left out of the list it publishes.
+      const clearedNow = new Set<string>();
       // A card whose PR merged or closed since the last build (outside a card's Merge) stays as "✓ Merged" / "Closed".
+      // Merged: it is cleared instead, once every PR it covers is merged (else the live card carries the next one).
       for (const p of this.items.get(ws.id) ?? []) {
         if (!p.pr || settled(p.pr) || items.some((i) => i.id === p.id && i.pr?.url === p.pr!.url)) continue;
         const fresh = await prInfo(p.pr.url);
-        if (fresh && settled(fresh)) this.settle(gateMerge({ ...p, pr: fresh, actions: [...p.actions] }));
+        if (fresh?.state === 'merged' && clearsOnMerge(p)) {
+          if (await this.clearIfMerged(p, fresh)) clearedNow.add(p.id);
+        } else if (fresh && settled(fresh)) this.settle(gateMerge({ ...p, pr: fresh, actions: [...p.actions] }));
       }
       db.prepare(`DELETE FROM attention_settled WHERE workspace_id = ? AND at < ?`).run(ws.id, Date.now() - SETTLED_TTL_MS);
       for (const row of db.prepare(`SELECT json FROM attention_settled WHERE workspace_id = ?`).all(ws.id) as { json: string }[]) {
         const kept = JSON.parse(row.json) as AttentionItem;
+        // A "✓ Merged" card kept before merged cards cleared themselves: it goes now, into the history.
+        if (kept.pr?.state === 'merged' && clearsOnMerge(kept)) {
+          if (await this.clearIfMerged(kept, kept.pr)) clearedNow.add(kept.id);
+          else db.prepare(`DELETE FROM attention_settled WHERE id = ?`).run(kept.id);
+          continue;
+        }
         const at = items.findIndex((i) => i.id === kept.id);
         // The live card wins while it still has a PR (a reopened PR, a new question); else the kept one takes its place.
         if (at >= 0 && items[at]!.pr) continue;
         if (at >= 0) items.splice(at, 1, kept);
         else items.push(kept);
       }
+
+      // A question card whose request is done or cancelled, and a card whose PRs are all merged (a chat card naming only
+      // merged PRs): cleared into the history rather than left for you to dismiss.
+      for (const item of items) {
+        if (clearedNow.has(item.id) || this.dismissed(item)) continue;
+        const ended = endedRequest(item, item.requestId ? getRequest(item.requestId) : null);
+        if (ended) {
+          this.autoClear(item, ended, []);
+          clearedNow.add(item.id);
+        } else if (item.pr?.state === 'merged' && (await this.clearIfMerged(item, item.pr))) clearedNow.add(item.id);
+      }
+      if (clearedNow.size) items = items.filter((i) => !clearedNow.has(i.id));
 
       for (const item of items) {
         // Every card with a PR: Merge when it can be merged, else the reason (merge-gate.ts).

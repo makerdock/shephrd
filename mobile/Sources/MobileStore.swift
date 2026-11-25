@@ -55,6 +55,9 @@ final class MobileStore {
     private(set) var attention: [String: [AttentionItem]] = [:]
     /// Snoozed cards by Workspace id (SSE `attention` `snoozed`, `GET …/attention/snoozed`), soonest to wake first.
     private(set) var snoozed: [String: [AttentionItem]] = [:]
+    /// Cards the server cleared by itself (merged PRs, ended requests) by Workspace id, newest first (SSE `attention`
+    /// `cleared`, `GET …/attention/cleared`): the "Cleared (n)" history (ClearedViews.swift).
+    private(set) var cleared: [String: [AttentionCleared]] = [:]
     @ObservationIgnored private var loadingAttention = Set<String>()
     /// Where the inbox asked to go: the project page switches to `mode` and the Todo list scrolls to the Session. Cleared
     /// by whichever view acts on it.
@@ -203,6 +206,7 @@ final class MobileStore {
         decisionPicks = [:]
         attention = [:]
         snoozed = [:]
+        cleared = [:]
         loadingAttention = []
         standups = [:]
         loadingStandups = false
@@ -320,9 +324,10 @@ final class MobileStore {
         case .statePatch(let patches, let updatedAt):
             // Only the changed fields of the Workspaces that changed (the Mac's `state-patch`); a whole state comes first.
             if let current = state { setState(current.applying(patches, updatedAt: updatedAt)) }
-        case .attention(let workspaceId, let items, let snoozedItems):
+        case .attention(let workspaceId, let items, let snoozedItems, let clearedItems):
             attention[workspaceId] = items
             if let snoozedItems { snoozed[workspaceId] = snoozedItems }
+            if let clearedItems { cleared[workspaceId] = clearedItems }
         case .standups(let workspaceId, let list):
             standups[workspaceId] = list.first
         case .slackSummary(let summary):
@@ -433,8 +438,16 @@ final class MobileStore {
                 self?.loadingAttention.remove(id)
                 if let items { self?.attention[id] = items }
                 if let s = try? await client.snoozedAttention(id), self?.isCurrent(client) == true { self?.snoozed[id] = s }
+                if let c = try? await client.clearedAttention(id), self?.isCurrent(client) == true { self?.cleared[id] = c }
             }
         }
+    }
+
+    /// Cleared cards of open Workspaces, newest first (`workspaceId` narrows it to one).
+    func clearedItems(_ workspaceId: String? = nil) -> [AttentionCleared] {
+        workspaces.filter { workspaceId == nil || $0.id == workspaceId }
+            .flatMap { cleared[$0.id] ?? [] }
+            .sorted { $0.at > $1.at }
     }
 
     /// Snoozed cards of open Workspaces, soonest to wake first (`workspaceId` narrows it to one).

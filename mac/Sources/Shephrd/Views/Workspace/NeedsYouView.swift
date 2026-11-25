@@ -23,6 +23,8 @@ struct NeedsYouView: View {
             // Snoozed cards (SnoozeViews.swift): a collapsed row under the stack. Not for the idea cards: the server
             // snoozes only a Workspace's cards.
             if workspaceId != IdeaCards.scope { SnoozedRow(workspaceId: workspaceId) }
+            // Cards that cleared themselves (ClearedViews.swift): merged PRs, ended requests. History, nothing to do.
+            if workspaceId != IdeaCards.scope { ClearedRow(workspaceId: workspaceId) }
         }
     }
 

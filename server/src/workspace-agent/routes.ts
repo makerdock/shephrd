@@ -266,6 +266,14 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     res.json(attention.listSnoozed(w.id));
   });
 
+  // Cards cleared by themselves (cleared.ts): merged PRs and ended requests, the "Cleared (n)" history row. Live through
+  // SSE `attention` `cleared`. Read-only; also on the LAN.
+  r.get('/workspaces/:id/attention/cleared', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    res.json(attention.listCleared(w.id));
+  });
+
   // Snooze a card until `until` (epoch ms): gone from the list, badges and pushes until then or until it changes.
   r.post('/attention/snooze', (req, res) => {
     try {
