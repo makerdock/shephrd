@@ -296,6 +296,12 @@ struct ChatMediaThumb: View {
         .task(id: media.src) {
             guard image == nil, !missing else { return }
             image = await ChatMediaCache.shared.image(media, maxPixel: maxPixel, api: api)
+            // A dropped connection or a busy server is tried once more before the "no longer available" line.
+            if image == nil {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
+                image = await ChatMediaCache.shared.image(media, maxPixel: maxPixel, api: api)
+            }
             missing = image == nil
         }
     }
@@ -309,7 +315,8 @@ struct MissingMediaChip: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "photo").font(.system(size: 11))
-            Text("Image no longer available").font(Theme.font(11.5))
+            // One line, even in a card's narrow column: the file name gives way (truncates) first.
+            Text("Image no longer available").font(Theme.font(11.5)).lineLimit(1).layoutPriority(1)
             Text(media.fileName).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint.opacity(0.8))
                 .lineLimit(1).truncationMode(.middle)
         }

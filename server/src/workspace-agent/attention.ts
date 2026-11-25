@@ -22,6 +22,7 @@ import { closedForGood, retarget, type TargetSources } from './card-targets.ts';
 import { learnDecision, learnOutcome } from '../memory/learn.ts';
 import { artifactMedia, mergeMedia, prBodyMedia, type PrMedia } from '../media/media.ts';
 import { cardPrMedia, persistCardMedia } from '../media/chat-media.ts';
+import { cacheGithubImages, githubCardImage, githubMediaEvents } from '../media/github-media.ts';
 import { artifactDir, getArtifact } from '../artifacts/store.ts';
 import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
 import { CardText, HEADLINE_MAX } from './card-text.ts';
@@ -178,7 +179,7 @@ export async function prInfo(url: string, maxAgeMs = PR_TTL_MS): Promise<Attenti
 async function readPr(url: string): Promise<AttentionPr | null> {
   let pr: AttentionPr | null = null;
   try {
-    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,headRepository,headRepositoryOwner,baseRefName,headRefName,updatedAt,body'], {
+    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,headRepository,headRepositoryOwner,baseRefName,headRefName,headRefOid,mergeCommit,updatedAt,body'], {
       timeout: 15_000,
       env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' },
     });
@@ -209,7 +210,13 @@ async function readPr(url: string): Promise<AttentionPr | null> {
       checkCounts: checks.length ? { passing: checks.length - failingCount - pendingCount, failing: failingCount, pending: pendingCount } : null,
       updatedAt: j.updatedAt ? Date.parse(j.updatedAt) || null : null,
     };
-    prMediaCache.set(url, prBodyMedia(typeof j.body === 'string' ? j.body : '', pr.repo, pr.head ?? null));
+    // Repo files are read at the merge commit once merged (the branch may be deleted), else at the head commit.
+    const ref = (typeof j.mergeCommit?.oid === 'string' && j.mergeCommit.oid) || (typeof j.headRefOid === 'string' && j.headRefOid) || pr.head || null;
+    const media = prBodyMedia(typeof j.body === 'string' ? j.body : '', pr.repo, pr.head ?? null, ref);
+    prMediaCache.set(url, media);
+    // A private repo's images don't load in the apps without a token: fetch them here with the user's GitHub login and
+    // store them (github-media.ts). The cards rebuild when one lands (`githubMediaEvents`).
+    void cacheGithubImages(media);
   } catch {
     pr = null;
   }
@@ -337,6 +344,8 @@ export class Attention {
     stuckPrompts.onChange((pane) => {
       if (this.stuckShown.has(pane)) this.soon();
     });
+    // A PR body image from GitHub was stored: its card can show it now.
+    githubMediaEvents.on('stored', () => this.soon());
     setInterval(() => this.soon(), 60_000);
     // The old `[sweep]` of stuck Sessions is gone: the Session health check (health.ts, a built-in reminder) replaced it.
     this.soon();
@@ -885,7 +894,8 @@ export class Attention {
   /**
    * A card's QA media: what its Session reported (`RequestRecord.media`, the delivery's), the images in its delivered
    * artifact, and the images and videos in its PR's body. A PR image that is a path in the repo is taken from the
-   * Session's worktree when it is there (a private repo's raw URL wouldn't load), else from raw.githubusercontent.
+   * Session's worktree when it is there (a private repo's raw URL wouldn't load), else from the copy fetched from GitHub
+   * with the user's login (`githubCardImage`, github-media.ts), else the raw.githubusercontent URL as it is.
    * Every local image goes through the chat images' store (`persistCardMedia` / `cardPrMedia`, chat-media.ts): stored
    * on first sight, so the card keeps it after the Session's worktree or scratchpad is gone, like the chat does.
    */
@@ -895,10 +905,10 @@ export class Attention {
     const a = artifactId ? getArtifact(artifactId) : null;
     const o = item.orchestratorId ? orchestrators.find((x) => x.id === item.orchestratorId) : undefined;
     const worktree = o?.session?.path ?? null;
-    const fromPr = item.pr ? prMedia(item.pr.url).map((m) => cardPrMedia(m, worktree)) : [];
+    const fromPr = item.pr ? prMedia(item.pr.url).map((m) => githubCardImage(cardPrMedia(m, worktree))) : [];
     const found = mergeMedia([req?.media, item.delivery?.media ?? req?.delivery?.media, a ? artifactMedia(a, artifactDir(a)) : null, fromPr]);
     // A kept card (✓ Merged, its Session gone) may have nothing to read again: what it carried is stored the same way.
-    return mergeMedia([persistCardMedia(found.length ? found : (item.media ?? []))]);
+    return mergeMedia([persistCardMedia(found.length ? found : (item.media ?? [])).map(githubCardImage)]);
   }
 
   /** Fill in the message a chat card links back to, when the transcript has it. */

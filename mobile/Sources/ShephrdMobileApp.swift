@@ -60,7 +60,8 @@ struct RootView: View {
 
 #if DEBUG
 /// The three wordy fixture cards (`CardFixtures`, shared with the Mac), one per page, in the real deck.
-/// `-cardFixtures` alone shows the ops card; `-cardFixture pr` / `decision` / `media` (the ops card with screenshots) / `stuck-trust` / `stuck-permission` / `stuck-unknown` picks another; `-cardRaw` leaves out the
+/// `-cardFixtures` alone shows the ops card; `-cardFixture pr` / `decision` / `media` (the ops card with screenshots) / `stuck-trust` / `stuck-permission` / `stuck-unknown` picks another
+/// (`pr-media -cardMediaJSON <file>`: the PR card with a server-produced media list, CardMediaFixtures.swift); `-cardRaw` leaves out the
 /// server's short text. Live PR status: `pr-merged` (merged elsewhere: ✓ Merged + Dismiss) and `pr-conflicts` (a Merge
 /// the server refused: the plain line, then Fix conflicts).
 struct CardFixturesScreen: View {
@@ -71,7 +72,7 @@ struct CardFixturesScreen: View {
         // With the server's short text (headline, check), unless `-cardRaw`: the cards as an older server sent them.
         let items = CardFixtures.items(shortText: !args.contains("-cardRaw"))
         let pick = args.firstIndex(of: "-cardFixture").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "ops"
-        let index = ["ops": 0, "media": 0, "pr": 1, "pr-merged": 1, "pr-conflicts": 1, "decision": 2][pick] ?? 0
+        let index = ["ops": 0, "media": 0, "pr": 1, "pr-media": 1, "pr-merged": 1, "pr-conflicts": 1, "decision": 2][pick] ?? 0
         // `stuck-trust` / `stuck-permission` / `stuck-unknown`: an agent stuck on a terminal prompt (`CardFixtures.stuck`).
         let stuck = ["stuck-trust": 0, "stuck-permission": 1, "stuck-unknown": 2][pick].map { CardFixtures.stuck()[$0] }
         var item = stuck ?? items[index]
@@ -79,6 +80,10 @@ struct CardFixturesScreen: View {
             // QA screenshots on the card (CardMediaFixtures.swift): three stored copies and one that is gone.
             item.media = CardMediaFixtures.media()
             CardMediaFixtures.seed()
+        }
+        if pick == "pr-media", let json = args.firstIndex(of: "-cardMediaJSON").flatMap({ $0 + 1 < args.count ? args[$0 + 1] : nil }) {
+            // The PR card with the media a server produced for a real PR (CardMediaFixtures.media(json:)).
+            item.media = CardMediaFixtures.media(json: json)
         }
         if pick == "pr-merged" {
             item.pr?.state = "merged"

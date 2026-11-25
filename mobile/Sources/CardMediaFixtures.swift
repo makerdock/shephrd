@@ -29,6 +29,20 @@ enum CardMediaFixtures {
         }
     }
 
+    /// `-cardFixture pr-media -cardMediaJSON <file>`: a card's media as the server produced it (an `[AttentionMedia]`
+    /// JSON, e.g. a merged private-repo PR's images stored by github-media.ts), each stored copy read from its path on
+    /// this disk (the simulator shares the Mac's) into the image cache, as the Mac's `/api/media` would serve it.
+    @MainActor static func media(json path: String) -> [AttentionMedia] {
+        guard let data = FileManager.default.contents(atPath: path),
+              let list = try? JSONDecoder().decode([AttentionMedia].self, from: data) else { return [] }
+        for m in list where !m.isVideo {
+            guard let stored = URLComponents(string: m.url)?.queryItems?.first(where: { $0.name == "path" })?.value,
+                  let image = UIImage(contentsOfFile: stored) else { continue }
+            ChatMediaCache.shared.seed(image, for: ChatMedia(attention: m))
+        }
+        return list
+    }
+
     /// A phone-shaped demo screen: a coloured header, a title and a few placeholder rows.
     static func draw(_ title: String, hue: CGFloat) -> UIImage {
         let size = CGSize(width: 390, height: 844)

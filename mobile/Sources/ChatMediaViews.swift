@@ -149,6 +149,12 @@ struct MediaTile: View {
             if image == nil { image = ChatMediaCache.shared.cached(media, maxPixel: maxPixel) }
             guard image == nil else { return }
             image = await ChatMediaCache.shared.image(media, maxPixel: maxPixel, store: store)
+            // A dropped connection or a busy Mac is tried once more before the "no longer available" line.
+            if image == nil {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
+                image = await ChatMediaCache.shared.image(media, maxPixel: maxPixel, store: store)
+            }
             failed = image == nil
         }
     }

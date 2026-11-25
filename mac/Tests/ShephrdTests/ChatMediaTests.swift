@@ -213,6 +213,16 @@ final class ChatMediaViewerTests: XCTestCase {
         XCTAssertFalse(ChatMedia(src: "/Users/me/x.png", alt: "", kind: .image).isServed)
     }
 
+    func testStoredGithubImageIsCaptionedByItsFileName() {
+        // A private repo's PR image the server fetched and stored (github-media.ts): `from` is the GitHub URL.
+        let from = "https://raw.githubusercontent.com/acme/app/8e2e0e5/docs/screens/calling/mac%20you-speaking.png"
+        let url = "/api/media?path=%2FUsers%2Fme%2F.shephrd%2Fmedia%2Fd66e.png&from=" + from.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        let m = ChatMedia(attention: AttentionMedia(kind: "image", url: url, caption: nil))
+        XCTAssertEqual(m.localPath, "/Users/me/.shephrd/media/d66e.png")
+        XCTAssertEqual(m.fileName, "mac you-speaking.png")
+        XCTAssertEqual(m.caption, "mac you-speaking.png", "not the URL mangled as a path")
+    }
+
     func testCardMediaListIsDedupedInOrder() {
         let a = AttentionMedia(kind: "image", url: "/api/media?path=%2Fa.png", caption: "A")
         let b = AttentionMedia(kind: "image", url: "https://example.com/b.png", caption: "B")
