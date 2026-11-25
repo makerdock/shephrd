@@ -419,7 +419,7 @@ compiled into the iPhone app). Code: `server/src/ideas/`.
 | POST | `/ideas/notes` `NewIdeaNoteRequest` `{title, note?}` | Jots a note idea → `Idea` (`stage: "note"`). The title's first line is the title (≤ 120 characters), any further lines go before the note (≤ 20 000). 400 for no title or a non-string field. No folder, no agent. Also on the LAN. |
 | PATCH | `/ideas/:id` `UpdateIdeaNoteRequest` `{title?, note?}` | Edits a note idea → `Idea`. 404 for no idea, 409 for an idea with a folder (only notes are edited here). Also on the LAN. |
 | DELETE | `/ideas/:id` | Deletes a note idea → `{ok}`. Never a folder: 409 for an idea that has one, 404 for no idea. Also on the LAN. |
-| POST | `/ideas/:id/start` | Starts a note's checklist → `NewIdeaResult`: a folder named from its title (as `POST /ideas`), its note as the pitch and the brief, its planning agent with the PRD under way; the note is dropped and `idea.id` is the new folder name. 404 for no note. Also on the LAN. |
+| POST | `/ideas/:id/start` | Starts a note's checklist → `NewIdeaResult`: a folder named from its title when that is short (≤ 4 words), else AI-named from the note like an unnamed `POST /ideas`, its note as the pitch and the brief, its planning agent with the PRD under way; the note is dropped and `idea.id` is the new folder name. 404 for no note. Also on the LAN. |
 | POST | `/mcp/ideas` `NewIdeaRequest` | `start_idea_from_description` from an agent in a herdr pane (`X-Shephrd-Pane`, any known agent) → `{id, name, root, agentPaneId, agentError}`. The headless Workspace agent has the same tool, and `jot_idea {title, note?}` (a note idea, as `POST /ideas/notes`). |
 
 ### Ideas pipeline (the checklist) and idea cards

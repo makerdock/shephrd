@@ -10,7 +10,7 @@ import { freeAgentName } from '../tabs/new-tab.ts';
 import { answerStartupPrompts, startWhenShellReady, startupAnswer } from '../workspace-agent/sessions.ts';
 import { attachmentPaths } from '../uploads/uploads.ts';
 import { createIdea, readNewIdea } from './create.ts';
-import { aiNamer } from './naming.ts';
+import { aiNamer, type IdeaNamer } from './naming.ts';
 import { IDEA_ITEMS } from './idea-md.ts';
 import { IdeaError, ideaRoot, ideasDirSetting, ideasHome, isInside } from './home.ts';
 import { updateStoredIdea } from './store.ts';
@@ -251,7 +251,7 @@ export const IDEAS_UPLOAD_KEY = '_ideas';
  * start (herdr down): `agentError` says why, and `POST /api/ideas/:id/agent` starts it later. Throws `IdeaError` or
  * `UploadError` (bad attachments).
  */
-export async function newIdea(fleet: Pick<Fleet, 'sync'>, body: unknown): Promise<NewIdeaResult> {
+export async function newIdea(fleet: Pick<Fleet, 'sync'>, body: unknown, namer: IdeaNamer = aiNamer()): Promise<NewIdeaResult> {
   const req = readNewIdea(body);
   const attachments = attachmentPaths(IDEAS_UPLOAD_KEY, req.attachments);
   let dir = ideasHome.dir();
@@ -262,7 +262,7 @@ export async function newIdea(fleet: Pick<Fleet, 'sync'>, body: unknown): Promis
     if (!dir) throw new IdeaError(500, 'Could not create the ideas folder');
   }
   // No name given: one AI call names it (about 5 s at most, else the description's first words).
-  const made = await createIdea(dir, req, attachments, Date.now(), aiNamer());
+  const made = await createIdea(dir, req, attachments, Date.now(), namer);
   let agentError: string | null = null;
   try {
     await startIdeaChecklist(fleet, made.id, { description: made.description });
