@@ -89,7 +89,7 @@ extension AppStore {
     }
 
     /// True while an overlay or sheet is open, or (unless `ignoringFirstResponder`) a text field other than the
-    /// composer has keyboard focus (⌘K's "Jump to project", a prompt card's answer field, the voice type-instead field…).
+    /// composer has keyboard focus (⌘K's "Jump to…", a prompt card's answer field, the voice type-instead field…).
     func isEditingElsewhere(ignoringFirstResponder: Bool = false) -> Bool {
         if showPalette || showBooking || showCoverage || subagentsFor != nil { return true }
         guard let window = NSApp?.keyWindow else { return false }

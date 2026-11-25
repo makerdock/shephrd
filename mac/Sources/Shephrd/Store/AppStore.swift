@@ -142,8 +142,8 @@ final class AppStore {
     var loadingStandups = false
     /// Workspaces whose own `GET /standups?workspaceId=` (the Workspace tab's Standup quick action) is in flight.
     var loadingStandupFor: Set<String> = []
-    /// The Workspace whose Standup popover is open in its Workspace agent tab header (the header button, ⌘K
-    /// "Standup: <workspace>", the sidebar row's context menu; `OverviewStore.swift`).
+    /// The Workspace whose Standup popover is open in its Workspace agent tab header (the header button, the
+    /// sidebar row's context menu; `OverviewStore.swift`).
     var standupFor: String?
     /// What each agent has of its MCP servers and skills, by lead pane id or `workspace-agent:<workspaceId>`
     /// (`GET /agents/:paneId/capabilities`, then SSE `capabilities`; the chat-header chip, `AgentToolsChip.swift`).
@@ -170,6 +170,8 @@ final class AppStore {
         // Leaving a Workspace and opening one both count as reading it.
         didSet {
             if oldValue != selectedWorkspaceId { markViewed(oldValue); markViewed(selectedWorkspaceId) }
+            // However it was opened, it is now the most recent Workspace for ⌘K (`PaletteStore.swift`).
+            if oldValue != selectedWorkspaceId { markVisited(selectedWorkspaceId) }
             // Moving to another Workspace (the sidebar, ⌘-arrows, a jump) leaves the Overview page.
             if oldValue != nil, oldValue != selectedWorkspaceId { showOverview = false }
         }
@@ -220,9 +222,12 @@ final class AppStore {
     var archivedWorkspaceKeys: Set<String> = []
     /// When you last had each Workspace open (ms, by `archiveKey`). Activity after it is unread.
     var lastViewedAt: [String: Double] = [:]
+    /// When you last opened each Workspace (ms, by `archiveKey`): ⌘K lists the most recent first (`PaletteStore.swift`).
+    /// Unlike `lastViewedAt` it is only ever a visit, never seeded from activity.
+    var workspaceVisitedAt: [String: Double] = [:]
     /// When you last unarchived a Workspace (ms, by `archiveKey`). It is not auto-archived again until it has new activity.
     var keptAt: [String: Double] = [:]
-    /// Where the three above are kept: `UserDefaults.standard` in the app; an off-screen render passes a scratch suite so
+    /// Where the four above are kept: `UserDefaults.standard` in the app; an off-screen render passes a scratch suite so
     /// it never writes the app's preferences (`--render-server-switcher`).
     @ObservationIgnored let prefs: UserDefaults
 
@@ -232,6 +237,7 @@ final class AppStore {
         archivedWorkspaceKeys = Set(prefs.stringArray(forKey: "archivedWorkspaces") ?? [])
         lastViewedAt = (prefs.dictionary(forKey: "workspaceLastViewedAt") as? [String: Double]) ?? [:]
         keptAt = (prefs.dictionary(forKey: "workspaceKeptAt") as? [String: Double]) ?? [:]
+        workspaceVisitedAt = (prefs.dictionary(forKey: "workspaceVisitedAt") as? [String: Double]) ?? [:]
         // Demo mode never talks to a server, so it doesn't read the saved connections (or the Keychain).
         let connections = connections ?? (demo ? ConnectionStore(defaults: UserDefaults(suiteName: "dev.shephrd.demo") ?? .standard,
                                                                  vault: MemoryVault()) : ConnectionStore())

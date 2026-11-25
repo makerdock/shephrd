@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The top strip: the Workspace agent tab (always first), one tab per Project with its progress, and "Jump to project ⌘K".
+/// The top strip: the Workspace agent tab (always first), one tab per Project with its progress, and "Jump to… ⌘K" (Workspaces and Projects).
 /// Project and Session tabs have a × (on hover and on the selected tab) that closes them through `AppStore.requestClose`.
 struct TabStripView: View {
     @Environment(AppStore.self) private var store
@@ -33,7 +33,7 @@ struct TabStripView: View {
             Button { store.showPalette = true } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.icon)
-                    Text("Jump to project").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                    Text("Jump to…").font(Theme.font(12.5)).foregroundStyle(Theme.text)
                     Text("⌘K").font(Theme.font(10.5, .medium)).foregroundStyle(Theme.textFaint)
                         .padding(.horizontal, 4).padding(.vertical, 1)
                         .background(RoundedRectangle(cornerRadius: 4).fill(Theme.ink3))

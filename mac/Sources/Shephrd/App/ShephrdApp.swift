@@ -63,6 +63,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-notification-open"), i + 1 < args.count { NotificationOpenSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-merge-confirm"), i + 1 < args.count { MergeConfirmSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-overview"), i + 1 < args.count { OverviewSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-command-palette"), i + 1 < args.count { CommandPaletteSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-standup"), i + 1 < args.count { WorkspaceStandupSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-outcome-cards"), i + 1 < args.count { OutcomeCardsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-card-fixtures"), i + 1 < args.count { OutcomeCardsSnapshot.renderFixturesAndExit(to: args[i + 1]) }
@@ -145,7 +146,7 @@ struct ShephrdApp: App {
                     .disabled(store.closableSelectedTab == nil || store.tabClose != nil)
             }
             CommandGroup(after: .toolbar) {
-                Button("Jump to Project…") { store.showPalette.toggle() }
+                Button("Jump to Workspace or Project…") { store.showPalette.toggle() }
                     .keyboardShortcut("k", modifiers: .command)
                 Button("Book Time with an Agent…") { store.showBooking = true }
                     .keyboardShortcut("b", modifiers: [.command, .shift])

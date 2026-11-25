@@ -62,7 +62,7 @@ struct WorkspaceHeader: View {
     var detail: DetailColumn? = nil
     var total: CGFloat = 0
     @State private var showRequests = false
-    /// The Standup popover is open: follows `AppStore.standupFor`, so ⌘K and the sidebar can open it too.
+    /// The Standup popover is open: follows `AppStore.standupFor`, so the sidebar can open it too.
     @State private var showStandup = false
 
     var body: some View {
