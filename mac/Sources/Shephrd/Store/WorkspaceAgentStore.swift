@@ -86,6 +86,7 @@ extension AppStore {
         selectedWorkspaceId = workspaceId
         voice = nil
         tabByWorkspace[workspaceId] = .workspaceAgent
+        showSidebarTab(.workspaces)
     }
 
     /// The PR a `ready-for-review` Project is waiting on: an open PR in its plan (or its final PR), else the newest PR
@@ -393,6 +394,7 @@ extension AppStore {
         showOverview = false
         voice = nil
         tabByWorkspace[workspaceId] = .closed(closedId)
+        showSidebarTab(.workspaces)
     }
 
     /// "Fix conflicts" / "Fix checks" on a card whose PR conflicts or fails checks: the Session is asked to fix it (and

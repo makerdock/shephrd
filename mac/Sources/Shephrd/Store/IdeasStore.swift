@@ -201,6 +201,7 @@ extension AppStore {
         showOverview = false
         voice = nil
         selectedIdeaId = id
+        showSidebarTab(.ideas)
     }
 
     /// `GET /ideas` on every (re)connect: the `ideas` event fires only when something changes.

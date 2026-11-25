@@ -23,6 +23,7 @@ extension AppStore {
         showOverview = false
         voice = nil
         tabByWorkspace[closed.workspaceId] = .closed(closed.id)
+        showSidebarTab(.workspaces)
     }
 
     func closedSession(_ id: String) -> ClosedSession? {

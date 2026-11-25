@@ -33,6 +33,8 @@ import SwiftUI
 /// `--render-idea-cards <dir>` renders the idea checklist's cards (#90): the logo pick with 3 logos, in Overview and on the idea page, then exits.
 /// `--render-ideas-live <dir>` renders the real sidebar Ideas section and every idea's page from the live API (`SHEPHRD_URL`;
 /// GETs only), then exits. `--render-idea <id> <dir>` renders that one idea's page the same way.
+/// `--render-sidebar-tabs <dir>` renders the sidebar's Workspaces | Ideas tabs on demo fixtures: each tab, a mid-swipe
+/// frame and a GIF of the swipe (`SidebarTabsSnapshot`), then exits.
 /// `--render-floating-shell <dir>` renders the floating shell (`RootView`) on demo fixtures: both panels open, the sidebar
 /// collapsed, and its hover-peek (`FloatingShellSnapshot`), then exits.
 /// `--render-closed-sessions <dir>` renders the sidebar's "Closed & archived" section collapsed, expanded, a closed
@@ -109,6 +111,7 @@ struct ShephrdApp: App {
             let pair = args.firstIndex(of: "--pair").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
             ServerSwitcherSnapshot.renderAndExit(to: args[i + 1], pair: pair)
         }
+        if let i = args.firstIndex(of: "--render-sidebar-tabs"), i + 1 < args.count { SidebarTabsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-floating-shell"), i + 1 < args.count { FloatingShellSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-shell-side-chat"), i + 1 < args.count { FloatingShellSnapshot.renderSideChatAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-logo-sheet"), i + 2 < args.count {
@@ -180,6 +183,17 @@ struct ShephrdApp: App {
                 // The pages' floating Needs-you bar (#177): collapses to its pill and back.
                 Button("Toggle Needs You") { layout.toggleNeedsYou() }
                     .keyboardShortcut("n", modifiers: [.option, .command])
+                // The sidebar's Workspaces | Ideas tabs (`SidebarTabs`); a two-finger swipe on the sidebar does the same.
+                Button("Show Workspaces") { store.showSidebarTab(.workspaces) }
+                    .keyboardShortcut("1", modifiers: [.control, .command])
+                Button("Show Ideas") { store.showSidebarTab(.ideas) }
+                    .keyboardShortcut("2", modifiers: [.control, .command])
+                Button("Previous Sidebar Tab") { if let t = store.adjacentSidebarTab(-1) { store.showSidebarTab(t) } }
+                    .keyboardShortcut(.leftArrow, modifiers: [.control, .command])
+                    .disabled(store.adjacentSidebarTab(-1) == nil)
+                Button("Next Sidebar Tab") { if let t = store.adjacentSidebarTab(1) { store.showSidebarTab(t) } }
+                    .keyboardShortcut(.rightArrow, modifiers: [.control, .command])
+                    .disabled(store.adjacentSidebarTab(1) == nil)
                 Divider()
                 Button("Jump to Workspace or Project…") { store.showPalette.toggle() }
                     .keyboardShortcut("k", modifiers: .command)

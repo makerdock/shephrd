@@ -168,6 +168,9 @@ final class AppStore {
     var ideas: [Idea] = []
     /// The idea whose page the main area shows (the sidebar's Ideas section), over the Overview and the Workspace.
     var selectedIdeaId: String?
+    /// The sidebar's tab (Workspaces | Ideas). Set it through `showSidebarTab(_:)`, which remembers it
+    /// (`SidebarTabStore.swift`).
+    var sidebarTab: SidebarTab = .workspaces
 
     /// Inline cards under chat messages, by message id. Demo mode only (the wire has no cards yet).
     var demoCards: [String: [ChatCard]] = [:]
@@ -247,6 +250,7 @@ final class AppStore {
         lastViewedAt = (prefs.dictionary(forKey: "workspaceLastViewedAt") as? [String: Double]) ?? [:]
         keptAt = (prefs.dictionary(forKey: "workspaceKeptAt") as? [String: Double]) ?? [:]
         workspaceVisitedAt = (prefs.dictionary(forKey: "workspaceVisitedAt") as? [String: Double]) ?? [:]
+        sidebarTab = prefs.string(forKey: Self.sidebarTabKey).flatMap(SidebarTab.init(rawValue:)) ?? .workspaces
         // Demo mode never talks to a server, so it doesn't read the saved connections (or the Keychain).
         let connections = connections ?? (demo ? ConnectionStore(defaults: UserDefaults(suiteName: "dev.shephrd.demo") ?? .standard,
                                                                  vault: MemoryVault()) : ConnectionStore())
@@ -635,6 +639,7 @@ final class AppStore {
         selectedWorkspaceId = id
         showOverview = false
         voice = nil
+        showSidebarTab(.workspaces)
     }
 
     // MARK: - Archive
@@ -671,6 +676,7 @@ final class AppStore {
         showOverview = false
         voice = nil
         tabByWorkspace[ws.id] = .project(orchestratorId)
+        showSidebarTab(.workspaces)
     }
 
     // MARK: - State and coverage
