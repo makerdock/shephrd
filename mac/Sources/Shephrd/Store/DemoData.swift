@@ -41,6 +41,8 @@ enum DemoData {
         store.demoPlaybook = playbook()
         // The Overview's standup cards and the Workspace tab's Standup popover (`--demo` never calls `GET /standups`).
         store.standups = Dictionary(StandupFixtures.standups().map { ($0.workspaceId, $0) }, uniquingKeysWith: { a, _ in a })
+        // The Overview's Slack card: made-up items (no real Slack content); its menu's actions only update the card.
+        store.slackSummary = SlackSummary.demo()
     }
 
     // MARK: Fleet

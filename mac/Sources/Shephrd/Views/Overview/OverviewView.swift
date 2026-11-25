@@ -6,8 +6,8 @@ import SwiftUI
 /// under each Workspace's logo and name, in its own scrolling column. Updates are one `ProjectStandupCard` per
 /// Workspace (folder): the project's rolled-up Done / Doing / Needs you / Next, written about the project as a whole;
 /// projects waiting on you first, then the most recent, in a masonry grid (`MasonryLayout`: equal columns, natural
-/// heights, each card in the shortest column), after the Slack card (`SlackSummaryCard`: your DMs, mentions, threads
-/// and busy channels since midnight or 12 hours ago, newest first). Its header opens the Workspace agent tab. No horizontal
+/// heights, each card in the shortest column), after the Slack card (`SlackSummaryCard`: the bug reports, feature
+/// requests and asks for you in Slack since midnight or 12 hours ago, newest first; left out when there are none). Its header opens the Workspace agent tab. No horizontal
 /// carousel (it replaced the PR #15 card strip, docs/screens/overview/). Clicking a card's body starts a voice call
 /// with that Workspace's agent: `CallView` in a sheet (`CallController`; fixtures and the scripted call in demo mode).
 ///
@@ -96,9 +96,12 @@ struct OverviewView: View {
             // Pinterest-style: equal columns, natural heights, each card into the shortest column, so the
             // waiting-on-you and newest projects read left to right across the top. A change in the column count
             // (window or sidebar resize) slides the cards to their new places; within a count they just reflow.
-            // The Slack card is the first tile (top left), next to the projects (SlackSummaryCard.swift).
+            // The Slack card is the first tile (top left), next to the projects (SlackSummaryCard.swift). Nothing to
+            // triage (or nothing read yet) leaves it out entirely.
             masonry {
-                SlackSummaryCard(summary: store.slackSummary)
+                if let slack = store.slackSummary, slack.showsCard {
+                    SlackSummaryCard(summary: slack)
+                }
                 ForEach(list) { s in
                     ProjectStandupCard(standup: s, workspace: store.workspaces.first { $0.id == s.workspaceId },
                                        onCall: snapshot ? nil : { startCall(s) })

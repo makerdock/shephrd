@@ -1,82 +1,88 @@
 import SwiftUI
 
 /// The Overview's Slack section (the Mac's `SlackSummaryCard` at phone width), between Needs you and the standups:
-/// "Slack · Since 9:00 PM yesterday" with a Refresh button, then one card of your conversations, newest activity
-/// first, each line who + gist + how long ago. Tap a line to open it in Slack (its permalink: the Slack app when
-/// installed, else Safari). Covers loading, Composio not set up (that's on the Mac), "Connect Slack", nothing new,
-/// and an error over the last good summary. Read-only: Shephrd never posts, reacts or marks anything read.
+/// "Slack · Since 9:00 PM yesterday" with a Refresh button, then one card listing the bug reports, feature requests and
+/// asks for you, newest first: a Bug / Feature / Ask badge, the one-line summary, who asked, where and when. Tap a row
+/// to open it in Slack (its permalink: the Slack app when installed, else Safari). **Long-press** a row for "Work on it
+/// in <project>" (your first project in the bar by default, "Work on it in…" for another), Open in Slack and Dismiss.
+/// A row being worked on shows its request's state and opens that project. Nothing to triage (or nothing read yet)
+/// hides the whole section: no "all clear" filler. Still shown: Composio not set up (that's on the Mac), "Connect
+/// Slack", and an error over the last good list. Read-only on Slack: Shephrd never posts, reacts or marks anything read.
 struct SlackSummarySection: View {
     @Environment(MobileStore.self) private var store
     @Environment(\.openURL) private var openURL
-    /// `-slackFixture`: a fixed summary in place of the store's (no server).
+    /// `-slackFixture`: a fixed list in place of the store's (no server), and the projects its menu offers.
     var fixture: SlackSummary?
+    var fixtureProjects: [Workspace]?
 
     private var summary: SlackSummary? { fixture ?? store.slackSummary }
     private var busy: Bool { store.loadingSlackSummary || summary?.refreshing == true }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                SectionHeader(title: "Slack")
-                if let summary, summary.isReady || summary.isError {
-                    Text(summary.windowLabel()).font(.subheadline).foregroundStyle(Theme.text3).lineLimit(1)
+        if let summary, summary.showsCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    SectionHeader(title: "Slack", count: summary.items.isEmpty ? nil : summary.items.count)
+                    if summary.isReady || summary.isError {
+                        Text(summary.windowLabel()).font(.subheadline).foregroundStyle(Theme.text3).lineLimit(1)
+                    }
+                    Spacer()
+                    if busy { ProgressView().controlSize(.mini) }
+                    Button("Refresh Slack", systemImage: "arrow.clockwise") {
+                        Task { await store.loadSlackSummary(refresh: true) }
+                    }
+                    .labelStyle(.iconOnly)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .disabled(busy)
                 }
-                Spacer()
-                if busy { ProgressView().controlSize(.mini) }
-                Button("Refresh Slack", systemImage: "arrow.clockwise") {
-                    Task { await store.loadSlackSummary(refresh: true) }
-                }
-                .labelStyle(.iconOnly)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.accent)
-                .disabled(busy)
+                content(summary)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .card(radius: Theme.Radius.group)
             }
-            content
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .card(radius: Theme.Radius.group)
+            .padding(.horizontal, Theme.Space.margin)
         }
-        .padding(.horizontal, Theme.Space.margin)
     }
 
-    @ViewBuilder private var content: some View {
-        if let summary {
-            if summary.needsComposio {
-                note("Add a Composio API key on the Mac (Settings → Apps) to see your Slack here.")
-            } else if summary.needsSlack {
-                VStack(alignment: .leading, spacing: 10) {
-                    note("Connect Slack to see your DMs, mentions and busy channels here. Shephrd only reads.")
-                    Button("Connect Slack") {
-                        Task { if let url = await store.slackConnectLink() { openURL(url) } }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.accent)
-                    .foregroundStyle(Theme.onAccent)
+    @ViewBuilder private func content(_ summary: SlackSummary) -> some View {
+        if summary.needsComposio {
+            note("Add a Composio API key on the Mac (Settings → Apps) to see the bugs, feature requests and asks for you from Slack here.")
+                .padding(.vertical, 8)
+        } else if summary.needsSlack {
+            VStack(alignment: .leading, spacing: 10) {
+                note("Connect Slack to see the bugs, feature requests and asks for you here. Shephrd only reads.")
+                Button("Connect Slack") {
+                    Task { if let url = await store.slackConnectLink() { openURL(url) } }
                 }
-            } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    if summary.isError, let error = summary.error {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .font(.footnote).foregroundStyle(Theme.needs).lineLimit(2)
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+                .foregroundStyle(Theme.onAccent)
+            }
+            .padding(.vertical, 8)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                if summary.isError, let error = summary.error {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(Theme.needs).lineLimit(2)
+                        .padding(.vertical, 8)
+                }
+                ForEach(summary.items) { item in
+                    SlackTriageRow(item: item, demoProjects: fixtureProjects)
+                    if item.id != summary.items.last?.id { Divider().overlay(Theme.line) }
+                }
+                if let at = summary.generatedAt {
+                    HStack(spacing: 4) {
+                        Text("Updated")
+                        Text(Date(timeIntervalSince1970: at / 1000), format: .relative(presentation: .named))
+                        Spacer(minLength: 0)
+                        if summary.source == "facts" { Text("By keyword") }
                     }
-                    if summary.groups.isEmpty {
-                        note(summary.generatedAt == nil ? "Reading Slack…" : "Nothing new in your DMs, mentions or threads.")
-                    } else {
-                        ForEach(summary.groups) { g in SlackGroupView(group: g) }
-                    }
-                    if let at = summary.generatedAt {
-                        HStack(spacing: 4) {
-                            Text("Updated")
-                            Text(Date(timeIntervalSince1970: at / 1000), format: .relative(presentation: .named))
-                            Spacer(minLength: 0)
-                            if summary.source == "facts", !summary.groups.isEmpty { Text("From messages") }
-                        }
-                        .font(.caption).foregroundStyle(Theme.text3)
-                    }
+                    .font(.caption).foregroundStyle(Theme.text3)
+                    .padding(.vertical, 8)
                 }
             }
-        } else {
-            note(busy ? "Reading Slack…" : "Slack isn't loaded yet.")
         }
     }
 
@@ -85,59 +91,109 @@ struct SlackSummarySection: View {
     }
 }
 
-/// One conversation: its name (DM / channel symbol, "@you" when it mentions you) over its lines, newest first.
-struct SlackGroupView: View {
-    let group: SlackSummaryGroup
-    /// Lines shown before "N more".
-    static let limit = 3
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Image(systemName: group.symbol).font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3)
-                    .accessibilityHidden(true)
-                Text(group.channel).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2).lineLimit(1)
-                if group.mentionsYou {
-                    Text("@you").font(.caption2.weight(.semibold)).foregroundStyle(Theme.accent)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Theme.accentSoft, in: Capsule())
-                }
-            }
-            .accessibilityElement(children: .combine)
-            ForEach(group.items.prefix(Self.limit)) { item in
-                // In a DM every line is the other person's: the header already names them.
-                SlackLine(item: item, showWho: group.kind != "dm")
-            }
-            if group.items.count > Self.limit {
-                Text("\(group.items.count - Self.limit) more").font(.caption).foregroundStyle(Theme.text3)
-            }
-        }
-    }
-}
-
-/// One line: who, the gist and how long ago. Tap opens the message in Slack.
-struct SlackLine: View {
-    let item: SlackSummaryItem
-    var showWho = true
+/// One item: the kind badge, the summary, "who in #channel · 18m", and the request's state once it's being worked on.
+/// Tap opens it in Slack; long-press opens the actions.
+struct SlackTriageRow: View {
+    @Environment(MobileStore.self) private var store
     @Environment(\.openURL) private var openURL
+    @AppStorage(ProjectOrder.key) private var order = ""
+    let item: SlackTriageItem
+    /// The fixture screen's projects: set, the actions do nothing (no server).
+    var demoProjects: [Workspace]?
+    @ScaledMetric(relativeTo: .caption2) private var badgeWidth = 74
+
+    private var demo: Bool { demoProjects != nil }
+    /// Your projects in the bar's order: the first is where "Work on it" goes unless you pick another.
+    private var projects: [Workspace] { demoProjects ?? ProjectOrder.sorted(store.workspaces, saved: ProjectOrder.decode(order)) }
 
     var body: some View {
         Button {
             if let url = item.url { openURL(url) }
         } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(showWho ? "\(Text(item.who).fontWeight(.semibold))  \(item.gist)" : "\(item.gist)")
-                    .font(.subheadline).foregroundStyle(Theme.text)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
-                    .font(.caption).foregroundStyle(Theme.text3).monospacedDigit()
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                SlackKindBadge(item: item)
+                    .frame(width: badgeWidth, alignment: .leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.summary)
+                        .font(.subheadline).foregroundStyle(Theme.text)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                    HStack(spacing: 4) {
+                        Text(item.whoAndWhere).lineLimit(1)
+                        Text("·")
+                        Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
+                            .monospacedDigit()
+                    }
+                    .font(.caption).foregroundStyle(Theme.text3)
+                    if let work = item.work {
+                        Label([work.statusLabel, work.sessionLabel].compactMap { $0 }.joined(separator: " · "),
+                              systemImage: work.isFinished ? "checkmark.circle" : "arrow.triangle.branch")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(work.isFinished ? Theme.done : Theme.accent)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .padding(.vertical, 10)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(item.url == nil)
-        .accessibilityLabel("\(item.who): \(item.gist)")
-        .accessibilityHint(item.url == nil ? "" : "Opens in Slack")
+        .contextMenu { menu }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(item.accessibilityText)
+        .accessibilityHint(item.url == nil ? "Long-press for actions" : "Opens in Slack. Long-press for actions.")
+        .accessibilityAction(named: "Dismiss") { dismiss() }
+    }
+
+    @ViewBuilder private var menu: some View {
+        if let work = item.work {
+            Button("Open request", systemImage: "arrow.up.forward.square") { if !demo { store.openSlackWork(work) } }
+        } else if let target = projects.first {
+            Button("Work on it in \(target.displayName)", systemImage: "hammer") { work(in: target) }
+            if projects.count > 1 {
+                Menu("Work on it in…", systemImage: "folder") {
+                    ForEach(projects.dropFirst()) { ws in
+                        Button(ws.displayName) { work(in: ws) }
+                    }
+                }
+            }
+        }
+        Divider()
+        Button("Open in Slack", systemImage: "arrow.up.right.square") { if let url = item.url { openURL(url) } }
+            .disabled(item.url == nil)
+        Button("Dismiss", systemImage: "xmark", role: .destructive) { dismiss() }
+    }
+
+    private func work(in ws: Workspace) {
+        guard !demo else { return }
+        Task { await store.workOnSlackItem(item, workspaceId: ws.id) }
+    }
+
+    private func dismiss() {
+        guard !demo else { return }
+        Task { await store.dismissSlackItem(item) }
+    }
+}
+
+/// "Bug" (red), "Feature" (purple), "Ask" (accent).
+struct SlackKindBadge: View {
+    let item: SlackTriageItem
+
+    private var tint: Color {
+        switch item.kind {
+        case "bug": .red
+        case "feature": .purple
+        default: Theme.accent
+        }
+    }
+
+    var body: some View {
+        Text(item.kindLabel)
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(tint.opacity(0.15), in: Capsule())
+            .accessibilityHidden(true)
     }
 }

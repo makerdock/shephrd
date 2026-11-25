@@ -100,10 +100,12 @@ and `ShephrdEvent` (`plan`, `meetings`, `alignment`), which is part of `ServerEv
 `Workspace` gained `workspaceAgentId`; `TabAgentKind` gained `opencode`. The Mac app mirrors these as Codable structs
 (`mac/`, see STRUCTURE_MAC.md), so change both sides together. The routes are in `docs/API.md`.
 
-`SlackSummary` / `SlackSummaryGroup` / `SlackSummaryItem` / `SlackSummaryState` / `SlackSummaryReason` (`slack.ts`): the
-Overview's Slack card (`GET /api/slack-summary`): the window's start (the earlier of local midnight and 12 h ago), its
-state (`ready` / `no-composio` / `not-connected` / `error`), and conversations newest first, each with `{who, gist, at,
-permalink, mention}` lines newest first. `ShephrdEvent` gained `slack-summary` `{summary}`. Swift mirror:
+`SlackSummary` / `SlackTriageItem` / `SlackTriageKind` / `SlackTriageWork` / `SlackAddressReason` / `SlackSummaryState`
+/ `SlackWorkRequest` / `SlackItemResult` (`slack.ts`): the Overview's Slack card (`GET /api/slack-summary`), a triage
+list: the window's start (the earlier of local midnight and 12 h ago), its state (`ready` / `no-composio` /
+`not-connected` / `error`), and `items` newest first, each `{id, kind: bug|feature|ask, summary, who, channel,
+channelKind, at, permalink, messages, addressed, work}`; `work` (after "Work on it") is the ledger request it became,
+with its live status and Session. `ShephrdEvent` has `slack-summary` `{summary}`. Swift mirror:
 `mac/Sources/Shephrd/Models/SlackSummary.swift` (shared into the iPhone app).
 
 `Standup` / `StandupPr`: one project's (Workspace's) standup for the Overview page (`GET /api/standups`), written about

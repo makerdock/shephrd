@@ -9,7 +9,8 @@ import SwiftUI
 /// - `overview-clear.png`: nothing needs you: the sidebar stays and shows All clear.
 /// - `overview-narrow.png`: a narrow width (760 pt): one column of updates, the sidebar folded into "Needs you N".
 /// - `overview-narrow-open.png`: the same with that button pressed: the sidebar over the updates.
-/// - `overview-slack-connect.png`, `overview-slack-empty.png`: the Slack card (first tile) not connected, and with nothing new.
+/// - `overview-slack-connect.png`, `overview-slack-empty.png`: the Slack card (first tile) not connected, and with nothing
+///   to triage (the card is left out: the projects start top left).
 /// The Slack card's demo summary is made up (`SlackSummary.demo()`): no real Slack content is ever rendered.
 @MainActor
 enum OverviewSnapshot {
