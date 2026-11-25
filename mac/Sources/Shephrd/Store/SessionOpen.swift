@@ -40,9 +40,13 @@ extension AppStore {
     /// or `go` asks for it; otherwise nothing moves.
     func landReopened(_ closed: ClosedSession, tabId: String, go: Bool) {
         guard go || tabByWorkspace[closed.workspaceId] == .closed(closed.id) else { return }
-        selectedWorkspaceId = closed.workspaceId
-        showOverview = false
-        voice = nil
+        // Only an explicit `go` moves the window: the transcript's own Reopen swaps its Workspace's tab in place, so
+        // switching to another Workspace or the Overview while the request is in flight isn't undone when it answers.
+        if go {
+            selectedWorkspaceId = closed.workspaceId
+            showOverview = false
+            voice = nil
+        }
         highlightedTodo[tabId] = highlightedTodo[closed.orchestratorId]
         tabByWorkspace[closed.workspaceId] = .project(tabId)
     }

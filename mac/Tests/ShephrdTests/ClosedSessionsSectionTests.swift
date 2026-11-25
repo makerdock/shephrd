@@ -53,4 +53,15 @@ final class ClosedSessionsSectionTests: XCTestCase {
         store.landReopened(closed, tabId: "wA:wallet2", go: false)
         XCTAssertEqual(store.tabByWorkspace["wA"], .project("wA:wallet2"))
     }
+
+    /// Codex review on #183: the transcript's Reopen answering after you moved to the Overview doesn't pull you back.
+    func testReopenWithoutGoKeepsWhereYouNavigatedMeanwhile() throws {
+        let store = demoStore()
+        let closed = try XCTUnwrap(store.closedSession("cs_wallet"))
+        store.openClosed(closed)
+        store.showOverview = true
+        store.landReopened(closed, tabId: "wA:wallet2", go: false)
+        XCTAssertTrue(store.showOverview, "still on the Overview")
+        XCTAssertEqual(store.tabByWorkspace["wA"], .project("wA:wallet2"), "the Workspace's tab is the reopened one when you go back")
+    }
 }
