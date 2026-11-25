@@ -19,6 +19,7 @@ import { IDEA_ITEMS, parseIdeaMd, setChecked } from './idea-md.ts';
 import { IdeaError, ideaFileUrl, ideasHome, type IdeasHome } from './home.ts';
 import { MOCKUP_SIZE, brandPrompt, chosenMd, designSystemPrompt, itemPrompt, landingFiles, mockupFormat, mockupsPrompt, nudgePrompt, parseScreens, redirectPrompt, type MockupFormat, type PromptIdea, type ScreenEntry } from './prompts.ts';
 import { getStoredIdea, updateStoredIdea, type StoredIdea, type StoredItem } from './store.ts';
+import { DESIGN_PREVIEW, ensurePreview } from './preview.ts';
 
 /**
  * The idea checklist pipeline (#79): Research → PRD → User flows → Screens → Landing page → Brand & design system. Once
@@ -138,6 +139,12 @@ export interface PipelineDeps {
     forget(paneId: string): void;
     startup(root: string, paneId: string): Promise<boolean>;
   };
+  /**
+   * The step's preview image (preview.ts `ensurePreview`): the agent's own at `out` when it drew one since `since`,
+   * else a summary card of the doc rendered off-screen. Its idea-relative path, or null. Absent in tests that don't
+   * need it: then a step finishes with whatever image its agent drew, if any.
+   */
+  preview?(root: string, doc: string, opts: { ideaName: string; label: string; since?: number | null; out?: string }): Promise<string | null>;
 }
 
 // ---- Reading what agents produced ----------------------------------------------------------
@@ -611,7 +618,9 @@ export class IdeaPipeline {
   private async systemWritten(idea: Idea, root: string, s: StoredItem) {
     const artifactId = this.deps.publish(root, { path: DESIGN_SYSTEM_FILES[0], title: `${idea.name} — design system`, kind: 'report', summary: `The brand and design system of "${idea.name}", extracted from its landing page`, ...(s.artifactId ? { id: s.artifactId } : {}) });
     this.patch(idea.id, 'brand', { artifactId: artifactId ?? s.artifactId ?? null });
-    await this.deps.commit(root, [...DESIGN_SYSTEM_FILES], 'idea: Design system').catch((err) => console.error(`[ideas] ${idea.id}: commit failed:`, (err as Error).message));
+    // Its preview (visual proof, preview.ts): the agent's brand sheet, else a card of DESIGN.md.
+    const preview = await this.previewOf(idea, root, DESIGN_SYSTEM_FILES[0], 'Design system', s.startedAt ?? null, DESIGN_PREVIEW);
+    await this.deps.commit(root, [...DESIGN_SYSTEM_FILES, ...(preview ? [preview] : [])], 'idea: Design system').catch((err) => console.error(`[ideas] ${idea.id}: commit failed:`, (err as Error).message));
     try {
       await this.runBrand(this.idea(idea.id).idea, root, { phase: 'logos' });
     } catch (err) {
@@ -662,7 +671,20 @@ export class IdeaPipeline {
       extra.estimate = estimate({ logos: 0, screens: screens.length }, this.deps.billing());
     }
     this.patch(idea.id, item, { artifactId: artifactId ?? s.artifactId ?? null, paneId: s.paneId ?? null, progress: null, nudgedAt: null }, extra);
-    await this.markDone(idea, root, item);
+    // Every step ends with an image (visual proof, preview.ts): the agent's diagram, else a summary card of the doc.
+    const preview = await this.previewOf(idea, root, file, labelOn(idea, item), s.startedAt ?? null);
+    await this.markDone(idea, root, item, preview ? [preview] : []);
+  }
+
+  /** The step's preview (`deps.preview`), or null; a failure is logged and never holds the step up. */
+  private async previewOf(idea: Idea, root: string, doc: string, label: string, since: number | null, out?: string): Promise<string | null> {
+    if (!this.deps.preview) return null;
+    try {
+      return await this.deps.preview(root, doc, { ideaName: idea.name, label, since, ...(out ? { out } : {}) });
+    } catch (err) {
+      console.error(`[ideas] ${idea.id}: preview of ${doc} failed:`, (err as Error).message);
+      return null;
+    }
   }
 
   /**
@@ -1019,6 +1041,8 @@ export class IdeaPipeline {
       pr: null,
       title: `${it.label} stopped · ${idea.name}`,
       summary: s.detail ?? 'Its agent stopped before it finished.',
+      // The step's last preview, when an earlier run left one: what it had got to.
+      ...(it.preview ? { media: [{ kind: 'image' as const, url: it.preview, caption: `${it.label} · last preview`, source: 'artifact' as const }] } : {}),
       options: [{ key: 'retry', label: 'Retry', description: 'Run it again' }],
       actions: ['retry'],
     };
@@ -1159,6 +1183,7 @@ export function fleetDeps(fleet: Fleet): PipelineDeps {
       }
     },
     commit: commitIdeaFiles,
+    preview: (root, doc, opts) => ensurePreview(root, doc, opts),
     billing: () => codexBilling(),
     emit: (ev) => (fleet as Partial<Fleet>).emit?.('event', ev),
     now: Date.now,

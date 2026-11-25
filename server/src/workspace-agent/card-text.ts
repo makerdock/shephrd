@@ -82,12 +82,15 @@ export function findCheck(...texts: (string | null | undefined)[]): string | nul
   return null;
 }
 
-/** The text a card's short version is written from: its summary, a delivery's details, a decision's context. */
-export function sourceText(item: AttentionItem): string {
+/**
+ * The text a card's short version is written from: its summary, a delivery's details, a decision's context. `without`:
+ * a part to leave out (the card's builder-written headline, when the summary is that same text).
+ */
+export function sourceText(item: AttentionItem, without?: string): string {
   const d = item.delivery;
   const parts = [item.summary, d && d.summary !== item.summary ? d.summary : null, d?.details, d?.command ? `The user must run: ${d.command}` : null];
   if (item.chat?.context && item.chat.context !== item.summary) parts.push(item.chat.context);
-  return parts.filter((x): x is string => !!x && !!x.trim()).join('\n\n');
+  return parts.filter((x): x is string => !!x && !!x.trim() && x !== without).join('\n\n');
 }
 
 /** The agent's own headline for this card, if it sent one. */
@@ -163,7 +166,10 @@ export class CardText {
     }
     if (item.headline) {
       // Set by the card's builder (a situation): only the check line is missing.
-      item.check = item.check ?? findCheck(text);
+      // Not from the situation itself: Shephrd wrote it and the card already shows it as the headline, so its next step
+      // ("#175 … Check the media, then merge.") came back a second time as a "⚠ Check" warning. The check line is for
+      // what the agent says it didn't verify; it comes from the rest of the card's text.
+      item.check = item.check ?? findCheck(sourceText(item, item.headline));
       return item;
     }
     const fallback = { headline: firstSentence(text) || clip(item.title, HEADLINE_MAX), check: findCheck(text) };

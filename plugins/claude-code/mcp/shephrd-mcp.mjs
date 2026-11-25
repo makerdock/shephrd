@@ -286,7 +286,7 @@ const TOOLS = [
           type: 'array',
           maxItems: 20,
           description:
-            'QA screenshots and screen recordings for the user\'s "Needs you" card (any status: send them with pr-opened and delivered). Each `{path | url, kind?, caption?, width?, height?}`: `path` is a file in your checkout or scratch dir (png, jpg, gif, webp, heic, mp4, mov, m4v, webm; copied into Shephrd), `url` an https link. Images in your PR body are picked up too.',
+            'QA screenshots and screen recordings for the user\'s "Needs you" card (any status: send them with pr-opened and delivered). Required for feature and bug work: a pr-opened report with no media (here or on an earlier report) comes back with a `warning` asking for it; plan, ops and answer work is exempt. Each `{path | url, kind?, caption?, width?, height?}`: `path` is a file in your checkout or scratch dir (png, jpg, gif, webp, heic, mp4, mov, m4v, webm; copied into Shephrd), `url` an https link. Images in your PR body are picked up too.',
           items: {
             type: 'object',
             properties: {

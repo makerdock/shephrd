@@ -50,7 +50,7 @@ struct IdeaView: View {
             IdeaTitleBlock(idea: idea)
             // This idea's open approval cards (#90), answered in place: above the checklist they gate.
             IdeaCardsBlock(idea: idea)
-            IdeaChecklist(idea: idea, open: open)
+            IdeaChecklist(idea: idea, open: open, openPreview: { viewingFile = IdeaFileRef(ideaId: idea.id, url: $0) })
             if !idea.brandOptions.isEmpty { IdeaBrandOptions(idea: idea) }
             // The landing page's screenshots (desktop and phone), from its Landing page step.
             let shots = idea.items.first { $0.id == .landing }?.media ?? []
@@ -311,6 +311,8 @@ struct IdeaGraduateSheet: View {
 struct IdeaChecklist: View {
     var idea: Idea
     var open: (IdeaItem, String?) -> Void
+    /// A step's preview image (`IdeaItem.preview`) to open in the file viewer.
+    var openPreview: (String) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -318,7 +320,7 @@ struct IdeaChecklist: View {
             VStack(spacing: 0) {
                 ForEach(Array(idea.items.enumerated()), id: \.offset) { i, item in
                     if i > 0 { Rectangle().fill(Theme.line).frame(height: 1) }
-                    IdeaChecklistRow(item: item, ideaId: idea.id, derivedBrand: idea.items.contains { $0.id == .landing }, mockupsRunning: idea.items.contains { $0.id == .screens && $0.progress != nil && ($0.progress?.done ?? 0) < ($0.progress?.total ?? 0) }, open: { open(item, $0) })
+                    IdeaChecklistRow(item: item, ideaId: idea.id, derivedBrand: idea.items.contains { $0.id == .landing }, mockupsRunning: idea.items.contains { $0.id == .screens && $0.progress != nil && ($0.progress?.done ?? 0) < ($0.progress?.total ?? 0) }, open: { open(item, $0) }, openPreview: openPreview)
                 }
             }
             .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.canvas))
@@ -339,6 +341,8 @@ struct IdeaChecklistRow: View {
     var mockupsRunning = false
     /// A file (idea-relative) to open, or nil for the item's artifact.
     var open: (String?) -> Void
+    /// Its preview image (`item.preview`) to open in the file viewer.
+    var openPreview: (String) -> Void = { _ in }
     @State private var busy = false
 
     /// The server sets `needsYou` only while the item's agent is stuck, including an approved Screens item whose
@@ -399,6 +403,10 @@ struct IdeaChecklistRow: View {
                 }
             }
             Spacer(minLength: 0)
+            // The step's visual proof: its diagram, summary card, screenshot or logo.
+            if let url = item.preview {
+                IdeaPreviewThumb(url: url, label: item.label) { openPreview(url) }
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)

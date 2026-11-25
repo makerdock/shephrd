@@ -85,7 +85,7 @@ enum IdeaLiveSnapshot {
                 let shown = out.ideas.filter { ideaId == nil || $0.id == ideaId }
                 var urls = Set<String>()
                 for idea in shown {
-                    for item in idea.items { urls.formUnion(item.media) }
+                    for item in idea.items { urls.formUnion(item.media); if let p = item.preview { urls.insert(p) } }
                     for o in idea.brandOptions { if let u = o.logoUrl { urls.insert(u) } }
                 }
                 for card in out.cards { for m in card.media ?? [] where m.url.hasPrefix("/api/") { urls.insert(m.url) } }

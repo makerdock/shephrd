@@ -242,7 +242,7 @@ mirrors: `AttentionNotification` and `ServerEvent.notify` in `Wire.swift`; `LanP
 Ideas (docs/API.md "Ideas"), re-exported from `index.ts`: `IdeaItemId` (`research` | `prd` | `flows` | `screens` |
 `landing` | `brand`, in that order; an idea made before Research and Landing page has only the other four), `IdeaItemStatus` (`todo` | `working` | `review` | `done` | `failed`; `done` ⇔ checked in IDEA.md), `IdeaProgress`,
 `IdeaItem` (`id`, `label`, `status`, `files` idea-relative, `artifactId?`, `detail?`, `progress?`, `paneId?`, `media?`
-image URLs under `/api/ideas/:id/files/`), `IdeaBrandOption` (`n` 1-based, `name`, `tagline`, `logoUrl`, `palette`),
+image URLs under `/api/ideas/:id/files/`, `preview?` the step's visual-proof image URL: a doc step's diagram or summary card, the design-system sheet, else its first image; server `ideas/preview.ts`), `IdeaBrandOption` (`n` 1-based, `name`, `tagline`, `logoUrl`, `palette`),
 `IdeaEstimate` (`logos`, `screens`, `images`, `secondsPerImage`, `usdPerImageApi`, `billing`: `chatgpt-plan` | `api-key`),
 `Idea` (`id` = folder name (a note's `note-<8 hex>`), `name`, `pitch`, `root` (null for a note), `stage?` (`IdeaStage`:
 `note` | `active` | `graduated`, #96), its `items` (six, or an older idea's four), `done` 0..`items.length`, `agentPaneId?`, `brandOptions?`,

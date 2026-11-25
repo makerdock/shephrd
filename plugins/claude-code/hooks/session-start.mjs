@@ -18,7 +18,9 @@ try {
   const lines = {
     workspace: `Shephrd: you are the Workspace agent for ${scope.workspace?.name}. Use the shephrd-workspace skill: supervise its ${scope.projects?.length - 1} Projects through the shephrd MCP tools.`,
     project: `Shephrd: you are a Project agent in ${scope.workspace?.name}. Use the shephrd-project skill: call the shephrd MCP tool report_plan whenever your plan, todos or PRs change.`,
-    worker: null,
+    // A Worker (fleet-task) gets no skill line, but the visual-proof rule (server visual-proof.ts WORKER_VISUAL_PROOF):
+    // its PR carries the screenshots or recording the user checks.
+    worker: 'Shephrd: visual proof is required for any feature or bug fix. Put screenshots, a short screen recording or a GIF of the change working (before/after for a bug) in your PR body, captioned, and give the paths to your orchestrator with your report. Capture off-screen: Mac views via the render flags or a TestWindow, iPhone on one slim simulator under /tmp/shephrd-sim.lock (never the live 4848), web with /browse, CLI or server output as a terminal capture. This overrides any "no visual QA" line in your skill: capture the proof yourself, off-screen.',
   };
   const text = lines[level];
   if (text) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: text } }));

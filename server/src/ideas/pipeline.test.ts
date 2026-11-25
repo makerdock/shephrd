@@ -211,6 +211,43 @@ describe('idea pipeline', () => {
     assert.equal(w.item('screens').progress ?? null, null);
   });
 
+  it('every doc step ends with a preview image: the agent\'s own when it drew one, else a rendered card (visual proof)', async () => {
+    const w = new World();
+    const rendered: string[] = [];
+    // A fake renderer (no Quick Look in tests): writes a PNG where the card goes.
+    w.pipeline = new IdeaPipeline({
+      ...w.deps(),
+      preview: async (root, doc, opts) => {
+        const { ensurePreview } = await import('./preview.ts');
+        return ensurePreview(root, doc, opts, async (html, out) => {
+          rendered.push(doc);
+          assert.match(html, new RegExp(opts.label));
+          fs.mkdirSync(path.dirname(out), { recursive: true });
+          fs.writeFileSync(out, PNG);
+          return true;
+        });
+      },
+    });
+    await w.pipeline.startNext(w.id);
+    w.write('docs/PRD.md', LONG('PRD'));
+    await w.pipeline.tick();
+    assert.equal(w.item('prd').status, 'done');
+    // No preview from the agent: Shephrd rendered the PRD's card, committed it, and the item carries its URL.
+    assert.deepEqual(rendered, ['docs/PRD.md']);
+    assert.deepEqual(w.commits[0]!.files, ['docs/PRD.md', 'docs/previews/PRD.png', 'IDEA.md']);
+    assert.match(w.item('prd').preview ?? '', /\/files\/docs\/previews\/PRD\.png$/);
+    // The flows agent was asked to draw its own diagram, and did: that one is kept, nothing is rendered.
+    assert.match(w.lastPrompt().text, /flow diagram[\s\S]*docs\/previews\/FLOWS\.png/);
+    w.write('docs/FLOWS.md', LONG('Flows'));
+    w.write('docs/previews/FLOWS.png', PNG);
+    await w.pipeline.tick();
+    assert.equal(w.item('flows').status, 'done');
+    assert.deepEqual(rendered, ['docs/PRD.md']);
+    assert.match(w.item('flows').preview ?? '', /docs\/previews\/FLOWS\.png$/);
+    // A step with no preview yet has none (and a renderer that fails never holds a step up).
+    assert.equal(w.item('screens').preview ?? null, null);
+  });
+
   it('starts the next steps the moment the PRD is done: flows on the planning agent and the logo on Codex together', async () => {
     const w = new World();
     await w.pipeline.startNext(w.id);

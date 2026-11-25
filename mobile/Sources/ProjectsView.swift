@@ -232,6 +232,8 @@ struct ProjectsHome: View {
                                     }
                                 }
                         }
+                        // Swiping back to this page lands its chat on the newest message (ChatView.swift).
+                        .environment(\.chatPageIsCurrent, selection == ws.id)
                         .containerRelativeFrame(.horizontal)
                         .frame(height: height)
                         .id(ws.id)
