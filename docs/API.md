@@ -1052,7 +1052,10 @@ nothing else. An MCP server whose config holds env vars, headers or a query stri
   what Shephrd resolved at launch from the inventory and the policy.
   - `AgentMcp` `{name, status, scope, sensitive?}`, `status` one of `connected` | `failed` | `needs-auth` | `pending` |
     `denied` | `configured`. `sensitive: true` on a `denied` one means it is off because the Workspace hasn't opted in,
-    rather than named in `deny`.
+    rather than named in `deny`. `scope` `claudeai` (live only) is a claude.ai connector from the user's Claude account:
+    Claude Code lists every one, so a `needs-auth` one was most likely never connected, and clients show it as "not
+    connected" rather than as a problem. The Workspace agent's list leaves out `plugin:shephrd:shephrd`: it always
+    denies it as a duplicate of its in-process `shephrd` server.
   - `AgentSkill` `{name, scope, enabled}`: `enabled: false` when the policy hides it.
 - `SkillLinkStatus` `{linked, toLink, skipped, made}` with `SkillLinkEntry` `{name, target, source}` (`target`
   `~/.agents/skills/<name>`, `source` `~/.claude/skills/<name>`): the one-time link of the user's Claude skills into

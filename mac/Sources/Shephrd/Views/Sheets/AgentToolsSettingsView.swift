@@ -458,6 +458,9 @@ enum AgentToolsSnapshot {
             observedAt: Date().timeIntervalSince1970 * 1000 - 120_000, source: .live)
     }
 
+    /// The agent from the user's report: 22 MCP servers and 306 skills (`AgentToolsBusyFixture`, shared with the iPhone).
+    static func busyAgentFixture(workspaceId: String) -> AgentCapabilities { AgentToolsBusyFixture.agent(workspaceId: workspaceId) }
+
     static func renderAndExit(to dir: String) -> Never {
         let url = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -471,7 +474,17 @@ enum AgentToolsSnapshot {
         render(AgentToolsSettingsView(initial: fixture(workspaceId: wsId), link: SkillLinkStatus(linked: false), plan: plan).environment(store),
                to: url.appendingPathComponent("agent-tools-settings.png"))
         render(AgentToolsChipPreview(caps: agent).environment(store), to: url.appendingPathComponent("agent-tools-chip.png"))
-        render(AgentToolsPopover(caps: agent).environment(store), to: url.appendingPathComponent("agent-tools-popover.png"))
+        render(AgentToolsPopover(caps: agent, policy: fixture(workspaceId: wsId).policy).environment(store),
+               to: url.appendingPathComponent("agent-tools-popover.png"))
+        // The user's agent: folded (what opens), the problems open, a skill group open, and a search.
+        let busy = busyAgentFixture(workspaceId: wsId)
+        var policy = WorkspaceCapabilityPolicy()
+        policy.skills.deny = ["vercel:deploy"]
+        render(AgentToolsPopover(caps: busy, policy: policy).environment(store), to: url.appendingPathComponent("agent-tools-popover-busy.png"))
+        render(AgentToolsPopover(caps: busy, policy: policy, open: [AgentToolsPopover.problemsId, "vercel"]).environment(store),
+               to: url.appendingPathComponent("agent-tools-popover-busy-open.png"))
+        render(AgentToolsPopover(caps: busy, policy: policy, query: "fleet").environment(store),
+               to: url.appendingPathComponent("agent-tools-popover-search.png"))
         exit(0)
     }
 

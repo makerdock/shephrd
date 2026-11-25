@@ -82,7 +82,8 @@ The Swift mirror is `mac/…/Models/Composio.swift`, compiled into both the Mac 
 ## capabilities.ts
 
 Agent tools: the MCP servers and skills each harness gives an orchestrator (docs/API.md "Agent tools"), re-exported from
-`index.ts`. Names only: no type here can hold an env value, a header, a URL query string or an argument.
+`index.ts`. Names only: no type here can hold an env value, a header, a URL query string or an argument. `CapabilityScope`
+`claudeai` (live only) marks a claude.ai connector, which clients don't count as a problem when it `needs-auth`.
 `CapabilityInventory` (`GET /api/capabilities`: `mcps: McpInventoryEntry[]` with per-harness `McpHarnessEntry`
 `{present, enabled, scope, transport, command}`, `sensitive` + `sensitiveReasons`; `skills: SkillInventoryEntry[]`;
 `errors`; `builtAt`), `WorkspaceCapabilityPolicy` (`{mcp: {deny, optIn}, skills: {deny}}`, all empty = inherit) and

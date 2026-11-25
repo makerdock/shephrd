@@ -7,8 +7,12 @@
 /** The harnesses Shephrd launches orchestrators on that have MCP/skill config Shephrd reads. */
 export type CapabilityHarness = 'claude' | 'codex' | 'devin';
 
-/** Where an MCP server or skill comes from. */
-export type CapabilityScope = 'user' | 'project' | 'plugin' | 'shephrd' | 'composio';
+/**
+ * Where an MCP server or skill comes from. `claudeai` is a claude.ai connector from the user's Claude account (live
+ * only): Claude Code lists every one, connected or not, so one that `needs-auth` was most likely never connected and
+ * clients don't count it as a problem.
+ */
+export type CapabilityScope = 'user' | 'project' | 'plugin' | 'shephrd' | 'composio' | 'claudeai';
 
 /** How a harness talks to an MCP server. */
 export type McpTransport = 'stdio' | 'http' | 'sse' | 'unknown';

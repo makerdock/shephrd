@@ -430,7 +430,7 @@ function readDevin(r: Reader, o: Resolved): void {
 // --- Build + cache ----------------------------------------------------------------------------------------------
 
 /** When one harness lists a name more than once, the broadest scope describes it; any occurrence's secrets count. */
-const SCOPE_RANK: Record<CapabilityScope, number> = { user: 0, project: 1, plugin: 2, shephrd: 3, composio: 4 };
+const SCOPE_RANK: Record<CapabilityScope, number> = { user: 0, project: 1, plugin: 2, shephrd: 3, composio: 4, claudeai: 5 };
 
 function resolve(opts: InventoryOptions): Resolved {
   const home = opts.home ?? os.homedir();
