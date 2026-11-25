@@ -1191,6 +1191,29 @@ final class MobileStore {
         }
     }
 
+    /// Rename (a row's long-press, the idea page's ⋯ menu). Success carries the server's note when a herdr tab kept its
+    /// old label; the rename stands either way.
+    func renameIdea(_ id: String, to name: String) async -> Result<String?, IdeaRequestError> {
+        guard let client else { return .failure(IdeaRequestError(message: "Not connected to your Mac.")) }
+        do {
+            let r = try await client.renameIdea(id, name: IdeaRenameForm.cleaned(name))
+            if isCurrent(client) { upsertIdea(r.idea) }
+            return .success(r.tabError)
+        } catch {
+            return .failure(IdeaRequestError(message: ideaError(error, "Couldn't rename it.")))
+        }
+    }
+
+    /// "Suggest a name": the server's suggestion (never saved), or why the request failed.
+    func suggestIdeaName(_ id: String) async -> Result<IdeaNameSuggestion, IdeaRequestError> {
+        guard let client else { return .failure(IdeaRequestError(message: "Not connected to your Mac.")) }
+        do {
+            return .success(try await client.suggestIdeaName(id))
+        } catch {
+            return .failure(IdeaRequestError(message: ideaError(error, "Couldn't suggest a name.")))
+        }
+    }
+
     /// Saves a note idea's title or note. Returns the error text, or nil.
     func updateIdeaNote(_ id: String, title: String?, note: String?) async -> String? {
         guard let client else { return "Not connected to your Mac." }
@@ -1230,6 +1253,11 @@ final class MobileStore {
             return (nil, ideaError(error, "Couldn't start the checklist."))
         }
     }
+
+    #if DEBUG
+    /// Fixture screens (`-ideaRenameFixture`): the ideas list without a Mac.
+    func setFixtureIdeas(_ list: [Idea]) { ideas = list }
+    #endif
 
     private func upsertIdea(_ idea: Idea) {
         var list = ideas ?? []

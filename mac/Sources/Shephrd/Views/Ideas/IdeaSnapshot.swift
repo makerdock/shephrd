@@ -312,6 +312,37 @@ enum IdeaSnapshot {
         exit(ok ? 0 : 1)
     }
 
+    /// `--render-idea-rename <dir>`: an idea stuck with its whole first sentence as its name (started before #165), its
+    /// title block with Rename and "Suggest a name", and the Rename sheet as it opens, with an AI suggestion, with the
+    /// fallback when the model couldn't answer, and with a failed request. Then exits.
+    static func renderIdeaRenameAndExit(to dir: String) -> Never {
+        let out = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let store = AppStore(demo: true)
+        DemoData.load(into: store)
+        store.connection = .demo
+        IdeaFixtures.load(into: store)
+        var idea = IdeaFixtures.ideas[1]
+        idea.id = "a-iphone-game-that-leverages-accelerometer"
+        idea.name = "a iphone game that leverages accelerometer to tilt a marble through a maze"
+        idea.pitch = "Tilt the phone to roll a marble through hand-drawn mazes; every level is one screen and takes under a minute."
+        idea.root = NSHomeDirectory() + "/Documents/code/expeiremnts/" + idea.id
+        store.upsertIdea(idea)
+        store.openIdea(idea.id)
+        let title = IdeaTitleBlock(idea: idea).padding(.vertical, 8).padding(.horizontal, 32).background(Theme.surface)
+        var ok = write(title, store: store, width: 820, height: nil, to: out, "idea-rename-title.png")
+        ok = write(IdeaTitleBlock(idea: idea).padding(.vertical, 8).background(Theme.surface), store: store, width: 420, height: nil, to: out, "idea-rename-title-420.png") && ok
+        let sheets: [(String, RenameIdeaSheet)] = [
+            ("idea-rename-sheet.png", RenameIdeaSheet(idea: idea)),
+            ("idea-rename-suggesting.png", RenameIdeaSheet(idea: idea, suggesting: true)),
+            ("idea-rename-suggested.png", RenameIdeaSheet(idea: idea, name: "Tilt Maze", suggestion: IdeaNameSuggestion(name: "Tilt Maze", source: "ai"))),
+            ("idea-rename-fallback.png", RenameIdeaSheet(idea: idea, name: "Iphone game", suggestion: IdeaNameSuggestion(name: "Iphone game", source: "heuristic"))),
+            ("idea-rename-error.png", RenameIdeaSheet(idea: idea, name: "Tilt Maze", error: "Couldn't suggest a name: The server is offline.")),
+        ]
+        for (file, sheet) in sheets { ok = write(sheet, store: store, width: 480, height: nil, to: out, file) && ok }
+        exit(ok ? 0 : 1)
+    }
+
     private static func write<V: View>(_ view: V, store: AppStore, width: CGFloat, height: CGFloat?, to dir: URL, _ name: String) -> Bool {
         let r = ImageRenderer(content: view.frame(width: width, height: height)
             .environment(store)

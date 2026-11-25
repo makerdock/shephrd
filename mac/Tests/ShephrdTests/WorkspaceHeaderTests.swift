@@ -84,6 +84,9 @@ final class WorkspaceHeaderTests: XCTestCase {
         XCTAssertLessThan(compact, full / 2, "compact Graduate is the icon alone")
         let block = NSHostingView(rootView: IdeaTitleBlock(idea: idea).environment(s).frame(width: 260))
         let name = fitting(Text(idea.name).font(Theme.font(23, .semibold))).height
-        XCTAssertLessThan(block.fittingSize.height, name * 6, "the title row doesn't grow a letter-per-line Graduate button")
+        // This narrow, Rename · Suggest a name · Archive take a line of their own under the folder (one line, never
+        // a word per line).
+        let actions = fitting(Text("Rename").font(Theme.font(12, .medium))).height + 6
+        XCTAssertLessThan(block.fittingSize.height, name * 6 + actions, "the title row doesn't grow a letter-per-line Graduate button")
     }
 }

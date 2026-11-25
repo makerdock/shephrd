@@ -15,6 +15,8 @@ import { IdeaArchiver, fleetArchiveDeps } from './archive.ts';
 import { type GraduateDeps, graduateDeps, graduateIdea, previewGraduation } from './graduate.ts';
 import { deleteNote, editNote, jotIdea, startNote } from './notes.ts';
 import { getIdeaNote } from './store.ts';
+import { type RenameDeps, renameDeps, renameIdea, suggestIdeaName } from './rename.ts';
+import type { IdeaNamer } from './naming.ts';
 
 /**
  * Ideas over HTTP (docs/API.md "Ideas"). Every route is also on the phone's LAN allowlist (lan/app.ts), so ids and paths
@@ -38,6 +40,9 @@ import { getIdeaNote } from './store.ts';
  * - Graduation (graduate.ts): `GET /ideas/:id/graduate` → `GraduateIdeaPreview` (where it would move, whether it can),
  *   `POST /ideas/:id/graduate` → `GraduateIdeaResult` (moves it, opens its Workspace, briefs the Workspace agent, puts
  *   up the GitHub card). The MCP tool `graduate_idea` posts the same.
+ * - Renaming (rename.ts): `POST /ideas/:id/rename` `{name}` → `RenameIdeaResult` (IDEA.md's title and the agents' tab
+ *   labels; never the folder or id), `POST /ideas/:id/suggest-name` → `IdeaNameSuggestion` (the AI name, else the
+ *   heuristic one; nothing saved).
  * - Archiving (archive.ts): `POST /ideas/:id/archive` `{archived}` → `Idea`: archive it (its idle agents stop; its folder
  *   is never touched) or bring it back. The hourly sweep archives graduated and stale ideas on its own.
  */
@@ -64,11 +69,12 @@ const FILE_HEADERS = {
   'Cache-Control': 'no-cache',
 };
 
-export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?: IdeaPipeline; graduate?: GraduateDeps; archiver?: IdeaArchiver } = {}) {
+export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?: IdeaPipeline; graduate?: GraduateDeps; archiver?: IdeaArchiver; rename?: RenameDeps; namer?: IdeaNamer } = {}) {
   const r = express.Router();
   const graduation = opts.graduate ?? graduateDeps(fleet);
   // Started (the sweep) by index.ts, which passes it; otherwise only the route uses it.
   const archiver = opts.archiver ?? new IdeaArchiver(fleetArchiveDeps(fleet));
+  const renaming = opts.rename ?? renameDeps(fleet);
   const limiter = new RateLimiter(UPLOADS_PER_MINUTE, 60_000, opts.now);
   // The checklist pipeline over the live fleet: watched every few seconds and on every ideas change.
   const pipeline = opts.pipeline ?? new IdeaPipeline(fleetDeps(fleet));
@@ -272,6 +278,24 @@ export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?:
   r.post('/ideas/:id/graduate', async (req, res) => {
     try {
       res.json(await graduateIdea(graduation, String(req.params.id)));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** `{name}` → `RenameIdeaResult`: the idea's display name everywhere; its folder and id stay (rename.ts). */
+  r.post('/ideas/:id/rename', async (req, res) => {
+    try {
+      res.json(await renameIdea(renaming, String(req.params.id), req.body));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** → `IdeaNameSuggestion`: a name from the idea's description (AI, else its first words). Nothing is saved. */
+  r.post('/ideas/:id/suggest-name', async (req, res) => {
+    try {
+      res.json(await suggestIdeaName(String(req.params.id), opts.namer));
     } catch (err) {
       fail(res, err);
     }

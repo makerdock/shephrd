@@ -4,7 +4,7 @@ import SwiftUI
 /// idea, #96), one row per idea (name, checklist progress 0/4 … 4/4 as a small ring; a note shows a note glyph and no
 /// ring), graduated ones dimmed with "→ Workspace", and a "New idea" row that opens `NewIdeaSheet` (create and start now).
 /// Archived ideas (graduated, 5 days quiet, or archived by hand) are left out: a quiet "N archived" footer shows them
-/// below, dimmed. Each row's context menu archives or unarchives it.
+/// below, dimmed. Each row's context menu renames it (Rename…, Suggest a name) and archives or unarchives it.
 struct IdeasSection: View {
     @Environment(AppStore.self) private var store
     @State private var showNewIdea = false
@@ -105,6 +105,8 @@ struct IdeaQuickAddField: View {
 struct IdeaRow: View {
     @Environment(AppStore.self) private var store
     var idea: Idea
+    /// The Rename sheet, and whether it opened asking for a suggestion.
+    @State private var renaming: IdeaTitleBlock.RenameStart?
 
     var body: some View {
         let graduated = idea.graduatedTo != nil
@@ -140,7 +142,14 @@ struct IdeaRow: View {
         }
         .buttonStyle(RowButtonStyle(selected: store.selectedIdeaId == idea.id))
         .help(idea.pitch)
-        .contextMenu { IdeaArchiveButton(idea: idea) }
+        .contextMenu {
+            if idea.graduatedTo == nil {
+                Button("Rename…", systemImage: "pencil") { renaming = .rename }
+                Button("Suggest a name", systemImage: "sparkles") { renaming = .suggest }
+            }
+            IdeaArchiveButton(idea: idea)
+        }
+        .sheet(item: $renaming) { start in RenameIdeaSheet(idea: idea, suggestOnAppear: start == .suggest) }
     }
 }
 

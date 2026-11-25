@@ -17,6 +17,7 @@ struct IdeaPage: View {
     @State private var confirmingGraduation = false
     @State private var graduating = false
     @State private var graduateNote: String?
+    @State private var renaming: IdeaRenameStart?
 
     var body: some View {
         Group {
@@ -53,12 +54,17 @@ struct IdeaPage: View {
             if let idea = store.idea(ideaId) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("More", systemImage: "ellipsis.circle") {
+                        if idea.graduatedTo == nil {
+                            Button("Rename…", systemImage: "pencil") { renaming = IdeaRenameStart(idea: idea) }
+                            Button("Suggest a name", systemImage: "sparkles") { renaming = IdeaRenameStart(idea: idea, suggest: true) }
+                        }
                         IdeaArchiveButton(idea: idea)
                     }
                 }
             }
         }
         .navigationDestination(item: $file) { f in IdeaFileView(link: f) }
+        .sheet(item: $renaming) { start in RenameIdeaSheet(idea: start.idea, suggestOnAppear: start.suggest) }
         // The chat in a sheet: it gets the keyboard's own avoidance there (the pager's pages don't, ProjectsView.swift).
         .sheet(isPresented: $chatting) {
             NavigationStack {

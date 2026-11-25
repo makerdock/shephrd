@@ -209,3 +209,32 @@ export interface GraduateIdeaResult {
   card: string | null;
   error: string | null;
 }
+
+/**
+ * `POST /api/ideas/:id/rename`: the idea's new display name (free text, one line, 1–120 characters). Only the name
+ * changes: IDEA.md's title, the herdr tab labels of the idea's agents, and so the Ideas list and ⌘K. The folder and the
+ * id (its slug) stay as they are, so every path, link and running agent keeps working. A note idea's title is renamed.
+ */
+export interface RenameIdeaRequest {
+  name: string;
+}
+
+export interface RenameIdeaResult {
+  idea: Idea;
+  /** The name before the rename. */
+  previousName: string;
+  /** herdr tabs relabelled (the planning agent's, the Codex jobs'). */
+  tabsRenamed: number;
+  /** Tabs whose relabel failed (herdr down…): the rename itself still stands. Null when none failed. */
+  tabError?: string | null;
+}
+
+/**
+ * `POST /api/ideas/:id/suggest-name` → a name for the idea, from its description (the same AI naming as a new idea).
+ * `source` is `ai` for the model's name, `heuristic` when the model couldn't answer (no login, a timeout, a bad reply)
+ * and the name is the description's first words: the apps say so and let you edit it. Nothing is saved.
+ */
+export interface IdeaNameSuggestion {
+  name: string;
+  source: 'ai' | 'heuristic';
+}

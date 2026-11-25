@@ -49,11 +49,13 @@ struct IdeasEntryRow: View {
 }
 
 /// Every idea, newest change first, with its progress. Pull to refresh; "+" starts one. Archived ideas (graduated, 5
-/// days quiet, or archived by hand) are left out; an "N archived" footer shows them. Long-press a row to archive or
-/// unarchive it.
+/// days quiet, or archived by hand) are left out; an "N archived" footer shows them. Long-press a row to rename it
+/// (with "Suggest a name"), or to archive or unarchive it.
 struct IdeasList: View {
     @Environment(MobileStore.self) private var store
     @State private var creating = false
+    /// The idea whose Rename sheet is open (a row's long-press).
+    @State private var renaming: IdeaRenameStart?
     @State private var showArchived = false
     @State private var archiveError: String?
     /// A just-made idea: its page is pushed once the sheet has gone.
@@ -128,6 +130,7 @@ struct IdeasList: View {
             NewIdeaSheet { idea in created = idea.id }
         }
         .navigationDestination(item: $opened) { link in IdeaPage(ideaId: link.id) }
+        .sheet(item: $renaming) { start in RenameIdeaSheet(idea: start.idea, suggestOnAppear: start.suggest) }
     }
 
     private func rows(_ ideas: [Idea]) -> some View {
@@ -136,6 +139,10 @@ struct IdeasList: View {
                 NavigationLink(value: OverviewRoute.idea(idea.id)) { IdeaRow(idea: idea) }
                     .buttonStyle(.plain)
                     .contextMenu {
+                        if idea.graduatedTo == nil {
+                            Button("Rename…", systemImage: "pencil") { renaming = IdeaRenameStart(idea: idea) }
+                            Button("Suggest a name", systemImage: "sparkles") { renaming = IdeaRenameStart(idea: idea, suggest: true) }
+                        }
                         IdeaArchiveButton(idea: idea) { archiveError = $0 }
                     }
                 if idea.id != ideas.last?.id { Rectangle().fill(Theme.line).frame(height: Theme.hairline).padding(.leading, Theme.Space.l) }
@@ -159,6 +166,13 @@ struct IdeaArchiveButton: View {
             Task { failed(await store.setIdeaArchived(idea.id, !idea.isArchived)) }
         }
     }
+}
+
+/// The Rename sheet for one idea, and whether it opens asking for a suggestion (a row's long-press, the page's ⋯).
+struct IdeaRenameStart: Identifiable {
+    var idea: Idea
+    var suggest = false
+    var id: String { "\(idea.id):\(suggest)" }
 }
 
 /// A just-made idea to push (`IdeasList`).

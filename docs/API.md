@@ -421,6 +421,8 @@ compiled into the iPhone app). Code: `server/src/ideas/`.
 | PATCH | `/ideas/:id` `UpdateIdeaNoteRequest` `{title?, note?}` | Edits a note idea → `Idea`. 404 for no idea, 409 for an idea with a folder (only notes are edited here). Also on the LAN. |
 | DELETE | `/ideas/:id` | Deletes a note idea → `{ok}`. Never a folder: 409 for an idea that has one, 404 for no idea. Also on the LAN. |
 | POST | `/ideas/:id/start` | Starts a note's checklist → `NewIdeaResult`: a folder named from its title when that is short (≤ 4 words), else AI-named from the note like an unnamed `POST /ideas`, its note as the pitch and the brief, its planning agent with the PRD under way; the note is dropped and `idea.id` is the new folder name. 404 for no note. Also on the LAN. |
+| POST | `/ideas/:id/rename` `RenameIdeaRequest` `{name}` | Renames the idea → `RenameIdeaResult` `{idea, previousName, tabsRenamed, tabError}`: the display name only (see "Renaming an idea"); the folder and id never change. Whitespace runs (newlines too) fold to one space; 400 for an empty or > 120-character name or a control character, 404 for no idea, 409 for a graduated one. A note idea's title is renamed. Also on the LAN. |
+| POST | `/ideas/:id/suggest-name` | A name for the idea → `IdeaNameSuggestion` `{name, source}`: one AI naming turn over its description (≤ 5 s), else its first words (`source: "heuristic"`). Saves nothing. 404 / 409 as rename. Also on the LAN. |
 | POST | `/mcp/ideas` `NewIdeaRequest` | `start_idea_from_description` from an agent in a herdr pane (`X-Shephrd-Pane`, any known agent) → `{id, name, root, agentPaneId, agentError}`. The headless Workspace agent has the same tool, and `jot_idea {title, note?}` (a note idea, as `POST /ideas/notes`). |
 
 ### Ideas pipeline (the checklist) and idea cards
@@ -511,6 +513,28 @@ folder and every file in it stay exactly as they are, and nothing is moved.
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/ideas/:id/archive` `ArchiveIdeaRequest` `{archived}` | `true`: archive it now (`reason: "manual"`), stopping its idle agents → `Idea`. `false`: bring it back (`unarchivedAt` = now) → `Idea`. 400 when `archived` isn't a boolean, 404 for no idea. Also on the LAN. |
+
+### Renaming an idea
+
+`server/src/ideas/rename.ts`. An idea started before #165 can be stuck with its whole first sentence as its name; Rename
+fixes that by hand, and "Suggest a name" asks for the same AI name a new idea gets.
+
+- **What changes.** The display name, everywhere it is shown: IDEA.md's first `# ` heading (every name is read from it,
+  so the Ideas list, ⌘K and the prompts the pipeline sends next all follow), committed on `main` as
+  `idea: rename to "<name>"` (only IDEA.md, like the pipeline's own commits), and the labels of the idea's herdr tabs
+  in the `Ideas` workspace: its planning agent's (`<name>`) and its Codex jobs' (`<name> · brand`). A rename that changes
+  nothing commits nothing. A tab that can't be relabelled (herdr down) doesn't undo it: `tabError` says so.
+- **What never changes.** The folder and the id (its slug). The id keys the store, the archive, the pane stamps
+  (`shephrd_idea=<id>`), its artifacts and every `shephrd://idea/<id>` link, and an agent may be working in the folder.
+  So a rename is safe while the idea's agents run, and old paths keep resolving because they never move. The folder
+  gets its final name when the idea graduates (`destinationFor` slugs the name at that point).
+- **Suggest a name.** `POST /ideas/:id/suggest-name` runs `aiNamer` (`naming.ts`, as for an unnamed new idea, #151/#165)
+  over the idea's original description (`docs/brief/DESCRIPTION.md` without its title line or attachments, else the
+  pitch; a note's title and note). It is never saved: the apps put it in the Rename field to keep or edit. When the
+  model can't answer (no login, a timeout, a reply that isn't a short name) the name is the description's first words
+  with `source: "heuristic"`, and the apps say AI naming wasn't available.
+- **Apps.** Mac: "Rename" and "Suggest a name" on the idea page's title block and in its sidebar row's context menu.
+  iPhone: the same two in the idea page's ⋯ menu and on a long-press of its row. Both open a Rename sheet.
 
 ### Graduating an idea to a Workspace
 

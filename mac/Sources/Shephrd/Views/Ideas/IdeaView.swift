@@ -99,6 +99,13 @@ struct IdeaHeader: View {
 struct IdeaTitleBlock: View {
     @Environment(AppStore.self) private var store
     var idea: Idea
+    /// The Rename sheet, and whether it opened asking for a suggestion ("Suggest a name").
+    @State private var renaming: RenameStart?
+
+    enum RenameStart: String, Identifiable {
+        case rename, suggest
+        var id: String { rawValue }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -116,31 +123,64 @@ struct IdeaTitleBlock: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
-            HStack(spacing: 10) {
-                if let root = idea.root { FileLink(path: root, size: 11.5) }
-                if let g = idea.graduatedTo {
+            // The folder and state, then the actions; on a narrow page the actions get their own line rather than
+            // wrapping a word per line.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    metaLine
                     Text("·").foregroundStyle(Theme.textFaint)
-                    Button {
-                        if let ws = g.workspaceId { store.select(workspace: ws) }
-                    } label: {
-                        Text("Graduated → Workspace").font(Theme.font(12, .medium)).foregroundStyle(Theme.ok)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(g.workspaceId == nil)
-                    .help(g.root)
+                    actions
                 }
-                if let detail = idea.archiveDetail {
-                    Text("·").foregroundStyle(Theme.textFaint)
-                    Text(detail).font(Theme.font(12, .medium)).foregroundStyle(Theme.textFaint)
+                VStack(alignment: .leading, spacing: 6) {
+                    metaLine
+                    actions
                 }
+            }
+            .buttonStyle(.plain)
+            .font(Theme.font(12, .medium))
+            .foregroundStyle(Theme.text)
+        }
+        .sheet(item: $renaming) { start in RenameIdeaSheet(idea: idea, suggestOnAppear: start == .suggest) }
+    }
+
+    /// The idea's folder, "Graduated → Workspace", and why it is archived.
+    private var metaLine: some View {
+        HStack(spacing: 10) {
+            if let root = idea.root { FileLink(path: root, size: 11.5) }
+            if let g = idea.graduatedTo {
                 Text("·").foregroundStyle(Theme.textFaint)
-                IdeaArchiveButton(idea: idea)
-                    .labelStyle(.titleOnly)
-                    .buttonStyle(.plain)
-                    .font(Theme.font(12, .medium))
-                    .foregroundStyle(Theme.text)
+                Button {
+                    if let ws = g.workspaceId { store.select(workspace: ws) }
+                } label: {
+                    Text("Graduated → Workspace").font(Theme.font(12, .medium)).foregroundStyle(Theme.ok)
+                }
+                .buttonStyle(.plain)
+                .disabled(g.workspaceId == nil)
+                .help(g.root)
+            }
+            if let detail = idea.archiveDetail {
+                Text("·").foregroundStyle(Theme.textFaint)
+                Text(detail).font(Theme.font(12, .medium)).foregroundStyle(Theme.textFaint)
             }
         }
+    }
+
+    /// Rename and "Suggest a name" (not once it graduated: it is a Workspace then), and Archive.
+    private var actions: some View {
+        HStack(spacing: 10) {
+            if idea.graduatedTo == nil {
+                Button("Rename") { renaming = .rename }
+                    .help("Change the idea's name. Its folder stays as it is.")
+                Button("Suggest a name", systemImage: "sparkles") { renaming = .suggest }
+                    .labelStyle(.titleAndIcon)
+                    .help("Ask AI for a short name from the idea's description, then keep or edit it")
+                Text("·").foregroundStyle(Theme.textFaint)
+            }
+            IdeaArchiveButton(idea: idea)
+                .labelStyle(.titleOnly)
+        }
+        .lineLimit(1)
+        .fixedSize()
     }
 
     private func titleLine(titleMinWidth: CGFloat?, compact: Bool) -> some View {

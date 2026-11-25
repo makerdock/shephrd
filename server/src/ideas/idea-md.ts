@@ -198,3 +198,18 @@ export function setChecked(text: string, id: IdeaItemId, checked: boolean): stri
 export function newIdeaMd(name: string, pitch: string): string {
   return [`# ${name.trim()}`, '', pitch.trim() || '_No pitch yet._', '', '## Checklist', ...IDEA_ITEMS.map((s) => itemLine(s.id, false)), ''].join('\n');
 }
+
+/**
+ * IDEA.md with its title set to `name` (a rename, rename.ts). The first `# ` heading's text is replaced (a trailing
+ * "— idea" goes with it); a file without one gets `# <name>` and a blank line on top. Every other byte is kept.
+ */
+export function setIdeaName(text: string, name: string): string {
+  const { lines, eols } = splitLines(text);
+  const at = lines.findIndex((l) => HEADING.exec(l)?.[1] === '#');
+  if (at >= 0) {
+    lines[at] = `# ${name}`;
+    return lines.map((l, i) => l + eols[i]).join('');
+  }
+  const eol = eols.find((e) => e) ?? '\n';
+  return `# ${name}${eol}${eol}${text}`;
+}
