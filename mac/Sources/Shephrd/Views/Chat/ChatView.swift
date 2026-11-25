@@ -10,6 +10,37 @@ struct Mentionable: Identifiable, Hashable {
     var paneId: String
 }
 
+/// How a `ChatView` is drawn: `regular` is the main page's chat; `compact` is the right side panel's (`SideChatPanel`),
+/// with tighter spacing and a smaller composer that takes keyboard focus only when asked (`Composer.focusToken`).
+enum ChatStyle: Hashable {
+    case regular, compact
+
+    /// Space between transcript rows.
+    var rowSpacing: CGFloat { self == .compact ? 16 : 22 }
+    /// Space above the first row and below the last.
+    var verticalPadding: CGFloat { self == .compact ? 14 : 24 }
+    /// Space under the composer (or the footer).
+    var composerBottom: CGFloat { self == .compact ? 12 : 18 }
+}
+
+/// Which visible chat loads and re-reads a pane's content. Two chats can show the same pane at once (the main page
+/// and the side panel); only the first one's `.task` talks to the server, so a second one doesn't double the polling.
+@MainActor
+enum ChatContentLoads {
+    private static var owners: [String: UUID] = [:]
+
+    /// True when `token` is (or now becomes) the one loading `paneId`.
+    static func claim(_ paneId: String, _ token: UUID) -> Bool {
+        if let owner = owners[paneId], owner != token { return false }
+        owners[paneId] = token
+        return true
+    }
+
+    static func release(_ paneId: String, _ token: UUID) {
+        if owners[paneId] == token { owners[paneId] = nil }
+    }
+}
+
 /// One agent's conversation, ovis-style: text turns, work blocks folding tool calls, inline cards, the blocked
 /// agent's question as a card at the end, and the composer. Never a raw terminal for Claude Code / OpenCode: before
 /// their session exists the chat shows an empty state, with the screen behind "Show terminal".
@@ -30,6 +61,10 @@ struct ChatView: View {
     var onMic: (() -> Void)? = nil
     /// Shown in place of the composer: a read-only chat's action bar (a closed Session's Reopen).
     var footer: AnyView? = nil
+    /// `compact` for the side panel; the default is the main page's chat as it has always been.
+    var style: ChatStyle = .regular
+    /// The side panel: its composer takes focus only when this turns true (`SideChatState.wantsFocus`, `Composer.focusRequest`).
+    var composerFocusRequest: Binding<Bool>? = nil
     /// The row the scroll position is kept on (`scrollPosition(id:)`), so a page prepended above doesn't move it.
     @State private var scrollAnchor: String?
     /// Where the end of the transcript is, for the ↓ button (`ScrollBottomState`, shared with the phone).
@@ -73,12 +108,12 @@ struct ChatView: View {
                 ScrollView {
                     // Lazy, rows straight in the stack (no wrapper view around them): only the rows on screen are built
                     // and laid out. The Workspace agent's thread runs to hundreds of reports, tool cards and UI blocks.
-                    LazyVStack(alignment: .leading, spacing: 22) {
+                    LazyVStack(alignment: .leading, spacing: style.rowSpacing) {
                         if store.hasOlder(paneId) {
                             OlderMessagesRow(paneId: paneId)
                         }
                         if messages.isEmpty, let ws = agentWorkspaceId {
-                            WorkspaceAgentEmptyChat(workspaceId: ws, paneId: paneId)
+                            WorkspaceAgentEmptyChat(workspaceId: ws, paneId: paneId, compact: style == .compact)
                         } else if messages.isEmpty {
                             NoTranscriptView(paneId: paneId, agent: agent)
                         }
@@ -107,11 +142,11 @@ struct ChatView: View {
                             .marksScrollBottom($bottom)
                     }
                     .scrollTargetLayout()
-                    .padding(.top, 24)
+                    .padding(.top, style.verticalPadding)
                     .frame(maxWidth: maxWidth, alignment: .leading)
                     .padding(.horizontal, horizontalPadding)
                     .padding(.trailing, scrollGutter)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, style.verticalPadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .scrollIndicators(.automatic)
@@ -179,7 +214,7 @@ struct ChatView: View {
                     .frame(maxWidth: maxWidth)
                     .padding(.horizontal, horizontalPadding)
                     .padding(.trailing, scrollGutter)
-                    .padding(.bottom, 18)
+                    .padding(.bottom, style.composerBottom)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
             Composer(
@@ -207,22 +242,27 @@ struct ChatView: View {
                     }
                 },
                 onMic: onMic,
-                uploadWorkspaceId: agentWorkspaceId ?? orchestrator?.workspaceId
+                uploadWorkspaceId: agentWorkspaceId ?? orchestrator?.workspaceId,
+                compact: style == .compact,
+                focusRequest: composerFocusRequest
             )
             .frame(maxWidth: maxWidth)
             .padding(.horizontal, horizontalPadding)
             .padding(.trailing, scrollGutter)
-            .padding(.bottom, 18)
+            .padding(.bottom, style.composerBottom)
             .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .task(id: paneId) {
-            await store.loadContent(paneId: paneId)
+            // Another visible chat of this pane (main page + side panel) already loads it: only one of them reads.
+            let token = UUID()
+            defer { ChatContentLoads.release(paneId, token) }
+            if ChatContentLoads.claim(paneId, token) { await store.loadContent(paneId: paneId) }
             // No transcript yet (terminal mode): no `messages` events arrive, so re-read until one exists.
             while !Task.isCancelled, store.terminals[paneId] != nil, store.transcripts[paneId]?.isEmpty ?? true {
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
                 if Task.isCancelled { break }
-                await store.loadContent(paneId: paneId)
+                if ChatContentLoads.claim(paneId, token) { await store.loadContent(paneId: paneId) }
             }
         }
     }
@@ -253,6 +293,8 @@ struct WorkspaceAgentEmptyChat: View {
     @Environment(AppStore.self) private var store
     var workspaceId: String
     var paneId: String
+    /// The side panel's chat: less room above and a smaller title.
+    var compact = false
 
     private static let suggestions = ["What's in flight?", "What needs me?", "Start: "]
 
@@ -262,7 +304,8 @@ struct WorkspaceAgentEmptyChat: View {
             BotIcon(size: 24, color: Theme.text)
                 .frame(width: 48, height: 48)
                 .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
-            Text("Ask for anything in \(name)").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
+            Text("Ask for anything in \(name)").font(Theme.font(compact ? 15 : 17, .semibold)).foregroundStyle(Theme.textStrong)
+                .multilineTextAlignment(.center)
             Text("It routes each request to a session, or starts one in its own worktree.")
                 .font(Theme.font(13.5)).foregroundStyle(Theme.textFaint).multilineTextAlignment(.center)
             HStack(spacing: 8) {
@@ -274,7 +317,7 @@ struct WorkspaceAgentEmptyChat: View {
             .padding(.top, 6)
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 120)
+        .padding(.top, compact ? 48 : 120)
     }
 }
 
