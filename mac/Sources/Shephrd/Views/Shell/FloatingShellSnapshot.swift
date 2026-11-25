@@ -18,6 +18,13 @@ import SwiftUI
 /// - `hover-peek.png`: collapsed, the hover-peek open over the page, the side chat still beside it.
 /// - `worker-chat.png`: the Share links staging Project's page with one of its Workers' chats in the side panel, as
 ///   "Open in side chat" on a Worker row leaves it.
+///
+/// `--render-needs-you-floating <dir>` (#177): the floating Needs-you bar on the Workspace agent tab and the Overview:
+/// - `workspace-expanded.png`: the bar expanded beside the chat (no Projects list), the side chat closed.
+/// - `workspace-collapsed.png`: collapsed to its pill with the amber count at the chat's top-trailing corner.
+/// - `workspace-side-chat.png`: expanded with the side chat open: content | Needs you | side chat.
+/// - `workspace-collapsed-side-chat.png`: collapsed with the side chat open.
+/// - `overview-expanded.png`, `overview-collapsed.png`: the Overview's bar, expanded and as the Updates header's pill.
 @MainActor
 enum FloatingShellSnapshot {
     static let size = NSSize(width: 1440, height: 900)
@@ -76,6 +83,35 @@ enum FloatingShellSnapshot {
         store.openInSideChat(paneId: SideChatSnapshot.workerPane)
         store.sideChat.wantsFocus = false
         shot("worker-chat.png", collapsed: false)
+        defaults.removePersistentDomain(forName: suite)
+        exit(ok ? 0 : 1)
+    }
+
+    static func renderNeedsYouAndExit(to dir: String) -> Never {
+        let out = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let suite = "dev.shephrd.render.needs-you-floating"
+        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        defaults.removePersistentDomain(forName: suite)
+        let store = AppStore(demo: true, prefs: defaults)
+        DemoData.load(into: store)
+        store.connection = .demo
+        let layout = LayoutPrefs(defaults: defaults)
+
+        var ok = true
+        func shot(_ name: String, collapsed: Bool, chat: Bool, overview: Bool = false) {
+            layout.needsYouCollapsed = collapsed
+            layout.sideChatOpen = chat
+            store.showOverview = overview
+            ok = write(store: store, layout: layout, peek: false, to: out.appendingPathComponent(name)) && ok
+        }
+        store.select(tab: .workspaceAgent)
+        shot("workspace-expanded.png", collapsed: false, chat: false)
+        shot("workspace-collapsed.png", collapsed: true, chat: false)
+        shot("workspace-side-chat.png", collapsed: false, chat: true)
+        shot("workspace-collapsed-side-chat.png", collapsed: true, chat: true)
+        shot("overview-expanded.png", collapsed: false, chat: false, overview: true)
+        shot("overview-collapsed.png", collapsed: true, chat: false, overview: true)
         defaults.removePersistentDomain(forName: suite)
         exit(ok ? 0 : 1)
     }

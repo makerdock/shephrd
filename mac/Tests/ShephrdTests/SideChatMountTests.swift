@@ -6,6 +6,9 @@ import XCTest
 /// and asks the window to open the panel; a chat left alone on screen takes over loading its pane when the other chat
 /// of that pane goes away (`ChatContentLoads.waitForTurn`); and, on a large Workspace in a real (off-screen) window,
 /// toggling the sidebar's hover-peek or resizing the side chat doesn't re-evaluate the page between the panels.
+/// #177: the page's right column is the floating Needs-you bar now (no Projects list), so the page is counted by
+/// `workspacePage` (`WorkspaceAgentView`) and the bar by `needsYouBar`; toggling the bar reflows the page a bounded
+/// number of times and then settles (no relayout loop).
 @MainActor
 final class SideChatMountTests: XCTestCase {
     private let suite = "dev.shephrd.test.side-chat-mount"
@@ -180,9 +183,10 @@ final class SideChatMountTests: XCTestCase {
         let window = TestWindow.make(Harness(driver: driver).environment(store).environment(layout),
                                      size: NSSize(width: 1600, height: 1000))
         settle(window, 1.0)
-        // The page is really there: its Projects list drew every row.
-        XCTAssertGreaterThanOrEqual(RenderProbe.counts["todoRow"] ?? 0, 100, "the large list rendered")
-        XCTAssertGreaterThan(RenderProbe.counts["todoList"] ?? 0, 0)
+        // The page is really there: the Workspace agent tab and its Needs-you bar, beside the open side chat.
+        XCTAssertGreaterThan(RenderProbe.counts["workspacePage"] ?? 0, 0, "the page rendered")
+        XCTAssertGreaterThan(RenderProbe.counts["needsYouBar"] ?? 0, 0, "the Needs-you bar rendered")
+        XCTAssertNil(RenderProbe.counts["todoList"], "no Projects list in the right column (#177)")
 
         // The first peek mounts the sidebar over the page: at most one page pass (a one-off, not per hover).
         settle(window, 0.3)
@@ -193,7 +197,7 @@ final class SideChatMountTests: XCTestCase {
         settle(window, 0.3)
         let firstPeek = RenderProbe.counts
         XCTAssertLessThanOrEqual(firstPeek["root", default: 0], 1, "the first peek: \(firstPeek)")
-        XCTAssertLessThanOrEqual(firstPeek["todoRow", default: 0], 106, "the first peek re-evaluated the rows more than once: \(firstPeek)")
+        XCTAssertLessThanOrEqual(firstPeek["workspacePage", default: 0], 1, "the first peek re-evaluated the page more than once: \(firstPeek)")
 
         // Then hover-peek in and out, 20 times: nothing in the page runs.
         RenderProbe.reset()
@@ -203,8 +207,8 @@ final class SideChatMountTests: XCTestCase {
         }
         let afterPeek = RenderProbe.counts
         XCTAssertEqual(afterPeek["root", default: 0], 0, "peek re-evaluated the window: \(afterPeek)")
-        XCTAssertEqual(afterPeek["todoList", default: 0], 0, "peek re-evaluated the page: \(afterPeek)")
-        XCTAssertEqual(afterPeek["todoRow", default: 0], 0, "peek re-evaluated the page's rows: \(afterPeek)")
+        XCTAssertEqual(afterPeek["workspacePage", default: 0], 0, "peek re-evaluated the page: \(afterPeek)")
+        XCTAssertEqual(afterPeek["needsYouBar", default: 0], 0, "peek re-evaluated the Needs-you bar: \(afterPeek)")
 
         // Drag the side chat's edge: 24 ticks, narrower and wider than where it started.
         RenderProbe.reset()
@@ -214,8 +218,8 @@ final class SideChatMountTests: XCTestCase {
         }
         let afterDrag = RenderProbe.counts
         XCTAssertEqual(afterDrag["root", default: 0], 0, "a drag re-evaluated the window: \(afterDrag)")
-        XCTAssertEqual(afterDrag["todoList", default: 0], 0, "a drag re-evaluated the page: \(afterDrag)")
-        XCTAssertEqual(afterDrag["todoRow", default: 0], 0, "a drag re-evaluated the page's rows: \(afterDrag)")
+        XCTAssertEqual(afterDrag["workspacePage", default: 0], 0, "a drag re-evaluated the page: \(afterDrag)")
+        XCTAssertEqual(afterDrag["needsYouBar", default: 0], 0, "a drag re-evaluated the Needs-you bar: \(afterDrag)")
 
         // The drag ends: the width is committed and the page reflows once, not once per tick.
         RenderProbe.reset()
@@ -223,8 +227,58 @@ final class SideChatMountTests: XCTestCase {
         driver.dragWidth = nil
         settle(window, 0.3)
         let afterCommit = RenderProbe.counts
-        XCTAssertLessThanOrEqual(afterCommit["todoList", default: 0], 2, "the drop reflowed the page more than once: \(afterCommit)")
-        XCTAssertLessThanOrEqual(afterCommit["todoRow", default: 0], 2 * 106, "the drop reflowed the rows more than once: \(afterCommit)")
+        XCTAssertLessThanOrEqual(afterCommit["workspacePage", default: 0], 2, "the drop reflowed the page more than once: \(afterCommit)")
+        XCTAssertLessThanOrEqual(afterCommit["needsYouBar", default: 0], 2, "the drop reflowed the bar more than once: \(afterCommit)")
+    }
+
+    /// #177: collapsing and expanding the floating Needs-you bar next to the open side chat reflows the page once per
+    /// toggle (bounded), and once the animation is over nothing re-evaluates on its own: no GeometryReader → state →
+    /// layout loop. The pill shows while collapsed, the bar while expanded.
+    func testTogglingNeedsYouReflowsOnceAndSettles() throws {
+        let p = prefs()
+        let store = try largeStore(p)
+        let layout = LayoutPrefs(defaults: p)
+        layout.sideChatOpen = true
+        RenderProbe.reset()
+        RenderProbe.enabled = true
+        let window = TestWindow.make(RootView().environment(store).environment(layout), size: NSSize(width: 1440, height: 900))
+        settle(window, 1.0)
+        XCTAssertGreaterThan(RenderProbe.counts["needsYouBar"] ?? 0, 0, "expanded by default")
+
+        for i in 0..<10 {
+            RenderProbe.reset()
+            layout.toggleNeedsYou()
+            settle(window, 0.35)
+            let c = RenderProbe.counts
+            XCTAssertEqual(layout.needsYouCollapsed, i % 2 == 0)
+            XCTAssertEqual(c["root", default: 0], 0, "toggling Needs you re-evaluated the window: \(c)")
+            XCTAssertLessThanOrEqual(c["workspacePage", default: 0], 3, "toggle \(i) reflowed the page too often: \(c)")
+            if layout.needsYouCollapsed {
+                XCTAssertEqual(c["needsYouBar", default: 0], 0, "a collapsed bar isn't evaluated: \(c)")
+            } else {
+                XCTAssertGreaterThan(c["needsYouBar", default: 0], 0, "the expanded bar is back: \(c)")
+            }
+        }
+        // Settled: left alone, nothing runs.
+        RenderProbe.reset()
+        settle(window, 0.6)
+        let idle = RenderProbe.counts
+        XCTAssertEqual(idle["workspacePage", default: 0], 0, "the page kept re-evaluating after the toggle: \(idle)")
+        XCTAssertEqual(idle["needsYouBar", default: 0], 0, "the bar kept re-evaluating after the toggle: \(idle)")
+    }
+
+    /// "K need you" in the header and a notification click expand a collapsed bar.
+    func testFocusNeedsYouExpandsTheCollapsedBar() throws {
+        let p = prefs()
+        let store = demoStore(p)
+        let layout = LayoutPrefs(defaults: p)
+        layout.needsYouCollapsed = true
+        store.select(tab: .workspaceAgent)
+        let window = TestWindow.make(RootView().environment(store).environment(layout), size: NSSize(width: 1440, height: 900))
+        settle(window, 0.4)
+        store.focusNeedsYou += 1
+        settle(window, 0.3)
+        XCTAssertFalse(layout.needsYouCollapsed)
     }
 
     func testTheSameChatOnThePageAndInThePanelLoadsOnceAndHandsOver() throws {
