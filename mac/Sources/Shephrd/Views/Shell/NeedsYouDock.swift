@@ -28,6 +28,13 @@ enum NeedsYouDockLayout {
 /// (or, in a page too narrow for both, over the page's trailing edge, deeper shadow); collapsed, nothing (the caller
 /// puts a `NeedsYouPill` where it fits its header). `total` is the page's width from the caller's `GeometryReader`; no
 /// state is written from it, so there is no layout feedback loop.
+///
+/// The page gets its width as a number (`NeedsYouDockLayout.pageWidth`), not `maxWidth: .infinity`. A flexible page
+/// makes the `HStack` probe it at 0 and at infinite width on every layout pass to learn how flexible it is. Those
+/// probes reach the Workspace header's `ViewThatFits`, which rebuilt its other candidate (the full row of buttons, with
+/// hover, tooltips and popovers) on each pass, and the chat's lazy transcript, which re-measured its rows and asked
+/// for another update. On a visible window that kept the main thread at ~100% with nothing changing
+/// (`IdleSettlesTests`).
 struct NeedsYouDock<Page: View, Panel: View>: View {
     var collapsed: Bool
     var total: CGFloat
@@ -37,7 +44,9 @@ struct NeedsYouDock<Page: View, Panel: View>: View {
     var body: some View {
         let floats = NeedsYouDockLayout.floats(total: total)
         HStack(spacing: 0) {
-            page.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            page
+                .frame(width: NeedsYouDockLayout.pageWidth(total: total, collapsed: collapsed), alignment: .topLeading)
+                .frame(maxHeight: .infinity, alignment: .topLeading)
             if !collapsed && !floats {
                 bar(overPage: false)
                     .transition(.move(edge: .trailing).combined(with: .opacity))

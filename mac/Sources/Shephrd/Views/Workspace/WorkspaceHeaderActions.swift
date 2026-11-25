@@ -14,6 +14,8 @@ struct WorkspaceHeaderActions: View {
     @Binding var showRequests: Bool
 
     var body: some View {
+        // `IdleSettlesTests`: a layout pass must not rebuild these (the header's `ViewThatFits` did, on every pass).
+        let _ = RenderProbe.hit(compact ? "workspaceHeaderActions.compact" : "workspaceHeaderActions.full")
         HStack(spacing: 8) {
             Button("Playbook", systemImage: "book.closed") { store.showPlaybook = true }
                 .labelStyle(ActionLabelStyle(compact: compact))

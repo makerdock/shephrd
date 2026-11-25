@@ -1,8 +1,9 @@
 import Foundation
 
 /// Counts body evaluations of the views that name themselves here, for `ShellPerfTests`: toggling the sidebar's
-/// hover-peek or dragging the side chat's width must not re-evaluate the page between the panels. Off (one bool check
-/// per body) unless a test turns it on.
+/// hover-peek or dragging the side chat's width must not re-evaluate the page between the panels; `IdleSettlesTests`: an
+/// idle window, or a relayout, must not rebuild the Workspace header's buttons. Off (one bool check per body) unless a
+/// test turns it on.
 @MainActor
 enum RenderProbe {
     static var enabled = false
