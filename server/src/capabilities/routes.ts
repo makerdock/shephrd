@@ -12,6 +12,7 @@ import type {
 } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { capabilityInventory, clearInventoryCache, type InventoryOptions } from './inventory.ts';
+import { withCodexMirrorNotes } from './codex-mirror.ts';
 import { PolicyError, getPolicy, resolve, setPolicy, type PolicyTarget } from './policy.ts';
 import { configuredCapabilities, getAgentCapabilities, onCapabilities } from './status.ts';
 import { link, planLink, unlink } from './skills-link.ts';
@@ -64,7 +65,8 @@ export function capabilitiesRouter(fleet: CapabilitiesFleet, opts: CapabilitiesR
 
   const workspace = (id: string): Workspace | undefined => fleet.state.workspaces.find((w) => w.id === id);
   const inventoryFor = (roots: (string | null)[]): CapabilityInventory =>
-    capabilityInventory({ ...opts.inventory, projectDirs: roots.filter((x): x is string => !!x).sort() });
+    // With the Codex mirror's drift notes (servers it won't pass on because they hold secrets) in `errors`.
+    withCodexMirrorNotes(capabilityInventory({ ...opts.inventory, projectDirs: roots.filter((x): x is string => !!x).sort() }));
   const ofWorkspace = (ws: Workspace, policy: WorkspaceCapabilityPolicy = getPolicy(ws.id)): WorkspaceCapabilities => ({
     workspaceId: ws.id,
     policy,
