@@ -11,9 +11,9 @@ enum CapabilityHarness: String, LenientEnum {
     static let unknownCase = CapabilityHarness.unknown
 }
 
-/// Where an MCP server or skill comes from.
+/// Where an MCP server or skill comes from. `claudeai`: a claude.ai connector from the user's Claude account.
 enum CapabilityScope: String, LenientEnum {
-    case user, project, plugin, shephrd, composio, unknown
+    case user, project, plugin, shephrd, composio, claudeai, unknown
     static let unknownCase = CapabilityScope.unknown
 }
 

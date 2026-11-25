@@ -62,6 +62,7 @@ extension CapabilityScope {
         case .plugin: return "Plugin"
         case .shephrd: return "Shephrd"
         case .composio: return "Composio"
+        case .claudeai: return "claude.ai"
         case .unknown: return "Other"
         }
     }
@@ -94,7 +95,7 @@ extension AgentCapabilities {
     /// MCP servers the agent can use now (not denied).
     var phoneActiveMcps: [AgentMcp] { mcps.filter { $0.status != .denied } }
     var phoneEnabledSkills: [AgentSkill] { skills.filter(\.enabled) }
-    var phoneHasProblem: Bool { mcps.contains { $0.status.phoneIsProblem } || !pluginErrors.isEmpty }
+    var phoneHasProblem: Bool { mcps.contains(where: \.isProblem) || !pluginErrors.isEmpty }
 }
 
 // MARK: - Chip
@@ -139,8 +140,14 @@ struct AgentToolsChip: View {
 
 // MARK: - One agent's list
 
-/// What one agent has, read-only, live from SSE `capabilities` (through `MobileStore.capabilities`): its MCP servers
-/// with status and a Sensitive tag, its skills (hidden ones marked), plugin errors, and a link to the Workspace's policy.
+/// What one agent has, live from SSE `capabilities` (through `MobileStore.capabilities`), laid out by the shared
+/// `AgentToolsDigest` like the Mac popover (after T3 Code): problems fold into one line ("2 need sign-in · 4 failed"),
+/// working servers are the list, claude.ai connectors never connected and servers turned off fold away, and skills
+/// come grouped by source, each group folded. `.searchable` covers servers and skills.
+///
+/// Each server, skill and skill group has a switch over the Workspace's policy (`AgentToolsSwitch`), saved at once with
+/// one PUT, but only on a `full`-scope device (`GET /api/lan/me`): a phone pairs with `phone` scope, so there the rows
+/// show the state in words and one line says why (`WorkspaceAgentToolsView.readOnlyReason`).
 struct AgentToolsSheet: View {
     @Environment(MobileStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -150,10 +157,24 @@ struct AgentToolsSheet: View {
     /// DEBUG `-agentToolsFixture`: shown instead of the store's entry and the server's inventory (no server read).
     var fixture: AgentCapabilities? = nil
     var fixtureWorkspace: WorkspaceCapabilities? = nil
-    /// The Workspace's inventory, for the Sensitive tag and its reasons (an agent's own list only marks sensitive
-    /// servers that are off).
+    /// Folds open from the start (DEBUG fixtures, for screenshots).
+    var initiallyOpen: Set<String> = []
+    /// The device scope a fixture pretends to have (`full` draws the switches; nothing saves without a server).
+    var fixtureScope = LanScope.phone
+    /// A search typed from the start (DEBUG fixtures, for screenshots).
+    var initialQuery = ""
+    /// The Workspace's inventory and policy: the Sensitive tag and its reasons (an agent's own list only marks
+    /// sensitive servers that are off), and the switches.
     @State private var workspace: WorkspaceCapabilities?
-    @State private var showHiddenSkills = false
+    /// `LanMe.scope`; nil until read, and an unreadable one counts as `phone`.
+    @State private var scope: String?
+    @State private var query = ""
+    @State private var open: Set<String> = []
+    @State private var saving = false
+    @State private var error: String?
+
+    private var policy: WorkspaceCapabilityPolicy? { workspace?.policy }
+    private var editable: Bool { scope == LanScope.full && policy != nil && !saving }
 
     private func sensitiveReasons(_ name: String) -> [SensitiveReason]? {
         guard let e = workspace?.inventory.mcps.first(where: { $0.name == name }), e.sensitive else { return nil }
@@ -164,47 +185,79 @@ struct AgentToolsSheet: View {
         let caps = fixture ?? store.capabilities[paneId]
         List {
             if let caps {
+                let d = AgentToolsDigest(caps, query: query)
                 Section {
-                    LabeledContent("Harness", value: caps.harness.phoneLabel)
-                    LabeledContent("From", value: caps.source == .live ? "What the agent reported" : "Its launch settings")
-                    LabeledContent("Updated", value: Date(timeIntervalSince1970: caps.observedAt / 1000).formatted(.relative(presentation: .named)))
+                    Text("\(caps.harness.phoneLabel) · \(caps.source == .live ? "reported by the agent" : "from its launch settings") · \(Date(timeIntervalSince1970: caps.observedAt / 1000).formatted(.relative(presentation: .named)))")
+                        .font(.footnote).foregroundStyle(Theme.text2)
+                    if workspace != nil, scope != nil, scope != LanScope.full {
+                        Label(WorkspaceAgentToolsView.readOnlyReason, systemImage: "lock").font(.footnote).foregroundStyle(Theme.text2)
+                    }
+                    if let error { Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Palette.warning) }
+                    if let policy, AgentToolsSwitch.pendingRestart(caps, policy) {
+                        Label("Changes reach this agent on its next start.", systemImage: "arrow.clockwise").font(.footnote).foregroundStyle(Theme.text2)
+                    }
                 }
                 .listRowBackground(Theme.surface1)
 
-                if !caps.pluginErrors.isEmpty {
-                    Section("Plugin errors") {
-                        ForEach(Array(caps.pluginErrors.enumerated()), id: \.offset) { _, e in
-                            Label(e, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Palette.warning)
+                if let line = d.problemLine {
+                    Section {
+                        fold("~problems") {
+                            ForEach(d.problems) { m in mcpRow(m) }
+                            ForEach(Array(d.pluginErrors.enumerated()), id: \.offset) { _, e in
+                                Text(e).font(.caption).foregroundStyle(Theme.text2)
+                            }
+                            if d.problems.contains(where: { $0.status == .needsAuth }) {
+                                Text("Sign in from a Claude Code terminal with /mcp on the Mac.").font(.caption).foregroundStyle(Theme.text3)
+                            }
+                        } label: {
+                            Label(line, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.needs).font(.subheadline.weight(.semibold))
                         }
                     }
                     .listRowBackground(Theme.surface1)
                 }
 
-                Section {
-                    if caps.mcps.isEmpty { Text("No MCP servers.").font(.footnote).foregroundStyle(Theme.text2) }
-                    ForEach(caps.mcps.sorted { ($0.status == .denied ? 1 : 0, $0.name) < ($1.status == .denied ? 1 : 0, $1.name) }) { m in
-                        mcpRow(m)
-                    }
-                } header: {
-                    Text("MCP servers")
-                }
-                .listRowBackground(Theme.surface1)
-
-                Section {
-                    let enabled = caps.skills.filter(\.enabled).sorted { $0.name < $1.name }
-                    let hidden = caps.skills.filter { !$0.enabled }.sorted { $0.name < $1.name }
-                    if caps.skills.isEmpty { Text("No skills.").font(.footnote).foregroundStyle(Theme.text2) }
-                    ForEach(enabled) { s in skillRow(s) }
-                    if !hidden.isEmpty {
-                        DisclosureGroup("Hidden by this Workspace (\(hidden.count))", isExpanded: $showHiddenSkills) {
-                            ForEach(hidden) { s in skillRow(s) }
+                if d.hasServerSection {
+                    Section {
+                        ForEach(d.active) { m in mcpRow(m) }
+                        if !d.notConnected.isEmpty {
+                            fold("~not-connected") {
+                                ForEach(d.notConnected) { m in mcpRow(m) }
+                            } label: {
+                                Label("claude.ai connectors not connected · \(d.notConnected.count)", systemImage: "link").font(.subheadline)
+                            }
                         }
-                        .font(.footnote).foregroundStyle(Theme.text2)
+                        if !d.off.isEmpty {
+                            fold("~off") {
+                                ForEach(d.off) { m in mcpRow(m) }
+                            } label: {
+                                Label("Off · \(d.off.count)", systemImage: "nosign").font(.subheadline)
+                            }
+                        }
+                    } header: {
+                        Text("MCP servers · \(d.active.count)")
                     }
-                } header: {
-                    Text("Skills")
+                    .listRowBackground(Theme.surface1)
                 }
-                .listRowBackground(Theme.surface1)
+
+                if !d.skillGroups.isEmpty {
+                    Section {
+                        ForEach(d.skillGroups) { g in
+                            fold(g.id) {
+                                ForEach(g.skills) { s in skillRow(s) }
+                            } label: {
+                                groupLabel(g)
+                            }
+                        }
+                    } header: {
+                        Text("Skills · \(count(shown(d.skillGroups.flatMap(\.skills)), of: d.skillCount))")
+                    }
+                    .listRowBackground(Theme.surface1)
+                }
+
+                if d.isEmpty {
+                    Text(query.isEmpty ? "No MCP servers or skills." : "Nothing matches \u{201C}\(query)\u{201D}.")
+                        .font(.footnote).foregroundStyle(Theme.text2).listRowBackground(Theme.surface1)
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
             }
@@ -216,54 +269,131 @@ struct AgentToolsSheet: View {
                     Label("Workspace agent tools", systemImage: "slider.horizontal.3")
                 }
             } footer: {
-                Text("What this Workspace's agents may use. Changing it needs a full-access device.")
+                Text("Sensitive servers for Sessions, and every harness's list. Switches apply to every agent in this Workspace.")
             }
             .listRowBackground(Theme.surface1)
         }
         .scrollContentBackground(.hidden)
         .background(Theme.sheet)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search servers and skills")
         .navigationTitle(agentName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         .refreshable { if fixture == nil { await store.loadAgentCapabilities(paneId) }; await loadWorkspace() }
-        .task { await loadWorkspace() }
+        .task {
+            open = initiallyOpen
+            if !initialQuery.isEmpty { query = initialQuery }
+            await loadWorkspace()
+        }
+    }
+
+    /// A folded group: open when tapped, or while a search is on (only matches are left in it).
+    private func fold<C: View, L: View>(_ id: String, @ViewBuilder _ content: @escaping () -> C,
+                                        @ViewBuilder label: @escaping () -> L) -> some View {
+        DisclosureGroup(isExpanded: Binding(get: { open.contains(id) || !query.isEmpty },
+                                            set: { if $0 { open.insert(id) } else { open.remove(id) } })) {
+            content()
+        } label: {
+            label()
+        }
+    }
+
+    private func groupLabel(_ g: AgentToolsDigest.SkillGroup) -> some View {
+        HStack(spacing: 8) {
+            Label(g.title, systemImage: g.id == AgentToolsDigest.SkillGroup.personal ? "person" : "shippingbox")
+                .foregroundStyle(Theme.text).lineLimit(1)
+            Text(count(shown(g.skills), of: g.skills.count)).font(.footnote).foregroundStyle(Theme.text3).monospacedDigit()
+            Spacer(minLength: 4)
+            if scope == LanScope.full, let policy {
+                Toggle("Show the \(g.title) skills", isOn: Binding(get: { AgentToolsSwitch.isOn(g, policy) },
+                                                                    set: { on in change { AgentToolsSwitch.setting(g.skills, on: on, in: $0) } }))
+                    .labelsHidden().disabled(!editable)
+            }
+        }
     }
 
     private func mcpRow(_ m: AgentMcp) -> some View {
         let reasons = sensitiveReasons(m.name)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
+        return HStack(spacing: 8) {
+            // A dot only when something is off-normal: twelve green dots on connected servers say nothing.
+            Circle().fill(m.isProblem ? m.status.phoneColor : Theme.text3).frame(width: 7, height: 7)
+                .opacity(m.status == .connected ? 0 : 1)
+            VStack(alignment: .leading, spacing: 2) {
                 Text(m.name).foregroundStyle(m.status == .denied ? Theme.text3 : Theme.text).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 4)
-                if reasons != nil || m.sensitive == true { Pill(text: "Sensitive", color: Theme.needs, systemImage: "lock") }
-                Pill(text: m.status.phonePhrase, color: m.status.phoneColor)
+                let detail = mcpDetail(m, reasons: reasons)
+                if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(Theme.text3).lineLimit(2) }
             }
-            HStack(spacing: 6) {
-                Text(m.scope.phoneLabel)
-                if m.status == .denied {
-                    Text(m.sensitive == true ? "· off until the Workspace allows it for Sessions" : "· denied by this Workspace")
-                } else if let reasons, !reasons.isEmpty {
-                    Text("· " + reasons.map(\.phoneLabel).joined(separator: ", "))
-                }
+            Spacer(minLength: 4)
+            if reasons != nil || m.sensitive == true { Pill(text: "Sensitive", color: Theme.needs, systemImage: "lock") }
+            if scope == LanScope.full, let policy {
+                Toggle("Use \(m.name)", isOn: Binding(get: { AgentToolsSwitch.isOn(m, policy) },
+                                                      set: { on in change { AgentToolsSwitch.setting(m, on: on, in: $0) } }))
+                    .labelsHidden().disabled(!editable)
             }
-            .font(.caption).foregroundStyle(Theme.text3).lineLimit(2)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// The row's second line: the status when it isn't plain "connected", why a server is off, or a sensitive one's reasons.
+    private func mcpDetail(_ m: AgentMcp, reasons: [SensitiveReason]?) -> String {
+        switch m.status {
+        case .denied: return m.sensitive == true ? "Off for Sessions until the Workspace allows it" : "Off in this Workspace"
+        case .connected: return reasons.map { $0.map(\.phoneLabel).joined(separator: ", ") } ?? ""
+        case .needsAuth where m.isClaudeAiConnector: return "Connect it at claude.ai"
+        default: return m.status.phonePhrase
+        }
     }
 
     private func skillRow(_ s: AgentSkill) -> some View {
-        HStack {
-            Text(s.name).foregroundStyle(s.enabled ? Theme.text : Theme.text3).lineLimit(1).truncationMode(.middle)
+        let on = policy.map { AgentToolsSwitch.isOn(s, $0) } ?? s.enabled
+        return HStack {
+            Text(AgentToolsDigest.shortName(s)).foregroundStyle(on ? Theme.text : Theme.text3).lineLimit(1).truncationMode(.middle)
             Spacer()
-            Text(s.enabled ? s.scope.phoneLabel : "Hidden").font(.caption).foregroundStyle(Theme.text3)
+            if scope == LanScope.full, policy != nil {
+                Toggle("Show \(s.name)", isOn: Binding(get: { on }, set: { v in change { AgentToolsSwitch.setting([s], on: v, in: $0) } }))
+                    .labelsHidden().disabled(!editable)
+            } else if !on {
+                Text("Hidden").font(.caption).foregroundStyle(Theme.text3)
+            }
         }
         .accessibilityElement(children: .combine)
     }
 
+    /// Skills shown: by the policy once read (so counts follow the switches), else as the agent reported.
+    private func shown(_ skills: [AgentSkill]) -> Int {
+        guard let policy else { return skills.filter(\.enabled).count }
+        return skills.filter { AgentToolsSwitch.isOn($0, policy) }.count
+    }
+
+    private func count(_ on: Int, of total: Int) -> String { on == total ? "\(total)" : "\(on) of \(total)" }
+
+    /// Applies `edit` at once and PUTs the whole policy; a failure puts the old one back and says why.
+    private func change(_ edit: (WorkspaceCapabilityPolicy) -> WorkspaceCapabilityPolicy) {
+        guard editable, let w = workspace, let client = store.client else { return }
+        let after = edit(w.policy)
+        guard after != w.policy else { return }
+        workspace?.policy = after
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                let saved = try await client.saveWorkspaceCapabilities(workspaceId, after)
+                guard store.isCurrent(client) else { return }
+                workspace = saved
+                error = nil
+            } catch {
+                workspace = w
+                self.error = "Couldn't save: \(error.localizedDescription)"
+            }
+        }
+    }
+
     private func loadWorkspace() async {
-        if let fixtureWorkspace { workspace = fixtureWorkspace; return }
+        if let fixtureWorkspace { workspace = fixtureWorkspace; scope = fixtureScope; return }
         guard let client = store.client else { return }
+        async let me = try? client.me()
         if let w = try? await client.workspaceCapabilities(workspaceId), store.isCurrent(client) { workspace = w }
+        scope = (await me)?.scope ?? LanScope.phone
     }
 }
 
@@ -440,9 +570,11 @@ struct WorkspaceAgentToolsView: View {
 #if DEBUG
 // MARK: - Fixture
 
-/// `-agentToolsFixture [list|policy]`: the Agent tools list (default) or the Workspace toggles on made-up data, in
-/// `phone` scope (so the switches are read-only, as on a real phone), with no server. For simulator screenshots.
-/// The list is a sheet over a stand-in chat page with the chip; `policy` pushes straight to the toggles.
+/// `-agentToolsFixture [list|policy|busy|busy-open]`: the Agent tools list (default) or the Workspace toggles on made-up
+/// data, in `phone` scope (so the switches are read-only, as on a real phone), with no server. For simulator screenshots.
+/// The list is a sheet over a stand-in chat page with the chip; `policy` pushes straight to the toggles. `busy` is the
+/// user's agent (`AgentToolsBusyFixture`: 22 servers, 306 skills) in `full` scope, so the switches show; `busy-open`
+/// opens the problems and the vercel skills; `busy-search` searches "vercel".
 struct AgentToolsFixtureScreen: View {
     @State private var showing = true
 
@@ -475,10 +607,17 @@ struct AgentToolsFixtureScreen: View {
             }
             .sheet(isPresented: $showing) {
                 NavigationStack {
-                    AgentToolsSheet(paneId: "workspace-agent:wA", workspaceId: "wA", agentName: "Workspace agent",
-                                    fixture: AgentToolsFixtures.agent, fixtureWorkspace: AgentToolsFixtures.workspace)
+                    if Self.mode.hasPrefix("busy") {
+                        AgentToolsSheet(paneId: "workspace-agent:wA", workspaceId: "wA", agentName: "Workspace agent",
+                                        fixture: AgentToolsBusyFixture.agent(workspaceId: "wA"), fixtureWorkspace: AgentToolsFixtures.busyWorkspace,
+                                        initiallyOpen: Self.mode == "busy-open" ? ["~problems", "vercel"] : [], fixtureScope: LanScope.full,
+                                        initialQuery: Self.mode == "busy-search" ? "vercel" : "")
+                    } else {
+                        AgentToolsSheet(paneId: "workspace-agent:wA", workspaceId: "wA", agentName: "Workspace agent",
+                                        fixture: AgentToolsFixtures.agent, fixtureWorkspace: AgentToolsFixtures.workspace)
+                    }
                 }
-                .presentationDetents([.medium, .large])
+                .presentationDetents(Self.mode.hasPrefix("busy") ? [.large] : [.medium, .large])
             }
         }
     }
@@ -530,6 +669,12 @@ enum AgentToolsFixtures {
        {"name":"swiftui-pro","harnesses":{"claude":"user","codex":"user"}},
        {"name":"cold-email","harnesses":{"claude":"user"}}
       ]}}
+    """)
+
+    /// The busy agent's Workspace: its policy hides one vercel skill; no inventory (no Sensitive tags).
+    static let busyWorkspace: WorkspaceCapabilities = decode("""
+    {"workspaceId":"wA","policy":{"mcp":{"deny":[],"optIn":[]},"skills":{"deny":["vercel:deploy"]}},
+     "inventory":{"builtAt":\(now),"errors":[],"mcps":[],"skills":[]}}
     """)
 
     private static func decode<T: Decodable>(_ json: String) -> T {

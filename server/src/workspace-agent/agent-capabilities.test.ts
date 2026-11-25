@@ -69,10 +69,10 @@ describe('Workspace agent live capabilities', () => {
       { name: 'figma', status: 'connected', scope: 'user' },
       // The Workspace agent keeps sensitive MCPs (the user's own chat): not denied, not flagged.
       { name: 'moneta', status: 'needs-auth', scope: 'user' },
-      // Always denied for the Workspace agent (V1): it still connects, its tools are disallowed.
-      { name: 'plugin:shephrd:shephrd', status: 'denied', scope: 'plugin' },
+      // `plugin:shephrd:shephrd` is left out: always denied for the Workspace agent (V1) as a duplicate of the
+      // in-process `shephrd`, so it isn't one of its tools and isn't listed as "denied".
       // `disabled` is left out; an unknown status reads as pending.
-      { name: 'claude.ai Gmail', status: 'pending', scope: 'user' },
+      { name: 'claude.ai Gmail', status: 'pending', scope: 'claudeai' },
     ]);
     assert.deepEqual(caps.skills, [
       { name: 'fleet-task', scope: 'user', enabled: true },

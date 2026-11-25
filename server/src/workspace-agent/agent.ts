@@ -285,6 +285,7 @@ const MCP_STATUSES = new Set<AgentMcpStatus>(['connected', 'failed', 'needs-auth
 function liveScope(m: LiveMcp): CapabilityScope {
   if (m.name === 'shephrd' && (m.source === 'sdk' || !m.source)) return 'shephrd';
   if (m.name === 'composio') return 'composio';
+  if (m.source === 'claudeai') return 'claudeai';
   if (m.source === 'plugin' || m.name.startsWith('plugin:')) return 'plugin';
   if (m.source === 'project' || m.source === 'local') return 'project';
   return 'user';
@@ -292,7 +293,8 @@ function liveScope(m: LiveMcp): CapabilityScope {
 
 /**
  * The Workspace agent's `source: 'live'` `AgentCapabilities` from what the SDK reported. Pure, for tests.
- * - MCP: a server the SDK reports `disabled` is left out (it won't load); one the policy or `WORKSPACE_AGENT_DENIED_MCPS`
+ * - MCP: a server the SDK reports `disabled` is left out (it won't load); so is one in `WORKSPACE_AGENT_DENIED_MCPS`
+ *   (a duplicate of the in-process `shephrd`, denied by design: listing it as "denied" read as a fault); one the policy
  *   denies is `denied` (it still connects, its tools are disallowed); the rest keep the SDK's status.
  * - Skills: the SDK's live list (every discovered skill, whatever the filter), `enabled: false` when the policy denies it
  *   or the start's allowlist (`allowed`, the `skills` option) left it out; plus any denied skill the inventory has that
@@ -311,8 +313,9 @@ export function liveCapabilities(
   const denied = new Set(deniedMcpNames(resolved));
   const sensitive = new Set(resolved.sensitiveDenied);
   const mcps: AgentMcp[] = [];
+  const duplicates = new Set<string>(WORKSPACE_AGENT_DENIED_MCPS);
   for (const m of mcpServers) {
-    if (m.status === 'disabled') continue;
+    if (m.status === 'disabled' || duplicates.has(m.name)) continue;
     const status: AgentMcpStatus = denied.has(m.name) ? 'denied' : MCP_STATUSES.has(m.status as AgentMcpStatus) ? (m.status as AgentMcpStatus) : 'pending';
     const entry: AgentMcp = { name: m.name, status, scope: liveScope(m) };
     if (sensitive.has(m.name)) entry.sensitive = true;
