@@ -4,9 +4,11 @@ import Foundation
 // `IDEA.md`; `GET /api/ideas` lists them and the SSE `ideas` event re-sends the whole list when one changes.
 // Compiled into the iPhone app as well (mobile/project.yml), so both decode exactly the same.
 
-/// The four things an idea needs before it graduates (`IdeaItemId`), in order. `unknown`: one this build doesn't know.
+/// The things an idea needs before it graduates (`IdeaItemId`), in order: Research → PRD → User flows → Screens →
+/// Landing page → Brand & design system. An idea made before Research and Landing page has only its four.
+/// `unknown`: one this build doesn't know.
 enum IdeaItemId: String, LenientEnum {
-    case prd, flows, screens, brand, unknown
+    case research, prd, flows, screens, landing, brand, unknown
     static let unknownCase = IdeaItemId.unknown
 }
 
@@ -26,7 +28,8 @@ struct IdeaProgress: Codable, Hashable, Sendable {
 /// One checklist item (`IdeaItem`). `files` are idea-relative; `media` are `/api/ideas/:id/files/…` image URLs.
 struct IdeaItem: Codable, Hashable, Sendable, Identifiable {
     var id: IdeaItemId
-    /// "PRD" · "User flows" · "Screens" · "Logo & branding".
+    /// "Research" · "PRD" · "User flows" · "Screens" · "Landing page" · "Brand & design system" ("Logo & branding" on an
+    /// older idea).
     var label: String
     var status: IdeaItemStatus
     @DefaultEmpty var files: [String]
@@ -74,7 +77,7 @@ struct IdeaGraduation: Codable, Hashable, Sendable {
     var at: String
 }
 
-/// An idea (`Idea`). `items` are always the four, in order; `done` is how many are done (0…4).
+/// An idea (`Idea`). `items` is its checklist in order (six, or an older idea's four); `done` is how many are done.
 /// Where an idea is (`IdeaStage`, #96): a `note` (a title and a line, no folder or agent yet), `active` (its folder and
 /// checklist), `graduated` (a Workspace now). Older servers send none: `Idea.stageOrDefault` reads that as active.
 enum IdeaStage: String, LenientEnum {
@@ -110,6 +113,12 @@ struct Idea: Codable, Hashable, Sendable, Identifiable {
     var archived: IdeaArchive? = nil
     /// ISO 8601: when it was last unarchived (the server leaves it for 5 days from then).
     var unarchivedAt: String? = nil
+
+    /// How many items its checklist has: six, or an older idea's four (and four from a server that sent none).
+    var checklistTotal: Int { max(items.count, 4) }
+
+    /// Every item of its checklist is done (6/6, or 4/4 for an older idea): it can graduate.
+    var isFinished: Bool { !items.isEmpty && done >= items.count }
 }
 
 /// Why an idea was archived (`IdeaArchiveReason`).

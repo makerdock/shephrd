@@ -36,6 +36,12 @@ export interface StoredItem {
   nudgedAt?: number | null;
   /** The screens item's optional mockups (Codex), which run after it was approved and never block it. */
   mockups?: StoredMockups | null;
+  /**
+   * The brand item of an idea with a landing page runs in two halves (pipeline.ts): `system`, the planning agent
+   * extracting `design/brand/DESIGN.md` + tokens from the landing page, then `logos`, Codex drawing the logo options to
+   * match. Absent: `system` for such an idea, and an older idea's brand item has only the logos.
+   */
+  phase?: 'system' | 'logos' | null;
 }
 
 /** One mockups run: a Codex tab drawing `design/screens/<code>-<slug>.png` per screen of docs/SCREENS.md. */

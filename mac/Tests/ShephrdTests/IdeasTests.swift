@@ -24,6 +24,32 @@ final class IdeasTests: XCTestCase {
         XCTAssertEqual(IdeaProgressSummary.fraction(all), 1, "never past full")
     }
 
+    /// Research and Landing page (the six-step checklist): decoded, counted over six, finished only at 6/6; an older
+    /// idea's four still finish at 4/4.
+    func testSixStepChecklist() throws {
+        let tide = IdeaFixtures.tideClock
+        XCTAssertEqual(tide.items.map(\.id), [.research, .prd, .flows, .screens, .landing, .brand])
+        XCTAssertEqual(IdeaProgressSummary.label(tide), "5/6")
+        XCTAssertEqual(IdeaProgressSummary.fraction(tide), 5.0 / 6.0, accuracy: 0.0001)
+        XCTAssertFalse(tide.isFinished)
+        var done = tide
+        done.done = 6
+        XCTAssertTrue(done.isFinished)
+        let older = try sample()
+        XCTAssertEqual(older.items.count, 4)
+        var olderDone = older
+        olderDone.done = 4
+        XCTAssertTrue(olderDone.isFinished, "an older idea graduates at 4/4")
+        let json = #"{"id": "landing", "label": "Landing page", "status": "done", "files": ["landing/LANDING.md"], "media": ["/api/ideas/t/files/landing/shots/desktop.png"]}"#
+        let item = try JSONDecoder().decode(IdeaItem.self, from: Data(json.utf8))
+        XCTAssertEqual(item.id, .landing)
+        XCTAssertEqual(try JSONDecoder().decode(IdeaItem.self, from: Data(json.replacingOccurrences(of: "\"landing\"", with: "\"research\"").utf8)).id, .research)
+        XCTAssertEqual(IdeaLandingShots.caption("/api/ideas/t/files/landing/shots/desktop.png"), "Desktop")
+        XCTAssertEqual(IdeaLandingShots.caption("/api/ideas/t/files/landing/shots/mobile.png"), "Phone")
+        XCTAssertEqual(IdeaChecklistRow.rerunHelp(tide.items[5], derivedBrand: true), "Extract the design system from the landing page again, then draw new logos")
+        XCTAssertEqual(IdeaChecklistRow.rerunHelp(older.items[3], derivedBrand: false), "Draw 3 new logo options")
+    }
+
     func testRowStatePrefersReviewOverWorking() throws {
         var idea = try sample() // flows working, screens in review
         XCTAssertEqual(IdeaProgressSummary.rowState(idea), .review)

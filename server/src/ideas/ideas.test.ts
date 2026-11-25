@@ -19,7 +19,7 @@ after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 const { audit } = await import('../audit.ts');
 const { IDEA_TOKEN, IDEAS_ROLE, ROLE_TOKEN, ideaAgentPanes, ideasWorkspaceIds } = await import('../herdr/model.ts');
 const { createIdea, freeSlug, nameFromDescription, pitchFromDescription, readNewIdea, slugify } = await import('./create.ts');
-const { IDEA_ITEMS, newIdeaMd, parseIdeaMd, pathOfLine, setChecked } = await import('./idea-md.ts');
+const { IDEA_ITEMS, hasLanding, itemsOf, newIdeaMd, parseIdeaMd, pathOfLine, setChecked } = await import('./idea-md.ts');
 const { IdeaError, IdeasHome, buildIdea, ideaFile, ideaRoot, ideasHome, resolveIdeasDir, scanIdeas } = await import('./home.ts');
 const { ideasRouter } = await import('./routes.ts');
 const { getStoredIdea, updateStoredIdea } = await import('./store.ts');
@@ -67,12 +67,29 @@ describe('IDEA.md', () => {
     assert.deepEqual(
       IDEA_ITEMS.map((s) => [s.id, p.items[s.id].checked, p.items[s.id].path]),
       [
+        ['research', false, 'research/RESEARCH.md'],
         ['prd', true, 'docs/PLAN.md'],
         ['flows', false, 'docs/FLOWS.md'],
         ['screens', false, 'docs/SCREENS.md'],
+        ['landing', false, 'landing/'],
         ['brand', false, 'design/brand/'],
       ],
     );
+    // Written before Research and Landing page existed: it has its four items only.
+    assert.deepEqual(itemsOf(p).map((s) => s.id), ['prd', 'flows', 'screens', 'brand']);
+    assert.equal(hasLanding(p), false);
+  });
+
+  it("a new idea's IDEA.md has all six items in order; a line that mentions research stays the PRD's on an older idea", () => {
+    const md = newIdeaMd('Tiny CRM', 'A CRM for one.');
+    assert.match(md, /- \[ \] Research — research\/RESEARCH\.md\n- \[ \] PRD — docs\/PRD\.md\n- \[ \] User flows — docs\/FLOWS\.md\n- \[ \] Screens — docs\/SCREENS\.md\n- \[ \] Landing page — landing\/\n- \[ \] Brand & design system — design\/brand\//);
+    const own = parseIdeaMd(md, 'tiny-crm');
+    assert.deepEqual(itemsOf(own).map((s) => s.id), ['research', 'prd', 'flows', 'screens', 'landing', 'brand']);
+    assert.equal(hasLanding(own), true);
+    const older = parseIdeaMd('# X\n\n- [x] PRD (from user research) — docs/PRD.md\n- [ ] Logo & branding — design/brand/\n', 'x');
+    assert.equal(older.items.prd.checked, true);
+    assert.equal(older.items.research.line, null);
+    assert.deepEqual(itemsOf(older).map((s) => s.id), ['prd', 'flows', 'screens', 'brand']);
   });
 
   it("parses Shephrd's own format, a ## Pitch section, and falls back to the folder name and defaults", () => {
@@ -107,7 +124,7 @@ describe('IDEA.md', () => {
 
   it('write-back adds a missing item after the last checklist line, or a Checklist section', () => {
     const partial = '# X\n\npitch\n\n- [ ] PRD — docs/PRD.md\n\ntail\n';
-    assert.equal(setChecked(partial, 'brand', true), '# X\n\npitch\n\n- [ ] PRD — docs/PRD.md\n- [x] Logo & branding — design/brand/\n\ntail\n');
+    assert.equal(setChecked(partial, 'brand', true), '# X\n\npitch\n\n- [ ] PRD — docs/PRD.md\n- [x] Brand & design system — design/brand/\n\ntail\n');
     assert.equal(setChecked('# X\n\npitch\n', 'screens', false), '# X\n\npitch\n\n## Checklist\n- [ ] Screens — docs/SCREENS.md\n');
   });
 });

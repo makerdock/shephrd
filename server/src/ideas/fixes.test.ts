@@ -212,23 +212,24 @@ describe('#96 a new idea starts its checklist', () => {
   });
   after(() => server.close());
 
-  it('POST /api/ideas: the PRD runs on the new agent, in its first message, with no second prompt', async () => {
+  it('POST /api/ideas: Research (the first step) runs on the new agent, in its first message, with no second prompt', async () => {
     const res = await fetch(`${base}/ideas`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ description: 'Pebble journal. A pocket journal of one line a day.' }) });
     assert.equal(res.status, 200);
     const out = (await res.json()) as { idea: { id: string; agentPaneId: string | null }; agentError: string | null };
     assert.equal(out.agentError, null);
     const pane = herdr.panes.find((p) => p.tokens[IDEA_TOKEN] === out.idea.id)!;
     assert.ok(pane, 'the planning agent pane is stamped with the idea');
-    // Recorded running on that agent before the agent has even been briefed.
-    const prd = getStoredIdea(out.idea.id)?.items?.prd;
-    assert.equal(prd?.status, 'working');
-    assert.equal(prd?.paneId, pane.pane_id);
+    // Recorded running on that agent before the agent has even been briefed. The PRD waits for it.
+    const research = getStoredIdea(out.idea.id)?.items?.research;
+    assert.equal(research?.status, 'working');
+    assert.equal(research?.paneId, pane.pane_id);
+    assert.equal(getStoredIdea(out.idea.id)?.items?.prd?.status ?? null, null);
     await until('the first message', () => herdr.calls.some((c) => c.method === 'agent.prompt' && c.params.target === pane.pane_id));
     const prompts = herdr.calls.filter((c) => c.method === 'agent.prompt' && c.params.target === pane.pane_id).map((c) => String(c.params.text));
     assert.equal(prompts.length, 1);
     assert.match(prompts[0]!, /^A new idea, "Pebble journal":/);
     assert.match(prompts[0]!, /Shephrd has already started the first checklist item/);
-    assert.match(prompts[0]!, /\[Shephrd · Pebble journal · PRD\] Write the PRD for this idea into `docs\/PRD\.md`/);
+    assert.match(prompts[0]!, /\[Shephrd · Pebble journal · Research\] Before any PRD, research this idea and write it up in `research\/RESEARCH\.md`/);
     // `POST /pipeline` now has nothing to start.
     const again = await fetch(`${base}/ideas/${out.idea.id}/pipeline`, { method: 'POST' });
     assert.equal(again.status, 409);
@@ -382,11 +383,11 @@ describe('#96 note ideas', () => {
     assert.ok(fs.existsSync(path.join(idea.root, '.git')));
     assert.match(fs.readFileSync(path.join(idea.root, 'docs', 'brief', 'DESCRIPTION.md'), 'utf8'), /next high tide/);
     assert.equal((await call('GET', `/ideas/${a.body.id}`)).status, 404, 'the note is gone');
-    assert.equal(getStoredIdea('tide-clock')?.items?.prd?.status, 'working');
+    assert.equal(getStoredIdea('tide-clock')?.items?.research?.status, 'working');
     const pane = herdr.panes.find((p) => p.tokens[IDEA_TOKEN] === 'tide-clock')!;
     await until('the first message', () => herdr.calls.some((c) => c.method === 'agent.prompt' && c.params.target === pane.pane_id));
     const text = String(herdr.calls.find((c) => c.method === 'agent.prompt' && c.params.target === pane.pane_id)!.params.text);
-    assert.match(text, /Tide clock · PRD\]/);
+    assert.match(text, /Tide clock · Research\]/);
     assert.equal((await call('POST', `/ideas/${a.body.id}/start`)).status, 404);
   });
 });

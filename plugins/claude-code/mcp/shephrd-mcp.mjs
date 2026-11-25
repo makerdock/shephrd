@@ -209,7 +209,7 @@ const TOOLS = [
     name: 'graduate_idea',
     // Server: `GRADUATE_TOOL_HELP` in server/src/ideas/graduate.ts says the same.
     description:
-      "Graduate an idea whose four checklist items are all done (4/4) into a real Workspace: Shephrd commits everything on main, moves its folder from the ideas folder to ~/Documents/code/<slug>, opens it as a Workspace, briefs that Workspace's agent, and asks the user on a card whether to create a GitHub repo. Only when the user asks to graduate it. Refused unless 4/4.",
+      "Graduate an idea whose checklist items are all done (4/4, or 6/6 for one with research and a landing page) into a real Workspace: Shephrd commits everything on main, moves its folder from the ideas folder to ~/Documents/code/<slug>, opens it as a Workspace, briefs that Workspace's agent, and asks the user on a card whether to create a GitHub repo. Only when the user asks to graduate it. Refused until every item is done.",
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string', description: 'The idea id (its folder name).' } },

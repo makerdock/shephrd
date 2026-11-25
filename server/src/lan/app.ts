@@ -200,7 +200,7 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('POST', '/api/ideas/:id/suggest-name'),
   // Archiving (ideas/archive.ts): hide an idea or bring it back. Only a flag in the store; its folder is never touched.
   route('POST', '/api/ideas/:id/archive'),
-  // Graduation (ideas/graduate.ts): where a 4/4 idea would move, and graduating it. It moves only that idea's folder,
+  // Graduation (ideas/graduate.ts): where a finished idea (every item done) would move, and graduating it. It moves only that idea's folder,
   // to a free `<slug>` in the projects folder (real-path checked, inside home), and opens a Workspace there with the
   // same checks as `POST /api/workspaces`; the GitHub repo waits on a card, never made here.
   route('GET', '/api/ideas/:id/graduate'),

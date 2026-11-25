@@ -28,7 +28,7 @@ extension APIClient {
         try await send(GraduateIdeaPreview.self, "GET", "ideas/\(Self.pathSegment(id))/graduate")
     }
 
-    /// `POST /ideas/:id/graduate`: moves a 4/4 idea to its own repo folder and opens it as a Workspace (409 otherwise).
+    /// `POST /ideas/:id/graduate`: moves a finished idea (every item done) to its own repo folder and opens it as a Workspace (409 otherwise).
     func graduateIdea(id: String) async throws -> GraduateIdeaResult {
         try await send(GraduateIdeaResult.self, "POST", "ideas/\(Self.pathSegment(id))/graduate", timeout: APIClient.slowTimeout)
     }
@@ -98,13 +98,15 @@ struct IdeaOk: Codable, Hashable, Sendable { var ok: Bool? }
 
 /// What the sidebar row and the idea page say about an idea's progress. Pure, so `IdeasTests` pins it.
 enum IdeaProgressSummary {
-    /// "0/4" … "4/4": done items over the four.
-    static func label(_ idea: Idea) -> String { "\(idea.done)/\(max(idea.items.count, 4))" }
+    /// How many items its checklist has: six, or an older idea's four (and four from a server that sent none).
+    static func total(_ idea: Idea) -> Int { idea.checklistTotal }
+
+    /// "0/6" … "6/6" (an older idea's "0/4" … "4/4"): done items over its checklist.
+    static func label(_ idea: Idea) -> String { "\(idea.done)/\(total(idea))" }
 
     /// 0…1, for the ring.
     static func fraction(_ idea: Idea) -> Double {
-        let total = max(idea.items.count, 4)
-        return min(max(Double(idea.done) / Double(total), 0), 1)
+        min(max(Double(idea.done) / Double(total(idea)), 0), 1)
     }
 
     /// Something is running on it: its planning agent working on an item, or an item's own run.

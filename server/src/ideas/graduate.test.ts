@@ -27,8 +27,8 @@ function tempHome() {
   return { home, projects, dir };
 }
 
-/** A new idea with its four outputs written and `done` of its items checked in IDEA.md. */
-async function fixtureIdea(dir: string, name: string, done = 4) {
+/** A new idea with its outputs written and `done` of its items (all six by default) checked in IDEA.md. */
+async function fixtureIdea(dir: string, name: string, done = IDEA_ITEMS.length) {
   const made = await createIdea(dir, { description: `${name}: a plant watering reminder for busy people.`, name });
   const root = made.root;
   fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
@@ -36,6 +36,12 @@ async function fixtureIdea(dir: string, name: string, done = 4) {
   fs.writeFileSync(path.join(root, 'docs', 'PRD.md'), '# PRD\n');
   fs.writeFileSync(path.join(root, 'docs', 'FLOWS.md'), '# Flows\n');
   fs.writeFileSync(path.join(root, 'docs', 'SCREENS.md'), '# Screens\n');
+  fs.mkdirSync(path.join(root, 'research'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'landing', 'shots'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'research', 'RESEARCH.md'), '# Research\n');
+  fs.writeFileSync(path.join(root, 'landing', 'LANDING.md'), '# Landing\n');
+  fs.writeFileSync(path.join(root, 'landing', 'shots', 'desktop.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  fs.writeFileSync(path.join(root, 'design', 'brand', 'DESIGN.md'), '# Design system\n');
   fs.writeFileSync(path.join(root, 'design', 'brand', 'logo-1.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   let md = fs.readFileSync(path.join(root, 'IDEA.md'), 'utf8');
   for (const spec of IDEA_ITEMS.slice(0, done)) md = setChecked(md, spec.id, true);
@@ -76,11 +82,11 @@ function fakeDeps(t: ReturnType<typeof tempHome>, over: Partial<GraduateDeps> = 
 const git = (root: string, ...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
 
 describe('graduating an idea', () => {
-  it('refuses an idea that is not 4/4, and leaves it where it was', async () => {
+  it('refuses an idea with an item still open (3/6), and leaves it where it was', async () => {
     const t = tempHome();
     const made = await fixtureIdea(t.dir, 'Half Done', 3);
     const { deps, calls } = fakeDeps(t);
-    await assert.rejects(graduateIdea(deps, made.id), (e: Error & { status?: number }) => e.status === 409 && /4\/4.*3\/4/.test(e.message));
+    await assert.rejects(graduateIdea(deps, made.id), (e: Error & { status?: number }) => e.status === 409 && /6\/6.*3\/6/.test(e.message));
     assert.ok(fs.existsSync(path.join(t.dir, made.id, 'IDEA.md')));
     assert.deepEqual(calls.closed, []);
     assert.equal(getStoredIdea(made.id)?.graduatedTo ?? null, null);
@@ -90,7 +96,24 @@ describe('graduating an idea', () => {
     await assert.rejects(graduateIdea(deps, 'no-such-idea'), (e: Error & { status?: number }) => e.status === 404);
   });
 
-  it('a 4/4 idea: tabs closed, committed on main, moved, Workspace opened, agent briefed, GitHub card up', async () => {
+  it('an older idea (four items in its IDEA.md, before Research and Landing page) still graduates at 4/4', async () => {
+    const t = tempHome();
+    const made = await fixtureIdea(t.dir, 'Old Timer', 0);
+    const md = ['# Old Timer', '', 'A pitch.', '', '## Checklist', '- [x] PRD — docs/PRD.md', '- [x] User flows — docs/FLOWS.md', '- [x] Screens — docs/SCREENS.md', '- [x] Logo & branding — design/brand/', ''].join('\n');
+    fs.writeFileSync(path.join(made.root, 'IDEA.md'), md);
+    const { deps } = fakeDeps(t);
+    const idea = ideasHome.get(made.id)!;
+    assert.deepEqual(idea.items.map((i) => i.id), ['prd', 'flows', 'screens', 'brand']);
+    assert.equal(idea.items.at(-1)!.label, 'Logo & branding');
+    assert.equal(idea.done, 4);
+    assert.deepEqual(previewGraduation(deps, made.id), { destination: path.join(t.projects, 'old-timer'), ready: true, reason: null });
+    const brief = workspaceBrief(idea, made.root);
+    assert.match(brief, /all 4 done/);
+    assert.doesNotMatch(brief, /Research|Landing page/);
+    assert.match(brief, /Logos and branding/);
+  });
+
+  it('a 6/6 idea: tabs closed, committed on main, moved, Workspace opened, agent briefed, GitHub card up', async () => {
     const t = tempHome();
     const made = await fixtureIdea(t.dir, 'Plant Pal');
     const { deps, calls } = fakeDeps(t);
@@ -118,7 +141,8 @@ describe('graduating an idea', () => {
     assert.equal(calls.sent.length, 1);
     assert.equal(calls.sent[0]!.workspaceId, 'wNew');
     const brief = calls.sent[0]!.text;
-    for (const p of ['IDEA.md', 'docs/PRD.md', 'docs/FLOWS.md', 'docs/SCREENS.md', 'design/brand/logo-1.png', dest]) assert.ok(brief.includes(p), `brief names ${p}`);
+    for (const p of ['IDEA.md', 'research/RESEARCH.md', 'docs/PRD.md', 'docs/FLOWS.md', 'docs/SCREENS.md', 'landing/LANDING.md', 'design/brand/DESIGN.md', 'design/brand/logo-1.png', dest]) assert.ok(brief.includes(p), `brief names ${p}`);
+    assert.match(brief, /all 6 done/);
     assert.match(brief, /gh api user\/orgs/);
     assert.match(brief, /Never create the repo without that pick/);
     assert.equal(calls.cards.length, 1);
@@ -212,7 +236,7 @@ describe('graduating an idea', () => {
     assert.ok(listed, 'still listed');
     assert.equal(listed.graduatedTo?.workspaceId, 'wNew');
     assert.equal(listed.root, path.join(t.projects, 'fern-friend'));
-    assert.equal(listed.done, 4);
+    assert.equal(listed.done, 6);
     assert.equal(listed.agentPaneId, null);
     assert.ok(listed.items.every((i) => !i.media), 'no file URLs that no longer resolve');
     assert.equal(fresh.get(made.id)?.name, 'Fern Friend');

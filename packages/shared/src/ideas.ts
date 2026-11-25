@@ -1,15 +1,19 @@
 /**
  * Ideas (#77): a product idea that is not a repo yet. Each one is a direct child folder of the ideas home
  * (`SHEPHRD_IDEAS_DIR`, default `~/Documents/code/expeiremnts`) holding an `IDEA.md`; any other folder there is ignored.
- * `IDEA.md` is the source of truth for the name, the pitch and which of the four checklist items are approved (`[x]`);
+ * `IDEA.md` is the source of truth for the name, the pitch and which of its checklist items are done (`[x]`);
  * Shephrd's own store adds what a Markdown file can't hold (the planning agent's pane, an item being worked or in
  * review, artifacts, the brand choice, graduation). Served by `GET /api/ideas` and pushed live as the SSE `ideas` event.
  */
 
 import type { ScreenPrompt } from './shephrd.ts';
 
-/** The four things an idea needs before it graduates to a Workspace, in this order. */
-export type IdeaItemId = 'prd' | 'flows' | 'screens' | 'brand';
+/**
+ * The things an idea needs before it graduates to a Workspace, in this order: Research → PRD → User flows → Screens →
+ * Landing page → Brand & design system. `research` and `landing` came later: an idea whose IDEA.md has no line for one
+ * of them (every idea made before they existed) simply doesn't have that item, so older ideas keep their four.
+ */
+export type IdeaItemId = 'research' | 'prd' | 'flows' | 'screens' | 'landing' | 'brand';
 
 /**
  * `done` ⇔ the item is checked (`[x]`) in IDEA.md, whatever the store says. `working`: an agent is producing it.
@@ -26,7 +30,10 @@ export interface IdeaProgress {
 
 export interface IdeaItem {
   id: IdeaItemId;
-  /** "PRD" · "User flows" · "Screens" · "Logo & branding". */
+  /**
+   * "Research" · "PRD" · "User flows" · "Screens" · "Landing page" · "Brand & design system" ("Logo & branding" on an
+   * idea without a landing page, whose brand step is the older one: three logo directions from the PRD).
+   */
   label: string;
   status: IdeaItemStatus;
   /** Idea-relative paths of this item's outputs that exist now (a folder item lists the files in it). */
@@ -38,7 +45,7 @@ export interface IdeaItem {
   progress?: IdeaProgress | null;
   /** The herdr pane of the agent working on this item now. */
   paneId?: string | null;
-  /** Image URLs among `files` (`/api/ideas/:id/files/<path>`): logos, mockups. */
+  /** Image URLs among `files` (`/api/ideas/:id/files/<path>`): logos, mockups, the landing page's screenshots. */
   media?: string[];
   /**
    * The agent producing it is stuck on a terminal prompt (`Idea.needsYou`): the apps say "Needs you" instead of
@@ -88,9 +95,12 @@ export interface Idea {
   root: string | null;
   /** Absent from older servers: treat absent as `active` (or `graduated` when `graduatedTo` is set). */
   stage?: IdeaStage;
-  /** Always the four items, in `IdeaItemId` order. */
+  /**
+   * Its checklist, in `IdeaItemId` order: all six for an idea made since Research and Landing page exist (and for a
+   * note), the four of its IDEA.md for an older one. It graduates once every one of them is done.
+   */
   items: IdeaItem[];
-  /** How many items are done, 0..4. */
+  /** How many items are done, 0..`items.length`. */
   done: number;
   /** The idea's planning agent (its chat): a herdr pane in the hidden `Ideas` workspace, while it runs. */
   agentPaneId?: string | null;
@@ -187,7 +197,7 @@ export interface StartIdeaAgentResult {
 
 /**
  * `GET /api/ideas/:id/graduate`: what graduating would do, for the confirm sheet. `destination` is the folder the idea
- * would move to (`~/Documents/code/<slug>`, `-2`… on a collision); `reason` says why it can't graduate yet (not 4/4,
+ * would move to (`~/Documents/code/<slug>`, `-2`… on a collision); `reason` says why it can't graduate yet (not every item done,
  * already graduated), null when it can.
  */
 export interface GraduateIdeaPreview {

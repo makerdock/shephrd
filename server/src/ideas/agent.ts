@@ -33,19 +33,21 @@ export const IDEAS_WORKSPACE_LABEL = 'Ideas';
 /** The `start_idea_from_description` description, the same for the plugin's tool and the headless Workspace agent's. */
 export const IDEA_TOOL_HELP =
   'Start a new product idea from a description, when the user describes something they might build that is not a repo yet ("I have an idea for…"). ' +
-  'Shephrd makes a folder for it in the ideas folder (a fresh git repo with an IDEA.md: name, pitch, and a checklist of PRD, user flows, screens, logo & branding) and starts its own planning agent, which the user talks to on the Ideas page. ' +
+  'Shephrd makes a folder for it in the ideas folder (a fresh git repo with an IDEA.md: name, pitch, and a checklist of research, PRD, user flows, screens, a landing page, and the brand & design system) and starts its own planning agent, which the user talks to on the Ideas page. ' +
   'It is not a Workspace or a Session: do not spawn one for it. Pass the description in the user\'s words; `name` only when they named it. Returns the idea id, folder and agent pane.';
 
 /**
  * What every idea agent is told, after the idea's own description. `started`: Shephrd has already started the
  * checklist's first item (its prompt follows the brief), so the agent gets on with it instead of waiting.
  */
-export function ideaBrief(idea: { id: string; name: string }, opts: { started?: boolean } = {}): string {
+export function ideaBrief(idea: { id: string; name: string; items?: readonly { id: string; label: string }[] }, opts: { started?: boolean } = {}): string {
+  // The idea's own checklist (an older idea has no Research or Landing page), else every item.
+  const specs = idea.items ? IDEA_ITEMS.filter((s) => idea.items!.some((i) => i.id === s.id)).map((s) => ({ ...s, label: idea.items!.find((i) => i.id === s.id)!.label })) : IDEA_ITEMS;
   return [
     '---',
     `You are the planning agent for the idea "${idea.name}" in Shephrd. This folder (\`${idea.id}\`) is the idea: it is not a product repo yet, and there is no Workspace or Workspace agent above you.`,
-    'IDEA.md is its source of truth: its name, its one-paragraph pitch, and a checklist of four items it needs before it graduates to a real project:',
-    ...IDEA_ITEMS.map((s) => `- ${s.label} → \`${s.path}\``),
+    `IDEA.md is its source of truth: its name, its one-paragraph pitch, and a checklist of ${specs.length} items it needs before it graduates to a real project:`,
+    ...specs.map((s) => `- ${s.label} → \`${s.path}\``),
     'docs/brief/DESCRIPTION.md holds the original description and any attached images.',
     'Shephrd runs the checklist back to back with no approvals: it asks you for each item in turn, and checks it off once its file is written and you are idle. Never check an item (`[x]`) yourself. Keep the rest of IDEA.md as it is; you may refine the pitch.',
     'Do not ask the user questions or wait on them: nobody is watching these runs. Where a choice exists, make it yourself and note it (and the alternatives) under "Decisions & assumptions" in the doc. The user can open, edit or re-run any item afterwards.',
@@ -59,7 +61,7 @@ export function ideaBrief(idea: { id: string; name: string }, opts: { started?: 
  * The first message an idea agent gets. `kickoff`: the prompt of the checklist item Shephrd starts with it (one
  * message, so it can never arrive before the brief).
  */
-export function firstMessage(idea: { id: string; name: string }, description: string | null, kickoff: string | null = null): string {
+export function firstMessage(idea: { id: string; name: string; items?: readonly { id: string; label: string }[] }, description: string | null, kickoff: string | null = null): string {
   const intro = description?.trim()
     ? `A new idea, "${idea.name}":\n\n${description.trim()}`
     : `You are picking up the idea "${idea.name}" again. Read IDEA.md and what is under docs/ and design/ first.`;
@@ -203,7 +205,7 @@ async function startOnce(fleet: Pick<Fleet, 'sync'>, id: string, opts: { descrip
     throw err;
   }
   acceptIdeaFolderTrust(tab.paneId, root, dir);
-  deliverWhenReady(tab.paneId, firstMessage({ id, name: idea.name }, opts.description ?? null, opts.kickoff ?? null));
+  deliverWhenReady(tab.paneId, firstMessage({ id, name: idea.name, items: idea.items }, opts.description ?? null, opts.kickoff ?? null));
   updateStoredIdea(id, { agentPaneId: tab.paneId });
   await fleet.sync().catch(() => {});
   ideasHome.check(true);

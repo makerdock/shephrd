@@ -40,6 +40,9 @@ struct RootView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-ideaRenameFixture") {
             // `-ideaRenameFixture [list|page|sheet|suggested|fallback]`: Rename and "Suggest a name" on fixture ideas (IdeaRenameFixtures.swift).
             IdeaRenameFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-ideaStepsFixture") {
+            // `-ideaStepsFixture [page|older]`: the six-step idea checklist, or an older idea's four (IdeaStepsFixtures.swift).
+            IdeaStepsFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-agentToolsFixture") {
             // `-agentToolsFixture [list|policy]`: the Agent tools list or Workspace toggles on fixtures, phone scope (AgentTools.swift).
             AgentToolsFixtureScreen()

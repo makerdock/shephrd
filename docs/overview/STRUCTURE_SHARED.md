@@ -239,13 +239,13 @@ mirrors: `AttentionNotification` and `ServerEvent.notify` in `Wire.swift`; `LanP
 
 ## ideas.ts
 
-Ideas (docs/API.md "Ideas"), re-exported from `index.ts`: `IdeaItemId` (`prd` | `flows` | `screens` | `brand`, in that
-order), `IdeaItemStatus` (`todo` | `working` | `review` | `done` | `failed`; `done` ⇔ checked in IDEA.md), `IdeaProgress`,
+Ideas (docs/API.md "Ideas"), re-exported from `index.ts`: `IdeaItemId` (`research` | `prd` | `flows` | `screens` |
+`landing` | `brand`, in that order; an idea made before Research and Landing page has only the other four), `IdeaItemStatus` (`todo` | `working` | `review` | `done` | `failed`; `done` ⇔ checked in IDEA.md), `IdeaProgress`,
 `IdeaItem` (`id`, `label`, `status`, `files` idea-relative, `artifactId?`, `detail?`, `progress?`, `paneId?`, `media?`
 image URLs under `/api/ideas/:id/files/`), `IdeaBrandOption` (`n` 1-based, `name`, `tagline`, `logoUrl`, `palette`),
 `IdeaEstimate` (`logos`, `screens`, `images`, `secondsPerImage`, `usdPerImageApi`, `billing`: `chatgpt-plan` | `api-key`),
 `Idea` (`id` = folder name (a note's `note-<8 hex>`), `name`, `pitch`, `root` (null for a note), `stage?` (`IdeaStage`:
-`note` | `active` | `graduated`, #96), the four `items`, `done` 0..4, `agentPaneId?`, `brandOptions?`,
+`note` | `active` | `graduated`, #96), its `items` (six, or an older idea's four), `done` 0..`items.length`, `agentPaneId?`, `brandOptions?`,
 `brandChoice?`, `estimate?`, `graduatedTo?` `{workspaceId, root, at}`, `createdAt`/`updatedAt` ISO), `NewIdeaRequest`
 (`description`, `name?`, `attachments?`), `NewIdeaResult` (`idea`, `agentError?`), `StartIdeaAgentRequest` (`restart?`),
 `StartIdeaAgentResult` (`paneId`, `tabId`, `started`), `NewIdeaNoteRequest` (`title`, `note?`) and

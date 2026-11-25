@@ -2,7 +2,9 @@ import AppKit
 import SwiftUI
 
 /// Fixture ideas for `--demo` and the off-screen renders: one mid-way (PRD done, flows running, screens in review,
-/// brand options with a choice), one just made with no agent running, and one graduated.
+/// brand options with a choice), one just made with no agent running (all six steps to do), one graduated (an older
+/// idea's four steps). `tideClock`, kept out of the demo list, is on the six-step checklist with its landing page built
+/// and its design system being extracted (`--render-idea-steps`).
 @MainActor
 enum IdeaFixtures {
     static let reactionId = "streamer-reaction-extension"
@@ -10,6 +12,10 @@ enum IdeaFixtures {
 
     static func logoURL(_ n: Int) -> String { APIClient.ideaFilePath(ideaId: reactionId, file: "design/brand/option-\(n)/logo.png") }
     static func screenURL(_ n: Int) -> String { APIClient.ideaFilePath(ideaId: reactionId, file: "design/screens/screen-\(n).png") }
+    static let tideId = "tide-clock"
+    static let tidePane = "wI:p5"
+    /// The Tide Clock landing page's screenshots: `desktop` or `mobile`.
+    static func shotURL(_ name: String) -> String { APIClient.ideaFilePath(ideaId: tideId, file: "landing/shots/\(name).png") }
 
     static var ideas: [Idea] {
         let home = NSHomeDirectory() + "/Documents/code/ideas"
@@ -42,21 +48,37 @@ enum IdeaFixtures {
             idea( "tiny-ledger", name: "Tiny Ledger",
                  pitch: "Shared expenses for a flat, settled once a month in one tap.",
                  root: "\(home)/tiny-ledger",
-                 items: [
-                    item( .prd, label: "PRD", status: .todo),
-                    item( .flows, label: "User flows", status: .todo),
-                    item( .screens, label: "Screens", status: .todo),
-                    item( .brand, label: "Logo & branding", status: .todo),
-                 ],
+                 items: [IdeaItemId.research, .prd, .flows, .screens, .landing, .brand].map { item( $0, label: label($0), status: .todo) },
                  done: 0, createdAt: "2026-11-24T08:00:00.000Z", updatedAt: "2026-11-24T08:00:00.000Z"),
             idea( "plant-pal", name: "Plant Pal",
                  pitch: "Photo a plant, get a watering schedule that adapts to the weather.",
                  root: "\(home)/plant-pal",
-                 items: [IdeaItemId.prd, .flows, .screens, .brand].map { item( $0, label: label($0), status: .done) },
+                 items: [IdeaItemId.prd, .flows, .screens, .brand].map { item( $0, label: $0 == .brand ? "Logo & branding" : label($0), status: .done) },
                  done: 4,
                  graduatedTo: IdeaGraduation(workspaceId: "wC", root: NSHomeDirectory() + "/code/plant-pal", at: "2026-11-18T12:00:00.000Z"),
                  createdAt: "2026-11-02T10:00:00.000Z", updatedAt: "2026-11-18T12:00:00.000Z"),
         ]
+    }
+
+    /// Research → PRD → flows → screens → Landing page done; Brand & design system running its first half (the planning
+    /// agent extracting DESIGN.md and tokens from the landing page), as `ideas/pipeline.ts` reports it.
+    static var tideClock: Idea {
+        idea( tideId, name: "Tide Clock",
+             pitch: "A home-screen widget that shows the next high and low tide for your beach, with the swell and wind.",
+             root: NSHomeDirectory() + "/Documents/code/expeiremnts/\(tideId)",
+             items: [
+                item( .research, label: "Research", status: .done, files: ["research/RESEARCH.md"]),
+                item( .prd, label: "PRD", status: .done, files: ["docs/PRD.md"]),
+                item( .flows, label: "User flows", status: .done, files: ["docs/FLOWS.md"]),
+                item( .screens, label: "Screens", status: .done, files: ["docs/SCREENS.md"]),
+                item( .landing, label: "Landing page", status: .done,
+                      files: ["landing/LANDING.md", "landing/shots/desktop.png", "landing/shots/index.html", "landing/shots/mobile.png"],
+                      media: [shotURL("desktop"), shotURL("mobile")]),
+                item( .brand, label: "Brand & design system", status: .working,
+                      detail: "The planning agent is extracting the brand and design system from landing/", paneId: tidePane),
+             ],
+             done: 5, agentPaneId: tidePane,
+             createdAt: "2026-11-25T08:00:00.000Z", updatedAt: "2026-11-25T11:40:00.000Z")
     }
 
     // `@DefaultEmpty` lists take the wrapper in the memberwise inits: these build fixtures from plain arrays.
@@ -81,10 +103,12 @@ enum IdeaFixtures {
 
     static func label(_ id: IdeaItemId) -> String {
         switch id {
+        case .research: return "Research"
         case .prd: return "PRD"
         case .flows: return "User flows"
         case .screens: return "Screens"
-        case .brand: return "Logo & branding"
+        case .landing: return "Landing page"
+        case .brand: return "Brand & design system"
         case .unknown: return "?"
         }
     }
@@ -136,6 +160,43 @@ enum IdeaFixtures {
         for n in 1...3 {
             store.logoImages[logoURL(n)] = logo(letter: ["F", "S", "H"][n - 1], color: colors[n - 1])
             store.logoImages[screenURL(n)] = screen(color: colors[n - 1])
+        }
+        store.logoImages[shotURL("desktop")] = landingShot(width: 1440, height: 3600)
+        store.logoImages[shotURL("mobile")] = landingShot(width: 390, height: 2400)
+    }
+
+    /// A stand-in for a full-page landing screenshot: a dark hero with a headline bar and a call to action, then
+    /// alternating sections.
+    private static func landingShot(width: CGFloat, height: CGFloat) -> NSImage {
+        NSImage(size: NSSize(width: width, height: height), flipped: true) { r in
+            NSColor(hex: 0x0B1D2A).setFill()
+            r.fill()
+            let pad = r.width * 0.08
+            let hero = r.width < 600 ? 640.0 : 820.0
+            NSColor(hex: 0x1E4E6B).setFill()
+            NSBezierPath(ovalIn: NSRect(x: r.width * 0.45, y: hero * 0.15, width: r.width * 0.7, height: hero * 0.9)).fill()
+            NSColor(hex: 0xF3EDE2).setFill()
+            NSBezierPath(roundedRect: NSRect(x: pad, y: hero * 0.32, width: r.width * 0.62, height: r.width < 600 ? 64 : 96), xRadius: 10, yRadius: 10).fill()
+            NSColor(white: 1, alpha: 0.45).setFill()
+            NSBezierPath(roundedRect: NSRect(x: pad, y: hero * 0.32 + (r.width < 600 ? 92 : 132), width: r.width * 0.5, height: 22), xRadius: 6, yRadius: 6).fill()
+            NSColor(hex: 0xFF7A45).setFill()
+            NSBezierPath(roundedRect: NSRect(x: pad, y: hero * 0.62, width: r.width < 600 ? 160 : 220, height: 56), xRadius: 28, yRadius: 28).fill()
+            var y = hero
+            var i = 0
+            while y < r.height {
+                (i % 2 == 0 ? NSColor(hex: 0xF3EDE2) : NSColor(hex: 0x10283A)).setFill()
+                NSRect(x: 0, y: y, width: r.width, height: 560).fill()
+                (i % 2 == 0 ? NSColor(hex: 0x0B1D2A) : NSColor(hex: 0xF3EDE2)).withAlphaComponent(0.8).setFill()
+                NSBezierPath(roundedRect: NSRect(x: pad, y: y + 80, width: r.width * 0.4, height: 40), xRadius: 8, yRadius: 8).fill()
+                for c in 0..<(r.width < 600 ? 1 : 3) {
+                    let w = (r.width - pad * 2 - 48) / (r.width < 600 ? 1 : 3)
+                    NSColor(hex: 0x1E4E6B).withAlphaComponent(0.55).setFill()
+                    NSBezierPath(roundedRect: NSRect(x: pad + CGFloat(c) * (w + 24), y: y + 170, width: w, height: 300), xRadius: 18, yRadius: 18).fill()
+                }
+                y += 560
+                i += 1
+            }
+            return true
         }
     }
 
@@ -287,6 +348,40 @@ enum IdeaSnapshot {
         }
         .background(Theme.surface)
         ok = write(page, store: store, width: 1240, height: 1900, to: out, "idea-cards-page.png") && ok
+        exit(ok ? 0 : 1)
+    }
+
+    /// `--render-idea-steps <dir>`: the six-step checklist (Research → PRD → flows → screens → Landing page → Brand &
+    /// design system) on the Tide Clock fixture, with its landing page screenshots; the same idea's page; a just-made
+    /// idea's six steps to do; and an older idea's four steps (its brand still "Logo & branding"). Then exits.
+    static func renderIdeaStepsAndExit(to dir: String) -> Never {
+        let out = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let store = AppStore(demo: true)
+        DemoData.load(into: store)
+        store.connection = .demo
+        IdeaFixtures.load(into: store)
+        let tide = IdeaFixtures.tideClock
+        let block = { (idea: Idea) in
+            IdeaChecklist(idea: idea, open: { _, _ in }).padding(24).background(Theme.surface)
+        }
+        var ok = write(block(tide), store: store, width: 756, height: nil, to: out, "idea-steps-checklist.png")
+        ok = write(VStack(alignment: .leading, spacing: 28) { IdeaChecklist(idea: tide, open: { _, _ in }); IdeaLandingShots(urls: tide.items.first { $0.id == .landing }?.media ?? [], open: { _ in }) }
+                    .padding(24).background(Theme.surface),
+                   store: store, width: 756, height: nil, to: out, "idea-steps-landing.png") && ok
+        if let fresh = IdeaFixtures.ideas.first(where: { $0.id == "tiny-ledger" }) {
+            ok = write(block(fresh), store: store, width: 756, height: nil, to: out, "idea-steps-new.png") && ok
+        }
+        var older = IdeaFixtures.ideas[0]
+        older.items = older.items.map { var i = $0; if i.id == .brand { i.label = "Logo & branding" }; return i }
+        ok = write(block(older), store: store, width: 756, height: nil, to: out, "idea-steps-older.png") && ok
+        store.upsertIdea(tide)
+        store.openIdea(tide.id)
+        let page = VStack(spacing: 0) {
+            if let idea = store.selectedIdea { IdeaHeader(idea: idea); IdeaView(idea: idea) }
+        }
+        .background(Theme.surface)
+        ok = write(page, store: store, width: 1240, height: 1500, to: out, "idea-steps-page.png") && ok
         exit(ok ? 0 : 1)
     }
 
