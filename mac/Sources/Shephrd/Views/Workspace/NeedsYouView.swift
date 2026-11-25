@@ -176,6 +176,7 @@ struct NeedsYouCard: View {
         case .plan: return "Review plan"
         case .ops: return item.delivery?.command != nil ? "Needs you to act" : "Ops result"
         case .answer: return "Answer"
+        case .system: return "This Mac"
         case .unknown: return "Needs you"
         }
     }
@@ -209,7 +210,7 @@ struct NeedsYouCard: View {
             }
             // Snooze (1 hour … next week, or a custom time): a small clock, so the footer stays as it is. Not on an
             // idea card: the server snoozes only a Workspace's cards.
-            if !item.isIdeaCard { SnoozeMenu(item: item) }
+            if !item.isIdeaCard && !item.isSystemCard { SnoozeMenu(item: item) }
             if snapshot {
                 Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
                     .frame(width: 22, height: 22)
@@ -218,6 +219,9 @@ struct NeedsYouCard: View {
                 if item.isIdeaCard {
                     // No Dismiss: an idea card closes when its item is answered (the server has no dismiss for it).
                     Button("Open the idea") { store.openIdeaCard(item) }
+                } else if item.isSystemCard {
+                    // A load guard card (LoadStore.swift) is report-only: no Session to reply to or open, no snooze.
+                    Button("Dismiss") { store.dismiss(item) }
                 } else {
                 Button("Reply") { store.startReply(to: item) }
                 if store.canOpenSession(item) { Button(store.openLabel(item)) { store.openAttention(item) } }
@@ -251,6 +255,7 @@ struct NeedsYouCard: View {
         case .plan: return Theme.accent
         case .ops: return item.delivery?.command != nil ? Theme.warning : Theme.ok
         case .answer: return Theme.ok
+        case .system: return Theme.warning
         case .unknown: return Theme.text
         }
     }

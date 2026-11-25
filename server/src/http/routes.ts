@@ -39,6 +39,8 @@ import { cloudActed } from '../cloud/session.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { stats } from '../transcripts/stats.ts';
 import { serverIdentity, serverRoute } from '../server-info.ts';
+import { loadGuard } from '../system/live.ts';
+import { systemRouter } from '../system/routes.ts';
 
 /** Keys the UI may send to a blocked agent (approval menus, interrupts). */
 /** Harnesses a tab opened from the app can start. */
@@ -399,6 +401,9 @@ export function apiRouter(fleet: Fleet) {
   // An agent's capabilities changed (status.ts): out over SSE as a `capabilities` event, like every ServerEvent.
   forwardCapabilities(emit);
   r.use(slackSummaryRouter(fleet));
+  // The load guard (system/): `GET /system/load`, Pause all / Resume all, the app's thermal relay, the `system` cards.
+  // Before the Workspace agent router: it takes `POST /attention/dismiss` for `system:` ids and passes the rest on.
+  r.use(systemRouter(loadGuard));
   r.use(workspaceAgentRouter(fleet, prompts));
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));

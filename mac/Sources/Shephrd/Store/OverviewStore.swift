@@ -70,9 +70,9 @@ extension AppStore {
             }
     }
 
-    /// "Needs you" across every open Workspace, and the idea cards (#90), newest first.
+    /// "Needs you" across every open Workspace, the idea cards (#90) and the load guard's system cards, newest first.
     var overviewNeedsYou: [AttentionItem] {
-        (workspaces.flatMap { attentionItems($0.id) } + ideaCards).sorted { $0.at > $1.at }
+        (workspaces.flatMap { attentionItems($0.id) } + ideaCards + systemCards).sorted { $0.at > $1.at }
     }
 
     /// The Overview's "Needs you": each Workspace with something waiting, the one with the newest item first.
