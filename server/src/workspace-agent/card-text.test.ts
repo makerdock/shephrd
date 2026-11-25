@@ -102,6 +102,20 @@ test('generate: false (a situation card) never calls the model; a builder-set he
   assert.equal(out.check, 'Checks pass; please check the conflict with #74 before merging.');
 });
 
+// The user's screenshot (2026-11-25): a PR card whose situation, Shephrd's own one-liner and already its headline,
+// ended on its next step; that step came back under the media strip as "⚠ Check the media, then merge."
+test("a situation card's own next step is not lifted into a Check line", () => {
+  const ct = new CardText(() => {}, async () => assert.fail('no model call'));
+  const situation = '#175 makes agents attach screenshots or recordings to their work. No review yet. Check the media, then merge.';
+  const pr: AttentionItem = { ...opsItem(), id: 'pr:https://github.com/o/r/pull/175', kind: 'pr', delivery: null, summary: situation, headline: situation };
+  const out = ct.apply(pr, { generate: false });
+  assert.equal(out.headline, situation);
+  assert.equal(out.check, null);
+  // A Check line the agent's own words carry (a delivery's details) still shows on such a card.
+  const done: AttentionItem = { ...opsItem(), headline: SUMMARY };
+  assert.match(ct.apply(done, { generate: false }).check ?? '', /^Not verified: TestFlight processing status/);
+});
+
 test('prompt and secret cards are left alone', () => {
   const ct = new CardText(() => {}, async () => assert.fail('no model call'));
   const item = { ...opsItem(), secret: { id: 's' } as unknown as AttentionItem['secret'] };

@@ -29,3 +29,9 @@ struct JumpToBottomButton: View {
 
 // `ScrollBottomState` and its modifiers (when the transcript is at its end) are shared with the Mac's chat:
 // mac/Sources/Shephrd/Views/Components/ScrollBottom.swift.
+
+extension EnvironmentValues {
+    /// The chat's page is the one on screen (`ProjectsView`'s pager sets it per page; true everywhere else). A chat whose
+    /// page becomes current again goes to its newest message (ChatView.swift).
+    @Entry var chatPageIsCurrent = true
+}
