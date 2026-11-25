@@ -14,7 +14,8 @@ import SwiftUI
 // are downloaded to a temp file first (`RemoteMediaFile`), since AVFoundation can't send the token.
 //
 // Needs-you cards draw their media with the same views (`CardMediaView`, CardMediaView.swift): the same thumbnail,
-// "Image no longer available" line, inline video and full-size viewer, with the card lane's size cap.
+// "Image no longer available" line, inline video and full-size viewer, with the card lane's size cap; a card with 2 or
+// more puts them in one sideways row of same-height tiles (`CardMediaStrip`, CardMediaStrip.swift).
 
 // MARK: - Layout
 
@@ -25,8 +26,24 @@ enum MediaLayout {
     static let captionHeight: CGFloat = 16
     /// A video, or an image whose size isn't known up front (a remote URL): a fixed 16:9 box.
     static let unknownAspect: CGFloat = 9.0 / 16.0
-    /// A Needs-you card's tiles (`CardMediaView`): the same rule, capped so two sit side by side in the card.
+    /// A Needs-you card's single tile (`CardMediaView`): the same rule, capped to the card's lane.
     static let cardMaxSide: CGFloat = 150
+    /// A Needs-you card with 2 or more images or videos (`CardMediaStrip`): one sideways row, every tile this tall.
+    static let stripHeight: CGFloat = 220
+    /// A strip tile's width follows its aspect, within these (a very tall or very wide screenshot is letterboxed). At
+    /// most 300 so the next tile always peeks in at the card's edge, even after a 16:9 video.
+    static let stripMinWidth: CGFloat = 90
+    static let stripMaxWidth: CGFloat = 300
+
+    /// A strip tile for an image of `pixels` (nil: unknown, or a video): `height` tall, the width from the aspect
+    /// (16:9 when unknown), clamped to `stripMinWidth`…`stripMaxWidth` (letterboxed past it).
+    static func stripSize(pixels: CGSize?, height: CGFloat = stripHeight) -> CGSize {
+        guard let p = pixels, p.width > 0, p.height > 0 else {
+            return CGSize(width: min(stripMaxWidth, (height / unknownAspect).rounded()), height: height)
+        }
+        let w = (height * p.width / p.height).rounded()
+        return CGSize(width: min(stripMaxWidth, max(stripMinWidth, w)), height: height)
+    }
 
     /// The tile for an image of `pixels` (nil: unknown): 2 pixels per point (screenshots are retina), at most
     /// `maxWidth` × `maxHeight`, aspect kept.
@@ -243,18 +260,22 @@ struct ChatMediaThumb: View {
     private let size: CGSize
     private let maxSize: CGSize
     private let maxPixel: Int
+    /// In a card's strip (`CardMediaStrip`): every tile this tall, the caption exactly the tile's width.
+    private let stripHeight: CGFloat?
     @State private var image: NSImage?
     @State private var missing = false
 
     init(media: ChatMedia, api: APIClient? = nil, maxSize: CGSize = CGSize(width: MediaLayout.maxWidth, height: MediaLayout.maxHeight),
-         open: @escaping () -> Void) {
+         stripHeight: CGFloat? = nil, open: @escaping () -> Void) {
         self.media = media
         self.api = api
         self.open = open
+        self.stripHeight = stripHeight
         let pixels = ChatMediaCache.shared.pixelSize(media, api: api)
         self.maxSize = maxSize
-        size = MediaLayout.size(pixels: pixels, maxWidth: maxSize.width, maxHeight: maxSize.height)
-        maxPixel = Int(max(size.width, size.height) * 2)
+        size = stripHeight.map { MediaLayout.stripSize(pixels: pixels, height: $0) }
+            ?? MediaLayout.size(pixels: pixels, maxWidth: maxSize.width, maxHeight: maxSize.height)
+        maxPixel = Self.maxPixel(for: size)
         let cached = ChatMediaCache.shared.cached(media, maxPixel: maxPixel, api: api)
         _image = State(initialValue: cached)
         // A file already gone from this Mac shows its placeholder from the first frame, not a big empty box first.
@@ -263,8 +284,16 @@ struct ChatMediaThumb: View {
         _missing = State(initialValue: gone)
     }
 
+    /// The thumbnail's decode size for a tile of `size` (retina), the cache key off-screen renders preload under.
+    static func maxPixel(for size: CGSize) -> Int { Int(max(size.width, size.height) * 2) }
+
     var body: some View {
-        if missing && image == nil {
+        if missing && image == nil, let stripHeight {
+            // In a card's strip: a tile as tall as the others, so the row keeps its shape.
+            MissingMediaTile(media: media, height: stripHeight)
+                .help(media.originalPath ?? media.localPath ?? media.src)
+                .contextMenu { MediaMenu(media: media) }
+        } else if missing && image == nil {
             MissingMediaChip(media: media)
                 .help(media.originalPath ?? media.localPath ?? media.src)
                 .contextMenu { MediaMenu(media: media) }
@@ -291,7 +320,7 @@ struct ChatMediaThumb: View {
             .accessibilityLabel(media.alt.isEmpty ? "Image \(media.fileName)" : media.alt)
             .help(api == nil ? (media.originalPath ?? media.localPath ?? media.src) : media.src)
             .contextMenu { MediaMenu(media: media) }
-            MediaCaption(text: media.caption, width: size.width, minWidth: min(160, maxSize.width))
+            MediaCaption(text: media.caption, width: size.width, minWidth: stripHeight == nil ? min(160, maxSize.width) : 0)
         }
         .task(id: media.src) {
             guard image == nil, !missing else { return }
@@ -325,6 +354,30 @@ struct MissingMediaChip: View {
         .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).stroke(Theme.line, lineWidth: 1))
         .frame(maxWidth: 420, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// An image whose file is gone, in a card's strip (`CardMediaStrip`): a tile the strip's height with the same words as
+/// `MissingMediaChip`, the file name as its caption.
+struct MissingMediaTile: View {
+    var media: ChatMedia
+    var height: CGFloat
+    static let width: CGFloat = 150
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            VStack(spacing: 6) {
+                Image(systemName: "photo").font(.system(size: 18))
+                Text("Image no longer available").font(Theme.font(11.5)).multilineTextAlignment(.center)
+            }
+            .foregroundStyle(Theme.textFaint)
+            .padding(.horizontal, 10)
+            .frame(width: Self.width, height: height)
+            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).stroke(Theme.line, lineWidth: 1))
+            MediaCaption(text: media.fileName, width: Self.width, minWidth: 0)
+        }
         .accessibilityElement(children: .combine)
     }
 }
@@ -374,9 +427,13 @@ struct InlineVideo: View {
     @Environment(AppStore.self) private var store: AppStore?
     var media: ChatMedia
     var maxWidth: CGFloat = MediaLayout.maxWidth
+    /// In a card's strip (`CardMediaStrip`): a 16:9 box this tall, the caption exactly its width.
+    var stripHeight: CGFloat? = nil
     /// On a remote server: the video downloaded through its `/api/media` (`RemoteMediaFile`).
     @State private var downloaded: URL?
-    private var size: CGSize { MediaLayout.size(pixels: nil, maxWidth: maxWidth) }
+    private var size: CGSize {
+        stripHeight.map { MediaLayout.stripSize(pixels: nil, height: $0) } ?? MediaLayout.size(pixels: nil, maxWidth: maxWidth)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -394,7 +451,7 @@ struct InlineVideo: View {
             .clipShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
             .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).stroke(Theme.line, lineWidth: 1))
             .contextMenu { MediaMenu(media: media) }
-            MediaCaption(text: media.caption, width: size.width, minWidth: min(160, maxWidth))
+            MediaCaption(text: media.caption, width: size.width, minWidth: stripHeight == nil ? min(160, maxWidth) : 0)
         }
         .task(id: media.src) {
             guard !snapshot, let api = store?.remoteAPI ?? (media.isServed ? store?.api : nil), let served = media.remoteURL(on: api) else { return }

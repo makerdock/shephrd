@@ -8,7 +8,8 @@ import UIKit
 // `GET /api/media?path=` (token-gated, read-only, and only for files under Shephrd's data dir or `/tmp/claude-*`; anything
 // else is a 404 and shows as a small "Image no longer available" line). Chat images the server stored are
 // `/api/media?path=<stored copy>&from=<original>` (server/src/media/chat-media.ts), so they outlive their Session, fetched through `PhoneMediaCache` (Media.swift).
-// Needs-you cards draw their media with these same views (`CardMediaView`, CardMediaView.swift). Each tile is a fixed full-width 16:10 box (the size isn't known before the
+// Needs-you cards draw their media with these same views (`CardMediaView`, CardMediaView.swift); 2 or more sit in one
+// sideways row of same-height tiles (`CardMediaStrip`, CardMediaStrip.swift, sized by `StripLayout`). Each tile is a fixed full-width 16:10 box (the size isn't known before the
 // bytes arrive), so a thumbnail arriving never re-lays out the list. Tap opens `ChatMediaViewer`.
 
 /// Chat thumbnails by source and size (full width, so larger than the Needs-you strip's), decoded off the main thread
@@ -95,16 +96,66 @@ struct MediaGroup: View {
 
 private let tileAspect: CGFloat = 10.0 / 16.0
 
+/// A Needs-you card's strip (`CardMediaStrip`, 2 or more items): every tile this tall, its width following the aspect.
+/// Mirrors the Mac's `MediaLayout.stripSize`.
+enum StripLayout {
+    static let height: CGFloat = 180
+    static let minWidth: CGFloat = 70
+    /// At most this wide, so the next tile always peeks in at the card's edge, even after a 16:9 video.
+    static let maxWidth: CGFloat = 280
+    /// A gone image's placeholder tile.
+    static let missingWidth: CGFloat = 120
+
+    /// `height` tall, the width from `pixels` (nil: unknown, or a video: 16:9), clamped to `minWidth`…`maxWidth`.
+    static func width(pixels: CGSize?, height: CGFloat = height) -> CGFloat {
+        guard let p = pixels, p.width > 0, p.height > 0 else { return min(maxWidth, (height * 16 / 9).rounded()) }
+        return min(maxWidth, max(minWidth, (height * p.width / p.height).rounded()))
+    }
+}
+
 struct MediaTile: View {
     @Environment(MobileStore.self) private var store
     let media: ChatMedia
+    /// In a card's strip (`CardMediaStrip`): this tall, as wide as the image's aspect, the caption the tile's width.
+    var stripHeight: CGFloat? = nil
     let open: () -> Void
     @State private var image: UIImage?
     @State private var failed = false
     private let maxPixel = 1200
 
+    init(media: ChatMedia, stripHeight: CGFloat? = nil, open: @escaping () -> Void) {
+        self.media = media
+        self.stripHeight = stripHeight
+        self.open = open
+    }
+
+    /// The strip tile's width: the size the server reported, else the decoded image's (it changes the row's width only,
+    /// never its height), else 16:9 until it arrives.
+    private func stripTileWidth(_ height: CGFloat) -> CGFloat {
+        if let w = media.pixelWidth, let h = media.pixelHeight, w > 0, h > 0 {
+            return StripLayout.width(pixels: CGSize(width: w, height: h), height: height)
+        }
+        return StripLayout.width(pixels: image?.size, height: height)
+    }
+
     var body: some View {
-        if failed && image == nil {
+        if failed && image == nil, let stripHeight {
+            // Gone, in a card's strip: a tile as tall as the others, so the row keeps its shape.
+            VStack(alignment: .leading, spacing: 5) {
+                VStack(spacing: 6) {
+                    Image(systemName: "photo").font(.title3)
+                    Text("Image no longer available").font(.footnote).multilineTextAlignment(.center)
+                }
+                .foregroundStyle(Theme.text3)
+                .padding(.horizontal, 8)
+                .frame(width: StripLayout.missingWidth, height: stripHeight)
+                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
+                Text(media.fileName).font(.caption2).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
+                    .frame(width: StripLayout.missingWidth, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+        } else if failed && image == nil {
             // Gone (its Session closed before the server stored a copy): one small line with the file name, not an
             // empty full-width box.
             HStack(spacing: 6) {
@@ -124,11 +175,10 @@ struct MediaTile: View {
     }
 
     private var tile: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        let stripWidth = stripHeight.map { stripTileWidth($0) }
+        return VStack(alignment: .leading, spacing: 5) {
             Button(action: open) {
-                Color.clear
-                    .aspectRatio(1 / tileAspect, contentMode: .fit)
-                    .frame(maxWidth: .infinity)
+                box(stripWidth: stripWidth)
                     .overlay {
                         if let image {
                             Image(uiImage: image).resizable().scaledToFit()
@@ -144,6 +194,7 @@ struct MediaTile: View {
             .disabled(image == nil)
             .accessibilityLabel(media.alt.isEmpty ? "Image" : media.alt)
             Text(media.caption).font(.caption2).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
+                .frame(width: stripWidth, alignment: .leading)
         }
         .task(id: media.src) {
             if image == nil { image = ChatMediaCache.shared.cached(media, maxPixel: maxPixel) }
@@ -160,29 +211,49 @@ struct MediaTile: View {
     }
 }
 
-/// An inline muted player with controls, in a fixed 16:9 box.
+extension MediaTile {
+    /// The tile's empty box: a fixed size in a strip, else the full-width 16:10 box.
+    @ViewBuilder fileprivate func box(stripWidth: CGFloat?) -> some View {
+        if let stripWidth, let stripHeight {
+            Color.clear.frame(width: stripWidth, height: stripHeight)
+        } else {
+            Color.clear
+                .aspectRatio(1 / tileAspect, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+/// An inline muted player with controls, in a fixed 16:9 box (`stripHeight` tall in a card's strip).
 struct VideoTile: View {
     @Environment(MobileStore.self) private var store
     let media: ChatMedia
+    var stripHeight: CGFloat? = nil
     @State private var player: AVPlayer?
     @State private var failed = false
 
     var body: some View {
+        let stripWidth = stripHeight.map { StripLayout.width(pixels: nil, height: $0) }
         VStack(alignment: .leading, spacing: 5) {
-            Color.black
-                .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .overlay {
-                    if let player {
-                        VideoPlayer(player: player)
-                    } else if failed {
-                        Label("Not available", systemImage: "video").font(.footnote).foregroundStyle(.white.opacity(0.7))
-                    } else {
-                        ProgressView().tint(.white)
-                    }
+            Group {
+                if let stripWidth, let stripHeight {
+                    Color.black.frame(width: stripWidth, height: stripHeight)
+                } else {
+                    Color.black.aspectRatio(16.0 / 9.0, contentMode: .fit).frame(maxWidth: .infinity)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .overlay {
+                if let player {
+                    VideoPlayer(player: player)
+                } else if failed {
+                    Label("Not available", systemImage: "video").font(.footnote).foregroundStyle(.white.opacity(0.7))
+                } else {
+                    ProgressView().tint(.white)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             Text(media.caption).font(.caption2).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
+                .frame(width: stripWidth, alignment: .leading)
         }
         .task(id: media.src) {
             guard player == nil else { return }
