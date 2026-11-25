@@ -263,7 +263,9 @@ struct IdeaChecklistRow: View {
     /// A file (idea-relative) to open, or nil for the item's artifact.
     var open: (String?) -> Void
 
-    private var stuck: Bool { item.needsYou == true && item.status == .working }
+    /// The server sets `needsYou` only while the item's agent is stuck, including an approved Screens item whose
+    /// mockups' Codex tab is stuck, so it is not gated on `.working`.
+    private var stuck: Bool { item.needsYou == true }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {

@@ -95,13 +95,18 @@ export async function getSnapshot(): Promise<HerdrSnapshot> {
   return normalizeSnapshot(res.snapshot);
 }
 
-export async function readPane(paneId: string, lines = 200): Promise<string> {
-  const res = await request<{ read: { text: string } }>('pane.read', {
-    pane_id: paneId,
-    source: 'recent_unwrapped',
-    lines,
-  });
-  return res.read.text;
+/**
+ * A pane's latest text: its last `lines` lines of scrollback (`recent_unwrapped`), or, when that is blank, what it
+ * shows now (`visible`). A full-screen TUI on the terminal's alternate screen has no scrollback: Codex draws its
+ * startup screens (folder trust, hook review) there, and `recent_unwrapped` returned "" for them. Every screen reader
+ * (startup answers, stuck-prompt cards, `deliverWhenReady`) then saw no prompt, and the idea's Codex jobs sat on it.
+ */
+export async function readPane(paneId: string, lines = 200, socketPath = config.herdrSocket): Promise<string> {
+  const read = async (source: 'recent_unwrapped' | 'visible') =>
+    (await request<{ read: { text: string } }>('pane.read', { pane_id: paneId, source, lines }, 10_000, socketPath)).read.text;
+  const recent = await read('recent_unwrapped');
+  if (recent.trim()) return recent;
+  return read('visible');
 }
 
 export async function promptAgent(paneId: string, text: string): Promise<void> {

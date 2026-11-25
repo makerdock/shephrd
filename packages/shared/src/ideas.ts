@@ -42,7 +42,7 @@ export interface IdeaItem {
   media?: string[];
   /**
    * The agent producing it is stuck on a terminal prompt (`Idea.needsYou`): the apps say "Needs you" instead of
-   * "Working" until it is answered.
+   * "Working" until it is answered. Also set on an approved (`done`) Screens item while its mockups' Codex tab is stuck.
    */
   needsYou?: boolean;
 }

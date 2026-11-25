@@ -213,8 +213,9 @@ extension Idea {
 }
 
 extension IdeaItem {
-    /// Its agent is stuck on a terminal prompt while it runs: "needs you", not "in progress".
-    var stuck: Bool { needsYou == true && status == .working }
+    /// Its agent is stuck on a terminal prompt while it runs: "needs you", not "in progress". The server sets it only
+    /// then, including on an approved Screens item whose mockups' Codex tab is stuck, so it is not gated on `.working`.
+    var stuck: Bool { needsYou == true }
     var phrase: String { stuck ? "needs you" : status.phrase }
     var color: Color { stuck ? Theme.needs : status.color }
     var symbol: String { stuck ? "exclamationmark.bubble.fill" : status.symbol }
