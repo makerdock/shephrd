@@ -60,6 +60,7 @@ Each tool is one HTTP call to `http://127.0.0.1:$SHEPHRD_PORT/api/mcp/*` with `X
 | `snooze_reminder` | POST `/mcp/reminders/:id/snooze` | Workspace agent (own Workspace's reminders) |
 | `publish_artifact` | POST `/mcp/artifacts` | anyone: a self-contained HTML (or Markdown) page from its checkout or inline; sends its `cwd` |
 | `list_artifacts` | GET `/mcp/artifacts` | anyone: a Project agent its own, the Workspace agent its Workspace's |
+| `list_open_cards` | GET `/mcp/cards` | anyone: the caller's Workspace's open "Needs you" cards and recently answered decisions, so `updates` / `supersedes` can be passed on purpose |
 | `start_idea_from_description` | POST `/mcp/ideas` | any agent Shephrd knows: a new idea (a folder in the ideas folder and its planning agent), never a Workspace or Session. The headless Workspace agent has the same tool (`IDEA_TOOL_HELP` in `server/src/ideas/agent.ts` is the shared description). An idea's own planning agent is not in the hierarchy, so the Workspace-scoped tools answer it 403. |
 
 A tool failure, including "Shephrd isn't running", comes back as an `isError` result the model reads, never as a
@@ -90,6 +91,11 @@ shared with `ask_decision`): the Session's own decision card, with buttons under
 into its pane as `Re: <question> (approval ask:<id>) — <choice>`. `skills/shephrd-project/SKILL.md` ("Ask with choices, not
 open questions") and the Session brief (`DECISION_LINE`, server `outcomes.ts`) ask Sessions to research 2–4 options and
 mark one recommended; `skills/shephrd-workspace/SKILL.md` asks the same of every Workspace-agent reply that needs a decision.
+
+One card per piece of work (docs/API.md, server `card-dedupe.ts`): `report_to_workspace` (`choices` or `delivered`) and
+`ask_decision` take `updates` (`UPDATES`: an open decision to update in place) and `supersedes` (`SUPERSEDES`: open cards it
+covers). Their descriptions end with `CARD_CHECK`: the server checks the open cards itself and says in `result` whether it
+updated, superseded or created. Both SKILL.md files say to call `list_open_cards` when a card may already be up.
 
 Workspace agent only (403 for anyone else): `answer_question {question, answer, refs?}` → `POST /api/mcp/answer` and
 `ask_decision {question, context?, choices?, refs?}` → `POST /api/mcp/decision` put an answer it gave, or a decision it

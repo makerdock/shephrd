@@ -350,7 +350,9 @@ export interface AttentionCleared {
   title: string;
   /** One short line for the history row: "Merged #155 · auto-dismissed", "Request cancelled · auto-dismissed". */
   label: string;
-  reason: 'merged' | 'request-done' | 'request-cancelled';
+  reason: 'merged' | 'request-done' | 'request-cancelled' | 'superseded';
+  /** `superseded`: the card that replaced it (server card-dedupe.ts), e.g. `ask:req_…`. */
+  supersededBy?: string | null;
   /** The merged PRs the card covered (empty for a request that ended). */
   prs: { url: string; number: number | null; repo: string | null; title: string }[];
   /** The Session tab the card was about, when it had one (it may be closed now). */
@@ -552,6 +554,11 @@ export interface ChatCard {
   headline?: string | null;
   /** `decision`: the `key` the user picked, or `reply` when they answered in their own words. */
   chosen?: string | null;
+  /**
+   * `decision`: the card that replaced this one (`ask:<id>` / `outcome:<id>`), when a newer card covered the same work
+   * (server card-dedupe.ts). Its request is cancelled, but a pick that still arrives for it is recorded, never dropped.
+   */
+  supersededBy?: string | null;
 }
 
 /** `POST /api/mcp/answer` (the plugin's `answer_question`) and the headless agent's `answer_question` tool. */
@@ -571,6 +578,51 @@ export interface AskDecisionRequest {
   /** Up to 4 quick replies, the recommended one first. Leave it empty when the answer is open-ended. */
   choices?: DecisionChoiceInput[];
   refs?: ChatRef[];
+  /** Update this open card in place (`ask:<id>`) instead of adding one: the same question, asked again with news. */
+  updates?: string | null;
+  /** Open cards this one covers (`ask:…`, `outcome:…`, `done:…`): they are dismissed as "superseded by" the new card. */
+  supersedes?: string[] | null;
+}
+
+/**
+ * What happened to a card an agent raised (`ask_decision`, `report_to_workspace` with `choices` or `delivered`), after
+ * the server checked the open cards for the same work (server card-dedupe.ts).
+ * - `created`: a new card. `updated`: an open card for the same question was changed in place (`card` is that one).
+ * - `superseded`: open cards the new one covers, dismissed into the Cleared history.
+ * - `related`: open cards about the same work that were left alone (a different question): the agent may pass them
+ *   as `supersedes` next time, or leave them.
+ * - `answered`: related decisions the user already answered recently: act on that pick rather than ask again.
+ */
+export interface CardDedupeResult {
+  outcome: 'created' | 'updated';
+  card: string;
+  superseded: { card: string; title: string; why: string }[];
+  related: { card: string; title: string; why: string[] }[];
+  answered: { card: string; question: string; chosen: string }[];
+  /** Things the server could not do as asked (an `updates` card already answered…), in a line each. */
+  notes: string[];
+  /** One line for the agent: "updated card ask:req_1", "created card ask:req_2; superseded ask:req_1". */
+  result: string;
+}
+
+/** One open Needs-you card as an agent sees it (`list_open_cards`, `GET /api/mcp/cards`). */
+export interface OpenCardSummary {
+  card: string;
+  kind: AttentionItem['kind'];
+  title: string;
+  headline: string | null;
+  /** The PRs it is about, `#152`. */
+  prs: string[];
+  /** The Session or Project tab it belongs to, by name, when it has one. */
+  session: string | null;
+  requestId: string | null;
+  /** A decision's quick replies. */
+  choices: string[];
+  /** Who asked it: `workspace agent`, a Session's name, or null for a card the server built. */
+  askedBy: string | null;
+  at: number;
+  /** Whether an agent may pass it as `updates` / `supersedes` (never a live prompt, a secret or a tool approval). */
+  replaceable: boolean;
 }
 
 /**

@@ -37,6 +37,13 @@ The choices show as buttons under that message in your chat and on the user's "N
 your chat as `Re: <question> (approval ask:<id>) — <choice>`; act on it like any message. The user can still type their
 own answer. Leave `choices` out only when the question is genuinely open-ended.
 
+**One card per piece of work.** Shephrd compares every new card (choices or `delivered`) with the open "Needs you" cards
+(same request, Session or branch, overlapping PRs, a near-identical question). The same question is updated in place,
+and cards the new one covers (your merge card for #152 when you now ask about #152–#154) are dismissed as superseded.
+The tool result's `card.result` says which ("updated card …", "superseded …", "created …"). When a card may already be
+up, call `list_open_cards` and pass `updates: "ask:…"` or `supersedes: ["ask:…"]` yourself. If it lists a related
+decision under `answered`, act on that pick instead of asking again.
+
 ## Deliver your outcome
 
 Your first prompt says what you end in (`Outcome: plan|ops|answer`; anything else, including no line at all, is `pr`).

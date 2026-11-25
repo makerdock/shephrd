@@ -18,6 +18,9 @@ import { readHeadline } from './card-text.ts';
  *   exactly one of the choices ("merge"). `update_request` to done or cancelled also clears it.
  * - A Session's `report_to_workspace {…, choices}` records the same kind of decision, anchored on the Session's pane:
  *   its buttons answer the Session, not the Workspace agent.
+ * - Before a decision is recorded, the open cards are checked for the same work (card-dedupe.ts): the same question
+ *   updates its card in place, a card the new one covers is superseded (`ChatCard.supersededBy`, kept in the Cleared
+ *   history). A superseded card's pick, if one still arrives, is recorded on it (`matchReply`), never dropped.
  * - The message that asked a decision carries it (`ChatMessage.decision`, `withDecisions`), so the chat shows the
  *   choices as buttons under the bubble, collapsed to the pick once it is made (in chat or on the card).
  *
@@ -239,7 +242,8 @@ export function matchReply(text: string, pending: readonly RequestRecord[], pane
   };
   const tagged = TAGGED.exec(text);
   if (tagged) {
-    const r = decisions.find((x) => x.id === tagged[1]);
+    // A pick on a card that was superseded after the user saw it (card-dedupe.ts) is still theirs: recorded, not dropped.
+    const r = decisions.find((x) => x.id === tagged[1]) ?? pending.find((x) => x.id === tagged[1] && supersededOpen(x));
     if (!r) return null;
     return { requestId: r.id, chosen: pick(r, tagged[2]!) ?? 'reply' };
   }
@@ -250,6 +254,11 @@ export function matchReply(text: string, pending: readonly RequestRecord[], pane
   }
   if (ownWords && paneId && !paneId.startsWith('agent:') && newestFirst[0] && text.trim()) return { requestId: newestFirst[0].id, chosen: 'reply' };
   return null;
+}
+
+/** A decision another card superseded (card-dedupe.ts) that nobody has picked on yet: a late pick for it still counts. */
+export function supersededOpen(r: RequestRecord): boolean {
+  return r.chat?.kind === 'decision' && !!r.chat.supersededBy && !r.chat.chosen;
 }
 
 /** Record the user's pick on a decision's request. */
