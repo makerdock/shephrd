@@ -110,6 +110,8 @@ final class AppStore {
     var attention: [String: [AttentionItem]] = [:]
     /// Per Workspace: the snoozed Needs-you cards (SSE `attention` `snoozed`, `GET /attention/snoozed`), soonest first.
     var attentionSnoozed: [String: [AttentionItem]] = [:]
+    /// Cards the server cleared by itself (merged PRs, ended requests), newest first, per Workspace (ClearedViews.swift).
+    var attentionCleared: [String: [AttentionCleared]] = [:]
     /// Per Workspace: the id of the Needs-you item on top of the stack (kept by id when the list changes).
     var attentionCurrent: [String: String] = [:]
     /// Items dismissed here, hidden until the server's next list drops them.
@@ -418,9 +420,10 @@ final class AppStore {
         case .workspaceAgent(let a):
             workspaceAgents[a.workspaceId] = a
             if a.status == .idle || a.status == .waiting { scheduleRequests(workspaceId: a.workspaceId) }
-        case .attention(let wsId, let items, let snoozed):
+        case .attention(let wsId, let items, let snoozed, let cleared):
             setAttention(items, for: wsId)
             if let snoozed { attentionSnoozed[wsId] = snoozed }
+            if let cleared { attentionCleared[wsId] = cleared }
         case .request(let r):
             var list = requests[r.workspaceId] ?? []
             if let i = list.firstIndex(where: { $0.id == r.id }) { list[i] = r } else { list.insert(r, at: 0) }
@@ -1109,6 +1112,7 @@ extension AppStore {
         workspaceAgents = [:]
         attention = [:]
         attentionSnoozed = [:]
+        attentionCleared = [:]
         attentionCurrent = [:]
         dismissedAttention = []
         optimisticHidden = [:]

@@ -84,6 +84,7 @@ struct InboxView: View {
                 }
                 // Snoozed cards, folded (SnoozeViews.swift).
                 SnoozedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
+                ClearedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
                 if !groups.isEmpty || !ideaCards.isEmpty {
                     Text("Dismiss and answering a prompt stay on your Mac. Merge a PR, and decide plans, ops results and answers, here.")
                         .font(.footnote).foregroundStyle(Theme.text3)

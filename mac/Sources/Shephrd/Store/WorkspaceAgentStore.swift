@@ -206,6 +206,7 @@ extension AppStore {
             if attention[workspaceId] == nil { attention[workspaceId] = [] }
         }
         await loadSnoozed(workspaceId: workspaceId)
+        await loadCleared(workspaceId: workspaceId)
     }
 
     func currentAttentionIndex(_ workspaceId: String) -> Int {
