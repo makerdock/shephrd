@@ -231,7 +231,7 @@ describe('new ideas', () => {
   });
 
   it('names and pitches come from the description', () => {
-    assert.equal(nameFromDescription('# A habit tracker for dogs. It barks.\n\nMore'), 'A habit tracker for dogs');
+    assert.equal(nameFromDescription('# A habit tracker for dogs. It barks.\n\nMore'), 'Habit tracker for dogs');
     assert.equal(pitchFromDescription('First line\nsame paragraph\n\nSecond paragraph'), 'First line same paragraph');
   });
 

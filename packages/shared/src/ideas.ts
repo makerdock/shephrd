@@ -112,8 +112,9 @@ export interface Idea {
 }
 
 /**
- * `POST /api/ideas` (and the MCP tool `start_idea_from_description`). `name` defaults to one taken from the
- * description; `attachments` are `UploadedImage.path`s from `POST /api/ideas/uploads` (at most 5).
+ * `POST /api/ideas` (and the MCP tool `start_idea_from_description`). `name` is kept as given; without one, one AI
+ * call names the idea from the description (1–3 words; the description's first words when that fails or takes over
+ * ~5 s); `attachments` are `UploadedImage.path`s from `POST /api/ideas/uploads` (at most 5).
  */
 export interface NewIdeaRequest {
   description: string;
