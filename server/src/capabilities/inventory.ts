@@ -25,7 +25,8 @@ import { SENSITIVE_FILE, classify, sensitiveLists } from './sensitive.ts';
  *
  * Sources:
  * - Claude: `~/.claude.json` `mcpServers` (user) and `projects[<path>].mcpServers` (project); `~/.claude/settings.json`
- *   `enabledPlugins` (`name@marketplace: true`) → each plugin's `.mcp.json` (as `plugin:<plugin>:<server>`) and
+ *   `enabledPlugins` (`name@marketplace: true`) → each plugin's `.mcp.json` (as `plugin:<plugin>:<server>`, `<plugin>` the
+ *   manifest name from `.claude-plugin/plugin.json`, which is what Claude Code uses, see `pluginName`) and
  *   `skills/` (as `<plugin>:<skill>`), the plugin found through `~/.claude/plugins/installed_plugins.json` or the
  *   plugin cache; `~/.claude/skills`; and for each `projectDirs` repo its `.mcp.json` and `.claude/skills`.
  * - Codex: `$CODEX_HOME/config.toml` `[mcp_servers.*]` (only table names and the `command`/`url`/`enabled` keys are
@@ -216,6 +217,21 @@ function pluginRoot(r: Reader, home: string, key: string, installed: unknown): s
   }
 }
 
+/** A plugin name Claude Code accepts: kebab-case-ish, no spaces or separators. */
+const PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+/**
+ * The name Claude Code gives a plugin, which is what its tools (`mcp__plugin_<name>_<server>__*`) and skills
+ * (`<name>:<skill>`) carry: the `name` in the plugin's own `.claude-plugin/plugin.json`. It can differ from the
+ * `enabledPlugins` key (`vercel-plugin@vercel` installs a plugin whose manifest says `vercel`). No manifest, or a
+ * name that isn't a plain plugin name → the key's part before `@`.
+ */
+function pluginName(r: Reader, root: string, key: string): string {
+  const manifest = r.json(path.join(root, '.claude-plugin', 'plugin.json'));
+  if (isObject(manifest) && typeof manifest.name === 'string' && PLUGIN_NAME.test(manifest.name)) return manifest.name;
+  return key.includes('@') ? key.slice(0, key.lastIndexOf('@')) : key;
+}
+
 function readClaude(r: Reader, o: Resolved): void {
   const claudeJson = r.json(path.join(o.home, '.claude.json'));
   if (isObject(claudeJson)) {
@@ -238,7 +254,7 @@ function readClaude(r: Reader, o: Resolved): void {
     for (const key of keys) {
       const root = pluginRoot(r, o.home, key, installed);
       if (!root) continue;
-      const plugin = key.includes('@') ? key.slice(0, key.lastIndexOf('@')) : key;
+      const plugin = pluginName(r, root, key);
       const mcpJson = r.json(path.join(root, '.mcp.json'));
       if (isObject(mcpJson)) {
         jsonServers(r, isObject(mcpJson.mcpServers) ? mcpJson.mcpServers : mcpJson, 'claude', 'plugin', `plugin:${plugin}:`);
