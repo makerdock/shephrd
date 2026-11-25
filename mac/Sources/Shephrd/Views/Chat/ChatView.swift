@@ -201,7 +201,6 @@ struct ChatView: View {
             // it again; the `defer` hands it over once this one goes away.
             try? await Task.sleep(nanoseconds: .max)
         }
-        }
     }
 }
 
