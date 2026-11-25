@@ -1,9 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import { ARTIFACT_ACTIONS_HELP, ARTIFACT_TOOL_HELP, publishAndAnnounce, publishReply, tempRoots } from '../artifacts/routes.ts';
 import { compactArtifact, listArtifacts } from '../artifacts/store.ts';
-import { createSdkMcpServer, query, tool, type CanUseTool, type Query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { createSdkMcpServer, query, tool, type CanUseTool, type Query, type SDKSystemMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
-import type { AgentApproval, Orchestrator, ServerEvent, Workspace, WorkspaceAgentState } from '@shephrd/shared';
+import type {
+  AgentApproval,
+  AgentCapabilities,
+  AgentMcp,
+  AgentMcpStatus,
+  AgentSkill,
+  CapabilityInventory,
+  CapabilityScope,
+  Orchestrator,
+  ServerEvent,
+  Workspace,
+  WorkspaceAgentState,
+} from '@shephrd/shared';
+import { capabilityInventory } from '../capabilities/inventory.ts';
+import { getPolicy, resolve as resolvePolicy, type ResolvedCapabilities } from '../capabilities/policy.ts';
+import { setAgentCapabilities } from '../capabilities/status.ts';
 import type { Fleet } from '../fleet.ts';
 import { createMeeting, readMeeting } from '../store/meetings.ts';
 import { agentSession, getRequest, listRequests, recallAsync, remember, saveAgentSession, saveRequest } from './ledger.ts';
@@ -51,6 +66,9 @@ export const HARNESS_HELP =
  *
  * - Auth: whatever the local Claude Code uses — your subscription login by default, `ANTHROPIC_API_KEY` when set.
  * - It loads your user and project settings, so your skills (fleet-*), plugins and CLAUDE.md apply.
+ * - The Workspace's Agent tools policy (capabilities/policy.ts) hides MCP servers (`disallowedTools` `mcp__<name>`) and
+ *   skills (the SDK `skills` allowlist) from it; read at each start, so a change applies on its next (re)start. What it
+ *   actually has (`init`, then `mcpServerStatus()` after each turn) goes to capabilities/status.ts as `source: 'live'`.
  * - It never edits files (Edit/Write are denied): work goes to Sessions in their own worktrees.
  * - Read-only tools run freely; any other shell command, and closing a Session with unsaved work, waits for your
  *   approval (`approval`, shown as a card in the app).
@@ -173,6 +191,150 @@ export function guardDecision(toolName: string, toolInput: unknown): { decision:
   return { decision: 'allow', reason: 'yolo mode' };
 }
 
+// ---- Agent tools (capabilities/): what the Workspace agent loads, and what it reports it has ------------------------
+
+/**
+ * MCP servers the Workspace agent never gets, whatever the policy says. `plugin:shephrd:shephrd` is the shephrd plugin's
+ * stdio server for Claude Code tabs. It does start headless too (V1, #133: the SDK's `mcpServerStatus()` listed it
+ * `connected`, `source: 'plugin'`), but here it has no pane identity (`headlessEnv()`), and the in-process `shephrd`
+ * server already gives this agent the same tools, scoped to its Workspace.
+ */
+export const WORKSPACE_AGENT_DENIED_MCPS = ['plugin:shephrd:shephrd'] as const;
+
+/** MCP servers a policy can never take from the Workspace agent: `shephrd` is its own in-process tools. */
+const PROTECTED_MCPS = new Set(['shephrd']);
+
+/** The `capabilities/status.ts` key of a Workspace's agent. */
+export const workspaceAgentPaneId = (workspaceId: string) => `workspace-agent:${workspaceId}`;
+
+/**
+ * The tool-name prefix Claude Code gives an MCP server's tools: `mcp__<name>`, every character outside `[A-Za-z0-9_-]`
+ * turned into `_` (`plugin:shephrd:shephrd` → `mcp__plugin_shephrd_shephrd`). As a `disallowedTools` entry it denies
+ * every tool of that server.
+ */
+export function mcpToolPrefix(name: string): string {
+  return `mcp__${name.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+}
+
+/** Every skill name a Workspace agent's `init` listed since the server started (all discovered, filtered or not). */
+const skillsSeen = new Set<string>();
+
+/** The inventory's Claude skills plus every skill an `init` listed: the base of the skills allowlist. */
+export function knownSkills(inventory: CapabilityInventory): string[] {
+  return [...new Set([...claudeSkillNames(inventory), ...skillsSeen])];
+}
+
+/** Every MCP server name the Workspace agent is denied: the policy's plus `WORKSPACE_AGENT_DENIED_MCPS`, never `shephrd`. */
+export function deniedMcpNames(resolved: ResolvedCapabilities): string[] {
+  return [...new Set([...resolved.deniedMcps, ...WORKSPACE_AGENT_DENIED_MCPS])].filter((n) => !PROTECTED_MCPS.has(n)).sort();
+}
+
+/**
+ * What the policy changes in the Workspace agent's SDK options. Pure, for tests.
+ * - `disallowedTools`: the edit tools, plus `mcp__<name>` for every denied MCP server.
+ * - `skills`: left out (the CLI's own default, every discovered skill) when no skill is denied. Otherwise the SDK's
+ *   allowlist: every skill we know of (`knownSkills`: the inventory's Claude skills and every skill a Workspace agent's
+ *   `init` listed since the server started) minus the denied ones. The SDK has only an allowlist, so a skill we don't
+ *   know of yet is hidden too: the inventory misses Claude Code's bundled skills (`simplify`, `loop`…) and some plugin
+ *   aliases. `init.skills` lists every discovered skill even when filtered, so only the first start after a server
+ *   restart can miss them; every later start has the full list.
+ */
+export function workspaceAgentToolOptions(resolved: ResolvedCapabilities, knownSkills: Iterable<string>): { disallowedTools: string[]; skills?: string[] } {
+  const disallowedTools = [...WRITE_TOOLS, ...deniedMcpNames(resolved).map(mcpToolPrefix)];
+  if (!resolved.deniedSkills.length) return { disallowedTools };
+  const denied = new Set(resolved.deniedSkills);
+  return { disallowedTools, skills: [...new Set(knownSkills)].filter((s) => !denied.has(s)).sort() };
+}
+
+/** The inventory's skill names for Claude. */
+export function claudeSkillNames(inventory: CapabilityInventory): string[] {
+  return inventory.skills.filter((s) => s.harnesses.claude).map((s) => s.name);
+}
+
+/** One MCP server as the SDK reports it: the `init` message's `mcp_servers`, or `mcpServerStatus()`. Names only. */
+export interface LiveMcp {
+  name: string;
+  status: string;
+  /** `sdk`, `plugin`, or a config scope (`user`, `project`, `local`, `claudeai`, `dynamic`…). */
+  source?: string;
+}
+
+/** The live parts of the SDK `init` message this agent keeps. No configs, URLs or paths go further than `plugins`. */
+export interface LiveInit {
+  mcpServers: LiveMcp[];
+  skills: string[];
+  plugins: { name: string; version?: string }[];
+  pluginErrors: { plugin: string; type: string; message: string }[];
+}
+
+/** The parts of an SDK `init` message `LiveInit` keeps (plugin paths dropped). */
+export function liveInit(m: Pick<SDKSystemMessage, 'mcp_servers' | 'skills' | 'plugins' | 'plugin_errors'>): LiveInit {
+  return {
+    mcpServers: (m.mcp_servers ?? []).map((s) => ({ name: s.name, status: s.status, source: s.source })),
+    skills: [...(m.skills ?? [])],
+    plugins: (m.plugins ?? []).map((p) => ({ name: p.name, version: p.version })),
+    pluginErrors: (m.plugin_errors ?? []).map((e) => ({ plugin: e.plugin, type: e.type, message: e.message })),
+  };
+}
+
+const MCP_STATUSES = new Set<AgentMcpStatus>(['connected', 'failed', 'needs-auth', 'pending']);
+
+/** Where a live server came from, in the wire's terms. */
+function liveScope(m: LiveMcp): CapabilityScope {
+  if (m.name === 'shephrd' && (m.source === 'sdk' || !m.source)) return 'shephrd';
+  if (m.name === 'composio') return 'composio';
+  if (m.source === 'plugin' || m.name.startsWith('plugin:')) return 'plugin';
+  if (m.source === 'project' || m.source === 'local') return 'project';
+  return 'user';
+}
+
+/**
+ * The Workspace agent's `source: 'live'` `AgentCapabilities` from what the SDK reported. Pure, for tests.
+ * - MCP: a server the SDK reports `disabled` is left out (it won't load); one the policy or `WORKSPACE_AGENT_DENIED_MCPS`
+ *   denies is `denied` (it still connects, its tools are disallowed); the rest keep the SDK's status.
+ * - Skills: the SDK's live list (every discovered skill, whatever the filter), `enabled: false` when the policy denies it
+ *   or the start's allowlist (`allowed`, the `skills` option) left it out; plus any denied skill the inventory has that
+ *   the list lacks, `enabled: false`.
+ * - Plugin errors: one redacted line each.
+ */
+export function liveCapabilities(
+  workspaceId: string,
+  mcpServers: LiveMcp[],
+  init: Pick<LiveInit, 'skills' | 'pluginErrors'>,
+  resolved: ResolvedCapabilities,
+  inventory: CapabilityInventory,
+  now: number = Date.now(),
+  allowed?: string[],
+): AgentCapabilities {
+  const denied = new Set(deniedMcpNames(resolved));
+  const sensitive = new Set(resolved.sensitiveDenied);
+  const mcps: AgentMcp[] = [];
+  for (const m of mcpServers) {
+    if (m.status === 'disabled') continue;
+    const status: AgentMcpStatus = denied.has(m.name) ? 'denied' : MCP_STATUSES.has(m.status as AgentMcpStatus) ? (m.status as AgentMcpStatus) : 'pending';
+    const entry: AgentMcp = { name: m.name, status, scope: liveScope(m) };
+    if (sensitive.has(m.name)) entry.sensitive = true;
+    mcps.push(entry);
+  }
+  const invScope = new Map(inventory.skills.map((s) => [s.name, s.harnesses.claude]));
+  const scopeOf = (name: string): CapabilityScope => invScope.get(name) ?? (name.includes(':') ? 'plugin' : 'user');
+  const hidden = new Set(resolved.deniedSkills);
+  const allow = allowed ? new Set(allowed) : null;
+  const skills: AgentSkill[] = [];
+  const seen = new Set<string>();
+  for (const name of init.skills) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    skills.push({ name, scope: scopeOf(name), enabled: !hidden.has(name) && (!allow || allow.has(name)) });
+  }
+  for (const name of resolved.deniedSkills) {
+    if (seen.has(name) || !invScope.get(name)) continue;
+    skills.push({ name, scope: scopeOf(name), enabled: false });
+  }
+  const pluginErrors = init.pluginErrors.map((e) => redact(`${e.plugin} (${e.type}): ${e.message}`).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 300));
+  return { paneId: workspaceAgentPaneId(workspaceId), workspaceId, harness: 'claude', mcps, skills, pluginErrors, observedAt: now, source: 'live' };
+}
+
 /** An async queue the SDK reads user messages from; `push` feeds it, `close` ends the session. */
 class Inbox implements AsyncIterable<SDKUserMessage> {
   private items: SDKUserMessage[] = [];
@@ -216,6 +378,14 @@ export class WorkspaceAgent {
   private idleTimer: NodeJS.Timeout | null = null;
   /** Fingerprint of the playbook the agent last saw: the one its system prompt was built with, or the last one injected. */
   private playbookSeen: string | null = null;
+  /** The Agent tools policy this process started with (it applies until the next start), and the inventory it read. */
+  private toolPolicy: { resolved: ResolvedCapabilities; inventory: CapabilityInventory } | null = null;
+  /** The live parts of this process's last `init` message. */
+  private lastInit: LiveInit | null = null;
+  /** Set once this process's MCP servers were logged (V1): `init` comes every turn, the log line once per start. */
+  private mcpsLogged = false;
+  /** The `skills` allowlist this process started with, or undefined when no skill is denied. */
+  private skillsAllowed: string[] | undefined;
 
   constructor(workspaceId: string, fleet: Fleet, emit: (ev: ServerEvent) => void) {
     this.workspaceId = workspaceId;
@@ -258,6 +428,13 @@ export class WorkspaceAgent {
     this.set({ status: 'starting', error: null });
     const playbook = effectivePlaybook(this.workspaceId);
     this.playbookSeen = fingerprintOf(playbook);
+    // Agent tools policy (capabilities/policy.ts), read once per start: a change reaches the agent on its next (re)start.
+    const policy = this.loadToolPolicy(ws);
+    this.toolPolicy = policy;
+    const toolOptions = workspaceAgentToolOptions(policy.resolved, knownSkills(policy.inventory));
+    this.skillsAllowed = toolOptions.skills;
+    this.lastInit = null;
+    this.mcpsLogged = false;
     this.q = query({
       prompt: this.inbox,
       options: {
@@ -271,7 +448,10 @@ export class WorkspaceAgent {
         // for `approveOutward`. Only when a key is set; a key added later reaches the agent on its next start.
         mcpServers: { shephrd: this.tools(), ...composioMcpServer(this.workspaceId) },
         canUseTool: this.canUseTool,
-        disallowedTools: [...WRITE_TOOLS],
+        // The edit tools, plus `mcp__<name>` for each MCP server the policy denies (and the shephrd plugin's stdio server).
+        disallowedTools: toolOptions.disallowedTools,
+        // Only when the policy denies a skill: every known skill but those. Omitted, the CLI loads every skill.
+        ...(toolOptions.skills ? { skills: toolOptions.skills } : {}),
         hooks: {
           UserPromptSubmit: [{ hooks: [async (input) => this.turnContext(input)] }],
           // Enforced whatever your settings allow (bypass/auto mode skips canUseTool): see guard().
@@ -288,12 +468,15 @@ export class WorkspaceAgent {
         if (m.type === 'system' && m.subtype === 'init') {
           saveAgentSession(this.workspaceId, m.session_id, this.cwd!);
           this.set({ sessionId: m.session_id, status: 'working' });
+          this.onInit(m);
         } else if (m.type === 'assistant' || m.type === 'user') {
           if (this.state.status !== 'waiting') this.set({ status: 'working' });
         } else if (m.type === 'result') {
           this.state.queued = Math.max(0, this.state.queued - 1);
           this.armIdle();
           this.set({ status: this.pending.size ? 'waiting' : 'idle', error: m.subtype === 'success' ? null : `Turn ended: ${m.subtype}` });
+          // The MCP servers' status after the turn (one may have connected, failed or asked for auth since init).
+          void this.refreshCapabilities(q);
         }
       }
       // The process ended (idle shutdown or closed inbox). Its session is saved: it resumes on the next message.
@@ -304,6 +487,49 @@ export class WorkspaceAgent {
       this.q = null;
       this.inbox = null;
     }
+  }
+
+  // ---- Agent tools: live capabilities -------------------------------------------------------
+
+  /** The policy and inventory for this start. A failed read denies nothing more than the built-in denies. */
+  private loadToolPolicy(ws: Workspace): { resolved: ResolvedCapabilities; inventory: CapabilityInventory } {
+    try {
+      const inventory = capabilityInventory({ projectDirs: ws.root ? [ws.root] : [] });
+      return { resolved: resolvePolicy(getPolicy(ws.id), inventory, 'workspace-agent'), inventory };
+    } catch (err) {
+      console.error(`[workspace-agent] ${ws.id} agent tools policy unreadable, starting without it:`, (err as Error).message);
+      return { resolved: { deniedMcps: [], deniedSkills: [], sensitiveDenied: [] }, inventory: { mcps: [], skills: [], errors: [], builtAt: Date.now() } };
+    }
+  }
+
+  /** Keep the `init` message's MCP servers, skills, plugins and plugin errors, and publish them as live capabilities. */
+  private onInit(m: SDKSystemMessage) {
+    const init = liveInit(m);
+    this.lastInit = init;
+    for (const s of init.skills) skillsSeen.add(s);
+    if (!this.mcpsLogged) {
+      this.mcpsLogged = true;
+      // V1 (#133): which MCP servers a headless start loads. Names and status only, never a config.
+      console.log(`[workspace-agent] ${this.workspaceId} MCP servers at start: ${init.mcpServers.map((s) => `${s.name} (${s.status})`).join(', ') || 'none'}`);
+    }
+    this.publishCapabilities(init.mcpServers);
+  }
+
+  /** After a turn: `mcpServerStatus()` is fresher than `init`. A failed query keeps what was published. */
+  private async refreshCapabilities(q: Query) {
+    try {
+      const status = await q.mcpServerStatus();
+      this.publishCapabilities(status.map((s) => ({ name: s.name, status: s.status, source: s.source })));
+    } catch (err) {
+      console.error(`[workspace-agent] ${this.workspaceId} mcpServerStatus failed:`, (err as Error).message);
+    }
+  }
+
+  private publishCapabilities(servers: LiveMcp[]) {
+    if (!this.toolPolicy) return;
+    // A turn's result always follows its init; with none yet there are no skills to report.
+    const init = this.lastInit ?? { skills: [], pluginErrors: [] };
+    setAgentCapabilities(liveCapabilities(this.workspaceId, servers, init, this.toolPolicy.resolved, this.toolPolicy.inventory, Date.now(), this.skillsAllowed));
   }
 
   private armIdle() {
