@@ -127,7 +127,7 @@ extension AppStore {
             tabByWorkspace[ws.id] = next.map { .project($0) } ?? .workspaceAgent
         }
         let workers = stoppedWorkers > 0 ? " and stopped \(Fmt.plural(stoppedWorkers, "Worker"))" : ""
-        toast = "Closed \(name)\(workers). Reopen it from the Projects list."
+        toast = "Closed \(name)\(workers). Reopen it from Closed & archived in the sidebar."
     }
 
     // MARK: Demo

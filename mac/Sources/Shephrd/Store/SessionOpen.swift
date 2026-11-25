@@ -30,11 +30,20 @@ extension AppStore {
     }
 
     /// Reopens it (a new tab, same folder, same conversation) and goes to that tab, which shows once `state` has it.
-    func reopen(_ closed: ClosedSession) async throws {
+    /// `go`: go there even when its transcript isn't the tab on screen (the sidebar's "Closed & archived" Reopen).
+    func reopen(_ closed: ClosedSession, go: Bool = false) async throws {
         let tabId = try await api.reopenClosed(id: closed.id)
-        if let tabId, tabByWorkspace[closed.workspaceId] == .closed(closed.id) {
-            highlightedTodo[tabId] = highlightedTodo[closed.orchestratorId]
-            tabByWorkspace[closed.workspaceId] = .project(tabId)
-        }
+        if let tabId { landReopened(closed, tabId: tabId, go: go) }
+    }
+
+    /// Where a reopen lands, once the server answered with the new tab's id: that tab, when its transcript is on screen
+    /// or `go` asks for it; otherwise nothing moves.
+    func landReopened(_ closed: ClosedSession, tabId: String, go: Bool) {
+        guard go || tabByWorkspace[closed.workspaceId] == .closed(closed.id) else { return }
+        selectedWorkspaceId = closed.workspaceId
+        showOverview = false
+        voice = nil
+        highlightedTodo[tabId] = highlightedTodo[closed.orchestratorId]
+        tabByWorkspace[closed.workspaceId] = .project(tabId)
     }
 }
