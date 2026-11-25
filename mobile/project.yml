@@ -61,6 +61,9 @@ targets:
       # Idea cards (#90): the idea checklist's approval cards and their answer (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/IdeaCards.swift
         group: Shared
+      # The load guard's reading (`SystemLoad`, the SSE `load` event), Foundation only: the Overview's overloaded banner.
+      - path: ../mac/Sources/Shephrd/Models/SystemLoad.swift
+        group: Shared
       # Certificate pinning for the LAN listener (`PinningDelegate`), Foundation + CryptoKit + Security only.
       - path: ../mac/Sources/Shephrd/Networking/Pinning.swift
       - path: ../mac/Sources/Shephrd/Models/Composio.swift

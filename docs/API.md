@@ -1025,6 +1025,60 @@ decisions answered in the last two hours. This happens on the server, so it neve
 
 Work is never parked. `close_session` refuses when a worktree has uncommitted or unpushed work. The Workspace agent then either gets the work committed, pushed and PR'd, or closes the session with `discard: true` (force-removes the worktree; committed work stays on its local branch). `merge_pr` squash-merges on the remote, and only when the PR is open, not a draft, mergeable, and its checks are green or absent. Everything the Workspace agent sees and merges is scoped to its Workspace's repo (`workspace-agent/scope.ts`): PRs from other repos never reach the health check, "Needs you", the context block or reports, and `merge_pr` refuses them (a Workspace with no GitHub remote owns no PR). The Session health check (a built-in reminder, every 2 h by default; `health.ts`) replaced the old 5-minute `[sweep]`. It classifies every active Project as moving, stuck (a draft PR, failing checks, conflicts, a green PR ready to merge, unsaved work with no PR, looping on a failing test, idle, a crashed pane), waiting on the user (with the exact question) or done, and sends the Workspace agent one `[reminder] Session health check: …` with only what changed. An unchanged blocker is re-surfaced at most once a day.
 
+## Load guard (this Mac's load, and agents throttled to it)
+
+The server samples this Mac every 15 s (`server/src/system/`) and keeps agents from overloading it. Sampling is
+cheap: `os.loadavg()`, `fs.statfs`, one `sysctl` for memory pressure, one `ps` (plus `ps -E` on the few heavy
+processes, to read the `HERDR_PANE_ID` each inherited from its agent's pane), and `pmset -g therm` at most once a
+minute. The Mac app relays `ProcessInfo.thermalState`, which wins while it is fresh (10 min).
+
+- `GET /system/load` → `SystemLoad` (packages/shared/src/system.ts): `level` (`ok` | `busy` | `overloaded`),
+  `reasons`, `cpu` (`load1`, `load5`, `cores`, `perCore`), `memory`, `thermal` (`state`, `source` app|pmset,
+  `speedLimit`), `disk` (free/total bytes of the data dir's volume), `panes` (heavy processes per agent pane: `cpu` %,
+  `rssBytes`, `processes` name → count, heaviest first), `simulators` (`booted`, `lockHeld` = `/tmp/shephrd-sim.lock`
+  exists, `lockOwner`), `paused` (panes asked to pause), `manualPause`, `queue` (`QueuedSpawn[]`), `warnings`,
+  `thresholds`. Also on the phone's LAN allowlist (read-only).
+- SSE `load` `{load: SystemLoad}`: sent when the level, pauses, queue, warnings or the rounded numbers change.
+- `POST /system/load/pause-all` → `LoadActionResult {sent, load}`: every agent gets "[shephrd] The user paused all
+  agents: pause heavy work …", and spawns queue until Resume all. Mac only (loopback), never the phone.
+- `POST /system/load/resume-all` → `LoadActionResult`: every paused or redirected agent gets the resume message and
+  queued spawns start. While still overloaded, automatic pausing is off until the level next drops.
+- `POST /system/thermal {state}`: `nominal` | `fair` | `serious` | `critical` (the Mac app, on connect and on change).
+- `GET /attention/system` → the open `system` cards. `POST /attention/dismiss {id}` with a `system:` id dismisses one
+  until its condition changes.
+
+**Levels** (policy.ts, hysteresis): `busy` at ≥ 0.75 load per core (leaves under 0.55), memory pressure warn or thermal
+fair; `overloaded` at ≥ 1.25 per core (leaves under 0.9), memory critical, thermal serious/critical, or free disk under
+3 GB. Going up takes 2 samples in a row; going down takes 3 in a row under the exit line, then drops to what the exit
+test says. Override any threshold in `<dataDir>/load-guard.json` (`LoadThresholds` keys; `"enabled": false`, or
+`SHEPHRD_LOAD_GUARD=0`, watches and reports without messaging or queueing). The file is re-read when it changes.
+
+**When overloaded:**
+- *Admission*: `spawn_session` (local runner) and the herdr Workspace agent's `start_project` (`POST /mcp/projects`)
+  return `QueuedSpawnResult {queued: true, id, position, reason}` instead of starting. One queued launch starts per
+  sample once the level drops; the Workspace agent gets a `[report]` (or its pane a `[shephrd]` note) when it does. The
+  app's own "Start project" is your explicit action and is never queued. Cloud Sessions don't load this Mac and pass.
+- *Pause*: the heaviest agent panes (heavy CPU ≥ `pauseMinCpu` 40 %, at most `maxPaused` 4) get "[shephrd] The Mac is
+  overloaded: pause heavy work (builds, tests, simulators) until I say resume. …". A pane that turns heavy later in
+  the same episode is paused too. Nothing is ever killed.
+- *Redirect*: every other working agent gets, once per episode, "[shephrd] The Mac is overloaded (…): switch to
+  lighter work until I say resume. Run one test target instead of the whole suite, no parallel builds (one build at a
+  time), no second simulator, and don't launch new Workers."
+- *Resume*: on leaving overloaded, each paused and redirected pane gets "[shephrd] Load is back to normal: resume.
+  Keep builds and test runs one at a time."
+- Workers are launched by Project agents through herdr directly, so the server cannot queue them; the pause and
+  redirect messages tell those agents not to launch new Workers.
+
+**System cards** (`AttentionItem.kind` `system`, scope `"system"`, report-only, actions `dismiss`):
+- `system:disk` under 10 GB free (`diskCardBytes`): the free space and the biggest regenerable folders (Xcode
+  DerivedData, CoreSimulator devices and caches, SwiftPM's cache, build folders of Session worktrees no live pane is
+  in), sized with `nice du -sk` at most hourly while the card is up. Shephrd never deletes anything.
+- `system:simulators`: more than `maxSimulators` (1) booted (`launchd_sim` processes), or one running with no
+  `/tmp/shephrd-sim.lock` holder. Report only; no simulator is shut down.
+
+**Workspace agent:** every turn's `<shephrd-context>` starts with `## Mac load: <level> (<reasons>) · load L on N
+cores · disk X GB free`, followed by what to do (hold off spawning, how many are paused or queued, the warnings).
+
 ## Cloud Sessions (`runner: 'cloud'`)
 
 No new HTTP routes. A cloud Session is started by the Workspace agent's `spawn_session` tool with `runner: 'cloud'`

@@ -234,6 +234,11 @@ final class LanClient: @unchecked Sendable {
         try await send([AttentionItem].self, "GET", "api/workspaces/\(workspaceId)/attention")
     }
 
+    /// `GET /api/system/load`: the Mac's load guard reading (read-only on the LAN allowlist).
+    func systemLoad() async throws -> SystemLoad {
+        try await send(SystemLoad.self, "GET", "api/system/load")
+    }
+
     /// `GET /api/attention/ideas`: the idea checklist's open cards (#90), newest first.
     func ideaAttention() async throws -> [AttentionItem] {
         try await send([AttentionItem].self, "GET", "api/attention/ideas")

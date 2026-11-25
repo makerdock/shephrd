@@ -1,0 +1,144 @@
+import Foundation
+
+// The load guard's reading (server/src/system/, docs/API.md "Load guard"): mirrors `SystemLoad` in
+// packages/shared/src/system.ts. `GET /api/system/load` and the SSE `load` event carry it. Foundation only, so the
+// iPhone can compile this file too. Every field decodes leniently: an older or newer server never fails the event.
+
+enum LoadLevel: String, LenientEnum {
+    case ok, busy, overloaded, unknown
+    static let unknownCase = LoadLevel.unknown
+}
+
+enum ThermalLevel: String, LenientEnum {
+    case nominal, fair, serious, critical, unknown
+    static let unknownCase = ThermalLevel.unknown
+
+    /// `ProcessInfo.thermalState` as the server names it (`POST /api/system/thermal`).
+    init(_ state: ProcessInfo.ThermalState) {
+        switch state {
+        case .nominal: self = .nominal
+        case .fair: self = .fair
+        case .serious: self = .serious
+        case .critical: self = .critical
+        @unknown default: self = .unknown
+        }
+    }
+}
+
+struct SystemLoad: Codable, Hashable, Sendable {
+    struct CPU: Codable, Hashable, Sendable {
+        var load1: Double = 0
+        var load5: Double = 0
+        var cores: Int = 0
+        var perCore: Double = 0
+    }
+
+    struct Thermal: Codable, Hashable, Sendable {
+        var state: ThermalLevel?
+        /// `app` (relayed by this app) or `pmset`.
+        var source: String?
+        var speedLimit: Int?
+    }
+
+    struct Disk: Codable, Hashable, Sendable {
+        var path: String = ""
+        var freeBytes: Double = 0
+        var totalBytes: Double = 0
+    }
+
+    struct Simulators: Codable, Hashable, Sendable {
+        var booted: Int = 0
+        var lockHeld: Bool = false
+        var lockOwner: String?
+    }
+
+    var level: LoadLevel
+    var reasons: [String] = []
+    var at: Double = 0
+    var since: Double = 0
+    var cpu: CPU = CPU()
+    /// `normal`, `warn`, `critical`, or nil when unread.
+    var memory: String?
+    var thermal: Thermal = Thermal()
+    var disk: Disk = Disk()
+    var panes: [PaneLoad] = []
+    var simulators: Simulators = Simulators()
+    var paused: [String] = []
+    var manualPause: Bool = false
+    var queue: [QueuedSpawn] = []
+    var warnings: [String] = []
+
+    enum CodingKeys: String, CodingKey {
+        case level, reasons, at, since, cpu, memory, thermal, disk, panes, simulators, paused, manualPause, queue, warnings
+    }
+
+    init(level: LoadLevel) { self.level = level }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        level = try c.decodeIfPresent(LoadLevel.self, forKey: .level) ?? .unknown
+        reasons = (try? c.decodeIfPresent(DefaultEmpty<String>.self, forKey: .reasons))?.wrappedValue ?? []
+        at = try c.decodeIfPresent(Double.self, forKey: .at) ?? 0
+        since = try c.decodeIfPresent(Double.self, forKey: .since) ?? 0
+        cpu = (try? c.decodeIfPresent(CPU.self, forKey: .cpu)) ?? CPU()
+        memory = try? c.decodeIfPresent(String.self, forKey: .memory)
+        thermal = (try? c.decodeIfPresent(Thermal.self, forKey: .thermal)) ?? Thermal()
+        disk = (try? c.decodeIfPresent(Disk.self, forKey: .disk)) ?? Disk()
+        panes = (try? c.decodeIfPresent(DefaultEmpty<PaneLoad>.self, forKey: .panes))?.wrappedValue ?? []
+        simulators = (try? c.decodeIfPresent(Simulators.self, forKey: .simulators)) ?? Simulators()
+        paused = (try? c.decodeIfPresent(DefaultEmpty<String>.self, forKey: .paused))?.wrappedValue ?? []
+        manualPause = try c.decodeIfPresent(Bool.self, forKey: .manualPause) ?? false
+        queue = (try? c.decodeIfPresent(DefaultEmpty<QueuedSpawn>.self, forKey: .queue))?.wrappedValue ?? []
+        warnings = (try? c.decodeIfPresent(DefaultEmpty<String>.self, forKey: .warnings))?.wrappedValue ?? []
+    }
+
+    /// "4.0×" — the 1-minute load per core.
+    var cpuLabel: String { String(format: "%.1f×", cpu.perCore) }
+    /// "2.3 GB" free.
+    var diskLabel: String { Self.gigabytes(disk.freeBytes) }
+    /// "OK", "Fair", "Serious", "Critical", or "—" when unread.
+    var thermalLabel: String {
+        switch thermal.state {
+        case .nominal: "OK"
+        case .fair: "Fair"
+        case .serious: "Serious"
+        case .critical: "Critical"
+        case .unknown, nil: "—"
+        }
+    }
+
+    static func gigabytes(_ bytes: Double) -> String { String(format: "%.1f GB", bytes / 1_073_741_824) }
+}
+
+/// Heavy processes (builds, tests, simulators) of one agent pane.
+struct PaneLoad: Codable, Hashable, Sendable, Identifiable {
+    var paneId: String?
+    var agent: String?
+    var cpu: Double = 0
+    var rssBytes: Double = 0
+    var processes: [String: Int] = [:]
+
+    var id: String { paneId ?? "unowned" }
+    /// "swift-frontend ×2, node --test".
+    var processSummary: String {
+        processes.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+            .map { $0.value > 1 ? "\($0.key) ×\($0.value)" : $0.key }
+            .joined(separator: ", ")
+    }
+}
+
+/// A Session or Project launch the guard is holding back.
+struct QueuedSpawn: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    /// `session` or `project`.
+    var kind: String
+    var label: String
+    var workspaceId: String?
+    var queuedAt: Double = 0
+}
+
+/// `POST /api/system/load/pause-all` and `/resume-all`.
+struct LoadActionResult: Codable, Sendable {
+    @DefaultEmpty var sent: [String] = []
+    var load: SystemLoad
+}

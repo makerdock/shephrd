@@ -47,7 +47,7 @@ Each tool is one HTTP call to `http://127.0.0.1:$SHEPHRD_PORT/api/mcp/*` with `X
 | `hierarchy` | GET `/mcp/hierarchy` | anyone |
 | `read_agent` | GET `/mcp/agents/:paneId` | anyone, within scope |
 | `message_project` | POST `/mcp/message` | Workspace agent |
-| `start_project` | POST `/mcp/projects` | Workspace agent |
+| `start_project` | POST `/mcp/projects` (queued while the Mac is overloaded: `{queued: true, …}`, docs/API.md "Load guard") | Workspace agent |
 | `report_plan` | POST `/mcp/plan` | Project agent (own), Workspace agent (any, with `orchestrator`) |
 | `ask_alignment_question` / `finish_alignment` | POST `/mcp/alignment/*` | the interviewed agent only |
 | `book_meeting` | POST `/mcp/meetings` | anyone; Workspace agent may book for a Project |

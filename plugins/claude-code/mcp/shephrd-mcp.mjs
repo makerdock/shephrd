@@ -178,7 +178,7 @@ const TOOLS = [
   {
     name: 'start_project',
     description:
-      'Workspace agent only: start a new Project — a herdr tab with its own agent — for one feature or bug. `prompt` is its first message (include the PRD or ticket and say which fleet skill to use).',
+      'Workspace agent only: start a new Project — a herdr tab with its own agent — for one feature or bug. `prompt` is its first message (include the PRD or ticket and say which fleet skill to use). While the Mac is overloaded it is queued instead: the result is `{queued: true, id, position, reason}` and it starts by itself when load drops (you get a [shephrd] note then).',
     inputSchema: {
       type: 'object',
       properties: {
