@@ -314,6 +314,7 @@ struct AgentsWorkersPanel: View {
                         meta: a.paneId == chatPane ? "In chat" : Fmt.ago(a.lastActivityAt))
                 }
                 .buttonStyle(.plain)
+                .contextMenu { OpenInSideChatMenuItem(paneId: a.paneId) }
                 Rectangle().fill(Theme.lineFaint).frame(height: 1)
             }
 
@@ -338,6 +339,10 @@ struct AgentsWorkersPanel: View {
                     row(status: w.status, title: w.topic ?? w.paneId, detail: "\(w.kind) · \(w.role ?? "worker")", meta: w.status.rawValue)
                 }
                 .buttonStyle(.plain)
+                .contextMenu {
+                    Button("Show transcript") { store.subagentsFor = orchestrator.id }
+                    OpenInSideChatMenuItem(paneId: w.paneId)
+                }
                 Rectangle().fill(Theme.lineFaint).frame(height: 1)
             }
         }

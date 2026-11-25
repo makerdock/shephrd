@@ -23,21 +23,71 @@ enum ChatStyle: Hashable {
     var composerBottom: CGFloat { self == .compact ? 12 : 18 }
 }
 
+private struct ChatStyleKey: EnvironmentKey { static let defaultValue: ChatStyle = .regular }
+
+extension EnvironmentValues {
+    /// The chat's style, for what it draws inside (rich blocks): `ChatView` sets it on its transcript.
+    var chatStyle: ChatStyle {
+        get { self[ChatStyleKey.self] }
+        set { self[ChatStyleKey.self] = newValue }
+    }
+}
+
 /// Which visible chat loads and re-reads a pane's content. Two chats can show the same pane at once (the main page
 /// and the side panel); only the first one's `.task` talks to the server, so a second one doesn't double the polling.
+/// The second one waits (`waitForTurn`): when the owner goes away (its page closed, its tab switched), the pane is
+/// handed to the next waiting chat, which loads it, so the chat left on screen never goes stale.
 @MainActor
 enum ChatContentLoads {
     private static var owners: [String: UUID] = [:]
+    /// Chats of a pane that someone else loads, oldest first, each resumed when the pane is handed to it.
+    private static var waiting: [String: [(token: UUID, resume: CheckedContinuation<Void, Never>)]] = [:]
+    /// How many times each pane was granted to a loader (a `claim` that made a new owner, or a handoff). Tests read it
+    /// to check that two chats of one pane load it once.
+    private(set) static var grants: [String: Int] = [:]
 
     /// True when `token` is (or now becomes) the one loading `paneId`.
     static func claim(_ paneId: String, _ token: UUID) -> Bool {
-        if let owner = owners[paneId], owner != token { return false }
+        if let owner = owners[paneId] { return owner == token }
         owners[paneId] = token
+        grants[paneId, default: 0] += 1
         return true
     }
 
+    /// Returns once `token` owns `paneId` (at once when nobody does), or when the calling task is cancelled; check
+    /// `owns` after it returns.
+    static func waitForTurn(_ paneId: String, _ token: UUID) async {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                if Task.isCancelled || claim(paneId, token) { c.resume(); return }
+                waiting[paneId, default: []].append((token, c))
+            }
+        } onCancel: {
+            Task { @MainActor in dropWaiter(paneId, token) }
+        }
+    }
+
+    static func owns(_ paneId: String, _ token: UUID) -> Bool { owners[paneId] == token }
+
     static func release(_ paneId: String, _ token: UUID) {
-        if owners[paneId] == token { owners[paneId] = nil }
+        dropWaiter(paneId, token)
+        guard owners[paneId] == token else { return }
+        owners[paneId] = nil
+        // Hand the pane to the chat that has waited longest.
+        guard var queue = waiting[paneId], !queue.isEmpty else { return }
+        let next = queue.removeFirst()
+        waiting[paneId] = queue.isEmpty ? nil : queue
+        owners[paneId] = next.token
+        grants[paneId, default: 0] += 1
+        next.resume.resume()
+    }
+
+    /// Stop waiting (cancelled or gone): resumes its wait so the task can finish.
+    private static func dropWaiter(_ paneId: String, _ token: UUID) {
+        guard var queue = waiting[paneId], let i = queue.firstIndex(where: { $0.token == token }) else { return }
+        let w = queue.remove(at: i)
+        waiting[paneId] = queue.isEmpty ? nil : queue
+        w.resume.resume()
     }
 }
 
@@ -253,17 +303,26 @@ struct ChatView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .environment(\.chatStyle, style)
         .task(id: paneId) {
             // Another visible chat of this pane (main page + side panel) already loads it: only one of them reads.
             let token = UUID()
             defer { ChatContentLoads.release(paneId, token) }
-            if ChatContentLoads.claim(paneId, token) { await store.loadContent(paneId: paneId) }
+            if !ChatContentLoads.claim(paneId, token) {
+                // The other chat of this pane loads it; if it goes away first, this one takes over and reads it.
+                await ChatContentLoads.waitForTurn(paneId, token)
+                guard !Task.isCancelled, ChatContentLoads.owns(paneId, token) else { return }
+            }
+            await store.loadContent(paneId: paneId)
             // No transcript yet (terminal mode): no `messages` events arrive, so re-read until one exists.
             while !Task.isCancelled, store.terminals[paneId] != nil, store.transcripts[paneId]?.isEmpty ?? true {
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
                 if Task.isCancelled { break }
-                if ChatContentLoads.claim(paneId, token) { await store.loadContent(paneId: paneId) }
+                await store.loadContent(paneId: paneId)
             }
+            // Keep owning the pane while this chat is on screen, so a second chat of it keeps waiting instead of loading
+            // it again; the `defer` hands it over once this one goes away.
+            try? await Task.sleep(nanoseconds: .max)
         }
     }
 }

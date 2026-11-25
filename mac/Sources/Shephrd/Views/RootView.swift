@@ -12,6 +12,7 @@ struct RootView: View {
     @Environment(LayoutPrefs.self) private var layout
 
     var body: some View {
+        let _ = RenderProbe.hit("root")
         @Bindable var store = store
         HStack(spacing: 0) {
             if !layout.sidebarCollapsed {
@@ -40,8 +41,9 @@ struct RootView: View {
             .frame(minWidth: 0, maxWidth: .infinity)
             .background(Theme.surface)
             if layout.sideChatOpen {
-                // The side chat's slot: swap `SideChatSlot()` for the real panel here.
-                SideChatContainer { SideChatSlot() }
+                // The side chat's slot, now holding the real panel: the selected Workspace's chats (`SideChatPanel`).
+                // On the Overview or an idea page it keeps showing the last selected Workspace's.
+                SideChatContainer { SideChatPanel() }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
@@ -68,12 +70,12 @@ struct RootView: View {
         .animation(.easeOut(duration: 0.12), value: store.showPalette)
         // Keyboard focus goes back to the composer after a switch, when a sheet or the palette closes, and when the
         // app becomes active (each one skipped while another field is being typed into; see `requestComposerFocus`).
-        .onChange(of: store.selectedWorkspace?.id) { store.requestComposerFocus(force: true) }
+        .onChange(of: store.selectedWorkspace?.id) { store.requestComposerFocus(force: true, unlessSideChat: true) }
         .onChange(of: store.selectedTab) { store.requestComposerFocus(force: true) }
         .onChange(of: store.showPalette) { if !store.showPalette { store.requestComposerFocus(force: true) } }
         .onChange(of: store.showBooking) { if !store.showBooking { store.requestComposerFocus(force: true) } }
         .onChange(of: store.showCoverage) { if !store.showCoverage { store.requestComposerFocus(force: true) } }
-        .onChange(of: store.subagentsFor) { if store.subagentsFor == nil { store.requestComposerFocus(force: true) } }
+        .modifier(SideChatOpenRouting(store: store, layout: layout))
         .onChange(of: store.viewingArtifact?.id) { if store.viewingArtifact == nil { store.requestComposerFocus(force: true) } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             store.requestComposerFocus()
@@ -110,6 +112,20 @@ struct RootView: View {
 }
 
 struct IdentifiedString: Identifiable { var id: String }
+
+/// "Open in side chat" anywhere (`AppStore.openInSideChat(paneId:)`): the store mounted the pane, the window opens the
+/// panel. Also the Subagents sheet's focus hand-back, which skips the main composer when the sheet closed for that.
+private struct SideChatOpenRouting: ViewModifier {
+    var store: AppStore
+    var layout: LayoutPrefs
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: store.sideChat.openRequest) { layout.showSideChat() }
+            // Closed by "Open in side chat" on a Worker row: the side panel's composer takes focus instead.
+            .onChange(of: store.subagentsFor) { if store.subagentsFor == nil { store.requestComposerFocus(force: true, unlessSideChat: true) } }
+    }
+}
 
 /// The Overview page's chrome, in place of the tab strip: its title, draggable like the strip.
 struct OverviewHeader: View {

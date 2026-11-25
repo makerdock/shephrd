@@ -5,12 +5,19 @@ import SwiftUI
 /// `NSHostingView` inside a borderless window that is never shown, then exits. No server; the layout prefs are a
 /// scratch `UserDefaults` suite, so the app's own are never read or written.
 /// - `shell-sidebar.png`: the default, the sidebar docked as an inset panel, no side chat.
-/// - `shell-both-open.png`: the sidebar and the side chat panel (its placeholder, `SideChatSlot`) both open.
+/// - `shell-both-open.png`: the sidebar and the side chat panel (`SideChatPanel`, on the Workspace agent's chat) both open.
 /// - `shell-overview-both-open.png`: the same on the Overview page: its own Needs-you column reflows beside the chat.
 /// - `shell-left-collapsed.png`: the sidebar collapsed: the page runs edge to edge, the toggle beside the traffic lights.
 /// - `shell-left-collapsed-chat.png`: collapsed with the side chat open.
 /// - `shell-hover-peek.png`: collapsed, with the left-edge hover-peek open over the page (forced: nothing hovers here).
 /// The traffic lights are drawn in as dots (a borderless window has none), where the hidden title bar puts them.
+///
+/// `--render-shell-side-chat <dir>` (#172): the same window with the real side chat mounted, the four states of the PR:
+/// - `both-open.png`: the sidebar and the side chat, which shows the Workspace agent's chat (its default mount).
+/// - `left-collapsed.png`: the sidebar collapsed, the page and the side chat edge to edge.
+/// - `hover-peek.png`: collapsed, the hover-peek open over the page, the side chat still beside it.
+/// - `worker-chat.png`: the Share links staging Project's page with one of its Workers' chats in the side panel, as
+///   "Open in side chat" on a Worker row leaves it.
 @MainActor
 enum FloatingShellSnapshot {
     static let size = NSSize(width: 1440, height: 900)
@@ -39,6 +46,36 @@ enum FloatingShellSnapshot {
         shot("shell-left-collapsed.png", collapsed: true, chat: false)
         shot("shell-left-collapsed-chat.png", collapsed: true, chat: true)
         shot("shell-hover-peek.png", collapsed: true, chat: false, peek: true)
+        defaults.removePersistentDomain(forName: suite)
+        exit(ok ? 0 : 1)
+    }
+
+    static func renderSideChatAndExit(to dir: String) -> Never {
+        let out = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let suite = "dev.shephrd.render.shell-side-chat"
+        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        defaults.removePersistentDomain(forName: suite)
+        let store = AppStore(demo: true, prefs: defaults)
+        DemoData.load(into: store)
+        store.connection = .demo
+        SideChatSnapshot.loadWorkerChats(into: store)
+        let layout = LayoutPrefs(defaults: defaults)
+        layout.sideChatOpen = true
+
+        var ok = true
+        func shot(_ name: String, collapsed: Bool, peek: Bool = false) {
+            layout.sidebarCollapsed = collapsed
+            ok = write(store: store, layout: layout, peek: peek, to: out.appendingPathComponent(name)) && ok
+        }
+        shot("both-open.png", collapsed: false)
+        shot("left-collapsed.png", collapsed: true)
+        shot("hover-peek.png", collapsed: true, peek: true)
+        // What "Open in side chat" on the Worker's row does, minus the window opening the panel (already open here).
+        store.select(tab: .project("wA:share"))
+        store.openInSideChat(paneId: SideChatSnapshot.workerPane)
+        store.sideChat.wantsFocus = false
+        shot("worker-chat.png", collapsed: false)
         defaults.removePersistentDomain(forName: suite)
         exit(ok ? 0 : 1)
     }

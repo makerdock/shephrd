@@ -31,6 +31,9 @@ final class SideChatState {
     /// Set to put keyboard focus in the side panel's composer; the composer sets it back once it has taken it. A flag,
     /// not a counter: the panel (or a freshly mounted chat) may appear after the request was made.
     var wantsFocus = false
+    /// Bumped by `openInSideChat(paneId:)`: `RootView` answers each bump with `LayoutPrefs.showSideChat()`, so store-side
+    /// callers (a row's menu, a sheet, a link) can open the panel without reaching the window's layout.
+    var openRequest = 0
 
     static func mountKey(_ workspaceId: String) -> String { "sideChat.mount.\(workspaceId)" }
 }
@@ -60,6 +63,12 @@ extension AppStore {
                 out.append(SideChatTarget(paneId: w.paneId, kind: .worker, label: topic(w.paneId) ?? w.paneId,
                                           detail: o.displayName, orchestratorId: o.id, status: w.status))
             }
+            // Panes the plan's todos name that neither list carries yet: still mountable ("Open in side chat" on a todo).
+            for t in todos {
+                guard let pane = t.paneId, seen.insert(pane).inserted else { continue }
+                out.append(SideChatTarget(paneId: pane, kind: .worker, label: t.tag ?? t.title,
+                                          detail: o.displayName, orchestratorId: o.id, status: nil))
+            }
         }
         return out
     }
@@ -76,6 +85,40 @@ extension AppStore {
     func openInSideChat(paneId: String, workspaceId: String) {
         setSideChatMount(paneId: paneId, workspaceId: workspaceId)
         sideChat.wantsFocus = true
+    }
+
+    /// "Open in side chat" from anywhere a Session or Worker appears: mounts `paneId` in its Workspace's side panel, gives
+    /// the panel's composer focus, and asks `RootView` to open the panel (`openRequest`). A pane in another Workspace
+    /// selects that Workspace first, since the panel shows the selected one's chats.
+    func openInSideChat(paneId: String) {
+        guard let wsId = sideChatWorkspaceId(ofPane: paneId) else {
+            toast = "No agent \(paneId) in the fleet"
+            return
+        }
+        if wsId != selectedWorkspace?.id { selectedWorkspaceId = wsId }
+        openInSideChat(paneId: paneId, workspaceId: wsId)
+        sideChat.openRequest &+= 1
+    }
+
+    /// The Workspace whose side panel can mount `paneId`: the Workspace agent's own, or the one holding the Project whose
+    /// agent, Worker or todo it is.
+    func sideChatWorkspaceId(ofPane paneId: String) -> String? {
+        if let ws = AppStore.workspaceId(ofAgentPane: paneId) { return ws }
+        for ws in workspaces {
+            for o in ws.orchestrators {
+                if o.agents.contains(where: { $0.paneId == paneId }) || o.spawned.contains(where: { $0.paneId == paneId })
+                    || workers[o.id]?.contains(where: { $0.paneId == paneId }) == true
+                    || plan(for: o)?.allTodos.contains(where: { $0.paneId == paneId }) == true { return ws.id }
+            }
+        }
+        return nil
+    }
+
+    /// `requestComposerFocus`, skipped while the side panel's composer has a focus request pending (an "Open in side chat"
+    /// that also switched Workspace or closed a sheet), so the main composer doesn't take the focus that was asked for.
+    func requestComposerFocus(force: Bool, unlessSideChat: Bool) {
+        if unlessSideChat && sideChat.wantsFocus { return }
+        requestComposerFocus(force: force)
     }
 
     /// Remember the mount without asking for focus.
