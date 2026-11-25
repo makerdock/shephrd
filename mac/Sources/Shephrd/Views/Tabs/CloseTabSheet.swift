@@ -110,7 +110,7 @@ struct CloseTabSheet: View {
             else { parts.append("Closing stops the agent; its checkout is left as it is.") }
         }
         if f.workers > 0 { parts.append("\(Fmt.plural(f.workers, "live Worker")) will be stopped.") }
-        parts.append("You can reopen it from its item in the Projects list.")
+        parts.append("You can reopen it from Closed & archived at the bottom of the sidebar.")
         return parts.joined(separator: " ")
     }
 

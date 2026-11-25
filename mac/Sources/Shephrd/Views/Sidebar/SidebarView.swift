@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Left column: "Overview" (Needs you and each project's standup across every Workspace), "Ideas" (product ideas being
-/// shaped, `IdeasSection`), "Today with agents" (the calendar), "Workspaces", and the fleet summary footer.
+/// shaped, `IdeasSection`), "Today with agents" (the calendar), "Workspaces", then, pinned above the fleet summary
+/// footer, the selected Workspace's "Closed & archived" Sessions (`ClosedSessionsSection`).
 struct SidebarView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("showArchivedWorkspaces") private var showArchived = false
@@ -99,6 +100,9 @@ struct SidebarView: View {
             .scrollIndicators(.never)
 
             Spacer(minLength: 0)
+            // The selected Workspace's closed and archived Sessions, collapsed by default (ClosedSessionsSection.swift):
+            // the way back to them since the Projects list left the Workspace tab (#177).
+            ClosedSessionsSection()
             FleetSummary()
         }
         // The floating panel (`floatingPanel()`) draws the fill; none here, so the sidebar reads as one panel.
