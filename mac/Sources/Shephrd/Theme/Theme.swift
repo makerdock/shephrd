@@ -61,6 +61,12 @@ enum Theme {
     static let sidebarWidth: CGFloat = 232
     static let rightPanelWidth: CGFloat = 340
     static let tabStripHeight: CGFloat = 42
+    /// The floating shell (`RootView`, `Views/Shell/ShellChrome.swift`): the gap around each inset panel.
+    static let panelInset: CGFloat = 8
+    /// Room the hidden title bar's traffic lights take at the window's top-left, when nothing else holds them.
+    static let trafficLightsWidth: CGFloat = 78
+    /// The window-edge strip that peeks the collapsed sidebar in.
+    static let peekHotZone: CGFloat = 6
 }
 
 extension Color {

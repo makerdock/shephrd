@@ -3,17 +3,33 @@ import SwiftUI
 
 /// The window: sidebar on the left; tab strip, offline banner and the selected tab on the right.
 /// Overlays the ⌘K palette and toasts; presents the booking and Subagents sheets.
+///
+/// The floating shell (`LayoutPrefs`, `Views/Shell/ShellChrome.swift`): the page fills the window between two inset
+/// panels, the sidebar on the left (⌃⌘S collapses it; collapsed, the left edge peeks it in over the page) and the side
+/// chat on the right (⌘\, drag its leading edge to resize). Either one opening or closing reflows the page, animated.
 struct RootView: View {
     @Environment(AppStore.self) private var store
+    @Environment(LayoutPrefs.self) private var layout
 
     var body: some View {
         @Bindable var store = store
         HStack(spacing: 0) {
-            SidebarView()
-                .frame(width: Theme.sidebarWidth)
-            Rectangle().fill(Theme.line).frame(width: 1)
+            if !layout.sidebarCollapsed {
+                // The traffic lights sit in the panel's top strip (SidebarView), which drags the window.
+                SidebarView()
+                    .frame(width: Theme.sidebarWidth)
+                    .frame(maxHeight: .infinity)
+                    .floatingPanel()
+                    .padding(Theme.panelInset)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
             VStack(spacing: 0) {
-                if let idea = store.selectedIdea { IdeaHeader(idea: idea) } else if store.showOverview { OverviewHeader() } else { TabStripView() }
+                HStack(spacing: 0) {
+                    // Collapsed, the traffic lights sit over the header row: it makes room for them, then the toggle.
+                    if layout.sidebarCollapsed { CollapsedSidebarControls() }
+                    if let idea = store.selectedIdea { IdeaHeader(idea: idea) } else if store.showOverview { OverviewHeader() } else { TabStripView() }
+                    SideChatHeaderSlot()
+                }
                 if case .offline(let reason) = store.connection { OfflineBanner(reason: reason) }
                 else if store.connection == .online, let state = store.state, !state.herdrConnected {
                     HerdrBanner(start: state.herdrStart)
@@ -23,8 +39,17 @@ struct RootView: View {
             }
             .frame(minWidth: 0, maxWidth: .infinity)
             .background(Theme.surface)
+            if layout.sideChatOpen {
+                // The side chat's slot: swap `SideChatSlot()` for the real panel here.
+                SideChatContainer { SideChatSlot() }
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
         }
-        .background(Theme.surface)
+        .background(Theme.canvas)
+        // Collapsed: the left edge peeks the sidebar in over the page (its own hover state; the page never relayouts).
+        .overlay(alignment: .topLeading) {
+            if layout.sidebarCollapsed { SidebarPeek() }
+        }
         .ignoresSafeArea()
         .overlay {
             if store.showPalette {
