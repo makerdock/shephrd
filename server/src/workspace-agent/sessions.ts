@@ -310,7 +310,7 @@ export async function spawnSession(
     req = existing ?? newRequest(ws.id, opts.request, opts.prompt);
     tab = await createTab(ws.id, cwd, opts.title.slice(0, 48));
     await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, ...(branch ? { [BRANCH_TOKEN]: branch } : {}) });
-    await startWhenShellReady(tab.paneId, kind, freeAgentName(kind, await getSnapshot()), launchArgs(kind));
+    await startWhenShellReady(tab.paneId, kind, freeAgentName(kind, await getSnapshot()), launchArgs(kind, ws.id, { cwd, paneId: tab.paneId }));
   } catch (err) {
     // Leave nothing half-made behind: the tab and the new (empty) worktree and branch go, and a new request is cancelled.
     if (tab) await closeTab(tab.tabId).catch(() => {});

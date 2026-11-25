@@ -322,6 +322,38 @@ struct APIClient: Sendable {
         try await send(ComposioStatus.self, "PUT", "composio/workspaces/\(workspaceId)", body: ComposioWorkspaceRequest(sessions: on))
     }
 
+    // MARK: Agent tools (MCP servers and skills for orchestrators, docs/API.md "Agent tools"). Names only, never values.
+
+    /// `GET /capabilities[?refresh=1]`: what every harness is configured with on the server's machine.
+    func capabilityInventory(refresh: Bool = false) async throws -> CapabilityInventory {
+        try await send(CapabilityInventory.self, "GET", "capabilities", query: refresh ? [URLQueryItem(name: "refresh", value: "1")] : [],
+                       timeout: APIClient.slowTimeout)
+    }
+
+    /// `GET /workspaces/:id/capabilities`: one Workspace's policy with the inventory it applies to.
+    func workspaceCapabilities(workspaceId: String) async throws -> WorkspaceCapabilities {
+        try await send(WorkspaceCapabilities.self, "GET", "workspaces/\(workspaceId)/capabilities", timeout: APIClient.slowTimeout)
+    }
+
+    /// `PUT /workspaces/:id/capabilities`: the whole policy (deny and opt-in lists), once per change.
+    func setWorkspaceCapabilityPolicy(workspaceId: String, policy: WorkspaceCapabilityPolicy) async throws -> WorkspaceCapabilities {
+        try await send(WorkspaceCapabilities.self, "PUT", "workspaces/\(workspaceId)/capabilities", body: policy, timeout: APIClient.slowTimeout)
+    }
+
+    /// `GET /agents/:paneId/capabilities`: what one agent has (`paneId` may be `workspace-agent:<workspaceId>`).
+    func agentCapabilities(paneId: String) async throws -> AgentCapabilities {
+        try await send(AgentCapabilities.self, "GET", "agents/\(paneId)/capabilities")
+    }
+
+    /// `GET /capabilities/skills-link`: the plan, what linking Claude skills into `~/.agents/skills` would add and skip.
+    func skillsLinkPlan() async throws -> SkillLinkStatus { try await send(SkillLinkStatus.self, "GET", "capabilities/skills-link") }
+
+    /// `POST /capabilities/skills-link`: makes the planned links (never overwrites).
+    func linkSkills() async throws -> SkillLinkStatus { try await send(SkillLinkStatus.self, "POST", "capabilities/skills-link") }
+
+    /// `DELETE /capabilities/skills-link`: removes only the links Shephrd made.
+    func unlinkSkills() async throws -> SkillLinkStatus { try await send(SkillLinkStatus.self, "DELETE", "capabilities/skills-link") }
+
     /// `GET /workspaces/known`: repos that had a Workspace and could be reopened.
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "workspaces/known") }
 

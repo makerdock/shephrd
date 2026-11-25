@@ -369,6 +369,33 @@ final class LanClient: @unchecked Sendable {
         try await send(ComposioConnectResponse.self, "POST", "api/composio/connect", body: ComposioConnectRequest(toolkit: toolkit))
     }
 
+    // MARK: Agent tools (docs/API.md "Agent tools"; AgentTools.swift)
+
+    /// `GET /api/agents/:paneId/capabilities`: one agent's MCP servers and skills (`paneId` is a Session's lead pane or
+    /// `workspace-agent:<workspaceId>`). On the phone's allowlist.
+    func agentCapabilities(_ paneId: String) async throws -> AgentCapabilities {
+        try await send(AgentCapabilities.self, "GET", "api/agents/\(paneId)/capabilities")
+    }
+
+    /// `GET /api/workspaces/:id/capabilities`: the Workspace's policy with the inventory it applies to. On the allowlist.
+    func workspaceCapabilities(_ workspaceId: String) async throws -> WorkspaceCapabilities {
+        try await send(WorkspaceCapabilities.self, "GET", "api/workspaces/\(workspaceId)/capabilities")
+    }
+
+    /// `PUT /api/workspaces/:id/capabilities`: the whole policy in one write. Needs a `full`-scope device; a `phone`
+    /// token gets 404 from the listener, so the view only offers it to a full-scope device (`LanMe.scope`).
+    func saveWorkspaceCapabilities(_ workspaceId: String, _ policy: WorkspaceCapabilityPolicy) async throws -> WorkspaceCapabilities {
+        var req = request("PUT", "api/workspaces/\(workspaceId)/capabilities", body: policy)
+        req.setValue("1", forHTTPHeaderField: "X-Shephrd")
+        let (data, response) = try await session.data(for: req)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            if http.statusCode == 401 && token != nil { throw Failure.unauthorized }
+            let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? String(decoding: data, as: UTF8.self)
+            throw Failure.http(http.statusCode, message)
+        }
+        return try JSONDecoder().decode(WorkspaceCapabilities.self, from: data)
+    }
+
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "api/workspaces/known") }
 
     /// `POST /api/workspaces`: opens a Workspace on an existing git repo inside the Mac user's home. The Mac checks the

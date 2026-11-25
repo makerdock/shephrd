@@ -15,6 +15,7 @@ import { promptRouter } from '../prompts/routes.ts';
 import { secretRequests } from '../secrets/requests.ts';
 import { secretRouter } from '../secrets/routes.ts';
 import { composioRouter } from '../composio/routes.ts';
+import { capabilitiesRouter, forwardCapabilities } from '../capabilities/routes.ts';
 import { slackSummaryRouter } from '../slack/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
 import { RootError } from '../workspaces/open.ts';
@@ -392,6 +393,11 @@ export function apiRouter(fleet: Fleet) {
   r.use(secretRouter(fleet, secretRequests));
   // Composio: settings, connect links, and the MCP proxy agents use (composio/).
   r.use(composioRouter(fleet, pendingPrompts));
+  // Agent tools: the MCP/skill inventory, each Workspace's policy, what each agent has, the skills link (capabilities/).
+  // Mounted here at `/api`, never under `/mcp`: an agent's supervisor tools must not reach the policy write.
+  r.use(capabilitiesRouter(fleet));
+  // An agent's capabilities changed (status.ts): out over SSE as a `capabilities` event, like every ServerEvent.
+  forwardCapabilities(emit);
   r.use(slackSummaryRouter(fleet));
   r.use(workspaceAgentRouter(fleet, prompts));
   r.use(playbookRouter(fleet));

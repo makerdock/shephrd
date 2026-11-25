@@ -37,6 +37,9 @@ struct RootView: View {
             StandupFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-slackFixture") {
             SlackFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-agentToolsFixture") {
+            // `-agentToolsFixture [list|policy]`: the Agent tools list or Workspace toggles on fixtures, phone scope (AgentTools.swift).
+            AgentToolsFixtureScreen()
         } else {
             home
         }

@@ -69,6 +69,7 @@ struct ShephrdApp: App {
             let search = args.firstIndex(of: "--search").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? ""
             ComposioSnapshot.renderAndExit(to: args[i + 1], demo: args.contains("--demo"), search: search)
         }
+        if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-ideas"), i + 1 < args.count { IdeaSnapshot.renderIdeasAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-new-idea"), i + 1 < args.count { IdeaSnapshot.renderNewIdeaAndExit(to: args[i + 1]) }
@@ -186,7 +187,7 @@ struct ShephrdApp: App {
 }
 
 /// Settings (⌘,): the editor file links open in, this Mac's Needs-you notifications, phone access over the same Wi-Fi,
-/// and outside apps through Composio (Apps).
+/// outside apps through Composio (Apps), and the MCP servers and skills orchestrators get (Agent tools).
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("editor") private var editor = Links.Editor.auto.rawValue
@@ -215,6 +216,9 @@ struct SettingsView: View {
 
             ComposioSettingsView()
                 .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
+
+            AgentToolsSettingsView()
+                .tabItem { Label("Agent tools", systemImage: "puzzlepiece.extension") }
         }
     }
 }

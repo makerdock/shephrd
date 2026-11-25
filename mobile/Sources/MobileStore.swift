@@ -44,6 +44,9 @@ final class MobileStore {
     var swipingMessage = false
     /// HTML artifacts by Workspace id, newest first (`GET /api/artifacts`, then `artifact` events).
     private(set) var artifacts: [String: [Artifact]] = [:]
+    /// Agent tools (AgentTools.swift): each agent's MCP servers and skills by pane id (a Session's lead pane, or
+    /// `workspace-agent:<ws>`), from `GET /api/agents/:paneId/capabilities` and replaced whole by SSE `capabilities`.
+    var capabilities: [String: AgentCapabilities] = [:]
     /// The artifact open in the viewer.
     var viewingArtifact: Artifact?
     /// A pairing link the app was opened with (camera → QR code), waiting for the user to confirm.
@@ -188,6 +191,7 @@ final class MobileStore {
         chatPages = [:]
         loadingOlder = []
         agents = [:]
+        capabilities = [:]
         sending = [:]
         sendingQuotes = [:]
         answeringPrompts = []
@@ -340,6 +344,9 @@ final class MobileStore {
             artifacts[a.workspaceId] = list.sorted { $0.updatedAt > $1.updatedAt }
         case .ideas(let list):
             if list != ideas { ideas = list }
+        case .capabilities(let agent):
+            // Only agents a chat has opened: the rest are read when their chip appears.
+            if capabilities[agent.paneId] != nil, capabilities[agent.paneId] != agent { capabilities[agent.paneId] = agent }
         default:
             break
         }

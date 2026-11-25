@@ -2236,6 +2236,8 @@ enum ServerEvent: Decodable, Sendable {
     case notify(AttentionNotification)
     /// Every idea, whole, after any of them changed (`Ideas.swift`; `GET /api/ideas` gives the same list on connect).
     case ideas([Idea])
+    /// One agent's MCP servers or skills changed (`Capabilities.swift`, docs/API.md "Agent tools"): replace that agent's whole.
+    case capabilities(AgentCapabilities)
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
@@ -2271,6 +2273,7 @@ enum ServerEvent: Decodable, Sendable {
         case "slack-summary": self = .slackSummary(try c.decode(SlackSummary.self, forKey: .summary))
         case "notify": self = .notify(try c.decode(AttentionNotification.self, forKey: .notification))
         case "ideas": self = .ideas(DecodeIssues.list(c, .ideas))
+        case "capabilities": self = .capabilities(try c.decode(AgentCapabilities.self, forKey: .agent))
         default: self = .unknown(type)
         }
     }

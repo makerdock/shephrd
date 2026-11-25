@@ -145,6 +145,9 @@ final class AppStore {
     /// The Workspace whose Standup popover is open in its Workspace agent tab header (the header button, ⌘K
     /// "Standup: <workspace>", the sidebar row's context menu; `OverviewStore.swift`).
     var standupFor: String?
+    /// What each agent has of its MCP servers and skills, by lead pane id or `workspace-agent:<workspaceId>`
+    /// (`GET /agents/:paneId/capabilities`, then SSE `capabilities`; the chat-header chip, `AgentToolsChip.swift`).
+    var agentCapabilities: [String: AgentCapabilities] = [:]
     /// The Overview's Slack card (`GET /slack-summary`, then `slack-summary` events; `SlackSummaryStore.swift`).
     var slackSummary: SlackSummary?
     /// A `GET /slack-summary` or a Refresh is in flight.
@@ -429,6 +432,11 @@ final class AppStore {
         case .ideas(let list):
             // The sidebar's Ideas section and the idea page (#80; `IdeasStore.swift`).
             setIdeas(list)
+        case .capabilities(let caps):
+            // Nothing shows an agent's capabilities yet (Settings → Agent tools and the chat-header chip come later).
+            // Now they do (#135): Settings → Agent tools and the chat-header chip (`AgentToolsChip.swift`) read this, and
+            // the event replaces that agent's capabilities whole.
+            agentCapabilities[caps.paneId] = caps
         case .unknown:
             break
         }
