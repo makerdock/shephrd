@@ -25,10 +25,15 @@ export interface StoredItem {
   paneId?: string | null;
   /** ms; when the current run was asked for (pipeline.ts): its output only counts when written after this. */
   startedAt?: number | null;
-  /** ms; when its approval card opened. */
+  /** ms; when its approval card opened (an earlier version's review; also the Retry card's time). */
   reviewAt?: number | null;
-  /** The brand item is waiting on your go-ahead for its image work (the card shows the estimate). */
+  /**
+   * The brand item was waiting on your go-ahead for its image work (an earlier version's gate). No longer set: the
+   * pipeline starts such an item on its own and clears it.
+   */
   gate?: boolean | null;
+  /** ms; when its idle agent was told once to decide for itself and write its output (pipeline.ts `nudge`). */
+  nudgedAt?: number | null;
   /** The screens item's optional mockups (Codex), which run after it was approved and never block it. */
   mockups?: StoredMockups | null;
 }

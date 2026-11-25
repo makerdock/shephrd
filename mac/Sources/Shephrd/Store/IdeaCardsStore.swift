@@ -73,6 +73,30 @@ extension AppStore {
         }
     }
 
+    /// An action on an idea's checklist outside any card (the steps run on their own; review is optional): `rerun` a
+    /// finished or failed step, `mockups` once Screens is done, `1`/`2`/`3` to switch the brand. Returns nil on success
+    /// or the server's reason (409 when the step's state no longer allows it).
+    @discardableResult
+    func ideaStep(_ ideaId: String, item: IdeaItemId, choice: String, done: String) async -> String? {
+        if demo {
+            toast = "\(done) (demo)"
+            return nil
+        }
+        do {
+            try await api.answerIdea(id: ideaId, IdeaAnswerRequest(item: item.rawValue, choice: choice))
+            toast = done
+            return nil
+        } catch APIClient.APIError.http(_, let text) {
+            struct E: Decodable { var error: String? }
+            let why = (try? JSONDecoder().decode(E.self, from: Data(text.utf8)))?.error ?? text
+            toast = why
+            return why
+        } catch {
+            toast = error.localizedDescription
+            return error.localizedDescription
+        }
+    }
+
     /// A card's Open, a click on its summary, and a notification click: the idea's page.
     func openIdeaCard(_ card: AttentionItem) {
         guard let id = card.cardIdeaId else { return }

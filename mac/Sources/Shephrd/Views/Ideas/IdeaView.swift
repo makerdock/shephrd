@@ -275,7 +275,7 @@ struct IdeaChecklist: View {
             VStack(spacing: 0) {
                 ForEach(Array(idea.items.enumerated()), id: \.offset) { i, item in
                     if i > 0 { Rectangle().fill(Theme.line).frame(height: 1) }
-                    IdeaChecklistRow(item: item, open: { open(item, $0) })
+                    IdeaChecklistRow(item: item, ideaId: idea.id, mockupsRunning: idea.items.contains { $0.id == .screens && $0.progress != nil && ($0.progress?.done ?? 0) < ($0.progress?.total ?? 0) }, open: { open(item, $0) })
                 }
             }
             .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.canvas))
@@ -285,9 +285,15 @@ struct IdeaChecklist: View {
 }
 
 struct IdeaChecklistRow: View {
+    @Environment(AppStore.self) private var store
     var item: IdeaItem
+    /// The idea, for its Re-run / Draw mockups actions (`POST /ideas/:id/answer`); nil hides them.
+    var ideaId: String? = nil
+    /// Screens' mockups are being drawn: no second "Draw mockups".
+    var mockupsRunning = false
     /// A file (idea-relative) to open, or nil for the item's artifact.
     var open: (String?) -> Void
+    @State private var busy = false
 
     /// The server sets `needsYou` only while the item's agent is stuck, including an approved Screens item whose
     /// mockups' Codex tab is stuck, so it is not gated on `.working`.
@@ -316,7 +322,8 @@ struct IdeaChecklistRow: View {
                     }
                 }
                 let docs = item.files.filter(Self.isViewable)
-                if !docs.isEmpty || item.artifactId != nil {
+                let canRerun = ideaId != nil && (item.status == .done || item.status == .failed)
+                if !docs.isEmpty || item.artifactId != nil || canRerun {
                     FlowRow(spacing: 6) {
                         if item.artifactId != nil {
                             Button { open(nil) } label: { Label("Open", systemImage: "macwindow") }
@@ -327,6 +334,21 @@ struct IdeaChecklistRow: View {
                                 .buttonStyle(QuietButtonStyle(size: 11.5, horizontal: 8, vertical: 3))
                                 .help(f)
                         }
+                        // Review is optional: every step ran on its own, and any of them can run again.
+                        if canRerun {
+                            Button { act(item.status == .failed ? "retry" : "rerun", done: "Re-running \(item.label)") } label: {
+                                Label(item.status == .failed ? "Retry" : "Re-run", systemImage: "arrow.clockwise")
+                            }
+                            .buttonStyle(QuietButtonStyle(size: 11.5, horizontal: 8, vertical: 3))
+                            .disabled(busy)
+                            .help(item.id == .brand ? "Draw 3 new logo options" : "Ask the planning agent to write it again")
+                        }
+                        if ideaId != nil, item.id == .screens, item.status == .done, !mockupsRunning {
+                            Button { act("mockups", done: "Drawing the screen mockups") } label: { Label("Draw mockups", systemImage: "photo.on.rectangle") }
+                                .buttonStyle(QuietButtonStyle(size: 11.5, horizontal: 8, vertical: 3))
+                                .disabled(busy)
+                                .help("Codex draws one mockup per screen")
+                        }
                     }
                 }
             }
@@ -334,6 +356,15 @@ struct IdeaChecklistRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
+    }
+
+    private func act(_ choice: String, done: String) {
+        guard let ideaId, !busy else { return }
+        busy = true
+        Task {
+            await store.ideaStep(ideaId, item: item.id, choice: choice, done: done)
+            busy = false
+        }
     }
 
     /// What `GET /ideas/:id/files/<path>` serves: Markdown and images.
@@ -401,7 +432,8 @@ struct IdeaBrandOptions: View {
             Text("Logo & branding").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
                 ForEach(idea.brandOptions) { option in
-                    IdeaBrandCard(option: option, chosen: idea.brandChoice == option.n)
+                    IdeaBrandCard(option: option, chosen: idea.brandChoice == option.n,
+                                  ideaId: idea.items.contains { $0.id == .brand && $0.status == .done } ? idea.id : nil)
                 }
             }
         }
@@ -412,6 +444,9 @@ struct IdeaBrandCard: View {
     @Environment(AppStore.self) private var store
     var option: IdeaBrandOption
     var chosen: Bool
+    /// Set once the brand step is done: a card that isn't the chosen one offers "Use this" (the recommended option was
+    /// applied on its own; you can switch).
+    var ideaId: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -429,6 +464,11 @@ struct IdeaBrandCard: View {
                 Spacer(minLength: 0)
                 if chosen {
                     Label("Chosen", systemImage: "checkmark").font(Theme.font(11, .semibold)).foregroundStyle(Theme.ok)
+                } else if let ideaId {
+                    Button("Use this") {
+                        Task { await store.ideaStep(ideaId, item: .brand, choice: String(option.n), done: "Switched the brand to \(option.name)") }
+                    }
+                    .buttonStyle(QuietButtonStyle(size: 11, horizontal: 6, vertical: 2))
                 }
             }
             if !option.tagline.isEmpty {

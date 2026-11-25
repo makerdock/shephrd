@@ -5,8 +5,9 @@ import { LOGO_OPTIONS } from './estimate.ts';
  * What the idea pipeline (pipeline.ts) tells each agent. PRD, user flows and screens go to the idea's planning agent
  * (Claude Code, `agent.ts`); the images go to a Codex tab, because Codex's built-in `$imagegen` tool draws them on the
  * ChatGPT login. That tool has no output-path argument: it saves under `$CODEX_HOME/generated_images/<thread>/…`, so
- * every image prompt names the exact path to copy the final image to. Agents never check items in IDEA.md: you approve
- * them in Shephrd, which does.
+ * every image prompt names the exact path to copy the final image to. Agents never check items in IDEA.md: Shephrd checks
+ * each one once its output is there. The checklist runs back to back with nobody to answer, so every brief tells the
+ * agent to make its own calls and write them down (`DECIDE`) instead of asking.
  */
 
 export interface PromptIdea {
@@ -24,7 +25,11 @@ export interface ScreenEntry {
   file: string;
 }
 
-const NOT_CHECK = 'Do not check anything in IDEA.md: the user approves this in Shephrd, which checks it off. When the file is written, stop and say in one or two lines that it is ready.';
+/** Nobody is waiting to answer: decide, note the decision, keep going. */
+export const DECIDE =
+  'Do not ask the user anything and do not wait for them: this runs unattended, back to back with the next item. Where there is a choice, make the call yourself, pick the option you would recommend, and list each call (with the alternatives you passed over) under a short "Decisions & assumptions" section at the end, so the user can change it later.';
+
+const NOT_CHECK = `${DECIDE}\nDo not check anything in IDEA.md: Shephrd checks it off once the file is written. When the file is written, stop and say in one or two lines that it is done.`;
 
 /** `[a-z0-9-]` of a screen name, at most 40 characters. */
 export function screenSlug(name: string): string {
@@ -88,6 +93,14 @@ export function itemPrompt(item: IdeaItemId, idea: PromptIdea, file: string, pre
   return screensPrompt(idea, file, previous);
 }
 
+/** Once, to an agent that went idle without its output: decide for yourself and write it. */
+export function nudgePrompt(idea: PromptIdea, label: string, output: string): string {
+  return [
+    `${head(idea, `${label}: keep going`)} You stopped before writing ${output}. Nobody will answer questions here: the user is not watching this run.`,
+    `Make every open call yourself (note them under "Decisions & assumptions"), then write ${output} now.`,
+  ].join('\n');
+}
+
 /** Your note when you send an item back ("Redirect"). */
 export function redirectPrompt(idea: PromptIdea, label: string, file: string, note: string | null): string {
   return [
@@ -144,20 +157,26 @@ export function brandPrompt(idea: PromptIdea, opts: { prd: string | null; note?:
     ...(opts.reroll ? ['The user wants 3 completely new directions: do not reuse the names, palettes or marks in design/brand/ now; replace them.'] : []),
     ...(opts.note ? ['The user sent the options back with this note — follow it:', '', opts.note, ''] : []),
     `For each option N in 1..${n}, write into \`design/brand/option-N/\`:`,
-    '- `brand.json`: `{"name": "…", "tagline": "…", "palette": [{"name": "…", "hex": "#RRGGBB"}, …3–5], "typography": {"display": "…", "body": "…"}, "rationale": "…"}` (valid JSON, nothing else in the file). `name` is the proposed product name alone: no working title, no direction label, no dash.',
+    '- `brand.json`: `{"name": "…", "tagline": "…", "palette": [{"name": "…", "hex": "#RRGGBB"}, …3–5], "typography": {"display": "…", "body": "…"}, "rationale": "…", "recommended": false}` (valid JSON, nothing else in the file). `name` is the proposed product name alone: no working title, no direction label, no dash. Set `"recommended": true` on exactly one option: the one you would pick.',
     '- `brand.md`: the same direction for a human: name, tagline, palette swatches with hex, type pairing, and why it fits.',
     '- `logo.png`: the logo mark for that name drawn with $imagegen, 1024x1024 PNG, on a plain background, no mockup scene.',
     copyRule('design/brand/option-N/logo.png'),
-    'Do not edit IDEA.md and do not pick one: the user picks in Shephrd. When all three are written, stop and say "brand options done".',
+    'Do not ask the user anything: this runs unattended. Shephrd applies your recommended option on its own and keeps the other two so the user can switch later. Do not edit IDEA.md. When all three are written, stop and say "brand options done".',
   ].join('\n');
 }
 
-/** The brand pick, written to design/brand/CHOSEN.md. */
-export function chosenMd(option: { n: number; name: string; tagline: string; palette: { name: string; hex: string }[] }): string {
+type BrandPick = { n: number; name: string; tagline: string; palette: { name: string; hex: string }[] };
+
+/**
+ * The brand pick, written to design/brand/CHOSEN.md. `how`: `recommended` (applied on its own, the agent's
+ * recommendation) or `picked` (you switched to it). `alternatives`: the other options, named so you can switch.
+ */
+export function chosenMd(option: BrandPick, opts: { how?: 'recommended' | 'picked'; alternatives?: readonly BrandPick[] } = {}): string {
+  const alts = opts.alternatives ?? [];
   return [
     `# Chosen brand: ${option.name}`,
     '',
-    `Option ${option.n} (\`design/brand/option-${option.n}/\`), picked in Shephrd.`,
+    `Option ${option.n} (\`design/brand/option-${option.n}/\`), ${opts.how === 'recommended' ? 'the recommended direction, applied automatically' : 'picked in Shephrd'}.`,
     '',
     option.tagline ? `> ${option.tagline}` : '',
     '',
@@ -166,5 +185,8 @@ export function chosenMd(option: { n: number; name: string; tagline: string; pal
     ...(option.palette.length ? ['## Palette', ...option.palette.map((p) => `- ${p.name}: \`${p.hex}\``), ''] : []),
     `Details: [option-${option.n}/brand.md](option-${option.n}/brand.md)`,
     '',
+    ...(alts.length
+      ? ['## Alternatives', 'Switch to one of these from the idea in Shephrd:', ...alts.map((a) => `- Option ${a.n}: ${a.name}${a.tagline ? ` — ${a.tagline}` : ''} ([brand.md](option-${a.n}/brand.md))`), '']
+      : []),
   ].join('\n');
 }

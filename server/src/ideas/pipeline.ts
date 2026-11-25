@@ -17,36 +17,40 @@ import { stuckPrompts } from '../prompts/stuck.ts';
 import { LOGO_OPTIONS, codexBilling, estimate, estimateLine } from './estimate.ts';
 import { IDEA_ITEMS, parseIdeaMd, setChecked } from './idea-md.ts';
 import { IdeaError, ideaFileUrl, ideasHome, type IdeasHome } from './home.ts';
-import { MOCKUP_SIZE, brandPrompt, chosenMd, itemPrompt, mockupFormat, mockupsPrompt, parseScreens, redirectPrompt, type MockupFormat, type PromptIdea, type ScreenEntry } from './prompts.ts';
+import { MOCKUP_SIZE, brandPrompt, chosenMd, itemPrompt, mockupFormat, mockupsPrompt, nudgePrompt, parseScreens, redirectPrompt, type MockupFormat, type PromptIdea, type ScreenEntry } from './prompts.ts';
 import { getStoredIdea, updateStoredIdea, type StoredIdea, type StoredItem } from './store.ts';
 
 /**
- * The idea checklist pipeline (#79): PRD → User flows → Screens → Logo & branding, in that order, each gated on your
- * approval through a "Needs you" card. An item is checked (`[x]` in IDEA.md, `setChecked`) only when its output exists
- * **and** you approved it.
+ * The idea checklist pipeline (#79): PRD → User flows → Screens → Logo & branding. Once an idea is started it runs
+ * back to back with no pre-approval: each item starts the moment the items it depends on are done (`ITEM_DEPS`: flows
+ * after the PRD, screens after flows, the logo after the PRD, so Logo & branding runs in parallel with flows and
+ * screens), and an item is checked (`[x]` in IDEA.md, `setChecked`) as soon as its output exists. Review is optional:
+ * you can open any item's artifact, edit its files, re-run it (`rerun`, or `redirect` with a note) or switch the brand
+ * afterwards. Only real blockers reach "Needs you": a run whose agent stopped or could not start (a Retry card), and
+ * an agent stuck on a terminal prompt (`stuck:` cards).
  *
  * - **PRD, flows, screens** are written by the idea's planning agent (Claude Code, `agent.ts`) into the path IDEA.md names
- *   (`docs/PRD.md`, `docs/FLOWS.md`, `docs/SCREENS.md` by default). An item runs when you start it (`start`, or
- *   `POST /ideas/:id/pipeline`) or when the item before it is approved; and when the planning agent writes the next
- *   item's file on its own (after talking it through with you), that is picked up too. The output counts once the file
- *   is non-trivial (> 300 bytes; SCREENS.md needs at least one `## S01 — Name` heading) **and** the agent is idle;
- *   for a run Shephrd asked for, the file must also have been written after it asked. Never on the agent's word alone.
- *   The file is published as an artifact and the card offers Approve / Redirect (screens: also Approve + generate
- *   mockups, with the estimate).
- * - **Screen mockups** (optional, after Screens is approved): a Codex tab draws `design/screens/<S01>-<slug>.png` per
+ *   (`docs/PRD.md`, `docs/FLOWS.md`, `docs/SCREENS.md` by default). An item runs when its dependencies are done (or you
+ *   start it: `start`, or `POST /ideas/:id/pipeline`); and when the planning agent writes the next item's file on its
+ *   own, that is picked up too. The output counts once the file is non-trivial (> 300 bytes; SCREENS.md needs at least
+ *   one `## S01 — Name` heading) **and** the agent is idle; for a run Shephrd asked for, the file must also have been
+ *   written after it asked. Never on the agent's word alone. The file is published as an artifact and the item is done.
+ *   An agent that goes idle without its file is nudged once (`NUDGE_AFTER_MS`) to decide for itself and write it.
+ * - **Screen mockups** (optional, `mockups` once Screens is done): a Codex tab draws `design/screens/<S01>-<slug>.png` per
  *   screen with `$imagegen`; progress is the count of real PNGs written since it started (`IdeaItem.progress`); at the
  *   end `design/screens/index.html` (a gallery) is published as an artifact. They never block the checklist.
- * - **Logo & branding**: first a card with the estimate ("3 images · ~3 min · ChatGPT plan quota"), since it is image
- *   work; on Start a Codex tab writes `design/brand/option-{1,2,3}/{brand.json,brand.md,logo.png}`. Then a card with the
- *   3 logos as media and `1: <name>`, `2: …`, `3: …`, `Re-roll` (and a free-text redirect). A pick writes
- *   `design/brand/CHOSEN.md`, sets `brandChoice` and checks the item.
+ * - **Logo & branding**: a Codex tab writes `design/brand/option-{1,2,3}/{brand.json,brand.md,logo.png}`, one of them
+ *   marked `"recommended": true`. When all three are there, the recommended one (else option 1) is applied:
+ *   `design/brand/CHOSEN.md` (naming the alternatives), `brandChoice`, and the item is checked. `1`/`2`/`3` switch to
+ *   another option later; `reroll` draws 3 new ones.
  *
- * Every approved item's files and IDEA.md are committed in the idea's repo, on `main` only (`idea: <item> approved`).
- * State lives in IDEA.md (done) and the `ideas` store row (working / review / failed, panes, gate, mockups), so a restart
- * resumes: a run whose pane is still alive is watched again, never started twice. Cards are pushed as the SSE
- * `attention` event for the Ideas scope (`workspaceId: "ideas"`, each card with `ideaId`) and listed by
- * `GET /attention/ideas`; answers come from `POST /ideas/:id/answer`, `POST /attention/outcome` (approve /
- * request-changes / retry on the card's id), or a quick-reply chat message to the idea's agent.
+ * Every finished item's files and IDEA.md are committed in the idea's repo, on `main` only (`idea: <item> done`).
+ * State lives in IDEA.md (done) and the `ideas` store row (working / failed, panes, mockups), so a restart resumes: a run
+ * whose pane is still alive is watched again, never started twice; an item left in `review` or behind the old brand
+ * go-ahead by an earlier version simply continues. Cards are pushed as the SSE `attention` event for the Ideas scope
+ * (`workspaceId: "ideas"`, each card with `ideaId`) and listed by `GET /attention/ideas`; answers come from
+ * `POST /ideas/:id/answer`, `POST /attention/outcome` (retry on the card's id), or a quick-reply chat message to the
+ * idea's agent.
  */
 
 const run = promisify(execFile);
@@ -60,8 +64,15 @@ export const MIN_DOC_BYTES = 300;
 /** Output written up to this long before a run was asked for still counts (clock and mtime granularity). */
 const SLACK_MS = 1000;
 
-export type IdeaChoice = 'start' | 'approve' | 'approve-mockups' | 'redirect' | '1' | '2' | '3' | 'reroll' | 'skip' | 'retry';
-export const IDEA_CHOICES: readonly IdeaChoice[] = ['start', 'approve', 'approve-mockups', 'redirect', '1', '2', '3', 'reroll', 'skip', 'retry'];
+/** An agent idle this long after it was asked, with no output, is nudged once to decide for itself and write it. */
+export const NUDGE_AFTER_MS = 90_000;
+
+/** What each item waits on before it starts on its own. Logo & branding needs only the PRD, so it runs beside flows. */
+export const ITEM_DEPS: Record<IdeaItemId, readonly IdeaItemId[]> = { prd: [], flows: ['prd'], screens: ['flows'], brand: ['prd'] };
+
+export type IdeaChoice = 'start' | 'retry' | 'rerun' | 'redirect' | 'mockups' | '1' | '2' | '3' | 'reroll' | 'approve' | 'approve-mockups';
+/** `approve` / `approve-mockups` only finish an item an earlier version left in `review`. */
+export const IDEA_CHOICES: readonly IdeaChoice[] = ['start', 'retry', 'rerun', 'redirect', 'mockups', '1', '2', '3', 'reroll', 'approve', 'approve-mockups'];
 
 /** `POST /ideas/:id/answer` → this. */
 export interface IdeaAnswerResult {
@@ -156,7 +167,7 @@ export function docOutput(root: string, rel: string, since: number | null = null
 const brandDir = (n: number) => `design/brand/option-${n}`;
 
 /** One option's `brand.json`, checked: a name, a tagline, a `#RRGGBB` palette, and (when given) its typography. */
-export function readBrandJson(file: string): { name: string; tagline: string; palette: { name: string; hex: string }[] } | null {
+export function readBrandJson(file: string): { name: string; tagline: string; palette: { name: string; hex: string }[]; recommended: boolean } | null {
   try {
     if (!statOf(file)) return null;
     const j = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
@@ -168,7 +179,7 @@ export function readBrandJson(file: string): { name: string; tagline: string; pa
       .filter((p) => typeof p?.hex === 'string' && /^#[0-9a-f]{6}$/i.test(p.hex))
       .slice(0, 8)
       .map((p) => ({ name: typeof p.name === 'string' ? p.name.trim().slice(0, 40) : (p.hex as string), hex: (p.hex as string).toUpperCase() }));
-    return { name, tagline, palette };
+    return { name, tagline, palette, recommended: j.recommended === true };
   } catch {
     return null;
   }
@@ -190,6 +201,12 @@ export function readBrandOptions(root: string, id: string, since: number | null 
     out.push({ n, name: j.name, tagline: j.tagline, palette: j.palette, logoUrl: ideaFileUrl(id, `${brandDir(n)}/logo.png`) });
   }
   return out;
+}
+
+/** The option the brand agent recommends (`"recommended": true` in its brand.json; the first such), else 1. */
+export function recommendedBrand(root: string): number {
+  for (let n = 1; n <= LOGO_OPTIONS; n++) if (readBrandJson(path.join(root, brandDir(n), 'brand.json'))?.recommended) return n;
+  return 1;
 }
 
 /** The mockups drawn so far (real PNGs written since `since`), and the first screen still missing. */
@@ -232,8 +249,23 @@ ${cards}
 const label = (item: IdeaItemId) => IDEA_ITEMS.find((s) => s.id === item)!.label;
 const isDoc = (item: IdeaItemId) => item !== 'brand';
 const promptIdea = (idea: Idea): PromptIdea => ({ id: idea.id, name: idea.name, pitch: idea.pitch });
-const nextOf = (idea: Idea) => idea.items.find((i) => i.status !== 'done') ?? null;
 const ready = (st: AgentStatus | 'gone' | null) => st === 'idle' || st === 'done';
+/** The item a document item is written from (flows from the PRD, screens from flows). */
+const previousDoc = (item: IdeaItemId): IdeaItemId | null => (item === 'flows' ? 'prd' : item === 'screens' ? 'flows' : null);
+/** Whether every item `item` depends on is done. */
+const depsDone = (idea: Idea, item: IdeaItemId) => ITEM_DEPS[item].every((d) => idea.items.find((i) => i.id === d)?.status === 'done');
+/** The first unfinished dependency of `item`, for a 409. */
+const blockerOf = (idea: Idea, item: IdeaItemId) => ITEM_DEPS[item].find((d) => idea.items.find((i) => i.id === d)?.status !== 'done') ?? null;
+
+/**
+ * Whether the pipeline drives this idea on its own: a folder idea, not graduated or archived, whose checklist was
+ * started (an item is done or has run state). An idea nobody started is left for you to start.
+ */
+function inFlight(idea: Idea, stored: StoredIdea | null): boolean {
+  if (idea.graduatedTo || idea.archived || idea.stage === 'note' || !idea.root) return false;
+  if (idea.items.some((i) => i.status === 'done')) return true;
+  return Object.values(stored?.items ?? {}).some((s) => !!(s?.status || s?.gate || s?.startedAt || s?.reviewAt));
+}
 
 export class IdeaPipeline {
   private deps: PipelineDeps;
@@ -272,7 +304,7 @@ export class IdeaPipeline {
 
   // ---- Watching ----
 
-  /** Look at every idea once: finish runs whose output is there, follow mockups, then publish the cards. */
+  /** Look at every idea once: finish runs whose output is there, start what is next, follow mockups, then publish the cards. */
   async tick(): Promise<void> {
     if (this.ticking) return;
     this.ticking = true;
@@ -309,20 +341,47 @@ export class IdeaPipeline {
     }
     if (await this.tickMockups(idea, root)) changed = true;
 
-    const next = nextOf(idea);
-    const s = next ? (stored?.items?.[next.id] ?? {}) : null;
-    if (next && s) {
-      if (s.status === 'working') changed = (await this.tickWorking(idea, root, next.id, s)) || changed;
-      else if (!s.status && isDoc(next.id) && idea.agentPaneId && ready(this.deps.status(idea.agentPaneId))) {
-        // Written by the planning agent on its own (after talking it through): ready for review once it is idle.
-        const file = itemPath(root, id, next.id);
-        if (this.produced(root, next.id, file, null)) {
-          await this.toReview(idea, root, next.id, { ...s, paneId: idea.agentPaneId });
+    for (const it of idea.items) {
+      if (it.status === 'done') continue;
+      const s = getStoredIdea(id)?.items?.[it.id] ?? {};
+      if (s.status === 'working') changed = (await this.tickWorking(this.idea(id).idea, root, it.id, s)) || changed;
+      else if (s.status === 'review') {
+        // Left waiting on an approval by an earlier version: it continues on its own now.
+        await this.complete(this.idea(id).idea, root, it.id, s);
+        changed = true;
+      } else if (!s.status && isDoc(it.id) && depsDone(idea, it.id) && idea.agentPaneId && ready(this.deps.status(idea.agentPaneId))) {
+        // Written by the planning agent on its own: done once it is idle.
+        const file = itemPath(root, id, it.id);
+        if (this.produced(root, it.id, file, null)) {
+          await this.complete(this.idea(id).idea, root, it.id, { ...s, paneId: idea.agentPaneId });
           changed = true;
         }
       }
     }
+    if (await this.autoStart(id)) changed = true;
     if (changed) this.deps.home.check(true);
+  }
+
+  /**
+   * Start every item whose dependencies are done and that has not run yet, for an idea in flight (`inFlight`). A start
+   * that throws (herdr down, Codex missing) fails the item with a Retry card instead of trying again every tick.
+   */
+  private async autoStart(id: string): Promise<boolean> {
+    let changed = false;
+    for (;;) {
+      const { idea, root } = this.idea(id);
+      const stored = getStoredIdea(id);
+      if (!inFlight(idea, stored)) return changed;
+      const next = idea.items.find((it) => it.status === 'todo' && !stored?.items?.[it.id]?.status && depsDone(idea, it.id));
+      if (!next) return changed;
+      try {
+        if (isDoc(next.id)) await this.runDoc(idea, root, next.id);
+        else await this.runBrand(idea, root);
+      } catch (err) {
+        this.patch(id, next.id, { status: 'failed', gate: null, detail: `Its agent could not start: ${(err as Error).message}. Retry to run it again.` });
+      }
+      changed = true;
+    }
   }
 
   /** The prompt each idea's agent is stuck on (its planning agent first, then a Codex job), and the panes they are on. */
@@ -347,7 +406,7 @@ export class IdeaPipeline {
     for (const idea of ideas) {
       if (idea.graduatedTo || idea.stage === 'note' || !idea.root) continue;
       // Its planning agent, each working item's agent, and the Screens mockups' Codex tab (which runs after Screens is
-      // approved, so its item is not `working`: it was never read, and a stuck mockups tab sat silent).
+      // done, so its item is not `working`: it was never read, and a stuck mockups tab sat silent).
       const mockups = getStoredIdea(idea.id)?.items?.screens?.mockups;
       const jobs = new Map<string, string>();
       for (const i of idea.items) if (i.status === 'working' && i.paneId && i.paneId !== idea.agentPaneId) jobs.set(i.paneId, `${i.label} agent`);
@@ -409,27 +468,60 @@ export class IdeaPipeline {
     }
     if (!ready(st)) return changed;
     const file = isDoc(item) ? itemPath(root, idea.id, item) : '';
-    if (!this.produced(root, item, file, s.startedAt ?? null)) return changed;
-    await this.toReview(idea, root, item, s);
+    if (!this.produced(root, item, file, s.startedAt ?? null)) return this.nudge(idea, item, file, s) || changed;
+    await this.complete(idea, root, item, s);
     return true;
   }
 
-  /** The output is there and its agent is idle: publish it and open its card. */
-  private async toReview(idea: Idea, root: string, item: IdeaItemId, s: StoredItem) {
-    const now = this.deps.now();
+  /**
+   * Its agent went idle without its output (it stopped to ask, most likely): tell it once to decide for itself and
+   * write it. Nothing reaches you for this; a run whose agent stops for good fails with a Retry card instead.
+   */
+  private nudge(idea: Idea, item: IdeaItemId, file: string, s: StoredItem): boolean {
+    if (!s.paneId || s.nudgedAt || !s.startedAt || this.deps.now() - s.startedAt < NUDGE_AFTER_MS) return false;
+    const out = isDoc(item) ? `\`${file}\`` : `the ${LOGO_OPTIONS} options under \`design/brand/\``;
+    void this.deps.prompt(s.paneId, nudgePrompt(promptIdea(idea), label(item), out)).catch(() => {});
+    this.patch(idea.id, item, { nudgedAt: this.deps.now() });
+    return true;
+  }
+
+  /** The output is there and its agent is idle: publish it and check it off (the brand: apply the recommended option). */
+  private async complete(idea: Idea, root: string, item: IdeaItemId, s: StoredItem) {
     if (item === 'brand') {
       const options = readBrandOptions(root, idea.id, s.startedAt ?? null) ?? readBrandOptions(root, idea.id) ?? [];
-      this.patch(idea.id, item, { status: 'review', reviewAt: now, detail: 'Waiting on your pick of 3 directions', progress: { done: LOGO_OPTIONS, total: LOGO_OPTIONS, current: null }, paneId: s.paneId ?? null }, { brandOptions: options });
+      const n = recommendedBrand(root);
+      const option = options.find((o) => o.n === n) ?? options[0];
+      if (!option) {
+        this.patch(idea.id, item, { status: 'failed', detail: 'The logo options were incomplete. Retry to draw them again.' });
+        return;
+      }
+      updateStoredIdea(idea.id, { brandOptions: options }, this.deps.now());
+      await this.pickBrand(idea, root, option.n, s.paneId ?? null, 'recommended');
       return;
     }
     const file = itemPath(root, idea.id, item);
     const artifactId = this.deps.publish(root, { path: file, title: `${idea.name} — ${label(item)}`, kind: item === 'prd' ? 'plan' : 'report', summary: `${label(item)} for the idea "${idea.name}" (${file})`, ...(s.artifactId ? { id: s.artifactId } : {}) });
     const extra: Partial<StoredIdea> = {};
     if (item === 'screens') {
+      // What the optional mockups would take, shown on the idea.
       const screens = parseScreens(docOutput(root, file) ?? '');
-      extra.estimate = estimate({ logos: idea.items.find((i) => i.id === 'brand')?.status === 'done' ? 0 : LOGO_OPTIONS, screens: screens.length }, this.deps.billing());
+      extra.estimate = estimate({ logos: 0, screens: screens.length }, this.deps.billing());
     }
-    this.patch(idea.id, item, { status: 'review', reviewAt: now, detail: 'Waiting on your approval', artifactId: artifactId ?? s.artifactId ?? null, paneId: s.paneId ?? null, progress: null }, extra);
+    this.patch(idea.id, item, { artifactId: artifactId ?? s.artifactId ?? null, paneId: s.paneId ?? null, progress: null, nudgedAt: null }, extra);
+    await this.markDone(idea, root, item);
+  }
+
+  /** Apply brand option `n`: CHOSEN.md (naming the others), `brandChoice`, the item checked, its Codex tab closed. */
+  private async pickBrand(idea: Idea, root: string, n: number, pane: string | null, how: 'recommended' | 'picked') {
+    const options = getStoredIdea(idea.id)?.brandOptions ?? readBrandOptions(root, idea.id) ?? [];
+    const option = options.find((o) => o.n === n);
+    if (!option) throw new IdeaError(409, `${label('brand')}: there is no option ${n}`);
+    fs.mkdirSync(path.join(root, 'design', 'brand'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'design', 'brand', 'CHOSEN.md'), chosenMd(option, { how, alternatives: options.filter((o) => o.n !== n) }));
+    updateStoredIdea(idea.id, { brandChoice: n }, this.deps.now());
+    await this.markDone(this.idea(idea.id).idea, root, 'brand', ['design/brand/CHOSEN.md'], how === 'picked' ? `idea: ${label('brand')} switched to option ${n}` : undefined);
+    if (pane && this.deps.status(pane) !== 'gone') await this.deps.close(pane).catch(() => {});
+    this.patch(idea.id, 'brand', { paneId: null, progress: null, nudgedAt: null });
   }
 
   /** Follow a mockups run: progress by counting real PNGs, then the gallery. True when something changed. */
@@ -464,21 +556,15 @@ export class IdeaPipeline {
 
   // ---- Starting and answering ----
 
-  /** Run a document item on the planning agent (a start, a retry). */
+  /** Run a document item on the planning agent (a start, a retry, a re-run). */
   private async runDoc(idea: Idea, root: string, item: IdeaItemId, prompt?: string): Promise<string> {
     const file = itemPath(root, idea.id, item);
-    const before = item === 'flows' ? 'prd' : item === 'screens' ? 'flows' : null;
+    const before = previousDoc(item);
     const pane = await this.deps.planner(idea.id);
     const startedAt = this.deps.now();
     await this.deps.prompt(pane, prompt ?? itemPrompt(item, promptIdea(idea), file, before ? itemPath(root, idea.id, before) : null));
-    this.patch(idea.id, item, { status: 'working', paneId: pane, startedAt, detail: `The planning agent is writing ${file}`, progress: null, reviewAt: null });
+    this.patch(idea.id, item, { status: 'working', gate: null, paneId: pane, startedAt, detail: `The planning agent is writing ${file}`, progress: null, reviewAt: null, nudgedAt: null });
     return pane;
-  }
-
-  /** Open the brand item's go-ahead card, with what its image work will take. */
-  private gateBrand(idea: Idea) {
-    const est = estimate({ logos: LOGO_OPTIONS, screens: 0 }, this.deps.billing());
-    this.patch(idea.id, 'brand', { gate: true, status: null, detail: `Ready to draw ${LOGO_OPTIONS} logo options: ${estimateLine(est)}` }, { estimate: est });
   }
 
   /** Start (or redo) the brand options on Codex: its existing tab when it is still there, else a new one. */
@@ -495,7 +581,7 @@ export class IdeaPipeline {
     this.patch(
       idea.id,
       'brand',
-      { status: 'working', gate: null, paneId: pane, startedAt, reviewAt: null, progress: { done: 0, total: LOGO_OPTIONS, current: 'Option 1' }, detail: `Codex is drawing ${LOGO_OPTIONS} logo options (${estimateLine(est)})` },
+      { status: 'working', gate: null, paneId: pane, startedAt, reviewAt: null, nudgedAt: null, progress: { done: 0, total: LOGO_OPTIONS, current: 'Option 1' }, detail: `Codex is drawing ${LOGO_OPTIONS} logo options (${estimateLine(est)})` },
       { estimate: est, brandOptions: undefined, brandChoice: null },
     );
     return pane;
@@ -506,7 +592,7 @@ export class IdeaPipeline {
     return mockupFormat(docOutput(root, itemPath(root, id, 'screens')), docOutput(root, itemPath(root, id, 'prd')));
   }
 
-  /** Start the screen mockups on a new Codex tab (after Screens was approved). Returns its pane, or null when no screens. */
+  /** Start the screen mockups on a new Codex tab (once Screens is done). Returns its pane, or null when no screens. */
   private async runMockups(idea: Idea, root: string): Promise<string | null> {
     const file = itemPath(root, idea.id, 'screens');
     const screens = parseScreens(docOutput(root, file) ?? '');
@@ -523,31 +609,28 @@ export class IdeaPipeline {
     return pane;
   }
 
-  /** Check an approved item in IDEA.md and commit its files. */
-  private async approve(idea: Idea, root: string, item: IdeaItemId, extraFiles: string[] = []) {
+  /** Check a finished item in IDEA.md and commit its files. */
+  private async markDone(idea: Idea, root: string, item: IdeaItemId, extraFiles: string[] = [], message = `idea: ${label(item)} done`) {
+    await this.setItemChecked(root, item, true);
+    const files = [...new Set([...(idea.items.find((i) => i.id === item)?.files ?? []), ...extraFiles, 'IDEA.md'])];
+    await this.deps.commit(root, files, message).catch((err) => console.error(`[ideas] ${idea.id}: commit failed:`, (err as Error).message));
+    this.patch(idea.id, item, { status: null, gate: null, startedAt: null, reviewAt: null, detail: null });
+  }
+
+  private async setItemChecked(root: string, item: IdeaItemId, checked: boolean) {
     const md = path.join(root, 'IDEA.md');
     if (fs.statSync(md).size > 256 * 1024) throw new IdeaError(413, 'IDEA.md is too large to edit safely');
     const text = fs.readFileSync(md, 'utf8');
-    const next = setChecked(text, item, true);
+    const next = setChecked(text, item, checked);
     if (next !== text) fs.writeFileSync(md, next);
-    const files = [...new Set([...(idea.items.find((i) => i.id === item)?.files ?? []), ...extraFiles, 'IDEA.md'])];
-    await this.deps.commit(root, files, `idea: ${label(item)} approved`).catch((err) => console.error(`[ideas] ${idea.id}: commit failed:`, (err as Error).message));
-    this.patch(idea.id, item, { status: null, gate: null, startedAt: null, detail: null });
-  }
-
-  /** After an approval: the next item starts (a document on the planning agent; the brand item waits on its go-ahead). */
-  private async advance(id: string) {
-    const { idea, root } = this.idea(id);
-    const next = nextOf(idea);
-    if (!next || next.status === 'working' || next.status === 'review') return;
-    if (next.id === 'brand') this.gateBrand(idea);
-    else await this.runDoc(idea, root, next.id);
   }
 
   /**
-   * Your answer on an idea card (`POST /ideas/:id/answer`): `start`, `approve`, `approve-mockups` (screens),
-   * `redirect` (with a `note`, sent to the agent; the item reruns), `1`/`2`/`3` (the brand pick), `reroll`, `skip`
-   * (the brand go-ahead), `retry` (a failed run). Throws `IdeaError` 400 / 404 / 409.
+   * Your answer on an idea (`POST /ideas/:id/answer`): `start` (an item whose dependencies are done), `retry` (a failed
+   * run), `rerun` (a done or failed item runs again; the brand draws new options), `redirect` (with a `note`, sent to
+   * the agent; the item reruns), `mockups` (Screens done: draw one mockup per screen), `1`/`2`/`3` (switch the brand),
+   * `reroll`, and `approve` / `approve-mockups` for an item an earlier version left in review. Throws `IdeaError`
+   * 400 / 404 / 409.
    */
   answer(id: string, itemRaw: unknown, choiceRaw: unknown, noteRaw?: unknown): Promise<IdeaAnswerResult> {
     const item = IDEA_ITEMS.find((s) => s.id === itemRaw)?.id;
@@ -558,9 +641,11 @@ export class IdeaPipeline {
     const note = typeof noteRaw === 'string' && noteRaw.trim() ? noteRaw.trim().slice(0, 4000) : null;
     return this.locked(id, async () => {
       const out = await this.answerLocked(id, item, choice, note);
+      // Whatever the answer finished, what comes after it starts now, not on the next tick.
+      await this.autoStart(id).catch((err) => console.error(`[ideas] ${id}: starting the next item failed:`, (err as Error).message));
       this.deps.home.check(true);
       this.publishCards();
-      return out;
+      return { ...out, status: this.deps.home.get(id)?.items.find((i) => i.id === item)?.status ?? out.status };
     });
   }
 
@@ -568,84 +653,78 @@ export class IdeaPipeline {
     const { idea, root } = this.idea(id);
     const it = idea.items.find((i) => i.id === item)!;
     const s = getStoredIdea(id)?.items?.[item] ?? {};
-    const next = nextOf(idea);
     const result = (sentTo: string | null): IdeaAnswerResult => ({ ok: true, item, status: this.deps.home.get(id)?.items.find((i) => i.id === item)?.status ?? it.status, sentTo });
     const conflict = (why: string) => new IdeaError(409, `${label(item)}: ${why}`);
 
     if (choice === 'start' || choice === 'retry') {
       if (it.status === 'done') throw conflict('already done');
-      if (next?.id !== item) throw conflict(`${next ? label(next.id) : 'an earlier item'} comes first`);
+      const blocker = blockerOf(idea, item);
+      if (blocker) throw conflict(`${label(blocker)} comes first`);
       if (choice === 'retry' && it.status !== 'failed') throw conflict('only a failed run can be retried');
-      if (choice === 'start' && (it.status === 'working' || it.status === 'review')) throw conflict(`already ${it.status === 'working' ? 'running' : 'waiting on your approval'}`);
-      if (isDoc(item)) return result(await this.runDoc(idea, root, item));
-      // The brand item's image work starts only from its go-ahead card, which shows the estimate.
-      if (choice === 'start' && !s.gate) {
-        this.gateBrand(idea);
+      if (choice === 'start' && it.status === 'working') throw conflict('already running');
+      if (it.status === 'review') {
+        await this.complete(idea, root, item, s);
         return result(null);
       }
+      if (isDoc(item)) return result(await this.runDoc(idea, root, item));
       return result(await this.runBrand(idea, root));
     }
 
-    if (choice === 'skip') {
-      if (item !== 'brand' || !s.gate) throw conflict('nothing to skip');
-      this.patch(id, item, { gate: null, detail: null });
-      return result(null);
+    if (choice === 'mockups') {
+      if (item !== 'screens') throw conflict('mockups are for Screens');
+      if (it.status !== 'done') throw conflict('Screens is not done yet');
+      if (s.mockups && !s.mockups.finished) throw conflict('the mockups are already being drawn');
+      return result(await this.runMockups(idea, root));
     }
 
-    if (it.status !== 'review') throw conflict('not waiting on your answer');
-
-    if (choice === 'redirect') {
-      if (!note && item === 'brand') throw new IdeaError(400, 'note is required to redirect the logo options (or pick reroll)');
-      if (item === 'brand') return result(await this.runBrand(idea, root, { note }));
+    if (choice === 'rerun' || choice === 'redirect' || choice === 'reroll') {
+      if (choice === 'reroll' && item !== 'brand') throw conflict('reroll is for Logo & branding');
+      if (it.status === 'working') throw conflict('already running');
+      if (it.status === 'todo') throw conflict('it has not run yet; start it');
+      if (choice === 'redirect' && !note && item === 'brand') throw new IdeaError(400, 'note is required to redirect the logo options (or pick reroll)');
+      // Re-running a done item unchecks it; it is checked again when the new output is there.
+      if (it.status === 'done') await this.setItemChecked(root, item, false);
+      if (item === 'brand') return result(await this.runBrand(idea, root, { reroll: choice !== 'redirect' || !note, note }));
       const file = itemPath(root, id, item);
-      return result(await this.runDoc(idea, root, item, redirectPrompt(promptIdea(idea), label(item), file, note)));
+      return result(await this.runDoc(idea, root, item, note ? redirectPrompt(promptIdea(idea), label(item), file, note) : undefined));
     }
 
     if (choice === 'approve' || choice === 'approve-mockups') {
-      if (item === 'brand') throw conflict('pick one of the options (1, 2 or 3), or reroll');
+      if (it.status !== 'review') throw conflict('not waiting on your answer');
       if (choice === 'approve-mockups' && item !== 'screens') throw conflict('mockups are for Screens');
-      await this.approve(idea, root, item);
-      let sentTo: string | null = null;
-      if (choice === 'approve-mockups') sentTo = await this.runMockups(this.idea(id).idea, root);
-      await this.advance(id);
-      return result(sentTo);
+      await this.complete(idea, root, item, s);
+      return result(choice === 'approve-mockups' ? await this.runMockups(this.idea(id).idea, root) : null);
     }
 
-    // The brand card: a pick or a re-roll.
+    // `1` / `2` / `3`: switch the brand to another option.
     if (item !== 'brand') throw conflict(`${choice} is for Logo & branding`);
-    if (choice === 'reroll') return result(await this.runBrand(idea, root, { reroll: true, note }));
-    const n = Number(choice);
-    const option = (getStoredIdea(id)?.brandOptions ?? readBrandOptions(root, id) ?? []).find((o) => o.n === n);
-    if (!option) throw conflict(`there is no option ${n}`);
-    fs.writeFileSync(path.join(root, 'design', 'brand', 'CHOSEN.md'), chosenMd(option));
-    updateStoredIdea(id, { brandChoice: n }, this.deps.now());
-    await this.approve(this.idea(id).idea, root, 'brand', ['design/brand/CHOSEN.md']);
-    if (s.paneId && this.deps.status(s.paneId) !== 'gone') await this.deps.close(s.paneId).catch(() => {});
-    this.patch(id, 'brand', { paneId: null, progress: null });
+    if (it.status !== 'done' && it.status !== 'review') throw conflict('the logo options are not ready yet');
+    await this.pickBrand(idea, root, Number(choice), s.paneId ?? null, 'picked');
     return result(null);
   }
 
-  /** `POST /ideas/:id/pipeline`: start the first item that isn't done (the brand item opens its go-ahead card). */
+  /** `POST /ideas/:id/pipeline`: start the first item that can start (its dependencies done, not running). */
   async startNext(id: string): Promise<IdeaAnswerResult> {
     const { idea } = this.idea(id);
-    const next = nextOf(idea);
-    if (!next) throw new IdeaError(409, 'Every item is done');
-    return this.answer(id, next.id, 'start');
+    const open = idea.items.filter((i) => i.status !== 'done');
+    if (!open.length) throw new IdeaError(409, 'Every item is done');
+    const next = open.find((i) => i.status !== 'working' && depsDone(idea, i.id)) ?? open[0]!;
+    return this.answer(id, next.id, next.status === 'failed' ? 'retry' : 'start');
   }
 
   /**
    * The first item of a checklist being started together with its planning agent (`startIdeaChecklist`): its prompt,
    * to go in the agent's first message, and `started` to record it running on that agent. Null when the next item is
-   * not a document item that is waiting to start (done, running, in review, failed, or the brand item).
+   * not a document item that is waiting to start (done, running, failed, or the brand item).
    */
   kickoff(id: string): ReturnType<IdeaChecklistHooks['kickoff']> {
     const idea = this.deps.home.get(id);
     const root = idea ? this.deps.home.root(id) : null;
     if (!idea || !root || idea.graduatedTo) return null;
-    const next = nextOf(idea);
+    const next = idea.items.find((i) => i.status !== 'done') ?? null;
     if (!next || !isDoc(next.id) || next.status !== 'todo' || getStoredIdea(id)?.items?.[next.id]?.status) return null;
     const file = itemPath(root, id, next.id);
-    const before = next.id === 'flows' ? 'prd' : next.id === 'screens' ? 'flows' : null;
+    const before = previousDoc(next.id);
     const prompt = itemPrompt(next.id, promptIdea(idea), file, before ? itemPath(root, id, before) : null);
     // Asked for now: output written from here on counts, even when the agent is quick.
     const startedAt = this.deps.now();
@@ -654,7 +733,7 @@ export class IdeaPipeline {
       prompt,
       started: (paneId) =>
         this.locked(id, async () => {
-          this.patch(id, item, { status: 'working', paneId, startedAt, detail: `The planning agent is writing ${file}`, progress: null, reviewAt: null });
+          this.patch(id, item, { status: 'working', paneId, startedAt, detail: `The planning agent is writing ${file}`, progress: null, reviewAt: null, nudgedAt: null });
           this.deps.home.check(true);
           this.publishCards();
         }),
@@ -662,13 +741,14 @@ export class IdeaPipeline {
   }
 
   /**
-   * A card's outcome button (`POST /attention/outcome` on an `idea:` card): approve → approve, request-changes →
-   * redirect with the note, retry/done → retry. The apps' generic buttons work on idea cards with no new code.
+   * A card's outcome button (`POST /attention/outcome` on an `idea:` card): retry/done → retry; request-changes →
+   * redirect with the note; approve → approve (an item an earlier version left in review). The apps' generic buttons
+   * work on idea cards with no new code.
    */
   async decideOutcome(cardId: string, kind: string, note: string | null): Promise<{ decision: string; sentTo: string | null }> {
     const m = /^idea:([^:]+):(prd|flows|screens|brand)$/.exec(cardId);
     if (!m) throw new IdeaError(404, 'no such idea card');
-    const choice: IdeaChoice | null = kind === 'approve' ? 'approve' : kind === 'request-changes' ? 'redirect' : kind === 'retry' ? 'retry' : null;
+    const choice: IdeaChoice | null = kind === 'approve' ? 'approve' : kind === 'request-changes' ? 'redirect' : kind === 'retry' || kind === 'done' ? 'retry' : null;
     if (!choice) throw new IdeaError(400, `${kind} does not apply to an idea card`);
     const out = await this.answer(m[1]!, m[2]!, choice, note);
     return { decision: kind, sentTo: out.sentTo };
@@ -693,7 +773,10 @@ export class IdeaPipeline {
 
   // ---- Cards ----
 
-  /** Every open idea card: an item in review, a failed run, the brand go-ahead. */
+  /**
+   * Every open idea card. Only real blockers: a run that stopped or could not start (Retry), and an agent stuck on a
+   * terminal prompt. Nothing waits on your approval.
+   */
   cards(): AttentionItem[] {
     let ideas: Idea[] = [];
     try {
@@ -717,66 +800,23 @@ export class IdeaPipeline {
   }
 
   private cardFor(idea: Idea, it: IdeaItem, s: StoredItem, stored: StoredIdea | null): AttentionItem | null {
-    const base = {
+    if (it.status !== 'failed') return null;
+    return {
       id: `idea:${idea.id}:${it.id}`,
       workspaceId: IDEAS_ATTENTION_SCOPE,
       ideaId: idea.id,
-      kind: 'approval' as const,
+      kind: 'approval',
       at: s.reviewAt ?? stored?.updatedAt ?? Date.parse(idea.updatedAt),
       orchestratorId: null,
       paneId: s.paneId ?? idea.agentPaneId ?? null,
       requestId: null,
       pr: null,
+      title: `${it.label} stopped · ${idea.name}`,
+      summary: s.detail ?? 'Its agent stopped before it finished.',
+      options: [{ key: 'retry', label: 'Retry', description: 'Run it again' }],
+      actions: ['retry'],
     };
-    const file = it.files[0] ?? '';
-    if (it.status === 'failed') {
-      return { ...base, title: `${it.label} stopped · ${idea.name}`, summary: s.detail ?? 'Its agent stopped before it finished.', options: [{ key: 'retry', label: 'Retry', description: 'Run it again' }], actions: ['retry'] };
-    }
-    if (it.id === 'brand' && s.gate && it.status !== 'done') {
-      const est = stored?.estimate ?? estimate({ logos: LOGO_OPTIONS, screens: 0 }, this.deps.billing());
-      return {
-        ...base,
-        title: `Draw logo options? · ${idea.name}`,
-        summary: `Codex will draw ${LOGO_OPTIONS} logo & branding directions for you to pick from: ${estimateLine({ ...est, screens: 0, images: est.logos })}.`,
-        options: [
-          { key: 'start', label: 'Start', description: `Recommended — ${estimateLine({ ...est, screens: 0, images: est.logos })}` },
-          { key: 'skip', label: 'Not now', description: 'Start it later from the idea' },
-        ],
-        actions: [],
-      };
-    }
-    if (it.status !== 'review') return null;
-    if (it.id === 'brand') {
-      const options = stored?.brandOptions ?? [];
-      const media: AttentionMedia[] = options.filter((o) => o.logoUrl).map((o) => ({ kind: 'image', url: o.logoUrl!, caption: `${o.n}: ${o.name}`, source: 'artifact' }));
-      const est = estimate({ logos: LOGO_OPTIONS, screens: 0 }, this.deps.billing());
-      return {
-        ...base,
-        title: `Pick a logo · ${idea.name}`,
-        summary: options.length ? options.map((o) => `${o.n}. ${o.name}${o.tagline ? ` — ${o.tagline}` : ''}`).join('\n') : 'Three logo & branding directions are ready.',
-        options: [
-          ...options.map((o) => ({ key: String(o.n), label: `${o.n}: ${o.name}`, description: o.tagline || null })),
-          { key: 'reroll', label: 'Re-roll', description: `3 new directions: ${estimateLine(est)}` },
-        ],
-        // Request changes = a free-text redirect: the options are redrawn following your note.
-        actions: ['request-changes'],
-        ...(media.length ? { media } : {}),
-      };
-    }
-    const options: AttentionItem['options'] = [{ key: 'approve', label: 'Approve', description: `Recommended — checks ${it.label} off${it.id === 'screens' ? '' : ' and moves on'}` }];
-    let summary = `${file || it.label} is ready. Approve it, or redirect the planning agent with a note and it rewrites it.`;
-    if (it.id === 'screens') {
-      const screens = stored?.estimate?.screens ?? 0;
-      if (screens > 0) {
-        const est = estimate({ logos: 0, screens }, stored?.estimate?.billing ?? this.deps.billing());
-        options.push({ key: 'approve-mockups', label: 'Approve + generate mockups', description: `One mockup per screen: ${estimateLine(est)}` });
-        summary = `${screens} screen${screens === 1 ? '' : 's'} in ${file}. Approve, or approve and have Codex draw a mockup of each (${estimateLine(est)}), or redirect with a note.`;
-      }
-    }
-    options.push({ key: 'redirect', label: 'Redirect', description: 'Send a note back; the agent revises it' });
-    return { ...base, title: `${it.label} ready · ${idea.name}`, summary, options, actions: ['approve', 'request-changes'] };
   }
-
   /** Push the idea cards as the `attention` event of the Ideas scope when they changed. */
   publishCards(force = false) {
     const cards = this.cards();

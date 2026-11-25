@@ -47,10 +47,11 @@ export function ideaBrief(idea: { id: string; name: string }, opts: { started?: 
     'IDEA.md is its source of truth: its name, its one-paragraph pitch, and a checklist of four items it needs before it graduates to a real project:',
     ...IDEA_ITEMS.map((s) => `- ${s.label} → \`${s.path}\``),
     'docs/brief/DESCRIPTION.md holds the original description and any attached images.',
-    'Shephrd gates each item on the user\'s approval: produce an item into its path, then tell the user it is ready and what to look at. Never check an item (`[x]`) yourself: the user approves it in Shephrd, which checks it. Keep the rest of IDEA.md as it is; you may refine the pitch when the user agrees.',
+    'Shephrd runs the checklist back to back with no approvals: it asks you for each item in turn, and checks it off once its file is written and you are idle. Never check an item (`[x]`) yourself. Keep the rest of IDEA.md as it is; you may refine the pitch.',
+    'Do not ask the user questions or wait on them: nobody is watching these runs. Where a choice exists, make it yourself and note it (and the alternatives) under "Decisions & assumptions" in the doc. The user can open, edit or re-run any item afterwards.',
     opts.started
-      ? 'Shephrd has already started the first checklist item (below): restate the idea in two or three lines, then do it. Ask the user only what you cannot reasonably assume; they can redirect it from its card. The shephrd MCP tools that report to a Workspace (report_to_workspace, report_plan) do not apply to you.'
-      : 'Talk with the user here first: restate the idea in two or three lines and ask only what you need to write a good PRD. The shephrd MCP tools that report to a Workspace (report_to_workspace, report_plan) do not apply to you.',
+      ? 'Shephrd has already started the first checklist item (below): restate the idea in two or three lines, then do it. The shephrd MCP tools that report to a Workspace (report_to_workspace, report_plan) do not apply to you.'
+      : 'Shephrd sends you the next checklist item itself: read IDEA.md and what is under docs/, then do what it asks. The shephrd MCP tools that report to a Workspace (report_to_workspace, report_plan) do not apply to you.',
   ].join('\n');
 }
 

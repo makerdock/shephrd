@@ -267,10 +267,15 @@ describe('new ideas', () => {
     assert.deepEqual(fs.readdirSync(outside), []);
   });
 
-  it('briefs the planning agent with the checklist and the approval gate', () => {
+  it('briefs the planning agent with the checklist, to run it unattended', () => {
     const b = ideaBrief({ id: 'pet', name: 'Pet' });
     for (const s of IDEA_ITEMS) assert.ok(b.includes(s.path), s.path);
     assert.match(b, /Never check an item/);
+    assert.match(b, /no approvals/);
+    assert.match(b, /Do not ask the user questions/);
+    assert.match(b, /Decisions & assumptions/);
+    assert.doesNotMatch(b, /ask only what you need|approves it|Talk with the user here first/);
+    assert.doesNotMatch(ideaBrief({ id: 'pet', name: 'Pet' }, { started: true }), /Ask the user/);
     assert.match(firstMessage({ id: 'pet', name: 'Pet' }, 'Pets!'), /^A new idea, "Pet":\n\nPets!/);
   });
 });
