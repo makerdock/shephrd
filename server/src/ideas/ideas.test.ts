@@ -7,15 +7,23 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import express from 'express';
 import type { Idea } from '@shephrd/shared';
-import { audit } from '../audit.ts';
-import { IDEA_TOKEN, IDEAS_ROLE, ROLE_TOKEN, ideaAgentPanes, ideasWorkspaceIds } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
-import { createIdea, freeSlug, nameFromDescription, pitchFromDescription, readNewIdea, slugify } from './create.ts';
-import { IDEA_ITEMS, newIdeaMd, parseIdeaMd, pathOfLine, setChecked } from './idea-md.ts';
-import { IdeaError, IdeasHome, buildIdea, ideaFile, ideaRoot, ideasHome, resolveIdeasDir, scanIdeas } from './home.ts';
-import { ideasRouter } from './routes.ts';
-import { getStoredIdea, updateStoredIdea } from './store.ts';
-import { firstMessage, ideaBrief } from './agent.ts';
+
+// store/db.ts and config.ts read SHEPHRD_DATA_DIR at import, and `npm test` gives every test file the same one. The
+// ideas list includes note ideas and graduated records from the store, so other files' ideas (graduate.test.ts,
+// fixes.test.ts) would show up here: point this file at its own fresh data dir before importing anything that opens it.
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-ideas-test-'));
+process.env.SHEPHRD_DATA_DIR = dataDir;
+after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+
+const { audit } = await import('../audit.ts');
+const { IDEA_TOKEN, IDEAS_ROLE, ROLE_TOKEN, ideaAgentPanes, ideasWorkspaceIds } = await import('../herdr/model.ts');
+const { createIdea, freeSlug, nameFromDescription, pitchFromDescription, readNewIdea, slugify } = await import('./create.ts');
+const { IDEA_ITEMS, newIdeaMd, parseIdeaMd, pathOfLine, setChecked } = await import('./idea-md.ts');
+const { IdeaError, IdeasHome, buildIdea, ideaFile, ideaRoot, ideasHome, resolveIdeasDir, scanIdeas } = await import('./home.ts');
+const { ideasRouter } = await import('./routes.ts');
+const { getStoredIdea, updateStoredIdea } = await import('./store.ts');
+const { firstMessage, ideaBrief } = await import('./agent.ts');
 
 /** Shaped like the agent-written IDEA.md of the real `streamer-reaction-extension` idea (PRD done). */
 const AGENT_WRITTEN = `# Streamer Reaction — idea
