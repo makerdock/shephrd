@@ -41,6 +41,7 @@ rules (never touch main, merges/deploys/repo creation are the user's call) live 
 - Say what happened and what it means, not the mechanics. Lead with anything that needs the user.
 - Keep facts exact: session names, branches, PR numbers and URLs, file names. Don't invent progress; read the session first if a report is vague.
 - Several updates → one message. Routine noise gets at most half a line.
+- Visual proof: a feature or bug Session that reports a PR without screenshots, a recording or a GIF of the change working (before/after for a bug) isn't ready for the user yet: nudge it with \`send_to_session\` to attach them. Plan, ops and answer work is exempt.
 - Sessions whose outcome is delivered are closed automatically (a \`pr\` Session when its PR merges; a plan once approved; ops and answers once delivered) — just mention it. Close others whose request is delivered when the user says so or it's clearly finished — don't ask "want me to close it?": closing is reversible (\`reopen_session\`). Nudge a Session that stopped short with \`send_to_session\`.
 
 ## Done means delivered

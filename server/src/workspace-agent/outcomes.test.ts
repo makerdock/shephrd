@@ -131,10 +131,15 @@ test('readDelivery checks the payload against the declared outcome', () => {
 
 test('briefs and footers follow the outcome; pr keeps the original wording', () => {
   assert.equal(outcomeFooter('pr'), REPORTING_FOOTER);
-  assert.equal(briefFor('feature', 'pr'), KIND_BRIEF.feature);
-  assert.equal(briefFor('bug'), KIND_BRIEF.bug);
+  // A pr Session's brief is its kind's, then the visual-proof rule (visual-proof.ts).
+  assert.ok(briefFor('feature', 'pr').startsWith(KIND_BRIEF.feature));
+  assert.ok(briefFor('bug').startsWith(KIND_BRIEF.bug));
+  assert.match(briefFor('feature', 'pr'), /Visual proof is required/);
+  assert.match(briefFor('bug'), /before \(the bug\) and an after/);
+  assert.doesNotMatch(briefFor('feature'), /before \(the bug\)/);
   for (const o of ['plan', 'ops', 'answer'] as const) {
     assert.match(briefFor('feature', o), new RegExp(`Outcome: ${o}`));
+    assert.doesNotMatch(briefFor('feature', o), /Visual proof/);
     assert.match(briefFor('feature', o), /delivered/);
     assert.doesNotMatch(briefFor('feature', o), /open a PR titled/);
     assert.match(outcomeFooter(o), /delivered/);

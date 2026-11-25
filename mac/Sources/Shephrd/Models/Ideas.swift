@@ -39,6 +39,9 @@ struct IdeaItem: Codable, Hashable, Sendable, Identifiable {
     /// The pane of the agent working on it now.
     var paneId: String?
     @DefaultEmpty var media: [String]
+    /// The step's preview image (`IdeaItem.preview`, a `/api/ideas/:id/files/…` URL): its visual proof — a doc step's
+    /// diagram or summary card, the design-system sheet, else its first image. Nil until there is one.
+    var preview: String? = nil
     /// Its agent is stuck on a terminal prompt (`Idea.needsYou`): show "Needs you", not "Working".
     var needsYou: Bool? = nil
 }

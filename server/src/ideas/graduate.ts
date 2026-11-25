@@ -166,13 +166,13 @@ export async function commitEverything(root: string): Promise<boolean> {
   return true;
 }
 
-/** The idea as the Ideas list keeps it once graduated: its new folder, no agent, no media (its files URLs are gone). */
+/** The idea as the Ideas list keeps it once graduated: its new folder, no agent, no media or preview (its files URLs are gone). */
 export function graduatedRecord(idea: Idea, root: string): Idea {
   return {
     ...idea,
     root,
     agentPaneId: null,
-    items: idea.items.map(({ media: _media, ...it }) => ({ ...it, paneId: null })),
+    items: idea.items.map(({ media: _media, preview: _preview, ...it }) => ({ ...it, paneId: null })),
     brandOptions: idea.brandOptions?.map((b) => ({ ...b, logoUrl: null })),
   };
 }

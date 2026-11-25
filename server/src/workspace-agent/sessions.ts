@@ -10,6 +10,7 @@ import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, promptAg
 import { locateOptions } from '../prompts/answer.ts';
 import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
 import { DECISION_LINE, OUTCOME_BRIEF, deliverNote, outcomeFooter } from './outcomes.ts';
+import { visualProofBrief } from './visual-proof.ts';
 import { SECRET_LINE } from '../secrets/help.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { type UnsavedFacts, describeUnsaved, previewFacts, summaryPrompt, withSummary } from '../tabs/close-preview.ts';
@@ -65,10 +66,11 @@ export const KIND_BRIEF: Record<WorkKind, string> = {
 };
 
 /**
- * The brief a Session starts with: a `pr` Session gets its feature/bug `KIND_BRIEF` (build, verify, open a PR); a
- * plan/ops/answer Session gets its outcome's own (`OUTCOME_BRIEF`: what to deliver, and that no PR is expected).
+ * The brief a Session starts with: a `pr` Session gets its feature/bug `KIND_BRIEF` (build, verify, open a PR) and the
+ * visual-proof rule (visual-proof.ts: media the user can see on its report and PR); a plan/ops/answer Session gets its
+ * outcome's own (`OUTCOME_BRIEF`: what to deliver, and that no PR is expected), with no media required.
  */
-export const briefFor = (kind: WorkKind, outcome: SessionOutcome = 'pr') => (outcome === 'pr' ? KIND_BRIEF[kind] : OUTCOME_BRIEF[outcome]);
+export const briefFor = (kind: WorkKind, outcome: SessionOutcome = 'pr') => (outcome === 'pr' ? `${KIND_BRIEF[kind]}\n${visualProofBrief(kind)}` : OUTCOME_BRIEF[outcome]);
 
 const slugify = (s: string) =>
   s

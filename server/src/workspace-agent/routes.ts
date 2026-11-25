@@ -22,6 +22,7 @@ import { ArtifactSuggestions, SUGGEST_MODEL, artifactActionRouter } from '../art
 import { promptAgent } from '../herdr/client.ts';
 import { askHaiku } from './cheap-model.ts';
 import { wireReports } from './reports.ts';
+import { mediaWarning } from './visual-proof.ts';
 import { applySupersedes, openCardFacts, openCardSummaries, readExplicit, recordAnswer, recordDecision, replyToDecision } from './chat-ask.ts';
 import { dedupeResult, planCard, prKeys } from './card-dedupe.ts';
 import { decorate, watchDecisions } from './chat-decisions.ts';
@@ -759,6 +760,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         asked = ` It asked the user to decide (card ${card.card}, buttons in its chat; ${card.result}); their pick goes straight to the Session, so don't ask again.`;
       }
       let reqRec = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
+      // Media its request already holds from earlier reports, before this one's is merged in (the visual-proof check).
+      const earlierMedia = reqRec?.media?.length ?? 0;
       let delivered = '';
       // QA screenshots and recordings (`media`): a path in its own checkout is copied into the data dir (media.ts).
       const ws = fleet.state.workspaces.find((w) => w.id === o.workspaceId);
@@ -819,12 +822,15 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         attention.soon();
         delivered = ` Delivered ${d.outcome}${d.artifactId ? ` ${d.artifactId}` : ''}${d.link ? ` ${d.link}` : ''}${d.details ? ` (${d.details.slice(0, 200)})` : ''}${d.command ? `; the user must run: ${d.command.slice(0, 300)}` : ''}. It is on the user's "Needs you" card.`;
       }
+      // Visual proof (visual-proof.ts): a feature/bug PR report with no media anywhere on its request is recorded, but
+      // the result asks for media. Plan, ops and answer Sessions are exempt.
+      const mediaMissing = mediaWarning(status, outcomeOf(reqRec, o.session?.outcome), media.length, earlierMedia);
       // A new report wakes the Session's snoozed cards (what's behind them moved).
       attention.reported(o.id);
       const text = `"${o.name}" (${o.id}) reports [${typeof status === 'string' ? status : 'update'}]: ${summary.trim()}${typeof needs === 'string' && needs.trim() ? ` — needs: ${needs.trim()}` : ''}${delivered}${asked}`;
       remember({ kind: 'report', ref: o.id, workspaceId: o.workspaceId, text });
       agents.get(o.workspaceId).report(`${text}${reqRec ? ` (request ${reqRec.id})` : ''}`);
-      res.json({ ok: true, delivered: 'workspace agent', ...(decisionCard ? { decision: decisionCard } : {}), ...(cardResult ? { card: cardResult } : {}), ...(media.length ? { media: media.length } : {}), ...(skipped.length ? { mediaSkipped: skipped } : {}), ...(reqRec?.delivery && status === 'delivered' ? { outcome: reqRec.delivery.outcome, artifactId: reqRec.delivery.artifactId ?? null } : {}) });
+      res.json({ ok: true, delivered: 'workspace agent', ...(decisionCard ? { decision: decisionCard } : {}), ...(cardResult ? { card: cardResult } : {}), ...(media.length ? { media: media.length } : {}), ...(skipped.length ? { mediaSkipped: skipped } : {}), ...(mediaMissing ? { warning: mediaMissing } : {}), ...(reqRec?.delivery && status === 'delivered' ? { outcome: reqRec.delivery.outcome, artifactId: reqRec.delivery.artifactId ?? null } : {}) });
     } catch (err) {
       const code = err instanceof ScopeError || err instanceof OutcomeError ? err.status : (err as { status?: number }).status ?? 500;
       res.status(code).json({ error: (err as Error).message });

@@ -2,8 +2,9 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Idea, IdeaItem, ScreenPrompt } from '@shephrd/shared';
+import type { Idea, IdeaItem, IdeaItemId, ScreenPrompt } from '@shephrd/shared';
 import { IDEA_ITEMS, LEGACY_BRAND_LABEL, hasLanding, itemsOf, parseIdeaMd, safeRelative, type IdeaItemSpec } from './idea-md.ts';
+import { DESIGN_PREVIEW, DOC_PREVIEW_ITEMS, previewPath, usablePreview } from './preview.ts';
 import { allIdeaArchive, allStoredIdeas, getIdeaArchive, getIdeaNote, getStoredIdea, listIdeaNotes, type IdeaArchiveRow, type IdeaNote, type StoredIdea } from './store.ts';
 
 /**
@@ -169,6 +170,17 @@ const mtime = (p: string) => {
   }
 };
 
+/**
+ * An item's preview URL (preview.ts): a doc step's `previews/<DOC>.png` beside its doc, the brand's design-system sheet,
+ * else its first image (the landing page's desktop shot, a logo). Null when it has none yet.
+ */
+export function previewOf(root: string, id: string, item: IdeaItemId, rel: string, files: readonly string[]): string | null {
+  const own = DOC_PREVIEW_ITEMS.includes(item) ? previewPath(rel) : item === 'brand' ? DESIGN_PREVIEW : null;
+  if (own && safeRelative(own) && usablePreview(path.join(root, own))) return ideaFileUrl(id, own);
+  const first = files.find((f) => /\.(png|jpe?g|gif|webp)$/i.test(f));
+  return first ? ideaFileUrl(id, first) : null;
+}
+
 /** One idea, from its folder, IDEA.md and stored state. `agentPaneId`: its live planning agent, if any. */
 export function buildIdea(root: string, id: string, stored: StoredIdea | null, agentPaneId: string | null, stuck: ScreenPrompt | null = null): Idea {
   const parsed = parseIdeaMd(readIdeaMd(root), id);
@@ -184,6 +196,7 @@ export function buildIdea(root: string, id: string, stored: StoredIdea | null, a
     for (const f of files) onDisk = Math.max(onDisk, mtime(path.join(root, f)));
     updated = Math.max(updated, onDisk);
     const media = files.filter((f) => IMAGE.test(f)).map((f) => ideaFileUrl(id, f));
+    const preview = previewOf(root, id, spec.id, p.path, files);
     return {
       id: spec.id,
       label: spec.id === 'brand' && legacyBrand ? LEGACY_BRAND_LABEL : spec.label,
@@ -194,6 +207,7 @@ export function buildIdea(root: string, id: string, stored: StoredIdea | null, a
       progress: s?.progress ?? null,
       paneId: s?.paneId ?? null,
       ...(media.length ? { media } : {}),
+      ...(preview ? { preview } : {}),
       // Its agent is stuck on a terminal prompt: "Needs you", not "Working".
       // Screens' mockups run on their own Codex tab after Screens is approved (checked): stuck there, Screens needs you too.
       ...(stuck && ((!p.checked && s?.status === 'working' && s.paneId === stuck.paneId) || (s?.mockups && !s.mockups.finished && s.mockups.paneId === stuck.paneId)) ? { needsYou: true } : {}),
