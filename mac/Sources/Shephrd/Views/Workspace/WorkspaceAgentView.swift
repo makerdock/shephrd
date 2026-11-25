@@ -76,6 +76,8 @@ struct WorkspaceHeader: View {
                 Text(workspace.displayName).font(Theme.font(23, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 Pill(text: "Workspace agent", fill: Theme.ink3, color: Theme.textStrong, size: 12.5)
                 Spacer()
+                // The Workspace agent's MCP servers and skills (`AgentToolsChip.swift`).
+                AgentToolsChip(paneId: AgentToolsChip.workspaceAgentPane(workspace.id))
                 Button { store.showPlaybook = true } label: { Label("Playbook", systemImage: "book.closed") }
                     .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 10, vertical: 5))
                     .help("How this Workspace agent works (⇧⌘P)")

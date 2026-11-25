@@ -151,6 +151,8 @@ struct ProjectHeader: View {
             }
             Spacer()
             HStack(spacing: 8) {
+                // The lead agent's MCP servers and skills (`AgentToolsChip.swift`).
+                AgentToolsChip(paneId: orchestrator.leadPaneId)
                 Button { store.subagentsFor = orchestrator.id } label: {
                     Label("Subagents", systemImage: "slider.horizontal.3")
                 }
