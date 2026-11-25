@@ -30,6 +30,8 @@ struct AgentToolsSummary: Equatable {
 struct AgentToolsChip: View {
     @Environment(AppStore.self) private var store
     var paneId: String
+    /// Only the icon (the header's narrow layout); the counts stay in the tooltip and the accessibility label.
+    var compact = false
     @State private var open = false
 
     var body: some View {
@@ -38,13 +40,15 @@ struct AgentToolsChip: View {
                 let summary = AgentToolsSummary(caps)
                 Button { open.toggle() } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "puzzlepiece.extension").font(.system(size: 11))
-                        Text(summary.text).monospacedDigit()
+                        Image(systemName: "puzzlepiece.extension").font(.system(size: compact ? 13 : 11))
+                        if !compact { Text(summary.text).monospacedDigit() }
                     }
                     .foregroundStyle(summary.warnings > 0 ? Theme.warning : Theme.text)
                 }
-                .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12, horizontal: 10, vertical: 5))
-                .help("This agent's MCP servers and skills")
+                .buttonStyle(compact ? QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, horizontal: 9)
+                             : QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12, horizontal: 10, vertical: 5))
+                .help(compact ? "This agent's MCP servers and skills: \(summary.text)" : "This agent's MCP servers and skills")
+                .accessibilityLabel("MCP servers and skills: \(summary.text)")
                 .popover(isPresented: $open, arrowEdge: .bottom) { AgentToolsPopover(caps: caps) }
                 .onChange(of: open) { if !open { store.requestComposerFocus(force: true) } }
             }
