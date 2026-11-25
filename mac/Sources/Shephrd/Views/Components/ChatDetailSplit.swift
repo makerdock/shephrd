@@ -27,6 +27,15 @@ enum ChatDetailLayout {
         let upper = max(minDetail, min(maxDetail, total - minChat))
         return min(max(want, minDetail), upper)
     }
+
+    /// The divider between the columns (`SplitDivider`).
+    static let dividerWidth: CGFloat = 1
+
+    /// The chat column's width: `total` less the divider and the detail column when it sits beside the chat (wide and
+    /// not hidden); all of `total` otherwise (narrow, the column opens over the chat).
+    static func chatWidth(total: CGFloat, detail: CGFloat, besideChat: Bool) -> CGFloat {
+        besideChat ? max(0, total - dividerWidth - detail) : total
+    }
 }
 
 /// One split's persisted state: the dragged detail width (0 = default) and whether the user hid the column, both in
@@ -75,9 +84,15 @@ struct ChatDetailSplit<Chat: View, Detail: View>: View {
     var body: some View {
         let narrow = ChatDetailLayout.isNarrow(total: total)
         let width = ChatDetailLayout.detailWidth(stored: column.width.wrappedValue, total: total)
+        let beside = !narrow && !column.hidden.wrappedValue
         HStack(alignment: .top, spacing: 0) {
-            chat.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            if !narrow && !column.hidden.wrappedValue {
+            // A width as a number, not `maxWidth: .infinity`: a flexible chat is probed at 0 and infinite width on every
+            // layout pass, which rebuilt the header's `ViewThatFits` candidates and re-measured the lazy transcript
+            // (the CPU loop `NeedsYouDock` describes).
+            chat
+                .frame(width: ChatDetailLayout.chatWidth(total: total, detail: width, besideChat: beside), alignment: .topLeading)
+                .frame(maxHeight: .infinity, alignment: .topLeading)
+            if beside {
                 SplitDivider(width: column.width, current: width, total: total)
                     .padding(.top, dividerTopInset)
                 detail
@@ -115,7 +130,7 @@ struct SplitDivider: View {
     var body: some View {
         Rectangle()
             .fill(hovering || dragStart != nil ? Theme.ink5 : Theme.line)
-            .frame(width: 1)
+            .frame(width: ChatDetailLayout.dividerWidth)
             .frame(maxHeight: .infinity)
             .overlay {
                 Color.clear
