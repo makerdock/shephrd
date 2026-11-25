@@ -16,6 +16,7 @@ export type * from './composio.ts';
 export type * from './capabilities.ts';
 export type * from './ideas.ts';
 export type * from './slack.ts';
+export type * from './system.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';
 import type { CapabilitiesEvent } from './capabilities.ts';
