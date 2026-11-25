@@ -35,6 +35,8 @@ enum CardMediaSnapshot {
         let images = ChatMedia.card(media).filter { $0.kind == .image }
         for m in images {
             ChatMediaCache.shared.preload(m, maxPixel: Int(MediaLayout.cardMaxSide * 2))
+            // The strip's tile (2 or more items, CardMediaStrip): its own decode size.
+            ChatMediaCache.shared.preload(m, maxPixel: ChatMediaThumb.maxPixel(for: MediaLayout.stripSize(pixels: ChatMediaCache.shared.pixelSize(m))))
             ChatMediaCache.shared.preload(m, maxPixel: 4096)
         }
         var ok = write(NeedsYouCard(item: card, index: 0, count: 1), store: store, to: url.appendingPathComponent("card-media.png"), width: 380)

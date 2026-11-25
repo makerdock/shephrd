@@ -1,0 +1,89 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import Shephrd
+
+/// The Needs-you card's media strip (CardMediaStrip.swift): same-height tiles sized by aspect, and a trackpad swipe
+/// that scrolls the strip sideways without moving the page it sits in.
+@MainActor
+final class CardMediaStripTests: XCTestCase {
+    func testStripTilesShareTheHeightAndFollowTheAspect() {
+        let tall = MediaLayout.stripSize(pixels: CGSize(width: 1206, height: 2622))
+        let wide = MediaLayout.stripSize(pixels: CGSize(width: 1600, height: 1000))
+        let unknown = MediaLayout.stripSize(pixels: nil)
+        XCTAssertEqual([tall.height, wide.height, unknown.height], Array(repeating: MediaLayout.stripHeight, count: 3))
+        XCTAssertEqual(tall.width, (MediaLayout.stripHeight * 1206 / 2622).rounded())
+        // Capped so the next tile always peeks in at the card's edge.
+        XCTAssertEqual(wide.width, MediaLayout.stripMaxWidth)
+        XCTAssertEqual(unknown.width, MediaLayout.stripMaxWidth)
+        XCTAssertEqual(MediaLayout.stripSize(pixels: CGSize(width: 100, height: 4000)).width, MediaLayout.stripMinWidth)
+    }
+
+    /// A card lane (vertical) holding a strip of five phone screenshots, in a real window, fed synthetic trackpad
+    /// scroll events over the strip: a sideways swipe moves only the strip, a vertical one only the lane.
+    func testTrackpadScrollsTheStripNotThePage() throws {
+        let media = (1...5).map { i in
+            AttentionMedia(kind: "image", url: "/tmp/shephrd-strip-test-\(i).png", caption: "Shot \(i)", width: 1206, height: 2622, source: "pr")
+        }
+        let items = ChatMedia.card(media)
+        let store = AppStore(demo: true)
+        let lane = ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 12) {
+                Color.gray.frame(height: 120)
+                CardMediaStrip(items: items, siblings: items)
+                Color.gray.frame(height: 900)
+            }
+            .frame(width: 320)
+        }
+        .frame(width: 340, height: 500)
+        .environment(store)
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: lane)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+
+        let scrollViews = allSubviews(host).compactMap { $0 as? NSScrollView }
+        let outer = try XCTUnwrap(scrollViews.max { $0.frame.height < $1.frame.height }, "no lane scroll view")
+        let inner = try XCTUnwrap(scrollViews.first { $0 !== outer && $0.documentView.map { $0.frame.width > $0.frame.height } == true },
+                                  "no strip scroll view")
+        // A point on the strip, in window coordinates.
+        let onStrip = inner.convert(NSPoint(x: inner.bounds.midX, y: inner.bounds.midY), to: nil)
+
+        let outerY = outer.contentView.bounds.origin.y
+        swipe(window: window, at: onStrip, dx: -120, dy: 0)
+        XCTAssertGreaterThan(inner.contentView.bounds.origin.x, 20, "a sideways swipe should scroll the strip")
+        XCTAssertEqual(outer.contentView.bounds.origin.y, outerY, accuracy: 0.5, "a sideways swipe must not scroll the page")
+
+        let innerX = inner.contentView.bounds.origin.x
+        swipe(window: window, at: onStrip, dx: 0, dy: -120)
+        XCTAssertNotEqual(outer.contentView.bounds.origin.y, outerY, "a vertical swipe over the strip should scroll the page")
+        XCTAssertEqual(inner.contentView.bounds.origin.x, innerX, accuracy: 0.5, "a vertical swipe must not scroll the strip")
+    }
+
+    /// One trackpad gesture (precise deltas, began → changed × n → ended), delivered as AppKit routes a scroll event:
+    /// to the view under the pointer, which passes it up its responder chain to the first scroll view that takes it.
+    private func swipe(window: NSWindow, at point: NSPoint, dx: Int32, dy: Int32) {
+        let steps: Int32 = 6
+        guard let target = window.contentView?.hitTest(point) else { return XCTFail("nothing under the pointer") }
+        func send(_ phase: CGScrollPhase, _ x: Int32, _ y: Int32) {
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0) else { return }
+            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+            guard let e = NSEvent(cgEvent: cg) else { return }
+            target.scrollWheel(with: e)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        // As from a real trackpad, the first event already carries movement: AppKit picks the gesture's axis from it.
+        send(.began, dx / steps, dy / steps)
+        for _ in 1..<steps { send(.changed, dx / steps, dy / steps) }
+        send(.ended, 0, 0)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+    }
+
+    private func allSubviews(_ v: NSView) -> [NSView] { v.subviews + v.subviews.flatMap(allSubviews) }
+}

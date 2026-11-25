@@ -15,6 +15,7 @@ import SwiftUI
 /// `--render-outcome-cards <dir>` renders the Needs-you card for each Session outcome (pr, plan, ops, answer), then exits.
 /// `--render-card-fixtures <dir>` renders the three wordy cards in `CardFixtures` (ops, PR, decision), then exits.
 /// `--render-card-media <media.json> <dir>` renders a PR card with a server-produced media list (`CardMediaSnapshot`), then exits.
+/// `--demo --card-media <media.json>` puts that media list on the demo PR card, to try the card's media live.
 /// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
 /// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
 /// `--render-server-switcher <dir> [--pair <shephrd://pair link>]` pairs a scratch connection store with a remote server (or

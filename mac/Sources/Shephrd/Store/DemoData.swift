@@ -33,6 +33,15 @@ enum DemoData {
         // The sidebar's Ideas section and an idea page (IdeaSnapshot.swift).
         IdeaFixtures.load(into: store)
         store.attention["wA"] = attentionItems()
+        // `--demo --card-media <media.json>`: the PR card carries that `[AttentionMedia]` list (as `--render-card-media`
+        // reads it), for checking the card's media live: the strip's scrolling, the viewer's arrows.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "--card-media"), i + 1 < args.count,
+           let data = FileManager.default.contents(atPath: args[i + 1]),
+           let media = try? JSONDecoder().decode([AttentionMedia].self, from: data),
+           let k = store.attention["wA"]?.firstIndex(where: { $0.kind == .pr && $0.pr != nil }) {
+            store.attention["wA"]?[k].media = media
+        }
         // Open on the PR card, the one shaped like the design reference.
         store.attentionCurrent["wA"] = "pr:Capacitr-Inc/capacitr-app#2477"
         store.requests["wA"] = requestRecords()
