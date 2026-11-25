@@ -1,0 +1,88 @@
+import AppKit
+import SwiftUI
+
+/// `--render-floating-shell <dir>`: the whole window (`RootView`) on the demo fixtures at 1440×900, drawn in an
+/// `NSHostingView` inside a borderless window that is never shown, then exits. No server; the layout prefs are a
+/// scratch `UserDefaults` suite, so the app's own are never read or written.
+/// - `shell-sidebar.png`: the default, the sidebar docked as an inset panel, no side chat.
+/// - `shell-both-open.png`: the sidebar and the side chat panel (its placeholder, `SideChatSlot`) both open.
+/// - `shell-overview-both-open.png`: the same on the Overview page: its own Needs-you column reflows beside the chat.
+/// - `shell-left-collapsed.png`: the sidebar collapsed: the page runs edge to edge, the toggle beside the traffic lights.
+/// - `shell-left-collapsed-chat.png`: collapsed with the side chat open.
+/// - `shell-hover-peek.png`: collapsed, with the left-edge hover-peek open over the page (forced: nothing hovers here).
+/// The traffic lights are drawn in as dots (a borderless window has none), where the hidden title bar puts them.
+@MainActor
+enum FloatingShellSnapshot {
+    static let size = NSSize(width: 1440, height: 900)
+
+    static func renderAndExit(to dir: String) -> Never {
+        let out = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let suite = "dev.shephrd.render.floating-shell"
+        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        defaults.removePersistentDomain(forName: suite)
+        let store = AppStore(demo: true, prefs: defaults)
+        DemoData.load(into: store)
+        store.connection = .demo
+        let layout = LayoutPrefs(defaults: defaults)
+
+        var ok = true
+        func shot(_ name: String, collapsed: Bool, chat: Bool, peek: Bool = false, overview: Bool = false) {
+            layout.sidebarCollapsed = collapsed
+            layout.sideChatOpen = chat
+            store.showOverview = overview
+            ok = write(store: store, layout: layout, peek: peek, to: out.appendingPathComponent(name)) && ok
+        }
+        shot("shell-sidebar.png", collapsed: false, chat: false)
+        shot("shell-both-open.png", collapsed: false, chat: true)
+        shot("shell-overview-both-open.png", collapsed: false, chat: true, overview: true)
+        shot("shell-left-collapsed.png", collapsed: true, chat: false)
+        shot("shell-left-collapsed-chat.png", collapsed: true, chat: true)
+        shot("shell-hover-peek.png", collapsed: true, chat: false, peek: true)
+        defaults.removePersistentDomain(forName: suite)
+        exit(ok ? 0 : 1)
+    }
+
+    private static func write(store: AppStore, layout: LayoutPrefs, peek: Bool, to file: URL) -> Bool {
+        let view = RootView()
+            .overlay(alignment: .topLeading) { TrafficLights().allowsHitTesting(false) }
+            .environment(store)
+            .environment(layout)
+            .environment(\.shellPeekOpen, peek)
+            .environment(\.renderingSnapshot, true)
+            .environment(\.colorScheme, .dark)
+            .frame(width: size.width, height: size.height)
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        host.layoutSubtreeIfNeeded()
+        // Let SwiftUI finish its first pass (and the demo's async bits) before drawing.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        try? png.write(to: file)
+        print("\(file.path)  \(Int(size.width))×\(Int(size.height)) pt")
+        return true
+    }
+
+    /// Stand-ins for the close / minimize / zoom buttons, at the hidden title bar's position.
+    private struct TrafficLights: View {
+        var body: some View {
+            HStack(spacing: 8) {
+                Circle().fill(Color(hex: 0xFF5F57))
+                Circle().fill(Color(hex: 0xFEBC2E))
+                Circle().fill(Color(hex: 0x28C840))
+            }
+            .frame(width: 12 * 3 + 16, height: 12)
+            .padding(.leading, 20)
+            .padding(.top, 18)
+        }
+    }
+}

@@ -1,0 +1,206 @@
+import AppKit
+import SwiftUI
+
+// The floating shell's chrome (`RootView`): the inset panel look, the sidebar's hover-peek, the resizable right panel and
+// the toolbar toggles. Hover and drag state live in these small views, never in `RootView`, so a hover or a drag tick
+// re-evaluates only the chrome and not the page between the panels.
+
+/// Forces the collapsed sidebar's hover-peek open (the `--render-floating-shell` render only; nothing to hover there).
+private struct ShellPeekOpenKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    var shellPeekOpen: Bool {
+        get { self[ShellPeekOpenKey.self] }
+        set { self[ShellPeekOpenKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// An inset panel floating over the window: rounded, a hairline edge, a soft shadow (deeper when it floats over
+    /// the page, as the peeked sidebar does).
+    func floatingPanel(overPage: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.radiusWindow, style: .continuous)
+        return self
+            .background(shape.fill(Theme.chrome))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Theme.edge))
+            .shadow(color: .black.opacity(overPage ? 0.5 : 0.28), radius: overPage ? 22 : 10, x: overPage ? 6 : 0, y: overPage ? 0 : 2)
+    }
+}
+
+/// A square chrome button for the shell: the sidebar and side chat toggles.
+struct ShellToggleButton: View {
+    var systemImage: String
+    var on: Bool
+    var help: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage).font(.system(size: 13))
+        }
+        .buttonStyle(QuietButtonStyle(fill: on ? Theme.ink3 : Theme.ink1, foreground: on ? Theme.textStrong : Theme.text,
+                                      horizontal: 7, vertical: 5))
+        .focusEffectDisabled()
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// The sidebar's toggle (in its top strip when docked, in the header row when collapsed).
+struct SidebarToggleButton: View {
+    @Environment(LayoutPrefs.self) private var layout
+    var body: some View {
+        ShellToggleButton(systemImage: "sidebar.left", on: !layout.sidebarCollapsed,
+                          help: layout.sidebarCollapsed ? "Show Sidebar (⌃⌘S)" : "Hide Sidebar (⌃⌘S)") { layout.toggleSidebar() }
+    }
+}
+
+/// The side chat's toggle, at the trailing end of the header row.
+struct SideChatToggleButton: View {
+    @Environment(LayoutPrefs.self) private var layout
+    var body: some View {
+        ShellToggleButton(systemImage: "text.bubble", on: layout.sideChatOpen,
+                          help: layout.sideChatOpen ? "Hide Side Chat (⌘\\)" : "Show Side Chat (⌘\\)") { layout.toggleSideChat() }
+    }
+}
+
+/// The header row's leading slot while the sidebar is collapsed: room for the traffic lights (it drags the window),
+/// then the sidebar toggle. Matches the headers' look (canvas, bottom hairline).
+struct CollapsedSidebarControls: View {
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            WindowDragArea().frame(width: Theme.trafficLightsWidth).frame(maxHeight: .infinity)
+            SidebarToggleButton().padding(.bottom, 7)
+        }
+        .padding(.trailing, 4)
+        .frame(height: Theme.tabStripHeight)
+        .background(Theme.canvas)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+}
+
+/// The header row's trailing slot: the side chat toggle, styled like the header it ends.
+struct SideChatHeaderSlot: View {
+    var body: some View {
+        SideChatToggleButton()
+            .padding(.trailing, 12)
+            .padding(.bottom, 7)
+            .frame(height: Theme.tabStripHeight, alignment: .bottom)
+            .background(Theme.canvas)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+}
+
+/// The collapsed sidebar's hover-peek: a thin hot zone on the window's leading edge (below the header row, so reaching
+/// for the traffic lights doesn't open it) slides the sidebar in as an overlay over the page — the page's frame never
+/// changes. Leaving the panel hides it after a short delay, so the move from the edge into the panel doesn't flicker.
+struct SidebarPeek: View {
+    @Environment(\.shellPeekOpen) private var forcedOpen
+    @State private var peeking = false
+    @State private var hide: Task<Void, Never>?
+
+    static let hideDelay: Duration = .milliseconds(280)
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+                .frame(width: Theme.peekHotZone)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .padding(.top, Theme.tabStripHeight)
+                .onHover { inside in inside ? show() : scheduleHide() }
+            if peeking || forcedOpen {
+                SidebarView()
+                    .frame(width: Theme.sidebarWidth)
+                    .frame(maxHeight: .infinity)
+                    .floatingPanel(overPage: true)
+                    .padding(Theme.panelInset)
+                    .onHover { inside in inside ? show() : scheduleHide() }
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .onDisappear { hide?.cancel() }
+    }
+
+    private func show() {
+        hide?.cancel()
+        hide = nil
+        guard !peeking else { return }
+        withAnimation(.easeOut(duration: 0.16)) { peeking = true }
+    }
+
+    private func scheduleHide() {
+        hide?.cancel()
+        hide = Task { @MainActor in
+            try? await Task.sleep(for: Self.hideDelay)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeIn(duration: 0.14)) { peeking = false }
+        }
+    }
+}
+
+/// The right panel: an inset floating panel hosting `content`, resizable from its leading edge within
+/// `LayoutPrefs.sideChatRange`. The width follows the drag locally and is written to `LayoutPrefs` once, when it ends.
+struct SideChatContainer<Content: View>: View {
+    @Environment(LayoutPrefs.self) private var layout
+    @State private var dragWidth: CGFloat?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let width = dragWidth ?? layout.sideChatWidth
+        content
+            .frame(width: width)
+            .frame(maxHeight: .infinity)
+            .floatingPanel()
+            .overlay(alignment: .leading) {
+                PanelResizeHandle(current: width, dragWidth: $dragWidth) { layout.sideChatWidth = $0 }
+                    .offset(x: -Theme.panelInset / 2 - 1)
+            }
+            .padding(Theme.panelInset)
+    }
+}
+
+/// The right panel's grab area on its leading edge (in the gap beside it): drag to resize, double-click to reset.
+/// A 2 pt accent line shows while hovered or dragged.
+struct PanelResizeHandle: View {
+    var current: CGFloat
+    @Binding var dragWidth: CGFloat?
+    var commit: (CGFloat) -> Void
+    @State private var dragStart: CGFloat?
+    @State private var hovering = false
+
+    var body: some View {
+        Color.clear
+            .frame(width: Theme.panelInset + 2)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .overlay {
+                Capsule().fill(Theme.ink5).frame(width: 2).padding(.vertical, 24)
+                    .opacity(hovering || dragStart != nil ? 1 : 0)
+            }
+            .onHover { inside in
+                guard inside != hovering else { return }
+                hovering = inside
+                if inside { NSCursor.resizeLeftRight.push() } else if dragStart == nil { NSCursor.pop() }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        let start = dragStart ?? current
+                        if dragStart == nil { dragStart = start }
+                        // Dragging left widens the panel.
+                        dragWidth = LayoutPrefs.clampWidth(start - value.translation.width)
+                    }
+                    .onEnded { _ in
+                        if let w = dragWidth { commit(w) }
+                        dragWidth = nil
+                        dragStart = nil
+                        if !hovering { NSCursor.pop() }
+                    }
+            )
+            .simultaneousGesture(TapGesture(count: 2).onEnded { commit(LayoutPrefs.defaultSideChatWidth) })
+            .help("Drag to resize · double-click to reset")
+    }
+}
