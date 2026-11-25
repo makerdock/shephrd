@@ -127,12 +127,33 @@ struct RichCopyButton: View {
 /// `ImageRenderer` can't draw an `NSScrollView`.
 struct RichHScroll<Content: View>: View {
     @Environment(\.renderingSnapshot) private var snapshot
+    @Environment(\.chatStyle) private var chatStyle
     @ViewBuilder var content: Content
 
+    /// The compact side chat: the content fades out at the trailing edge, so a table cut by the narrow panel reads as
+    /// "scrolls on" rather than broken. The regular chat is unchanged.
+    static var fadeWidth: CGFloat { 28 }
+
     var body: some View {
+        if chatStyle == .compact {
+            scroller.mask {
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: Self.fadeWidth)
+                }
+            }
+        } else {
+            scroller
+        }
+    }
+
+    @ViewBuilder private var scroller: some View {
         if snapshot {
+            // `minWidth: 0`: the frame takes the width it is offered, not the content's, so a table wider than the lane is
+            // clipped at the lane's edge instead of widening the whole transcript (it did in the 380 pt side chat).
             content.fixedSize(horizontal: true, vertical: false)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .clipped()
         } else {
             ScrollView(.horizontal, showsIndicators: true) { content }

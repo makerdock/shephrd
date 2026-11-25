@@ -23,6 +23,16 @@ enum ChatStyle: Hashable {
     var composerBottom: CGFloat { self == .compact ? 12 : 18 }
 }
 
+private struct ChatStyleKey: EnvironmentKey { static let defaultValue: ChatStyle = .regular }
+
+extension EnvironmentValues {
+    /// The chat's style, for what it draws inside (rich blocks): `ChatView` sets it on its transcript.
+    var chatStyle: ChatStyle {
+        get { self[ChatStyleKey.self] }
+        set { self[ChatStyleKey.self] = newValue }
+    }
+}
+
 /// Which visible chat loads and re-reads a pane's content. Two chats can show the same pane at once (the main page
 /// and the side panel); only the first one's `.task` talks to the server, so a second one doesn't double the polling.
 /// The second one waits (`waitForTurn`): when the owner goes away (its page closed, its tab switched), the pane is
@@ -293,6 +303,7 @@ struct ChatView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .environment(\.chatStyle, style)
         .task(id: paneId) {
             // Another visible chat of this pane (main page + side panel) already loads it: only one of them reads.
             let token = UUID()
