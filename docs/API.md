@@ -1362,7 +1362,7 @@ listener** on the Mac's LAN IPv4 address (en0's private address, or `SHEPHRD_LAN
 nothing if it isn't one), then `SHEPHRD_LAN_HOST`, then with `SHEPHRD_REMOTE=1` the 100.64.0.0/10 address on
 `tailscale0` (or a macOS `utun*`), then en0 / the first private address as above, and only when there is no private
 address at all, the Tailscale one. A Mac on Wi-Fi with Tailscale installed still binds en0. `SHEPHRD_REMOTE_HOSTNAMES`
-(comma-separated, e.g. the MagicDNS name) also pass the `Host` check; `LanStatus.remote` reports both.
+(comma-separated, e.g. the MagicDNS name) also pass the `Host` check; `LanStatus.remote` reports both. On Tailscale, a `phone` pairing link names the first `*.ts.net` name listed there instead of the IP: iOS App Transport Security refuses a self-signed certificate on a bare 100.x address (TLS error -1200), and the iPhone app only has an ATS exception for `ts.net`. So a Mac reached over Tailscale sets `SHEPHRD_REMOTE=1` and `SHEPHRD_REMOTE_HOSTNAMES=<name>.<tailnet>.ts.net`.
 
 **TLS.** The listener serves HTTPS with a self-signed RSA-2048 certificate made once with `openssl` from PATH
 (`<dataDir>/lan/{key,cert}.pem`, key 0600). The pairing link carries its SHA-256 (`fp`), and the phone accepts that

@@ -155,6 +155,12 @@ targets:
         UIBackgroundModes: [audio]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          # A Mac or box reached over Tailscale (MagicDNS `*.ts.net`) is not "local" to ATS, which would refuse its
+          # self-signed certificate before PinningDelegate runs. This lets the pin decide, exactly as on the LAN.
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
         # Only standard TLS (URLSession), which is exempt: TestFlight and App Store uploads skip the export-compliance question.
         ITSAppUsesNonExemptEncryption: false
         # The Mac's pairing QR code is a shephrd-mobile://pair?url=…&code=…&fp=… link: the camera opens the app with it.
