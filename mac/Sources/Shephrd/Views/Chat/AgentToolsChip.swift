@@ -17,9 +17,14 @@ struct AgentToolsSummary: Equatable {
     }
 
     var text: String {
-        var parts = ["\(mcps) MCP\(mcps == 1 ? "" : "s")", Fmt.plural(skills, "skill")]
+        var parts = [shortText]
         if warnings > 0 { parts.append("⚠ \(warnings)") }
         return parts.joined(separator: " · ")
+    }
+
+    /// "22 MCPs · 306 skills": the chip when the full text doesn't fit on one line (the warnings become an icon).
+    var shortText: String {
+        ["\(mcps) MCP\(mcps == 1 ? "" : "s")", Fmt.plural(skills, "skill")].joined(separator: " · ")
     }
 }
 
@@ -41,7 +46,7 @@ struct AgentToolsChip: View {
                 Button { open.toggle() } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "puzzlepiece.extension").font(.system(size: compact ? 13 : 11))
-                        if !compact { Text(summary.text).monospacedDigit() }
+                        if !compact { AgentToolsChipText(summary: summary) }
                     }
                     .foregroundStyle(summary.warnings > 0 ? Theme.warning : Theme.text)
                 }
@@ -62,6 +67,24 @@ struct AgentToolsChip: View {
 
     /// The Workspace agent's id on the capabilities routes (not its chat pane, `agent:<id>`).
     static func workspaceAgentPane(_ workspaceId: String) -> String { "workspace-agent:\(workspaceId)" }
+}
+
+/// The chip's counts on one line, never wrapped: "22 MCPs · 306 skills · ⚠ 10" when it fits, else "22 MCPs · 306 skills"
+/// with the warning as an icon (the full text stays in the chip's accessibility label). Regression: in the Workspace
+/// header the chip shared one row with everything else and its text wrapped onto three lines.
+struct AgentToolsChipText: View {
+    var summary: AgentToolsSummary
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(summary.text).fixedSize()
+            HStack(spacing: 5) {
+                Text(summary.shortText).lineLimit(1)
+                if summary.warnings > 0 { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)) }
+            }
+        }
+        .monospacedDigit()
+    }
 }
 
 /// What one agent has: its MCP servers with their status, its skills (hidden ones apart), and plugin errors.

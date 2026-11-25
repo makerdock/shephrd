@@ -53,69 +53,7 @@ struct WorkspaceAgentView: View {
     }
 }
 
-/// "capacitr-app  Workspace agent   [Playbook] [Standup] [Requests]" and "N sessions · M working · K need you · <agent status>".
-struct WorkspaceHeader: View {
-    @Environment(AppStore.self) private var store
-    var workspace: Workspace
-    var inVoice: Bool
-    /// The right column's show/hide toggle (nil: no toggle, e.g. off-screen renders).
-    var detail: DetailColumn? = nil
-    var total: CGFloat = 0
-    @State private var showRequests = false
-    /// The Standup popover is open: follows `AppStore.standupFor`, so the sidebar can open it too.
-    @State private var showStandup = false
-
-    var body: some View {
-        let sessions = store.projects(in: workspace)
-        let working = sessions.filter { $0.status == .working || $0.spawned.contains { $0.status == .working } }.count
-        let needs = store.attentionCount(workspace.id)
-        let agent = store.agentState(workspace.id)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                WorkspaceLogoView(workspace: workspace, size: 28)
-                Text(workspace.displayName).font(Theme.font(23, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
-                Pill(text: "Workspace agent", fill: Theme.ink3, color: Theme.textStrong, size: 12.5)
-                Spacer()
-                // The Workspace agent's MCP servers and skills (`AgentToolsChip.swift`).
-                AgentToolsChip(paneId: AgentToolsChip.workspaceAgentPane(workspace.id))
-                Button { store.showPlaybook = true } label: { Label("Playbook", systemImage: "book.closed") }
-                    .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 10, vertical: 5))
-                    .help("How this Workspace agent works (⇧⌘P)")
-                Button { store.standupFor = store.standupFor == workspace.id ? nil : workspace.id } label: { Label("Standup", systemImage: "text.badge.checkmark") }
-                    .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 10, vertical: 5))
-                    .help("This Workspace's standup: done, doing, needs you, next")
-                    .popover(isPresented: $showStandup, arrowEdge: .bottom) { WorkspaceStandupPopover(workspace: workspace) }
-                    .onChange(of: store.standupFor, initial: true) { showStandup = store.standupFor == workspace.id }
-                    .onChange(of: showStandup) {
-                        // Closed by a click outside or Esc: clear it, and give the composer its focus back.
-                        guard !showStandup, store.standupFor == workspace.id else { return }
-                        store.standupFor = nil
-                        store.requestComposerFocus(force: true)
-                    }
-                Button { showRequests.toggle() } label: { Label("Requests", systemImage: "list.bullet.rectangle") }
-                    .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 10, vertical: 5))
-                    .popover(isPresented: $showRequests, arrowEdge: .bottom) { RequestsPopover(workspace: workspace) }
-                    .onChange(of: showRequests) { if !showRequests { store.requestComposerFocus(force: true) } }
-                if let detail { DetailToggleButton(column: detail, total: total) }
-            }
-            HStack(spacing: 0) {
-                Text(inVoice ? "In a voice call · " : "")
-                Text("\(Fmt.plural(sessions.count, "session")) · \(working) working · ")
-                Button { store.focusNeedsYou += 1 } label: {
-                    Text("\(needs) need\(needs == 1 ? "s" : "") you").foregroundStyle(needs > 0 ? Theme.warning : Theme.text)
-                }
-                .buttonStyle(.plain)
-                .help("Show Needs you")
-                Text(" · ")
-                AgentStatusLabel(state: agent)
-            }
-            .font(Theme.font(14)).foregroundStyle(Theme.text)
-        }
-        .padding(.horizontal, 40)
-        .padding(.top, 28)
-        .padding(.bottom, 12)
-    }
-}
+// `WorkspaceHeader` (two lines: name and actions, then the badge, Agent tools chip and counts) is in WorkspaceHeader.swift.
 
 /// The headless agent's status in words, with a dot or spinner.
 struct AgentStatusLabel: View {

@@ -31,15 +31,4 @@ struct ProjectHeaderActions: View {
     private func openInHerdr() { store.focus(paneId: orchestrator.leadPaneId) }
 }
 
-/// Icon and title, or the icon alone when compact (the title stays the accessibility label).
-private struct ActionLabelStyle: LabelStyle {
-    var compact: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        if compact {
-            configuration.icon.font(.system(size: 13))
-        } else {
-            TitleAndIconLabelStyle().makeBody(configuration: configuration)
-        }
-    }
-}
+// `ActionLabelStyle` (icon alone when compact) lives in Components/ActionLabelStyle.swift, shared with the Workspace header.
