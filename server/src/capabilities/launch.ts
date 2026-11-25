@@ -49,11 +49,17 @@ const CODEX_KEY = /^[A-Za-z0-9_-]+$/;
  * The `mcp__…` prefix Claude gives a server's tools, which as a bare deny rule hides the whole server. Claude replaces
  * every character outside `[A-Za-z0-9_-]` with `_`; a plugin's server (`plugin:<plugin>:<server>` in the inventory) is
  * `mcp__plugin_<plugin>_<server>`.
+ * `<plugin>` must be the plugin's manifest name (the inventory's job, `inventory.ts` `pluginName`), not its
+ * `enabledPlugins` key: `vercel-plugin@vercel` exposes `mcp__plugin_vercel_vercel__*`.
+ * A claude.ai connector (`claude.ai <Name>`) additionally has runs of `_` collapsed and edge `_` trimmed, as Claude Code
+ * does for those names (`claude.ai Foo (beta)` → `mcp__claude_ai_Foo_beta`).
  */
 export function claudeMcpRule(name: string): string {
   const plugin = name.match(/^plugin:([^:]+):(.+)$/);
   const raw = plugin ? `plugin_${plugin[1]}_${plugin[2]}` : name;
-  return `mcp__${raw.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+  let normalized = raw.replace(/[^A-Za-z0-9_-]/g, '_');
+  if (name.startsWith('claude.ai ')) normalized = normalized.replace(/_+/g, '_').replace(/^_|_$/g, '');
+  return `mcp__${normalized}`;
 }
 
 /** Server names in a repo's `.mcp.json` (names only; nothing else is read out of it). Empty when there is none. */

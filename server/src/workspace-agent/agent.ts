@@ -17,6 +17,7 @@ import type {
   WorkspaceAgentState,
 } from '@shephrd/shared';
 import { capabilityInventory } from '../capabilities/inventory.ts';
+import { claudeMcpRule } from '../capabilities/launch.ts';
 import { getPolicy, resolve as resolvePolicy, type ResolvedCapabilities } from '../capabilities/policy.ts';
 import { setAgentCapabilities } from '../capabilities/status.ts';
 import type { Fleet } from '../fleet.ts';
@@ -213,7 +214,8 @@ export const workspaceAgentPaneId = (workspaceId: string) => `workspace-agent:${
  * every tool of that server.
  */
 export function mcpToolPrefix(name: string): string {
-  return `mcp__${name.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+  // One builder for both launch paths, so the Workspace agent and Sessions can't drift apart.
+  return claudeMcpRule(name);
 }
 
 /** Every skill name a Workspace agent's `init` listed since the server started (all discovered, filtered or not). */
