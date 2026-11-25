@@ -253,3 +253,14 @@ image URLs under `/api/ideas/:id/files/`, `preview?` the step's visual-proof ima
 `GraduateIdeaResult` (`idea`, `root`, `workspaceId`, `card`, `error`) for `GET`/`POST /api/ideas/:id/graduate`. Renaming: `RenameIdeaRequest` (`name`), `RenameIdeaResult` (`idea`, `previousName`, `tabsRenamed`, `tabError?`) and `IdeaNameSuggestion` (`name`, `source` `ai` | `heuristic`) for `POST /api/ideas/:id/rename` and `/suggest-name` (Swift: `mac/…/Models/IdeaRename.swift`). Archiving: `Idea.lastActivityAt?`, `Idea.archived?` (`IdeaArchive` `{at, reason}`, `IdeaArchiveReason`: `graduated` | `stale` | `manual`), `Idea.unarchivedAt?`, and `ArchiveIdeaRequest` (`archived`) for `POST /api/ideas/:id/archive`. `ServerEvent` gained `ideas` `{ideas: Idea[]}`. Swift mirrors:
 `mac/…/Models/Ideas.swift` (same names; `IdeaPaletteColor`, `IdeaGraduation` for the inline objects) and
 `ServerEvent.ideas` in `Wire.swift`, both compiled into `mobile/`. Tests: `mac/Tests/ShephrdTests/IdeaDecodingTests.swift`, `IdeaNotesTests.swift`, `IdeaArchiveTests.swift`.
+
+## system.ts
+
+The load guard (docs/API.md "Load guard", server `src/system/`), re-exported from `index.ts`: `LoadLevel` (`ok` |
+`busy` | `overloaded`), `MemoryPressure`, `ThermalState` (`ProcessInfo.thermalState` names), `LoadThresholds` (the
+policy's numbers; overridable in `<dataDir>/load-guard.json`), `PaneLoad` (heavy processes of one agent pane: `paneId`
+from `HERDR_PANE_ID`, `agent`, `cpu`, `rssBytes`, `processes`), `QueuedSpawn`, `SystemLoad` (`GET /api/system/load` and
+the SSE `load` event, added to `ShephrdEvent`), `LoadActionResult` (Pause all / Resume all) and `QueuedSpawnResult`
+(what `spawn_session` / `start_project` return while overloaded). `AttentionItem.kind` gains `system` (the guard's
+report-only cards, scope `"system"`). Swift mirror: `mac/…/Models/SystemLoad.swift` (lenient decoding; compiled into
+`mobile/` too), `ServerEvent.load` and `AttentionKind.system` in `Wire.swift`. Tests: `mac/Tests/ShephrdTests/SystemLoadDecodingTests.swift`.

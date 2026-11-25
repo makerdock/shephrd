@@ -1,0 +1,29 @@
+import type { Fleet } from '../fleet.ts';
+import { config } from '../config.ts';
+import { promptAgent } from '../herdr/client.ts';
+import { biggestRegenerable } from './disk.ts';
+import { LoadGuard } from './load-guard.ts';
+import { settingsReader } from './policy.ts';
+import { readThermal, sampleSystem } from './sample.ts';
+
+/**
+ * The one live `LoadGuard`, over the real Mac and herdr. Importing it starts nothing: `startLoadGuard(fleet)` (index.ts)
+ * gives it the fleet (agents, events) and starts sampling. Until then `admit()` starts everything at once.
+ */
+let fleetRef: Fleet | null = null;
+
+export const loadGuard = new LoadGuard({
+  sample: () => sampleSystem(config.dataDir),
+  thermal: readThermal,
+  prompt: promptAgent,
+  agents: () => (fleetRef?.snapshot?.agents ?? []).map((a) => ({ paneId: a.pane_id, name: a.name || a.agent, status: a.agent_status, cwd: a.cwd })),
+  regenerable: (cwds) => biggestRegenerable(cwds, config.dataDir),
+  emit: (ev) => void fleetRef?.emit('event', ev),
+  settings: settingsReader(),
+  now: Date.now,
+});
+
+export function startLoadGuard(fleet: Fleet) {
+  fleetRef = fleet;
+  loadGuard.start();
+}

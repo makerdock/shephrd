@@ -22,6 +22,7 @@ import { ideasHome } from './ideas/home.ts';
 import { ideasRouter } from './ideas/routes.ts';
 import { IdeaArchiver, fleetArchiveDeps, liveIdeaActivity } from './ideas/archive.ts';
 import { warmCheapModel } from './workspace-agent/cheap-model.ts';
+import { startLoadGuard } from './system/live.ts';
 
 const fleet = new Fleet();
 // No herdr server answering? Start one (detached, outlives this process), and again if it dies, at most every 5 min.
@@ -32,6 +33,8 @@ fleet.setMaxListeners(100);
 fleet.start();
 // Cloud Sessions: re-attach the bridge to every ☁︎ tab, and reap orphaned boxes (no-op without cloud Sessions).
 startCloud(fleet);
+// The load guard (system/): samples this Mac every 15 s, queues spawns and pauses heavy agents when it is overloaded.
+startLoadGuard(fleet);
 
 const app = express();
 app.disable('x-powered-by');

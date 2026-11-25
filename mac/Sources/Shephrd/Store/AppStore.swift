@@ -112,6 +112,11 @@ final class AppStore {
     var attentionSnoozed: [String: [AttentionItem]] = [:]
     /// Cards the server cleared by itself (merged PRs, ended requests), newest first, per Workspace (ClearedViews.swift).
     var attentionCleared: [String: [AttentionCleared]] = [:]
+    /// The load guard's reading (`GET /system/load`, then `load` events; `LoadStore.swift`). Nil until the first one.
+    var systemLoad: SystemLoad?
+    /// Pause all / Resume all is in flight.
+    var loadActionBusy = false
+    @ObservationIgnored var thermalObserver: NSObjectProtocol?
     /// Per Workspace: the id of the Needs-you item on top of the stack (kept by id when the list changes).
     var attentionCurrent: [String: String] = [:]
     /// Items dismissed here, hidden until the server's next list drops them.
@@ -310,6 +315,8 @@ final class AppStore {
             Task { await loadIdeas() }
             // And the idea cards (#90): they come as `attention` events for the "ideas" scope, only on a change.
             Task { await loadIdeaCards() }
+            // The load guard (`LoadStore.swift`): its reading and system cards, and this Mac's thermal state.
+            Task { await loadSystemLoad() }
         case .offline(let reason, _):
             connection = .offline(reason: reason)
         }
@@ -448,6 +455,8 @@ final class AppStore {
             // Now they do (#135): Settings → Agent tools and the chat-header chip (`AgentToolsChip.swift`) read this, and
             // the event replaces that agent's capabilities whole.
             agentCapabilities[caps.paneId] = caps
+        case .load(let l):
+            systemLoad = l
         case .unknown:
             break
         }

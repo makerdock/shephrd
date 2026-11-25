@@ -14,6 +14,7 @@ import SwiftUI
 /// `--render-notification-open <dir>` renders where clicking a Needs-you notification lands (demo fixtures).
 /// `--render-merge-confirm <dir>` renders the inline merge confirm on the Needs-you and PR cards, in each state (demo fixtures).
 /// `--render-outcome-cards <dir>` renders the Needs-you card for each Session outcome (pr, plan, ops, answer), then exits.
+/// `--render-load <dir>` renders the load guard's sidebar indicator, its popover and the system cards (fixtures), then exits.
 /// `--render-card-fixtures <dir>` renders the three wordy cards in `CardFixtures` (ops, PR, decision), then exits.
 /// `--render-card-media <media.json> <dir>` renders a PR card with a server-produced media list (`CardMediaSnapshot`), then exits.
 /// `--demo --card-media <media.json>` puts that media list on the demo PR card, to try the card's media live.
@@ -82,6 +83,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-command-palette"), i + 1 < args.count { CommandPaletteSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-standup"), i + 1 < args.count { WorkspaceStandupSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-outcome-cards"), i + 1 < args.count { OutcomeCardsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-load"), i + 1 < args.count { LoadSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-card-fixtures"), i + 1 < args.count { OutcomeCardsSnapshot.renderFixturesAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-card-media"), i + 2 < args.count { CardMediaSnapshot.renderAndExit(json: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-needs-you-narrow"), i + 1 < args.count { NeedsYouNarrowSnapshot.renderAndExit(to: args[i + 1]) }

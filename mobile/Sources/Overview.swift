@@ -35,6 +35,8 @@ struct OverviewPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 header
+                // The Mac overloaded or paused (the load guard): a banner, nothing when it is fine (LoadBanner.swift).
+                LoadBanner()
                 // Ideas, below the Overview as on the Mac's sidebar (IdeasList.swift).
                 IdeasEntryRow()
                 needsYou(groups)

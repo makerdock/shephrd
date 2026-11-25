@@ -112,6 +112,14 @@ enum FloatingShellSnapshot {
         shot("workspace-collapsed-side-chat.png", collapsed: true, chat: true)
         shot("overview-expanded.png", collapsed: false, chat: false, overview: true)
         shot("overview-collapsed.png", collapsed: true, chat: false, overview: true)
+        // #181's load guard: a busy Mac in the sidebar footer and its system cards ("This Mac") in the bar, both pages.
+        store.systemLoad = LoadSnapshot.fixture("busy", perCore: 0.9, thermal: "fair", freeGB: 31.5)
+        store.setAttention(LoadSnapshot.cards(), for: SystemCards.scope)
+        store.showOverview = false
+        store.select(tab: .workspaceAgent)
+        shot("workspace-system-cards.png", collapsed: false, chat: true)
+        shot("workspace-system-cards-collapsed.png", collapsed: true, chat: false)
+        shot("overview-system-cards.png", collapsed: false, chat: false, overview: true)
         defaults.removePersistentDomain(forName: suite)
         exit(ok ? 0 : 1)
     }

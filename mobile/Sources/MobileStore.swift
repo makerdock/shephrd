@@ -98,6 +98,9 @@ final class MobileStore {
     private(set) var slackSummary: SlackSummary?
     /// A Slack summary read or Refresh is in flight.
     private(set) var loadingSlackSummary = false
+    /// The Mac's load (the load guard, `GET /api/system/load` on every (re)connect, then the SSE `load` event): the
+    /// Overview's banner when it is overloaded or every agent is paused. Nil until read, or from an older Mac.
+    private(set) var systemLoad: SystemLoad?
     /// Every idea (Ideas.swift: `GET /api/ideas` on every (re)connect, then SSE `ideas` replaces the list); nil until read.
     private(set) var ideas: [Idea]?
     /// Why an idea's planning agent didn't start (`NewIdeaResult.agentError`, or a failed Start), by idea id.
@@ -248,6 +251,8 @@ final class MobileStore {
                     self?.loadAttention(s.workspaces.map(\.id))
                     // And the idea cards (#90): they arrive as `attention` events for the "ideas" scope.
                     Task { await self?.loadIdeaCards() }
+                    // And the Mac's load: `load` events only come when it changes.
+                    Task { await self?.loadSystemLoad() }
                     // And the ideas: `ideas` events only come when one changes.
                     Task { await self?.loadIdeas() }
                     // The Mac may have forgotten the token (a new pairing, a dead token): tell it again.
@@ -349,6 +354,8 @@ final class MobileStore {
             artifacts[a.workspaceId] = list.sorted { $0.updatedAt > $1.updatedAt }
         case .ideas(let list):
             if list != ideas { ideas = list }
+        case .load(let l):
+            if l != systemLoad { systemLoad = l }
         case .capabilities(let agent):
             // Only agents a chat has opened: the rest are read when their chip appears.
             if capabilities[agent.paneId] != nil, capabilities[agent.paneId] != agent { capabilities[agent.paneId] = agent }
@@ -400,6 +407,13 @@ final class MobileStore {
 
     /// One idea's open cards (the top of its `IdeaPage`).
     func ideaCards(for ideaId: String) -> [AttentionItem] { ideaCards.filter { $0.cardIdeaId == ideaId } }
+
+    func loadSystemLoad() async {
+        guard let client else { return }
+        // An older Mac has no load guard (404): no banner.
+        guard let l = try? await client.systemLoad(), isCurrent(client) else { return }
+        systemLoad = l
+    }
 
     func loadIdeaCards() async {
         guard let client else { return }

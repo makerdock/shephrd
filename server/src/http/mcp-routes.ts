@@ -6,6 +6,7 @@ import type { Interviews } from '../alignment/interview.ts';
 import type { Scheduler } from '../calendar/scheduler.ts';
 import { ScopeError, canRead, describeScope, findInScope, resolveCaller, type Caller } from '../hierarchy/scope.ts';
 import { startProject } from '../hierarchy/projects.ts';
+import { loadGuard } from '../system/live.ts';
 import { AlignmentError } from '../store/alignments.ts';
 import { MeetingError, createMeeting, readMeeting } from '../store/meetings.ts';
 import { PlanError, getPlan, readPlan, savePlan } from '../store/plans.ts';
@@ -94,8 +95,12 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       const { prompt, kind = 'claude', label } = req.body ?? {};
       if (typeof prompt !== 'string' || !prompt.trim()) throw new PlanError('prompt is required');
       if (!TAB_AGENT_KINDS.includes(kind)) throw new PlanError(`kind must be one of ${TAB_AGENT_KINDS.join(', ')}`);
-      const result = await startProject(c.workspace, kind as TabAgentKind, prompt.trim(), [], typeof label === 'string' ? label : undefined);
-      res.json(result);
+      const name = typeof label === 'string' ? label : undefined;
+      // Queued while the Mac is overloaded (system/load-guard.ts): `{queued: true, …}`, and a note in your pane once it starts.
+      const out = await loadGuard.admit({ kind: 'project', label: name ?? prompt.trim().slice(0, 48), workspaceId: c.workspace.id }, () => startProject(c.workspace, kind as TabAgentKind, prompt.trim(), [], name), (r, err) =>
+        void promptAgent(c.paneId, systemTurn('shephrd', err ? `The queued Project could not start once load dropped: ${err.message}` : `The queued Project started now that load dropped: ${JSON.stringify(r)}`)).catch(() => {}),
+      );
+      res.json(out.queued ? out : out.result);
     } catch (err) {
       fail(res, err);
     }

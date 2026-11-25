@@ -289,7 +289,7 @@ struct WorkspaceRow: View {
     }
 }
 
-/// "6 agents running / 1 project needs you".
+/// "6 agents running / 1 project needs you", coverage, and this Mac's load (`LoadIndicator`).
 struct FleetSummary: View {
     @Environment(AppStore.self) private var store
     var body: some View {
@@ -306,6 +306,8 @@ struct FleetSummary: View {
                 }
             }
             CoverageIndicator()
+            // This Mac's load (the server's load guard): CPU, thermal, disk; opens Pause all / Resume all.
+            LoadIndicator()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)

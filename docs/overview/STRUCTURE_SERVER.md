@@ -182,6 +182,25 @@ turn) instead of a Claude tab; the tab path (`hierarchy/workspace-agent.ts`) rem
 Verified end to end on a scratch repo: auto-start → request → spawned worktree Session → commit → automatic report →
 Close check caught unpushed commits → approval → worktree removed, ledger `done`, recall finds it.
 
+## Load guard (system/)
+
+Watches this Mac and throttles agents to it (docs/API.md "Load guard"). Nothing here kills a process or deletes a file.
+
+| File | Purpose |
+|---|---|
+| `system/sample.ts` | One cheap reading: `sampleSystem(diskPath)` (`os.loadavg`, `fs.statfs`, `sysctl kern.memorystatus_vm_pressure_level`, one `ps -axo pid=,pcpu=,rss=,comm=`, then `ps -ww -E` on at most 60 heavy candidates to read `HERDR_PANE_ID` and tell `node --test` from a server; `/tmp/shephrd-sim.lock` and its `owner`), `readThermal()` (`pmset -g therm`). Pure parsers for tests: `parsePs`, `parseEnvPs`, `heavyLabel`, `groupByPane` (per pane, heaviest first; `launchd_sim` counts booted simulators; idle < 1 % processes dropped), `pressureLevel`, `parseTherm`. `SIM_LOCK`. |
+| `system/policy.ts` | Pure: `DEFAULT_THRESHOLDS`, `readSettings` / `settingsReader` (`<dataDir>/load-guard.json`, re-read on mtime change; `enabled`, `SHEPHRD_LOAD_GUARD=0`), `classify(sample, t, 'enter' | 'exit')`, `step(state, sample, t, now)` (hysteresis: `riseSamples` up, `calmSamples` down to the exit level), `pickPause` (heaviest panes over `pauseMinCpu`, capped by `maxPaused`), and the exact message texts `PAUSE_TEXT`, `REDIRECT_TEXT`, `RESUME_TEXT`, `PAUSE_ALL_TEXT`. |
+| `system/load-guard.ts` | `LoadGuard(deps)`: `tick()` every `SAMPLE_MS` (15 s; overlapping ticks skipped) → policy step → on overloaded `throttle()` (pause the heaviest, redirect other working agents once per episode, via `deps.prompt` + `systemTurn('shephrd', …)`), on leaving it resume each paused/redirected pane; `admit(what, start, onStart)` (queue while overloaded or Pause all, `QueuedSpawnResult`; `drain()` starts one per sample); `pauseAll()` / `resumeAllManual()` (Resume all while overloaded sets an override until the level drops); `setAppThermal`; `snapshot()` → `SystemLoad`; `contextLine()` (the Workspace agent's `## Mac load` line); system cards `system:disk` / `system:simulators` (scope `SYSTEM_SCOPE`, `cards()`, `dismiss(id)` until the condition's fingerprint changes; `at` kept from first sight); emits `load` and `attention` (scope `system`) only on change. `GuardDeps` injects sample, thermal, prompt, agents, regenerable, emit, settings, now. |
+| `system/disk.ts` | `regenerableCandidates(home, dataDir, livePaneCwds)` (DerivedData, CoreSimulator devices/caches, SwiftPM cache, build folders of worktrees no live pane is in) and `biggestRegenerable` (`nice -n 20 du -sk`, 2 min cap; `parseDu`); `DISK_SCAN_EVERY_MS` (hourly, only while the disk card is up). |
+| `system/live.ts` | The one `loadGuard` over the real Mac and herdr (`promptAgent`, `fleet.snapshot.agents`, `fleet.emit('event')`). `startLoadGuard(fleet)` (index.ts) starts it; importing starts nothing, so tests that import `agent.ts` stay quiet. |
+| `system/routes.ts` | `systemRouter(guard)`, mounted before the Workspace agent router: `GET /system/load`, `POST /system/load/pause-all`, `/resume-all`, `POST /system/thermal`, `GET /attention/system`, and `POST /attention/dismiss` for `system:` ids (others fall through). |
+
+Admission hooks: `workspace-agent/agent.ts` `spawn_session` (local runner only) and `http/mcp-routes.ts` `POST /projects`
+(the herdr Workspace agent's `start_project`) go through `loadGuard.admit`; the app's own "Start project" does not.
+`turnContext` puts `loadGuard.contextLine()` first in `<shephrd-context>`. The phone's LAN allowlist has the two GETs
+only. Tests: `system/load-guard.test.ts` (policy and hysteresis, parsers, pause / redirect / resume with a stub herdr,
+admission queueing and draining, Pause all / Resume all, disk and simulator cards, the context line, app thermal).
+
 ## Cloud Sessions (cloud/)
 
 A Session can run in its own Instabox sandbox instead of a local worktree (`spawn_session {runner: 'cloud'}`). Plan and

@@ -5,6 +5,7 @@
 import type { AgentStatus, ChatMessage } from './index.ts';
 import type { Artifact } from './artifacts.ts';
 import type { SlackSummary } from './slack.ts';
+import type { SystemLoad } from './system.ts';
 
 /**
  * Where an agent sits in the hierarchy.
@@ -219,7 +220,9 @@ export type ShephrdEvent =
   /** The Overview's Slack summary changed (a refresh finished, or started: `summary.refreshing`). Replaces it whole. */
   | { type: 'slack-summary'; summary: SlackSummary }
   /** A Needs-you card appeared for the first time (server `notify/notifier.ts`): the Mac posts a notification for it. */
-  | { type: 'notify'; notification: AttentionNotification };
+  | { type: 'notify'; notification: AttentionNotification }
+  /** The load guard's reading changed (level, pauses, queue, or the numbers moved): replaces `GET /api/system/load` whole. */
+  | { type: 'load'; load: SystemLoad };
 
 // ---- Workspace agent (Claude Agent SDK, one per Workspace) ---------------------------
 
@@ -779,12 +782,14 @@ export interface ClosedSession {
  * One thing that needs you, newest first. `blocked` and `approval` items come from live state and go away by themselves;
  * `pr` and `done` items stay until you act or dismiss them. `plan`, `ops` and `answer` are a Session's delivered
  * non-PR outcome (`delivery`), keyed `outcome:<requestId>`, and stay until you decide on them (`POST /attention/outcome`).
+ * `system` cards come from the load guard (server/src/system/), scope `"system"` (`workspaceId` is `"system"`, id
+ * `system:disk` / `system:simulators`): report-only, they go away when the condition clears or you dismiss them.
  */
 export interface AttentionItem {
   /** Stable while the underlying thing is the same (dismissals key on it). */
   id: string;
   workspaceId: string;
-  kind: 'approval' | 'blocked' | 'pr' | 'done' | 'plan' | 'ops' | 'answer';
+  kind: 'approval' | 'blocked' | 'pr' | 'done' | 'plan' | 'ops' | 'answer' | 'system';
   title: string;
   summary: string;
   at: number;

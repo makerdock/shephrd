@@ -119,13 +119,15 @@ struct WorkspaceRightColumn: View {
     var body: some View {
         let _ = RenderProbe.hit("needsYouBar")
         VStack(alignment: .leading, spacing: 0) {
-            NeedsYouBarHeader(count: store.attentionItems(workspace.id).count)
+            NeedsYouBarHeader(count: store.attentionItems(workspace.id).count + store.systemCards.count)
                 .padding(.horizontal, 14)
                 .padding(.top, 16)
                 .padding(.bottom, 12)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
+                        // The load guard's cards (#181) concern every Workspace on this Mac: shown above this one's.
+                        SystemNeedsYouGroup()
                         NeedsYouView(workspace: workspace).id("needs-you")
                         // Projects, Sessions and closed ones as one nested todo list, Archived below (TodoListView.swift).
                         // #177: no longer here; the tab strip and ⌘K reach the Sessions.

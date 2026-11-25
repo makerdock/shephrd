@@ -1051,7 +1051,8 @@ struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
 
 enum AttentionKind: String, LenientEnum {
     /// `plan` / `ops` / `answer`: a Session's delivered non-PR outcome (`AttentionItem.delivery`).
-    case approval, blocked, pr, done, plan, ops, answer, unknown
+    /// `system`: the load guard's report-only cards (disk almost full, simulator hygiene), scope "system" (`SystemLoad.swift`).
+    case approval, blocked, pr, done, plan, ops, answer, system, unknown
     static let unknownCase = AttentionKind.unknown
 }
 
@@ -2270,10 +2271,12 @@ enum ServerEvent: Decodable, Sendable {
     case ideas([Idea])
     /// One agent's MCP servers or skills changed (`Capabilities.swift`, docs/API.md "Agent tools"): replace that agent's whole.
     case capabilities(AgentCapabilities)
+    /// The load guard's reading changed (`SystemLoad.swift`): replaces `AppStore.systemLoad` whole.
+    case load(SystemLoad)
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, cleared, request, artifact, standups, notification, ideas, summary }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, cleared, request, artifact, standups, notification, ideas, summary, load }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -2307,6 +2310,7 @@ enum ServerEvent: Decodable, Sendable {
         case "notify": self = .notify(try c.decode(AttentionNotification.self, forKey: .notification))
         case "ideas": self = .ideas(DecodeIssues.list(c, .ideas))
         case "capabilities": self = .capabilities(try c.decode(AgentCapabilities.self, forKey: .agent))
+        case "load": self = .load(try c.decode(SystemLoad.self, forKey: .load))
         default: self = .unknown(type)
         }
     }

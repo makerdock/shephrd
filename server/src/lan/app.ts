@@ -192,6 +192,10 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // fixed list, checked against the item's state; a note goes to that idea's own agent), and start the next item.
   // Nothing here reaches outside the idea's folder or another idea's agents.
   route('GET', '/api/attention/ideas'),
+  // The load guard (system/), read-only: how loaded the Mac is, and its report-only disk / simulator cards. Pause all
+  // and Resume all type into every agent, so they stay on the Mac (loopback) only.
+  route('GET', '/api/system/load'),
+  route('GET', '/api/attention/system'),
   route('POST', '/api/ideas/:id/answer'),
   route('POST', '/api/ideas/:id/pipeline'),
   // Renaming (ideas/rename.ts): the display name only (IDEA.md's title, the tab labels); never a folder. A suggestion

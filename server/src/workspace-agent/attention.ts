@@ -1304,7 +1304,7 @@ export class Attention {
         this.cardText.apply(item, { generate: item.kind !== 'blocked' && item.kind !== 'pr' && item.kind !== 'done' });
       }
 
-      const order = { approval: 0, blocked: 1, plan: 2, ops: 2, pr: 3, answer: 4, done: 5 } as const;
+      const order = { approval: 0, blocked: 1, plan: 2, ops: 2, pr: 3, answer: 4, done: 5, system: 6 } as const;
       const listed = items
         .filter((i) => !this.dismissed(i))
         .map((i) => retarget(i, targets))

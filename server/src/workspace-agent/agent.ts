@@ -52,6 +52,7 @@ import type { GateVerdict } from '../composio/gate.ts';
 import { IDEA_TOOL_HELP, newIdea } from '../ideas/agent.ts';
 import { GRADUATE_TOOL_HELP, graduateDeps, graduateIdea } from '../ideas/graduate.ts';
 import { JOT_IDEA_HELP, jotIdea } from '../ideas/notes.ts';
+import { loadGuard } from '../system/live.ts';
 
 /**
  * When to pick which harness for a Session (`spawn_session` `harness`). All four read the Session brief and outcome
@@ -655,7 +656,8 @@ export class WorkspaceAgent {
     // Only this Workspace's Sessions, and only PRs in its own repo (scope.ts): a tab can mention any PR.
     const sessions = ws.orchestrators.filter((o) => o.level === 'project' && o.workspaceId === ws.id);
     const repos = await workspaceRepos(ws.root);
-    const lines = [`<shephrd-context now="${new Date().toISOString()}">`, `## Sessions and Projects in ${ws.name} (${sessions.length})`];
+    // The Mac's load first (system/load-guard.ts): when it is overloaded, spawns queue and you should hold off.
+    const lines = [`<shephrd-context now="${new Date().toISOString()}">`, loadGuard.contextLine(), '', `## Sessions and Projects in ${ws.name} (${sessions.length})`];
     for (const o of sessions) {
       const plan = o.plan ? ` · plan ${o.plan.waves.flatMap((w) => w.todos).filter((t) => t.status === 'merged').length}/${o.plan.waves.flatMap((w) => w.todos).length}` : '';
       const kind = o.session ? `${o.session.kind ?? ''} session ${o.session.branch ?? '(primary checkout)'}${o.session.requestId ? ` · ${o.session.requestId}` : ''}`.trim() : 'tab';
@@ -745,7 +747,7 @@ export class WorkspaceAgent {
         }),
         tool(
           'spawn_session',
-          'Start a new Session for a new feature, bug, plan, ops task or question: a new herdr tab in this Workspace running Claude Code (or another harness) in its own git worktree on a `feat/…` or `fix/…` branch from origin\'s default branch, given your refined prompt and its `outcome`. In a repo with no commits it runs in the primary checkout instead (`worktree: false`). Returns its id, branch, outcome and request id.',
+          'Start a new Session for a new feature, bug, plan, ops task or question: a new herdr tab in this Workspace running Claude Code (or another harness) in its own git worktree on a `feat/…` or `fix/…` branch from origin\'s default branch, given your refined prompt and its `outcome`. In a repo with no commits it runs in the primary checkout instead (`worktree: false`). Returns its id, branch, outcome and request id. While the Mac is overloaded (the `## Mac load` line in your context) a local Session is not started: it returns `{queued: true, id, position, reason}` and starts by itself when load drops, with a [report] to you then; tell the user it is queued.',
           {
             title: z.string().describe('Short name for the Session tab, e.g. "Share links staging".'),
             kind: z.enum(['feature', 'bug']).describe('Your call: `bug` when something is broken or wrong, `feature` for new or changed behaviour. Sets the branch prefix (fix/ or feat/) and how the Session approaches it.'),
@@ -765,8 +767,13 @@ export class WorkspaceAgent {
               .describe('Where it runs. `local` (default): a git worktree on this Mac. `cloud`: its own Instabox sandbox box (Claude Code only; the repo needs a GitHub origin), shown as a ☁︎ tab; it delivers through a pushed branch and PR. Refused past the cloud caps (4 boxes, daily spend); then run it locally.'),
           },
           async (a) => {
-            const s = await spawnSession(this.ws(), a);
-            return text(JSON.stringify(s));
+            // A cloud box doesn't load this Mac. A local one waits in the load guard's queue while the Mac is overloaded
+            // (system/load-guard.ts): `{queued: true, …}` now, and a [report] here once it has started.
+            if (a.runner === 'cloud') return text(JSON.stringify(await spawnSession(this.ws(), a)));
+            const out = await loadGuard.admit({ kind: 'session', label: a.title, workspaceId: this.workspaceId }, () => spawnSession(this.ws(), a), (s, err) =>
+              this.report(err ? `Queued Session "${a.title}" could not start once load dropped: ${err.message}` : `Queued Session "${a.title}" started now that load dropped: ${JSON.stringify(s)}`),
+            );
+            return text(JSON.stringify(out.queued ? out : out.result));
           },
         ),
         tool(
