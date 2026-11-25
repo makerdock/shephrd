@@ -17,41 +17,13 @@ struct CommandPalette: View {
     /// `query` pre-fills the search field (`--render-command-palette`).
     init(query: String = "") { _query = State(initialValue: query) }
 
-    private enum Item: Identifiable {
-        case workspace(Workspace)
-        case project(Orchestrator, plan: ProjectPlan?, title: String, workspace: String)
-
-        var id: String {
-            switch self {
-            case .workspace(let ws): return "ws:\(ws.id)"
-            case .project(let o, _, _, _): return o.id
-            }
-        }
-    }
-
-    /// Workspaces first, then Projects; one flat list, so ↑/↓ cross from one section into the other.
-    private var items: (workspaces: [Item], projects: [Item]) {
-        let workspaces = store.paletteWorkspaces(query: query).map(Item.workspace)
-        let q = query.trimmingCharacters(in: .whitespaces)
-        let all: [(item: Item, score: Int)] = store.workspaces.flatMap { ws in
-            store.projects(in: ws).compactMap { o in
-                let plan = store.plan(for: o)
-                let title = plan?.title ?? o.displayName
-                // A Project matches on its own title, or (less strongly) on its Workspace's name.
-                let score = PaletteSearch.score(q, in: title) ?? PaletteSearch.score(q, in: ws.displayName).map { $0 / 2 }
-                return score.map { (Item.project(o, plan: plan, title: title, workspace: ws.displayName), $0) }
-            }
-        }
-        // Stable: equal scores keep the sidebar's order.
-        let projects = all.enumerated().sorted { a, b in
-            a.element.score != b.element.score ? a.element.score > b.element.score : a.offset < b.offset
-        }.map(\.element.item)
-        return (workspaces, projects)
-    }
+    /// This opening's rows, snapshotted from the store once and memoized per query (`CommandPaletteRows.swift`), so
+    /// neither a state update nor a re-render re-ranks them.
+    @State private var cache = PaletteRowsCache()
 
     var body: some View {
-        let sections = items
-        let list = sections.workspaces + sections.projects
+        let sections = cache.rows(for: query, in: store)
+        let list = sections.ids
         ZStack(alignment: .top) {
             Color.black.opacity(0.45)
                 .onTapGesture { store.showPalette = false }
@@ -66,7 +38,7 @@ struct CommandPalette: View {
                         TextField("", text: $query, prompt: Text(Self.prompt).foregroundStyle(Theme.textFaint))
                             .textFieldStyle(.plain).font(Theme.font(16)).foregroundStyle(Theme.textStrong)
                             .focused($focused)
-                            .onSubmit { open(list) }
+                            .onSubmit { open(sections) }
                             .onKeyPress(.upArrow) { move(-1, count: list.count) }
                             .onKeyPress(.downArrow) { move(1, count: list.count) }
                             .onKeyPress(.escape) { store.showPalette = false; return .handled }
@@ -84,7 +56,7 @@ struct CommandPalette: View {
                             // Keep the highlighted row in view as ↑/↓ move it.
                             .onChange(of: highlighted) {
                                 guard list.indices.contains(highlighted) else { return }
-                                proxy.scrollTo(list[highlighted].id)
+                                proxy.scrollTo(list[highlighted])
                             }
                     }
                     .frame(maxHeight: 400)
@@ -101,21 +73,21 @@ struct CommandPalette: View {
 
     private static let prompt = "Jump to Workspace or project…"
 
-    private func rows(_ sections: (workspaces: [Item], projects: [Item])) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private func rows(_ sections: PaletteIndex.Rows) -> some View {
+        LazyVStack(alignment: .leading, spacing: 2) {
             if !sections.workspaces.isEmpty {
                 header("Workspaces")
-                ForEach(Array(sections.workspaces.enumerated()), id: \.element.id) { i, item in
-                    row(item, index: i)
+                ForEach(Array(sections.workspaces.enumerated()), id: \.element.id) { i, row in
+                    workspaceRow(row, index: i)
                 }
             }
             if !sections.projects.isEmpty {
                 header("Projects")
-                ForEach(Array(sections.projects.enumerated()), id: \.element.id) { i, item in
-                    row(item, index: sections.workspaces.count + i)
+                ForEach(Array(sections.projects.enumerated()), id: \.element.id) { i, row in
+                    projectRow(row, index: sections.workspaces.count + i)
                 }
             }
-            if sections.workspaces.isEmpty && sections.projects.isEmpty {
+            if sections.isEmpty {
                 Text("No Workspace or project matches").font(Theme.font(13)).foregroundStyle(Theme.textFaint).padding(16)
             }
         }
@@ -128,42 +100,53 @@ struct CommandPalette: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func row(_ item: Item, index: Int) -> some View {
-        Button { run(item) } label: {
-            HStack(spacing: 12) {
-                switch item {
-                case .workspace(let ws):
-                    WorkspaceLogoView(workspace: ws, size: 16)
-                    Text(ws.displayName).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
-                    Spacer()
-                    workspaceTrailing(ws)
-                case .project(let o, let plan, let title, let workspace):
-                    ProjectMarkIcon(mark: .of(o, plan: plan))
-                    Text(title).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
-                    Text(workspace).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
-                    Spacer()
-                    Text(ProjectSummary.fraction(plan)).font(Theme.font(12.5)).foregroundStyle(Theme.text)
-                }
-            }
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(index == highlighted ? Theme.ink3 : .clear))
-            .contentShape(Rectangle())
+    /// A Workspace row selects it as the sidebar does.
+    private func workspaceRow(_ row: PaletteIndex.WorkspaceRow, index: Int) -> some View {
+        rowButton(id: row.id, index: index, action: { store.select(workspace: row.workspace.id) }) {
+            WorkspaceLogoView(workspace: row.workspace, size: 16)
+            Text(row.workspace.displayName).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+            Spacer()
+            workspaceTrailing(row)
+        }
+    }
+
+    /// A Project row jumps to its tab.
+    private func projectRow(_ row: PaletteIndex.ProjectRow, index: Int) -> some View {
+        rowButton(id: row.id, index: index, action: { store.jump(to: row.orchestrator.id) }) {
+            ProjectMarkIcon(mark: .of(row.orchestrator, plan: row.plan))
+            Text(row.title).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+            Text(row.workspace).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
+            Spacer()
+            Text(ProjectSummary.fraction(row.plan)).font(Theme.font(12.5)).foregroundStyle(Theme.text)
+        }
+    }
+
+    private func rowButton<Label: View>(id: String, index: Int, action: @escaping () -> Void,
+                                        @ViewBuilder label: () -> Label) -> some View {
+        Button {
+            store.showPalette = false
+            action()
+        } label: {
+            HStack(spacing: 12) { label() }
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(index == highlighted ? Theme.ink3 : .clear))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .id(item.id)
+        .id(id)
         .accessibilityAddTraits(index == highlighted ? .isSelected : [])
     }
 
     /// The current Workspace says so; the others show how many Projects they have, and Archived when they are.
-    @ViewBuilder private func workspaceTrailing(_ ws: Workspace) -> some View {
-        if ws.id == store.selectedWorkspace?.id {
+    @ViewBuilder private func workspaceTrailing(_ row: PaletteIndex.WorkspaceRow) -> some View {
+        if row.isCurrent {
             Text("Current").font(Theme.font(11, .medium)).foregroundStyle(Theme.textStrong)
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(Capsule().fill(Theme.ink4))
         } else {
-            let n = store.projects(in: ws).count
+            let n = row.projectCount
             HStack(spacing: 8) {
-                if store.isArchived(ws) {
+                if row.archived {
                     Text("Archived").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
                 }
                 Text(n == 1 ? "1 project" : "\(n) projects").font(Theme.font(12.5)).foregroundStyle(Theme.text)
@@ -177,17 +160,16 @@ struct CommandPalette: View {
         return .handled
     }
 
-    private func open(_ list: [Item]) {
-        guard !list.isEmpty else { return }
-        run(list[min(highlighted, list.count - 1)])
-    }
-
-    /// A Workspace row selects it as the sidebar does; a Project row jumps to its tab.
-    private func run(_ item: Item) {
+    /// Return opens the highlighted row: the Workspace or Project it stands for.
+    private func open(_ sections: PaletteIndex.Rows) {
+        let n = sections.workspaces.count + sections.projects.count
+        guard n > 0 else { return }
+        let i = min(highlighted, n - 1)
         store.showPalette = false
-        switch item {
-        case .workspace(let ws): store.select(workspace: ws.id)
-        case .project(let o, _, _, _): store.jump(to: o.id)
+        if i < sections.workspaces.count {
+            store.select(workspace: sections.workspaces[i].workspace.id)
+        } else {
+            store.jump(to: sections.projects[i - sections.workspaces.count].orchestrator.id)
         }
     }
 }
