@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { promisify } from 'node:util';
 import type { MemoryPressure, PaneLoad, ThermalState } from '@shephrd/shared';
+import { heavyGroups, type HeavyGroup } from './orphans.ts';
 
 const run = promisify(execFile);
 
@@ -11,11 +12,13 @@ const run = promisify(execFile);
  * - CPU: `os.loadavg()` / `os.availableParallelism()` (no process).
  * - Disk: `fs.statfs` on the data dir's volume (no process).
  * - Memory pressure: `sysctl -n kern.memorystatus_vm_pressure_level` (1 normal, 2 warn, 4 critical).
- * - Heavy processes: one `ps -axo pid=,pcpu=,rss=,comm=`, then `ps -ww -E -p <heavy pids>` (args + environment) for the
+ * - Heavy processes: one `ps -axo pid=,ppid=,pgid=,etime=,pcpu=,rss=,comm=`, then `ps -ww -E -p <heavy pids>` (args + environment) for the
  *   few heavy ones, to read the `HERDR_PANE_ID` each inherited from its agent's pane and tell `node --test` from a server.
  * - Thermal: `pmset -g therm`, at most once a minute (`THERMAL_EVERY_MS`); the Mac app's relayed
  *   `ProcessInfo.thermalState` wins while it is fresh (`POST /api/system/thermal`).
  * - Simulators: `launchd_sim` processes in the same `ps` (one per booted simulator), and `/tmp/shephrd-sim.lock`.
+ * - Orphan candidates (orphans.ts): heavy process groups, from the same rows' ppid / pgid / etime; the guard decides
+ *   which have no live pane.
  * Every step that fails reads as unknown (null / 0), never as an error.
  */
 
@@ -44,6 +47,7 @@ const HEAVY = new Set([
 ]);
 /** Interpreters that are heavy only when busy or running tests/builds (read from their args). */
 const MAYBE = new Set(['node', 'bun', 'deno', 'python3', 'Python']);
+export const INTERPRETERS: ReadonlySet<string> = MAYBE;
 const TEST_ARGS = /\s--test\b|\bvitest\b|\bjest\b|\bplaywright\b|\btsc\b|\bnext build\b|\bwebpack\b|\bpytest\b/;
 /** An interpreter at or over this %CPU counts as heavy even without test args. */
 const BUSY_INTERPRETER_CPU = 50;
@@ -53,16 +57,39 @@ export interface PsRow {
   cpu: number;
   rssBytes: number;
   name: string;
+  /** Parent pid (1 = launchd) and process group; -1 when the line had no such columns. */
+  ppid?: number;
+  pgid?: number;
+  /** Seconds since it started (`etime`); 0 when unread. */
+  elapsedSec?: number;
 }
 
-/** `ps -axo pid=,pcpu=,rss=,comm=` → rows (comm is a full path that may contain spaces; its basename is the name). */
+export const PS_COLUMNS = 'pid=,ppid=,pgid=,etime=,pcpu=,rss=,comm=';
+
+/** `ps` `etime` (`[[dd-]hh:]mm:ss`) → seconds; 0 when it doesn't parse. */
+export function parseEtime(s: string): number {
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(s.trim());
+  if (!m) return 0;
+  return Number(m[1] ?? 0) * 86400 + Number(m[2] ?? 0) * 3600 + Number(m[3]) * 60 + Number(m[4]);
+}
+
+/**
+ * `ps -axo pid=,ppid=,pgid=,etime=,pcpu=,rss=,comm=` → rows (comm is a full path that may contain spaces; its basename
+ * is the name). The older `pid=,pcpu=,rss=,comm=` shape still parses (no ppid / pgid / age).
+ */
 export function parsePs(out: string): PsRow[] {
   const rows: PsRow[] = [];
+  const name = (comm: string) => comm.slice(comm.lastIndexOf('/') + 1);
   for (const line of out.split('\n')) {
+    const full = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+([\d:-]+)\s+([\d.]+)\s+(\d+)\s+(.+)$/.exec(line);
+    if (full) {
+      const comm = full[7]!.trim();
+      rows.push({ pid: Number(full[1]), ppid: Number(full[2]), pgid: Number(full[3]), elapsedSec: parseEtime(full[4]!), cpu: Number(full[5]), rssBytes: Number(full[6]) * 1024, name: name(comm) });
+      continue;
+    }
     const m = /^\s*(\d+)\s+([\d.]+)\s+(\d+)\s+(.+)$/.exec(line);
     if (!m) continue;
-    const comm = m[4]!.trim();
-    rows.push({ pid: Number(m[1]), cpu: Number(m[2]), rssBytes: Number(m[3]) * 1024, name: comm.slice(comm.lastIndexOf('/') + 1) });
+    rows.push({ pid: Number(m[1]), cpu: Number(m[2]), rssBytes: Number(m[3]) * 1024, name: name(m[4]!.trim()) });
   }
   return rows;
 }
@@ -156,6 +183,8 @@ export interface RawSample {
   simulators: number;
   lockHeld: boolean;
   lockOwner: string | null;
+  /** Heavy process groups (orphans.ts `heavyGroups`): the guard picks the orphaned ones. Absent = none. */
+  groups?: HeavyGroup[];
 }
 
 async function quiet(cmd: string, args: string[], timeout = 5000): Promise<string> {
@@ -178,12 +207,13 @@ export async function sampleSystem(diskPath: string, now = Date.now()): Promise<
     // Unknown: 0 never trips the disk thresholds (classify skips 0).
   }
   const memory = pressureLevel(await quiet('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level']));
-  const rows = parsePs(await quiet('ps', ['-axo', 'pid=,pcpu=,rss=,comm=']));
+  const rows = parsePs(await quiet('ps', ['-axo', PS_COLUMNS]));
   const cand = candidates(rows)
     .sort((a, b) => b.cpu - a.cpu)
     .slice(0, 60);
   const env = cand.length ? parseEnvPs(await quiet('ps', ['-ww', '-E', '-p', cand.map((r) => r.pid).join(','), '-o', 'pid=,command='])) : new Map<number, string>();
   const { panes, simulators } = groupByPane(cand, env);
+  const groups = heavyGroups(rows, cand, env, process.pid);
   let lockHeld = false;
   let lockOwner: string | null = null;
   try {
@@ -192,7 +222,7 @@ export async function sampleSystem(diskPath: string, now = Date.now()): Promise<
   } catch {
     // No lock, or a lock without an owner file.
   }
-  return { at: now, load1, load5, cores, memory, disk, panes, simulators, lockHeld, lockOwner };
+  return { at: now, load1, load5, cores, memory, disk, panes, simulators, lockHeld, lockOwner, groups };
 }
 
 export async function readThermal(): Promise<{ state: ThermalState | null; speedLimit: number | null }> {

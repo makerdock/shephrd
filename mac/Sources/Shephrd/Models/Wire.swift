@@ -1051,7 +1051,8 @@ struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
 
 enum AttentionKind: String, LenientEnum {
     /// `plan` / `ops` / `answer`: a Session's delivered non-PR outcome (`AttentionItem.delivery`).
-    /// `system`: the load guard's report-only cards (disk almost full, simulator hygiene), scope "system" (`SystemLoad.swift`).
+    /// `system`: the load guard's cards (disk almost full, simulator hygiene, orphaned heavy work with Stop), scope "system"
+    /// (`SystemLoad.swift`).
     case approval, blocked, pr, done, plan, ops, answer, system, unknown
     static let unknownCase = AttentionKind.unknown
 }
@@ -1364,8 +1365,8 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     /// "checks failing", "merged", "closed"), shown as a muted chip in place of the button (server merge-gate.ts).
     var mergeBlocker: String?
     @DefaultEmpty var options: [PromptOption] = []
-    /// `answer`, `merge`, `open`, `close`, `dismiss`, and the outcome decisions `approve`, `request-changes`, `done`,
-    /// `retry`, `acknowledge`.
+    /// `answer`, `merge`, `open`, `close`, `dismiss`, `stop` (an orphan system card), and the outcome decisions
+    /// `approve`, `request-changes`, `done`, `retry`, `acknowledge`.
     @DefaultEmpty var actions: [String] = []
     /// `plan` / `ops` / `answer`: what the Session delivered.
     var delivery: OutcomeDelivery?
@@ -1397,6 +1398,8 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     /// Lead or Worker (`blocked:<pane>:<prompt id>`) or an idea's agent (`stuck:<ideaId>:<prompt id>`). Answered with
     /// `POST /api/screen-prompts/:id/answer`.
     var screenPrompt: ScreenPrompt? = nil
+    /// A `system:orphan:<pgid>` card's process group: its `stop` action (`POST /api/system/orphans/stop`) signals it.
+    var orphan: OrphanProcess? = nil
 
     /// The card's two short lines: `headline`, else the summary's first sentence (≤ 140 chars).
     var cardHeadline: String {

@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentStatus, AttentionItem, QueuedSpawn, QueuedSpawnResult, ShephrdEvent, SystemLoad, ThermalState } from '@shephrd/shared';
+import type { AgentStatus, AttentionItem, OrphanProcess, OrphanStopResult, QueuedSpawn, QueuedSpawnResult, ShephrdEvent, SystemLoad, ThermalState } from '@shephrd/shared';
 import { systemTurn } from '../transcripts/notice.ts';
 import type { Regenerable } from './disk.ts';
 import { DISK_SCAN_EVERY_MS } from './disk.ts';
 import { initialPolicy, PAUSE_ALL_TEXT, PAUSE_TEXT, pickPause, REDIRECT_TEXT, RESUME_TEXT, step, type GuardSettings, type PolicyState } from './policy.ts';
+import { duration, findOrphans, type OrphanProcs, type ProcDetails } from './orphans.ts';
 import { SIM_LOCK, type RawSample } from './sample.ts';
 
 /**
@@ -21,6 +22,9 @@ import { SIM_LOCK, type RawSample } from './sample.ts';
  * - **Cards** (scope `"system"`, report-only): `system:disk` under `diskCardBytes` free, naming the biggest
  *   regenerable folders (disk.ts); `system:simulators` for more than `maxSimulators` booted or one running with no
  *   `/tmp/shephrd-sim.lock` holder. Dismissed cards stay away until their condition changes.
+ * - **Orphans** (orphans.ts): heavy process groups no live pane owns (its pane is gone, or launchd is its parent), after
+ *   `orphanMinAgeSec`: a `system:orphan:<pgid>` card each, with **Stop** (`stopOrphan`: SIGTERM to that group, after the
+ *   user clicks it and only if the top pid still has the same start time). The guard never stops anything by itself.
  * - `settings.enabled` false: it only watches and reports (no messages, no queueing).
  *
  * Everything live is injected (`GuardDeps`), so tests drive it with fake samples and a stub herdr.
@@ -51,6 +55,9 @@ export interface GuardDeps {
   emit(ev: ShephrdEvent): void;
   settings(): GuardSettings;
   now(): number;
+  /** Process details and the one signal Stop sends (orphans.ts `liveProcs`). Absent: orphans show without a cwd and
+   * Stop is refused. */
+  procs?: OrphanProcs;
 }
 
 interface Entry extends QueuedSpawn {
@@ -82,6 +89,9 @@ export class LoadGuard {
   private cardsNow: AttentionItem[] = [];
   /** When each card first appeared: its `at`, kept while it stays up. */
   private seen = new Map<string, number>();
+  private orphans: OrphanProcess[] = [];
+  /** Details per orphan top pid, kept while it stays an orphan (re-read when the pid looks younger: reused). */
+  private details = new Map<number, ProcDetails & { elapsedSec: number }>();
 
   constructor(deps: GuardDeps) {
     this.deps = deps;
@@ -125,6 +135,7 @@ export class LoadGuard {
         else if (prev === 'overloaded' && changed && !this.manual) await this.resumeAll(false);
         await this.drain();
       }
+      await this.refreshOrphans(s);
       await this.refreshCards();
       this.publish();
     } catch (err) {
@@ -286,6 +297,7 @@ export class LoadGuard {
       paused: [...this.paused],
       manualPause: this.manual,
       queue: this.queue.map(({ id, kind, label, workspaceId, queuedAt }) => ({ id, kind, label, workspaceId, queuedAt })),
+      orphans: this.orphans,
       warnings: this.warnings(),
       thresholds,
     };
@@ -299,6 +311,7 @@ export class LoadGuard {
     if (s.simulators > t.maxSimulators) w.push(`${s.simulators} iOS simulators are booted (the rule is ${t.maxSimulators})`);
     if (s.simulators > 0 && !s.lockHeld) w.push(`${s.simulators === 1 ? 'a simulator is' : 'simulators are'} running with no ${SIM_LOCK} holder`);
     if (s.disk.freeBytes > 0 && s.disk.freeBytes < t.diskCardBytes) w.push(`disk almost full: ${gb(s.disk.freeBytes)} free`);
+    for (const o of this.orphans) w.push(`orphaned heavy work (no live agent pane; only the user can stop it, from its card): ${orphanLine(o)} · ${o.cpu} % CPU`);
     return w;
   }
 
@@ -316,6 +329,69 @@ export class LoadGuard {
     this.cardsKey = this.cardsNow.map((x) => `${x.id}|${x.summary}`).join('\n');
     this.deps.emit({ type: 'attention', workspaceId: SYSTEM_SCOPE, items: this.cardsNow });
     return true;
+  }
+
+  /** Which heavy groups no live pane owns, with their command and cwd (read once per orphan). */
+  private async refreshOrphans(s: RawSample) {
+    const t = this.deps.settings().thresholds;
+    const agents = this.deps.agents();
+    const found = findOrphans(s.groups ?? [], agents.length ? new Set(agents.map((a) => a.paneId)) : null, t);
+    const tops = new Set(found.map((f) => f.group.pid));
+    for (const pid of this.details.keys()) if (!tops.has(pid)) this.details.delete(pid);
+    const missing = found.filter((f) => {
+      const d = this.details.get(f.group.pid);
+      return !d || f.group.elapsedSec < d.elapsedSec;
+    });
+    if (missing.length && this.deps.procs) {
+      const got = await this.deps.procs.describe(missing.map((f) => f.group.pid)).catch(() => new Map<number, ProcDetails>());
+      for (const f of missing) {
+        const d = got.get(f.group.pid);
+        if (d) this.details.set(f.group.pid, { ...d, elapsedSec: f.group.elapsedSec });
+      }
+    }
+    this.orphans = found.map(({ group: g, why }) => {
+      const d = this.details.get(g.pid);
+      return { pgid: g.pgid, pid: g.pid, ppid: g.ppid, label: g.label, command: d?.command || g.label, cwd: d?.cwd ?? null, elapsedSec: g.elapsedSec, startedAt: d?.startedAt ?? null, cpu: g.cpu, rssBytes: g.rssBytes, processes: g.processes, paneId: why === 'pane-gone' ? (g.paneIds[0] ?? null) : null, why };
+    });
+  }
+
+  /**
+   * The orphan card's Stop: SIGTERM to that process group, only when it is still an orphan and its top pid still has
+   * the start time the card showed (a reused pid is never signalled). When the group is the server's own, only the top
+   * pid is signalled. Nothing calls this but the user's click (`POST /system/orphans/stop`).
+   */
+  async stopOrphan(pgid: number): Promise<OrphanStopResult> {
+    const fail = (error: string): OrphanStopResult => ({ ok: false, pgid, signalled: null, error, load: this.snapshot() });
+    const o = this.orphans.find((x) => x.pgid === pgid);
+    if (!o) return fail('no orphaned work with that process group (it may have exited)');
+    const procs = this.deps.procs;
+    if (!procs) return fail('stopping processes is not available here');
+    if (pgid <= 1) return fail('refusing to signal that process group');
+    const now = await procs.identity(o.pid).catch(() => null);
+    if (!now) return this.dropOrphan(pgid, fail('it already exited'));
+    if (now.pgid !== pgid || (o.startedAt && now.startedAt !== o.startedAt)) return fail('that pid now belongs to another process; nothing was stopped');
+    const self = await procs.selfPgid().catch(() => null);
+    const group = self !== pgid;
+    try {
+      procs.signal(group ? -pgid : o.pid);
+    } catch (err) {
+      return fail(`could not signal it: ${(err as Error).message}`);
+    }
+    console.log(`[load] stopped orphaned ${o.label} (pgid ${pgid}, pid ${o.pid}) at the user's request`);
+    return this.dropOrphan(pgid, { ok: true, pgid, signalled: group ? 'group' : 'process', error: null, load: this.snapshot() });
+  }
+
+  /** Take an orphan off the list and its card off Needs you now (the next sample brings it back if it is still there). */
+  private dropOrphan(pgid: number, r: OrphanStopResult): OrphanStopResult {
+    this.orphans = this.orphans.filter((x) => x.pgid !== pgid);
+    const id = `system:orphan:${pgid}`;
+    if (this.cardsNow.some((c) => c.id === id)) {
+      this.cardsNow = this.cardsNow.filter((c) => c.id !== id);
+      this.cardsKey = this.cardsNow.map((x) => `${x.id}|${x.summary}`).join('\n');
+      this.deps.emit({ type: 'attention', workspaceId: SYSTEM_SCOPE, items: this.cardsNow });
+    }
+    this.publish();
+    return { ...r, load: this.snapshot() };
   }
 
   private async refreshCards() {
@@ -357,6 +433,13 @@ export class LoadGuard {
       const why = [many ? `${s.simulators} simulators are booted (the rule is ${t.maxSimulators})` : null, unlocked ? `nobody holds ${SIM_LOCK}` : null].filter(Boolean).join(', and ');
       cards.push(card('system:simulators', many ? `${s.simulators} iOS simulators are running` : 'A simulator is running without the lock', `${capital(why)}. Each booted simulator costs a few GB of memory and steady CPU. Shut down the ones no agent is using (\`xcrun simctl shutdown <udid>\`); Shephrd only reports this.`, now, `${capital(why)}. Shut down the ones nobody is using.`, `${s.simulators}:${s.lockHeld}`));
     }
+    for (const o of this.orphans) {
+      const c = card(`system:orphan:${o.pgid}`, `Orphaned heavy work: ${o.label} · running ${duration(o.elapsedSec)}`, `Orphaned heavy work: ${orphanLine(o)}. ${o.why === 'pane-gone' ? `It was started from agent pane ${o.paneId}, which is gone` : 'Its parent is launchd: the shell or agent that started it has exited'}, so no agent can be asked to pause it (pid ${o.pid}, process group ${o.pgid}; its live CPU is in the load details). Stop sends SIGTERM to that process group; Shephrd never stops anything on its own.`, now, `A ${o.label} run has gone ${duration(o.elapsedSec)} at ${o.cpu} % CPU with no agent to pause it. Stop it if nobody needs it.`, `${o.pid}:${o.startedAt ?? ''}`);
+      // The summary leaves CPU out: it changes every sample, and a changed summary re-sends the cards.
+      c.actions = ['stop', 'dismiss'];
+      c.orphan = o;
+      cards.push(c);
+    }
     for (const c of cards) {
       if (!this.seen.has(c.id)) this.seen.set(c.id, now);
       c.at = this.seen.get(c.id)!;
@@ -377,7 +460,7 @@ export class LoadGuard {
   /** Emits `load` when something you would see changed (level, pauses, queue, rounded numbers). */
   private publish() {
     const l = this.snapshot();
-    const key = JSON.stringify([l.level, l.reasons, l.cpu.perCore.toFixed(1), l.memory, l.thermal.state, Math.round(l.disk.freeBytes / 1e8), l.paused, l.manualPause, l.queue.map((q) => q.id), l.warnings, l.panes.map((p) => [p.paneId, Math.round(p.cpu / 25)])]);
+    const key = JSON.stringify([l.level, l.reasons, l.cpu.perCore.toFixed(1), l.memory, l.thermal.state, Math.round(l.disk.freeBytes / 1e8), l.paused, l.manualPause, l.queue.map((q) => q.id), l.warnings.map((w) => w.replace(/ · \d+ % CPU$/, '')), l.orphans.map((o) => o.pgid), l.panes.map((p) => [p.paneId, Math.round(p.cpu / 25)])]);
     if (key === this.loadKey) return;
     this.loadKey = key;
     this.deps.emit({ type: 'load', load: l });
@@ -392,6 +475,8 @@ function card(id: string, title: string, summary: string, at: number, headline: 
 }
 const fingerprintOf = (c: AttentionItem) => FP.get(c) ?? c.title;
 
+/** "node --test src/**\/*.test.ts · running 22 h · ~/…/headcopy/server". */
+const orphanLine = (o: OrphanProcess) => `${o.command} · running ${duration(o.elapsedSec)}${o.cwd ? ` · ${tilde(o.cwd)}` : ''}`;
 const round = (n: number) => Math.round(n * 100) / 100;
 const gb = (b: number) => `${(b / 1024 ** 3).toFixed(1)} GB`;
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

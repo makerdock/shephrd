@@ -67,9 +67,11 @@ struct SystemLoad: Codable, Hashable, Sendable {
     var manualPause: Bool = false
     var queue: [QueuedSpawn] = []
     var warnings: [String] = []
+    /// Heavy work no live agent pane owns (each also has a `system:orphan:<pgid>` card with Stop).
+    var orphans: [OrphanProcess] = []
 
     enum CodingKeys: String, CodingKey {
-        case level, reasons, at, since, cpu, memory, thermal, disk, panes, simulators, paused, manualPause, queue, warnings
+        case level, reasons, at, since, cpu, memory, thermal, disk, panes, simulators, paused, manualPause, queue, warnings, orphans
     }
 
     init(level: LoadLevel) { self.level = level }
@@ -90,6 +92,7 @@ struct SystemLoad: Codable, Hashable, Sendable {
         manualPause = try c.decodeIfPresent(Bool.self, forKey: .manualPause) ?? false
         queue = (try? c.decodeIfPresent(DefaultEmpty<QueuedSpawn>.self, forKey: .queue))?.wrappedValue ?? []
         warnings = (try? c.decodeIfPresent(DefaultEmpty<String>.self, forKey: .warnings))?.wrappedValue ?? []
+        orphans = (try? c.decodeIfPresent(DefaultEmpty<OrphanProcess>.self, forKey: .orphans))?.wrappedValue ?? []
     }
 
     /// "4.0×" — the 1-minute load per core.
@@ -125,6 +128,74 @@ struct PaneLoad: Codable, Hashable, Sendable, Identifiable {
             .map { $0.value > 1 ? "\($0.key) ×\($0.value)" : $0.key }
             .joined(separator: ", ")
     }
+}
+
+/// Orphaned heavy work (server system/orphans.ts): a process group of builds or test runs whose agent pane is gone,
+/// or that has no pane and launchd as its parent, running for a long time. Only the card's Stop ever signals it.
+struct OrphanProcess: Codable, Hashable, Sendable, Identifiable {
+    var pgid: Int
+    var pid: Int = 0
+    var ppid: Int = 0
+    /// `node --test`, `swift-frontend`, `xcodebuild`…
+    var label: String = ""
+    /// The top process's command line (no environment).
+    var command: String = ""
+    var cwd: String?
+    var elapsedSec: Double = 0
+    /// Its `ps lstart`; the server checks it again before Stop so a reused pid is never signalled.
+    var startedAt: String?
+    var cpu: Double = 0
+    var rssBytes: Double = 0
+    var processes: Int = 0
+    var paneId: String?
+    /// `pane-gone` or `launchd`.
+    var why: String = ""
+
+    var id: Int { pgid }
+
+    enum CodingKeys: String, CodingKey {
+        case pgid, pid, ppid, label, command, cwd, elapsedSec, startedAt, cpu, rssBytes, processes, paneId, why
+    }
+
+    init(pgid: Int, pid: Int, label: String, command: String, cwd: String?, elapsedSec: Double, cpu: Double, processes: Int, paneId: String?, why: String) {
+        self.pgid = pgid
+        self.pid = pid
+        self.ppid = 1
+        self.label = label
+        self.command = command
+        self.cwd = cwd
+        self.elapsedSec = elapsedSec
+        self.cpu = cpu
+        self.processes = processes
+        self.paneId = paneId
+        self.why = why
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pgid = try c.decode(Int.self, forKey: .pgid)
+        pid = (try? c.decodeIfPresent(Int.self, forKey: .pid)) ?? 0
+        ppid = (try? c.decodeIfPresent(Int.self, forKey: .ppid)) ?? 0
+        label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
+        command = (try? c.decodeIfPresent(String.self, forKey: .command)) ?? ""
+        cwd = try? c.decodeIfPresent(String.self, forKey: .cwd)
+        elapsedSec = (try? c.decodeIfPresent(Double.self, forKey: .elapsedSec)) ?? 0
+        startedAt = try? c.decodeIfPresent(String.self, forKey: .startedAt)
+        cpu = (try? c.decodeIfPresent(Double.self, forKey: .cpu)) ?? 0
+        rssBytes = (try? c.decodeIfPresent(Double.self, forKey: .rssBytes)) ?? 0
+        processes = (try? c.decodeIfPresent(Int.self, forKey: .processes)) ?? 0
+        paneId = try? c.decodeIfPresent(String.self, forKey: .paneId)
+        why = (try? c.decodeIfPresent(String.self, forKey: .why)) ?? ""
+    }
+}
+
+/// `POST /api/system/orphans/stop {pgid}` (200 when signalled, 409 with `error` when refused).
+struct OrphanStopResult: Codable, Sendable {
+    var ok: Bool
+    var pgid: Int
+    /// `group` (SIGTERM to the process group) or `process` (only the top pid).
+    var signalled: String?
+    var error: String?
 }
 
 /// A Session or Project launch the guard is holding back.

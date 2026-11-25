@@ -8,6 +8,9 @@ import SwiftUI
 /// - `load-details.png`: the popover while overloaded: why, the stats, the heaviest agents, the queue, the warnings,
 ///   Pause all / Resume all.
 /// - `card-disk.png`, `card-simulators.png`: the report-only system cards as Needs you shows them.
+/// - `orphan-before.png`: the 22 h orphaned `node --test` as the guard showed it before orphans were flagged (480 % CPU
+///   under a pane that is gone, nothing to act on); `orphan-after.png`: its `system:orphan:<pgid>` card with Stop, and
+///   `orphan-after-details.png` the popover's warning line.
 @MainActor
 enum LoadSnapshot {
     static let t0 = Date().timeIntervalSince1970 * 1000
@@ -39,6 +42,32 @@ enum LoadSnapshot {
             FileHandle.standardError.write(Data("render-load: fixture didn't decode: \(error)\n".utf8))
             exit(1)
         }
+    }
+
+    /// The incident: load 67 on 12 cores, a full `node --test` run orphaned in a closed Session's scratch copy for 22 h.
+    static func orphanFixture(flagged: Bool) -> SystemLoad {
+        var l = fixture("overloaded", perCore: 5.6, thermal: "fair", freeGB: 25.6)
+        l.cpu.load1 = 67.2
+        l.panes = [PaneLoad(paneId: "w7:gone", agent: nil, cpu: 480, rssBytes: 1_200_000_000, processes: ["node --test": 4])]
+        l.reasons = ["load 5.6×/core"]
+        if flagged {
+            l.orphans = [orphan]
+            l.warnings = ["orphaned heavy work (no live agent pane; only the user can stop it, from its card): node --test src/**/*.test.ts · running 22 h · ~/…/fix-pr-card-images-show-no-longer-available-18eb/…/scratchpad/headcopy/server · 480 % CPU"]
+        }
+        return l
+    }
+
+    static let orphan = OrphanProcess(pgid: 81234, pid: 81240, label: "node --test", command: "node --test src/**/*.test.ts",
+                                      cwd: "~/…/fix-pr-card-images-show-no-longer-available-18eb/…/scratchpad/headcopy/server",
+                                      elapsedSec: 22 * 3600 + 340, cpu: 480, processes: 4, paneId: "w7:gone", why: "pane-gone")
+
+    static func orphanCard() -> AttentionItem {
+        var c = AttentionItem(id: "system:orphan:81234", workspaceId: SystemCards.scope, kind: .system, title: "Orphaned heavy work: node --test · running 22 h",
+                              summary: "Orphaned heavy work: node --test src/**/*.test.ts · running 22 h · ~/…/fix-pr-card-images-show-no-longer-available-18eb/…/scratchpad/headcopy/server. It was started from agent pane w7:gone, which is gone, so no agent can be asked to pause it (pid 81240, process group 81234; its live CPU is in the load details). Stop sends SIGTERM to that process group; Shephrd never stops anything on its own.",
+                              at: t0 - 90_000, orchestratorId: nil, paneId: nil, requestId: nil, pr: nil, options: [], actions: ["stop", "dismiss"])
+        c.headline = "A node --test run has gone 22 h at 480 % CPU with no agent to pause it. Stop it if nobody needs it."
+        c.orphan = orphan
+        return c
     }
 
     static func cards() -> [AttentionItem] {
@@ -91,6 +120,23 @@ enum LoadSnapshot {
             let view = NeedsYouCard(item: c, index: i, count: cards.count, paging: false).frame(width: 420).padding(12).background(Theme.canvas)
             ok = write(view, width: 444, store: store, to: out.appendingPathComponent(file)) && ok
         }
+
+        // Orphaned heavy work: before (no card; the load sits under a pane nobody can message) and after (the card).
+        let before = orphanFixture(flagged: false)
+        let beforeStore = storeWith(before)
+        beforeStore.setAttention([], for: SystemCards.scope)
+        let beforeView = VStack(alignment: .leading, spacing: 10) {
+            LoadDetailsView(load: before)
+            Text("Needs you: nothing. No card, no Stop: the pane is gone, so the pause message has nowhere to go.")
+                .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).padding(.horizontal, 14).padding(.bottom, 12)
+        }.frame(width: 340).background(Theme.canvas)
+        ok = write(beforeView, width: 340, store: beforeStore, to: out.appendingPathComponent("orphan-before.png")) && ok
+        let after = orphanFixture(flagged: true)
+        let afterStore = storeWith(after)
+        let oc = orphanCard()
+        afterStore.setAttention([oc], for: SystemCards.scope)
+        ok = write(NeedsYouCard(item: oc, index: 0, count: 1, paging: false).frame(width: 420).padding(12).background(Theme.canvas), width: 444, store: afterStore, to: out.appendingPathComponent("orphan-after.png")) && ok
+        ok = write(LoadDetailsView(load: after).frame(width: 340).background(Theme.canvas), width: 340, store: afterStore, to: out.appendingPathComponent("orphan-after-details.png")) && ok
         exit(ok ? 0 : 1)
     }
 

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import type { AttentionItem, ShephrdEvent, SystemLoad } from '@shephrd/shared';
 import { LoadGuard, type GuardAgent, type GuardDeps } from './load-guard.ts';
 import { classify, DEFAULT_THRESHOLDS, initialPolicy, pickPause, readSettings, step, type LoadSample } from './policy.ts';
-import { groupByPane, heavyLabel, parseEnvPs, parsePs, parseTherm, pressureLevel, type RawSample } from './sample.ts';
+import { groupByPane, heavyLabel, parseEnvPs, parseEtime, parsePs, parseTherm, pressureLevel, type RawSample } from './sample.ts';
+import { duration, findOrphans, heavyGroups, parseDescribe, type OrphanProcs } from './orphans.ts';
 import { parseDu } from './disk.ts';
 
 const GB = 1024 ** 3;
@@ -143,7 +144,7 @@ test('memory pressure and pmset thermal parsing', () => {
 
 // ---- the guard, with a stub herdr ---------------------------------------------------------
 
-function harness(opts: { agents?: GuardAgent[]; enabled?: boolean } = {}) {
+function harness(opts: { agents?: GuardAgent[]; enabled?: boolean; procs?: OrphanProcs } = {}) {
   let now = 1000;
   let sample: RawSample = raw(2);
   const sent: { paneId: string; text: string }[] = [];
@@ -165,6 +166,7 @@ function harness(opts: { agents?: GuardAgent[]; enabled?: boolean } = {}) {
     emit: (ev) => events.push(ev),
     settings: () => ({ thresholds: T, enabled: opts.enabled ?? true }),
     now: () => now,
+    procs: opts.procs,
   };
   const guard = new LoadGuard(deps);
   return {
@@ -411,4 +413,157 @@ test('the app relays thermal state: serious makes it overloaded without pmset', 
   const l = h.guard.snapshot();
   assert.deepEqual(l.thermal, { state: 'serious', source: 'app', speedLimit: null });
   assert.deepEqual(l.reasons, ['thermal serious']);
+});
+
+// ---- orphaned heavy work ------------------------------------------------------------------
+
+const H22 = 22 * 3600;
+/**
+ * The incident, as `ps` printed it: a full `node --test src/**\/*.test.ts` in a closed Session's scratch copy, 22 h old.
+ * Its shell exited (the run's parent is launchd, pid 1), and its workers carry a pane that is gone. Next to it: a live
+ * agent's swift build, a dev server (busy but not tests), a booted simulator, a young orphan, and the server itself.
+ */
+const INCIDENT_PS = [
+  `  100     1    90 22:00:05   0.5  60000 /opt/homebrew/bin/node`,
+  `  101   100    90 22:00:04 120.0 300000 /opt/homebrew/bin/node`,
+  `  102   100    90 22:00:04 120.0 300000 /opt/homebrew/bin/node`,
+  `  103   100    90 22:00:04 120.0 300000 /opt/homebrew/bin/node`,
+  `  104   100    90 22:00:03 120.0 300000 /opt/homebrew/bin/node`,
+  `  200   199   199    05:00 200.0 400000 /x/usr/bin/swift-frontend`,
+  `  199   198   199    05:10   0.0   1000 /bin/zsh`,
+  `  300     1   300 3-01:00:00  80.0  90000 /opt/homebrew/bin/node`,
+  `  400     1   400 1-00:00:00  30.0  90000 /usr/lib/launchd_sim`,
+  `  500     1   500    10:00  90.0  50000 /usr/bin/xcodebuild`,
+  `  600     1   600 2-00:00:00  95.0  90000 /opt/homebrew/bin/node`,
+  `  601   600   600 2-00:00:00  95.0  90000 /opt/homebrew/bin/node`,
+].join('\n');
+const INCIDENT_ENV = new Map<number, string>([
+  [100, 'node --test src/**/*.test.ts HERDR_PANE_ID=w7:gone PATH=/bin'],
+  [101, 'node --test-isolation=process src/a.test.ts HERDR_PANE_ID=w7:gone'],
+  [102, 'node --test-isolation=process src/b.test.ts HERDR_PANE_ID=w7:gone'],
+  [103, 'node --test-isolation=process src/c.test.ts HERDR_PANE_ID=w7:gone'],
+  [104, 'node --test-isolation=process src/d.test.ts HERDR_PANE_ID=w7:gone'],
+  [200, '/x/swift-frontend -frontend -c a.swift HERDR_PANE_ID=w1:p1'],
+  [300, 'node dev-server.js'],
+  [400, 'launchd_sim'],
+  [500, 'xcodebuild test'],
+  [600, 'node src/index.ts'],
+  [601, 'node --test src/self.test.ts'],
+]);
+
+function incidentGroups() {
+  const rows = parsePs(INCIDENT_PS);
+  return heavyGroups(rows, rows.filter((r) => r.name !== 'zsh'), INCIDENT_ENV, 600);
+}
+
+test('orphans: ps parsing (ppid, pgid, etime), lstart, and durations', () => {
+  const [r] = parsePs('  100     1    90 22:00:05   0.5  60000 /opt/homebrew/bin/node');
+  assert.deepEqual(r, { pid: 100, ppid: 1, pgid: 90, elapsedSec: H22 + 5, cpu: 0.5, rssBytes: 60000 * 1024, name: 'node' });
+  assert.equal(parseEtime('3-01:00:00'), 3 * 86400 + 3600);
+  assert.equal(parseEtime('05:10'), 310);
+  assert.equal(parseEtime('junk'), 0);
+  const d = parseDescribe('  100    90 Wed Nov 25 16:58:42 2026     node --test src/**/*.test.ts\n');
+  assert.deepEqual(d.get(100), { pgid: 90, startedAt: 'Wed Nov 25 16:58:42 2026', command: 'node --test src/**/*.test.ts' });
+  assert.equal(duration(45 * 60), '45 min');
+  assert.equal(duration(H22 + 5), '22 h');
+  assert.equal(duration(3 * 86400), '3 d');
+});
+
+test('orphans: the 22 h test run is found by its dead pane and by its launchd parent; live, young, simulators and servers are not', () => {
+  const groups = incidentGroups();
+  const run = groups.find((g) => g.pgid === 90)!;
+  assert.deepEqual({ pid: run.pid, ppid: run.ppid, label: run.label, cpu: run.cpu, processes: run.processes, elapsedSec: run.elapsedSec, paneIds: run.paneIds }, { pid: 100, ppid: 1, label: 'node --test', cpu: 480, processes: 4, elapsedSec: H22 + 5, paneIds: ['w7:gone'] }, 'the top is the run itself (its parent is outside the group), its workers summed');
+  assert.ok(!groups.some((g) => g.pgid === 300), 'a busy dev server is not test or build work');
+  assert.ok(!groups.some((g) => g.pgid === 400), 'simulators are the simulator card’s');
+  assert.ok(!groups.some((g) => g.pgid === 600), 'never the server’s own process group');
+
+  const live = new Set(['w1:p1']);
+  const found = findOrphans(groups, live, T);
+  assert.deepEqual(found.map((f) => [f.group.pgid, f.why]), [[90, 'pane-gone']], 'the live swift build and the 10-minute xcodebuild are left alone');
+  // Fleet not known yet: a pane can't be called gone, but launchd as the parent still counts once there is no pane.
+  assert.deepEqual(findOrphans(groups, null, T).map((f) => f.group.pgid), []);
+  const noPane = groups.map((g) => (g.pgid === 90 ? { ...g, paneIds: [] } : g));
+  assert.deepEqual(findOrphans(noPane, null, T).map((f) => [f.group.pgid, f.why]), [[90, 'launchd']]);
+  assert.deepEqual(findOrphans(noPane, live, { ...T, orphanMinAgeSec: 5 * 60 }).map((f) => f.group.pgid), [90, 500], 'a lower age makes the launchd xcodebuild count');
+  // The pane coming back (a reopened Session) makes it that agent's again.
+  assert.deepEqual(findOrphans(groups, new Set(['w7:gone']), T), []);
+});
+
+function stubProcs(over: Partial<OrphanProcs> = {}) {
+  const signals: number[] = [];
+  const procs: OrphanProcs = {
+    describe: async (pids) => new Map(pids.map((p) => [p, { startedAt: 'Tue Nov 24 18:58:37 2026', command: 'node --test src/**/*.test.ts', cwd: '/u/x/fix-pr-card-images-18eb/scratchpad/headcopy/server' }])),
+    identity: async () => ({ pgid: 90, startedAt: 'Tue Nov 24 18:58:37 2026' }),
+    selfPgid: async () => 600,
+    signal: (t) => void signals.push(t),
+    ...over,
+  };
+  return { procs, signals };
+}
+
+test('orphans: a card with Stop and the context line; nothing is messaged or stopped on its own', async () => {
+  const { procs, signals } = stubProcs();
+  const h = harness({ procs });
+  h.set(raw(30, { groups: incidentGroups() }));
+  await h.tick(6);
+  assert.equal(h.guard.level, 'overloaded');
+  assert.ok(!h.sent.some((s) => s.paneId === 'w7:gone'), 'no message to a pane that is gone');
+  assert.deepEqual(signals, [], 'never stopped without the user');
+  const c = h.cards().find((x) => x.id === 'system:orphan:90')!;
+  assert.ok(c, 'the orphan card is up');
+  assert.equal(c.kind, 'system');
+  assert.equal(c.title, 'Orphaned heavy work: node --test · running 22 h');
+  assert.match(c.summary, /^Orphaned heavy work: node --test src\/\*\*\/\*\.test\.ts · running 22 h · \/u\/x\/fix-pr-card-images-18eb\/scratchpad\/headcopy\/server\. It was started from agent pane w7:gone, which is gone/);
+  assert.match(c.summary, /Stop sends SIGTERM to that process group; Shephrd never stops anything on its own\./);
+  assert.deepEqual(c.actions, ['stop', 'dismiss']);
+  assert.equal(c.orphan!.pgid, 90);
+  assert.equal(c.orphan!.cpu, 480);
+  assert.equal(c.headline, 'A node --test run has gone 22 h at 480 % CPU with no agent to pause it. Stop it if nobody needs it.');
+  assert.equal(h.guard.snapshot().orphans.length, 1);
+  assert.match(h.guard.contextLine(), /\n- orphaned heavy work \(no live agent pane; only the user can stop it, from its card\): node --test src\/\*\*\/\*\.test\.ts · running 22 h · \/u\/x\/.*headcopy\/server · 480 % CPU/);
+
+  // Dismissed: stays away while it's the same process.
+  assert.equal(h.guard.dismiss('system:orphan:90'), true);
+  await h.tick(2);
+  assert.ok(!h.cards().some((x) => x.id === 'system:orphan:90'));
+});
+
+test('orphans: Stop sends SIGTERM to the process group once, and only to the process the card showed', async () => {
+  const a = stubProcs();
+  const h = harness({ procs: a.procs });
+  h.set(raw(2, { groups: incidentGroups() }));
+  await h.tick(1);
+  const r = await h.guard.stopOrphan(90);
+  assert.deepEqual([r.ok, r.signalled, r.error], [true, 'group', null]);
+  assert.deepEqual(a.signals, [-90]);
+  assert.ok(!h.cards().some((x) => x.id === 'system:orphan:90'), 'the card goes at once');
+  assert.equal((await h.guard.stopOrphan(90)).ok, false, 'not an orphan any more until the next sample');
+  assert.equal((await h.guard.stopOrphan(200)).ok, false, 'a live agent’s build is never stoppable');
+  assert.deepEqual(a.signals, [-90]);
+
+  // The pid now belongs to a different process (reused): refused.
+  const b = stubProcs({ identity: async () => ({ pgid: 90, startedAt: 'Wed Nov 25 09:00:00 2026' }) });
+  const h2 = harness({ procs: b.procs });
+  h2.set(raw(2, { groups: incidentGroups() }));
+  await h2.tick(1);
+  const r2 = await h2.guard.stopOrphan(90);
+  assert.equal(r2.ok, false);
+  assert.match(r2.error!, /another process/);
+  assert.deepEqual(b.signals, []);
+
+  // The server's own group (never a candidate, but if it were): only the top pid, never the group.
+  const c = stubProcs({ selfPgid: async () => 90 });
+  const h3 = harness({ procs: c.procs });
+  h3.set(raw(2, { groups: incidentGroups() }));
+  await h3.tick(1);
+  assert.equal((await h3.guard.stopOrphan(90)).signalled, 'process');
+  assert.deepEqual(c.signals, [100]);
+
+  // Already gone: no signal, the card goes.
+  const d = stubProcs({ identity: async () => null });
+  const h4 = harness({ procs: d.procs });
+  h4.set(raw(2, { groups: incidentGroups() }));
+  await h4.tick(1);
+  assert.match((await h4.guard.stopOrphan(90)).error!, /already exited/);
+  assert.deepEqual(d.signals, []);
 });
