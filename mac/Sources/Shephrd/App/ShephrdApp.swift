@@ -34,6 +34,8 @@ import SwiftUI
 /// GETs only), then exits. `--render-idea <id> <dir>` renders that one idea's page the same way.
 /// `--render-floating-shell <dir>` renders the floating shell (`RootView`) on demo fixtures: both panels open, the sidebar
 /// collapsed, and its hover-peek (`FloatingShellSnapshot`), then exits.
+/// `--render-shell-side-chat <dir>` renders the shell with the real side chat in four states (both open on the Workspace
+/// agent's chat, left collapsed, hover-peek, a Worker's chat) for #172, then exits.
 /// `--render-replies <dir>` renders the reply flow (Reply, the quote above the composer, the sent reply, a Needs-you reply) off screen, then exits.
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--render-call <dir>` renders the call screen (`CallView`) off screen along the scripted demo call, muted, ended and no-key, then exits.
@@ -100,6 +102,7 @@ struct ShephrdApp: App {
             ServerSwitcherSnapshot.renderAndExit(to: args[i + 1], pair: pair)
         }
         if let i = args.firstIndex(of: "--render-floating-shell"), i + 1 < args.count { FloatingShellSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-shell-side-chat"), i + 1 < args.count { FloatingShellSnapshot.renderSideChatAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-logo-sheet"), i + 2 < args.count {
             LogoSheetSnapshot.renderAndExit(sheet: args[i + 1], to: args[i + 2])
         }

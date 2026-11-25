@@ -153,6 +153,7 @@ struct SubagentsSheet: View {
                                 .padding(8)
                             }
                             .buttonStyle(RowButtonStyle(selected: selected == w.paneId))
+                            .contextMenu { OpenInSideChatMenuItem(paneId: w.paneId) { dismiss() } }
                         }
                         if workers.isEmpty {
                             Text(store.demo ? "No Workers" : "Loading Workers…").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).padding(12)
@@ -169,6 +170,9 @@ struct SubagentsSheet: View {
                             HStack {
                                 Text(topic(w)).font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
                                 Spacer()
+                                Button("Open in side chat") { dismiss(); store.openInSideChat(paneId: w.paneId) }
+                                    .buttonStyle(QuietButtonStyle())
+                                    .help("Chat with this Worker in the side panel, beside the page")
                                 Button("Open in herdr") { store.focus(paneId: w.paneId) }.buttonStyle(QuietButtonStyle())
                             }
                             if w.status == .blocked { PromptCard(paneId: w.paneId, agentName: topic(w)) }

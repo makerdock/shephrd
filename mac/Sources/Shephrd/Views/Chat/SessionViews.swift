@@ -26,6 +26,10 @@ struct SessionChip: View {
                     }
                     .buttonStyle(.plain)
                     .help("Open its tab")
+                    .contextMenu {
+                        Button("Open its tab") { store.jump(to: o.id) }
+                        OpenInSideChatMenuItem(paneId: o.leadPaneId)
+                    }
                 } else {
                     Text(name(tool: tool, input: input)).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 }

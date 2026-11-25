@@ -8,10 +8,17 @@ import SwiftUI
 /// Forces the collapsed sidebar's hover-peek open (the `--render-floating-shell` render only; nothing to hover there).
 private struct ShellPeekOpenKey: EnvironmentKey { static let defaultValue = false }
 
+/// Forces a side chat resize in progress at this width (tests only: nothing drags there).
+private struct ShellSideChatDragWidthKey: EnvironmentKey { static let defaultValue: CGFloat? = nil }
+
 extension EnvironmentValues {
     var shellPeekOpen: Bool {
         get { self[ShellPeekOpenKey.self] }
         set { self[ShellPeekOpenKey.self] = newValue }
+    }
+    var shellSideChatDragWidth: CGFloat? {
+        get { self[ShellSideChatDragWidthKey.self] }
+        set { self[ShellSideChatDragWidthKey.self] = newValue }
     }
 }
 
@@ -143,13 +150,20 @@ struct SidebarPeek: View {
 
 /// The right panel: an inset floating panel hosting `content`, resizable from its leading edge within
 /// `LayoutPrefs.sideChatRange`. The width follows the drag locally and is written to `LayoutPrefs` once, when it ends.
+///
+/// While a drag is in progress the panel's slot keeps the committed width and the panel grows past its leading edge,
+/// over the page (or pulls back from it), so the page between the panels keeps its size and is not re-laid out on
+/// every tick: its pages size themselves with `GeometryReader`s, and a new width there re-evaluates every row. The page
+/// reflows once, when the drag ends (`SideChatMountTests` counts it).
 struct SideChatContainer<Content: View>: View {
     @Environment(LayoutPrefs.self) private var layout
+    @Environment(\.shellSideChatDragWidth) private var forcedDragWidth
     @State private var dragWidth: CGFloat?
     @ViewBuilder var content: Content
 
     var body: some View {
-        let width = dragWidth ?? layout.sideChatWidth
+        let committed = layout.sideChatWidth
+        let width = dragWidth ?? forcedDragWidth ?? committed
         content
             .frame(width: width)
             .frame(maxHeight: .infinity)
@@ -158,6 +172,8 @@ struct SideChatContainer<Content: View>: View {
                 PanelResizeHandle(current: width, dragWidth: $dragWidth) { layout.sideChatWidth = $0 }
                     .offset(x: -Theme.panelInset / 2 - 1)
             }
+            // The slot the page sees: the committed width; mid-drag the panel overhangs it toward the page.
+            .frame(width: committed, alignment: .trailing)
             .padding(Theme.panelInset)
     }
 }

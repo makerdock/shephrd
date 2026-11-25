@@ -150,6 +150,7 @@ struct TodoRow: View {
             // A todo with a Worker links to that Worker's transcript.
             if let pane = todo.paneId { store.open(Links.agent(pane)) }
         }
+        .contextMenu { if let pane = todo.paneId { OpenInSideChatMenuItem(paneId: pane) } }
         .help(todo.paneId == nil ? todo.id : "Open its Worker's transcript")
     }
 

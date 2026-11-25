@@ -21,10 +21,7 @@ enum SideChatSnapshot {
         let store = AppStore(demo: true, prefs: prefs)
         DemoData.load(into: store)
         store.connection = .demo
-        // The demo Workers' conversations are in `workers` (the Subagents sheet's source); the chat reads `transcripts`.
-        for w in store.workers.values.flatMap({ $0 }) where store.transcripts[w.paneId] == nil {
-            if let m = w.messages { store.transcripts[w.paneId] = m } else if let t = w.terminal { store.terminals[w.paneId] = t }
-        }
+        loadWorkerChats(into: store)
         guard let ws = store.selectedWorkspace else { exit(1) }
         var ok = true
         ok = write(SideChatPanel(), store: store, to: url.appendingPathComponent("side-chat-workspace-agent.png")) && ok
@@ -34,6 +31,13 @@ enum SideChatSnapshot {
         ok = write(SideChatPanel(pickerOpen: true), store: store, to: url.appendingPathComponent("side-chat-picker.png")) && ok
         UserDefaults.standard.removePersistentDomain(forName: suite)
         exit(ok ? 0 : 1)
+    }
+
+    /// The demo Workers' conversations are in `workers` (the Subagents sheet's source); the chat reads `transcripts`.
+    static func loadWorkerChats(into store: AppStore) {
+        for w in store.workers.values.flatMap({ $0 }) where store.transcripts[w.paneId] == nil {
+            if let m = w.messages { store.transcripts[w.paneId] = m } else if let t = w.terminal { store.terminals[w.paneId] = t }
+        }
     }
 
     private static func write(_ panel: SideChatPanel, store: AppStore, to file: URL) -> Bool {
