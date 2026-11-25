@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { CapabilityHarness, CapabilityInventory, WorkspaceCapabilityPolicy } from '@shephrd/shared';
 import { config } from '../config.ts';
+import { codexMirrorForLaunch, mirrorSkipNote } from './codex-mirror.ts';
+import type { CodexMirror } from './codex-mirror.ts';
 import { capabilityInventory } from './inventory.ts';
 import type { InventoryOptions } from './inventory.ts';
 import { getPolicy, resolve } from './policy.ts';
@@ -19,6 +21,8 @@ import { configuredCapabilities, setAgentCapabilities } from './status.ts';
  *   own files are never written.
  * - Codex: `-c mcp_servers.<name>.enabled=false` per denied server, only for names Codex's own config has (an override
  *   for a name it doesn't have is a hard startup error, docs/plans/agent-tools-spikes.md V3b).
+ *   Then the mirror (`codex-mirror.ts`): `-c mcp_servers.<name>.command=…/args=…` or `url=…` for each Claude user
+ *   server Codex lacks that the policy allows and whose config holds no secret.
  * - Devin, OpenCode: nothing (no per-launch lever; see the spikes doc).
  */
 
@@ -137,16 +141,27 @@ export function sessionLaunchArgs(kind: string, workspaceId: string, opts: Sessi
   const inventory = capabilityInventory({ ...opts.inventory, projectDirs: opts.cwd ? [opts.cwd] : opts.inventory?.projectDirs });
   const resolved = resolve(opts.policy ?? getPolicy(workspaceId), inventory, 'session');
   let plan: LaunchPlan = { args: [], settings: null };
+  let mirror: CodexMirror | null = null;
   if (harness === 'claude') {
     const file = settingsFile(workspaceId, opts.dataDir);
     plan = claudeLaunch(resolved, mcpJsonServerNames(opts.cwd), file);
     if (plan.settings) writeSettings(file, plan.settings);
   } else if (harness === 'codex') {
     plan = codexLaunch(resolved, inventory);
+    // After the disable flags: the mirror only adds names Codex lacks, so the two never touch the same server.
+    mirror = codexMirrorForLaunch(inventory, resolved, opts.inventory?.home);
+    plan = { ...plan, args: [...plan.args, ...mirror.args] };
   }
   if (opts.paneId) {
     const shown = harness === 'devin' ? { deniedMcps: [], deniedSkills: [], sensitiveDenied: [] } : resolved;
-    setAgentCapabilities(configuredCapabilities(opts.paneId, workspaceId, harness, inventory, shown, opts.now));
+    const configured = configuredCapabilities(opts.paneId, workspaceId, harness, inventory, shown, opts.now);
+    if (mirror) {
+      // Mirrored servers load like configured ones; skipped ones are named (no config values) so the user can add them.
+      const mcps = [...configured.mcps, ...mirror.mirrored.map((name) => ({ name, status: 'configured' as const, scope: 'user' as const }))];
+      configured.mcps = mcps.sort((a, b) => a.name.localeCompare(b.name));
+      configured.pluginErrors = [...configured.pluginErrors, ...mirror.skipped.map((s) => mirrorSkipNote(s.name, s.reason))];
+    }
+    setAgentCapabilities(configured);
   }
   return plan.args;
 }
