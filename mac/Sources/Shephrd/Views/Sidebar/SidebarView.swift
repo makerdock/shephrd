@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// Left column: "Overview" (Needs you and each project's standup across every Workspace), "Ideas" (product ideas being
-/// shaped, `IdeasSection`), "Today with agents" (the calendar), "Workspaces", and the fleet summary footer.
+/// Left column: the window strip and server switcher, "Overview" (Needs you and each project's standup across every
+/// Workspace), then the Workspaces | Ideas tabs (`SidebarTabs`: the Workspaces with "Today with agents", and the ideas
+/// being shaped), then, pinned above the fleet summary footer (with the load indicator), the selected Workspace's
+/// "Closed & archived" Sessions (`ClosedSessionsSection`). Overview, Closed & archived and the footer apply to both
+/// tabs, so they stay pinned outside them.
 struct SidebarView: View {
-    @Environment(AppStore.self) private var store
-    @AppStorage("showArchivedWorkspaces") private var showArchived = false
-    @State private var showAddWorkspace = false
+    /// The tabs' live swipe; nil makes its own. Snapshots and tests pass one to drive a drag.
+    var swipe: SidebarSwipe?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -29,80 +31,102 @@ struct SidebarView: View {
                 .padding(.horizontal, 10)
                 .padding(.bottom, 6)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    OverviewRow()
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 8)
-                    // Product ideas that aren't a repo yet, and "New idea" (Views/Ideas/IdeasSection.swift).
-                    IdeasSection()
-                    SectionLabel(title: "Today with agents", count: store.todayMeetings.count)
-                    VStack(spacing: 2) {
-                        ForEach(store.todayMeetings) { m in MeetingRow(meeting: m) }
-                        Button { store.showBooking = true } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon).frame(width: 14)
-                                Text("Book time with an agent").font(Theme.font(12.5)).foregroundStyle(Theme.text)
-                                Spacer()
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 6)
-                        }
-                        .buttonStyle(RowButtonStyle())
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 12)
+            OverviewRow()
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
 
-                    Rectangle().fill(Theme.line).frame(height: 1)
+            // Workspaces | Ideas, swipeable (`SidebarTabs.swift`).
+            SidebarTabs(swipe: swipe)
 
-                    SectionLabel(title: "Workspaces", count: store.activeWorkspaces.count)
-                        .padding(.top, 6)
-                    VStack(spacing: 2) {
-                        ForEach(store.activeWorkspaces) { ws in WorkspaceRow(workspace: ws) }
-                        // Reopen a repo that had a Workspace, or open one on another repo (AddWorkspaceSheet).
-                        Button { showAddWorkspace = true } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon).frame(width: 14)
-                                Text("Reopen or add a Workspace").font(Theme.font(12.5)).foregroundStyle(Theme.text)
-                                Spacer()
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 6)
-                        }
-                        .buttonStyle(RowButtonStyle())
-                    }
-                    .padding(.horizontal, 10)
-
-                    let archived = store.archivedWorkspaces
-                    if !archived.isEmpty {
-                        Button { showArchived.toggle() } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(Theme.icon)
-                                    .rotationEffect(.degrees(showArchived ? 90 : 0))
-                                Text("Archived").font(Theme.font(12.5)).foregroundStyle(Theme.text)
-                                Spacer()
-                                Text("\(archived.count)").font(Theme.font(12)).foregroundStyle(Theme.text)
-                            }
-                            .padding(.horizontal, 18).padding(.vertical, 8)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.top, 10)
-                        if showArchived {
-                            VStack(spacing: 2) {
-                                ForEach(archived) { ws in WorkspaceRow(workspace: ws).opacity(0.6) }
-                            }
-                            .padding(.horizontal, 10)
-                        }
-                    }
-                }
-            }
-            .scrollIndicators(.never)
-
-            Spacer(minLength: 0)
+            // The selected Workspace's closed and archived Sessions, collapsed by default (ClosedSessionsSection.swift):
+            // the way back to them since the Projects list left the Workspace tab (#177).
+            ClosedSessionsSection()
             FleetSummary()
         }
         // The floating panel (`floatingPanel()`) draws the fill; none here, so the sidebar reads as one panel.
+    }
+}
+
+/// The Workspaces tab: every open Workspace, "Reopen or add a Workspace", the archived ones, then today's calendar.
+struct SidebarWorkspacesPage: View {
+    @Environment(AppStore.self) private var store
+    @AppStorage("showArchivedWorkspaces") private var showArchived = false
+    @State private var showAddWorkspace = false
+
+    var body: some View {
+        let _ = RenderProbe.hit("sidebarWorkspacesPage")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(spacing: 2) {
+                    ForEach(store.activeWorkspaces) { ws in WorkspaceRow(workspace: ws) }
+                    // Reopen a repo that had a Workspace, or open one on another repo (AddWorkspaceSheet).
+                    Button { showAddWorkspace = true } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon).frame(width: 14)
+                            Text("Reopen or add a Workspace").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 6)
+                    }
+                    .buttonStyle(RowButtonStyle())
+                }
+                .padding(.horizontal, 10)
+
+                let archived = store.archivedWorkspaces
+                if !archived.isEmpty {
+                    Button { showArchived.toggle() } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(Theme.icon)
+                                .rotationEffect(.degrees(showArchived ? 90 : 0))
+                            Text("Archived").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                            Spacer()
+                            Text("\(archived.count)").font(Theme.font(12)).foregroundStyle(Theme.text)
+                        }
+                        .padding(.horizontal, 18).padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 10)
+                    if showArchived {
+                        VStack(spacing: 2) {
+                            ForEach(archived) { ws in WorkspaceRow(workspace: ws).opacity(0.6) }
+                        }
+                        .padding(.horizontal, 10)
+                    }
+                }
+
+                SectionLabel(title: "Today with agents", count: store.todayMeetings.count)
+                    .padding(.top, 14)
+                VStack(spacing: 2) {
+                    ForEach(store.todayMeetings) { m in MeetingRow(meeting: m) }
+                    Button { store.showBooking = true } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon).frame(width: 14)
+                            Text("Book time with an agent").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 6)
+                    }
+                    .buttonStyle(RowButtonStyle())
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 12)
+            }
+        }
+        .scrollIndicators(.never)
         .sheet(isPresented: $showAddWorkspace) { AddWorkspaceSheet() }
+    }
+}
+
+/// The Ideas tab: the quick-add field, every idea, "New idea" and the archived ones (`IdeasSection`).
+struct SidebarIdeasPage: View {
+    var body: some View {
+        let _ = RenderProbe.hit("sidebarIdeasPage")
+        ScrollView {
+            IdeasSection(showsLabel: false)
+        }
+        .scrollIndicators(.never)
     }
 }
 

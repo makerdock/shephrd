@@ -68,6 +68,32 @@ final class IdleSettlesTests: XCTestCase {
         XCTAssertNil(c["workspaceHeaderActions.compact"], "a relayout rebuilt the header's other candidate: \(c)")
         XCTAssertLessThanOrEqual(c["workspaceHeaderActions.full", default: 0], 1, "20 relayouts rebuilt the header buttons: \(c)")
         XCTAssertEqual(c["root", default: 0], 0, "a resize re-evaluated the window: \(c)")
+        // #185's sidebar pager (Workspaces | Ideas) sits beside the page: its pages have fixed widths, so a relayout of the
+        // window must not reach them either.
+        for key in Self.sidebarKeys {
+            XCTAssertEqual(c[key, default: 0], 0, "a relayout re-evaluated the sidebar (\(key)): \(c)")
+        }
+    }
+
+    /// The sidebar pager's views (`SidebarPager.swift`, #185).
+    static let sidebarKeys = ["sidebarTabs", "sidebarPager", "sidebarTrack", "sidebarTabSwitcher", "sidebarWorkspacesPage", "sidebarIdeasPage"]
+
+    /// The same with the Ideas tab showing (the pager's track slid over).
+    func testARelayoutDoesNotReachTheSidebarOnTheIdeasTab() {
+        let (store, window) = setUp(width: 1440)
+        store.sidebarTab = .ideas
+        settle(0.6)
+        XCTAssertGreaterThan(RenderProbe.counts["sidebarPager", default: 0] + RenderProbe.counts["sidebarTrack", default: 0], 0,
+                             "the sidebar pager rendered: \(RenderProbe.counts)")
+        RenderProbe.reset()
+        relayout(window, width: 1440, times: 20)
+        let c = RenderProbe.counts
+        for key in Self.sidebarKeys + ["workspaceHeaderActions.compact"] {
+            XCTAssertEqual(c[key, default: 0], 0, "a relayout re-evaluated \(key): \(c)")
+        }
+        RenderProbe.reset()
+        settle(1.0)
+        XCTAssertEqual(RenderProbe.counts, [:], "idle on the Ideas tab: \(RenderProbe.counts)")
     }
 
     /// The window's minimum width with the side chat open: the page is narrower, the header still settles on one
@@ -124,7 +150,7 @@ final class IdleSettlesTests: XCTestCase {
                 settle(0.25)
             }
             let c = RenderProbe.counts
-            for key in ["root", "workspacePage", "needsYouBar", "workspaceHeaderActions.full", "workspaceHeaderActions.compact"] {
+            for key in ["root", "workspacePage", "needsYouBar", "workspaceHeaderActions.full", "workspaceHeaderActions.compact"] + Self.sidebarKeys {
                 XCTAssertEqual(c[key, default: 0], 0, "\(name): \(key) kept re-evaluating while idle: \(c)")
             }
             TestWindow.closeAll()

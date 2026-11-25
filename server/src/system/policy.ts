@@ -26,6 +26,8 @@ export const DEFAULT_THRESHOLDS: LoadThresholds = {
   pauseMinCpu: 40,
   maxPaused: 4,
   maxSimulators: 1,
+  orphanMinAgeSec: 30 * 60,
+  orphanMinCpu: 25,
 };
 
 /** `<dataDir>/load-guard.json`: any of `LoadThresholds`, plus `"enabled": false` to watch without pausing or queueing. */

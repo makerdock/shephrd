@@ -259,8 +259,9 @@ image URLs under `/api/ideas/:id/files/`, `preview?` the step's visual-proof ima
 The load guard (docs/API.md "Load guard", server `src/system/`), re-exported from `index.ts`: `LoadLevel` (`ok` |
 `busy` | `overloaded`), `MemoryPressure`, `ThermalState` (`ProcessInfo.thermalState` names), `LoadThresholds` (the
 policy's numbers; overridable in `<dataDir>/load-guard.json`), `PaneLoad` (heavy processes of one agent pane: `paneId`
-from `HERDR_PANE_ID`, `agent`, `cpu`, `rssBytes`, `processes`), `QueuedSpawn`, `SystemLoad` (`GET /api/system/load` and
+from `HERDR_PANE_ID`, `agent`, `cpu`, `rssBytes`, `processes`), `QueuedSpawn`, `OrphanProcess` (heavy work no live pane owns, `SystemLoad.orphans` and the
+`system:orphan:<pgid>` card's `AttentionItem.orphan`), `OrphanStopResult` (`POST /api/system/orphans/stop`), `SystemLoad` (`GET /api/system/load` and
 the SSE `load` event, added to `ShephrdEvent`), `LoadActionResult` (Pause all / Resume all) and `QueuedSpawnResult`
 (what `spawn_session` / `start_project` return while overloaded). `AttentionItem.kind` gains `system` (the guard's
-report-only cards, scope `"system"`). Swift mirror: `mac/…/Models/SystemLoad.swift` (lenient decoding; compiled into
+cards, scope `"system"`; an orphan card adds the action `stop`). Swift mirror: `mac/…/Models/SystemLoad.swift` (lenient decoding; compiled into
 `mobile/` too), `ServerEvent.load` and `AttentionKind.system` in `Wire.swift`. Tests: `mac/Tests/ShephrdTests/SystemLoadDecodingTests.swift`.

@@ -10,13 +10,18 @@ struct IdeasSection: View {
     @State private var showNewIdea = false
     /// The "N archived" footer is open (`--render-sidebar-ideas-archived` starts it open).
     @State private var showArchived: Bool
+    /// The "Ideas" label and count on top; off in the sidebar's Ideas tab, whose switcher already names it.
+    var showsLabel = true
 
-    init(showArchived: Bool = false) { _showArchived = State(initialValue: showArchived) }
+    init(showArchived: Bool = false, showsLabel: Bool = true) {
+        _showArchived = State(initialValue: showArchived)
+        self.showsLabel = showsLabel
+    }
 
     var body: some View {
         let ideas = store.sidebarIdeas
         VStack(alignment: .leading, spacing: 0) {
-            SectionLabel(title: "Ideas", count: ideas.count)
+            if showsLabel { SectionLabel(title: "Ideas", count: ideas.count) }
             IdeaQuickAddField().padding(.horizontal, 10).padding(.bottom, 4)
             VStack(spacing: 2) {
                 ForEach(ideas) { idea in IdeaRow(idea: idea) }
