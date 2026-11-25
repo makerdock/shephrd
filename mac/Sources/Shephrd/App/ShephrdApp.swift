@@ -74,6 +74,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-ideas"), i + 1 < args.count { IdeaSnapshot.renderIdeasAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-new-idea"), i + 1 < args.count { IdeaSnapshot.renderNewIdeaAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-idea-cards"), i + 1 < args.count { IdeaSnapshot.renderIdeaCardsAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-idea-stuck"), i + 1 < args.count { IdeaSnapshot.renderIdeaStuckAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-ideas-live"), i + 1 < args.count { IdeaLiveSnapshot.renderAndExit(ideaId: nil, to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-idea"), i + 2 < args.count { IdeaLiveSnapshot.renderAndExit(ideaId: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-server-switcher"), i + 1 < args.count {

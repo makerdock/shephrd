@@ -280,17 +280,20 @@ struct IdeaItemRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Theme.Space.m) {
-            Image(systemName: item.status.symbol)
+            Image(systemName: item.symbol)
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(item.status.color)
+                .foregroundStyle(item.color)
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(item.label).font(.body.weight(.semibold)).foregroundStyle(Theme.text)
                     Spacer()
-                    Text(item.status.phrase).font(.caption.weight(.semibold)).foregroundStyle(item.status.color)
+                    Text(item.phrase).font(.caption.weight(.semibold)).foregroundStyle(item.color)
                 }
-                if let detail = item.detail, !detail.isEmpty {
+                if item.stuck {
+                    Text("Its agent is stuck on a prompt in its terminal. Answer it on the card above.")
+                        .font(.footnote).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                } else if let detail = item.detail, !detail.isEmpty {
                     Text(detail).font(.footnote).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                 }
                 if let p = item.progress {

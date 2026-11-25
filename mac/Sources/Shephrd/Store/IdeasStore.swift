@@ -97,11 +97,13 @@ enum IdeaProgressSummary {
     /// An item is waiting for your review.
     static func needsReview(_ idea: Idea) -> Bool { idea.items.contains { $0.status == .review } }
 
-    /// The sidebar row's second line for an idea still being shaped: something waiting on your review wins over a run.
+    /// The sidebar row's second line for an idea still being shaped: an agent stuck on a terminal prompt wins, then
+    /// something waiting on your review, then a run.
     enum RowState: Equatable {
-        case review, working, planning
+        case needsYou, review, working, planning
         var label: String {
             switch self {
+            case .needsYou: return "Needs you"
             case .review: return "Ready for review"
             case .working: return "Working…"
             case .planning: return "Planning"
@@ -110,6 +112,7 @@ enum IdeaProgressSummary {
     }
 
     static func rowState(_ idea: Idea) -> RowState {
+        if idea.needsYou != nil { return .needsYou }
         if needsReview(idea) { return .review }
         if isWorking(idea) { return .working }
         return .planning

@@ -146,7 +146,8 @@ enum OutcomeCardsSnapshot {
     }
 
     /// `--render-card-fixtures <dir>`: `CardFixtures` with the server's short text (ops, PR, decision) as
-    /// `fixture-<kind>.png`, plus the ops card with Details open, then exits.
+    /// `fixture-<kind>.png`, the stuck-prompt cards as `fixture-stuck-<trust|permission|unknown>.png`, plus the ops card
+    /// with Details open, then exits.
     static func renderFixturesAndExit(to dir: String) -> Never {
         let url = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -157,6 +158,10 @@ enum OutcomeCardsSnapshot {
         var ok = true
         for (name, item) in zip(["fixture-ops.png", "fixture-pr.png", "fixture-decision.png"], CardFixtures.items(shortText: true)) {
             ok = write(NeedsYouCard(item: item, index: 0, count: 3), store: store, to: url, name) && ok
+        }
+        // Stuck on a terminal prompt: an idea's folder trust, a destructive Bash permission, a screen with a reply box.
+        for (name, item) in zip(["fixture-stuck-trust.png", "fixture-stuck-permission.png", "fixture-stuck-unknown.png"], CardFixtures.stuck()) {
+            ok = write(NeedsYouCard(item: item, index: 0, count: 3, paging: false), store: store, to: url, name) && ok
         }
         // The ops card with Details open: the full report is still one click away.
         if let ops = CardFixtures.items(shortText: true).first {

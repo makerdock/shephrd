@@ -6,6 +6,8 @@
  * review, artifacts, the brand choice, graduation). Served by `GET /api/ideas` and pushed live as the SSE `ideas` event.
  */
 
+import type { ScreenPrompt } from './shephrd.ts';
+
 /** The four things an idea needs before it graduates to a Workspace, in this order. */
 export type IdeaItemId = 'prd' | 'flows' | 'screens' | 'brand';
 
@@ -38,6 +40,11 @@ export interface IdeaItem {
   paneId?: string | null;
   /** Image URLs among `files` (`/api/ideas/:id/files/<path>`): logos, mockups. */
   media?: string[];
+  /**
+   * The agent producing it is stuck on a terminal prompt (`Idea.needsYou`): the apps say "Needs you" instead of
+   * "Working" until it is answered.
+   */
+  needsYou?: boolean;
 }
 
 /** One logo and branding direction to pick from (the brand item's review). */
@@ -91,6 +98,11 @@ export interface Idea {
   /** The picked `IdeaBrandOption.n`. */
   brandChoice?: number | null;
   estimate?: IdeaEstimate | null;
+  /**
+   * One of the idea's agents (its planning agent or a Codex job) is stuck on a terminal prompt: the prompt, also on the
+   * idea's `stuck:` card. The apps show the idea as "Needs you" while it is set.
+   */
+  needsYou?: ScreenPrompt | null;
   /** Set once the idea became a Workspace (a repo of its own). */
   graduatedTo?: { workspaceId: string | null; root: string; at: string } | null;
   /** ISO 8601. */

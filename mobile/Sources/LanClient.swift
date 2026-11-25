@@ -258,6 +258,13 @@ final class LanClient: @unchecked Sendable {
         _ = try await send(Ok.self, "POST", "api/prompts/\(id)/answer", body: answer)
     }
 
+    /// `POST /api/screen-prompts/:id/answer` (on the LAN allowlist): answers the terminal prompt a stuck agent is waiting
+    /// on, by the card's prompt id: an option index or text. The Mac types it, re-reads the screen and says whether the
+    /// agent moved on. `Failure.http(409, …)` when the prompt left the screen or changed.
+    func answerScreenPrompt(id: String, answer: ScreenPromptAnswer) async throws -> ScreenPromptAnswerResult {
+        try await send(ScreenPromptAnswerResult.self, "POST", "api/screen-prompts/\(id)/answer", body: answer, timeout: 30)
+    }
+
     /// `POST /api/secrets/:id/answer` (on the LAN allowlist): saves the value an agent asked for (`request_secret`) into the
     /// env file the request names, or cancels it. The value is only in this body; the reply never carries it.
     func answerSecret(id: String, answer: SecretAnswer) async throws {

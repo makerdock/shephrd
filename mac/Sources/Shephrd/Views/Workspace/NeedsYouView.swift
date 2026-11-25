@@ -77,6 +77,10 @@ struct NeedsYouCard: View {
                 } else if let secret = item.secret {
                     // An agent's `request_secret`: a secure paste field; the value goes straight into the env file.
                     SecretRequestView(request: secret).id(secret.id)
+                } else if let sp = item.screenPrompt {
+                    // An agent stuck on a terminal prompt read off its screen: its options, or its screen and a reply
+                    // box (ScreenPromptView.swift). A new prompt is a new view, so nothing typed carries over.
+                    ScreenPromptView(item: item, prompt: sp).id(sp.id)
                 } else if let group = item.group, group.count > 1 {
                     AnswerGroupList(item: item, entries: group)
                 } else if !headline.isEmpty {
@@ -100,11 +104,11 @@ struct NeedsYouCard: View {
                     CardDetailsDisclosure(item: item, open: detailsOpen)
                     if let check = item.check, !check.isEmpty { CardCheckLine(text: check) }
                 }
-                if item.isIdeaCard {
+                if item.isIdeaCard && item.screenPrompt == nil {
                     // An idea checklist card (#90): its choices go to `/api/ideas/:id/answer`, Redirect / Request
                     // changes open a note field (IdeaCardViews.swift).
                     IdeaCardChoices(item: item, kindLabel: kindLabel, noting: ideaNote != nil, note: ideaNote ?? "")
-                } else if item.prompt == nil, !item.options.isEmpty && (item.kind == .approval || item.kind == .blocked) {
+                } else if item.prompt == nil, item.screenPrompt == nil, !item.options.isEmpty && (item.kind == .approval || item.kind == .blocked) {
                     options
                 }
             }
@@ -138,6 +142,8 @@ struct NeedsYouCard: View {
         }
         // An agent's `request_secret`: who asks, and for which key.
         if let s = item.secret { return "\(s.who) needs \(s.name)" }
+        // A terminal prompt: its question in plain words (who asks is in the prompt block below).
+        if let sp = item.screenPrompt { return sp.question ?? "Waiting on something in its terminal" }
         // An idea card: "<idea>: <what>", so a list mixing ideas reads by idea.
         if item.isIdeaCard { return IdeaCards.displayTitle(item, ideaName: store.idea(of: item)?.name) }
         // A chat answer's title is the user's question as is.
@@ -147,8 +153,8 @@ struct NeedsYouCard: View {
 
     private var headline: String { item.cardHeadline }
 
-    /// Details and the check line: not on a prompt, secret or folded-answers card (they have their own body).
-    private var showsShortText: Bool { item.prompt == nil && item.secret == nil && !(item.group.map { $0.count > 1 } ?? false) }
+    /// Details and the check line: not on a prompt, secret, screen-prompt or folded-answers card (they have their own body).
+    private var showsShortText: Bool { item.prompt == nil && item.secret == nil && item.screenPrompt == nil && !(item.group.map { $0.count > 1 } ?? false) }
 
     private var kindLabel: String {
         if item.isIdeaCard { return "Idea · " + IdeaCards.itemLabel(item.ideaItem ?? "") }

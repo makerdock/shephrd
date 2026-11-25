@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import fs from 'node:fs';
+import fs, { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -16,6 +16,7 @@ import { newIdeaMd } from './idea-md.ts';
 import { IDEAS_ATTENTION_SCOPE, IdeaPipeline, commitIdeaFiles, galleryHtml, isPng, type PipelineDeps } from './pipeline.ts';
 import { brandPrompt, mockupsPrompt, parseScreens } from './prompts.ts';
 import { getStoredIdea } from './store.ts';
+import { StuckPrompts } from '../prompts/stuck.ts';
 
 // ---- A fake world: temp ideas folder, fake agents, no herdr, no Codex, no real images ----------
 
@@ -495,5 +496,73 @@ describe('idea pipeline helpers', () => {
     fs.writeFileSync(path.join(root, 'docs', 'PRD.md'), 'prd 2');
     await commitIdeaFiles(root, ['docs/PRD.md'], 'idea: off main');
     assert.equal(execFileSync('git', ['rev-list', '--count', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(), '1');
+  });
+});
+
+describe('idea pipeline: an agent stuck on a terminal prompt', () => {
+  /** A World whose agents can be stuck: `screens` is what each pane shows; `ownStartup` panes answer their own trust. */
+  function stuckWorld() {
+    const w = new World();
+    const screens = new Map<string, string>();
+    const ownStartup = new Set<string>();
+    const stuck = new StuckPrompts({ read: async (p) => screens.get(p) ?? '', keys: async () => {}, text: async () => {}, now: Date.now, sleep: async () => {} });
+    const deps = w.deps();
+    deps.stuck = {
+      observe: (pane, agent) => stuck.observe(pane, agent),
+      forget: (pane) => stuck.forget(pane),
+      startup: async (_root, pane) => ownStartup.has(pane),
+    };
+    w.pipeline = new IdeaPipeline(deps);
+    w.home.stuckOf = (id) => w.pipeline.stuckOf(id);
+    return { w, screens, ownStartup, stuck };
+  }
+
+  it('shows "Needs you" on the idea and its working item, with a card holding the question and options, until it moves on', async () => {
+    const { w, screens } = stuckWorld();
+    await w.pipeline.startNext(w.id);
+    assert.equal(w.item('prd').status, 'working');
+    // The planning agent stops on a y/n question.
+    w.status.set(w.planner, 'blocked');
+    screens.set(w.planner, 'Need to install the following packages:\ncowsay@1.6.0\nOk to proceed? (y)\n');
+    await w.pipeline.tick();
+    const idea = w.idea();
+    assert.equal(idea.needsYou?.question, 'Ok to proceed?');
+    assert.equal(idea.needsYou?.paneId, w.planner);
+    assert.equal(w.item('prd').needsYou, true, '"Needs you", not "Working"');
+    assert.equal(w.item('flows').needsYou, undefined);
+    const card = w.cards().find((c) => c.id.startsWith(`stuck:${w.id}:`))!;
+    assert.ok(card, 'a stuck card');
+    assert.equal(card.kind, 'blocked');
+    assert.equal(card.workspaceId, IDEAS_ATTENTION_SCOPE);
+    assert.equal(card.paneId, w.planner);
+    assert.equal(card.title, 'Ok to proceed? · Pocket Coach');
+    assert.deepEqual(card.options.map((o) => o.label), ['Yes', 'No']);
+    assert.equal(card.screenPrompt?.agent, 'Planning agent · Pocket Coach');
+    assert.equal(card.id, `stuck:${w.id}:${card.screenPrompt!.id}`);
+    // Ticking again on the same screen keeps the one card.
+    await w.pipeline.tick();
+    assert.equal(w.cards().filter((c) => c.id.startsWith('stuck:')).length, 1);
+    // Answered: working again. The card and "Needs you" go.
+    w.status.set(w.planner, 'working');
+    await w.pipeline.tick();
+    assert.equal(w.idea().needsYou, null);
+    assert.equal(w.item('prd').needsYou, undefined);
+    assert.equal(w.cards().filter((c) => c.id.startsWith('stuck:')).length, 0);
+  });
+
+  it("answers the idea's own folder-trust screen instead of carding it", async () => {
+    const { w, screens, ownStartup } = stuckWorld();
+    w.status.set(w.planner, 'blocked');
+    screens.set(w.planner, readFileSync(new URL('../prompts/fixtures/screens/claude-trust.txt', import.meta.url), 'utf8'));
+    ownStartup.add(w.planner);
+    await w.pipeline.tick();
+    assert.equal(w.idea().needsYou, null);
+    assert.equal(w.cards().filter((c) => c.id.startsWith('stuck:')).length, 0);
+    // Not its own (no stamp, another folder): the trust screen is the user's call, on a card, with no default.
+    ownStartup.clear();
+    await w.pipeline.tick();
+    const card = w.cards().find((c) => c.id.startsWith('stuck:'))!;
+    assert.equal(card.screenPrompt?.question, 'Trust this folder so Claude Code can work in it?');
+    assert.equal(card.screenPrompt?.destructive, true);
   });
 });

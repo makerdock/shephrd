@@ -49,6 +49,9 @@ targets:
       # Ideas (`Idea` and its request/result types): the same Codable mirrors as the Mac's (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/Ideas.swift
         group: Shared
+      # Screen prompts (`ScreenPrompt`: an agent stuck on a terminal prompt) and their answer (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/ScreenPrompt.swift
+        group: Shared
       # The Overview's Slack card (`SlackSummary` and its demo data for `-slackFixture`; Foundation only).
       - path: ../mac/Sources/Shephrd/Models/SlackSummary.swift
         group: Shared

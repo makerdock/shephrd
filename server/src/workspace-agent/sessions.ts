@@ -153,6 +153,8 @@ export const HOOK_REVIEW = {
 };
 
 const flat = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+/** A menu row with the cursor on it. `❭` is Devin's. */
+const CURSOR_ROW = /^\s*(❯|›|❭|>|→)\s/;
 
 /**
  * The keys that move a numbered menu's cursor to option `want` (0-based) and pick it, when the screen's last rows list
@@ -196,6 +198,14 @@ export function startupAnswer(screen: string): StartupAnswer | null {
     for (const m of TRUST_MENUS) {
       const keys = menuKeys(tail, m.labels, m.yes);
       if (keys) return { prompt: 'trust', keys };
+    }
+    // Claude Code 2.1's menu isn't numbered ("❯ No, exit" / "  Yes, I trust this folder", the cursor on "No"), which
+    // `menuKeys` never matches: find the options by label and walk the cursor to "Yes" (as `acceptOwnWorktreeTrust` does).
+    for (const m of TRUST_MENUS) {
+      const where = locateOptions(tail, m.labels);
+      if (!where || !CURSOR_ROW.test(tail.split('\n')[where.lines[where.cursor]!] ?? '')) continue;
+      const d = m.yes - where.cursor;
+      return { prompt: 'trust', keys: [...Array<string>(Math.abs(d)).fill(d > 0 ? 'down' : 'up'), 'enter'] };
     }
   }
   return null;

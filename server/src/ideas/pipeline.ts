@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { AgentStatus, AttentionItem, AttentionMedia, Idea, IdeaBrandOption, IdeaItem, IdeaItemId, IdeaProgress, PublishArtifactRequest, ServerEvent } from '@shephrd/shared';
+import type { AgentStatus, AttentionItem, AttentionMedia, Idea, IdeaBrandOption, IdeaItem, IdeaItemId, IdeaProgress, PublishArtifactRequest, ScreenPrompt, ServerEvent } from '@shephrd/shared';
 import { escapeHtml } from '../artifacts/markdown.ts';
 import { publishArtifact } from '../artifacts/store.ts';
 import type { Fleet } from '../fleet.ts';
@@ -12,7 +12,8 @@ import { launchArgs } from '../hierarchy/harness.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { ideaCards } from '../workspace-agent/attention.ts';
 import { startWhenShellReady } from '../workspace-agent/sessions.ts';
-import { IDEA_JOB_TOKEN, acceptIdeaFolderTrust, ensureIdeasWorkspace, ideaChecklist, startIdeaAgent, type IdeaChecklistHooks } from './agent.ts';
+import { IDEA_JOB_TOKEN, acceptIdeaFolderTrust, answerOwnStartupPrompt, ensureIdeasWorkspace, ideaChecklist, startIdeaAgent, type IdeaChecklistHooks } from './agent.ts';
+import { stuckPrompts } from '../prompts/stuck.ts';
 import { LOGO_OPTIONS, codexBilling, estimate, estimateLine } from './estimate.ts';
 import { IDEA_ITEMS, parseIdeaMd, setChecked } from './idea-md.ts';
 import { IdeaError, ideaFileUrl, ideasHome, type IdeasHome } from './home.ts';
@@ -91,6 +92,16 @@ export interface PipelineDeps {
   billing(): ReturnType<typeof codexBilling>;
   emit(ev: ServerEvent): void;
   now(): number;
+  /**
+   * An idea agent stuck on a terminal prompt (prompts/stuck.ts): read the prompt off a `blocked` pane, forget a pane
+   * that isn't any more, and answer the idea's own startup screen (folder trust, Codex hook review) on its own pane
+   * (agent.ts `answerOwnStartupPrompt`; true when it did). Absent in tests that don't need it: no stuck cards then.
+   */
+  stuck?: {
+    observe(paneId: string, agent: string): Promise<ScreenPrompt | null>;
+    forget(paneId: string): void;
+    startup(root: string, paneId: string): Promise<boolean>;
+  };
 }
 
 // ---- Reading what agents produced ----------------------------------------------------------
@@ -275,6 +286,7 @@ export class IdeaPipeline {
       for (const idea of ideas) {
         await this.locked(idea.id, () => this.tickIdea(idea.id)).catch((err) => console.error(`[ideas] pipeline ${idea.id}:`, (err as Error).message));
       }
+      await this.tickStuck(ideas).catch((err) => console.error('[ideas] pipeline: reading stuck agents failed:', (err as Error).message));
       this.publishCards();
     } finally {
       this.ticking = false;
@@ -310,6 +322,46 @@ export class IdeaPipeline {
         }
       }
     }
+    if (changed) this.deps.home.check(true);
+  }
+
+  /** The prompt each idea's agent is stuck on (its planning agent first, then a Codex job), and the panes they are on. */
+  private stuckByIdea = new Map<string, ScreenPrompt>();
+  private stuckPanes = new Set<string>();
+
+  /** The prompt one of the idea's agents is stuck on, if any (the idea shows "Needs you"; its `stuck:` card). */
+  stuckOf(id: string): ScreenPrompt | null {
+    return this.stuckByIdea.get(id) ?? null;
+  }
+
+  /**
+   * Read every `blocked` idea agent's screen. Its own folder-trust or hook-review screen is answered (an idea folder
+   * Shephrd made, on a pane it started: agent.ts); anything else becomes the idea's `stuck:` card and "Needs you".
+   */
+  private async tickStuck(ideas: Idea[]) {
+    const stuck = this.deps.stuck;
+    if (!stuck) return;
+    const next = new Map<string, ScreenPrompt>();
+    const panes = new Set<string>();
+    for (const idea of ideas) {
+      if (idea.graduatedTo || idea.stage === 'note' || !idea.root) continue;
+      const candidates = [...new Set([idea.agentPaneId, ...idea.items.filter((i) => i.status === 'working').map((i) => i.paneId)].filter((p): p is string => !!p))];
+      for (const pane of candidates) {
+        if (this.deps.status(pane) !== 'blocked') continue;
+        if (await stuck.startup(idea.root, pane).catch(() => false)) continue;
+        const item = idea.items.find((i) => i.paneId === pane && i.status === 'working');
+        const who = pane === idea.agentPaneId ? 'Planning agent' : `${item?.label ?? 'Codex'} agent`;
+        const sp = await stuck.observe(pane, `${who} · ${idea.name}`).catch(() => null);
+        if (!sp) continue;
+        panes.add(pane);
+        if (!next.has(idea.id)) next.set(idea.id, sp);
+      }
+    }
+    for (const p of this.stuckPanes) if (!panes.has(p)) stuck.forget(p);
+    const key = (m: Map<string, ScreenPrompt>) => [...m].map(([id, p]) => `${id}:${p.id}`).join(',');
+    const changed = key(next) !== key(this.stuckByIdea);
+    this.stuckByIdea = next;
+    this.stuckPanes = panes;
     if (changed) this.deps.home.check(true);
   }
 
@@ -642,6 +694,8 @@ export class IdeaPipeline {
     const out: AttentionItem[] = [];
     for (const idea of ideas) {
       if (idea.graduatedTo) continue;
+      const sp = this.stuckByIdea.get(idea.id);
+      if (sp) out.push(stuckCard(idea, sp));
       const stored = getStoredIdea(idea.id);
       for (const it of idea.items) {
         const s = stored?.items?.[it.id];
@@ -730,6 +784,12 @@ export class IdeaPipeline {
 
   /** Watch every few seconds (and on demand: `soon`). Wires the `/attention/outcome` hook. */
   start(pollMs = 3000) {
+    // Ideas show "Needs you" while an agent of theirs is stuck (home.ts `buildIdea`).
+    if ('stuckOf' in this.deps.home) (this.deps.home as IdeasHome).stuckOf = (id) => this.stuckOf(id);
+    // A stuck prompt answered from a card: re-read now, so the card and "Needs you" go at once.
+    stuckPrompts.onChange((pane) => {
+      if (this.stuckPanes.has(pane)) void this.tick();
+    });
     ideaCards.decide = (id, kind, note) => this.decideOutcome(id, kind, note);
     // A new idea starts its checklist with its agent (agent.ts `startIdeaChecklist`).
     ideaChecklist.hooks = { kickoff: (id) => this.kickoff(id), startNext: (id) => this.startNext(id) };
@@ -743,6 +803,29 @@ export class IdeaPipeline {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
+}
+
+/**
+ * The card for an idea agent stuck on a terminal prompt (`stuck:<ideaId>:<prompt id>`, kind `blocked`): its question and
+ * options, answered with `POST /api/screen-prompts/:id/answer` (prompts/stuck.ts). It goes when the screen moves on.
+ */
+export function stuckCard(idea: Idea, sp: ScreenPrompt): AttentionItem {
+  return {
+    id: `stuck:${idea.id}:${sp.id}`,
+    workspaceId: IDEAS_ATTENTION_SCOPE,
+    ideaId: idea.id,
+    kind: 'blocked',
+    title: sp.question ? `${sp.question} · ${idea.name}` : `${idea.name}: its agent is stuck on its terminal`,
+    summary: sp.detail ?? (sp.kind === 'unknown' ? "It is waiting on something Shephrd can't read as a choice. Its screen is below; type a reply." : ''),
+    at: sp.at,
+    orchestratorId: null,
+    paneId: sp.paneId,
+    requestId: null,
+    pr: null,
+    options: sp.options,
+    actions: ['answer'],
+    screenPrompt: sp,
+  };
 }
 
 // ---- The real world ------------------------------------------------------------------------
@@ -816,5 +899,13 @@ export function fleetDeps(fleet: Fleet): PipelineDeps {
     billing: () => codexBilling(),
     emit: (ev) => (fleet as Partial<Fleet>).emit?.('event', ev),
     now: Date.now,
+    stuck: {
+      observe: (pane, agent) => stuckPrompts.observe(pane, agent),
+      forget: (pane) => stuckPrompts.forget(pane),
+      startup: (root, pane) => {
+        const dir = ideasHome.dir();
+        return dir ? answerOwnStartupPrompt(pane, root, dir) : Promise.resolve(false);
+      },
+    },
   };
 }
