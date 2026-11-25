@@ -111,19 +111,43 @@ struct CardFixturesScreen: View {
 
 #if DEBUG
 /// `-slackFixture`: the Overview's Slack section on made-up data (`SlackSummary.demo()`, no server, no real Slack
-/// content), for screenshots: the summary, then the "Connect Slack" and "nothing new" states.
+/// content), for screenshots: the triage list (long-press a row for its menu, on three made-up projects), then
+/// "Connect Slack". `-slackFixture empty`: nothing to triage, so the section is left out.
 struct SlackFixtureScreen: View {
+    /// `-slackFixture empty`: nothing to triage, between Needs you and the projects: the Slack section is left out.
+    private var empty: Bool { ProcessInfo.processInfo.arguments.contains("empty") }
+    private let projects = [
+        Workspace(id: "wA", name: "capacitr-app", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil),
+        Workspace(id: "wB", name: "capacitr-contracts", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil),
+        Workspace(id: "wC", name: "simfleet", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil),
+    ]
+
     var body: some View {
         let demo = SlackSummary.demo()
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
-                SlackSummarySection(fixture: demo)
-                SlackSummarySection(fixture: SlackSummary(state: "not-connected", windowStart: demo.windowStart, generatedAt: nil, error: nil, team: nil))
-                SlackSummarySection(fixture: SlackSummary(state: "ready", windowStart: demo.windowStart, generatedAt: demo.generatedAt, source: "model", error: nil, team: nil))
+                if empty {
+                    placeholder("Needs you", "Nothing needs you right now.")
+                    SlackSummarySection(fixture: SlackSummary(state: "ready", windowStart: demo.windowStart, generatedAt: demo.generatedAt, source: "model", error: nil, team: nil))
+                    placeholder("Projects", "The standups follow here: no Slack section, since nothing in Slack needs triage.")
+                } else {
+                    SlackSummarySection(fixture: demo, fixtureProjects: projects)
+                    SlackSummarySection(fixture: SlackSummary(state: "not-connected", windowStart: demo.windowStart, generatedAt: nil, error: nil, team: nil))
+                }
             }
             .padding(.vertical, 16)
         }
         .background(Theme.bg)
+    }
+
+    private func placeholder(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: title)
+            Text(text).font(.subheadline).foregroundStyle(Theme.text2)
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .card(radius: Theme.Radius.group)
+        }
+        .padding(.horizontal, Theme.Space.margin)
     }
 }
 #endif

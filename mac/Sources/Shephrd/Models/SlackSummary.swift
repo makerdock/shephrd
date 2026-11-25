@@ -1,10 +1,10 @@
 import Foundation
 
-// The Overview's Slack summary: the Codable mirror of `SlackSummary` in packages/shared (`slack.ts`), from
-// `GET /api/slack-summary`, `POST /api/slack-summary/refresh` and the SSE `slack-summary` event. Foundation only:
-// the iPhone app compiles this file as-is (mobile/project.yml).
+// The Overview's Slack card: the Codable mirror of `SlackSummary` in packages/shared (`slack.ts`), from
+// `GET /api/slack-summary`, `POST /api/slack-summary/refresh`, the item actions (`/items/:id/work`, `/items/:id/dismiss`)
+// and the SSE `slack-summary` event. Foundation only: the iPhone app compiles this file as-is (mobile/project.yml).
 
-/// What happened in your Slack since the window's start, grouped by conversation, newest first.
+/// The triage list: bug reports, feature requests and asks for you in your Slack since the window's start, newest first.
 struct SlackSummary: Codable, Hashable, Sendable {
     /// `ready`, `no-composio` (no Composio key), `not-connected` (Slack isn't connected), `error`.
     var state: String
@@ -14,10 +14,10 @@ struct SlackSummary: Codable, Hashable, Sendable {
     var generatedAt: Double?
     /// A refresh is running; a `slack-summary` event follows.
     var refreshing: Bool = false
-    /// `model` or `facts` (the messages' own lines: the summary model didn't answer).
+    /// `model`, or `facts` (picked by keywords: the triage model didn't answer).
     var source: String?
-    /// Newest activity first.
-    @DefaultEmpty var groups: [SlackSummaryGroup] = []
+    /// Newest first; dismissed items are already left out.
+    @DefaultEmpty var items: [SlackTriageItem] = []
     var error: String?
     var team: String?
 
@@ -26,36 +26,43 @@ struct SlackSummary: Codable, Hashable, Sendable {
     var needsSlack: Bool { state == "not-connected" }
     var isError: Bool { state == "error" }
 
+    /// Whether the Overview shows the card at all: when there is something to triage, or Slack still has to be set up.
+    /// Nothing actionable (or nothing read yet) hides it: no "all clear" filler.
+    var showsCard: Bool { needsComposio || needsSlack || !items.isEmpty }
+
     /// "Since midnight", "Since 9:00 PM yesterday": the window as the card's subtitle.
     func windowLabel(now: Date = Date(), calendar: Calendar = .current) -> String {
         SlackSummary.windowLabel(start: Date(timeIntervalSince1970: windowStart / 1000), now: now, calendar: calendar)
     }
 
-    /// A made-up summary (no real Slack content) for screenshots: the Mac's `--render-overview` and the phone's
-    /// `-slackFixture`: a DM, a mention, a thread and a busy channel, newest first.
+    /// The list with one item replaced (an optimistic "Work on it") or removed (Dismiss).
+    func replacing(_ id: String, with item: SlackTriageItem?) -> SlackSummary {
+        var s = self
+        if let item { s.items = items.map { $0.id == id ? item : $0 } } else { s.items = items.filter { $0.id != id } }
+        return s
+    }
+
+    /// A made-up list (no real Slack content) for screenshots: the Mac's `--render-overview` and the phone's
+    /// `-slackFixture`: a bug, a feature request, an ask in a DM and one already being worked on, newest first.
     static func demo(now: Date = Date()) -> SlackSummary {
         let nowMs = now.timeIntervalSince1970 * 1000
         func ago(_ minutes: Double) -> Double { nowMs - minutes * 60_000 }
         let link = "https://demo.slack.com/archives/"
-        func item(_ id: String, _ who: String, _ gist: String, _ minutes: Double, mention: Bool = false) -> SlackSummaryItem {
-            SlackSummaryItem(id: id, who: who, gist: gist, at: ago(minutes), permalink: link + id, mention: mention)
+        func item(_ id: String, _ kind: String, _ who: String, _ channel: String, _ summary: String, _ minutes: Double,
+                  channelKind: String = "channel", messages: Int = 1, addressed: [String] = [], work: SlackTriageWork? = nil) -> SlackTriageItem {
+            SlackTriageItem(id: id, kind: kind, summary: summary, who: who, channel: channel, channelKind: channelKind, at: ago(minutes),
+                            permalink: link + id, messages: messages, addressed: addressed, work: work)
         }
         let start = Calendar.current.date(byAdding: .hour, value: -12, to: now).map { min($0, Calendar.current.startOfDay(for: now)) } ?? now
         return SlackSummary(
             state: "ready", windowStart: start.timeIntervalSince1970 * 1000, generatedAt: ago(4), refreshing: false, source: "model",
-            groups: [
-                SlackSummaryGroup(id: "D1", channel: "Maya Chen", kind: "dm", reasons: ["dm"], lastActivityAt: ago(6), messages: 5,
-                                  items: [item("D1/p1", "Maya Chen", "Asks if the share-link API can ship before Friday's demo", 6),
-                                          item("D1/p2", "Maya Chen", "Sent the updated pricing deck for review", 52)]),
-                SlackSummaryGroup(id: "C1", channel: "#eng-release", kind: "channel", reasons: ["mention", "thread"], lastActivityAt: ago(18), messages: 14,
-                                  items: [item("C1/p1", "Arjun Rao", "Needs your sign-off on the 2.4 release notes", 18, mention: true),
-                                          item("C1/p2", "Lena Park", "Staging deploy is green; prod rollout starts at 3 PM", 75),
-                                          item("C1/p3", "Arjun Rao", "Two flaky e2e tests muted until Monday", 140)]),
-                SlackSummaryGroup(id: "G1", channel: "Sam, Priya", kind: "group-dm", reasons: ["dm"], lastActivityAt: ago(95), messages: 3,
-                                  items: [item("G1/p1", "Priya Nair", "Offsite moved to the 12th; venue confirmed", 95)]),
-                SlackSummaryGroup(id: "C2", channel: "#design", kind: "channel", reasons: ["active"], lastActivityAt: ago(210), messages: 9,
-                                  items: [item("C2/p1", "Tom Baker", "New onboarding screens are up for feedback", 210),
-                                          item("C2/p2", "Ines Duarte", "Icon set v3 replaces the old glyphs next sprint", 300)]),
+            items: [
+                item("C1:1", "bug", "Lena Park", "#support", "Share links 404 on staging after this morning's deploy", 6, messages: 3),
+                item("D1:1", "ask", "Maya Chen", "Maya Chen", "Can the share-link API ship before Friday's demo?", 18, channelKind: "dm", addressed: ["dm"]),
+                item("C2:1", "feature", "Arjun Rao", "#product", "Export the weekly report as CSV", 52, addressed: ["name"]),
+                item("C3:1", "bug", "Tom Baker", "#eng-release", "Android build fails on the new signing step", 140, addressed: ["mention"],
+                     work: SlackTriageWork(workspaceId: "demo", requestId: "req_demo", at: ago(30), status: "in-progress",
+                                           orchestratorId: nil, paneId: nil, sessionLabel: "Fix Android signing")),
             ],
             error: nil, team: "Demo Co")
     }
@@ -75,37 +82,94 @@ struct SlackSummary: Codable, Hashable, Sendable {
     }
 }
 
-/// One conversation: a channel, a DM or a group DM, with its lines newest first.
-struct SlackSummaryGroup: Codable, Hashable, Sendable, Identifiable {
+/// One actionable thing from Slack (several messages about the same thing are one item).
+struct SlackTriageItem: Codable, Hashable, Sendable, Identifiable {
+    /// Stable across refreshes: the oldest Slack message it covers.
     var id: String
+    /// `bug`, `feature` or `ask`.
+    var kind: String
+    /// One plain line.
+    var summary: String
+    /// Who asked.
+    var who: String
     /// `#general`, or the other person's name (DM), or the names (group DM).
     var channel: String
     /// `channel`, `dm`, `group-dm`.
-    var kind: String
-    /// Why it's here: `dm`, `mention`, `thread`, `active`.
-    @DefaultEmpty var reasons: [String] = []
-    var lastActivityAt: Double
-    var messages: Int = 0
-    @DefaultEmpty var items: [SlackSummaryItem] = []
+    var channelKind: String
+    var at: Double
+    var permalink: String?
+    /// How many Slack messages it covers.
+    var messages: Int = 1
+    /// Why it's addressed to you: `dm`, `mention`, `name`, `thread`.
+    @DefaultEmpty var addressed: [String] = []
+    /// Set after "Work on it".
+    var work: SlackTriageWork?
 
-    var mentionsYou: Bool { reasons.contains("mention") }
-    var symbol: String {
+    var url: URL? { permalink.flatMap(URL.init(string:)) }
+    var isDM: Bool { channelKind != "channel" }
+
+    /// The badge: "Bug", "Feature", "Ask".
+    var kindLabel: String {
         switch kind {
-        case "dm": "person"
-        case "group-dm": "person.2"
-        default: "number"
+        case "bug": "Bug"
+        case "feature": "Feature"
+        default: "Ask"
         }
+    }
+
+    var kindSymbol: String {
+        switch kind {
+        case "bug": "ladybug"
+        case "feature": "sparkles"
+        default: "questionmark.bubble"
+        }
+    }
+
+    /// "Maya Chen" in a DM (the channel is them), else "Lena Park in #support".
+    var whoAndWhere: String { channelKind == "dm" ? who : "\(who) in \(channel)" }
+
+    /// A longer line for VoiceOver.
+    var accessibilityText: String {
+        var parts = ["\(kindLabel): \(summary)", "from \(whoAndWhere)"]
+        if let work { parts.append(work.statusLabel) }
+        return parts.joined(separator: ", ")
     }
 }
 
-/// One line: who, a one-line gist, when, and Slack's permalink.
-struct SlackSummaryItem: Codable, Hashable, Sendable, Identifiable {
-    var id: String
-    var who: String
-    var gist: String
+/// "Work on it" was used: the ledger request it became and its live state.
+struct SlackTriageWork: Codable, Hashable, Sendable {
+    var workspaceId: String
+    var requestId: String
     var at: Double
-    var permalink: String?
-    var mention: Bool = false
+    /// `open`, `in-progress`, `review`, `done`, `cancelled`.
+    var status: String
+    /// The Session it went to, once the Workspace agent started one.
+    var orchestratorId: String?
+    var paneId: String?
+    var sessionLabel: String?
 
-    var url: URL? { permalink.flatMap(URL.init(string:)) }
+    /// "Sent", "In progress", "In review", "Done", "Cancelled".
+    var statusLabel: String {
+        switch status {
+        case "in-progress": "In progress"
+        case "review": "In review"
+        case "done": "Done"
+        case "cancelled": "Cancelled"
+        default: "Sent"
+        }
+    }
+
+    var isFinished: Bool { status == "done" || status == "cancelled" }
+}
+
+/// `POST /slack-summary/items/:id/work` and `/dismiss`: the list as it is now.
+struct SlackItemResult: Decodable, Sendable {
+    var ok: Bool
+    var requestId: String?
+    var summary: SlackSummary
+}
+
+/// `POST /slack-summary/items/:id/work` body.
+struct SlackWorkRequest: Encodable, Sendable {
+    var workspaceId: String
 }

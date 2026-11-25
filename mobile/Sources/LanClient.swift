@@ -318,6 +318,16 @@ final class LanClient: @unchecked Sendable {
         try await send(SlackSummary.self, "POST", "api/slack-summary/refresh", timeout: 40)
     }
 
+    /// `POST /api/slack-summary/items/:id/work` (allowlisted): the item goes to that Workspace's agent as a new request.
+    func workOnSlackItem(_ id: String, workspaceId: String) async throws -> SlackItemResult {
+        try await send(SlackItemResult.self, "POST", "api/slack-summary/items/\(id)/work", body: SlackWorkRequest(workspaceId: workspaceId))
+    }
+
+    /// `POST /api/slack-summary/items/:id/dismiss` (allowlisted): hidden for good.
+    func dismissSlackItem(_ id: String) async throws -> SlackItemResult {
+        try await send(SlackItemResult.self, "POST", "api/slack-summary/items/\(id)/dismiss")
+    }
+
     // MARK: Calls (docs/API.md "Calls"; on the LAN allowlist)
 
     /// `POST /api/calls`: a voice call with a Workspace's agent. The Mac mints a short-lived client secret for this call

@@ -905,29 +905,48 @@ SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane sta
 
 ## Slack summary
 
-The Overview's Slack card: what happened in the user's Slack since **whichever is earlier of local midnight today and
-12 hours ago** (at 9 AM: since 9 PM yesterday; at 6 PM: since midnight; the server's time zone), grouped by
-conversation, **newest first**. Wire types: `packages/shared/src/slack.ts`. Code: `server/src/slack/`. Read through
-Composio (below) with the user's own Slack connection; **reads only**: the server runs `SLACK_TEST_AUTH` (once per
-connection) and `SLACK_SEARCH_MESSAGES` (sorted by time, ≤ 3 pages of 100, stopping at the window's start) and no other
-Slack tool. It never posts, reacts or marks anything read.
+The Overview's Slack card is a **triage list**: the bug reports, feature requests and asks for the user in their Slack
+since **whichever is earlier of local midnight today and 12 hours ago** (at 9 AM: since 9 PM yesterday; at 6 PM: since
+midnight; the server's time zone), **newest first**. Nothing actionable → `items: []`, and the apps hide the card (no
+"all clear" filler). Wire types: `packages/shared/src/slack.ts`. Code: `server/src/slack/`. Read through Composio
+(below) with the user's own Slack connection; **reads only on Slack**: the server runs `SLACK_TEST_AUTH` and
+`SLACK_RETRIEVE_DETAILED_USER_INFORMATION` (who the user is and their names, once per connection) and
+`SLACK_SEARCH_MESSAGES` (sorted by time, ≤ 3 pages of 100, stopping at the window's start) and no other Slack tool. It
+never posts, reacts or marks anything read.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/api/slack-summary` | | `SlackSummary` from the cache; starts a background read when it is older than 15 min (or not `ready`). The result follows as SSE `slack-summary` |
 | POST | `/api/slack-summary/refresh` | | `SlackSummary` after reading Slack again, waiting up to 25 s (`refreshing: true` if it's still going). At most one read a minute, however often it's pressed; within that it answers from the cache |
+| POST | `/api/slack-summary/items/:id/work` | `SlackWorkRequest` `{workspaceId}` | "Work on it". Opens a ledger request (`Slack bug report from <who>: <summary>`, status `open`) and sends that Workspace's agent a `[shephrd]` turn: what it is, who asked, where and when, the permalink, the Slack text (redacted) and the request id to pass to `spawn_session`. The agent classifies it and starts a Session as usual. → `SlackItemResult` `{ok, requestId, summary}`; the item now carries `work`. A second call for the same item answers with the same request and sends nothing. 404 for an unknown Workspace or an item no longer in the list; 409 when the agent can't take messages |
+| POST | `/api/slack-summary/items/:id/dismiss` | | Hides the item for good (and any later item about the same messages). → `SlackItemResult` `{ok, summary}`; 404 for an item no longer in the list |
+
+Item ids hold `:` and `.` (`<channel id>:<ts>`); encode them in the path. All four routes are also on the LAN.
 
 `SlackSummary`: `state` (`ready`; `no-composio`: no Composio API key; `not-connected`: no ACTIVE Slack connection, so
 the app offers "Connect Slack" through `POST /api/composio/connect {toolkit: "slack"}`; `error`: the last read failed,
-`error` says why and `groups` keeps the last good summary), `windowStart`, `generatedAt` (null before the first read),
-`refreshing`, `source` (`model`, or `facts` when the summary model didn't answer and the lines are the messages' own),
-`team`, and `groups`: one `SlackSummaryGroup` per conversation that matters (DMs and group DMs, conversations that
-mention the user, threads the user posted in or started, and up to 5 busy channels with ≥ 2 messages from others; at
-most 10), ordered by `lastActivityAt`, newest first. Each has `channel` (`#name`, or the other people's names), `kind`
-(`channel`/`dm`/`group-dm`), `reasons` (`dm`/`mention`/`thread`/`active`), `messages` (in the window) and `items`
-(newest first, ≤ 4): `{who, gist, at, permalink, mention}`. One Haiku turn writes the gists (only when the messages
-changed); `who`, `at` and `permalink` always come from Slack's data. The server refreshes on its own every 15 min while
-Composio is set up. Message text is never logged, and the summary is redacted (`redact.ts`) before it is served.
+`error` says why and `items` keeps the last good list), `windowStart`, `generatedAt` (null before the first read),
+`refreshing`, `source` (`model`, or `facts` when the triage model didn't answer and items were picked by keywords),
+`team`, and `items` (newest first, ≤ 20, dismissed ones left out): `SlackTriageItem` `{id, kind, summary, who, channel,
+channelKind, at, permalink, messages, addressed, work}`.
+
+- `kind`: `bug` (something broken, any conversation), `feature` (a new feature or change asked for, any conversation),
+  `ask` (a question or request for the user; only from a message **addressed to them**).
+- `addressed` (`SlackAddressReason[]`): `dm` (a DM or group DM), `mention` (an @-mention of their Slack user id, read
+  from the connection, never hardcoded), `name` (their first, display or user name as a word, e.g. "Utkarsh"),
+  `thread` (a reply in a thread they posted in or started).
+- **Dedupe**: one Haiku turn reads the window's messages (addressed ones first, the user's own as context) and merges
+  messages about the same thing into one item (`messages` counts them); items sharing a message are merged again on the
+  server. `id` is the oldest message it covers, so it stays put as newer messages arrive. `who`, `channel`, `at` and
+  `permalink` always come from Slack's data, never the model. The model runs again only when the messages changed.
+- `work` (`SlackTriageWork`, after "Work on it"): `{workspaceId, requestId, at, status, orchestratorId, paneId,
+  sessionLabel}`, the ledger request's live state and the Session it went to (the apps open it). A `request` event for
+  it re-pushes the list.
+- Marks (dismissed, worked) are kept in SQLite (`slack_triage_marks`, refs only, never message text), 14 days.
+
+The server refreshes on its own every 15 min while Composio is set up. Message text is never logged, and the list is
+redacted (`redact.ts`) before it is served; the Slack text reaches only the triage model and, on "Work on it", the
+Workspace agent.
 
 ## Composio (outside apps)
 
@@ -1187,6 +1206,8 @@ and reports `tls: false`.
 | GET | `/api/standups[?workspaceId=]` | The projects' standups (`Standup[]`, one per Workspace, the Overview page). Read-only; live through the SSE `standups` event. |
 | GET | `/api/slack-summary` | The Overview's Slack card (`SlackSummary`, see "Slack summary"). Read-only. |
 | POST | `/api/slack-summary/refresh` | Reads Slack again for that card (at most once a minute; Composio's Slack read tools only). Nothing is posted, reacted to or marked read in Slack. |
+| POST | `/api/slack-summary/items/:id/work` | The card's "Work on it" (long-press): a ledger request and a message to that Workspace's agent, as `/api/workspaces/:id/agent/messages` would. Nothing touches Slack. |
+| POST | `/api/slack-summary/items/:id/dismiss` | The card's Dismiss: hides an item for good. Nothing touches Slack. |
 | GET | `/api/server` | `ServerInfo`: which server this is (`id` stable across restarts and IP changes). Read-only. |
 | GET | `/api/composio` | Composio's connected apps (`ComposioStatus`), read-only: no key. |
 | GET | `/api/composio/toolkits` | Composio's catalog, searched (`ComposioToolkitPage`). Read-only. |

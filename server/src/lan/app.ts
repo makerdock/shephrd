@@ -134,6 +134,10 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // minute, Composio's read tools only); it never posts, reacts or marks anything read.
   route('GET', '/api/slack-summary'),
   route('POST', '/api/slack-summary/refresh'),
+  // Its long-press menu: "Work on it" opens a ledger request and messages that Workspace's agent (the same as the
+  // allowlisted `/agent/messages`); Dismiss hides an item. Neither touches Slack.
+  route('POST', '/api/slack-summary/items/:id/work'),
+  route('POST', '/api/slack-summary/items/:id/dismiss'),
   // Composio (composio/): the connected apps and the catalog (read-only), and a sign-in link for one app, which the
   // phone opens in Safari. A link changes nothing until the user signs in on Composio's page. No key, no disconnect, no
   // switches: those stay on the Mac.

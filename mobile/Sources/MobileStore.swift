@@ -781,6 +781,51 @@ final class MobileStore {
         }
     }
 
+    /// "Work on it" from the Slack card's long-press menu: the item goes to `workspaceId`'s agent as a new request and
+    /// shows "Sent" at once (the server's answer, then SSE `slack-summary`, bring its live state). False on failure,
+    /// with the reason on the error line and the item as it was.
+    @discardableResult
+    func workOnSlackItem(_ item: SlackTriageItem, workspaceId: String) async -> Bool {
+        guard let client else { return false }
+        let before = slackSummary
+        var sent = item
+        sent.work = SlackTriageWork(workspaceId: workspaceId, requestId: "", at: Date().timeIntervalSince1970 * 1000, status: "open",
+                                    orchestratorId: nil, paneId: nil, sessionLabel: nil)
+        slackSummary = slackSummary?.replacing(item.id, with: sent)
+        do {
+            let r = try await client.workOnSlackItem(item.id, workspaceId: workspaceId)
+            if isCurrent(client) { slackSummary = r.summary }
+            return true
+        } catch {
+            if isCurrent(client) {
+                slackSummary = before
+                self.error = "Couldn't send it: \(Self.sendFailure(error))"
+            }
+            return false
+        }
+    }
+
+    /// Dismiss from the Slack card's long-press menu: gone at once, and for good.
+    func dismissSlackItem(_ item: SlackTriageItem) async {
+        guard let client else { return }
+        let before = slackSummary
+        slackSummary = slackSummary?.replacing(item.id, with: nil)
+        do {
+            let r = try await client.dismissSlackItem(item.id)
+            if isCurrent(client) { slackSummary = r.summary }
+        } catch {
+            if isCurrent(client) {
+                slackSummary = before
+                self.error = "Couldn't dismiss it: \(Self.sendFailure(error))"
+            }
+        }
+    }
+
+    /// An item being worked on links to its request: that project's page, on its Session when it has one.
+    func openSlackWork(_ work: SlackTriageWork) {
+        focus = InboxFocus(workspaceId: work.workspaceId, orchestratorId: work.orchestratorId, mode: work.orchestratorId == nil ? .chat : .todo)
+    }
+
     /// "Connect Slack": Composio's sign-in page for Slack (opened in Safari by the caller), or nil when it failed.
     func slackConnectLink() async -> URL? {
         guard let client, let link = try? await client.composioConnect("slack"), let url = URL(string: link.redirectUrl), url.scheme == "https" else { return nil }
