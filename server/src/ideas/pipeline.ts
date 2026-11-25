@@ -4,7 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { AgentStatus, AttentionItem, AttentionMedia, Idea, IdeaBrandOption, IdeaItem, IdeaItemId, IdeaProgress, PublishArtifactRequest, ScreenPrompt, ServerEvent } from '@shephrd/shared';
 import { escapeHtml } from '../artifacts/markdown.ts';
-import { publishArtifact } from '../artifacts/store.ts';
+import { LIMITS as ARTIFACT_LIMITS, publishArtifact } from '../artifacts/store.ts';
 import type { Fleet } from '../fleet.ts';
 import { closeTab, createTab, deliverWhenReady, getSnapshot, stampPane } from '../herdr/client.ts';
 import { IDEAS_ROLE, ROLE_TOKEN } from '../herdr/model.ts';
@@ -17,29 +17,43 @@ import { stuckPrompts } from '../prompts/stuck.ts';
 import { LOGO_OPTIONS, codexBilling, estimate, estimateLine } from './estimate.ts';
 import { IDEA_ITEMS, parseIdeaMd, setChecked } from './idea-md.ts';
 import { IdeaError, ideaFileUrl, ideasHome, type IdeasHome } from './home.ts';
-import { MOCKUP_SIZE, brandPrompt, chosenMd, itemPrompt, mockupFormat, mockupsPrompt, nudgePrompt, parseScreens, redirectPrompt, type MockupFormat, type PromptIdea, type ScreenEntry } from './prompts.ts';
+import { MOCKUP_SIZE, brandPrompt, chosenMd, designSystemPrompt, itemPrompt, landingFiles, mockupFormat, mockupsPrompt, nudgePrompt, parseScreens, redirectPrompt, type MockupFormat, type PromptIdea, type ScreenEntry } from './prompts.ts';
 import { getStoredIdea, updateStoredIdea, type StoredIdea, type StoredItem } from './store.ts';
 
 /**
- * The idea checklist pipeline (#79): PRD → User flows → Screens → Logo & branding. Once an idea is started it runs
- * back to back with no pre-approval: each item starts the moment the items it depends on are done (`ITEM_DEPS`: flows
- * after the PRD, screens after flows, the logo after the PRD, so Logo & branding runs in parallel with flows and
- * screens), and an item is checked (`[x]` in IDEA.md, `setChecked`) as soon as its output exists. Review is optional:
+ * The idea checklist pipeline (#79): Research → PRD → User flows → Screens → Landing page → Brand & design system. Once
+ * an idea is started it runs back to back with no pre-approval: each item starts the moment the items it depends on are
+ * done (`ITEM_DEPS`, one after the other, all on the planning agent but the logos), and an item is checked (`[x]` in
+ * IDEA.md, `setChecked`) as soon as its output exists. An idea made before Research and Landing page existed has no
+ * line for them in IDEA.md, so it has only its four items (idea-md.ts `itemsOf`), never runs the new ones, and keeps
+ * the older brand step (three logo directions from the PRD, starting beside flows: `LEGACY_DEPS`). Review is optional:
  * you can open any item's artifact, edit its files, re-run it (`rerun`, or `redirect` with a note) or switch the brand
  * afterwards. Only real blockers reach "Needs you": a run whose agent stopped or could not start (a Retry card), and
  * an agent stuck on a terminal prompt (`stuck:` cards).
  *
- * - **PRD, flows, screens** are written by the idea's planning agent (Claude Code, `agent.ts`) into the path IDEA.md names
- *   (`docs/PRD.md`, `docs/FLOWS.md`, `docs/SCREENS.md` by default). An item runs when its dependencies are done (or you
+ * - **Research, PRD, flows, screens** are written by the idea's planning agent (Claude Code, `agent.ts`) into the path
+ *   IDEA.md names (`research/RESEARCH.md`, `docs/PRD.md`, `docs/FLOWS.md`, `docs/SCREENS.md` by default); the PRD is
+ *   asked to build on the research. An item runs when its dependencies are done (or you
  *   start it: `start`, or `POST /ideas/:id/pipeline`); and when the planning agent writes the next item's file on its
  *   own, that is picked up too. The output counts once the file is non-trivial (> 300 bytes; SCREENS.md needs at least
  *   one `## S01 — Name` heading) **and** the agent is idle; for a run Shephrd asked for, the file must also have been
  *   written after it asked. Never on the agent's word alone. The file is published as an artifact and the item is done.
  *   An agent that goes idle without its file is nudged once (`NUDGE_AFTER_MS`) to decide for itself and write it.
+ * - **Landing page**: the planning agent builds it with the `/awwwards` skill in `landing/` (IDEA.md's path), from the
+ *   research, PRD, flows and screens. It counts once `landing/LANDING.md` and a real PNG `landing/shots/desktop.png`
+ *   are there (written since it was asked) and the agent is idle. Shephrd adds a `landing/.gitignore` when there is
+ *   none (node_modules, build output), writes `landing/shots/index.html` and publishes `landing/shots` as an artifact,
+ *   unless the shots are over the artifact size limit (`ARTIFACT_LIMITS.bytes`, 25 MB): then it is not published and
+ *   the item says so. The screenshots are the item's `media`, shown on the Ideas page.
  * - **Screen mockups** (optional, `mockups` once Screens is done): a Codex tab draws `design/screens/<S01>-<slug>.png` per
  *   screen with `$imagegen`; progress is the count of real PNGs written since it started (`IdeaItem.progress`); at the
  *   end `design/screens/index.html` (a gallery) is published as an artifact. They never block the checklist.
- * - **Logo & branding**: a Codex tab writes `design/brand/option-{1,2,3}/{brand.json,brand.md,logo.png}`, one of them
+ * - **Brand & design system** (an idea with a landing page) runs in two halves (`StoredItem.phase`): `system`, the
+ *   planning agent extracts the brand from the landing page into `design/brand/DESIGN.md`, `tokens.json` (valid JSON
+ *   with at least one `#RRGGBB` colour) and `tokens.css` (`designSystemDone`; DESIGN.md is published as the item's
+ *   artifact and committed), then `logos`, Codex drawing the logo options in that brand (`brandPrompt` with `system`).
+ *   An older idea's brand step is the logos alone, as three directions from the PRD.
+ * - **Logos**: a Codex tab writes `design/brand/option-{1,2,3}/{brand.json,brand.md,logo.png}`, one of them
  *   marked `"recommended": true`. When all three are there, the recommended one (else option 1) is applied:
  *   `design/brand/CHOSEN.md` (naming the alternatives), `brandChoice`, and the item is checked. `1`/`2`/`3` switch to
  *   another option later; `reroll` draws 3 new ones.
@@ -67,8 +81,19 @@ const SLACK_MS = 1000;
 /** An agent idle this long after it was asked, with no output, is nudged once to decide for itself and write it. */
 export const NUDGE_AFTER_MS = 90_000;
 
-/** What each item waits on before it starts on its own. Logo & branding needs only the PRD, so it runs beside flows. */
-export const ITEM_DEPS: Record<IdeaItemId, readonly IdeaItemId[]> = { prd: [], flows: ['prd'], screens: ['flows'], brand: ['prd'] };
+/**
+ * What each item waits on before it starts on its own: one after the other. The brand comes last because it is derived
+ * from the landing page; the screens come before the landing page so the page can show the real product.
+ */
+export const ITEM_DEPS: Record<IdeaItemId, readonly IdeaItemId[]> = { research: [], prd: ['research'], flows: ['prd'], screens: ['flows'], landing: ['screens'], brand: ['landing'] };
+/** An older idea's (no landing page) brand step needs only the PRD, so it runs beside flows, as it always did. */
+export const LEGACY_DEPS: Partial<Record<IdeaItemId, readonly IdeaItemId[]>> = { brand: ['prd'] };
+/** The landing page's shots are published only under this size (the artifact limit). */
+export const landingPublishMax = () => ARTIFACT_LIMITS.bytes;
+/** What the brand step's first half writes, from the landing page. */
+export const DESIGN_SYSTEM_FILES = ['design/brand/DESIGN.md', 'design/brand/tokens.json', 'design/brand/tokens.css'] as const;
+/** Written into `landing/` when the agent left none: the page's dependencies and build output stay out of the repo. */
+export const LANDING_GITIGNORE = ['node_modules/', '.next/', '.astro/', '.vercel/', '.turbo/', 'dist/', 'out/', 'build/', '.DS_Store', ''].join('\n');
 
 export type IdeaChoice = 'start' | 'retry' | 'rerun' | 'redirect' | 'mockups' | '1' | '2' | '3' | 'reroll' | 'approve' | 'approve-mockups';
 /** `approve` / `approve-mockups` only finish an item an earlier version left in `review`. */
@@ -192,6 +217,75 @@ export function brandDone(root: string, since: number | null): number {
   return n;
 }
 
+/** Every `#RRGGBB` colour anywhere in a JSON value. */
+function hexesIn(v: unknown, out: string[] = [], depth = 0): string[] {
+  if (depth > 6 || out.length > 64) return out;
+  if (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v.trim())) out.push(v.trim().toUpperCase());
+  else if (Array.isArray(v)) for (const x of v) hexesIn(x, out, depth + 1);
+  else if (v && typeof v === 'object') for (const x of Object.values(v)) hexesIn(x, out, depth + 1);
+  return out;
+}
+
+/** The design system's `tokens.json`, checked: a JSON object with at least one `#RRGGBB` colour; its name and colours. */
+export function readTokens(file: string): { name: string; colors: string[] } | null {
+  try {
+    if (!statOf(file)) return null;
+    const j = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
+    const o = j as Record<string, unknown>;
+    const colors = hexesIn(o.color ?? o.colors ?? o);
+    if (!colors.length) return null;
+    return { name: typeof o.name === 'string' ? o.name.trim().slice(0, 80) : '', colors };
+  } catch {
+    return null;
+  }
+}
+
+/** The brand step's first half is written (since `since`): DESIGN.md non-trivial, tokens.json valid, tokens.css there. */
+export function designSystemDone(root: string, since: number | null): boolean {
+  const [md, json, css] = DESIGN_SYSTEM_FILES;
+  const cssSt = statOf(path.join(root, css));
+  return !!docOutput(root, md, since) && !!readTokens(path.join(root, json)) && !!cssSt && cssSt.size > 0 && (since === null || cssSt.mtimeMs >= since - SLACK_MS);
+}
+
+/** The landing page is built (since `since`): its LANDING.md and a real desktop screenshot under `dir`. */
+export function landingDone(root: string, dir: string, since: number | null): boolean {
+  const f = landingFiles(dir);
+  return !!docOutput(root, f.readme, since) && isPng(path.join(root, f.desktop), since);
+}
+
+/** The bytes of the files in a folder (one level, as the landing shots are), 0 when it is missing. */
+export function folderBytes(dir: string): number {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true }).reduce((n, e) => n + (e.isFile() ? (statOf(path.join(dir, e.name))?.size ?? 0) : 0), 0);
+  } catch {
+    return 0;
+  }
+}
+
+/** `landing/shots/index.html`: the landing page's screenshots, desktop and phone side by side, self-contained. */
+export function landingHtml(ideaName: string, shots: readonly { file: string; label: string }[]): string {
+  const figs = shots.map((s) => `<figure><img src="${escapeHtml(s.file)}" alt="${escapeHtml(ideaName)} landing page, ${escapeHtml(s.label)}" loading="lazy"><figcaption>${escapeHtml(s.label)}</figcaption></figure>`).join('\n');
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(ideaName)} — landing page</title>
+<style>
+:root{color-scheme:light dark;font-family:-apple-system,system-ui,sans-serif}
+body{margin:0;padding:24px;background:Canvas;color:CanvasText}
+h1{font-size:20px;margin:0 0 16px}
+.row{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,1fr);gap:16px;align-items:start}
+figure{margin:0;border:1px solid color-mix(in srgb,CanvasText 15%,transparent);border-radius:10px;overflow:hidden}
+img{display:block;width:100%;height:auto}
+figcaption{padding:8px 10px;font-size:13px}
+</style></head><body>
+<h1>${escapeHtml(ideaName)} — landing page</h1>
+<div class="row">
+${figs}
+</div>
+</body></html>
+`;
+}
+
 /** The 3 brand options, when every one is complete; else null. */
 export function readBrandOptions(root: string, id: string, since: number | null = null): IdeaBrandOption[] | null {
   const out: IdeaBrandOption[] = [];
@@ -247,15 +341,49 @@ ${cards}
 // ---- The pipeline --------------------------------------------------------------------------
 
 const label = (item: IdeaItemId) => IDEA_ITEMS.find((s) => s.id === item)!.label;
+/** The item's label on this idea (an older idea's brand step is "Logo & branding"). */
+const labelOn = (idea: Idea, item: IdeaItemId) => idea.items.find((i) => i.id === item)?.label ?? label(item);
+/** Written by the planning agent, as one document run (the landing page too); the brand is the one that is not. */
 const isDoc = (item: IdeaItemId) => item !== 'brand';
 const promptIdea = (idea: Idea): PromptIdea => ({ id: idea.id, name: idea.name, pitch: idea.pitch });
 const ready = (st: AgentStatus | 'gone' | null) => st === 'idle' || st === 'done';
-/** The item a document item is written from (flows from the PRD, screens from flows). */
-const previousDoc = (item: IdeaItemId): IdeaItemId | null => (item === 'flows' ? 'prd' : item === 'screens' ? 'flows' : null);
+/** Whether this idea has the item (an older idea has no Research or Landing page). */
+const hasItem = (idea: Pick<Idea, 'items'>, item: IdeaItemId) => idea.items.some((i) => i.id === item);
+/** The brand is derived from the landing page (a design system, then logos), not three directions from the PRD. */
+const systemBrand = (idea: Pick<Idea, 'items'>) => hasItem(idea, 'landing');
+type BrandPhase = NonNullable<StoredItem['phase']>;
+/** Which half of the brand step a run is in: an older idea's has only the logos. */
+const brandPhase = (idea: Idea, s: StoredItem | null | undefined): BrandPhase => (systemBrand(idea) ? (s?.phase ?? 'system') : 'logos');
+/** Whether a run of `item` is on the planning agent (a document, or the brand's design-system half). */
+const onPlanner = (idea: Idea, item: IdeaItemId, s: StoredItem) => isDoc(item) || brandPhase(idea, s) === 'system';
+const PREVIOUS: Partial<Record<IdeaItemId, IdeaItemId>> = { prd: 'research', flows: 'prd', screens: 'flows', landing: 'screens' };
+/** The item a document item is written from (the PRD from the research, flows from the PRD…), when the idea has it. */
+const previousDoc = (idea: Idea, item: IdeaItemId): IdeaItemId | null => {
+  const p = PREVIOUS[item];
+  return p && hasItem(idea, p) ? p : null;
+};
+
+/**
+ * What `item` waits on in this idea: `ITEM_DEPS`, with a dependency the idea doesn't have replaced by what that one
+ * waits on (an older idea's PRD waits on nothing); an older idea's brand step on `LEGACY_DEPS`.
+ */
+export function depsOf(idea: Pick<Idea, 'items'>, item: IdeaItemId): IdeaItemId[] {
+  const direct = item === 'brand' && !systemBrand(idea) ? LEGACY_DEPS.brand! : ITEM_DEPS[item];
+  return [...new Set(direct.flatMap((d) => (hasItem(idea, d) ? [d] : depsOf(idea, d))))];
+}
 /** Whether every item `item` depends on is done. */
-const depsDone = (idea: Idea, item: IdeaItemId) => ITEM_DEPS[item].every((d) => idea.items.find((i) => i.id === d)?.status === 'done');
+const depsDone = (idea: Idea, item: IdeaItemId) => depsOf(idea, item).every((d) => idea.items.find((i) => i.id === d)?.status === 'done');
 /** The first unfinished dependency of `item`, for a 409. */
-const blockerOf = (idea: Idea, item: IdeaItemId) => ITEM_DEPS[item].find((d) => idea.items.find((i) => i.id === d)?.status !== 'done') ?? null;
+const blockerOf = (idea: Idea, item: IdeaItemId) => depsOf(idea, item).find((d) => idea.items.find((i) => i.id === d)?.status !== 'done') ?? null;
+
+/** The planning agent's prompt for a document item: built on the item before it (the landing page on all of them). */
+function docPrompt(idea: Idea, root: string, item: IdeaItemId): string {
+  const file = itemPath(root, idea.id, item);
+  const before = previousDoc(idea, item);
+  const at = (i: IdeaItemId) => (hasItem(idea, i) ? itemPath(root, idea.id, i) : null);
+  const inputs = item === 'landing' ? { research: at('research'), prd: at('prd'), flows: at('flows') } : {};
+  return itemPrompt(item, promptIdea(idea), file, before ? itemPath(root, idea.id, before) : null, inputs);
+}
 
 /**
  * Whether the pipeline drives this idea on its own: a folder idea, not graduated or archived, whose checklist was
@@ -335,7 +463,7 @@ export class IdeaPipeline {
     for (const it of idea.items) {
       const s = stored?.items?.[it.id];
       if (it.status === 'done' && (s?.status || s?.gate)) {
-        this.patch(id, it.id, { status: null, gate: null, detail: it.id === 'screens' ? (s.detail ?? null) : null, startedAt: null });
+        this.patch(id, it.id, { status: null, gate: null, phase: null, detail: it.id === 'screens' || it.id === 'landing' ? (s.detail ?? null) : null, startedAt: null });
         changed = true;
       }
     }
@@ -352,7 +480,7 @@ export class IdeaPipeline {
       } else if (!s.status && isDoc(it.id) && depsDone(idea, it.id) && idea.agentPaneId && ready(this.deps.status(idea.agentPaneId))) {
         // Written by the planning agent on its own: done once it is idle.
         const file = itemPath(root, id, it.id);
-        if (this.produced(root, it.id, file, null)) {
+        if (this.produced(idea, root, it.id, file, null)) {
           await this.complete(this.idea(id).idea, root, it.id, { ...s, paneId: idea.agentPaneId });
           changed = true;
         }
@@ -434,32 +562,34 @@ export class IdeaPipeline {
     if (changed) this.deps.home.check(true);
   }
 
-  /** Whether an item's output is there (and, for a run, written after it was asked for). */
-  private produced(root: string, item: IdeaItemId, file: string, since: number | null): boolean {
-    if (item === 'brand') return brandDone(root, since) === LOGO_OPTIONS;
+  /** Whether an item's output is there (and, for a run, written after it was asked for); the brand's for its `phase`. */
+  private produced(idea: Idea, root: string, item: IdeaItemId, file: string, since: number | null, phase: BrandPhase = 'logos'): boolean {
+    if (item === 'brand') return phase === 'system' ? designSystemDone(root, since) : brandDone(root, since) === LOGO_OPTIONS;
+    if (item === 'landing') return landingDone(root, file, since);
     const text = docOutput(root, file, since);
     return !!text && (item !== 'screens' || parseScreens(text).length > 0);
   }
 
   private async tickWorking(idea: Idea, root: string, item: IdeaItemId, s: StoredItem): Promise<boolean> {
     const pane = s.paneId ?? null;
+    const phase = brandPhase(idea, s);
     let st = pane ? this.deps.status(pane) : 'gone';
     if (st === null) return false;
     if (st === 'gone') {
       // The planning agent was restarted: follow it to its new pane rather than fail.
-      if (isDoc(item) && idea.agentPaneId && idea.agentPaneId !== pane) {
+      if (onPlanner(idea, item, s) && idea.agentPaneId && idea.agentPaneId !== pane) {
         this.patch(idea.id, item, { paneId: idea.agentPaneId });
         return true;
       }
       // A Codex tab that finished and was closed by hand still counts when everything is there.
-      if (!(item === 'brand' && this.produced(root, item, '', s.startedAt ?? null))) {
+      if (!(item === 'brand' && phase === 'logos' && this.produced(idea, root, item, '', s.startedAt ?? null))) {
         this.patch(idea.id, item, { status: 'failed', detail: 'Its agent stopped before it finished. Retry to run it again.' });
         return true;
       }
       st = 'done';
     }
     let changed = false;
-    if (item === 'brand') {
+    if (item === 'brand' && phase === 'logos') {
       const done = brandDone(root, s.startedAt ?? null);
       if (done !== (s.progress?.done ?? -1)) {
         this.patch(idea.id, item, { progress: { done, total: LOGO_OPTIONS, current: done < LOGO_OPTIONS ? `Option ${done + 1}` : null } });
@@ -468,9 +598,25 @@ export class IdeaPipeline {
     }
     if (!ready(st)) return changed;
     const file = isDoc(item) ? itemPath(root, idea.id, item) : '';
-    if (!this.produced(root, item, file, s.startedAt ?? null)) return this.nudge(idea, item, file, s) || changed;
-    await this.complete(idea, root, item, s);
+    if (!this.produced(idea, root, item, file, s.startedAt ?? null, phase)) return this.nudge(idea, item, file, s) || changed;
+    if (item === 'brand' && phase === 'system') await this.systemWritten(idea, root, s);
+    else await this.complete(idea, root, item, s);
     return true;
+  }
+
+  /**
+   * The brand's first half is written: publish DESIGN.md as the item's artifact, commit the design system, and start
+   * the logos on Codex in that brand. A Codex that can't start fails the item in its logos half (Retry draws them).
+   */
+  private async systemWritten(idea: Idea, root: string, s: StoredItem) {
+    const artifactId = this.deps.publish(root, { path: DESIGN_SYSTEM_FILES[0], title: `${idea.name} — design system`, kind: 'report', summary: `The brand and design system of "${idea.name}", extracted from its landing page`, ...(s.artifactId ? { id: s.artifactId } : {}) });
+    this.patch(idea.id, 'brand', { artifactId: artifactId ?? s.artifactId ?? null });
+    await this.deps.commit(root, [...DESIGN_SYSTEM_FILES], 'idea: Design system').catch((err) => console.error(`[ideas] ${idea.id}: commit failed:`, (err as Error).message));
+    try {
+      await this.runBrand(this.idea(idea.id).idea, root, { phase: 'logos' });
+    } catch (err) {
+      this.patch(idea.id, 'brand', { status: 'failed', phase: 'logos', paneId: null, progress: null, detail: `The design system is written, but the logos could not start: ${(err as Error).message}. Retry to draw them.` });
+    }
   }
 
   /**
@@ -479,8 +625,15 @@ export class IdeaPipeline {
    */
   private nudge(idea: Idea, item: IdeaItemId, file: string, s: StoredItem): boolean {
     if (!s.paneId || s.nudgedAt || !s.startedAt || this.deps.now() - s.startedAt < NUDGE_AFTER_MS) return false;
-    const out = isDoc(item) ? `\`${file}\`` : `the ${LOGO_OPTIONS} options under \`design/brand/\``;
-    void this.deps.prompt(s.paneId, nudgePrompt(promptIdea(idea), label(item), out)).catch(() => {});
+    const out =
+      item === 'landing'
+        ? `\`${landingFiles(file).readme}\` and the screenshots in \`${landingFiles(file).shots}/\``
+        : isDoc(item)
+          ? `\`${file}\``
+          : brandPhase(idea, s) === 'system'
+            ? DESIGN_SYSTEM_FILES.map((f) => `\`${f}\``).join(', ')
+            : `the ${LOGO_OPTIONS} options under \`design/brand/\``;
+    void this.deps.prompt(s.paneId, nudgePrompt(promptIdea(idea), labelOn(idea, item), out)).catch(() => {});
     this.patch(idea.id, item, { nudgedAt: this.deps.now() });
     return true;
   }
@@ -499,8 +652,9 @@ export class IdeaPipeline {
       await this.pickBrand(idea, root, option.n, s.paneId ?? null, 'recommended');
       return;
     }
+    if (item === 'landing') return this.completeLanding(idea, root, s);
     const file = itemPath(root, idea.id, item);
-    const artifactId = this.deps.publish(root, { path: file, title: `${idea.name} — ${label(item)}`, kind: item === 'prd' ? 'plan' : 'report', summary: `${label(item)} for the idea "${idea.name}" (${file})`, ...(s.artifactId ? { id: s.artifactId } : {}) });
+    const artifactId = this.deps.publish(root, { path: file, title: `${idea.name} — ${labelOn(idea, item)}`, kind: item === 'prd' ? 'plan' : 'report', summary: `${labelOn(idea, item)} for the idea "${idea.name}" (${file})`, ...(s.artifactId ? { id: s.artifactId } : {}) });
     const extra: Partial<StoredIdea> = {};
     if (item === 'screens') {
       // What the optional mockups would take, shown on the idea.
@@ -511,6 +665,35 @@ export class IdeaPipeline {
     await this.markDone(idea, root, item);
   }
 
+  /**
+   * The landing page is built: a `.gitignore` when it has none, `landing/shots/index.html`, the shots published (only
+   * under the artifact size limit: else the item says so and they stay viewable from the idea), checked, committed.
+   */
+  private async completeLanding(idea: Idea, root: string, s: StoredItem) {
+    const dir = itemPath(root, idea.id, 'landing').replace(/\/+$/, '');
+    const f = landingFiles(dir);
+    const ignore = path.join(root, dir, '.gitignore');
+    if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, LANDING_GITIGNORE);
+    const shots = [
+      { file: f.desktop, label: 'Desktop' },
+      { file: f.mobile, label: 'Phone' },
+    ].filter((x) => isPng(path.join(root, x.file)));
+    fs.writeFileSync(path.join(root, f.shots, 'index.html'), landingHtml(idea.name, shots.map((x) => ({ file: path.basename(x.file), label: x.label }))));
+    const bytes = folderBytes(path.join(root, f.shots));
+    let artifactId = s.artifactId ?? null;
+    let detail: string | null = null;
+    if (bytes > landingPublishMax()) {
+      detail = `Screenshots not published: ${(bytes / 1048576).toFixed(1)} MB is over the ${Math.round(landingPublishMax() / 1048576)} MB limit. Open them here.`;
+    } else {
+      const published = this.deps.publish(root, { path: f.shots, title: `${idea.name} — landing page`, kind: 'mockup', summary: `The landing page of "${idea.name}" (${dir}/), built with /awwwards`, ...(artifactId ? { id: artifactId } : {}) });
+      if (published) artifactId = published;
+      else detail = 'Screenshots not published (the publish failed). Open them here.';
+    }
+    this.patch(idea.id, 'landing', { artifactId, paneId: s.paneId ?? null, progress: null, nudgedAt: null });
+    await this.markDone(idea, root, 'landing', [dir]);
+    if (detail) this.patch(idea.id, 'landing', { detail });
+  }
+
   /** Apply brand option `n`: CHOSEN.md (naming the others), `brandChoice`, the item checked, its Codex tab closed. */
   private async pickBrand(idea: Idea, root: string, n: number, pane: string | null, how: 'recommended' | 'picked') {
     const options = getStoredIdea(idea.id)?.brandOptions ?? readBrandOptions(root, idea.id) ?? [];
@@ -519,7 +702,7 @@ export class IdeaPipeline {
     fs.mkdirSync(path.join(root, 'design', 'brand'), { recursive: true });
     fs.writeFileSync(path.join(root, 'design', 'brand', 'CHOSEN.md'), chosenMd(option, { how, alternatives: options.filter((o) => o.n !== n) }));
     updateStoredIdea(idea.id, { brandChoice: n }, this.deps.now());
-    await this.markDone(this.idea(idea.id).idea, root, 'brand', ['design/brand/CHOSEN.md'], how === 'picked' ? `idea: ${label('brand')} switched to option ${n}` : undefined);
+    await this.markDone(this.idea(idea.id).idea, root, 'brand', ['design/brand/CHOSEN.md'], how === 'picked' ? `idea: ${labelOn(idea, 'brand')} switched to option ${n}` : undefined);
     if (pane && this.deps.status(pane) !== 'gone') await this.deps.close(pane).catch(() => {});
     this.patch(idea.id, 'brand', { paneId: null, progress: null, nudgedAt: null });
   }
@@ -559,29 +742,48 @@ export class IdeaPipeline {
   /** Run a document item on the planning agent (a start, a retry, a re-run). */
   private async runDoc(idea: Idea, root: string, item: IdeaItemId, prompt?: string): Promise<string> {
     const file = itemPath(root, idea.id, item);
-    const before = previousDoc(item);
     const pane = await this.deps.planner(idea.id);
     const startedAt = this.deps.now();
-    await this.deps.prompt(pane, prompt ?? itemPrompt(item, promptIdea(idea), file, before ? itemPath(root, idea.id, before) : null));
-    this.patch(idea.id, item, { status: 'working', gate: null, paneId: pane, startedAt, detail: `The planning agent is writing ${file}`, progress: null, reviewAt: null, nudgedAt: null });
+    await this.deps.prompt(pane, prompt ?? docPrompt(idea, root, item));
+    this.patch(idea.id, item, { status: 'working', gate: null, paneId: pane, startedAt, detail: workingDetail(item, file), progress: null, reviewAt: null, nudgedAt: null });
     return pane;
   }
 
-  /** Start (or redo) the brand options on Codex: its existing tab when it is still there, else a new one. */
-  private async runBrand(idea: Idea, root: string, opts: { reroll?: boolean; note?: string | null } = {}): Promise<string> {
-    const est = estimate({ logos: LOGO_OPTIONS, screens: 0 }, this.deps.billing());
+  /**
+   * Start (or redo) the brand step. An idea with a landing page starts with its `system` half on the planning agent
+   * (or `phase: 'logos'`, once the design system is there: a re-roll, a retry of the logos); the logos run on Codex:
+   * its existing tab when it is still there, else a new one.
+   */
+  private async runBrand(idea: Idea, root: string, opts: { reroll?: boolean; note?: string | null; phase?: BrandPhase | null } = {}): Promise<string> {
+    const system = systemBrand(idea);
+    const phase: BrandPhase = !system ? 'logos' : opts.phase === 'logos' && designSystemDone(root, null) ? 'logos' : 'system';
     const stored = getStoredIdea(idea.id)?.items?.brand;
+    if (phase === 'system') {
+      const landing = itemPath(root, idea.id, 'landing');
+      const pane = await this.deps.planner(idea.id);
+      const startedAt = this.deps.now();
+      await this.deps.prompt(pane, designSystemPrompt(promptIdea(idea), landing, { note: opts.note ?? null }));
+      this.patch(
+        idea.id,
+        'brand',
+        { status: 'working', gate: null, phase, paneId: pane, startedAt, reviewAt: null, nudgedAt: null, progress: null, detail: `The planning agent is extracting the brand and design system from ${landing}` },
+        { brandOptions: undefined, brandChoice: null },
+      );
+      return pane;
+    }
+    const est = estimate({ logos: LOGO_OPTIONS, screens: 0 }, this.deps.billing());
     const prd = idea.items.find((i) => i.id === 'prd')?.files.find((f) => f.endsWith('.md')) ?? null;
-    const prompt = brandPrompt(promptIdea(idea), { prd, reroll: opts.reroll, note: opts.note ?? null });
+    const prompt = brandPrompt(promptIdea(idea), { prd, reroll: opts.reroll, note: opts.note ?? null, system: system ? DESIGN_SYSTEM_FILES[0] : null });
     const startedAt = this.deps.now();
-    let pane = stored?.paneId ?? null;
+    // The design-system half ran on the planning agent: never send it the Codex brief.
+    let pane = stored?.phase === 'system' ? null : (stored?.paneId ?? null);
     const st = pane ? this.deps.status(pane) : 'gone';
     if (pane && st !== 'gone' && st !== null) await this.deps.prompt(pane, prompt);
     else pane = await this.deps.codex(idea.id, root, `${idea.name.slice(0, 32)} · brand`, prompt);
     this.patch(
       idea.id,
       'brand',
-      { status: 'working', gate: null, paneId: pane, startedAt, reviewAt: null, nudgedAt: null, progress: { done: 0, total: LOGO_OPTIONS, current: 'Option 1' }, detail: `Codex is drawing ${LOGO_OPTIONS} logo options (${estimateLine(est)})` },
+      { status: 'working', gate: null, phase: system ? 'logos' : null, paneId: pane, startedAt, reviewAt: null, nudgedAt: null, progress: { done: 0, total: LOGO_OPTIONS, current: 'Option 1' }, detail: `Codex is drawing ${LOGO_OPTIONS} logo options${system ? ' in the design system' : ''} (${estimateLine(est)})` },
       { estimate: est, brandOptions: undefined, brandChoice: null },
     );
     return pane;
@@ -597,7 +799,8 @@ export class IdeaPipeline {
     const file = itemPath(root, idea.id, 'screens');
     const screens = parseScreens(docOutput(root, file) ?? '');
     if (!screens.length) return null;
-    const brandChosen = fs.existsSync(path.join(root, 'design', 'brand', 'CHOSEN.md')) ? 'design/brand/CHOSEN.md' : null;
+    // The design system when there is one (it has the type and spacing too), else the chosen logo direction.
+    const brandChosen = ['design/brand/DESIGN.md', 'design/brand/CHOSEN.md'].find((f) => fs.existsSync(path.join(root, f))) ?? null;
     const est = estimate({ logos: 0, screens: screens.length }, this.deps.billing());
     const startedAt = this.deps.now();
     const pane = await this.deps.codex(idea.id, root, `${idea.name.slice(0, 32)} · mockups`, mockupsPrompt(promptIdea(idea), file, screens, brandChosen, this.mockupFormatOf(root, idea.id)));
@@ -610,11 +813,11 @@ export class IdeaPipeline {
   }
 
   /** Check a finished item in IDEA.md and commit its files. */
-  private async markDone(idea: Idea, root: string, item: IdeaItemId, extraFiles: string[] = [], message = `idea: ${label(item)} done`) {
+  private async markDone(idea: Idea, root: string, item: IdeaItemId, extraFiles: string[] = [], message = `idea: ${labelOn(idea, item)} done`) {
     await this.setItemChecked(root, item, true);
     const files = [...new Set([...(idea.items.find((i) => i.id === item)?.files ?? []), ...extraFiles, 'IDEA.md'])];
     await this.deps.commit(root, files, message).catch((err) => console.error(`[ideas] ${idea.id}: commit failed:`, (err as Error).message));
-    this.patch(idea.id, item, { status: null, gate: null, startedAt: null, reviewAt: null, detail: null });
+    this.patch(idea.id, item, { status: null, gate: null, phase: null, startedAt: null, reviewAt: null, detail: null });
   }
 
   private async setItemChecked(root: string, item: IdeaItemId, checked: boolean) {
@@ -651,7 +854,9 @@ export class IdeaPipeline {
 
   private async answerLocked(id: string, item: IdeaItemId, choice: IdeaChoice, note: string | null): Promise<IdeaAnswerResult> {
     const { idea, root } = this.idea(id);
-    const it = idea.items.find((i) => i.id === item)!;
+    const it = idea.items.find((i) => i.id === item);
+    // An older idea has no Research or Landing page step (its IDEA.md has no line for them).
+    if (!it) throw new IdeaError(409, `${label(item)}: this idea has no such step`);
     const s = getStoredIdea(id)?.items?.[item] ?? {};
     const result = (sentTo: string | null): IdeaAnswerResult => ({ ok: true, item, status: this.deps.home.get(id)?.items.find((i) => i.id === item)?.status ?? it.status, sentTo });
     const conflict = (why: string) => new IdeaError(409, `${label(item)}: ${why}`);
@@ -667,7 +872,8 @@ export class IdeaPipeline {
         return result(null);
       }
       if (isDoc(item)) return result(await this.runDoc(idea, root, item));
-      return result(await this.runBrand(idea, root));
+      // A retry picks up the half that failed (the logos, when the design system is written).
+      return result(await this.runBrand(idea, root, { phase: choice === 'retry' ? (s.phase ?? null) : null }));
     }
 
     if (choice === 'mockups') {
@@ -684,7 +890,8 @@ export class IdeaPipeline {
       if (choice === 'redirect' && !note && item === 'brand') throw new IdeaError(400, 'note is required to redirect the logo options (or pick reroll)');
       // Re-running a done item unchecks it; it is checked again when the new output is there.
       if (it.status === 'done') await this.setItemChecked(root, item, false);
-      if (item === 'brand') return result(await this.runBrand(idea, root, { reroll: choice !== 'redirect' || !note, note }));
+      // The brand: a re-roll draws new logos (in the same design system); a rerun or a note redoes the design system too.
+      if (item === 'brand') return result(await this.runBrand(idea, root, { reroll: choice !== 'redirect' || !note, note, phase: choice === 'reroll' ? 'logos' : null }));
       const file = itemPath(root, id, item);
       return result(await this.runDoc(idea, root, item, note ? redirectPrompt(promptIdea(idea), label(item), file, note) : undefined));
     }
@@ -724,8 +931,7 @@ export class IdeaPipeline {
     const next = idea.items.find((i) => i.status !== 'done') ?? null;
     if (!next || !isDoc(next.id) || next.status !== 'todo' || getStoredIdea(id)?.items?.[next.id]?.status) return null;
     const file = itemPath(root, id, next.id);
-    const before = previousDoc(next.id);
-    const prompt = itemPrompt(next.id, promptIdea(idea), file, before ? itemPath(root, id, before) : null);
+    const prompt = docPrompt(idea, root, next.id);
     // Asked for now: output written from here on counts, even when the agent is quick.
     const startedAt = this.deps.now();
     const item = next.id;
@@ -733,7 +939,7 @@ export class IdeaPipeline {
       prompt,
       started: (paneId) =>
         this.locked(id, async () => {
-          this.patch(id, item, { status: 'working', paneId, startedAt, detail: `The planning agent is writing ${file}`, progress: null, reviewAt: null, nudgedAt: null });
+          this.patch(id, item, { status: 'working', paneId, startedAt, detail: workingDetail(item, file), progress: null, reviewAt: null, nudgedAt: null });
           this.deps.home.check(true);
           this.publishCards();
         }),
@@ -746,7 +952,7 @@ export class IdeaPipeline {
    * work on idea cards with no new code.
    */
   async decideOutcome(cardId: string, kind: string, note: string | null): Promise<{ decision: string; sentTo: string | null }> {
-    const m = /^idea:([^:]+):(prd|flows|screens|brand)$/.exec(cardId);
+    const m = /^idea:([^:]+):(research|prd|flows|screens|landing|brand)$/.exec(cardId);
     if (!m) throw new IdeaError(404, 'no such idea card');
     const choice: IdeaChoice | null = kind === 'approve' ? 'approve' : kind === 'request-changes' ? 'redirect' : kind === 'retry' || kind === 'done' ? 'retry' : null;
     if (!choice) throw new IdeaError(400, `${kind} does not apply to an idea card`);
@@ -853,6 +1059,13 @@ export class IdeaPipeline {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
+}
+
+/** What a document run's item says while its agent works. */
+function workingDetail(item: IdeaItemId, file: string): string {
+  if (item === 'landing') return `The planning agent is building the landing page in ${file} with /awwwards`;
+  if (item === 'research') return `The planning agent is researching competitors and users for ${file}`;
+  return `The planning agent is writing ${file}`;
 }
 
 /**

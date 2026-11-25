@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Idea, IdeaItem, ScreenPrompt } from '@shephrd/shared';
-import { IDEA_ITEMS, parseIdeaMd, safeRelative } from './idea-md.ts';
+import { IDEA_ITEMS, LEGACY_BRAND_LABEL, hasLanding, itemsOf, parseIdeaMd, safeRelative, type IdeaItemSpec } from './idea-md.ts';
 import { allIdeaArchive, allStoredIdeas, getIdeaArchive, getIdeaNote, getStoredIdea, listIdeaNotes, type IdeaArchiveRow, type IdeaNote, type StoredIdea } from './store.ts';
 
 /**
@@ -115,7 +115,7 @@ const MAX_FILES = 100;
 
 /**
  * The files an item's path names that exist now, idea-relative: the file itself, or a folder's files (three levels,
- * no dotfiles, no symlinks, at most 100), sorted.
+ * no dotfiles, no symlinks, no `node_modules`, at most 100), sorted.
  */
 export function itemFiles(root: string, rel: string): string[] {
   const safe = safeRelative(rel);
@@ -141,7 +141,7 @@ export function itemFiles(root: string, rel: string): string[] {
       return;
     }
     for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (out.length >= MAX_FILES || e.name.startsWith('.')) continue;
+      if (out.length >= MAX_FILES || e.name.startsWith('.') || e.name === 'node_modules') continue;
       const r = `${relDir}/${e.name}`;
       if (e.isFile()) out.push(r);
       else if (e.isDirectory() && depth < 3) walk(path.join(dir, e.name), r, depth + 1);
@@ -149,6 +149,13 @@ export function itemFiles(root: string, rel: string): string[] {
   };
   walk(full, clean, 1);
   return out;
+}
+
+/** An item's files: those its path names (`itemFiles`), or only its `outputs` under that path (the landing page's). */
+export function specFiles(root: string, spec: Pick<IdeaItemSpec, 'outputs'>, rel: string): string[] {
+  if (!spec.outputs) return itemFiles(root, rel);
+  const base = rel.replace(/\/+$/, '');
+  return spec.outputs.flatMap((o) => itemFiles(root, `${base}/${o}`));
 }
 
 /** The URL `GET /api/ideas/:id/files/<path>` serves a file at. */
@@ -168,16 +175,18 @@ export function buildIdea(root: string, id: string, stored: StoredIdea | null, a
   // Activity on disk (archive.ts's stale rule): IDEA.md and the files its items point at, never the stored row.
   let onDisk = mtime(path.join(root, 'IDEA.md'));
   let updated = Math.max(onDisk, stored?.updatedAt ?? 0);
-  const items = IDEA_ITEMS.map((spec): IdeaItem => {
+  // Research and Landing page only when its IDEA.md names them: an older idea keeps its four (idea-md.ts `itemsOf`).
+  const legacyBrand = !hasLanding(parsed);
+  const items = itemsOf(parsed).map((spec): IdeaItem => {
     const p = parsed.items[spec.id];
     const s = stored?.items?.[spec.id];
-    const files = itemFiles(root, p.path);
+    const files = specFiles(root, spec, p.path);
     for (const f of files) onDisk = Math.max(onDisk, mtime(path.join(root, f)));
     updated = Math.max(updated, onDisk);
     const media = files.filter((f) => IMAGE.test(f)).map((f) => ideaFileUrl(id, f));
     return {
       id: spec.id,
-      label: spec.label,
+      label: spec.id === 'brand' && legacyBrand ? LEGACY_BRAND_LABEL : spec.label,
       status: p.checked ? 'done' : (s?.status ?? 'todo'),
       files,
       artifactId: s?.artifactId ?? null,
@@ -219,7 +228,7 @@ export function buildIdea(root: string, id: string, stored: StoredIdea | null, a
   };
 }
 
-/** A note idea (#96) as an `Idea`: `stage: 'note'`, no folder, the note as its pitch, four items to do. */
+/** A note idea (#96) as an `Idea`: `stage: 'note'`, no folder, the note as its pitch, every item to do. */
 export function noteIdea(n: IdeaNote): Idea {
   return {
     id: n.id,
@@ -426,7 +435,7 @@ export class IdeasHome extends EventEmitter {
       } catch {
         // gone between the scan and here
       }
-      const dirs = ['docs', 'design', 'design/brand', 'design/screens'].map((d) => mtime(path.join(root, d)));
+      const dirs = ['docs', 'design', 'design/brand', 'design/screens', 'research', 'landing', 'landing/shots'].map((d) => mtime(path.join(root, d)));
       let paths = '';
       try {
         const parsed = parseIdeaMd(readIdeaMd(root), id);

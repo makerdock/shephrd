@@ -1,7 +1,7 @@
 import SwiftUI
 
 // One idea on the phone (pushed from `IdeasList`, `OverviewRoute.idea`): its pitch and progress, the planning agent
-// (its chat in a sheet: the same `ChatView` as a Session's, `ChatTarget.idea`), the four-item checklist with status,
+// (its chat in a sheet: the same `ChatView` as a Session's, `ChatTarget.idea`), the checklist (Research → PRD → flows → screens → Landing page → Brand & design system; an older idea's four) with status,
 // the files each item made (Markdown opens in `IdeaFileView`, an artifact in the in-app viewer), mockups and logos as
 // thumbnails that open the full-screen viewer (`CardMediaView` / `ChatMediaViewer`, the chat's own image views), the branding directions and the estimate.
 // Live: the page reads `MobileStore.ideas`, which the SSE `ideas` event replaces.
@@ -85,7 +85,7 @@ struct IdeaPage: View {
     private func header(_ idea: Idea) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                ProgressMeter(done: idea.done, total: 4)
+                ProgressMeter(done: idea.done, total: idea.checklistTotal)
                 if idea.graduatedTo != nil {
                     Text("Graduated").font(.caption.weight(.semibold)).foregroundStyle(Theme.done)
                         .padding(.horizontal, 8).padding(.vertical, 3)
@@ -219,11 +219,11 @@ struct IdeaPage: View {
 
     // MARK: Graduate slot (#82)
 
-    /// GRADUATE SLOT (#82): Ideas 5/5 puts the Graduate action (turn a 4/4 idea into a repo and a Workspace) here, below
-    /// the estimate. Enabled at 4/4: it asks the Mac where the folder would move (`GET /api/ideas/:id/graduate`), confirms
+    /// GRADUATE SLOT (#82): Ideas 5/5 puts the Graduate action (turn a finished idea, every item done, into a repo and a Workspace) here, below
+    /// the estimate. Enabled once every item is done: it asks the Mac where the folder would move (`GET /api/ideas/:id/graduate`), confirms
     /// with that path, then graduates. Once graduated it says where it went (the Workspace is in the Projects list).
     @ViewBuilder private func graduateSlot(_ idea: Idea) -> some View {
-        let ready = idea.done >= 4
+        let ready = idea.isFinished
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: "Graduate")
             VStack(alignment: .leading, spacing: 10) {
@@ -232,8 +232,8 @@ struct IdeaPage: View {
                     Text(g.root).font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(2).truncationMode(.head)
                 } else {
                     Text(ready
-                         ? "Make it a Workspace: its folder moves out of the ideas folder into its own repo folder, everything is committed, and its Workspace agent gets the PRD, flows, screens and brand. A GitHub repo waits on your OK."
-                         : "Graduates once all four items are done (\(idea.done)/4).")
+                         ? "Make it a Workspace: its folder moves out of the ideas folder into its own repo folder, everything is committed, and its Workspace agent gets its research, PRD, flows, screens, landing page and brand. A GitHub repo waits on your OK."
+                         : "Graduates once every item is done (\(idea.done)/\(idea.checklistTotal)).")
                         .font(.subheadline).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                     Button { askToGraduate(idea) } label: {
                         HStack(spacing: 8) {

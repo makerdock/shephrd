@@ -2,9 +2,9 @@ import type { IdeaItemId } from '@shephrd/shared';
 import { LOGO_OPTIONS } from './estimate.ts';
 
 /**
- * What the idea pipeline (pipeline.ts) tells each agent. PRD, user flows and screens go to the idea's planning agent
- * (Claude Code, `agent.ts`); the images go to a Codex tab, because Codex's built-in `$imagegen` tool draws them on the
- * ChatGPT login. That tool has no output-path argument: it saves under `$CODEX_HOME/generated_images/<thread>/…`, so
+ * What the idea pipeline (pipeline.ts) tells each agent. Research, PRD, user flows, screens, the landing page (through
+ * the `/awwwards` skill) and the design system go to the idea's planning agent (Claude Code, `agent.ts`); the images go
+ * to a Codex tab, because Codex's built-in `$imagegen` tool draws them on the ChatGPT login. That tool has no output-path argument: it saves under `$CODEX_HOME/generated_images/<thread>/…`, so
  * every image prompt names the exact path to copy the final image to. Agents never check items in IDEA.md: Shephrd checks
  * each one once its output is there. The checklist runs back to back with nobody to answer, so every brief tells the
  * agent to make its own calls and write them down (`DECIDE`) instead of asking.
@@ -62,9 +62,29 @@ export function parseScreens(md: string): ScreenEntry[] {
 
 const head = (idea: PromptIdea, label: string) => `[Shephrd · ${idea.name} · ${label}]`;
 
-export function prdPrompt(idea: PromptIdea, file: string): string {
+/** The first step: competitor analysis and user research, which the PRD builds on. */
+export function researchPrompt(idea: PromptIdea, file: string): string {
   return [
-    `${head(idea, 'PRD')} Write the PRD for this idea into \`${file}\`, from docs/brief/ (the description and any images) and what we discussed.`,
+    `${head(idea, 'Research')} Before any PRD, research this idea and write it up in \`${file}\` (make the folder), from docs/brief/ (the description and any images) and what you find on the web.`,
+    'Desk research, with your web search and fetch tools: competitors and their sites, pricing pages, app store and review-site reviews, Reddit / Hacker News / forum threads where the target users talk about the problem. Cite what you rely on.',
+    'Sections:',
+    '- Summary: five lines a founder would act on.',
+    '- Competitors: a table of the 5–10 closest (direct and indirect): name, link, what they do, who for, pricing, strengths, weaknesses.',
+    '- Positioning gaps: what none of them does well, and where this idea could win.',
+    '- Target users: 2–3 segments, who they are and how they get by today.',
+    '- Pains: concrete pains in their own words where you found them (quoted, with the source).',
+    '- Jobs to be done: "When …, I want to …, so I can …", one per job, ranked.',
+    '- Implications for v1: what the PRD should take from this (must-haves, what to skip, the wedge).',
+    '- Sources: every link you used.',
+    'No invented quotes, numbers or companies: say when something is your estimate.',
+    NOT_CHECK,
+  ].join('\n');
+}
+
+export function prdPrompt(idea: PromptIdea, file: string, research: string | null = null): string {
+  return [
+    `${head(idea, 'PRD')} Write the PRD for this idea into \`${file}\`, from docs/brief/ (the description and any images)${research ? `, the research in \`${research}\`` : ''} and what we discussed.`,
+    ...(research ? [`Build on \`${research}\`: its users, pains and jobs to be done shape Problem and Users, its positioning gaps shape Goals and v1 scope, and its competitors set what v1 must beat. Link to it rather than repeat it.`] : []),
     'Sections: Problem, Users, Goals, v1 scope, Non-goals, Success metrics, Risks. Be concrete and short; no filler.',
     NOT_CHECK,
   ].join('\n');
@@ -86,10 +106,69 @@ export function screensPrompt(idea: PromptIdea, file: string, flows: string | nu
   ].join('\n');
 }
 
-/** The prompt for an item's (re)run on the planning agent. */
-export function itemPrompt(item: IdeaItemId, idea: PromptIdea, file: string, previous: string | null): string {
-  if (item === 'prd') return prdPrompt(idea, file);
+/** What the landing page is built from: the idea's earlier documents (idea-relative), when there. */
+export interface LandingInputs {
+  research?: string | null;
+  prd?: string | null;
+  flows?: string | null;
+  screens?: string | null;
+}
+
+/** The landing page's files under its folder `dir` (`landing/` by default): what Shephrd waits for and shows. */
+export const landingFiles = (dir: string) => {
+  const d = dir.replace(/\/+$/, '');
+  return { readme: `${d}/LANDING.md`, desktop: `${d}/shots/desktop.png`, mobile: `${d}/shots/mobile.png`, shots: `${d}/shots` };
+};
+
+/**
+ * The landing page, built with the `/awwwards` skill (never improvised) in its own folder, with a rendered screenshot
+ * Shephrd shows on the Ideas page. The shots stay small: the artifact publish has a 25 MB limit.
+ */
+export function landingPrompt(idea: PromptIdea, dir: string, inputs: LandingInputs = {}): string {
+  const f = landingFiles(dir);
+  const d = dir.replace(/\/+$/, '');
+  const read = [inputs.research && `\`${inputs.research}\` (users, pains, competitors to stand apart from)`, inputs.prd && `\`${inputs.prd}\` (what v1 is)`, inputs.flows && `\`${inputs.flows}\``, inputs.screens && `\`${inputs.screens}\` (the product's real screens, to show)`].filter(Boolean);
+  return [
+    `${head(idea, 'Landing page')} Build this idea's landing page in \`${d}/\`. Invoke the /awwwards skill (the Skill tool, skill \`awwwards\`) and follow it end to end: concept, art direction, type, motion, real copy, accessibility, then its visual QA in a browser. Do not improvise a landing page without it.`,
+    `Read ${read.length ? read.join(', ') : 'IDEA.md and docs/brief/'} first: the page sells v1 to the users the research found, in their words, against the competitors it names. Real copy, no lorem ipsum.`,
+    `The product name: "${idea.name}" is a working title. Use it unless the research shows it is taken or weak; then pick a better one and use it everywhere on the page. Either way, say which name you used in LANDING.md.`,
+    `Where: a self-contained project in \`${d}/\` only (this idea folder is not an app yet). Keep it static-exportable; add \`${d}/.gitignore\` for node_modules and build output. No deploy, no git push, no new git repo. Never run a dev server on port 3000: pick another free port, and stop the server when you are done.`,
+    'When it is built and has passed the skill\'s QA, write:',
+    `- \`${f.desktop}\`: a full-page screenshot at 1440 px wide, PNG.`,
+    `- \`${f.mobile}\`: a full-page screenshot at 390 px wide, PNG.`,
+    `  Each under 8 MB (cap the page height at about 8000 px, or scale it down) and nothing else in \`${f.shots}/\`: Shephrd publishes that folder, and a publish over 25 MB is refused.`,
+    `- \`${f.readme}\`: the product name, the stack, how to run it, each section with its headline and purpose, the art direction (palette, type, motion), and "Decisions & assumptions".`,
+    'The next step derives the brand and design system from this page, so make its colours, type, spacing, radii and motion deliberate and consistent (tokens or CSS variables, not one-off values).',
+    NOT_CHECK.replace('When the file is written', 'When all three files are written'),
+  ].join('\n');
+}
+
+/**
+ * The brand step's first half (an idea with a landing page): the planning agent extracts the design system from the
+ * landing page it built. The logos (`brandPrompt` with `system`) follow on Codex, matched to it.
+ */
+export function designSystemPrompt(idea: PromptIdea, landingDir: string, opts: { note?: string | null } = {}): string {
+  const d = landingDir.replace(/\/+$/, '');
+  const f = landingFiles(d);
+  return [
+    `${head(idea, opts.note ? 'Brand & design system: changes' : 'Brand & design system')} Derive this idea's brand from its landing page in \`${d}/\` and write it down as a design system in \`design/brand/\` (make the folder).`,
+    `Extract, don't invent: read the page's source (CSS, CSS variables, Tailwind or theme config, the fonts it loads, its components and animation code), its copy, and \`${f.desktop}\` / \`${f.mobile}\` for how it looks. Where the page is inconsistent, pick the value it uses most and note it.`,
+    ...(opts.note ? ['The user sent the brand back with this note — follow it:', '', opts.note, ''] : []),
+    'Write:',
+    '- `design/brand/DESIGN.md`: Name & voice (the product name the page uses, tagline, tone, words to use and avoid, sample lines from the page), Colour (each with its role and hex, contrast pairs), Typography (families, scale, weights, line heights), Spacing (the scale), Radii, Elevation, Motion (durations, easings, what moves and how), Components & patterns, Imagery, Do & don\'t, Logo direction (what a mark for it should feel like), and "Decisions & assumptions".',
+    '- `design/brand/tokens.json`: valid JSON, nothing else in the file: `{"name": "…", "tagline": "…", "color": {"<role>": "#RRGGBB", …}, "font": {"display": "…", "body": "…", "mono": "…"}, "fontSize": {…}, "space": {…}, "radius": {…}, "shadow": {…}, "motion": {"duration": {…}, "easing": {…}}, "voice": {"tone": "…", "do": […], "dont": […]}}`. Values exactly as the page uses them (px, rem, ms, cubic-bezier).',
+    '- `design/brand/tokens.css`: the same tokens as CSS custom properties on `:root` (`--color-<role>`, `--font-<role>`, `--space-<n>`, `--radius-<n>`, `--duration-<n>`, `--ease-<n>`).',
+    'Do not change the landing page. Do not draw a logo: Codex draws three logo options from DESIGN.md next.',
+    NOT_CHECK.replace('When the file is written', 'When all three files are written'),
+  ].join('\n');
+}
+
+/** The prompt for an item's (re)run on the planning agent. `previous`: the document it builds on; `inputs`: the landing page's. */
+export function itemPrompt(item: IdeaItemId, idea: PromptIdea, file: string, previous: string | null, inputs: LandingInputs = {}): string {
+  if (item === 'research') return researchPrompt(idea, file);
+  if (item === 'prd') return prdPrompt(idea, file, previous);
   if (item === 'flows') return flowsPrompt(idea, file, previous);
+  if (item === 'landing') return landingPrompt(idea, file, { screens: previous, ...inputs });
   return screensPrompt(idea, file, previous);
 }
 
@@ -147,9 +226,14 @@ export function mockupsPrompt(idea: PromptIdea, screensFile: string, screens: re
   ].join('\n');
 }
 
-/** The Codex brief for the logo & branding options (also a re-roll, and a redirect with your note). */
-export function brandPrompt(idea: PromptIdea, opts: { prd: string | null; note?: string | null; reroll?: boolean } = { prd: null }): string {
+/**
+ * The Codex brief for the logo & branding options (also a re-roll, and a redirect with your note). `system`: the design
+ * system the brand step extracted from the landing page (`design/brand/DESIGN.md`): then all three options are logos
+ * for that one brand (its name, palette and type), not three new directions.
+ */
+export function brandPrompt(idea: PromptIdea, opts: { prd: string | null; note?: string | null; reroll?: boolean; system?: string | null } = { prd: null }): string {
   const n = LOGO_OPTIONS;
+  if (opts.system) return systemLogoPrompt(idea, opts.system, n, opts);
   return [
     `${head(idea, opts.reroll || opts.note ? 'Logo & branding: new options' : 'Logo & branding')} Make ${n} distinct logo & branding directions for the idea "${idea.name}": ${idea.pitch || 'see IDEA.md'}`,
     `"${idea.name}" is only a working title. Each direction proposes its own new product name: ${n} distinct, short, ownable names, one per option, none of them "${idea.name}" or a variant of it ("${idea.name} — …", "${idea.name} Pro"). Each option is that name with its own tagline, palette, type and logo.`,
@@ -160,6 +244,23 @@ export function brandPrompt(idea: PromptIdea, opts: { prd: string | null; note?:
     '- `brand.json`: `{"name": "…", "tagline": "…", "palette": [{"name": "…", "hex": "#RRGGBB"}, …3–5], "typography": {"display": "…", "body": "…"}, "rationale": "…", "recommended": false}` (valid JSON, nothing else in the file). `name` is the proposed product name alone: no working title, no direction label, no dash. Set `"recommended": true` on exactly one option: the one you would pick.',
     '- `brand.md`: the same direction for a human: name, tagline, palette swatches with hex, type pairing, and why it fits.',
     '- `logo.png`: the logo mark for that name drawn with $imagegen, 1024x1024 PNG, on a plain background, no mockup scene.',
+    copyRule('design/brand/option-N/logo.png'),
+    'Do not ask the user anything: this runs unattended. Shephrd applies your recommended option on its own and keeps the other two so the user can switch later. Do not edit IDEA.md. When all three are written, stop and say "brand options done".',
+  ].join('\n');
+}
+
+/** The logos for a brand already set by its design system: three marks, one name, its palette and type. */
+function systemLogoPrompt(idea: PromptIdea, system: string, n: number, opts: { note?: string | null; reroll?: boolean }): string {
+  const tokens = system.replace(/DESIGN\.md$/i, 'tokens.json');
+  return [
+    `${head(idea, opts.reroll || opts.note ? 'Logo: new options' : 'Logo')} Draw ${n} logo options for the brand in \`${system}\` (tokens in \`${tokens}\`), which was extracted from the idea's landing page in \`landing/\`.`,
+    `The brand is set: use the product name, palette, type and voice that \`${system}\` names, and follow its "Logo direction". The ${n} options differ only in the mark's concept (e.g. a symbol, a monogram, a wordmark), each in that palette and type. Do not change DESIGN.md or the tokens.`,
+    ...(opts.reroll ? ['The user wants 3 new marks: do not reuse the ones in design/brand/option-*/ now; replace them.'] : []),
+    ...(opts.note ? ['The user sent the logos back with this note — follow it:', '', opts.note, ''] : []),
+    `For each option N in 1..${n}, write into \`design/brand/option-N/\`:`,
+    '- `brand.json`: `{"name": "…", "tagline": "…", "palette": [{"name": "…", "hex": "#RRGGBB"}, …3–5], "typography": {"display": "…", "body": "…"}, "rationale": "…", "recommended": false}` (valid JSON, nothing else in the file). `name` and `tagline` are the design system\'s, the same in all three; `palette` is its colours the mark uses; `rationale` says what this mark\'s concept is. Set `"recommended": true` on exactly one option: the one you would pick.',
+    '- `brand.md`: the mark for a human: its concept, its colours with hex, and why it fits the brand.',
+    '- `logo.png`: the logo drawn with $imagegen, 1024x1024 PNG, on a plain background in the brand\'s colours, no mockup scene.',
     copyRule('design/brand/option-N/logo.png'),
     'Do not ask the user anything: this runs unattended. Shephrd applies your recommended option on its own and keeps the other two so the user can switch later. Do not edit IDEA.md. When all three are written, stop and say "brand options done".',
   ].join('\n');

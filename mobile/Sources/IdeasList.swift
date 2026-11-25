@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Ideas (#77) on the phone: an "Ideas" row on the Overview (the Mac has Ideas below Overview in its sidebar) pushes
-// `IdeasList`, every idea with its 0/4…4/4 progress; a row pushes `IdeaPage` (IdeaPage.swift); "+" opens
+// `IdeasList`, every idea with its 0/6…6/6 progress (an older idea's 0/4…4/4); a row pushes `IdeaPage` (IdeaPage.swift); "+" opens
 // `NewIdeaSheet` (NewIdeaSheet.swift). Everything comes from the allowlisted `/api/ideas*` routes and the SSE `ideas`
 // list (`MobileStore.ideas`).
 
@@ -39,7 +39,7 @@ struct IdeasEntryRow: View {
         // Archived ideas are out of the list (its "N archived" footer has them).
         let list = all.filter { !$0.isArchived }
         guard !list.isEmpty else { return "Start one from a description" }
-        let ready = list.filter { $0.done == 4 }.count
+        let ready = list.filter(\.isFinished).count
         let graduated = list.filter { $0.graduatedTo != nil }.count
         var parts = ["\(list.count) \(list.count == 1 ? "idea" : "ideas")"]
         if ready > 0 { parts.append("\(ready) ready") }
@@ -223,7 +223,7 @@ struct IdeaQuickAddField: View {
     }
 }
 
-/// One idea in the list: name, pitch, progress (0/4…4/4) and what is under way; a note idea (#96) shows a note glyph
+/// One idea in the list: name, pitch, progress (0/6…6/6, an older idea's 0/4…4/4) and what is under way; a note idea (#96) shows a note glyph
 /// and no progress.
 struct IdeaRow: View {
     let idea: Idea
@@ -262,7 +262,7 @@ struct IdeaRow: View {
             }
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 6) {
-                if !idea.isNote { ProgressMeter(done: idea.done, total: 4) }
+                if !idea.isNote { ProgressMeter(done: idea.done, total: idea.checklistTotal) }
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text3)
             }
         }

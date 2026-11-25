@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The sidebar's "Ideas" section, right below Overview: a one-line quick-add field ("Jot an idea…": Enter saves a note
-/// idea, #96), one row per idea (name, checklist progress 0/4 … 4/4 as a small ring; a note shows a note glyph and no
+/// idea, #96), one row per idea (name, checklist progress 0/6 … 6/6 (an older idea's 0/4 … 4/4) as a small ring; a note shows a note glyph and no
 /// ring), graduated ones dimmed with "→ Workspace", and a "New idea" row that opens `NewIdeaSheet` (create and start now).
 /// Archived ideas (graduated, 5 days quiet, or archived by hand) are left out: a quiet "N archived" footer shows them
 /// below, dimmed. Each row's context menu renames it (Rename…, Suggest a name) and archives or unarchives it.
@@ -169,7 +169,7 @@ struct IdeaArchiveButton: View {
     }
 }
 
-/// The checklist as a small ring: done over four, filled green when all four are done.
+/// The checklist as a small ring: done over its items (six, or an older idea's four), filled green when all are done.
 struct IdeaProgressRing: View {
     var idea: Idea
     var size: CGFloat = 16
@@ -184,6 +184,6 @@ struct IdeaProgressRing: View {
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: size, height: size)
-        .accessibilityLabel("\(idea.done) of 4 done")
+        .accessibilityLabel("\(idea.done) of \(IdeaProgressSummary.total(idea)) done")
     }
 }

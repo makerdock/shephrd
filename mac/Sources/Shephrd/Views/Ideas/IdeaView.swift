@@ -52,6 +52,9 @@ struct IdeaView: View {
             IdeaCardsBlock(idea: idea)
             IdeaChecklist(idea: idea, open: open)
             if !idea.brandOptions.isEmpty { IdeaBrandOptions(idea: idea) }
+            // The landing page's screenshots (desktop and phone), from its Landing page step.
+            let shots = idea.items.first { $0.id == .landing }?.media ?? []
+            if !shots.isEmpty { IdeaLandingShots(urls: shots, open: { viewingFile = IdeaFileRef(ideaId: idea.id, url: $0) }) }
             let mockups = idea.items.first { $0.id == .screens }?.media ?? []
             if !mockups.isEmpty { IdeaMockups(urls: mockups, open: { viewingFile = IdeaFileRef(ideaId: idea.id, url: $0) }) }
             if let e = idea.estimate { IdeaEstimateView(estimate: e) }
@@ -189,7 +192,7 @@ struct IdeaTitleBlock: View {
                 IdeaProgressRing(idea: idea, size: 14)
                 Text("\(IdeaProgressSummary.label(idea)) ready").font(Theme.font(12.5)).foregroundStyle(Theme.text).monospacedDigit()
                 // MARK: Graduate slot (#82)
-                // #82 puts the "Graduate" button here (it turns the idea into a Workspace once its four items are done).
+                // #82 puts the "Graduate" button here (it turns the idea into a Workspace once every item is done).
                 IdeaGraduateSlot(idea: idea, compact: compact)
             }
             .frame(minHeight: 30)
@@ -198,7 +201,7 @@ struct IdeaTitleBlock: View {
     }
 }
 
-/// Reserved for #82 ("Ideas 5/5: Graduate"): the Graduate button on the idea page's title row. Enabled at 4/4; it opens
+/// Reserved for #82 ("Ideas 5/5: Graduate"): the Graduate button on the idea page's title row. Enabled once every item is done (6/6, an older idea's 4/4); it opens
 /// `IdeaGraduateSheet`, which shows where the folder moves and graduates it. Hidden once the idea graduated (the title
 /// block's "Graduated → Workspace" takes over).
 struct IdeaGraduateSlot: View {
@@ -209,7 +212,7 @@ struct IdeaGraduateSlot: View {
 
     var body: some View {
         if idea.graduatedTo?.workspaceId == nil {
-            let ready = idea.done >= 4
+            let ready = idea.isFinished
             Button { confirming = true } label: {
                 Label(idea.graduatedTo == nil ? "Graduate" : "Finish graduating", systemImage: "graduationcap")
             }
@@ -217,7 +220,7 @@ struct IdeaGraduateSlot: View {
             .buttonStyle(PrimaryButtonStyle())
             .disabled(!ready)
             .opacity(ready ? 1 : 0.45)
-            .help(ready ? "Make it a Workspace: its folder moves to its own repo folder" : "Graduates once all four items are done")
+            .help(ready ? "Make it a Workspace: its folder moves to its own repo folder" : "Graduates once every item is done (\(idea.done)/\(IdeaProgressSummary.total(idea)))")
             .sheet(isPresented: $confirming) { IdeaGraduateSheet(idea: idea) }
         }
     }
@@ -237,7 +240,7 @@ struct IdeaGraduateSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Graduate \(idea.name)").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
-                Text("It becomes a Workspace of its own. The folder moves out of your ideas folder (one copy, the repo, from now on), everything is committed on main, and its Workspace agent is briefed with the PRD, flows, screens and brand.")
+                Text("It becomes a Workspace of its own. The folder moves out of your ideas folder (one copy, the repo, from now on), everything is committed on main, and its Workspace agent is briefed with what the idea produced: research, PRD, flows, screens, landing page and brand.")
                     .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -278,7 +281,7 @@ struct IdeaGraduateSheet: View {
         .frame(width: 480)
         .task {
             guard !store.demo else {
-                preview = GraduateIdeaPreview(destination: NSHomeDirectory() + "/Documents/code/\(idea.id)", ready: idea.done >= 4, reason: nil)
+                preview = GraduateIdeaPreview(destination: NSHomeDirectory() + "/Documents/code/\(idea.id)", ready: idea.isFinished, reason: nil)
                 return
             }
             do { preview = try await store.api.graduatePreview(id: idea.id) } catch { self.error = AddWorkspaceSheet.message(error) }
@@ -315,7 +318,7 @@ struct IdeaChecklist: View {
             VStack(spacing: 0) {
                 ForEach(Array(idea.items.enumerated()), id: \.offset) { i, item in
                     if i > 0 { Rectangle().fill(Theme.line).frame(height: 1) }
-                    IdeaChecklistRow(item: item, ideaId: idea.id, mockupsRunning: idea.items.contains { $0.id == .screens && $0.progress != nil && ($0.progress?.done ?? 0) < ($0.progress?.total ?? 0) }, open: { open(item, $0) })
+                    IdeaChecklistRow(item: item, ideaId: idea.id, derivedBrand: idea.items.contains { $0.id == .landing }, mockupsRunning: idea.items.contains { $0.id == .screens && $0.progress != nil && ($0.progress?.done ?? 0) < ($0.progress?.total ?? 0) }, open: { open(item, $0) })
                 }
             }
             .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.canvas))
@@ -329,6 +332,9 @@ struct IdeaChecklistRow: View {
     var item: IdeaItem
     /// The idea, for its Re-run / Draw mockups actions (`POST /ideas/:id/answer`); nil hides them.
     var ideaId: String? = nil
+    /// The brand step derives a design system from the landing page (an idea with a Landing page step), rather than
+    /// an older idea's three logo directions.
+    var derivedBrand = false
     /// Screens' mockups are being drawn: no second "Draw mockups".
     var mockupsRunning = false
     /// A file (idea-relative) to open, or nil for the item's artifact.
@@ -381,7 +387,7 @@ struct IdeaChecklistRow: View {
                             }
                             .buttonStyle(QuietButtonStyle(size: 11.5, horizontal: 8, vertical: 3))
                             .disabled(busy)
-                            .help(item.id == .brand ? "Draw 3 new logo options" : "Ask the planning agent to write it again")
+                            .help(Self.rerunHelp(item, derivedBrand: derivedBrand))
                         }
                         if ideaId != nil, item.id == .screens, item.status == .done, !mockupsRunning {
                             Button { act("mockups", done: "Drawing the screen mockups") } label: { Label("Draw mockups", systemImage: "photo.on.rectangle") }
@@ -404,6 +410,16 @@ struct IdeaChecklistRow: View {
         Task {
             await store.ideaStep(ideaId, item: item.id, choice: choice, done: done)
             busy = false
+        }
+    }
+
+    /// What Re-run does for this step.
+    static func rerunHelp(_ item: IdeaItem, derivedBrand: Bool) -> String {
+        switch item.id {
+        case .brand where !derivedBrand: return "Draw 3 new logo options"
+        case .brand: return "Extract the design system from the landing page again, then draw new logos"
+        case .landing: return "Ask the planning agent to build the landing page again with /awwwards"
+        default: return "Ask the planning agent to write it again"
         }
     }
 
@@ -646,7 +662,7 @@ struct IdeaAgentColumn: View {
                     paneId: pane,
                     orchestrator: nil,
                     placeholder: "Message \(idea.name)'s planning agent…",
-                    hint: "It shapes the PRD, flows, screens and branding; you approve each one",
+                    hint: "It shapes the research, PRD, flows, screens, landing page and brand, which run back to back",
                     maxWidth: .infinity,
                     horizontalPadding: 20
                 )

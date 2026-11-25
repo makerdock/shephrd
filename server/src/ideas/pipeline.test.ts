@@ -13,8 +13,9 @@ import { codexBilling, duration, estimate, estimateLine } from './estimate.ts';
 import { IdeasHome, ideasHome } from './home.ts';
 import { ideasRouter } from './routes.ts';
 import { newIdeaMd } from './idea-md.ts';
-import { IDEAS_ATTENTION_SCOPE, IdeaPipeline, commitIdeaFiles, galleryHtml, isPng, type PipelineDeps } from './pipeline.ts';
-import { brandPrompt, mockupsPrompt, parseScreens } from './prompts.ts';
+import { LIMITS as ARTIFACT_LIMITS } from '../artifacts/store.ts';
+import { DESIGN_SYSTEM_FILES, IDEAS_ATTENTION_SCOPE, ITEM_DEPS, IdeaPipeline, LANDING_GITIGNORE, commitIdeaFiles, depsOf, designSystemDone, galleryHtml, isPng, landingDone, readTokens, type PipelineDeps } from './pipeline.ts';
+import { brandPrompt, designSystemPrompt, landingPrompt, mockupsPrompt, parseScreens, prdPrompt, researchPrompt } from './prompts.ts';
 import { getStoredIdea, updateStoredIdea } from './store.ts';
 import { StuckPrompts } from '../prompts/stuck.ts';
 
@@ -24,6 +25,13 @@ const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a
 const LONG = (title: string, extra = '') => `# ${title}\n\n${'A concrete paragraph about this idea and what v1 must do. '.repeat(8)}\n${extra}`;
 const SCREENS = LONG('Screens', '\n## S01 — Home\n\nPurpose: the feed.\n\n## S02 – Settings & Account\n\nPurpose: settings.\n');
 const PAST = new Date(Date.now() - 60 * 60_000);
+
+/**
+ * IDEA.md as Shephrd wrote it before Research and Landing page existed: four items. Most tests below run on it, so
+ * they also pin that an older idea keeps its four steps, the logo directions from the PRD, and its 4/4.
+ */
+const legacyIdeaMd = (name: string, pitch: string) =>
+  [`# ${name}`, '', pitch, '', '## Checklist', '- [ ] PRD — docs/PRD.md', '- [ ] User flows — docs/FLOWS.md', '- [ ] Screens — docs/SCREENS.md', '- [ ] Logo & branding — design/brand/', ''].join('\n');
 
 function tempHome() {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-pipeline-')));
@@ -55,7 +63,7 @@ class World {
     this.dir = t.dir;
     this.homeDir = t.home;
     fs.mkdirSync(this.root);
-    fs.writeFileSync(path.join(this.root, 'IDEA.md'), md ?? newIdeaMd('Pocket Coach', 'A tiny coach in your pocket.'));
+    fs.writeFileSync(path.join(this.root, 'IDEA.md'), md ?? legacyIdeaMd('Pocket Coach', 'A tiny coach in your pocket.'));
     this.home = new IdeasHome({ dir: () => t.dir, home: t.home, agentPanes: () => new Map([[this.id, this.planner]]) });
     this.status.set(this.planner, 'idle');
     this.pipeline = new IdeaPipeline(this.deps());
@@ -157,7 +165,7 @@ function autoAgents(w: World) {
 }
 
 describe('idea pipeline', () => {
-  it('a new idea runs all 4 steps back to back with no input from you, and no card ever asks', async () => {
+  it('an older idea (four items in its IDEA.md) runs its 4 steps back to back with no input from you, and no card ever asks', async () => {
     const w = autoAgents(new World());
     w.pipeline.start(60_000);
     w.pipeline.stop();
@@ -223,7 +231,7 @@ describe('idea pipeline', () => {
 
   it('continues ideas an earlier version left at a gate: in review, behind the logo go-ahead, or between steps', async () => {
     const checked = (...items: string[]) => {
-      let md = newIdeaMd('Kit', 'A kit.');
+      let md = legacyIdeaMd('Kit', 'A kit.');
       for (const i of items) md = md.replace(`- [ ] ${i}`, `- [x] ${i}`);
       return md;
     };
@@ -340,7 +348,7 @@ describe('idea pipeline', () => {
   });
 
   it('brand re-roll and redirect redraw the options; old logos do not count; the new recommendation is applied', async () => {
-    const w = new World(newIdeaMd('Kit', 'A kit.').replace(/- \[ \] (PRD|User flows|Screens)/g, '- [x] $1'));
+    const w = new World(legacyIdeaMd('Kit', 'A kit.').replace(/- \[ \] (PRD|User flows|Screens)/g, '- [x] $1'));
     await w.pipeline.startNext(w.id);
     assert.equal(w.item('brand').status, 'working', 'no go-ahead card first');
     w.writeBrand(['A', 'B', 'C']);
@@ -429,7 +437,7 @@ describe('idea pipeline', () => {
   });
 
   it('a step whose agent cannot start (Codex missing) fails with a Retry card instead of retrying every tick', async () => {
-    const w = new World(newIdeaMd('Kit', 'A kit.').replace('- [ ] PRD', '- [x] PRD'));
+    const w = new World(legacyIdeaMd('Kit', 'A kit.').replace('- [ ] PRD', '- [x] PRD'));
     const deps = w.deps();
     let tries = 0;
     deps.codex = async () => {
@@ -446,7 +454,7 @@ describe('idea pipeline', () => {
   });
 
   it('resumes after a restart: a live Codex pane is watched again, never started twice', async () => {
-    const w = new World(newIdeaMd('Kit', 'A kit.').replace(/- \[ \] (PRD|User flows|Screens)/g, '- [x] $1'));
+    const w = new World(legacyIdeaMd('Kit', 'A kit.').replace(/- \[ \] (PRD|User flows|Screens)/g, '- [x] $1'));
     await w.pipeline.answer(w.id, 'brand', 'start');
     await assert.rejects(w.pipeline.answer(w.id, 'brand', 'start'), /already running/);
     assert.equal(w.codexJobs.length, 1);
@@ -478,6 +486,308 @@ describe('idea pipeline', () => {
     await ideaCards.decide!(`idea:${w.id}:prd`, 'retry', null);
     assert.equal(w.item('prd').status, 'working');
     await assert.rejects(ideaCards.decide!(`idea:${w.id}:screens`, 'acknowledge', null), (e: Error & { status?: number }) => e.status === 400);
+  });
+});
+
+// ---- Research → PRD → flows → screens → Landing page → Brand & design system --------------------------------------
+
+const TOKENS = JSON.stringify({ name: 'Lumen', tagline: 'Light work', color: { ink: '#101820', accent: '#FF5A1F', paper: '#FAF7F2' }, font: { display: 'Fraunces', body: 'Inter' }, space: { 1: '4px', 2: '8px' }, radius: { md: '12px' }, motion: { duration: { base: '240ms' }, easing: { out: 'cubic-bezier(.2,.8,.2,1)' } } });
+
+/** What the stub planning agent writes for the new steps: the landing page and the design system. */
+function writeLanding(w: World, shotBytes = PNG) {
+  w.write('landing/LANDING.md', LONG('Landing page', '\nStack: Next.js, static export.\n'));
+  w.write('landing/app/page.tsx', 'export default function Page() { return null; }\n');
+  w.write('landing/node_modules/next/package.json', '{}');
+  w.write('landing/public/hero.png', PNG);
+  w.write('landing/shots/desktop.png', shotBytes);
+  w.write('landing/shots/mobile.png', PNG);
+}
+function writeDesignSystem(w: World) {
+  w.write('design/brand/DESIGN.md', LONG('Design system', '\n## Colour\n- Ink #101820\n'));
+  w.write('design/brand/tokens.json', TOKENS);
+  w.write('design/brand/tokens.css', ':root { --color-ink: #101820; }\n');
+}
+
+/** `autoAgents` for an idea with every step: the planning agent also builds the landing page and the design system. */
+function autoAgentsAll(w: World) {
+  const deps = w.deps();
+  const write = (text: string) => {
+    if (/Draw 3 logo options for the brand|Make 3 distinct logo/.test(text)) return w.writeBrand(['Lumen', 'Lumen', 'Lumen'], undefined, 3);
+    if (/Derive this idea's brand from its landing page/.test(text)) return writeDesignSystem(w);
+    if (/Invoke the \/awwwards skill/.test(text)) return writeLanding(w);
+    const file = /into `([^`]+\.md)`|in `([^`]+\.md)`/.exec(text);
+    const rel = file?.[1] ?? file?.[2];
+    if (rel) w.write(rel, rel.endsWith('SCREENS.md') ? SCREENS : LONG(rel));
+  };
+  deps.prompt = async (pane, text) => {
+    w.prompts.push({ pane, text });
+    write(text);
+  };
+  deps.codex = async (_id, _root, label, prompt) => {
+    const pane = `cx-${w.codexJobs.length + 1}`;
+    w.codexJobs.push({ pane, label, prompt });
+    w.status.set(pane, 'idle');
+    write(prompt);
+    return pane;
+  };
+  w.pipeline = new IdeaPipeline(deps);
+  return w;
+}
+
+/** A new idea (all six items) with everything up to `upTo` already done in IDEA.md and on disk. */
+function doneUpTo(upTo: 'screens' | 'landing') {
+  let md = newIdeaMd('Kit', 'A kit.').replace(/- \[ \] (Research|PRD|User flows|Screens)/g, '- [x] $1');
+  if (upTo === 'landing') md = md.replace('- [ ] Landing page', '- [x] Landing page');
+  const w = new World(md);
+  for (const f of ['research/RESEARCH.md', 'docs/PRD.md', 'docs/FLOWS.md']) w.write(f, LONG(f), PAST);
+  w.write('docs/SCREENS.md', SCREENS, PAST);
+  if (upTo === 'landing') writeLanding(w);
+  return w;
+}
+
+describe('idea pipeline: Research and Landing page, and a brand derived from the landing page', () => {
+  it('a new idea runs all 6 steps back to back, in order: Research → PRD → flows → screens → Landing page → Brand & design system', async () => {
+    const w = autoAgentsAll(new World(newIdeaMd('Pocket Coach', 'A tiny coach in your pocket.')));
+    assert.deepEqual(w.idea().items.map((i) => [i.id, i.label]), [
+      ['research', 'Research'],
+      ['prd', 'PRD'],
+      ['flows', 'User flows'],
+      ['screens', 'Screens'],
+      ['landing', 'Landing page'],
+      ['brand', 'Brand & design system'],
+    ]);
+    // Starting the idea: Research goes in the planning agent's first message, before any PRD.
+    const kick = w.pipeline.kickoff(w.id)!;
+    assert.match(kick.prompt, /Research\] Before any PRD/);
+    assert.match(kick.prompt, /research\/RESEARCH\.md/);
+    await kick.started(w.planner);
+    w.write('research/RESEARCH.md', LONG('Research'));
+    const cardsSeen: string[] = [];
+    for (let i = 0; i < 12 && w.idea().done < 6; i++) {
+      await w.pipeline.tick();
+      cardsSeen.push(...w.cards().map((c) => c.id));
+    }
+    const idea = w.idea();
+    assert.equal(idea.done, 6, idea.items.map((i) => `${i.id}:${i.status}`).join(' '));
+    assert.deepEqual(cardsSeen, [], 'no approval gates, no cards');
+    // One after the other, each committed as it finished; the design system before its logos.
+    assert.deepEqual(
+      w.commits.map((c) => c.message),
+      ['idea: Research done', 'idea: PRD done', 'idea: User flows done', 'idea: Screens done', 'idea: Landing page done', 'idea: Design system', 'idea: Brand & design system done'],
+    );
+    // The planning agent was asked for each in that order; only the logos went to Codex.
+    const asked = w.prompts.map((p) => /^\[Shephrd · [^·]+ · ([^\]]+)\]/.exec(p.text)?.[1]);
+    assert.deepEqual(asked, ['PRD', 'User flows', 'Screens', 'Landing page', 'Brand & design system']);
+    assert.ok(w.prompts.every((p) => p.pane === w.planner));
+    assert.equal(w.codexJobs.length, 1);
+    assert.match(w.codexJobs[0]!.prompt, /Draw 3 logo options for the brand in `design\/brand\/DESIGN\.md`/);
+    // Published: each doc, the landing shots, the design system.
+    assert.deepEqual(w.published.map((p) => p.path), ['research/RESEARCH.md', 'docs/PRD.md', 'docs/FLOWS.md', 'docs/SCREENS.md', 'landing/shots', 'design/brand/DESIGN.md']);
+    assert.match(w.ideaMd(), /- \[x\] Landing page — landing\//);
+    assert.match(w.ideaMd(), /- \[x\] Brand & design system — design\/brand\//);
+    assert.equal(idea.brandChoice, 3);
+    assert.match(fs.readFileSync(path.join(w.root, 'design/brand/CHOSEN.md'), 'utf8'), /# Chosen brand: Lumen/);
+  });
+
+  it('the research feeds the PRD: its prompt names RESEARCH.md and builds on it', async () => {
+    const w = new World(newIdeaMd('Kit', 'A kit.').replace('- [ ] Research', '- [x] Research'));
+    w.write('research/RESEARCH.md', LONG('Research'), PAST);
+    // The PRD waits on the research and nothing else.
+    assert.deepEqual(depsOf(w.idea(), 'prd'), ['research']);
+    assert.deepEqual(ITEM_DEPS, { research: [], prd: ['research'], flows: ['prd'], screens: ['flows'], landing: ['screens'], brand: ['landing'] });
+    await w.pipeline.tick();
+    assert.equal(w.item('prd').status, 'working');
+    const prd = w.lastPrompt().text;
+    assert.match(prd, /Write the PRD for this idea into `docs\/PRD\.md`/);
+    assert.match(prd, /the research in `research\/RESEARCH\.md`/);
+    assert.match(prd, /Build on `research\/RESEARCH\.md`: its users, pains and jobs to be done shape Problem and Users/);
+    // An older idea's PRD has no research to build on, and waits on nothing.
+    const old = new World();
+    assert.deepEqual(depsOf(old.idea(), 'prd'), []);
+    assert.doesNotMatch(prdPrompt({ id: 'x', name: 'X', pitch: '' }, 'docs/PRD.md'), /research/i);
+    // The research prompt itself: competitors, positioning gaps, users, pains, jobs to be done, sources.
+    const r = researchPrompt({ id: 'x', name: 'X', pitch: '' }, 'research/RESEARCH.md');
+    for (const want of [/Competitors/, /Positioning gaps/, /Target users/, /Pains/, /Jobs to be done/, /Sources/, /No invented quotes/]) assert.match(r, want);
+  });
+
+  it('the landing page runs after Screens with /awwwards, from every earlier doc; it counts only with LANDING.md and a real screenshot', async () => {
+    const w = doneUpTo('screens');
+    await w.pipeline.tick();
+    assert.equal(w.item('landing').status, 'working');
+    assert.match(w.item('landing').detail ?? '', /building the landing page in landing\/ with \/awwwards/);
+    const text = w.lastPrompt().text;
+    assert.match(text, /Invoke the \/awwwards skill \(the Skill tool, skill `awwwards`\)/);
+    assert.match(text, /Do not improvise a landing page without it/);
+    for (const doc of ['research/RESEARCH.md', 'docs/PRD.md', 'docs/FLOWS.md', 'docs/SCREENS.md']) assert.ok(text.includes(`\`${doc}\``), doc);
+    assert.match(text, /landing\/shots\/desktop\.png/);
+    assert.match(text, /Never run a dev server on port 3000/);
+    assert.match(text, /under 8 MB/);
+    // LANDING.md alone (or an old screenshot) is not enough.
+    w.write('landing/LANDING.md', LONG('Landing'));
+    w.write('landing/shots/desktop.png', PNG, PAST);
+    await w.pipeline.tick();
+    assert.equal(w.item('landing').status, 'working');
+    assert.equal(landingDone(w.root, 'landing/', null), true);
+    // Built: checked, .gitignore added, a gallery written and the shots published; the brand starts next.
+    writeLanding(w);
+    await w.pipeline.tick();
+    const landing = w.item('landing');
+    assert.equal(landing.status, 'done');
+    assert.deepEqual(landing.files, ['landing/LANDING.md', 'landing/shots/desktop.png', 'landing/shots/index.html', 'landing/shots/mobile.png'], 'source, node_modules and public assets stay out');
+    assert.deepEqual(landing.media?.map((u) => u.split('/files/')[1]), ['landing/shots/desktop.png', 'landing/shots/mobile.png']);
+    assert.ok(landing.artifactId);
+    assert.equal(fs.readFileSync(path.join(w.root, 'landing/.gitignore'), 'utf8'), LANDING_GITIGNORE);
+    assert.match(LANDING_GITIGNORE, /^node_modules\/$/m);
+    const gallery = fs.readFileSync(path.join(w.root, 'landing/shots/index.html'), 'utf8');
+    assert.match(gallery, /src="desktop\.png"/);
+    assert.match(gallery, /src="mobile\.png"/);
+    assert.deepEqual(w.published.at(-1), { path: 'landing/shots', title: 'Kit — landing page', kind: 'mockup', summary: 'The landing page of "Kit" (landing/), built with /awwwards' });
+    const commit = w.commits.find((c) => c.message === 'idea: Landing page done')!;
+    assert.ok(commit.files.includes('landing'), 'the whole folder, under its .gitignore');
+    assert.equal(w.item('brand').status, 'working');
+  });
+
+  it('keeps under the 25 MB publish limit: shots over it are not published, and the step still finishes', async () => {
+    const w = doneUpTo('screens');
+    await w.pipeline.tick();
+    const max = ARTIFACT_LIMITS.bytes;
+    ARTIFACT_LIMITS.bytes = 100;
+    try {
+      writeLanding(w, Buffer.concat([PNG, Buffer.alloc(200, 2)]));
+      await w.pipeline.tick();
+    } finally {
+      ARTIFACT_LIMITS.bytes = max;
+    }
+    const landing = w.item('landing');
+    assert.equal(landing.status, 'done');
+    assert.equal(landing.artifactId, null);
+    assert.match(landing.detail ?? '', /Screenshots not published: .* MB is over the 0 MB limit\. Open them here\./);
+    assert.ok(!w.published.some((p) => p.path === 'landing/shots'));
+    assert.equal(landing.media?.length, 2, 'still shown on the Ideas page');
+    // A failed publish (the real publisher returns null) is handled the same way.
+    const v = doneUpTo('screens');
+    const deps = v.deps();
+    deps.publish = () => null;
+    v.pipeline = new IdeaPipeline(deps);
+    await v.pipeline.tick();
+    writeLanding(v);
+    await v.pipeline.tick();
+    assert.equal(v.item('landing').status, 'done');
+    assert.match(v.item('landing').detail ?? '', /the publish failed/);
+  });
+
+  it('the brand step reads the landing page: a design system first (DESIGN.md + tokens), then logos matched to it', async () => {
+    const w = doneUpTo('landing');
+    assert.deepEqual(depsOf(w.idea(), 'brand'), ['landing']);
+    await w.pipeline.tick();
+    // Landing is done on disk: the brand starts on the planning agent, from the landing page.
+    const brand = getStoredIdea(w.id)?.items?.brand;
+    assert.equal(brand?.status, 'working');
+    assert.equal(brand?.phase, 'system');
+    assert.equal(brand?.paneId, w.planner);
+    assert.equal(w.codexJobs.length, 0, 'no logos before the design system');
+    const text = w.lastPrompt().text;
+    assert.match(text, /Derive this idea's brand from its landing page in `landing\/`/);
+    assert.match(text, /Extract, don't invent: read the page's source/);
+    assert.match(text, /landing\/shots\/desktop\.png/);
+    for (const want of [/Colour/, /Typography/, /Spacing/, /Radii/, /Motion/, /Name & voice/, /tokens\.json/, /tokens\.css/]) assert.match(text, want);
+    assert.match(w.item('brand').detail ?? '', /extracting the brand and design system from landing\//);
+    // Not until all three are there and valid.
+    w.write('design/brand/DESIGN.md', LONG('Design system'));
+    w.write('design/brand/tokens.json', '{"name": "Lumen", "color": {"ink": "not a colour"}}');
+    w.write('design/brand/tokens.css', ':root{}');
+    await w.pipeline.tick();
+    assert.equal(w.codexJobs.length, 0);
+    assert.equal(designSystemDone(w.root, null), false);
+    writeDesignSystem(w);
+    await w.pipeline.tick();
+    // Written: DESIGN.md published as the item's artifact, committed, and Codex draws logos in that brand.
+    assert.deepEqual(w.published.at(-1)?.path, 'design/brand/DESIGN.md');
+    assert.ok(w.commits.some((c) => c.message === 'idea: Design system' && c.files.join() === DESIGN_SYSTEM_FILES.join()));
+    assert.equal(w.codexJobs.length, 1);
+    const logos = w.codexJobs[0]!.prompt;
+    assert.match(logos, /Draw 3 logo options for the brand in `design\/brand\/DESIGN\.md` \(tokens in `design\/brand\/tokens\.json`\)/);
+    assert.match(logos, /The brand is set: use the product name, palette, type and voice/);
+    assert.doesNotMatch(logos, /proposes its own new product name/);
+    assert.equal(getStoredIdea(w.id)?.items?.brand?.phase, 'logos');
+    assert.match(w.item('brand').detail ?? '', /logo options in the design system/);
+    assert.notEqual(w.item('brand').artifactId, null);
+    w.writeBrand(['Lumen', 'Lumen', 'Lumen'], undefined, 1);
+    w.status.set('cx-1', 'idle');
+    await w.pipeline.tick();
+    const done = w.item('brand');
+    assert.equal(done.status, 'done');
+    assert.ok(done.files.includes('design/brand/DESIGN.md') && done.files.includes('design/brand/tokens.json'));
+    assert.equal(readTokens(path.join(w.root, 'design/brand/tokens.json'))?.name, 'Lumen');
+    assert.deepEqual(readTokens(path.join(w.root, 'design/brand/tokens.json'))?.colors, ['#101820', '#FF5A1F', '#FAF7F2']);
+  });
+
+  it('brand halves: a logo run that cannot start fails with Retry and retries only the logos; re-roll redraws logos, re-run redoes the system', async () => {
+    const w = doneUpTo('landing');
+    const deps = w.deps();
+    deps.codex = async () => {
+      throw new Error('codex is not installed');
+    };
+    w.pipeline = new IdeaPipeline(deps);
+    await w.pipeline.tick();
+    writeDesignSystem(w);
+    await w.pipeline.tick();
+    assert.equal(w.item('brand').status, 'failed');
+    assert.match(w.item('brand').detail ?? '', /The design system is written, but the logos could not start: codex is not installed/);
+    assert.ok(w.card('brand'));
+    // Retry: the logos again, on Codex; the planning agent is not asked to redo the design system.
+    w.pipeline = new IdeaPipeline(w.deps());
+    const asked = w.prompts.length;
+    await w.pipeline.answer(w.id, 'brand', 'retry');
+    assert.equal(w.prompts.length, asked);
+    assert.equal(w.codexJobs.length, 1);
+    w.writeBrand(['Lumen', 'Lumen', 'Lumen']);
+    w.status.set('cx-1', 'idle');
+    await w.pipeline.tick();
+    assert.equal(w.item('brand').status, 'done');
+    // Re-roll: new logos in the same design system.
+    await w.pipeline.answer(w.id, 'brand', 'reroll');
+    assert.equal(getStoredIdea(w.id)?.items?.brand?.phase, 'logos');
+    assert.equal(w.prompts.length, asked, 'the design system stays');
+    assert.equal(w.codexJobs.length, 2);
+    assert.match(w.codexJobs[1]!.prompt, /The user wants 3 new marks/);
+    // Re-run with a note: the design system again, on the planning agent, with the note.
+    w.status.set('cx-2', 'idle');
+    w.writeBrand(['Lumen', 'Lumen', 'Lumen']);
+    await w.pipeline.tick();
+    assert.equal(w.item('brand').status, 'done');
+    await w.pipeline.answer(w.id, 'brand', 'redirect', 'Warmer, less corporate.');
+    assert.equal(getStoredIdea(w.id)?.items?.brand?.phase, 'system');
+    assert.equal(w.lastPrompt().pane, w.planner);
+    assert.match(w.lastPrompt().text, /Warmer, less corporate\./);
+    assert.match(w.lastPrompt().text, /Derive this idea's brand from its landing page/);
+  });
+
+  it('refuses steps out of order, and steps an older idea does not have', async () => {
+    const w = new World(newIdeaMd('Kit', 'A kit.'));
+    await assert.rejects(w.pipeline.answer(w.id, 'prd', 'start'), /PRD: Research comes first/);
+    await assert.rejects(w.pipeline.answer(w.id, 'landing', 'start'), /Landing page: Screens comes first/);
+    await assert.rejects(w.pipeline.answer(w.id, 'brand', 'start'), /Brand & design system: Landing page comes first/);
+    const old = new World();
+    await assert.rejects(old.pipeline.answer(old.id, 'research', 'start'), (e: Error & { status?: number }) => e.status === 409 && /no such step/.test(e.message));
+    await assert.rejects(old.pipeline.answer(old.id, 'landing', 'start'), /no such step/);
+    // An older idea never grows the new steps: its checklist, labels and brand deps are as they were.
+    assert.deepEqual(old.idea().items.map((i) => i.id), ['prd', 'flows', 'screens', 'brand']);
+    assert.equal(old.item('brand').label, 'Logo & branding');
+    assert.deepEqual(depsOf(old.idea(), 'brand'), ['prd']);
+  });
+
+  it('prompts: the landing page keeps shots small and says no port 3000; the design system lists every token group', () => {
+    const idea = { id: 'x', name: 'Kit', pitch: 'A kit.' };
+    const l = landingPrompt(idea, 'landing/', { research: 'research/RESEARCH.md', prd: 'docs/PRD.md', screens: 'docs/SCREENS.md' });
+    assert.match(l, /Shephrd publishes that folder, and a publish over 25 MB is refused/);
+    assert.match(l, /"Kit" is a working title/);
+    const d = designSystemPrompt(idea, 'landing/');
+    assert.match(d, /"fontSize"/);
+    assert.match(d, /"motion": \{"duration"/);
+    assert.match(d, /"voice"/);
+    assert.match(d, /Do not change the landing page/);
+    assert.match(brandPrompt(idea, { prd: null, system: 'design/brand/DESIGN.md' }), /differ only in the mark's concept/);
   });
 });
 

@@ -16,7 +16,7 @@ import { IDEA_JOB_TOKEN } from './pipeline.ts';
 import { getStoredIdea, updateStoredIdea } from './store.ts';
 
 /**
- * Graduate an idea to a Workspace (`POST /api/ideas/:id/graduate`, the MCP tool `graduate_idea`), once all four items
+ * Graduate an idea to a Workspace (`POST /api/ideas/:id/graduate`, the MCP tool `graduate_idea`), once every checklist item
  * are done:
  *
  * 1. Close the idea's tabs in the hidden `Ideas` herdr workspace (its planning agent, any Codex job): an agent whose cwd
@@ -42,7 +42,7 @@ const run = promisify(execFile);
 
 /** The `graduate_idea` description, the same for the plugin's tool and the headless Workspace agent's. */
 export const GRADUATE_TOOL_HELP =
-  'Graduate an idea whose four checklist items are all done (4/4) into a real Workspace: Shephrd commits everything on main, moves its folder from the ideas folder to ~/Documents/code/<slug>, opens it as a Workspace, briefs that Workspace\'s agent, and asks the user on a card whether to create a GitHub repo. Only when the user asks to graduate it. Refused unless 4/4.';
+  'Graduate an idea whose checklist items are all done (4/4, or 6/6 for one with research and a landing page) into a real Workspace: Shephrd commits everything on main, moves its folder from the ideas folder to ~/Documents/code/<slug>, opens it as a Workspace, briefs that Workspace\'s agent, and asks the user on a card whether to create a GitHub repo. Only when the user asks to graduate it. Refused until every item is done.';
 
 /** The commit that holds everything the idea made, on `main`. */
 export const GRADUATE_COMMIT = 'idea: graduate';
@@ -90,7 +90,9 @@ export function destinationFor(projectsDir: string, slug: string, ideasDir: stri
 /** Why `idea` can't graduate now, or null when it can. */
 export function notReady(idea: Idea): string | null {
   if (idea.graduatedTo?.workspaceId) return `Already graduated to ${idea.graduatedTo.root}`;
-  if (idea.done < 4) return `Only a 4/4 idea graduates; this one is ${idea.done}/4`;
+  // Every item of its own checklist: 4/4 for an older idea, 6/6 for one with Research and Landing page.
+  const total = Math.max(idea.items.length, 1);
+  if (idea.done < total) return `Only a ${total}/${total} idea graduates; this one is ${idea.done}/${total}`;
   return null;
 }
 
@@ -186,16 +188,19 @@ export function workspaceBrief(idea: Idea, root: string): string {
     return f.length ? f.slice(0, 12).map((x) => `\`${x}\``).join(', ') + (f.length > 12 ? ` and ${f.length - 12} more` : '') : `\`${fallback}\``;
   };
   const brand = idea.brandOptions?.find((b) => b.n === idea.brandChoice) ?? null;
+  const has = (id: string) => idea.items.some((i) => i.id === id);
   return [
     `This Workspace is the idea "${idea.name}", just graduated from Shephrd's Ideas. Its folder (${root}) is the repo now: it was moved here from the ideas folder, with everything committed on main ("${GRADUATE_COMMIT}"). There is no remote yet.`,
     idea.pitch ? `Pitch: ${idea.pitch}` : '',
     '',
     'What the idea produced (read these; they are the plan):',
-    '- `IDEA.md`: name, pitch, the checklist (all four done)',
+    `- \`IDEA.md\`: name, pitch, the checklist (all ${idea.items.length} done)`,
+    ...(has('research') ? [`- Research (competitors, users, jobs to be done): ${list('research', 'research/RESEARCH.md')}`] : []),
     `- PRD: ${list('prd', 'docs/PRD.md')}`,
     `- User flows: ${list('flows', 'docs/FLOWS.md')}`,
     `- Screens: ${list('screens', 'docs/SCREENS.md')}`,
-    `- Logos and branding: ${list('brand', 'design/brand/')}`,
+    ...(has('landing') ? [`- Landing page (built with /awwwards; its source is in \`landing/\`): ${list('landing', 'landing/')}`] : []),
+    has('landing') ? `- Brand & design system (\`design/brand/DESIGN.md\`, \`tokens.json\`, \`tokens.css\`) and logos: ${list('brand', 'design/brand/')}` : `- Logos and branding: ${list('brand', 'design/brand/')}`,
     brand
       ? `- The chosen brand: option ${brand.n}, "${brand.name}" — ${brand.tagline}${brand.palette.length ? ` (palette ${brand.palette.map((c) => `${c.name} ${c.hex}`).join(', ')})` : ''}`
       : '',

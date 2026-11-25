@@ -274,7 +274,7 @@ export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?:
     }
   });
 
-  /** Graduate a 4/4 idea to a Workspace → `GraduateIdeaResult` (409 when it isn't 4/4 or already graduated). */
+  /** Graduate a finished idea (every checklist item done) to a Workspace → `GraduateIdeaResult` (409 when an item is open or it already graduated). */
   r.post('/ideas/:id/graduate', async (req, res) => {
     try {
       res.json(await graduateIdea(graduation, String(req.params.id)));

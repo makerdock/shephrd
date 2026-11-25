@@ -381,9 +381,12 @@ compiled into the iPhone app). Code: `server/src/ideas/`.
 - **`IDEA.md` is the source of truth** for the name (first `# ` heading, a trailing "— idea" dropped; else the folder
   name), the pitch (a `## Pitch` section, else the first paragraph after the title, a `**Pitch:**` label dropped) and
   which items are done: any `- [ ]`/`- [x]` line, matched by keyword (`prd|product requirements` → prd, `flow` → flows,
-  `screen` → screens, `logo|brand` → brand); the first path the line names (a Markdown link, `(path)`, or after `—`) is
-  where its output lives, else `docs/PRD.md`, `docs/FLOWS.md`, `docs/SCREENS.md`, `design/brand/`. A missing item is
-  unchecked. Shephrd's write-back changes only the checkbox it owns (or adds a missing item's line), byte for byte.
+  `screen` → screens, `logo|brand` → brand, then for a line none of those took `research|competit` → research,
+  `landing` → landing); the first path the line names (a Markdown link, `(path)`, or after `—`) is where its output
+  lives, else `research/RESEARCH.md`, `docs/PRD.md`, `docs/FLOWS.md`, `docs/SCREENS.md`, `landing/`, `design/brand/`.
+  A missing item is unchecked. **Research and Landing page came later**: an idea whose IDEA.md has no line for one of
+  them (every idea made before they existed) does not have that item at all, so `Idea.items` is its four, its brand
+  item is labelled "Logo & branding", and it graduates at 4/4. A new idea's IDEA.md has all six. Shephrd's write-back changes only the checkbox it owns (or adds a missing item's line), byte for byte.
 - **Stored state** (`ideas` table): what IDEA.md can't hold — the planning agent's pane, an item's `working`/`review`/
   `failed` status, artifact, progress and worker pane, brand options and choice, estimate, graduation. IDEA.md wins for
   `done` and `files`. `agentPaneId` is only ever a live pane.
@@ -411,7 +414,7 @@ compiled into the iPhone app). Code: `server/src/ideas/`.
 |---|---|---|
 | GET | `/ideas` | `Idea[]`: note ideas and folder ideas together, newest first (`createdAt`), archived ones included (`archived` set: the apps hide them, see "Archiving ideas"). Also on the LAN. |
 | GET | `/ideas/:id` | `Idea`; 404 for anything that isn't an idea (unknown, `..`, a dotfile, a symlinked folder, no IDEA.md). Also on the LAN. |
-| POST | `/ideas` `NewIdeaRequest` | Makes the idea and starts its planning agent with the PRD under way (the checklist's first item, as `/pipeline` would) → `NewIdeaResult` `{idea, agentError}`. Name: `name` as given; without one, one Haiku call (`ideas/naming.ts`, aborted after 5 s) suggests a 1–3 word brandable name, and on any failure the description's first words minus the filler ("I want to build a tool which is…") are used, up to 6. The folder, IDEA.md's title and the agent's herdr tab all use that name. Folder name: a slug of the name, `[a-z0-9-]`, 1–48 characters, `-2`, `-3`… on a collision (a symlink of that name counts as taken), and its real path must be a direct child of the ideas folder. 400 for no `description` (≤ 20 000 characters), a `name` with `/`, `\`, `..` or NUL (≤ 120 characters), or an attachment that isn't one of `/ideas/uploads`' files (≤ 5). The folder gets `git init -b main` (no commit), `IDEA.md` (the name, the description's first paragraph as the pitch, the four unchecked items) and `docs/brief/DESCRIPTION.md` (the whole description) with the attachments copied next to it. The ideas folder is made when missing (inside home only). When the agent can't start (herdr down) the idea stays and `agentError` says why. Also on the LAN. |
+| POST | `/ideas` `NewIdeaRequest` | Makes the idea and starts its planning agent with Research under way (the checklist's first item, as `/pipeline` would) → `NewIdeaResult` `{idea, agentError}`. Name: `name` as given; without one, one Haiku call (`ideas/naming.ts`, aborted after 5 s) suggests a 1–3 word brandable name, and on any failure the description's first words minus the filler ("I want to build a tool which is…") are used, up to 6. The folder, IDEA.md's title and the agent's herdr tab all use that name. Folder name: a slug of the name, `[a-z0-9-]`, 1–48 characters, `-2`, `-3`… on a collision (a symlink of that name counts as taken), and its real path must be a direct child of the ideas folder. 400 for no `description` (≤ 20 000 characters), a `name` with `/`, `\`, `..` or NUL (≤ 120 characters), or an attachment that isn't one of `/ideas/uploads`' files (≤ 5). The folder gets `git init -b main` (no commit), `IDEA.md` (the name, the description's first paragraph as the pitch, the six unchecked items) and `docs/brief/DESCRIPTION.md` (the whole description) with the attachments copied next to it. The ideas folder is made when missing (inside home only). When the agent can't start (herdr down) the idea stays and `agentError` says why. Also on the LAN. |
 | POST | `/ideas/uploads` | An image for a new idea or an idea chat: raw bytes, the same checks, cleaning and limits as `POST /workspaces/:id/uploads`, stored under `<dataDir>/uploads/_ideas/` → `UploadedImage`. Also on the LAN. |
 | GET | `/ideas/:id/files/<path>` | An image (`png jpg jpeg gif webp svg`) or Markdown file inside the idea folder, with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox` and `nosniff`. 404 for `..`, `.`, a dotfile anywhere in the path, another type, or a real path outside the idea folder (symlinks out). Also on the LAN. |
 | POST | `/ideas/:id/agent` `StartIdeaAgentRequest` | Starts its planning agent (picking the idea up from its files) → `StartIdeaAgentResult` `{paneId, tabId, started}`; `started: false` when one is already running. `{restart: true}` closes the running tab and starts a fresh one. 503 when herdr is down. Also on the LAN. |
@@ -428,8 +431,10 @@ compiled into the iPhone app). Code: `server/src/ideas/`.
 ### Ideas pipeline (the checklist) and idea cards
 
 `server/src/ideas/pipeline.ts` (+ `prompts.ts`, `estimate.ts`) runs an idea's items back to back, with no
-pre-approval: PRD → User flows → Screens, and Logo & branding beside flows and screens (it needs only the PRD:
-`ITEM_DEPS`). Each item starts the moment the items it depends on are done, and is checked in IDEA.md as soon as its
+pre-approval: Research → PRD → User flows → Screens → Landing page → Brand & design system, one after the other
+(`ITEM_DEPS`). Screens come before the landing page so the page can show the real product; the brand comes last because
+it is derived from the landing page. An older idea (no Research or Landing page line in IDEA.md) runs its four as
+before: PRD → flows → screens, and Logo & branding beside flows (`LEGACY_DEPS`: it needs only the PRD). Each item starts the moment the items it depends on are done, and is checked in IDEA.md as soon as its
 output exists; its files and IDEA.md are then committed in the idea repo (on `main` only: `idea: <item> done`). Item
 status: `working` while its agent runs, `done` once its output is there, `failed` when its agent went away or could not
 start (Retry). `review` is only ever left by an older version; the pipeline finishes such an item on its own. An idea
@@ -440,12 +445,24 @@ again; later items stay done), switch the brand (`1`/`2`/`3`), or draw the scree
 "Needs you": a failed run (Retry card) and an agent stuck on a terminal prompt (`stuck:` card, #126/#153). An agent that
 goes idle without its output (it stopped to ask) is told once, after 90 s, to decide for itself and write it.
 
-- **PRD, flows, screens**: the planning agent is prompted to write the item's path (IDEA.md's, else `docs/PRD.md`,
-  `docs/FLOWS.md`, `docs/SCREENS.md`; screens as `## S01 — Name` sections, which Shephrd counts). A run starts when the
+- **Research, PRD, flows, screens**: the planning agent is prompted to write the item's path (IDEA.md's, else
+  `research/RESEARCH.md`, `docs/PRD.md`, `docs/FLOWS.md`, `docs/SCREENS.md`; screens as `## S01 — Name` sections, which
+  Shephrd counts). Research is desk research with the agent's web tools: competitors (a table), positioning gaps,
+  target users, pains, jobs to be done, implications for v1 and sources. The PRD is told to build on it. A run starts when the
   items before it are done (or from `start` / `POST /ideas/:id/pipeline`); a file the agent wrote on its own for the
   next item is picked up too. Done = the file is over 300 bytes (SCREENS.md with at least one `## S…` heading),
   written after the run was asked for, **and** the agent is idle. Then it is published as an artifact (workspace id
   `ideas`, `IdeaItem.artifactId`) and checked.
+- **Landing page**: the planning agent invokes the `/awwwards` skill and builds the page in `landing/` (IDEA.md's path)
+  from the research, PRD, flows and screens: a self-contained, static-exportable project, never on port 3000, with
+  `landing/LANDING.md` (name, stack, how to run, sections, art direction) and full-page screenshots
+  `landing/shots/desktop.png` (1440 px) and `landing/shots/mobile.png` (390 px), each under 8 MB. Done = LANDING.md over
+  300 bytes and a real PNG `desktop.png`, both written since the run was asked for, and the agent idle. Shephrd then
+  adds `landing/.gitignore` if there is none (node_modules, build output), writes `landing/shots/index.html` and
+  publishes `landing/shots` (`kind: mockup`), unless the folder is over the artifact limit (25 MB): then it is not
+  published and the item's `detail` says so; a failed publish is reported the same way. The item's `files` are only
+  LANDING.md and the shots (never the source or node_modules), and its `media` are the screenshots. The commit takes
+  the whole `landing/` folder under its `.gitignore`.
 - **Mockups** (optional, `mockups` once Screens is done): a Codex tab in the `Ideas` workspace (`codex --no-daemon -c
   check_for_update_on_startup=false`, cwd the idea folder, stamped `shephrd_idea_job=<id>`, not `shephrd_idea`) draws
   `design/screens/<S01>-<slug>.png` per screen with `$imagegen`, phone-portrait `1024x1536` (or desktop/web landscape
@@ -453,7 +470,15 @@ goes idle without its output (it stopped to ask) is told once, after 90 s, to de
   keeps each image's aspect ratio); `IdeaItem.progress` counts real PNGs written since it
   started. At the end `design/screens/index.html` is written and published (`kind: mockup`, becomes the item's
   `artifactId`). It never blocks the checklist.
-- **Logo & branding**: a Codex tab writes `design/brand/option-{1,2,3}/{brand.json,brand.md,logo.png}`, each option a
+- **Brand & design system** (an idea with a landing page) runs in two halves (`StoredItem.phase`): first the planning
+  agent extracts the brand from the landing page's source, copy and screenshots into `design/brand/DESIGN.md` (name &
+  voice, colour, typography, spacing, radii, elevation, motion, components, imagery, logo direction), `tokens.json`
+  (valid JSON with at least one `#RRGGBB` colour) and `tokens.css` (CSS custom properties). When the three are written
+  and the agent is idle, DESIGN.md is published as the item's artifact and committed (`idea: Design system`), and the
+  logos start on Codex: three marks for that one brand (its name, palette and type; they differ only in the mark's
+  concept), in the same `option-N/` shape as below, applied the same way. `reroll` redraws only the logos; `rerun`, or
+  `redirect` with a note, redoes the design system first; `retry` picks up the half that failed.
+- **Logo & branding** (an older idea; the logo half above): a Codex tab writes `design/brand/option-{1,2,3}/{brand.json,brand.md,logo.png}`, each option a
   new product name of its own (never the working title or a variant of it; `brand.json.name` is that name alone) with
   its tagline, palette, type and logo (the prompt says to copy the image out of `$CODEX_HOME/generated_images/…` to that
   exact path), and `"recommended": true` on the one it would pick. When all three are there, the recommended one (else
@@ -476,7 +501,7 @@ goes idle without its output (it stopped to ask) is told once, after 90 s, to de
 | Method | Path | Does |
 |---|---|---|
 | GET | `/attention/ideas` | The open idea cards, `AttentionItem[]` (newest first). Also on the LAN. |
-| POST | `/ideas/:id/answer` `{item, choice, note?}` | An action on an idea's item (a card's Retry, or the idea page's buttons) → `{ok, item, status, sentTo}`; the items it unblocks start too. `item`: `prd` `flows` `screens` `brand`. `choice`: `start` (its dependencies done), `retry` (a failed run), `rerun` (a done or failed item runs again; done is unchecked until the new output is there; the brand draws new options), `redirect` (the same with a `note` sent to the agent; required for brand), `mockups` (Screens done), `1`/`2`/`3` (switch the brand), `reroll`, and `approve` / `approve-mockups` (only for an item an older version left in review). 400 for an unknown item/choice (`skip` is gone) or a non-string note, 404 for no idea, 409 when the item's state doesn't allow it (a dependency not done, already running, not run yet). Also on the LAN. |
+| POST | `/ideas/:id/answer` `{item, choice, note?}` | An action on an idea's item (a card's Retry, or the idea page's buttons) → `{ok, item, status, sentTo}`; the items it unblocks start too. `item`: `research` `prd` `flows` `screens` `landing` `brand` (409 for `research` / `landing` on an older idea, which has no such step). `choice`: `start` (its dependencies done), `retry` (a failed run), `rerun` (a done or failed item runs again; done is unchecked until the new output is there; the brand draws new options), `redirect` (the same with a `note` sent to the agent; required for brand), `mockups` (Screens done), `1`/`2`/`3` (switch the brand), `reroll`, and `approve` / `approve-mockups` (only for an item an older version left in review). 400 for an unknown item/choice (`skip` is gone) or a non-string note, 404 for no idea, 409 when the item's state doesn't allow it (a dependency not done, already running, not run yet). Also on the LAN. |
 | POST | `/ideas/:id/pipeline` | Starts the first item that isn't done and whose dependencies are (a failed one is retried); the rest follow on their own → as `/answer`. 409 when all are done, or for a note idea (start it with `/ideas/:id/start`). Also on the LAN. |
 
 ### Archiving ideas
@@ -538,7 +563,7 @@ fixes that by hand, and "Suggest a name" asks for the same AI name a new idea ge
 
 ### Graduating an idea to a Workspace
 
-`server/src/ideas/graduate.ts`. A 4/4 idea becomes a real Workspace:
+`server/src/ideas/graduate.ts`. A finished idea (every item of its checklist done: 6/6, or 4/4 for an older idea) becomes a real Workspace:
 
 1. Its tabs in the `Ideas` herdr workspace (the planning agent, any Codex job: `shephrd_idea` / `shephrd_idea_job`)
    are closed first — an agent whose cwd moves away breaks.
@@ -554,7 +579,7 @@ fixes that by hand, and "Suggest a name" asks for the same AI name a new idea ge
    a new idea never takes its id.
 5. The Workspace opens (`Fleet.openWorkspace`: the checks of `POST /workspaces`; a repo already open is used as it is).
    The herdr `workspace.created` hook auto-starts its headless Workspace agent; graduation waits for it (≤ 20 s, never a
-   second one), then sends it a brief: where IDEA.md, the PRD, flows, screens, brand files and the chosen brand are
+   second one), then sends it a brief: where IDEA.md, the research, PRD, flows, screens, landing page, design system and brand files and the chosen brand are
    (paths, not copies).
 6. A decision card on that Workspace agent's chat: "Create a GitHub repo for <name>?" — `Create private` (recommended) /
    `Not now`. The pick reaches the Workspace agent as a chat reply; its brief tells it to run `gh api user/orgs` first
@@ -565,8 +590,8 @@ Steps 1–4 happen together or not at all. A failure after the move (herdr down)
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/ideas/:id/graduate` | `GraduateIdeaPreview` `{destination, ready, reason}`: where it would move and why it can't yet (not 4/4, already graduated). 404 for no idea. Also on the LAN. |
-| POST | `/ideas/:id/graduate` | Graduates it → `GraduateIdeaResult` `{idea, root, workspaceId, card, error}`. 409 when it isn't 4/4, is already graduated, or isn't on `main`; 404 for no idea. One run per idea at a time. Also on the LAN. The MCP tool `graduate_idea {id}` (plugin and headless Workspace agent) does the same. |
+| GET | `/ideas/:id/graduate` | `GraduateIdeaPreview` `{destination, ready, reason}`: where it would move and why it can't yet (an item still open, already graduated). 404 for no idea. Also on the LAN. |
+| POST | `/ideas/:id/graduate` | Graduates it → `GraduateIdeaResult` `{idea, root, workspaceId, card, error}`. 409 when an item is still open, it is already graduated, or isn't on `main`; 404 for no idea. One run per idea at a time. Also on the LAN. The MCP tool `graduate_idea {id}` (plugin and headless Workspace agent) does the same. |
 
 ## Transcripts
 
