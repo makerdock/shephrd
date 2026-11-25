@@ -1,0 +1,85 @@
+import AppKit
+import SwiftUI
+
+/// `--render-project-header <dir>`: the Session/Project tab header (`ProjectHeader`) off screen, drawn in an
+/// `NSHostingView` inside a borderless window that is never shown (so the buttons draw as in the app), on its own
+/// fixture: the "Fix: AI idea names…" Session from the bug report (ready for review with PR #152, a long branch, 6 MCPs
+/// and 331 skills). Nothing is read from or written to a server or the user's layout prefs.
+/// - `project-header.png`: 1180 pt, the tab's width in a normal window.
+/// - `project-header-narrow.png`: 720 pt, a narrow window (the actions fold to icons before the title truncates).
+/// - `project-header-tight.png`: 480 pt, the last resort: icons, the title truncates after two lines, the metadata wraps.
+/// - `project-header-long-title.png`: 1180 pt with a very long title (it wraps to a second line).
+@MainActor
+enum ProjectHeaderSnapshot {
+    static let title = "Fix: AI idea names avoid cold-start fallback"
+    static let branch = "fix/ai-idea-names-avoid-cold-start-fallback-4ec2"
+
+    static func renderAndExit(to dir: String) -> Never {
+        let url = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let store = AppStore(demo: true)
+        store.connection = .demo
+        let session = fixture(title: title)
+        let long = fixture(title: "Fix: AI idea names avoid the cold-start fallback when Haiku is slow, and keep filler words out of the fallback name too",
+                           id: "wR:long")
+        for o in [session, long] {
+            store.plans[o.id] = o.plan
+            store.agentCapabilities[o.leadPaneId] = capabilities(paneId: o.leadPaneId)
+        }
+        var ok = true
+        ok = write(session, width: 1180, store: store, to: url.appendingPathComponent("project-header.png")) && ok
+        ok = write(session, width: 720, store: store, to: url.appendingPathComponent("project-header-narrow.png")) && ok
+        ok = write(session, width: 480, store: store, to: url.appendingPathComponent("project-header-tight.png")) && ok
+        ok = write(long, width: 1180, store: store, to: url.appendingPathComponent("project-header-long-title.png")) && ok
+        exit(ok ? 0 : 1)
+    }
+
+    /// A Session ready for review: idle lead, its own worktree branch (also the plan's branch), one open PR.
+    static func fixture(title: String, id: String = "wR:ideas") -> Orchestrator {
+        let now = Date().timeIntervalSince1970 * 1000
+        let plan = ProjectPlan(orchestratorId: id, workspaceId: "wR", title: title, status: .review, branch: branch,
+                               pullRequests: [PullRequest(number: 152, title: title, url: nil, detail: "Open", state: .review)],
+                               startedAt: now - 3_600_000)
+        return Orchestrator(id: id, workspaceId: "wR", name: title, leadPaneId: "\(id).lead", status: .idle,
+                            needsYou: false, level: .project, plan: plan,
+                            session: SessionInfo(herdrWorkspaceId: "w-ideas", branch: branch, path: "~/.shephrd/worktrees/shephrd/\(branch)"),
+                            phase: .readyForReview)
+    }
+
+    /// "6 MCPs · 331 skills", as in the screenshot.
+    static func capabilities(paneId: String) -> AgentCapabilities {
+        AgentCapabilities(paneId: paneId, workspaceId: "wR", harness: .claude,
+                          mcps: (1...6).map { AgentMcp(name: "mcp-\($0)", status: .connected, scope: .user) },
+                          skills: (1...331).map { AgentSkill(name: "skill-\($0)", scope: .user, enabled: true) },
+                          observedAt: Date().timeIntervalSince1970 * 1000, source: .live)
+    }
+
+    private static func write(_ o: Orchestrator, width: CGFloat, store: AppStore, to file: URL) -> Bool {
+        let column = DetailColumn(width: .constant(0), hidden: .constant(false), narrowOpen: .constant(false))
+        let view = ProjectHeader(orchestrator: o, plan: store.plan(for: o), detail: column, total: width)
+            .padding(.bottom, 24)
+            .frame(width: width, alignment: .topLeading)
+            .background(Theme.canvas)
+            .environment(store)
+            .environment(\.renderingSnapshot, true)
+            .environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame = NSRect(origin: .zero, size: NSSize(width: width, height: host.fittingSize.height))
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        // Let SwiftUI finish its first pass before drawing.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        host.frame.size.height = host.fittingSize.height
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        try? png.write(to: file)
+        print("\(file.path)  \(Int(host.bounds.width))×\(Int(host.bounds.height)) pt")
+        return true
+    }
+}
