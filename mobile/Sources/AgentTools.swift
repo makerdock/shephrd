@@ -147,6 +147,9 @@ struct AgentToolsSheet: View {
     let paneId: String
     let workspaceId: String
     let agentName: String
+    /// DEBUG `-agentToolsFixture`: shown instead of the store's entry and the server's inventory (no server read).
+    var fixture: AgentCapabilities? = nil
+    var fixtureWorkspace: WorkspaceCapabilities? = nil
     /// The Workspace's inventory, for the Sensitive tag and its reasons (an agent's own list only marks sensitive
     /// servers that are off).
     @State private var workspace: WorkspaceCapabilities?
@@ -158,7 +161,7 @@ struct AgentToolsSheet: View {
     }
 
     var body: some View {
-        let caps = store.capabilities[paneId]
+        let caps = fixture ?? store.capabilities[paneId]
         List {
             if let caps {
                 Section {
@@ -208,7 +211,7 @@ struct AgentToolsSheet: View {
 
             Section {
                 NavigationLink {
-                    WorkspaceAgentToolsView(workspaceId: workspaceId)
+                    WorkspaceAgentToolsView(workspaceId: workspaceId, fixture: fixtureWorkspace)
                 } label: {
                     Label("Workspace agent tools", systemImage: "slider.horizontal.3")
                 }
@@ -222,7 +225,7 @@ struct AgentToolsSheet: View {
         .navigationTitle(agentName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        .refreshable { await store.loadAgentCapabilities(paneId); await loadWorkspace() }
+        .refreshable { if fixture == nil { await store.loadAgentCapabilities(paneId) }; await loadWorkspace() }
         .task { await loadWorkspace() }
     }
 
@@ -258,6 +261,7 @@ struct AgentToolsSheet: View {
     }
 
     private func loadWorkspace() async {
+        if let fixtureWorkspace { workspace = fixtureWorkspace; return }
         guard let client = store.client else { return }
         if let w = try? await client.workspaceCapabilities(workspaceId), store.isCurrent(client) { workspace = w }
     }
@@ -271,6 +275,8 @@ struct AgentToolsSheet: View {
 struct WorkspaceAgentToolsView: View {
     @Environment(MobileStore.self) private var store
     let workspaceId: String
+    /// DEBUG `-agentToolsFixture`: this policy and inventory, in `phone` scope (read-only), with no server read.
+    var fixture: WorkspaceCapabilities? = nil
     @State private var loaded: WorkspaceCapabilities?
     @State private var draft = WorkspaceCapabilityPolicy()
     /// `LanMe.scope`; nil until read, and an unreadable one counts as `phone`.
@@ -390,6 +396,12 @@ struct WorkspaceAgentToolsView: View {
     }
 
     private func load() async {
+        if let fixture {
+            loaded = fixture
+            draft = fixture.policy
+            scope = LanScope.phone
+            return
+        }
         guard let client = store.client else { return }
         async let me = try? client.me()
         do {
@@ -424,3 +436,105 @@ struct WorkspaceAgentToolsView: View {
         }
     }
 }
+
+#if DEBUG
+// MARK: - Fixture
+
+/// `-agentToolsFixture [list|policy]`: the Agent tools list (default) or the Workspace toggles on made-up data, in
+/// `phone` scope (so the switches are read-only, as on a real phone), with no server. For simulator screenshots.
+/// The list is a sheet over a stand-in chat page with the chip; `policy` pushes straight to the toggles.
+struct AgentToolsFixtureScreen: View {
+    @State private var showing = true
+
+    private static var mode: String {
+        let args = ProcessInfo.processInfo.arguments
+        return args.firstIndex(of: "-agentToolsFixture").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "list"
+    }
+
+    var body: some View {
+        if Self.mode == "policy" {
+            NavigationStack { WorkspaceAgentToolsView(workspaceId: "wA", fixture: AgentToolsFixtures.workspace) }
+        } else {
+            NavigationStack {
+                VStack(alignment: .leading) {
+                    Button { showing = true } label: {
+                        Label("\(AgentToolsFixtures.agent.phoneActiveMcps.count) MCPs · \(AgentToolsFixtures.agent.phoneEnabledSkills.count) skills",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption.weight(.semibold)).foregroundStyle(Theme.needs)
+                            .padding(.horizontal, 10).frame(minHeight: 26)
+                            .background(Theme.surface2, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.bg.ignoresSafeArea())
+                .navigationTitle("capacitr-app")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+            .sheet(isPresented: $showing) {
+                NavigationStack {
+                    AgentToolsSheet(paneId: "workspace-agent:wA", workspaceId: "wA", agentName: "Workspace agent",
+                                    fixture: AgentToolsFixtures.agent, fixtureWorkspace: AgentToolsFixtures.workspace)
+                }
+                .presentationDetents([.medium, .large])
+            }
+        }
+    }
+}
+
+/// Made-up capabilities: connected, failed, needs sign-in, denied by the Workspace and one sensitive server off for
+/// Sessions; skills with one hidden. Decoded from JSON, so they go through the same lenient decoding as the wire.
+enum AgentToolsFixtures {
+    private static let now = Date().timeIntervalSince1970 * 1000
+
+    static let agent: AgentCapabilities = decode("""
+    {"paneId":"workspace-agent:wA","workspaceId":"wA","harness":"claude","source":"live","observedAt":\(now - 120_000),
+     "mcps":[
+      {"name":"plugin:shephrd:shephrd","status":"connected","scope":"plugin"},
+      {"name":"linear-server","status":"connected","scope":"user"},
+      {"name":"figma","status":"needs-auth","scope":"user"},
+      {"name":"railway","status":"failed","scope":"user"},
+      {"name":"posthog","status":"pending","scope":"plugin"},
+      {"name":"gmail","status":"denied","scope":"composio","sensitive":true},
+      {"name":"granola","status":"denied","scope":"user"}
+     ],
+     "skills":[
+      {"name":"fleet-task","scope":"user","enabled":true},
+      {"name":"code-review","scope":"user","enabled":true},
+      {"name":"shephrd:shephrd-project","scope":"plugin","enabled":true},
+      {"name":"swiftui-pro","scope":"user","enabled":true},
+      {"name":"cold-email","scope":"user","enabled":false}
+     ],
+     "pluginErrors":["posthog: plugin manifest could not be read"]}
+    """)
+
+    static let workspace: WorkspaceCapabilities = decode("""
+    {"workspaceId":"wA",
+     "policy":{"mcp":{"deny":["granola"],"optIn":[]},"skills":{"deny":["cold-email"]}},
+     "inventory":{"builtAt":\(now),"errors":[],
+      "mcps":[
+       {"name":"plugin:shephrd:shephrd","harnesses":{"claude":{"present":true,"enabled":true,"scope":"plugin","transport":"stdio","command":"node"}},"sensitive":false},
+       {"name":"linear-server","harnesses":{"claude":{"present":true,"enabled":true,"scope":"user","transport":"http"},"codex":{"present":true,"enabled":true,"scope":"user","transport":"http"}},"sensitive":false},
+       {"name":"figma","harnesses":{"claude":{"present":true,"enabled":true,"scope":"user","transport":"http"}},"sensitive":false},
+       {"name":"railway","harnesses":{"claude":{"present":true,"enabled":true,"scope":"user","transport":"stdio","command":"npx"}},"sensitive":true,"sensitiveReasons":["holds-secrets"]},
+       {"name":"posthog","harnesses":{"claude":{"present":true,"enabled":true,"scope":"plugin","transport":"http"}},"sensitive":false},
+       {"name":"gmail","harnesses":{"claude":{"present":true,"enabled":true,"scope":"composio","transport":"http"}},"sensitive":true,"sensitiveReasons":["private-data","external-write"]},
+       {"name":"granola","harnesses":{"claude":{"present":true,"enabled":true,"scope":"user","transport":"http"}},"sensitive":true,"sensitiveReasons":["private-data"]}
+      ],
+      "skills":[
+       {"name":"fleet-task","harnesses":{"claude":"user","devin":"user"}},
+       {"name":"code-review","harnesses":{"claude":"user"}},
+       {"name":"shephrd:shephrd-project","harnesses":{"claude":"plugin"}},
+       {"name":"swiftui-pro","harnesses":{"claude":"user","codex":"user"}},
+       {"name":"cold-email","harnesses":{"claude":"user"}}
+      ]}}
+    """)
+
+    private static func decode<T: Decodable>(_ json: String) -> T {
+        // A fixture that doesn't decode is a bug in this file: fail loudly in DEBUG.
+        try! JSONDecoder().decode(T.self, from: Data(json.utf8))
+    }
+}
+#endif
