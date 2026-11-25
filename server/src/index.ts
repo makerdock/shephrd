@@ -20,6 +20,7 @@ import { stats } from './transcripts/stats.ts';
 import { ideaAgentPanes } from './herdr/model.ts';
 import { ideasHome } from './ideas/home.ts';
 import { ideasRouter } from './ideas/routes.ts';
+import { warmCheapModel } from './workspace-agent/cheap-model.ts';
 
 const fleet = new Fleet();
 // No herdr server answering? Start one (detached, outlives this process), and again if it dies, at most every 5 min.
@@ -97,4 +98,6 @@ if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
 app.listen(config.port, config.host, () => {
   console.log(`[shephrd] listening on http://localhost:${config.port}  (herdr socket: ${config.herdrSocket})`);
   void lan.init();
+  // The first launch of a new Claude CLI binary is slow; pay it now, not on the first unnamed idea (ideas/naming.ts).
+  void warmCheapModel().then((ms) => ms !== null && console.log(`[shephrd] cheap model warmed in ${ms} ms`));
 });
