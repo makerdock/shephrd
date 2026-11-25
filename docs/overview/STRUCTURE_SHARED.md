@@ -151,8 +151,8 @@ mirrored in `Wire.swift`.
 Snooze: `AttentionSnooze` (`{until, at}`, set as `AttentionItem.snooze` only on a card in the snoozed list),
 `AttentionSnoozeRequest` (`POST /attention/snooze {id, until}`), `AttentionSnoozeResult` (`{ok, snooze}`), and the
 `attention` event's optional `snoozed` (the snoozed cards) and `quiet` (ids you unsnoozed yourself: no notification).
-Cleared: `AttentionCleared` (`{id, workspaceId, kind, title, label, reason, prs, orchestratorId, requestId, at}`): a card
-the server took off by itself (merged PRs, an ended request), sent as the `attention` event's optional `cleared`
+Cleared: `AttentionCleared` (`{id, workspaceId, kind, title, label, reason, supersededBy?, prs, orchestratorId, requestId, at}`): a card
+the server took off by itself (merged PRs, an ended request, or `superseded` by a newer card, whose id is `supersededBy`), sent as the `attention` event's optional `cleared`
 (newest first) and by `GET /workspaces/:id/attention/cleared`.
 Mirrored in `Wire.swift` and the iPhone's models.
 
@@ -205,9 +205,12 @@ summary's first sentence) and `cardDetails` (what goes under Details), which bot
 
 Chat cards (docs/API.md "Chat cards"), types in `shephrd.ts`: `ChatCard` (on `RequestRecord.chat` and
 `AttentionItem.chat`: `kind` `answer` | `decision`, `question`, `refs`, `anchor`, and for a decision `choices`,
-`context`, `chosen`), `ChatRef` (a PR, Session, artifact or link chip), `ChatAnchor` (the chat pane, time, the tab it was asked in (`orchestratorId`) and message a
+`context`, `chosen`, `supersededBy`: the card that replaced it), `ChatRef` (a PR, Session, artifact or link chip), `ChatAnchor` (the chat pane, time, the tab it was asked in (`orchestratorId`) and message a
 card links back to), `ChatChoice` (a quick reply: `key`, `label`, `reply?`, `description?`, `recommended?`), `DecisionChoiceInput` (a choice as an agent sends it), `MessageDecision` (`ChatMessage.decision`: a decision's buttons under the message that asked it, `open` / `chosen`), `AttentionGroupEntry` (one answer folded
-into `AttentionItem.group`), and the tool bodies `AnswerQuestionRequest` / `AskDecisionRequest`. Swift mirrors in
+into `AttentionItem.group`), and the tool bodies `AnswerQuestionRequest` / `AskDecisionRequest` (`updates?`, `supersedes?`: open cards it replaces). One
+card per piece of work (docs/API.md, server `card-dedupe.ts`): `CardDedupeResult` (what the card check did, in the tool
+result: `outcome` `created` / `updated`, `superseded`, `related`, `answered`, `notes`, `result`) and `OpenCardSummary`
+(`list_open_cards`, `GET /mcp/cards`; server-only, no Swift mirror). Swift mirrors in
 `Wire.swift`: `ChatQuestion` (= `ChatCard`; Swift's `ChatCard` is the chat's inline card), `ChatCardRef` (= `ChatRef`;
 Swift's `ChatRef` is a chat chip), `ChatAnchor`, `ChatChoice`, `MessageDecision` (with `reply(_:)`), `AttentionGroupEntry`, plus `AttentionItem.chatReply`.
 

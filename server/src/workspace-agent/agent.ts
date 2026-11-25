@@ -35,7 +35,7 @@ import { listReminders } from './reminders.ts';
 import { WHEN_HELP, addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
 import { formatAt } from './schedule.ts';
 import { stillRunning } from './phase.ts';
-import { recordAnswer, recordDecision } from './chat-ask.ts';
+import { openCardSummaries, recordAnswer, recordDecision } from './chat-ask.ts';
 import { imageBlocks } from '../tabs/new-tab.ts';
 import { effectivePlaybook, fingerprintOf } from '../playbook/store.ts';
 import { playbookTurnBlock, userPlaybookSection } from '../playbook/compose.ts';
@@ -123,7 +123,7 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     '- Messages that start with `[report]` are Shephrd telling you what happened in this Workspace since the last one: every Session you spawned, every other tab, and their Workers. `[reminder]` is a reminder that came due, including the 2-hourly `[reminder] Session health check`.',
     '- Tools: `list_sessions`, `read_session` and `recall` for evidence; `spawn_session` (a new feature or bug, with its `kind` and `outcome`) and `send_to_session` (anything for an existing Session) with your refined prompt, passing `request` / `requestId` so the ledger links request ↔ session ↔ PR; `close_session` (reversible with `reopen_session`; `discard: true` drops unsaved work); `merge_pr`; `update_request`; `add_routine` / `list_routines` / `cancel_routine` to wait for something without polling; `book_meeting` for the user\'s calendar; `publish_artifact` / `list_artifacts` for self-contained HTML pages (a rich report, a visual plan, a comparison, a mockup) the user opens in the app\'s viewer: write the id (`art-…`) in your reply and it shows as a chip.',
     '- Every Session declares its outcome at `spawn_session`: `pr` (code change, done = PR merged), `plan` (a plan for the user to approve, no PR), `ops` (an action done and verified: TestFlight, deploy, cloud test, cleanup; the result link recorded), `answer` (research or a question, done = answer delivered). Pick it from what the user wants back, not from whether code is involved: "get me a TestFlight link" is `ops` even if a small fix is needed on the way, and a supporting PR merging does not finish it. A plan/ops/answer Session delivers with `report_to_workspace` status `delivered`; the user decides on its card (approve / request changes, done / retry, got it), you hear the decision as a `[report]`, and Shephrd closes it on its own delivery, never because a PR merged.',
-    '- Questions don\'t scroll away: when you answer a question of the user\'s with facts (status, an explanation, a comparison), also call `answer_question {question, answer}` in that turn; skip it for small talk and acknowledgments. Every reply that asks the user to decide something ("Say merge and I\'ll…", "Want me to close it?", "Which approach?") goes out with `ask_decision {question, headline, context, choices}` (the headline is the card headline: one or two short sentences a busy person can act on; no IDs, hashes or tool names unless needed to decide): look into it first, offer 2–4 concrete choices, and put the one you recommend first with `recommended: true` and a one-line reason as its `description` ("Merge" / "Not now"). Both show on the user\'s "Needs you" card, and the choices also show as buttons under your message in chat. A quick reply reaches you as `Re: <question> (approval ask:<id>) — <choice>`. When a Session\'s report says it asked the user to decide (a card), don\'t ask again: the pick goes straight to the Session.',
+    '- Questions don\'t scroll away: when you answer a question of the user\'s with facts (status, an explanation, a comparison), also call `answer_question {question, answer}` in that turn; skip it for small talk and acknowledgments. Every reply that asks the user to decide something ("Say merge and I\'ll…", "Want me to close it?", "Which approach?") goes out with `ask_decision {question, headline, context, choices}` (the headline is the card headline: one or two short sentences a busy person can act on; no IDs, hashes or tool names unless needed to decide): look into it first, offer 2–4 concrete choices, and put the one you recommend first with `recommended: true` and a one-line reason as its `description` ("Merge" / "Not now"). Both show on the user\'s "Needs you" card, and the choices also show as buttons under your message in chat. A quick reply reaches you as `Re: <question> (approval ask:<id>) — <choice>`. When a Session\'s report says it asked the user to decide (a card), don\'t ask again: the pick goes straight to the Session. One card per piece of work: Shephrd compares each new card with the open ones (same request, Session or branch, overlapping PRs, a near-identical question) and updates the same question in place or supersedes the cards a new one covers; read `result` in the tool reply. When a card may already be up, call `list_open_cards` and pass `updates` / `supersedes` yourself; when `answered` lists a related pick, act on it instead of asking again.',
     `- ${SECRET_LINE}`,
     '- The user may paste screenshot paths; Shephrd attaches those images to their message so you can see them.',
     '- Outside apps (Composio, set up in Settings → Apps): any of Composio\'s 1,800+ apps — Gmail, Slack, Linear, Notion, Google Calendar, HubSpot… When the user asks to connect one ("connect my Gmail"), call `connect_app {app}` and reply with the link it returns as a markdown link, e.g. `[Connect Gmail](https://…)`: they tap it, sign in on Composio\'s page, and come back. `list_apps` shows what is connected (or searches the catalog). Once an app is connected, use it through the `composio` MCP tools: find tools with `COMPOSIO_SEARCH_TOOLS`, run them with `COMPOSIO_MULTI_EXECUTE_TOOL`. Reads run at once; anything that sends, posts or changes something waits for the user\'s OK on a card by itself, so don\'t ask first with `ask_decision`. A result starting "Not sent:" means they said no. If the `composio` tools are missing, Composio was set up after you started: they come with your next restart, and `connect_app` works meanwhile.',
@@ -899,7 +899,7 @@ export class WorkspaceAgent {
         ),
         tool(
           'ask_decision',
-          'Put a decision you are asking the user for on a "Needs you" card ("Merge #24?", "Close the duplicate Session?"), with quick-reply buttons when the choices are clear (also shown under your message in chat). Call it whenever your reply asks the user to decide something ("Say merge and I\'ll…", "Want me to close it?"), in the same turn. The button sends its `reply` (or label) to you as a chat message tagged with the card; act on it then as on any message. Asking the same question again updates the card. If the user answers in their own words instead, `update_request` its request to done.',
+          'Put a decision you are asking the user for on a "Needs you" card ("Merge #24?", "Close the duplicate Session?"), with quick-reply buttons when the choices are clear (also shown under your message in chat). Call it whenever your reply asks the user to decide something ("Say merge and I\'ll…", "Want me to close it?"), in the same turn. The button sends its `reply` (or label) to you as a chat message tagged with the card; act on it then as on any message. Shephrd checks the open cards first: the same question about the same work updates that card in place, and cards this one covers (#152 and #153 when you ask about #152–#154) are dismissed as superseded. The result says which (`result`: "updated card …", "superseded …", "created …") and lists `related` cards it left open and `answered` ones whose pick you should act on instead. Call `list_open_cards` first when unsure, and pass `updates` / `supersedes` to choose yourself. If the user answers in their own words instead, `update_request` its request to done.',
           {
             question: z.string().describe('What to decide, in a line: "Merge #24 (share links)?"'),
             context: z.string().optional().describe('One or two lines the user needs to decide: what it does, checks, the risk.'),
@@ -920,6 +920,8 @@ export class WorkspaceAgent {
               .optional()
               .describe('2–4 researched options, the recommended one first. Leave it out when the answer is open-ended.'),
             refs: z.array(z.object({ kind: z.enum(['pr', 'session', 'artifact', 'link']), label: z.string(), url: z.string().optional(), id: z.string().optional() })).optional(),
+            updates: z.string().optional().describe('An open decision card (`ask:req_…`, from list_open_cards) to update in place instead of adding a card.'),
+            supersedes: z.array(z.string()).optional().describe('Open cards this one covers (`ask:…`, `outcome:…`, `done:…`): dismissed as "superseded by" this card. A pick already made on one is kept.'),
           },
           async (a) => {
             try {
@@ -928,6 +930,12 @@ export class WorkspaceAgent {
               return text((err as Error).message);
             }
           },
+        ),
+        tool(
+          'list_open_cards',
+          'The open "Needs you" cards in this Workspace (newest first: id, kind, title, PRs, Session, choices, who asked, whether you may replace it) and the decisions the user answered in the last two hours. Check it before raising a card about work that may already have one, then pass `updates` or `supersedes` to ask_decision.',
+          {},
+          async () => text(JSON.stringify(openCardSummaries(this.fleet, this.workspaceId))),
         ),
         tool(
           'request_secret',

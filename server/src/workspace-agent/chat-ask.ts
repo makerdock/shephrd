@@ -1,7 +1,8 @@
-import type { RequestRecord, ServerEvent } from '@shephrd/shared';
+import type { AttentionItem, CardDedupeResult, OpenCardSummary, RequestRecord, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { getRequest, listChatRequests, newRequest, remember, saveRequest } from './ledger.ts';
-import { answerRecord, cardId, collectRefs, decisionRecord, matchReply, readAnswer, readDecision, resolveDecision, sameDecision } from './chat-cards.ts';
+import { answerRecord, cardId, collectRefs, decisionItem, decisionRecord, matchReply, pendingChat, readAnswer, readDecision, resolveDecision } from './chat-cards.ts';
+import { ANSWERED_WINDOW_MS, type CardFacts, type CardPlan, type Explicit, decisionFacts, dedupeResult, itemFacts, planCard, prKeys, prLabel, replaceable } from './card-dedupe.ts';
 import { workspaceRepos } from './scope.ts';
 import { learnDecision } from '../memory/learn.ts';
 
@@ -11,13 +12,121 @@ import { learnDecision } from '../memory/learn.ts';
  * tools (agent.ts) and by the plugin's MCP routes (`/api/mcp/answer`, `/api/mcp/decision` in routes.ts).
  */
 
-export interface ChatCardResult {
+export interface ChatCardResult extends Partial<Omit<CardDedupeResult, 'card'>> {
   requestId: string;
   /** The "Needs you" card id (`outcome:<id>` for an answer, `ask:<id>` for a decision). */
   card: string;
   refs: number;
-  /** A decision with the same question was already up: it was updated instead of adding one. */
+  /** A decision for the same work was already up: it was updated instead of adding one. */
   updated?: boolean;
+}
+
+// ---- Open cards, before a new one is raised (card-dedupe.ts) ---------------------------------------
+
+/**
+ * The live "Needs you" list and its supersede, set by `Attention` (like `prMerged`), so the card tools need no handle
+ * on it. Without one (a test with no feed), only the ledger's chat decisions are compared.
+ */
+export const cardSink: {
+  list: ((workspaceId: string) => AttentionItem[]) | null;
+  supersede: ((item: AttentionItem, by: { card: string; title: string }) => void) | null;
+} = { list: null, supersede: null };
+
+function lookups(fleet: Fleet, workspaceId: string) {
+  const projects = fleet.state.workspaces.find((w) => w.id === workspaceId)?.orchestrators.filter((o) => o.level === 'project') ?? [];
+  const byId = (id: string) => projects.find((o) => o.id === id);
+  return {
+    branchOf: (id: string) => byId(id)?.session?.branch ?? null,
+    sessionRequest: (id: string) => byId(id)?.session?.requestId ?? null,
+    name: (id: string | null | undefined) => (id ? (byId(id)?.name ?? null) : null),
+    isSession: (id: string) => !!byId(id),
+  };
+}
+
+/** Open decisions (and ones answered in the last two hours) from the ledger, plus every other open card. */
+export function openCardFacts(fleet: Fleet, workspaceId: string): { facts: CardFacts[]; items: Map<string, AttentionItem> } {
+  const look = lookups(fleet, workspaceId);
+  const facts: CardFacts[] = [];
+  const now = Date.now();
+  for (const r of listChatRequests(workspaceId)) {
+    if (r.chat?.kind !== 'decision') continue;
+    const answered = !!r.chat.chosen && now - r.updatedAt < ANSWERED_WINDOW_MS;
+    if (!pendingChat(r) && !answered) continue;
+    const f = decisionFacts(r, look.branchOf);
+    // A herdr Workspace agent's own tab is not a Session: its decisions are not "the same Session" as each other.
+    f.sessions = f.sessions.filter(look.isSession);
+    facts.push(f);
+  }
+  const items = new Map<string, AttentionItem>();
+  for (const i of cardSink.list?.(workspaceId) ?? []) {
+    items.set(i.id, i);
+    // Chat cards come from the ledger above; an answer card is the user's own "Got it", never compared.
+    if (i.chat) continue;
+    facts.push(itemFacts(i, look.sessionRequest, look.branchOf));
+  }
+  return { facts, items };
+}
+
+/** `updates` / `supersedes` from a tool body: card ids, checked loosely (an unknown one becomes a note). */
+export function readExplicit(body: Record<string, unknown>): Explicit {
+  const id = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 300) : null);
+  const list = Array.isArray(body.supersedes) ? body.supersedes : typeof body.supersedes === 'string' ? [body.supersedes] : [];
+  return { updates: id(body.updates), supersedes: list.map(id).filter((x): x is string => !!x).slice(0, 10) };
+}
+
+/**
+ * Carry out a plan's supersedes for the new card `by`: a chat decision's request is cancelled with `supersededBy` (a
+ * late pick on it is still recorded, chat-cards.ts `matchReply`); every card goes into the Cleared history as
+ * "superseded by …" and off the list now.
+ */
+export function applySupersedes(fleet: Fleet, workspaceId: string, plan: CardPlan, items: Map<string, AttentionItem>, by: { card: string; title: string }) {
+  for (const { card } of plan.supersede) {
+    let item = items.get(card.card) ?? null;
+    if (card.kind === 'decision' && card.requestId) {
+      const r = getRequest(card.requestId);
+      if (r?.chat?.kind === 'decision' && !r.chat.chosen) {
+        r.chat.supersededBy = by.card;
+        r.status = 'cancelled';
+        saveRequest(r);
+        emitRequest(fleet, r);
+        item ??= decisionItem(r, workspaceId, { orchestratorId: r.chat.anchor.orchestratorId ?? null, paneId: null });
+      }
+    }
+    if (item) cardSink.supersede?.(item, by);
+  }
+}
+
+/** What an agent sees of the open cards (`list_open_cards`): enough to pass `updates` / `supersedes` on purpose. */
+export function openCardSummaries(fleet: Fleet, workspaceId: string): { cards: OpenCardSummary[]; answered: { card: string; question: string; chosen: string }[] } {
+  const look = lookups(fleet, workspaceId);
+  const { facts, items } = openCardFacts(fleet, workspaceId);
+  const cards: OpenCardSummary[] = [];
+  const answered: { card: string; question: string; chosen: string }[] = [];
+  for (const f of facts) {
+    if (f.chosen) {
+      answered.push({ card: f.card, question: f.title, chosen: f.chosen });
+      continue;
+    }
+    const i = items.get(f.card);
+    const r = f.kind === 'decision' && f.requestId ? getRequest(f.requestId) : null;
+    const pane = r?.chat?.anchor.paneId ?? null;
+    const owner = i?.orchestratorId ?? r?.chat?.anchor.orchestratorId ?? null;
+    cards.push({
+      card: f.card,
+      kind: i?.kind ?? 'approval',
+      title: f.title,
+      headline: i?.headline ?? r?.chat?.headline ?? null,
+      prs: f.prs.map(prLabel),
+      session: look.name(owner),
+      requestId: f.requestId,
+      choices: r?.chat?.choices?.map((c) => c.label) ?? i?.options.map((o) => o.label) ?? [],
+      askedBy: pane ? (pane.startsWith('agent:') || !look.isSession(owner ?? '') ? 'workspace agent' : look.name(owner)) : null,
+      at: f.at,
+      replaceable: replaceable(f),
+    });
+  }
+  cards.sort((a, b) => b.at - a.at);
+  return { cards, answered };
 }
 
 async function context(fleet: Fleet, workspaceId: string) {
@@ -42,18 +151,44 @@ export async function recordAnswer(fleet: Fleet, workspaceId: string, body: Reco
   return { requestId: r.id, card: cardId(r), refs: refs.length };
 }
 
-/** `ask_decision`: a request in `review` until the user picks, and its card. Asking the same question again updates it. */
-export async function recordDecision(fleet: Fleet, workspaceId: string, body: Record<string, unknown>, paneId: string): Promise<ChatCardResult> {
+/**
+ * `ask_decision` (and a Session's `report_to_workspace` with `choices`): a request in `review` until the user picks, and
+ * its card. The open cards are checked first (card-dedupe.ts): the same question about the same work updates the open
+ * decision in place; cards this one covers are superseded; `updates` / `supersedes` in the body say it outright.
+ * `requestId`: the Session's own request, when a Session asks (related by "same request").
+ */
+export async function recordDecision(fleet: Fleet, workspaceId: string, body: Record<string, unknown>, paneId: string, opts: { requestId?: string | null } = {}): Promise<ChatCardResult> {
   const input = readDecision(body);
+  const explicit = readExplicit(body);
   const { repo, sessions } = await context(fleet, workspaceId);
   const refs = collectRefs(`${input.question}\n${input.context ?? ''}`, input.refs, repo, sessions);
-  const existing = sameDecision(listChatRequests(workspaceId), input.question);
   // The tab it was asked in (a Session, or a herdr Workspace agent tab), so its card follows that tab (card-targets.ts).
   const asker = paneId.startsWith('agent:') ? null : (fleet.state.workspaces.find((w) => w.id === workspaceId)?.orchestrators.find((o) => o.leadPaneId === paneId)?.id ?? null);
+  const look = lookups(fleet, workspaceId);
+  const about = [asker, ...refs.filter((x) => x.kind === 'session').map((x) => x.id)].filter((x): x is string => !!x && look.isSession(x));
+  const facts: CardFacts = {
+    card: '',
+    kind: 'decision',
+    title: input.question,
+    requestId: opts.requestId ?? null,
+    text: input.question,
+    prs: prKeys(refs),
+    sessions: [...new Set(about)],
+    branches: about.map(look.branchOf).filter((x): x is string => !!x),
+    asker: paneId,
+    at: Date.now(),
+  };
+  const open = openCardFacts(fleet, workspaceId);
+  const plan = planCard(facts, open.facts, explicit);
+  const existing = plan.update?.requestId ? getRequest(plan.update.requestId) : null;
   const r = decisionRecord(existing ?? newRequest(workspaceId, input.question, null), input, refs, { paneId, at: Date.now(), messageId: null, orchestratorId: asker });
+  if (existing) r.text = input.question;
   saveRequest(r);
   emitRequest(fleet, r);
-  return { requestId: r.id, card: cardId(r), refs: refs.length, ...(existing ? { updated: true } : {}) };
+  if (!existing) plan.update = null;
+  applySupersedes(fleet, workspaceId, plan, open.items, { card: cardId(r), title: input.question });
+  const { card: _card, ...dedupe } = dedupeResult(plan, cardId(r));
+  return { requestId: r.id, card: cardId(r), refs: refs.length, ...(existing ? { updated: true } : {}), ...dedupe };
 }
 
 /**

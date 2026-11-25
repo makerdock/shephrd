@@ -22,7 +22,8 @@ import { ArtifactSuggestions, SUGGEST_MODEL, artifactActionRouter } from '../art
 import { promptAgent } from '../herdr/client.ts';
 import { askHaiku } from './cheap-model.ts';
 import { wireReports } from './reports.ts';
-import { recordAnswer, recordDecision, replyToDecision } from './chat-ask.ts';
+import { applySupersedes, openCardFacts, openCardSummaries, readExplicit, recordAnswer, recordDecision, replyToDecision } from './chat-ask.ts';
+import { dedupeResult, planCard, prKeys } from './card-dedupe.ts';
 import { decorate, watchDecisions } from './chat-decisions.ts';
 import { mergeMedia, readMedia } from '../media/media.ts';
 import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
@@ -740,13 +741,22 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       // First, so bad `choices` are refused before anything else is saved.
       let asked = '';
       let decisionCard: string | null = null;
+      // What the card check did (card-dedupe.ts): created / updated, and what it superseded. Sent back to the agent.
+      let cardResult: object | null = null;
       if (Array.isArray(body.choices) && body.choices.length) {
         const question = [body.question, needs, summary].find((x): x is string => typeof x === 'string' && !!x.trim())!;
         const context = typeof body.context === 'string' ? body.context : question === summary ? null : summary;
         const callerPane = typeof pane === 'string' && pane ? pane : o.leadPaneId;
-        const card = await recordDecision(fleet, o.workspaceId, { question, context, headline: body.headline, choices: body.choices, refs: body.refs }, callerPane);
+        const card = await recordDecision(
+          fleet,
+          o.workspaceId,
+          { question, context, headline: body.headline, choices: body.choices, refs: body.refs, updates: body.updates, supersedes: body.supersedes },
+          callerPane,
+          { requestId: o.session?.requestId ?? null },
+        );
         decisionCard = card.card;
-        asked = ` It asked the user to decide (card ${card.card}, buttons in its chat); their pick goes straight to the Session, so don't ask again.`;
+        cardResult = card;
+        asked = ` It asked the user to decide (card ${card.card}, buttons in its chat; ${card.result}); their pick goes straight to the Session, so don't ask again.`;
       }
       let reqRec = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
       let delivered = '';
@@ -783,8 +793,26 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
           reqRec = newRequest(o.workspaceId, o.name, null);
           reqRec.sessions.push({ orchestratorId: o.id, paneId: o.leadPaneId, label: o.name });
         }
+        // A delivery while its card is still up updates that card (the same `outcome:<request>` id).
+        const redelivered = !!reqRec.delivery && !reqRec.decision;
         applyDelivery(reqRec, d);
         saveRequest(reqRec);
+        // A delivery is one card per request (re-delivering updates it). Cards it covers go as superseded: a decision
+        // or "asking you" card about the same work, or the cards named in `supersedes` (card-dedupe.ts).
+        {
+          const open = openCardFacts(fleet, o.workspaceId);
+          const card = `outcome:${reqRec.id}`;
+          const title = typeof body.headline === 'string' && body.headline.trim() ? body.headline.trim() : d.summary;
+          const plan = planCard(
+            { card, kind: d.outcome, title, requestId: reqRec.id, text: title, prs: prKeys([], [d.link]), sessions: [o.id], branches: o.session?.branch ? [o.session.branch] : [], asker: null, at: Date.now() },
+            open.facts,
+            { supersedes: readExplicit(body).supersedes },
+            false,
+          );
+          applySupersedes(fleet, o.workspaceId, plan, open.items, { card, title });
+          if (redelivered) plan.update = { card, kind: d.outcome, title, requestId: reqRec.id, text: title, prs: [], sessions: [o.id], branches: [], asker: null, at: Date.now() };
+          cardResult = { ...dedupeResult(plan, card) };
+        }
         // A durable memory of what came out of the request (memory/learn.ts).
         learnOutcome(o.workspaceId, reqRec.id, `Delivered ${d.outcome} from "${o.name}"${d.artifactId ? ` (${d.artifactId})` : ''}${d.link ? ` ${d.link}` : ''}`, reqRec.text, d.summary);
         emit({ type: 'request', request: reqRec });
@@ -796,10 +824,22 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       const text = `"${o.name}" (${o.id}) reports [${typeof status === 'string' ? status : 'update'}]: ${summary.trim()}${typeof needs === 'string' && needs.trim() ? ` — needs: ${needs.trim()}` : ''}${delivered}${asked}`;
       remember({ kind: 'report', ref: o.id, workspaceId: o.workspaceId, text });
       agents.get(o.workspaceId).report(`${text}${reqRec ? ` (request ${reqRec.id})` : ''}`);
-      res.json({ ok: true, delivered: 'workspace agent', ...(decisionCard ? { decision: decisionCard } : {}), ...(media.length ? { media: media.length } : {}), ...(skipped.length ? { mediaSkipped: skipped } : {}), ...(reqRec?.delivery && status === 'delivered' ? { outcome: reqRec.delivery.outcome, artifactId: reqRec.delivery.artifactId ?? null } : {}) });
+      res.json({ ok: true, delivered: 'workspace agent', ...(decisionCard ? { decision: decisionCard } : {}), ...(cardResult ? { card: cardResult } : {}), ...(media.length ? { media: media.length } : {}), ...(skipped.length ? { mediaSkipped: skipped } : {}), ...(reqRec?.delivery && status === 'delivered' ? { outcome: reqRec.delivery.outcome, artifactId: reqRec.delivery.artifactId ?? null } : {}) });
     } catch (err) {
       const code = err instanceof ScopeError || err instanceof OutcomeError ? err.status : (err as { status?: number }).status ?? 500;
       res.status(code).json({ error: (err as Error).message });
+    }
+  });
+
+  // `list_open_cards`: the caller's Workspace's open "Needs you" cards (and decisions answered in the last two hours),
+  // so an agent can pass `updates` / `supersedes` on purpose (card-dedupe.ts). Any level: Sessions and the Workspace agent.
+  r.get('/mcp/cards', (req, res) => {
+    try {
+      const pane = req.headers['x-shephrd-pane'];
+      const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
+      res.json(openCardSummaries(fleet, caller.workspace.id));
+    } catch (err) {
+      res.status(err instanceof ScopeError ? err.status : 500).json({ error: (err as Error).message });
     }
   });
 

@@ -123,6 +123,16 @@ const PR = {
   required: ['number', 'title'],
 };
 
+/** `updates` / `supersedes`: name open cards (from `list_open_cards`) a new card replaces (server card-dedupe.ts). */
+const UPDATES = { type: 'string', description: 'An open decision card (`ask:req_…`, from list_open_cards) to update in place instead of adding a card: the same question, asked again with news.' };
+const SUPERSEDES = {
+  type: 'array',
+  items: { type: 'string' },
+  description: 'Open cards this one covers (`ask:…`, `outcome:…`, `done:…`, from list_open_cards): dismissed as "superseded by" this card. A pick the user already made on one is kept.',
+};
+const CARD_CHECK =
+  ' Shephrd checks the open "Needs you" cards first: the same question about the same work updates that card in place, and cards this one covers (a merge card for #152 when this one is #152–#154) are dismissed as superseded. The result says which (`result`), lists `related` cards left open and `answered` ones whose pick to act on instead.';
+
 /** A PR, Session, artifact or link a chat card mentions (`ChatRef`). */
 const REF = {
   type: 'object',
@@ -243,7 +253,7 @@ const TOOLS = [
   {
     name: 'report_to_workspace',
     description:
-      'Report to your Workspace agent (the supervisor the user talks to): when you start, when you are blocked on a decision, when you open a PR, and when you are done. It queues behind whatever the user is saying, so report freely but briefly. A plan, ops or answer Session (its brief says "Outcome: …") hands its result over with status `delivered` and the outcome\'s fields: plan → `artifactId` (publish_artifact first), `path` to a markdown file, or the plan as Markdown in `content`; ops → `link` and/or `details`, or `command` when the last step is the user\'s; answer → the answer itself in `summary` (plus `artifactId` for a longer report). It lands on the user\'s "Needs you" card; their decision comes back to you as a message. Blocked on a decision only the user can make? Research it first, then send 2–4 options as `choices` (the one you recommend first, `recommended: true`, its reason in `description`) with the `question`: they become one-tap buttons under this message and on the card, and the pick is typed into your chat as `Re: <question> (approval ask:<id>) — <choice>`.',
+      'Report to your Workspace agent (the supervisor the user talks to): when you start, when you are blocked on a decision, when you open a PR, and when you are done. It queues behind whatever the user is saying, so report freely but briefly. A plan, ops or answer Session (its brief says "Outcome: …") hands its result over with status `delivered` and the outcome\'s fields: plan → `artifactId` (publish_artifact first), `path` to a markdown file, or the plan as Markdown in `content`; ops → `link` and/or `details`, or `command` when the last step is the user\'s; answer → the answer itself in `summary` (plus `artifactId` for a longer report). It lands on the user\'s "Needs you" card; their decision comes back to you as a message. Blocked on a decision only the user can make? Research it first, then send 2–4 options as `choices` (the one you recommend first, `recommended: true`, its reason in `description`) with the `question`: they become one-tap buttons under this message and on the card, and the pick is typed into your chat as `Re: <question> (approval ask:<id>) — <choice>`.' + CARD_CHECK,
     inputSchema: {
       type: 'object',
       properties: {
@@ -257,6 +267,8 @@ const TOOLS = [
         needs: { type: 'string', description: 'What you need from the user, if anything.' },
         question: { type: 'string', description: 'With `choices`: what the user has to decide, in a line ("Which cache for sessions?"). Defaults to `needs`.' },
         choices: CHOICES,
+        updates: UPDATES,
+        supersedes: SUPERSEDES,
         outcome: { type: 'string', enum: ['plan', 'ops', 'answer'], description: '`delivered` only. Defaults to the outcome your Session was started with.' },
         artifactId: { type: 'string', description: '`delivered`: the art-… you published (a plan, a long report).' },
         path: { type: 'string', description: '`delivered`, plan: a markdown file in your checkout; Shephrd publishes it for you.' },
@@ -310,7 +322,7 @@ const TOOLS = [
   {
     name: 'ask_decision',
     description:
-      'Workspace agent only: put a decision you are asking the user for on a "Needs you" card ("Merge #24?", "Close the duplicate?"), with up to 4 quick-reply buttons (also shown under your message in chat). Call it whenever your reply asks the user to decide something, in the same turn, with researched choices and the recommended one first (Merge / Not now). A button types its `reply` (or label) into your tab as `Re: <question> (approval ask:<id>) — <choice>`. Asking the same question again updates the card.',
+      'Workspace agent only: put a decision you are asking the user for on a "Needs you" card ("Merge #24?", "Close the duplicate?"), with up to 4 quick-reply buttons (also shown under your message in chat). Call it whenever your reply asks the user to decide something, in the same turn, with researched choices and the recommended one first (Merge / Not now). A button types its `reply` (or label) into your tab as `Re: <question> (approval ask:<id>) — <choice>`.' + CARD_CHECK,
     inputSchema: {
       type: 'object',
       properties: {
@@ -319,10 +331,19 @@ const TOOLS = [
         headline: { type: 'string', description: 'The card headline: one or two short sentences a busy person can act on (≤ 140 chars); no IDs, hashes or tool names unless needed to decide. `context` goes under Details.' },
         choices: CHOICES,
         refs: { type: 'array', items: REF },
+        updates: UPDATES,
+        supersedes: SUPERSEDES,
       },
       required: ['question'],
     },
     call: (a) => api('POST', '/decision', a),
+  },
+  {
+    name: 'list_open_cards',
+    description:
+      'The open "Needs you" cards in your Workspace (newest first: id, kind, title, PRs, Session, choices, who asked, whether you may replace it) and the decisions the user answered in the last two hours. Check it before raising a card (`report_to_workspace` with choices or delivered, `ask_decision`) about work that may already have one, then pass `updates` or `supersedes`. If the user already answered a related one, act on that pick.',
+    inputSchema: { type: 'object', properties: {} },
+    call: () => api('GET', '/cards'),
   },
   {
     name: 'request_secret',

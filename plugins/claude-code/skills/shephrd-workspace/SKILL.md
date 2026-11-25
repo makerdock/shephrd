@@ -28,7 +28,8 @@ from the first tab of the Shephrd Mac app; every Project tab beside it shows tha
 | `publish_artifact` | Publish a self-contained HTML (or Markdown) page the user opens in the app's in-app browser: a report, visual plan, comparison, mockup or dashboard. See "HTML artifacts" below. |
 | `list_artifacts` | List every artifact in this Workspace (id, title, kind, owner). Write an id (`art-…`) in a reply and it shows as a chip. |
 | `answer_question` | Put an answer you gave in chat on a "Needs you" card: `{question, answer, refs?}`. See "Questions and decisions" below. |
-| `ask_decision` | Put a decision you asked the user for on a "Needs you" card and under your chat message, with quick replies: `{question, headline?, context?, choices?: [{label, reply?, description?, recommended?}], refs?}`. |
+| `ask_decision` | Put a decision you asked the user for on a "Needs you" card and under your chat message, with quick replies: `{question, headline?, context?, choices?: [{label, reply?, description?, recommended?}], refs?, updates?, supersedes?}`. |
+| `list_open_cards` | The open "Needs you" cards (id, kind, title, PRs, Session, choices, who asked, replaceable) and decisions answered in the last two hours. Check it before raising a card that may already exist. |
 | `request_secret` | Ask the user for an API key or secret without it passing through you: `{name, why, target?}`. They paste it on a "Needs you" card, Shephrd writes `NAME=value` into the env file (default `~/.shephrd/.env` for you, a Session's worktree `.env` for a Session) and you get only `{saved: true, name, path}`. Never ask for a key in chat. |
 
 ## Pick an outcome for every request
@@ -72,6 +73,12 @@ turn as your chat reply; the reply stays as it is.
   question. `headline` is the card headline: one or two short sentences a busy person can act on; no IDs, hashes or
   tool names unless needed to decide (≤ 140 chars). `context` is the rest they might want (checks, risk), kept under the
   card's collapsed Details. The choices show as buttons under your message in chat as well as on the card.
+- **One card per piece of work.** Shephrd compares each new card with the open ones (same request, Session or branch,
+  overlapping PRs, a near-identical question): the same question is updated in place, and cards the new one covers
+  (separate merge cards for #152 and #153 when you ask about #152–#154; a Session's own card about the same PR) are
+  dismissed as superseded, kept in the Cleared history. Read `result` in the tool reply. To choose yourself, call
+  `list_open_cards` and pass `updates: "ask:…"` or `supersedes: [...]`. A related decision under `answered` was already
+  picked: act on that pick instead of asking again.
 - **A Session can ask too**: its `report_to_workspace` with `choices` puts its own decision card up, with buttons under
   its message in its chat. The report says so ("It asked the user to decide (card ask:…)"): don't ask the same thing
   again; the pick goes straight to the Session.

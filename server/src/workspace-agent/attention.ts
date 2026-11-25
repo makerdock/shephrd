@@ -27,6 +27,7 @@ import { artifactDir, getArtifact } from '../artifacts/store.ts';
 import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
 import { CardText, HEADLINE_MAX } from './card-text.ts';
 import { allMerged, clearedEntry, clearedFor, clearsOnMerge, endedRequest, saveCleared } from './cleared.ts';
+import { cardSink } from './chat-ask.ts';
 import { deleteSnooze, expireSnoozes, getSnooze, saveSnooze, snoozesFor, splitSnoozed, validUntil, wakeSession } from './snooze.ts';
 
 /**
@@ -359,6 +360,9 @@ export class Attention {
     githubMediaEvents.on('stored', () => this.soon());
     // The agent's `merge_pr` merged a PR: the cards it covered go now, into the history.
     prMerged.fn = (pr) => void this.applyPr(pr);
+    // The card tools compare a new card with the open ones and supersede the ones it covers (card-dedupe.ts, chat-ask.ts).
+    cardSink.list = (ws) => this.list(ws);
+    cardSink.supersede = (item, by) => this.supersede(item, by);
     setInterval(() => this.soon(), 60_000);
     // The old `[sweep]` of stuck Sessions is gone: the Session health check (health.ts, a built-in reminder) replaced it.
     this.soon();
@@ -624,6 +628,16 @@ export class Attention {
       return true;
     }
     return false;
+  }
+
+  /**
+   * A newer card covers this one (card-dedupe.ts): it goes into the Cleared history as "superseded by …" and off the
+   * list now, like a Dismiss. A chat decision's request is cancelled by the caller (chat-ask.ts `applySupersedes`).
+   */
+  supersede(item: AttentionItem, by: { card: string; title: string }) {
+    const live = this.find(item.id) ?? item;
+    if (!this.dismissed(live)) saveCleared(clearedEntry(live, 'superseded', [], Date.now(), by));
+    this.drop(live);
   }
 
   /** Record a card as dismissed (it stays gone while it is the same thing) and take it off its list now. */
@@ -1204,6 +1218,9 @@ export class Attention {
         item.pr = pickCardPr((await Promise.all(urls.map((u) => prInfo(u)))).filter((p): p is AttentionPr => !!p));
       }
       items.push(...chat);
+      // A decision that carries a PR stands for it: its separate PR card would be the same work twice (card-dedupe.ts).
+      const carried = new Set(chat.filter((i) => i.chat?.kind === 'decision' && i.pr).map((i) => i.pr!.url));
+      if (carried.size) items = items.filter((i) => !(i.kind === 'pr' && i.pr && carried.has(i.pr.url)));
 
       const done = db.prepare(`SELECT json FROM attention_done WHERE workspace_id = ?`).all(ws.id) as { json: string }[];
       for (const row of done) {

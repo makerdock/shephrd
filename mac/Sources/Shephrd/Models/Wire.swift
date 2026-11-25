@@ -1012,6 +1012,9 @@ struct ChatQuestion: Codable, Hashable, Sendable {
     var chosen: String?
     /// `decision`: the card's short text as the agent wrote it (`ask_decision` `headline`); `context` goes under Details.
     var headline: String? = nil
+    /// `decision`: the card that replaced this one (`ask:…` / `outcome:…`) when a newer card covered the same work
+    /// (server card-dedupe.ts). A pick that still arrives for it is recorded, never dropped.
+    var supersededBy: String? = nil
 
     var isDecision: Bool { kind == "decision" }
 }
@@ -1490,7 +1493,8 @@ struct AttentionMergeError: Codable, Sendable {
 /// A snoozed card (`AttentionSnooze` in packages/shared): hidden from Needs you, badges and pushes until `until`
 /// (epoch ms), or until the thing behind it changes, whichever comes first.
 /// A Needs-you card the server took off by itself and keeps as history (`AttentionCleared`, server cleared.ts): its PR
-/// merged (every PR it covers), or its request was done or cancelled. Listed under "Cleared (n)", newest first.
+/// merged (every PR it covers), its request was done or cancelled, or a newer card covered the same work (superseded).
+/// Listed under "Cleared (n)", newest first.
 struct AttentionCleared: Codable, Hashable, Sendable, Identifiable {
     struct ClearedPr: Codable, Hashable, Sendable {
         var url: String
@@ -1503,10 +1507,12 @@ struct AttentionCleared: Codable, Hashable, Sendable, Identifiable {
     /// Kept as a string so a kind this build doesn't know still decodes.
     var kind: String
     var title: String
-    /// "Merged #155 · auto-dismissed", "Request cancelled · auto-dismissed".
+    /// "Merged #155 · auto-dismissed", "Request cancelled · auto-dismissed", "Superseded by “Merge #152, #153?” · auto-dismissed".
     var label: String
-    /// `merged`, `request-done` or `request-cancelled`.
+    /// `merged`, `request-done`, `request-cancelled` or `superseded`.
     var reason: String
+    /// `superseded`: the card that replaced it (`ask:req_…`).
+    var supersededBy: String? = nil
     var prs: [ClearedPr]
     var orchestratorId: String?
     var requestId: String?

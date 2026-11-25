@@ -24,6 +24,21 @@ final class ClearedTests: XCTestCase {
         XCTAssertNil(none, "an older server sends no cleared list: keep what we have")
     }
 
+    /// A card a newer one covered (server card-dedupe.ts): `superseded` with the new card's id, and the chat card's
+    /// `supersededBy`; an older server's card without them still decodes.
+    func testSupersededCardDecodes() throws {
+        let row = #"{"id":"ask:req_1","workspaceId":"w1","kind":"approval","title":"Merge #152?","label":"Superseded by “Merge #152, #153 and #154?” · auto-dismissed","reason":"superseded","supersededBy":"ask:req_3","prs":[],"orchestratorId":null,"requestId":"req_1","at":1}"#
+        let ev = #"{"type":"attention","workspaceId":"w1","items":[],"cleared":[\#(row)]}"#
+        guard case .attention(_, _, _, let list) = try JSONDecoder().decode(ServerEvent.self, from: Data(ev.utf8)) else { return XCTFail() }
+        XCTAssertEqual(list?.first?.reason, "superseded")
+        XCTAssertEqual(list?.first?.supersededBy, "ask:req_3")
+
+        let chat = #"{"kind":"decision","question":"Merge #152?","refs":[],"anchor":{"paneId":"agent:w1","at":1},"choices":[],"chosen":null,"supersededBy":"ask:req_3"}"#
+        XCTAssertEqual(try JSONDecoder().decode(ChatQuestion.self, from: Data(chat.utf8)).supersededBy, "ask:req_3")
+        let old = #"{"kind":"decision","question":"Merge #152?","anchor":{"paneId":"agent:w1","at":1}}"#
+        XCTAssertNil(try JSONDecoder().decode(ChatQuestion.self, from: Data(old.utf8)).supersededBy)
+    }
+
     @MainActor
     func testEventReplacesTheHistory() throws {
         let store = AppStore(demo: true)

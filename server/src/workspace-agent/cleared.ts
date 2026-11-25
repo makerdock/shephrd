@@ -9,6 +9,7 @@ import { db } from '../store/db.ts';
  *   than one PR, a chat card naming several) goes only once every one of them is merged; until then it carries the
  *   next open one.
  * - a question card ("X is asking you", a chat answer or decision) whose request is done or cancelled.
+ * - a card a newer card covers (card-dedupe.ts): "Superseded by “…”", with `supersededBy`.
  * A blocked card is a live prompt and never goes this way; a closed (unmerged) PR still shows "Closed" with Dismiss.
  * The pure rules are here; `attention.ts` applies them on the live PR-status refresh, on every rebuild and after a
  * merge.
@@ -46,8 +47,15 @@ export function allMerged(urls: readonly string[], read: (url: string) => Attent
   return urls.length > 0 && urls.every((u) => read(u)?.state === 'merged');
 }
 
-/** The history row's line: "Merged #155 · auto-dismissed", "Merged #155, #156 · auto-dismissed". */
-export function clearedLabel(reason: AttentionCleared['reason'], prs: readonly { number: number | null }[]): string {
+/**
+ * The history row's line: "Merged #155 · auto-dismissed", "Merged #155, #156 · auto-dismissed", "Superseded by “Merge
+ * #152, #153?” · auto-dismissed" (`by`: the newer card's title, card-dedupe.ts).
+ */
+export function clearedLabel(reason: AttentionCleared['reason'], prs: readonly { number: number | null }[], by?: string | null): string {
+  if (reason === 'superseded') {
+    const t = (by ?? '').trim();
+    return `Superseded${t ? ` by “${t.length > 60 ? `${t.slice(0, 59)}…` : t}”` : ''} · auto-dismissed`;
+  }
   if (reason === 'request-done') return 'Request done · auto-dismissed';
   if (reason === 'request-cancelled') return 'Request cancelled · auto-dismissed';
   const refs = prs.map((p) => (p.number != null ? `#${p.number}` : null)).filter((x): x is string => !!x);
@@ -55,15 +63,16 @@ export function clearedLabel(reason: AttentionCleared['reason'], prs: readonly {
 }
 
 /** The history entry for a card cleared now. */
-export function clearedEntry(item: AttentionItem, reason: AttentionCleared['reason'], prs: readonly AttentionPr[], now = Date.now()): AttentionCleared {
+export function clearedEntry(item: AttentionItem, reason: AttentionCleared['reason'], prs: readonly AttentionPr[], now = Date.now(), by?: { card: string; title: string }): AttentionCleared {
   const list = prs.map((p) => ({ url: p.url, number: p.number, repo: p.repo, title: p.title })).sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
   return {
     id: item.id,
     workspaceId: item.workspaceId,
     kind: item.kind,
     title: item.title,
-    label: clearedLabel(reason, list),
+    label: clearedLabel(reason, list, by?.title),
     reason,
+    ...(by ? { supersededBy: by.card } : {}),
     prs: list,
     orchestratorId: item.orchestratorId,
     requestId: item.requestId,
