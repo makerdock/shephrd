@@ -1,5 +1,6 @@
 import type { IdeaItemId } from '@shephrd/shared';
 import { LOGO_OPTIONS } from './estimate.ts';
+import { DESIGN_PREVIEW, previewPath } from './preview.ts';
 
 /**
  * What the idea pipeline (pipeline.ts) tells each agent. Research, PRD, user flows, screens, the landing page (through
@@ -28,6 +29,17 @@ export interface ScreenEntry {
 /** Nobody is waiting to answer: decide, note the decision, keep going. */
 export const DECIDE =
   'Do not ask the user anything and do not wait for them: this runs unattended, back to back with the next item. Where there is a choice, make the call yourself, pick the option you would recommend, and list each call (with the alternatives you passed over) under a short "Decisions & assumptions" section at the end, so the user can change it later.';
+
+/**
+ * How an agent draws a step's preview image off-screen (visual proof, preview.ts): a self-contained HTML/SVG page,
+ * rendered with Quick Look, never a browser window. `what`: what the image shows; `out`: where it goes.
+ */
+export function drawPreview(what: string, out: string): string {
+  return `Then draw ${what} as an image the user sees on the idea page: write it as one self-contained HTML page (inline SVG and CSS, no network, light background, readable at a glance) in a temp folder, render it off-screen with \`qlmanage -t -s 1600 -o <tmp> <tmp>/page.html\` (Quick Look; never open a browser or app window), and copy \`<tmp>/page.html.png\` to exactly \`${out}\` (make the folder), under 8 MB. If that fails, skip it: Shephrd renders a summary card instead.`;
+}
+
+/** For the text-only steps: Shephrd renders their summary card, which reads best when the doc opens with one. */
+const CARD_NOTE = 'Shephrd renders the top of this doc as a preview card on the idea page, so open it with the short summary a reader needs first.';
 
 const NOT_CHECK = `${DECIDE}\nDo not check anything in IDEA.md: Shephrd checks it off once the file is written. When the file is written, stop and say in one or two lines that it is done.`;
 
@@ -77,6 +89,7 @@ export function researchPrompt(idea: PromptIdea, file: string): string {
     '- Implications for v1: what the PRD should take from this (must-haves, what to skip, the wedge).',
     '- Sources: every link you used.',
     'No invented quotes, numbers or companies: say when something is your estimate.',
+    CARD_NOTE,
     NOT_CHECK,
   ].join('\n');
 }
@@ -86,6 +99,7 @@ export function prdPrompt(idea: PromptIdea, file: string, research: string | nul
     `${head(idea, 'PRD')} Write the PRD for this idea into \`${file}\`, from docs/brief/ (the description and any images)${research ? `, the research in \`${research}\`` : ''} and what we discussed.`,
     ...(research ? [`Build on \`${research}\`: its users, pains and jobs to be done shape Problem and Users, its positioning gaps shape Goals and v1 scope, and its competitors set what v1 must beat. Link to it rather than repeat it.`] : []),
     'Sections: Problem, Users, Goals, v1 scope, Non-goals, Success metrics, Risks. Be concrete and short; no filler.',
+    CARD_NOTE,
     NOT_CHECK,
   ].join('\n');
 }
@@ -94,6 +108,7 @@ export function flowsPrompt(idea: PromptIdea, file: string, prd: string | null):
   return [
     `${head(idea, 'User flows')} Write every user flow of v1 into \`${file}\`${prd ? `, from the approved PRD (\`${prd}\`)` : ''}.`,
     'One `## ` section per flow: who starts it and why, then numbered steps, each naming the screen it happens on (use the same screen names everywhere). Cover first run, the core loop, empty and error paths.',
+    drawPreview('a flow diagram of the core flows (boxes for screens, arrows for steps, one lane per flow)', previewPath(file)),
     NOT_CHECK,
   ].join('\n');
 }
@@ -102,6 +117,7 @@ export function screensPrompt(idea: PromptIdea, file: string, flows: string | nu
   return [
     `${head(idea, 'Screens')} Break v1 down into every screen, in \`${file}\`${flows ? `, covering every screen the flows in \`${flows}\` name` : ''}.`,
     'One section per screen, headed exactly `## S01 — Name`, `## S02 — Name`… (Shephrd counts the screens by these headings). Under each: Purpose, States (empty, loading, error, filled…), Key elements, and which flows reach it.',
+    drawPreview('a screen map (one labelled tile per screen with its code, arrows for how they connect)', previewPath(file)),
     NOT_CHECK,
   ].join('\n');
 }
@@ -159,6 +175,7 @@ export function designSystemPrompt(idea: PromptIdea, landingDir: string, opts: {
     '- `design/brand/tokens.json`: valid JSON, nothing else in the file: `{"name": "…", "tagline": "…", "color": {"<role>": "#RRGGBB", …}, "font": {"display": "…", "body": "…", "mono": "…"}, "fontSize": {…}, "space": {…}, "radius": {…}, "shadow": {…}, "motion": {"duration": {…}, "easing": {…}}, "voice": {"tone": "…", "do": […], "dont": […]}}`. Values exactly as the page uses them (px, rem, ms, cubic-bezier).',
     '- `design/brand/tokens.css`: the same tokens as CSS custom properties on `:root` (`--color-<role>`, `--font-<role>`, `--space-<n>`, `--radius-<n>`, `--duration-<n>`, `--ease-<n>`).',
     'Do not change the landing page. Do not draw a logo: Codex draws three logo options from DESIGN.md next.',
+    drawPreview('a one-page brand sheet (the name, the colour swatches with hex, the type specimen, spacing and radii samples) in the tokens you wrote', DESIGN_PREVIEW),
     NOT_CHECK.replace('When the file is written', 'When all three files are written'),
   ].join('\n');
 }

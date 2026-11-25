@@ -78,11 +78,28 @@ in plain words ("Not verified: TestFlight processing. Check the app for build 25
 The delivery lands on the user's "Needs you" card on the Mac and iPhone. You're closed automatically once it's done
 (plan: approved; ops and answers: delivered and verified), so don't report `done` before delivering.
 
-## Attach your QA media
+## Attach your QA media (visual proof is required)
 
-The user QAs your work from the "Needs you" card, often on their phone, without opening GitHub. So when you report a PR
-(`pr-opened`), a plan or an ops result (`delivered`), attach the screenshots and screen recordings you took to verify
-it, with `media` on the same `report_to_workspace` call:
+The user QAs your work from the "Needs you" card, often on their phone, without opening GitHub. **Every feature or bug
+fix ends with visual proof**: screenshots, a short screen recording or a GIF of the change working, and for a bug a
+before (the bug) and an after (fixed), in that order. It goes on your `pr-opened` report as `media` **and** in the PR
+body. A `pr-opened` report with no media (on it or on an earlier report) still goes through, but the result comes back
+with a `warning` asking for it: report again with `media`. Plan, ops and answer work is exempt, though media on a plan
+or ops result still helps. This overrides any "no visual QA" rule in a skill you use (fleet-task): capture it yourself.
+
+How to capture, per surface (always off-screen; never move the user's windows):
+
+- **Mac app**: render the view off-screen (the app's `--render-*` snapshot flags, or a TestWindow), never an on-screen window.
+- **iPhone**: one slim simulator held under `/tmp/shephrd-sim.lock` (`/bin/mkdir` it, release it after), never pointed at
+  the live server on 4848.
+- **Web**: the `/browse` skill (headless screenshots, a GIF of the flow).
+- **CLI or server-only**: a terminal capture or the rendered output (the command and its result, a rendered response), so
+  there is still something to look at.
+
+**Workers**: when you dispatch Workers (fleet-dispatch / fleet-task), put the same rule in every Worker's brief: its PR
+body carries its screenshots or recording, captioned, and it hands you the paths. Pass them on with your own report.
+
+Attach the media with `media` on the same `report_to_workspace` call:
 
 ```json
 {"status": "pr-opened", "summary": "PR #31: …", "media": [

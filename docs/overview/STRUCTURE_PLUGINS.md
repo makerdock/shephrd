@@ -83,8 +83,13 @@ short sentences a busy person can act on, no IDs, hashes or tool names unless ne
 "Card text"). Both skills say so; the long `summary` / `details` / `context` go under the card's Details.
 
 `report_to_workspace` also takes `media` (`[{path | url, kind?, caption?, width?, height?}]`): QA screenshots and
-recordings for the user's card. `skills/shephrd-project/SKILL.md` ("Attach your QA media") asks Sessions to send them
-with every PR, plan and ops report.
+recordings for the user's card. `skills/shephrd-project/SKILL.md` ("Attach your QA media (visual proof is required)")
+makes them required for feature and bug work (before/after for a bug), on the `pr-opened` report and in the PR body, says
+how to capture each surface off-screen (Mac render flags / TestWindow, one slim iPhone simulator under
+`/tmp/shephrd-sim.lock`, `/browse` for web, a terminal capture for CLI/server work), and tells Project agents to put the
+same rule in every Worker's brief. A `pr-opened` report with no media comes back with a `warning` (server
+`workspace-agent/visual-proof.ts`); the `media` description says so. `hooks/session-start.mjs` greets a **Worker** (no
+skill line otherwise) with the same rule (`WORKER_VISUAL_PROOF`; `visual-proof.test.ts` keeps the two in sync).
 
 `report_to_workspace` also takes `question` and `choices` (`CHOICES`: up to 4 `{label, reply?, description?, recommended?}`,
 shared with `ask_decision`): the Session's own decision card, with buttons under its message in its chat; a pick is typed

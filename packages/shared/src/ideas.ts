@@ -48,6 +48,12 @@ export interface IdeaItem {
   /** Image URLs among `files` (`/api/ideas/:id/files/<path>`): logos, mockups, the landing page's screenshots. */
   media?: string[];
   /**
+   * The step's preview image URL (`/api/ideas/:id/files/<path>`), its visual proof: a doc step's diagram or summary
+   * card (`docs/previews/PRD.png`, server `ideas/preview.ts`), the design system's sheet (`design/brand/preview.png`),
+   * else the step's first image (the landing page's desktop shot, a logo). Absent until there is one.
+   */
+  preview?: string | null;
+  /**
    * The agent producing it is stuck on a terminal prompt (`Idea.needsYou`): the apps say "Needs you" instead of
    * "Working" until it is answered. Also set on an approved (`done`) Screens item while its mockups' Codex tab is stuck.
    */
