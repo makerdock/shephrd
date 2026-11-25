@@ -99,10 +99,11 @@ class World {
     if (mtime) fs.utimesSync(f, mtime, mtime);
   }
 
-  writeBrand(names: string[], mtime?: Date) {
+  /** The 3 brand options; `recommended`: the option marked `"recommended": true`, if any. */
+  writeBrand(names: string[], mtime?: Date, recommended?: number) {
     names.forEach((name, i) => {
       const n = i + 1;
-      this.write(`design/brand/option-${n}/brand.json`, JSON.stringify({ name, tagline: `${name} tagline`, palette: [{ name: 'Ink', hex: '#112233' }, { name: 'bad', hex: 'nope' }], typography: { display: 'Inter', body: 'Inter' }, rationale: 'why' }), mtime);
+      this.write(`design/brand/option-${n}/brand.json`, JSON.stringify({ name, tagline: `${name} tagline`, palette: [{ name: 'Ink', hex: '#112233' }, { name: 'bad', hex: 'nope' }], typography: { display: 'Inter', body: 'Inter' }, rationale: 'why', recommended: n === recommended }), mtime);
       this.write(`design/brand/option-${n}/brand.md`, `# ${name}\n`, mtime);
       this.write(`design/brand/option-${n}/logo.png`, PNG, mtime);
     });
@@ -128,176 +129,247 @@ class World {
   }
 }
 
-describe('idea pipeline', () => {
-  it('walks a fake idea from 0/4 to 4/4 through its cards', async () => {
-    const w = new World();
-    assert.equal(w.idea().done, 0);
+/**
+ * Stub agents for `World`: the planning agent writes the file each prompt names (PRD, flows, screens) and goes idle;
+ * a Codex brand job writes 3 options (option 2 recommended) and goes idle. Nobody answers anything.
+ */
+function autoAgents(w: World) {
+  const deps = w.deps();
+  const write = (text: string) => {
+    if (/Make 3 distinct logo/.test(text)) return w.writeBrand(['Lumen', 'Kite', 'Orbit'], undefined, 2);
+    const file = /into `([^`]+\.md)`|in `([^`]+\.md)`/.exec(text);
+    const rel = file?.[1] ?? file?.[2];
+    if (rel) w.write(rel, rel.endsWith('SCREENS.md') ? SCREENS : LONG(rel));
+  };
+  deps.prompt = async (pane, text) => {
+    w.prompts.push({ pane, text });
+    write(text);
+  };
+  deps.codex = async (_id, _root, label, prompt) => {
+    const pane = `cx-${w.codexJobs.length + 1}`;
+    w.codexJobs.push({ pane, label, prompt });
+    w.status.set(pane, 'idle');
+    write(prompt);
+    return pane;
+  };
+  w.pipeline = new IdeaPipeline(deps);
+  return w;
+}
 
-    // PRD: started, written while the agent works, reviewed once it is idle.
+describe('idea pipeline', () => {
+  it('a new idea runs all 4 steps back to back with no input from you, and no card ever asks', async () => {
+    const w = autoAgents(new World());
+    w.pipeline.start(60_000);
+    w.pipeline.stop();
+    // Creating an idea: the PRD's prompt goes in the planning agent's first message (agent.ts `startIdeaChecklist`).
+    const kick = w.pipeline.kickoff(w.id)!;
+    assert.match(kick.prompt, /docs\/PRD\.md/);
+    assert.match(kick.prompt, /Do not ask the user anything/);
+    await kick.started(w.planner);
+    w.write('docs/PRD.md', LONG('PRD'));
+    const cardsSeen: string[] = [];
+    for (let i = 0; i < 6 && w.idea().done < 4; i++) {
+      await w.pipeline.tick();
+      cardsSeen.push(...w.cards().map((c) => c.id));
+    }
+    const idea = w.idea();
+    assert.equal(idea.done, 4, idea.items.map((i) => `${i.id}:${i.status}`).join(' '));
+    assert.deepEqual(cardsSeen, [], 'no approval cards, no go-ahead, no pick');
+    // Each step was published, checked and committed on its own.
+    assert.match(w.ideaMd(), /- \[x\] PRD — docs\/PRD\.md/);
+    assert.match(w.ideaMd(), /- \[x\] Logo & branding — design\/brand\//);
+    assert.deepEqual(
+      w.commits.map((c) => c.message),
+      ['idea: PRD done', 'idea: User flows done', 'idea: Logo & branding done', 'idea: Screens done'],
+    );
+    assert.deepEqual(w.commits[0]!.files, ['docs/PRD.md', 'IDEA.md']);
+    assert.deepEqual(w.published.map((p) => p.path), ['docs/PRD.md', 'docs/FLOWS.md', 'docs/SCREENS.md']);
+    // Flows came from the PRD, screens from the flows; the logo ran beside them on Codex, right after the PRD.
+    const flows = w.prompts.find((p) => /docs\/FLOWS\.md/.test(p.text))!.text;
+    assert.match(flows, /docs\/PRD\.md/);
+    assert.match(w.prompts.find((p) => /docs\/SCREENS\.md/.test(p.text))!.text, /## S01 — Name/);
+    assert.equal(w.codexJobs.length, 1);
+    assert.match(w.codexJobs[0]!.prompt, /"recommended": true/);
+    // The recommended brand was applied, the others kept and named so you can switch.
+    assert.equal(idea.brandChoice, 2);
+    assert.equal(idea.brandOptions?.length, 3);
+    const chosen = fs.readFileSync(path.join(w.root, 'design/brand/CHOSEN.md'), 'utf8');
+    assert.match(chosen, /# Chosen brand: Kite/);
+    assert.match(chosen, /recommended direction, applied automatically/);
+    assert.match(chosen, /Option 1: Lumen/);
+    assert.match(chosen, /Option 3: Orbit/);
+    assert.ok(w.closed.includes('cx-1'));
+    // No mockups unless you ask for them.
+    assert.equal(w.item('screens').progress ?? null, null);
+  });
+
+  it('starts the next steps the moment the PRD is done: flows on the planning agent and the logo on Codex together', async () => {
+    const w = new World();
     await w.pipeline.startNext(w.id);
     assert.equal(w.item('prd').status, 'working');
-    assert.match(w.lastPrompt().text, /docs\/PRD\.md/);
-    assert.match(w.lastPrompt().text, /Problem, Users, Goals, v1 scope, Non-goals, Success metrics, Risks/);
     w.status.set(w.planner, 'working');
     w.write('docs/PRD.md', LONG('PRD'));
     await w.pipeline.tick();
     assert.equal(w.item('prd').status, 'working', 'not while the agent is still working');
     w.status.set(w.planner, 'idle');
     await w.pipeline.tick();
-    assert.equal(w.item('prd').status, 'review');
-    assert.equal(w.published.at(-1)?.path, 'docs/PRD.md');
-    const prdCard = w.card('prd')!;
-    assert.equal(prdCard.workspaceId, IDEAS_ATTENTION_SCOPE);
-    assert.equal(prdCard.kind, 'approval');
-    assert.deepEqual(prdCard.options.map((o) => o.key), ['approve', 'redirect']);
-    assert.match(prdCard.options[0]!.description ?? '', /^Recommended/);
-    assert.deepEqual(prdCard.actions, ['approve', 'request-changes']);
-    assert.ok(w.events.some((e) => e.type === 'attention' && e.workspaceId === IDEAS_ATTENTION_SCOPE));
-
-    await w.pipeline.answer(w.id, 'prd', 'approve');
-    assert.match(w.ideaMd(), /- \[x\] PRD — docs\/PRD\.md/);
-    assert.deepEqual(w.commits.at(-1), { files: ['docs/PRD.md', 'IDEA.md'], message: 'idea: PRD approved' });
-    assert.equal(w.idea().done, 1);
-    // Flows start right after: the planning agent is asked for them from the approved PRD.
+    assert.equal(w.item('prd').status, 'done');
     assert.equal(w.item('flows').status, 'working');
-    assert.match(w.lastPrompt().text, /docs\/FLOWS\.md/);
-    assert.match(w.lastPrompt().text, /docs\/PRD\.md/);
-
-    w.write('docs/FLOWS.md', LONG('Flows'));
-    await w.pipeline.tick();
-    await w.pipeline.answer(w.id, 'flows', 'approve');
-    assert.equal(w.item('screens').status, 'working');
-    assert.match(w.lastPrompt().text, /## S01 — Name/);
-
-    w.write('docs/SCREENS.md', SCREENS);
-    await w.pipeline.tick();
-    const screensCard = w.card('screens')!;
-    assert.deepEqual(screensCard.options.map((o) => o.key), ['approve', 'approve-mockups', 'redirect']);
-    assert.equal(screensCard.options[1]!.label, 'Approve + generate mockups');
-    assert.match(screensCard.options[1]!.description ?? '', /2 images · ~2 min · ChatGPT plan quota/);
-
-    // Approve + mockups: the item is done at once; mockups run on Codex and never block it.
-    await w.pipeline.answer(w.id, 'screens', 'approve-mockups');
-    assert.equal(w.item('screens').status, 'done');
-    assert.equal(w.codexJobs.length, 1);
-    assert.match(w.codexJobs[0]!.prompt, /design\/screens\/S01-home\.png/);
-    assert.match(w.codexJobs[0]!.prompt, /design\/screens\/S02-settings-account\.png/);
-    assert.match(w.codexJobs[0]!.prompt, /generated_images/);
-    assert.deepEqual(w.item('screens').progress, { done: 0, total: 2, current: 'S01 — Home' });
-
-    // The brand item waits on its go-ahead, which shows the estimate before any image work.
-    const gate = w.card('brand')!;
-    assert.match(gate.summary, /3 images · ~3 min · ChatGPT plan quota/);
-    assert.deepEqual(gate.options.map((o) => o.key), ['start', 'skip']);
-    assert.equal(w.codexJobs.length, 1, 'no logo work before the go-ahead');
-
-    w.write('design/screens/S01-home.png', PNG);
-    await w.pipeline.tick();
-    assert.equal(w.item('screens').progress?.done, 1);
-    w.write('design/screens/S02-settings-account.png', PNG);
-    w.status.set('cx-1', 'idle');
-    await w.pipeline.tick();
-    assert.equal(w.item('screens').progress?.done, 2);
-    assert.ok(fs.existsSync(path.join(w.root, 'design/screens/index.html')));
-    assert.equal(w.published.at(-1)?.path, 'design/screens');
-    assert.equal(w.published.at(-1)?.kind, 'mockup');
-    assert.deepEqual(w.closed, ['cx-1']);
-    assert.equal(w.commits.at(-1)?.message, 'idea: Screens mockups');
-
-    await w.pipeline.answer(w.id, 'brand', 'start');
-    assert.equal(w.codexJobs.length, 2);
-    assert.match(w.codexJobs[1]!.prompt, /design\/brand\/option-N\//);
-    assert.match(w.codexJobs[1]!.prompt, /copy the final PNG to exactly `design\/brand\/option-N\/logo\.png`/);
     assert.equal(w.item('brand').status, 'working');
-    assert.equal(w.card('brand'), undefined);
-
-    w.writeBrand(['Lumen', 'Kite', 'Orbit']);
-    await w.pipeline.tick();
-    assert.equal(w.item('brand').status, 'working', 'Codex is still working');
-    assert.equal(w.item('brand').progress?.done, 3);
-    w.status.set('cx-2', 'idle');
-    await w.pipeline.tick();
-    const brandCard = w.card('brand')!;
-    assert.equal(brandCard.media?.length, 3);
-    assert.deepEqual(brandCard.options.map((o) => o.label), ['1: Lumen', '2: Kite', '3: Orbit', 'Re-roll']);
-    assert.deepEqual(brandCard.actions, ['request-changes']);
-    assert.deepEqual(w.idea().brandOptions?.[0]?.palette, [{ name: 'Ink', hex: '#112233' }]);
-
-    await w.pipeline.answer(w.id, 'brand', '2');
-    const idea = w.idea();
-    assert.equal(idea.done, 4);
-    assert.equal(idea.brandChoice, 2);
-    assert.match(fs.readFileSync(path.join(w.root, 'design/brand/CHOSEN.md'), 'utf8'), /# Chosen brand: Kite/);
-    assert.match(w.ideaMd(), /- \[x\] Logo & branding — design\/brand\//);
-    assert.ok(w.commits.at(-1)!.files.includes('design/brand/CHOSEN.md'));
-    assert.ok(w.closed.includes('cx-2'));
+    assert.equal(w.item('screens').status, 'todo', 'screens waits on flows');
+    assert.equal(w.codexJobs.length, 1);
     assert.deepEqual(w.cards(), []);
   });
 
-  it('redirect sends the note to the agent and reruns the item; the old file does not count', async () => {
+  it('continues ideas an earlier version left at a gate: in review, behind the logo go-ahead, or between steps', async () => {
+    const checked = (...items: string[]) => {
+      let md = newIdeaMd('Kit', 'A kit.');
+      for (const i of items) md = md.replace(`- [ ] ${i}`, `- [x] ${i}`);
+      return md;
+    };
+    // adhd-cooking-assist's shape: flows waiting on approval, the logo behind its go-ahead card.
+    const a = new World(checked('PRD'));
+    a.write('docs/PRD.md', LONG('PRD'));
+    a.write('docs/FLOWS.md', LONG('Flows'));
+    updateStoredIdea(a.id, { items: { flows: { status: 'review', paneId: a.planner, reviewAt: Date.now() }, brand: { gate: true, status: null } } });
+    await a.pipeline.tick();
+    assert.equal(a.item('flows').status, 'done');
+    assert.equal(a.item('screens').status, 'working');
+    assert.equal(a.item('brand').status, 'working');
+    assert.equal(getStoredIdea(a.id)?.items?.brand?.gate, null);
+    assert.deepEqual(a.cards(), []);
+
+    // The iPhone accelerometer game's shape: 3/4, the logo never started.
+    const b = new World(checked('PRD', 'User flows', 'Screens'));
+    updateStoredIdea(b.id, { items: { screens: { status: null, reviewAt: Date.now() } } });
+    await b.pipeline.tick();
+    assert.equal(b.item('brand').status, 'working');
+    assert.equal(b.codexJobs.length, 1);
+
+    // streamer-reaction-extension's shape: its own PRD path checked by hand, nothing else ever run.
+    const c = new World(`# Streamer Reaction — idea\n\n**Pitch:** A facecam that reacts.\n\n## Graduation checklist\n\n- [x] PRD: [docs/PLAN.md](docs/PLAN.md) covers it\n- [ ] User flows (docs/FLOWS.md)\n- [ ] Breakdown of all screens (docs/SCREENS.md)\n- [ ] Logos and branding (design/brand/)\n`);
+    c.write('docs/PLAN.md', LONG('Plan'));
+    await c.pipeline.tick();
+    assert.equal(c.item('flows').status, 'working');
+    assert.match(c.lastPrompt().text, /docs\/PLAN\.md/);
+    assert.equal(c.item('brand').status, 'working');
+
+    // An idea nobody started, or one that is archived, is left alone.
+    const d = new World();
+    await d.pipeline.tick();
+    assert.equal(d.prompts.length, 0);
+    assert.equal(d.item('prd').status, 'todo');
+  });
+
+  it('an agent that stops to ask is nudged once to decide for itself; nothing reaches you', async () => {
+    let now = Date.now();
     const w = new World();
+    const deps = w.deps();
+    deps.now = () => now;
+    w.pipeline = new IdeaPipeline(deps);
     await w.pipeline.startNext(w.id);
-    w.write('docs/PRD.md', LONG('PRD'));
     await w.pipeline.tick();
-    assert.equal(w.item('prd').status, 'review');
+    assert.equal(w.prompts.length, 1, 'not straight away');
+    now += 2 * 60_000;
+    await w.pipeline.tick();
+    assert.equal(w.prompts.length, 2);
+    assert.match(w.lastPrompt().text, /Nobody will answer questions here/);
+    assert.match(w.lastPrompt().text, /docs\/PRD\.md/);
+    now += 10 * 60_000;
+    await w.pipeline.tick();
+    assert.equal(w.prompts.length, 2, 'only once');
+    assert.deepEqual(w.cards(), []);
+  });
+
+  it('review stays optional: re-run or redirect a done step, switch the brand, draw mockups', async () => {
+    const w = autoAgents(new World());
+    await w.pipeline.startNext(w.id);
+    for (let i = 0; i < 6 && w.idea().done < 4; i++) await w.pipeline.tick();
+    assert.equal(w.idea().done, 4);
     fs.utimesSync(path.join(w.root, 'docs/PRD.md'), PAST, PAST);
 
+    // Redirect a done PRD: unchecked, the note goes to the agent, the old file does not count.
+    const deps = w.deps();
+    w.pipeline = new IdeaPipeline(deps);
     await w.pipeline.answer(w.id, 'prd', 'redirect', 'Cut the scope to one platform.');
     assert.equal(w.item('prd').status, 'working');
+    assert.match(w.ideaMd(), /- \[ \] PRD/);
     assert.match(w.lastPrompt().text, /Cut the scope to one platform\./);
     assert.equal(w.lastPrompt().pane, w.planner);
     await w.pipeline.tick();
     assert.equal(w.item('prd').status, 'working', 'the unchanged file is not a new version');
     w.write('docs/PRD.md', LONG('PRD v2'));
     await w.pipeline.tick();
-    assert.equal(w.item('prd').status, 'review');
-    assert.match(w.ideaMd(), /- \[ \] PRD/, 'never checked without approval');
+    assert.equal(w.item('prd').status, 'done');
+    assert.equal(w.item('flows').status, 'done', 'later steps stay done');
+
+    // Re-run with no note: the item's own prompt again.
+    fs.utimesSync(path.join(w.root, 'docs/FLOWS.md'), PAST, PAST);
+    await w.pipeline.answer(w.id, 'flows', 'rerun');
+    assert.equal(w.item('flows').status, 'working');
+    assert.match(w.lastPrompt().text, /Write every user flow/);
+    await assert.rejects(w.pipeline.answer(w.id, 'flows', 'rerun'), /already running/);
+
+    // Switch the brand to another option.
+    await w.pipeline.answer(w.id, 'brand', '3');
+    assert.equal(w.idea().brandChoice, 3);
+    assert.match(fs.readFileSync(path.join(w.root, 'design/brand/CHOSEN.md'), 'utf8'), /# Chosen brand: Orbit[\s\S]*picked in Shephrd[\s\S]*Option 2: Kite/);
+    assert.equal(w.commits.at(-1)?.message, 'idea: Logo & branding switched to option 3');
+    assert.equal(w.item('brand').status, 'done');
+
+    // Mockups only when asked, once Screens is done.
+    await w.pipeline.answer(w.id, 'screens', 'mockups');
+    assert.equal(w.codexJobs.length, 2, 'the logo job, then the mockups');
+    const mock = w.codexJobs[1]!;
+    assert.equal(mock.pane, 'cx-2');
+    assert.match(mock.prompt, /design\/screens\/S01-home\.png/);
+    assert.match(mock.prompt, /design\/screens\/S02-settings-account\.png/);
+    assert.match(mock.prompt, /generated_images/);
+    assert.match(mock.prompt, /design\/brand\/CHOSEN\.md/);
+    assert.deepEqual(w.item('screens').progress, { done: 0, total: 2, current: 'S01 — Home' });
+    await assert.rejects(w.pipeline.answer(w.id, 'screens', 'mockups'), /already being drawn/);
+    w.write('design/screens/S01-home.png', PNG);
+    w.write('design/screens/S02-settings-account.png', PNG);
+    w.status.set('cx-2', 'idle');
+    await w.pipeline.tick();
+    assert.equal(w.item('screens').progress?.done, 2);
+    assert.ok(fs.existsSync(path.join(w.root, 'design/screens/index.html')));
+    assert.equal(w.published.at(-1)?.kind, 'mockup');
+    assert.deepEqual(w.closed, ['cx-1', 'cx-2']);
+    assert.equal(w.commits.at(-1)?.message, 'idea: Screens mockups');
   });
 
-  it('brand re-roll and redirect redraw the options; old logos do not count', async () => {
+  it('brand re-roll and redirect redraw the options; old logos do not count; the new recommendation is applied', async () => {
     const w = new World(newIdeaMd('Kit', 'A kit.').replace(/- \[ \] (PRD|User flows|Screens)/g, '- [x] $1'));
     await w.pipeline.startNext(w.id);
-    assert.ok(w.card('brand'), 'the go-ahead card first');
-    await w.pipeline.answer(w.id, 'brand', 'start');
+    assert.equal(w.item('brand').status, 'working', 'no go-ahead card first');
     w.writeBrand(['A', 'B', 'C']);
     w.status.set('cx-1', 'idle');
     await w.pipeline.tick();
-    assert.equal(w.item('brand').status, 'review');
+    assert.equal(w.item('brand').status, 'done');
+    assert.equal(w.idea().brandChoice, 1, 'no recommendation marked: option 1');
     for (const n of [1, 2, 3]) for (const f of ['brand.json', 'logo.png']) fs.utimesSync(path.join(w.root, `design/brand/option-${n}/${f}`), PAST, PAST);
 
     await w.pipeline.answer(w.id, 'brand', 'reroll');
-    assert.equal(w.codexJobs.length, 1, 'the same Codex tab is reused');
-    assert.equal(w.lastPrompt().pane, 'cx-1');
-    assert.match(w.lastPrompt().text, /completely new directions/);
+    assert.equal(w.codexJobs.length, 2, 'its tab was closed when the first set was applied: a new one');
+    assert.match(w.codexJobs[1]!.prompt, /completely new directions/);
     await w.pipeline.tick();
     assert.equal(w.item('brand').status, 'working');
     assert.equal(w.item('brand').progress?.done, 0);
     assert.equal(w.idea().brandOptions, undefined);
 
-    w.writeBrand(['D', 'E', 'F']);
+    w.writeBrand(['D', 'E', 'F'], undefined, 3);
+    w.status.set('cx-2', 'idle');
     await w.pipeline.tick();
-    assert.deepEqual(w.card('brand')!.options.map((o) => o.label), ['1: D', '2: E', '3: F', 'Re-roll']);
+    assert.equal(w.item('brand').status, 'done');
+    assert.equal(w.idea().brandChoice, 3);
+    assert.deepEqual(w.idea().brandOptions?.map((o) => o.name), ['D', 'E', 'F']);
 
     await assert.rejects(w.pipeline.answer(w.id, 'brand', 'redirect'), /note is required/);
     for (const n of [1, 2, 3]) for (const f of ['brand.json', 'logo.png']) fs.utimesSync(path.join(w.root, `design/brand/option-${n}/${f}`), PAST, PAST);
-    // Request changes on the card = a free-text redirect (the hook is wired when the pipeline starts).
-    w.pipeline.start(60_000);
-    w.pipeline.stop();
-    await ideaCards.decide!(`idea:${w.id}:brand`, 'request-changes', 'Warmer colours');
-    assert.match(w.lastPrompt().text, /Warmer colours/);
+    await w.pipeline.answer(w.id, 'brand', 'redirect', 'Warmer colours');
+    assert.match(w.codexJobs.at(-1)!.prompt, /Warmer colours/);
     assert.equal(w.item('brand').status, 'working');
-  });
-
-  it('skips items already checked (an agent-written IDEA.md with its own PRD path)', async () => {
-    const md = `# Streamer Reaction — idea\n\n**Pitch:** A facecam that reacts.\n\n## Graduation checklist\n\n- [x] PRD: [docs/PLAN.md](docs/PLAN.md) covers it\n- [ ] User flows (docs/FLOWS.md)\n- [ ] Breakdown of all screens (docs/SCREENS.md)\n- [ ] Logos and branding (design/brand/)\n`;
-    const w = new World(md);
-    w.write('docs/PLAN.md', LONG('Plan'));
-    await w.pipeline.startNext(w.id);
-    assert.equal(w.item('prd').status, 'done');
-    assert.equal(w.item('flows').status, 'working');
-    assert.match(w.lastPrompt().text, /docs\/PLAN\.md/);
-    await w.pipeline.tick();
-    assert.equal(w.card('prd'), undefined);
   });
 
   it("picks up the next item's file the planning agent wrote on its own, only once it is idle", async () => {
@@ -307,20 +379,24 @@ describe('idea pipeline', () => {
     await w.pipeline.tick();
     assert.equal(w.item('prd').status, 'todo');
     w.status.set(w.planner, 'idle');
-    // A later item written first is not reviewed out of order.
-    w.write('docs/FLOWS.md', LONG('Flows'));
+    // A later item written first is not taken out of order.
+    w.write('docs/FLOWS.md', LONG('Flows'), PAST);
     await w.pipeline.tick();
-    assert.equal(w.item('prd').status, 'review');
-    assert.equal(w.item('flows').status, 'todo');
-    assert.equal(w.prompts.length, 0, 'nothing was sent');
+    assert.equal(w.item('prd').status, 'done');
+    assert.equal(w.item('flows').status, 'working', 'asked for, from the PRD');
   });
 
   it('refuses answers out of order or out of state, and bad input', async () => {
     const w = new World();
     await assert.rejects(w.pipeline.answer(w.id, 'flows', 'start'), (e: Error & { status?: number }) => e.status === 409 && /PRD comes first/.test(e.message));
+    await assert.rejects(w.pipeline.answer(w.id, 'brand', 'start'), (e: Error & { status?: number }) => e.status === 409 && /PRD comes first/.test(e.message));
     await assert.rejects(w.pipeline.answer(w.id, 'prd', 'approve'), (e: Error & { status?: number }) => e.status === 409);
-    await assert.rejects(w.pipeline.answer(w.id, 'nope', 'approve'), (e: Error & { status?: number }) => e.status === 400);
+    await assert.rejects(w.pipeline.answer(w.id, 'prd', 'rerun'), (e: Error & { status?: number }) => e.status === 409 && /not run yet/.test(e.message));
+    await assert.rejects(w.pipeline.answer(w.id, 'screens', 'mockups'), (e: Error & { status?: number }) => e.status === 409);
+    await assert.rejects(w.pipeline.answer(w.id, 'brand', '2'), (e: Error & { status?: number }) => e.status === 409);
+    await assert.rejects(w.pipeline.answer(w.id, 'nope', 'start'), (e: Error & { status?: number }) => e.status === 400);
     await assert.rejects(w.pipeline.answer(w.id, 'prd', 'merge'), (e: Error & { status?: number }) => e.status === 400);
+    await assert.rejects(w.pipeline.answer(w.id, 'brand', 'skip'), (e: Error & { status?: number }) => e.status === 400, 'the go-ahead is gone');
     await assert.rejects(w.pipeline.answer(w.id, 'prd', 'start', 5), (e: Error & { status?: number }) => e.status === 400);
     await assert.rejects(w.pipeline.answer('missing-idea', 'prd', 'start'), (e: Error & { status?: number }) => e.status === 404);
     await w.pipeline.startNext(w.id);
@@ -328,11 +404,12 @@ describe('idea pipeline', () => {
     w.write('docs/PRD.md', 'too short');
     await w.pipeline.tick();
     assert.equal(w.item('prd').status, 'working', 'a trivial file is not a PRD');
-    await assert.rejects(w.pipeline.answer(w.id, 'prd', 'approve-mockups'), (e: Error & { status?: number }) => e.status === 409);
   });
 
-  it('a run whose agent went away fails with a Retry card; Retry runs it again', async () => {
+  it('a real blocker still reaches you: a run whose agent went away fails with a Retry card; Retry runs it again', async () => {
     const w = new World();
+    w.pipeline.start(60_000);
+    w.pipeline.stop();
     await w.pipeline.startNext(w.id);
     w.planner = 'pl-gone';
     w.status.set('pl-1', 'gone');
@@ -341,46 +418,65 @@ describe('idea pipeline', () => {
     await w.pipeline.tick();
     assert.equal(w.item('prd').status, 'failed');
     const card = w.card('prd')!;
+    assert.equal(card.workspaceId, IDEAS_ATTENTION_SCOPE);
     assert.deepEqual(card.actions, ['retry']);
+    assert.ok(w.events.some((e) => e.type === 'attention' && e.workspaceId === IDEAS_ATTENTION_SCOPE && e.items.some((i) => i.id === card.id)));
     w.status.set('pl-gone', 'idle');
     await w.pipeline.answer(w.id, 'prd', 'retry');
     assert.equal(w.item('prd').status, 'working');
     assert.equal(w.lastPrompt().pane, 'pl-gone');
+    assert.equal(w.card('prd'), undefined);
+  });
+
+  it('a step whose agent cannot start (Codex missing) fails with a Retry card instead of retrying every tick', async () => {
+    const w = new World(newIdeaMd('Kit', 'A kit.').replace('- [ ] PRD', '- [x] PRD'));
+    const deps = w.deps();
+    let tries = 0;
+    deps.codex = async () => {
+      tries++;
+      throw new Error('codex is not installed');
+    };
+    w.pipeline = new IdeaPipeline(deps);
+    await w.pipeline.tick();
+    await w.pipeline.tick();
+    assert.equal(tries, 1);
+    assert.equal(w.item('brand').status, 'failed');
+    assert.match(w.card('brand')!.summary, /codex is not installed/);
+    assert.equal(w.item('flows').status, 'working', 'the other branch keeps going');
   });
 
   it('resumes after a restart: a live Codex pane is watched again, never started twice', async () => {
     const w = new World(newIdeaMd('Kit', 'A kit.').replace(/- \[ \] (PRD|User flows|Screens)/g, '- [x] $1'));
     await w.pipeline.answer(w.id, 'brand', 'start');
-    await w.pipeline.answer(w.id, 'brand', 'start');
+    await assert.rejects(w.pipeline.answer(w.id, 'brand', 'start'), /already running/);
     assert.equal(w.codexJobs.length, 1);
     const restarted = new IdeaPipeline(w.deps());
+    await restarted.tick();
+    assert.equal(w.codexJobs.length, 1);
     w.writeBrand(['A', 'B', 'C']);
     w.status.set('cx-1', 'idle');
     await restarted.tick();
     assert.equal(w.codexJobs.length, 1);
-    assert.equal(w.item('brand').status, 'review');
-    assert.equal(getStoredIdea(w.id)?.items?.brand?.paneId, 'cx-1');
+    assert.equal(w.item('brand').status, 'done');
   });
 
-  it('answers through /attention/outcome and a quick reply in the idea chat', async () => {
+  it('answers a Retry card through /attention/outcome and a quick reply in the idea chat', async () => {
     const w = new World();
     w.pipeline.start(60_000);
     w.pipeline.stop();
-    await w.pipeline.startNext(w.id);
-    w.write('docs/PRD.md', LONG('PRD'));
-    await w.pipeline.tick();
+    updateStoredIdea(w.id, { items: { prd: { status: 'failed', detail: 'It stopped.' } } });
+    w.pipeline.publishCards(true);
     const card = w.pipeline.list().find((c) => c.id === `idea:${w.id}:prd`)!;
     assert.ok(card);
     assert.equal(await w.pipeline.replyToCard(w.id, 'just chatting'), null);
-    assert.equal(await w.pipeline.replyToCard('other-idea', `Re: ${card.title} (approval ${card.id}) — Approve`), null);
-    const out = await w.pipeline.replyToCard(w.id, `Re: ${card.title} (approval ${card.id}) — Approve`);
+    assert.equal(await w.pipeline.replyToCard('other-idea', `Re: ${card.title} (approval ${card.id}) — Retry`), null);
+    const out = await w.pipeline.replyToCard(w.id, `Re: ${card.title} (approval ${card.id}) — Retry`);
     assert.equal(out?.item, 'prd');
-    assert.equal(w.item('prd').status, 'done');
+    assert.equal(w.item('prd').status, 'working');
 
-    w.write('docs/FLOWS.md', LONG('Flows'));
-    await w.pipeline.tick();
-    await ideaCards.decide!(`idea:${w.id}:flows`, 'approve', null);
-    assert.equal(w.item('flows').status, 'done');
+    updateStoredIdea(w.id, { items: { prd: { status: 'failed' } } });
+    await ideaCards.decide!(`idea:${w.id}:prd`, 'retry', null);
+    assert.equal(w.item('prd').status, 'working');
     await assert.rejects(ideaCards.decide!(`idea:${w.id}:screens`, 'acknowledge', null), (e: Error & { status?: number }) => e.status === 400);
   });
 });
@@ -405,11 +501,12 @@ describe('idea pipeline routes', () => {
       assert.deepEqual(await started.json(), { ok: true, item: 'prd', status: 'working', sentTo: w.planner });
       w.write('docs/PRD.md', LONG('PRD'));
       await w.pipeline.tick();
-      const cards = (await (await fetch(`${base}/attention/ideas`)).json()) as AttentionItem[];
-      assert.ok(cards.some((c) => c.id === `idea:${w.id}:prd` && c.ideaId === w.id));
-      const ok = await post(`/ideas/${w.id}/answer`, { item: 'prd', choice: 'approve' });
-      assert.equal(ok.status, 200);
       assert.equal(w.item('prd').status, 'done');
+      const cards = (await (await fetch(`${base}/attention/ideas`)).json()) as AttentionItem[];
+      assert.deepEqual(cards.filter((c) => c.ideaId === w.id), []);
+      const rerun = await post(`/ideas/${w.id}/answer`, { item: 'prd', choice: 'rerun' });
+      assert.equal(rerun.status, 200);
+      assert.equal(w.item('prd').status, 'working');
     } finally {
       server.close();
     }

@@ -396,7 +396,7 @@ compiled into the iPhone app). Code: `server/src/ideas/`.
 - **The planning agent.** Ideas get no Workspace. Shephrd keeps one herdr workspace labelled `Ideas`, rooted at the ideas
   folder, made on first need and marked `shephrd_role=ideas` on its panes; each idea's agent is a tab there running
   Claude Code in the idea folder, stamped `shephrd_role=ideas` + `shephrd_idea=<id>`, briefed with the description and
-  what the checklist is (Shephrd gates each item on your approval; the agent never checks one itself). A new idea's
+  what the checklist is (Shephrd runs it back to back with no approvals; the agent never asks the user or waits on them, makes its own calls and notes them under "Decisions & assumptions", and never checks an item itself). A new idea's
   agent gets the PRD prompt in that same first message: the checklist starts with the agent (#96). The startup screens
   of an idea's own panes (its agent, its Codex jobs) are answered by Shephrd, since there is no Workspace card to answer
   them from: the folder-trust screen ("Yes" / Codex's "Trust and continue") and Codex's hook review, always "Continue
@@ -424,48 +424,57 @@ compiled into the iPhone app). Code: `server/src/ideas/`.
 
 ### Ideas pipeline (the checklist) and idea cards
 
-`server/src/ideas/pipeline.ts` (+ `prompts.ts`, `estimate.ts`) works an idea's items in order — PRD → User flows →
-Screens → Logo & branding — each gated on your approval. An item is checked in IDEA.md only when its output exists
-**and** you approved it; each approved item's files and IDEA.md are then committed in the idea repo (on `main` only:
-`idea: <item> approved`). Item status: `working` while its agent runs, `review` while its card is open, `done` once
-approved, `failed` when its agent went away (Retry).
+`server/src/ideas/pipeline.ts` (+ `prompts.ts`, `estimate.ts`) runs an idea's items back to back, with no
+pre-approval: PRD → User flows → Screens, and Logo & branding beside flows and screens (it needs only the PRD:
+`ITEM_DEPS`). Each item starts the moment the items it depends on are done, and is checked in IDEA.md as soon as its
+output exists; its files and IDEA.md are then committed in the idea repo (on `main` only: `idea: <item> done`). Item
+status: `working` while its agent runs, `done` once its output is there, `failed` when its agent went away or could not
+start (Retry). `review` is only ever left by an older version; the pipeline finishes such an item on its own. An idea
+is driven once its checklist was started (an item done or with run state), unless it is archived or graduated.
+
+Review is optional: open any item's artifact or files, edit them, or `rerun` / `redirect` it (it is unchecked and runs
+again; later items stay done), switch the brand (`1`/`2`/`3`), or draw the screen mockups. Only real blockers reach
+"Needs you": a failed run (Retry card) and an agent stuck on a terminal prompt (`stuck:` card, #126/#153). An agent that
+goes idle without its output (it stopped to ask) is told once, after 90 s, to decide for itself and write it.
 
 - **PRD, flows, screens**: the planning agent is prompted to write the item's path (IDEA.md's, else `docs/PRD.md`,
-  `docs/FLOWS.md`, `docs/SCREENS.md`; screens as `## S01 — Name` sections, which Shephrd counts). A run starts from
-  `start` (or `POST /ideas/:id/pipeline`) or when the item before it is approved; a file the agent wrote on its own for
-  the next item is picked up too. Done = the file is over 300 bytes (SCREENS.md with at least one `## S…` heading),
+  `docs/FLOWS.md`, `docs/SCREENS.md`; screens as `## S01 — Name` sections, which Shephrd counts). A run starts when the
+  items before it are done (or from `start` / `POST /ideas/:id/pipeline`); a file the agent wrote on its own for the
+  next item is picked up too. Done = the file is over 300 bytes (SCREENS.md with at least one `## S…` heading),
   written after the run was asked for, **and** the agent is idle. Then it is published as an artifact (workspace id
-  `ideas`, `IdeaItem.artifactId`) and its card opens: `Approve` (recommended) / `Redirect` (a note sent back; the item
-  reruns); Screens also `Approve + generate mockups` with the estimate.
-- **Mockups** (optional, after Screens): a Codex tab in the `Ideas` workspace (`codex --no-daemon -c
+  `ideas`, `IdeaItem.artifactId`) and checked.
+- **Mockups** (optional, `mockups` once Screens is done): a Codex tab in the `Ideas` workspace (`codex --no-daemon -c
   check_for_update_on_startup=false`, cwd the idea folder, stamped `shephrd_idea_job=<id>`, not `shephrd_idea`) draws
   `design/screens/<S01>-<slug>.png` per screen with `$imagegen`, phone-portrait `1024x1536` (or desktop/web landscape
   `1536x1024` when SCREENS.md and the PRD talk more about web/desktop than phone/mobile; portrait on a tie; the gallery
   keeps each image's aspect ratio); `IdeaItem.progress` counts real PNGs written since it
   started. At the end `design/screens/index.html` is written and published (`kind: mockup`, becomes the item's
   `artifactId`). It never blocks the checklist.
-- **Logo & branding**: first a go-ahead card with the estimate (`Start` / `Not now`), then a Codex tab writes
-  `design/brand/option-{1,2,3}/{brand.json,brand.md,logo.png}`, each option a new product name of its own (never the
-  working title or a variant of it; `brand.json.name` is that name alone) with its tagline, palette, type and logo (the prompt says to copy the image out of
-  `$CODEX_HOME/generated_images/…` to that exact path). Then a card with the 3 logos as `media` and the choices
-  `1: <name>`, `2: …`, `3: …`, `Re-roll` (+ Request changes = a free-text redirect). A pick writes
-  `design/brand/CHOSEN.md`, sets `brandChoice`, checks the item and closes the Codex tab.
+- **Logo & branding**: a Codex tab writes `design/brand/option-{1,2,3}/{brand.json,brand.md,logo.png}`, each option a
+  new product name of its own (never the working title or a variant of it; `brand.json.name` is that name alone) with
+  its tagline, palette, type and logo (the prompt says to copy the image out of `$CODEX_HOME/generated_images/…` to that
+  exact path), and `"recommended": true` on the one it would pick. When all three are there, the recommended one (else
+  option 1) is applied: `design/brand/CHOSEN.md` (naming the two alternatives), `brandChoice`, the item checked, the
+  Codex tab closed. `1`/`2`/`3` switch later (`idea: Logo & branding switched to option N`); `reroll` / `redirect`
+  draw new options.
 - **Estimate** (`IdeaEstimate`, `Idea.estimate`): images = 3 logos (+ N screens for mockups), 45 s each, ≈ $0.05/image
   API-equivalent; `billing` is `chatgpt-plan` when `~/.codex/auth.json` has `auth_mode: "chatgpt"`, else `api-key`.
-  Cards show it as one line, e.g. "3 images · ~3 min · ChatGPT plan quota".
-- **Cards** are `AttentionItem`s that belong to no Workspace: `workspaceId: "ideas"`, `ideaId`, id
-  `idea:<ideaId>:<item>`, `kind: approval`, `options` = the choices. Pushed as SSE `{type: 'attention', workspaceId:
-  'ideas', items}` (so they notify like any card) and listed by `GET /attention/ideas`. `actions` `approve` /
-  `request-changes` / `retry` also work through `POST /attention/outcome` with the card id. A message to the idea's
-  agent in the card-reply format (`Re: <title> (approval idea:<id>:<item>) — <option label>`) answers the card instead.
+  The idea shows it as one line, e.g. "3 images · ~3 min · ChatGPT plan quota".
+- **Cards** are `AttentionItem`s that belong to no Workspace: `workspaceId: "ideas"`, `ideaId`. A failed run's card is
+  `idea:<ideaId>:<item>`, `kind: approval`, one option `retry`; a stuck agent's is `stuck:<ideaId>:<prompt id>`,
+  `kind: blocked`. Pushed as SSE `{type: 'attention', workspaceId: 'ideas', items}` (so they notify like any card) and
+  listed by `GET /attention/ideas`. `retry` also works through `POST /attention/outcome` with the card id. A message to
+  the idea's agent in the card-reply format (`Re: <title> (approval idea:<id>:<item>) — <option label>`) answers the
+  card instead. There are no approval, go-ahead or pick cards.
 - **Restart**: state is IDEA.md + the `ideas` row; a run whose pane is still alive is watched again (never a second tab),
-  a planning agent that was restarted is followed to its new pane, a gone Codex tab fails the run (Retry).
+  a planning agent that was restarted is followed to its new pane, a gone Codex tab fails the run (Retry). An item an
+  older version left in `review` or behind the logo go-ahead (`gate`) continues on the first tick after the deploy.
 
 | Method | Path | Does |
 |---|---|---|
 | GET | `/attention/ideas` | The open idea cards, `AttentionItem[]` (newest first). Also on the LAN. |
-| POST | `/ideas/:id/answer` `{item, choice, note?}` | Your answer on an idea card → `{ok, item, status, sentTo}`. `item`: `prd` `flows` `screens` `brand`. `choice`: `start`, `approve`, `approve-mockups` (screens), `redirect` (`note` sent to the agent; required for brand), `1`/`2`/`3` (brand pick), `reroll`, `skip` (brand go-ahead), `retry` (a failed run). 400 for an unknown item/choice or a non-string note, 404 for no idea, 409 when the item's state doesn't allow it (out of order, not in review, already running). Also on the LAN. |
-| POST | `/ideas/:id/pipeline` | Starts the first item that isn't done (the brand item opens its go-ahead card) → as `/answer`. 409 when all are done, or for a note idea (start it with `/ideas/:id/start`). Also on the LAN. |
+| POST | `/ideas/:id/answer` `{item, choice, note?}` | An action on an idea's item (a card's Retry, or the idea page's buttons) → `{ok, item, status, sentTo}`; the items it unblocks start too. `item`: `prd` `flows` `screens` `brand`. `choice`: `start` (its dependencies done), `retry` (a failed run), `rerun` (a done or failed item runs again; done is unchecked until the new output is there; the brand draws new options), `redirect` (the same with a `note` sent to the agent; required for brand), `mockups` (Screens done), `1`/`2`/`3` (switch the brand), `reroll`, and `approve` / `approve-mockups` (only for an item an older version left in review). 400 for an unknown item/choice (`skip` is gone) or a non-string note, 404 for no idea, 409 when the item's state doesn't allow it (a dependency not done, already running, not run yet). Also on the LAN. |
+| POST | `/ideas/:id/pipeline` | Starts the first item that isn't done and whose dependencies are (a failed one is retried); the rest follow on their own → as `/answer`. 409 when all are done, or for a note idea (start it with `/ideas/:id/start`). Also on the LAN. |
 
 ### Archiving ideas
 

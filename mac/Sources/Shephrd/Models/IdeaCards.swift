@@ -11,7 +11,9 @@ import Foundation
 struct IdeaAnswerRequest: Encodable, Equatable, Sendable {
     /// `prd`, `flows`, `screens`, `brand`.
     var item: String
-    /// `start`, `approve`, `approve-mockups`, `redirect`, `1`/`2`/`3`, `reroll`, `skip`, `retry`.
+    /// `start`, `retry`, `rerun`, `redirect`, `mockups`, `1`/`2`/`3`, `reroll` (and `approve` / `approve-mockups` for a
+    /// step an older server left in review). The steps run back to back on their own: the only idea cards left are a
+    /// failed run's Retry and an agent stuck on a terminal prompt.
     var choice: String
     var note: String?
 }
