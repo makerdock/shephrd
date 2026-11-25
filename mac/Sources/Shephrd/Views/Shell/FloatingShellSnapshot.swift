@@ -124,8 +124,11 @@ enum FloatingShellSnapshot {
         exit(ok ? 0 : 1)
     }
 
-    private static func write(store: AppStore, layout: LayoutPrefs, peek: Bool, to file: URL) -> Bool {
+    /// `appStorage`: the suite `@AppStorage` reads (a scratch one, so a render never touches the app's own prefs); nil
+    /// keeps the default.
+    static func write(store: AppStore, layout: LayoutPrefs, peek: Bool, appStorage: UserDefaults? = nil, to file: URL) -> Bool {
         let view = RootView()
+            .defaultAppStorage(appStorage ?? .standard)
             .overlay(alignment: .topLeading) { TrafficLights().allowsHitTesting(false) }
             .environment(store)
             .environment(layout)

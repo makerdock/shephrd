@@ -4,7 +4,8 @@ import SwiftUI
 /// `agent:<id>`; the first message starts it). Right column: "Needs you" on top, then the collapsible Projects list.
 ///
 /// #177: the right column is now the floating Needs-you bar (`NeedsYouDock`, Views/Shell/NeedsYouDock.swift): Needs
-/// you and Scheduled, no Projects list (Sessions stay reachable from the tab strip and ⌘K). Expanded it is an inset
+/// you and Scheduled, no Projects list (Sessions stay reachable from the tab strip and ⌘K; closed and archived ones from
+/// the sidebar's "Closed & archived", `ClosedSessionsSection`). Expanded it is an inset
 /// panel the chat reflows beside; collapsed (⌥⌘N, `LayoutPrefs.needsYouCollapsed`) a pill with the count at the chat's
 /// top-trailing corner. In voice mode the column is the alignment panel, in the old `ChatDetailSplit`.
 struct WorkspaceAgentView: View {

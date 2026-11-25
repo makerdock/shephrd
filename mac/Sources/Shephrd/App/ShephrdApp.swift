@@ -35,6 +35,8 @@ import SwiftUI
 /// GETs only), then exits. `--render-idea <id> <dir>` renders that one idea's page the same way.
 /// `--render-floating-shell <dir>` renders the floating shell (`RootView`) on demo fixtures: both panels open, the sidebar
 /// collapsed, and its hover-peek (`FloatingShellSnapshot`), then exits.
+/// `--render-closed-sessions <dir>` renders the sidebar's "Closed & archived" section collapsed, expanded, a closed
+/// Session's transcript opened from it, and a reopen landing on the new tab (demo fixtures, `ClosedSessionsSnapshot`).
 /// `--render-needs-you-floating <dir>` renders the floating Needs-you bar (#177) on the Workspace agent tab and the
 /// Overview, expanded, collapsed to its pill, and beside the side chat (demo fixtures), then exits.
 /// `--render-shell-side-chat <dir>` renders the shell with the real side chat in four states (both open on the Workspace
@@ -59,6 +61,7 @@ struct ShephrdApp: App {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--self-check") { SelfCheckRunner.runAndExit() }
         if let i = args.firstIndex(of: "--bench-chat"), i + 2 < args.count { ChatBench.runAndExit(workspaceId: args[i + 1], out: args[i + 2]) }
+        if let i = args.firstIndex(of: "--render-closed-sessions"), i + 1 < args.count { ClosedSessionsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-needs-you-floating"), i + 1 < args.count { FloatingShellSnapshot.renderNeedsYouAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-orbs"), i + 1 < args.count { OrbSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-rich"), i + 1 < args.count { RichSnapshot.renderAndExit(to: args[i + 1]) }
