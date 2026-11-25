@@ -60,6 +60,16 @@ struct ChatView: View {
         return p
     }
 
+    /// The pane the server knows this agent's capabilities by: the Workspace agent's, or a live Session's lead.
+    /// None for a closed Session or an idea's planning agent.
+    private var toolsPane: String? {
+        switch chat {
+        case .workspaceAgent(let ws): return MobileStore.workspaceAgentPane(ws)
+        case .session(let tabId): return store.workspace(workspaceId)?.orchestrators.first { $0.id == tabId }?.leadPaneId
+        case .closed, .idea: return nil
+        }
+    }
+
     private var emptyText: String {
         switch chat {
         case .workspaceAgent: return "No messages yet. Say what you want done; the Workspace agent starts a Session for it."
@@ -209,6 +219,16 @@ struct ChatView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if let footer { footer } else { composer }
+        }
+        // Agent tools (AgentTools.swift): this agent's MCP servers and skills, as a chip at the head of the chat.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let pane = toolsPane {
+                HStack {
+                    AgentToolsChip(paneId: pane, workspaceId: workspaceId, agentName: agentName)
+                    Spacer()
+                }
+                .padding(.horizontal, 16).padding(.vertical, 6)
+            }
         }
         // "+" → Photo Library or Screenshots: multi-select up to what's left of five.
         .photosPicker(isPresented: Binding(get: { picking != nil }, set: { if !$0 { picking = nil } }), selection: $picked,
