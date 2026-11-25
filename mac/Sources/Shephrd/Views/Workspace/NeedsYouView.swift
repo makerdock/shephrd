@@ -349,6 +349,8 @@ struct NeedsYouCard: View {
     @ViewBuilder private var trailingActions: some View {
         // Any card with a PR: Merge (two taps), or why not as a muted chip.
         if item.pr != nil { CardMergeSlot(item: item, armed: $mergeArmed) }
+        // An orphan system card: Stop (two taps), the only way Shephrd ever signals the process.
+        if item.canStopOrphan { OrphanStopButton(item: item) }
         // A merged or closed PR's card: its ✓ and Dismiss are the actions, no primary Open.
         if !item.prSettled, item.pr == nil || !(item.canMerge || store.mergeProgress[AppStore.mergeKey(item)] != nil),
            item.kind == .done || (item.kind == .pr && item.actions.contains("open")),
@@ -362,6 +364,43 @@ struct NeedsYouCard: View {
             .buttonStyle(.plain)
             .help(store.openLabel(item))
         }
+    }
+}
+
+/// "Stop" on an orphaned-work card, then "Stop process group N?" to confirm (it resets after 5 s). Sends SIGTERM to that
+/// group through the server (`AppStore.stopOrphan`); nothing stops it on its own.
+struct OrphanStopButton: View {
+    @Environment(AppStore.self) private var store
+    var item: AttentionItem
+    @State private var armed = false
+    @State private var busy = false
+
+    var body: some View {
+        Button {
+            if !armed {
+                armed = true
+                Task { try? await Task.sleep(for: .seconds(5)); armed = false }
+                return
+            }
+            busy = true
+            Task {
+                await store.stopOrphan(item)
+                busy = false
+                armed = false
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if busy { Spinner(size: 10, color: Theme.page) } else { Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold)) }
+                Text(armed ? "Stop group \(item.orphan?.pgid ?? 0)?" : "Stop").font(Theme.font(13, .semibold)).lineLimit(1)
+            }
+            .foregroundStyle(Theme.page)
+            .padding(.horizontal, 16).padding(.vertical, 7)
+            .background(Capsule().fill(armed ? Theme.destructive : Theme.textStrong))
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .help(armed ? "Click again to send SIGTERM to process group \(item.orphan?.pgid ?? 0)" : "Stop this orphaned work (SIGTERM to its process group)")
     }
 }
 

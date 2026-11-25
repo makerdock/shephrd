@@ -5,7 +5,7 @@
 import type { AgentStatus, ChatMessage } from './index.ts';
 import type { Artifact } from './artifacts.ts';
 import type { SlackSummary } from './slack.ts';
-import type { SystemLoad } from './system.ts';
+import type { OrphanProcess, SystemLoad } from './system.ts';
 
 /**
  * Where an agent sits in the hierarchy.
@@ -783,7 +783,8 @@ export interface ClosedSession {
  * `pr` and `done` items stay until you act or dismiss them. `plan`, `ops` and `answer` are a Session's delivered
  * non-PR outcome (`delivery`), keyed `outcome:<requestId>`, and stay until you decide on them (`POST /attention/outcome`).
  * `system` cards come from the load guard (server/src/system/), scope `"system"` (`workspaceId` is `"system"`, id
- * `system:disk` / `system:simulators`): report-only, they go away when the condition clears or you dismiss them.
+ * `system:disk` / `system:simulators` / `system:orphan:<pgid>`): they go away when the condition clears or you dismiss
+ * them. An orphan card also offers `stop` (`POST /system/orphans/stop`), the only thing that ever signals the process.
  */
 export interface AttentionItem {
   /** Stable while the underlying thing is the same (dismissals key on it). */
@@ -822,7 +823,9 @@ export interface AttentionItem {
   /** For `blocked`/`approval`: the choices, answered via `/agents/:paneId/prompt/answer` or `/workspaces/:id/agent/approval`. */
   options: { key: string; label: string; description: string | null }[];
   /** `approve` … `acknowledge`: the outcome decisions this card offers (`OUTCOME_DECISIONS`, outcomes.ts). */
-  actions: ('answer' | 'merge' | 'open' | 'close' | 'dismiss' | OutcomeDecisionKind)[];
+  actions: ('answer' | 'merge' | 'open' | 'close' | 'dismiss' | 'stop' | OutcomeDecisionKind)[];
+  /** A `system:orphan:<pgid>` card's process group (its `stop` action signals it). Absent on other cards. */
+  orphan?: OrphanProcess | null;
   /** `plan` / `ops` / `answer`: what the Session delivered. Absent on the other kinds. */
   delivery?: OutcomeDelivery | null;
   /**

@@ -2,7 +2,8 @@ import Foundation
 
 // The load guard on the Mac (server/src/system/, docs/API.md "Load guard"): `AppStore.systemLoad` comes from
 // `GET /system/load` on every (re)connect and the SSE `load` event after; the system cards (disk almost full,
-// simulator hygiene) live in `attention` under the scope "system", like the idea cards, and show in Overview's Needs you.
+// simulator hygiene, orphaned heavy work) live in `attention` under the scope "system", like the idea cards, and show in
+// Overview's Needs you. An orphan card's Stop (`POST /system/orphans/stop`) is the only thing that ever signals a process.
 // This Mac's `ProcessInfo.thermalState` is relayed to a local server (`POST /system/thermal`) on connect and on change.
 
 enum SystemCards {
@@ -10,8 +11,11 @@ enum SystemCards {
 }
 
 extension AttentionItem {
-    /// A load guard card: report-only, dismiss is its one action.
+    /// A load guard card: report-only, dismiss is its one action (an orphan card also has Stop).
     var isSystemCard: Bool { workspaceId == SystemCards.scope }
+
+    /// An orphan card the user can Stop (`actions` has `stop`).
+    var canStopOrphan: Bool { isSystemCard && orphan != nil && actions.contains("stop") }
 }
 
 extension APIClient {
@@ -29,6 +33,16 @@ extension APIClient {
 
     func resumeAllAgents() async throws -> LoadActionResult {
         try await send(LoadActionResult.self, "POST", "system/load/resume-all", timeout: APIClient.slowTimeout)
+    }
+
+    /// The orphan card's Stop: SIGTERM to that process group (the server checks it is still the same process first).
+    func stopOrphan(pgid: Int) async throws -> OrphanStopResult {
+        do {
+            return try await send(OrphanStopResult.self, "POST", "system/orphans/stop", body: ["pgid": pgid])
+        } catch APIError.http(status: 409, body: let body) {
+            if let r = try? JSONDecoder().decode(OrphanStopResult.self, from: Data(body.utf8)) { return r }
+            throw APIError.http(status: 409, body: body)
+        }
     }
 
     func relayThermal(_ state: ThermalLevel) async throws {
@@ -58,6 +72,22 @@ extension AppStore {
     /// Resume all: every paused agent is told to resume, and queued Sessions start.
     func resumeAllAgents() async {
         await loadAction("Resumed", "Couldn't resume the agents") { try await $0.resumeAllAgents() }
+    }
+
+    /// Stop on an orphan card: the user's click is the only trigger. The card goes when the server confirms.
+    func stopOrphan(_ item: AttentionItem) async {
+        guard let o = item.orphan, !demo else { return }
+        do {
+            let r = try await api.stopOrphan(pgid: o.pgid)
+            if r.ok {
+                hideOptimistically(item.id)
+                toast = "Stopped \(o.label) (process group \(o.pgid))"
+            } else {
+                toast = "Didn't stop \(o.label): \(r.error ?? "refused")"
+            }
+        } catch {
+            toast = "Couldn't stop \(o.label): \(error.localizedDescription)"
+        }
     }
 
     private func loadAction(_ done: String, _ failed: String, _ call: (APIClient) async throws -> LoadActionResult) async {

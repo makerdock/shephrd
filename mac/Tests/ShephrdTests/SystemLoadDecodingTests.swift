@@ -47,6 +47,26 @@ final class SystemLoadDecodingTests: XCTestCase {
         XCTAssertFalse(item.isIdeaCard)
     }
 
+    /// Orphaned heavy work: the `system:orphan:<pgid>` card carries its process group and offers Stop; the reading lists it.
+    func testOrphanCardDecodes() throws {
+        let o = #"{"pgid": 81234, "pid": 81240, "ppid": 1, "label": "node --test", "command": "node --test src/**/*.test.ts", "cwd": "/u/x/headcopy/server", "elapsedSec": 79540, "startedAt": "Tue Nov 24 18:58:37 2026", "cpu": 480, "rssBytes": 1200000000, "processes": 4, "paneId": "w7:gone", "why": "pane-gone"}"#
+        let json = """
+        {"id": "system:orphan:81234", "workspaceId": "system", "kind": "system", "title": "Orphaned heavy work: node --test · running 22 h",
+         "summary": "Orphaned heavy work: …", "at": 1, "orchestratorId": null, "paneId": null, "requestId": null,
+         "pr": null, "options": [], "actions": ["stop", "dismiss"], "orphan": \(o)}
+        """
+        let item = try JSONDecoder().decode(AttentionItem.self, from: Data(json.utf8))
+        XCTAssertTrue(item.canStopOrphan)
+        XCTAssertEqual(item.orphan?.pgid, 81234)
+        XCTAssertEqual(item.orphan?.why, "pane-gone")
+        let disk = try JSONDecoder().decode(AttentionItem.self, from: Data(#"{"id": "system:disk", "workspaceId": "system", "kind": "system", "title": "t", "summary": "s", "at": 1, "actions": ["dismiss"]}"#.utf8))
+        XCTAssertFalse(disk.canStopOrphan, "only an orphan card has Stop")
+
+        let l = try JSONDecoder().decode(SystemLoad.self, from: Data(#"{"level": "overloaded", "orphans": [\#(o), {"bad": true}]}"#.utf8))
+        XCTAssertEqual(l.orphans.map(\.pgid), [81234], "a malformed entry is dropped, never the reading")
+        XCTAssertEqual(try JSONDecoder().decode(SystemLoad.self, from: Data(#"{"level": "ok"}"#.utf8)).orphans, [], "an older server has none")
+    }
+
     func testThermalStateMapping() {
         XCTAssertEqual(ThermalLevel(.serious).rawValue, "serious")
         XCTAssertEqual(ThermalLevel(.nominal), .nominal)

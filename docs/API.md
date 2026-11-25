@@ -1039,12 +1039,16 @@ minute. The Mac app relays `ProcessInfo.thermalState`, which wins while it is fr
   `speedLimit`), `disk` (free/total bytes of the data dir's volume), `panes` (heavy processes per agent pane: `cpu` %,
   `rssBytes`, `processes` name → count, heaviest first), `simulators` (`booted`, `lockHeld` = `/tmp/shephrd-sim.lock`
   exists, `lockOwner`), `paused` (panes asked to pause), `manualPause`, `queue` (`QueuedSpawn[]`), `warnings`,
-  `thresholds`. Also on the phone's LAN allowlist (read-only).
+  `orphans` (`OrphanProcess[]`, below), `thresholds`. Also on the phone's LAN allowlist (read-only).
 - SSE `load` `{load: SystemLoad}`: sent when the level, pauses, queue, warnings or the rounded numbers change.
 - `POST /system/load/pause-all` → `LoadActionResult {sent, load}`: every agent gets "[shephrd] The user paused all
   agents: pause heavy work …", and spawns queue until Resume all. Mac only (loopback), never the phone.
 - `POST /system/load/resume-all` → `LoadActionResult`: every paused or redirected agent gets the resume message and
   queued spawns start. While still overloaded, automatic pausing is off until the level next drops.
+- `POST /system/orphans/stop {pgid}` → `OrphanStopResult {ok, pgid, signalled: group|process|null, error, load}` (409
+  when refused): the orphan card's Stop. SIGTERM to that process group, only when it is still a listed orphan and its
+  top pid still has the start time the card showed (a reused pid is refused); only the top pid when the group is the
+  server's own. The user's click is the only trigger. Mac only (loopback), not on the phone's allowlist.
 - `POST /system/thermal {state}`: `nominal` | `fair` | `serious` | `critical` (the Mac app, on connect and on change).
 - `GET /attention/system` → the open `system` cards. `POST /attention/dismiss {id}` with a `system:` id dismisses one
   until its condition changes.
@@ -1077,9 +1081,18 @@ test says. Override any threshold in `<dataDir>/load-guard.json` (`LoadThreshold
   in), sized with `nice du -sk` at most hourly while the card is up. Shephrd never deletes anything.
 - `system:simulators`: more than `maxSimulators` (1) booted (`launchd_sim` processes), or one running with no
   `/tmp/shephrd-sim.lock` holder. Report only; no simulator is shut down.
+- `system:orphan:<pgid>` (actions `stop`, `dismiss`; `orphan: OrphanProcess`): heavy work no live agent can be asked to
+  pause. The sampler's `ps` also reads each process's ppid, process group and age; heavy processes (builds, test runs,
+  not simulators or merely busy interpreters, never the server's own group) are grouped by process group, and a group
+  is orphaned when it has run at least `orphanMinAgeSec` (30 min) at `orphanMinCpu` (25 %) or more and either a
+  `HERDR_PANE_ID` it carries names no live pane (`pane-gone`), or it carries none and its top process's parent is
+  launchd (`launchd`). Its title is "Orphaned heavy work: node --test · running 22 h", its summary the command, age and
+  cwd (`lsof`). Stop sends SIGTERM (above); nothing stops it automatically. Simulators stay on `system:simulators`:
+  CoreSimulator launches them, so they never carry a pane.
 
 **Workspace agent:** every turn's `<shephrd-context>` starts with `## Mac load: <level> (<reasons>) · load L on N
-cores · disk X GB free`, followed by what to do (hold off spawning, how many are paused or queued, the warnings).
+cores · disk X GB free`, followed by what to do (hold off spawning, how many are paused or queued, the warnings,
+including each orphan: `orphaned heavy work (…): <command> · running 22 h · <cwd> · 480 % CPU`).
 
 ## Cloud Sessions (`runner: 'cloud'`)
 

@@ -32,6 +32,10 @@ export interface LoadThresholds {
   maxPaused: number;
   /** Booted iOS simulators allowed before the hygiene card. */
   maxSimulators: number;
+  /** A process group with no live agent pane must have run at least this long (seconds) to count as orphaned work. */
+  orphanMinAgeSec: number;
+  /** …and use at least this much CPU (%, summed over its heavy processes). */
+  orphanMinCpu: number;
 }
 
 /** Heavy processes (swift-frontend, xcodebuild, simulators, node test runs…) grouped by the herdr pane that started them. */
@@ -46,6 +50,47 @@ export interface PaneLoad {
   rssBytes: number;
   /** Process name → count, e.g. `{"swift-frontend": 2, "node --test": 1}`. */
   processes: Record<string, number>;
+}
+
+/**
+ * Heavy work no live agent can be asked to pause (system/orphans.ts): a process group of builds or test runs whose
+ * `HERDR_PANE_ID` names no live pane (`pane-gone`), or that has no pane and was reparented to launchd (`launchd`), after
+ * running `orphanMinAgeSec`. Shown on a `system:orphan:<pgid>` card; only the user's Stop signals it, never the guard.
+ */
+export interface OrphanProcess {
+  /** The process group Stop sends SIGTERM to. */
+  pgid: number;
+  /** The group's topmost heavy process (its parent is outside the group) and that parent (1 = launchd). */
+  pid: number;
+  ppid: number;
+  /** What it is: `node --test`, `swift-frontend`, `xcodebuild`… (the heaviest member's label). */
+  label: string;
+  /** The top process's command line (no environment), at most 200 characters. */
+  command: string;
+  /** Its working directory (`lsof`), null when unreadable. */
+  cwd: string | null;
+  /** How long the top process has run, seconds. */
+  elapsedSec: number;
+  /** Its `ps lstart`: Stop checks it again so a reused pid is never signalled. Null when unread. */
+  startedAt: string | null;
+  /** Summed %CPU and memory of the group's heavy processes. */
+  cpu: number;
+  rssBytes: number;
+  /** Heavy processes in the group. */
+  processes: number;
+  /** The dead pane it came from, when it carried one. */
+  paneId: string | null;
+  why: 'pane-gone' | 'launchd';
+}
+
+/** `POST /api/system/orphans/stop {pgid}`: SIGTERM went to the group (or, when it is the server's own, the one pid). */
+export interface OrphanStopResult {
+  ok: boolean;
+  pgid: number;
+  /** `group`: `kill -TERM -<pgid>`; `process`: only the top pid. */
+  signalled: 'group' | 'process' | null;
+  error: string | null;
+  load: SystemLoad;
 }
 
 /** A Session or Project launch held back while the Mac is overloaded (or everything is paused). */
@@ -78,6 +123,8 @@ export interface SystemLoad {
     /** The lock's `owner` file, when it has one. */
     lockOwner: string | null;
   };
+  /** Orphaned heavy work (no live pane to message), heaviest first. Each also has a `system:orphan:<pgid>` card. */
+  orphans: OrphanProcess[];
   /** Panes Shephrd asked to pause heavy work; a resume goes to each when the level drops. */
   paused: string[];
   /** Pause all is on: every agent was asked to pause, and new spawns queue until Resume all. */
