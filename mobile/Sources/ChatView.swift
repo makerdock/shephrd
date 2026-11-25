@@ -38,6 +38,10 @@ struct ChatView: View {
     @State private var bottomWhenKeyboardHid = false
     /// The message a tapped reply quote scrolled to, tinted for a moment.
     @State private var highlighted: String?
+    /// Whether this chat's page is the one on screen in the projects pager (`ProjectsView`). The pager keeps the pages
+    /// beside the current one built, so swiping back to one didn't run `.task(id:)` again and its chat showed wherever it
+    /// had been left: coming back to the page now lands on the newest message, like opening it.
+    @Environment(\.chatPageIsCurrent) private var pageIsCurrent
 
     private var chat: ChatTarget { target ?? .workspaceAgent(workspaceId) }
     private var key: String { chat.key }
@@ -202,6 +206,11 @@ struct ChatView: View {
             .onChange(of: pending.count) { old, new in
                 if new > old { bottom.follow() }
                 if atBottom { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            // Its page swiped back on screen: to the newest message (the same route as the ↓ button). Only on that
+            // change, never while you're scrolling within the chat.
+            .onChange(of: pageIsCurrent) { _, now in
+                if now { jumpToBottom(proxy, last: entries.last?.id) }
             }
             .task(id: key) {
                 bottom.follow()

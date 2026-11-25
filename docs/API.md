@@ -941,7 +941,9 @@ user must check or do it. `server/src/workspace-agent/card-text.ts` fills both o
 | the summary's first sentence, ≤ 140 chars | until then, or when the model fails (not retried for the same text) |
 
 `check` is Haiku's when it wrote one, else the first sentence of the card's text that says "not verified", "please
-check", "you need to"… (`findCheck`). Prompt and secret cards keep their own body and get neither. Push notifications
+check", "you need to"… (`findCheck`). On a blocked / PR / done card it is never taken from the situation that is
+already its headline (a PR situation's "Check the media, then merge." is Shephrd's advice, not something the agent didn't
+verify). Prompt and secret cards keep their own body and get neither. Push notifications
 (`AttentionNotification.body`) use the headline too. The agents' rule (Session brief `DECISION_LINE`, the plugin's
 skills, the Workspace agent's prompt): "card headline: one or two short sentences a busy person can act on; no IDs,
 hashes or tool names unless needed to decide".
