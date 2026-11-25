@@ -10,6 +10,7 @@ struct TabStripView: View {
             if let ws = store.selectedWorkspace {
                 WorkspaceAgentTab(workspace: ws, selected: store.selectedTab == .workspaceAgent, count: store.attentionCount(ws.id),
                                   working: store.agentState(ws.id).status == .working) { store.select(tab: .workspaceAgent) }
+                    .contextMenu { OpenInSideChatMenuItem(paneId: AppStore.agentPane(ws.id)) }
                 Rectangle().fill(Theme.line).frame(width: 1, height: 18).padding(.bottom, 9).padding(.horizontal, 4)
                 // Real Workspaces can have many tabs: they scroll rather than push the window wider.
                 ScrollView(.horizontal) {
@@ -18,6 +19,11 @@ struct TabStripView: View {
                             ProjectTab(orchestrator: o, plan: store.plan(for: o), selected: store.selectedTab == .project(o.id),
                                        onClose: { store.requestClose(o.id) }) {
                                 store.select(tab: .project(o.id))
+                            }
+                            .contextMenu {
+                                OpenInSideChatMenuItem(paneId: o.leadPaneId)
+                                Divider()
+                                Button("Close Tab") { store.requestClose(o.id) }
                             }
                         }
                         WindowDragArea().frame(minWidth: 8, maxWidth: .infinity, maxHeight: .infinity)

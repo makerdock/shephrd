@@ -33,6 +33,12 @@ import SwiftUI
 /// `--render-idea-cards <dir>` renders the idea checklist's cards (#90): the logo pick with 3 logos, in Overview and on the idea page, then exits.
 /// `--render-ideas-live <dir>` renders the real sidebar Ideas section and every idea's page from the live API (`SHEPHRD_URL`;
 /// GETs only), then exits. `--render-idea <id> <dir>` renders that one idea's page the same way.
+/// `--render-floating-shell <dir>` renders the floating shell (`RootView`) on demo fixtures: both panels open, the sidebar
+/// collapsed, and its hover-peek (`FloatingShellSnapshot`), then exits.
+/// `--render-needs-you-floating <dir>` renders the floating Needs-you bar (#177) on the Workspace agent tab and the
+/// Overview, expanded, collapsed to its pill, and beside the side chat (demo fixtures), then exits.
+/// `--render-shell-side-chat <dir>` renders the shell with the real side chat in four states (both open on the Workspace
+/// agent's chat, left collapsed, hover-peek, a Worker's chat) for #172, then exits.
 /// `--render-replies <dir>` renders the reply flow (Reply, the quote above the composer, the sent reply, a Needs-you reply) off screen, then exits.
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--render-call <dir>` renders the call screen (`CallView`) off screen along the scripted demo call, muted, ended and no-key, then exits.
@@ -44,6 +50,8 @@ import SwiftUI
 struct ShephrdApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var store: AppStore
+    /// The window shell's sidebar / side chat layout (`LayoutPrefs`), in the environment beside the store.
+    @State private var layout = LayoutPrefs()
     private let orbsOnly = ProcessInfo.processInfo.arguments.contains("--orbs")
     private let callDemo = ProcessInfo.processInfo.arguments.contains("--call-demo")
 
@@ -51,6 +59,7 @@ struct ShephrdApp: App {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--self-check") { SelfCheckRunner.runAndExit() }
         if let i = args.firstIndex(of: "--bench-chat"), i + 2 < args.count { ChatBench.runAndExit(workspaceId: args[i + 1], out: args[i + 2]) }
+        if let i = args.firstIndex(of: "--render-needs-you-floating"), i + 1 < args.count { FloatingShellSnapshot.renderNeedsYouAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-orbs"), i + 1 < args.count { OrbSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-rich"), i + 1 < args.count { RichSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-call"), i + 1 < args.count { CallSnapshot.renderAndExit(to: args[i + 1]) }
@@ -60,6 +69,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-replies"), i + 1 < args.count { ReplySnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-system-chips"), i + 1 < args.count { SystemChipSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-chat"), i + 2 < args.count { ChatSnapshot.renderAndExit(paneId: args[i + 1], to: args[i + 2]) }
+        if let i = args.firstIndex(of: "--render-side-chat"), i + 1 < args.count { SideChatSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace"), i + 2 < args.count {
             WorkspaceSnapshot.renderAndExit(workspaceId: args[i + 1], to: args[i + 2], demo: args.contains("--demo"))
         }
@@ -96,6 +106,8 @@ struct ShephrdApp: App {
             let pair = args.firstIndex(of: "--pair").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
             ServerSwitcherSnapshot.renderAndExit(to: args[i + 1], pair: pair)
         }
+        if let i = args.firstIndex(of: "--render-floating-shell"), i + 1 < args.count { FloatingShellSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-shell-side-chat"), i + 1 < args.count { FloatingShellSnapshot.renderSideChatAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-logo-sheet"), i + 2 < args.count {
             LogoSheetSnapshot.renderAndExit(sheet: args[i + 1], to: args[i + 2])
         }
@@ -124,6 +136,7 @@ struct ShephrdApp: App {
                     // A chat image's full-size viewer (ChatMediaViews.swift), over the whole window.
                     .overlay { ChatMediaViewerOverlay() }
                     .environment(store)
+                    .environment(layout)
                     .frame(minWidth: 1180, minHeight: 720)
                     .preferredColorScheme(.dark)
                     .onAppear {
@@ -156,6 +169,15 @@ struct ShephrdApp: App {
                     .disabled(store.closableSelectedTab == nil || store.tabClose != nil)
             }
             CommandGroup(after: .toolbar) {
+                // The floating shell (`LayoutPrefs`): ⌃⌘S is macOS's sidebar shortcut (⌘S stays Save's).
+                Button("Toggle Sidebar") { layout.toggleSidebar() }
+                    .keyboardShortcut("s", modifiers: [.control, .command])
+                Button("Toggle Side Chat") { layout.toggleSideChat() }
+                    .keyboardShortcut("\\", modifiers: .command)
+                // The pages' floating Needs-you bar (#177): collapses to its pill and back.
+                Button("Toggle Needs You") { layout.toggleNeedsYou() }
+                    .keyboardShortcut("n", modifiers: [.option, .command])
+                Divider()
                 Button("Jump to Workspace or Project…") { store.showPalette.toggle() }
                     .keyboardShortcut("k", modifiers: .command)
                 Button("Book Time with an Agent…") { store.showBooking = true }

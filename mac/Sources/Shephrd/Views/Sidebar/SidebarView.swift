@@ -9,13 +9,19 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Room for the traffic lights; drags the window.
-            WindowDragArea().frame(height: 52)
+            // Room for the traffic lights; drags the window. The sidebar is an inset panel (`RootView`), so the strip is
+            // `panelInset` shorter than the old 52 pt and everything under it stays where it was.
+            WindowDragArea().frame(height: 52 - Theme.panelInset)
                 // The logo mark, trailing the traffic lights; it ignores clicks so the strip still drags the window.
+                // Then the sidebar's toggle (⌃⌘S): hides it, or, in the hover-peek, keeps it open.
                 .overlay(alignment: .trailing) {
-                    ShephrdMark().fill(Theme.icon).frame(width: 16, height: 16)
-                        .padding(.trailing, 18).allowsHitTesting(false)
-                        .accessibilityLabel("Shephrd")
+                    HStack(spacing: 10) {
+                        ShephrdMark().fill(Theme.icon).frame(width: 16, height: 16)
+                            .allowsHitTesting(false)
+                            .accessibilityLabel("Shephrd")
+                        SidebarToggleButton()
+                    }
+                    .padding(.trailing, 10)
                 }
 
             // Which server the whole window shows (This Mac, or a paired remote box); `ServerSwitcher.swift`.
@@ -95,7 +101,7 @@ struct SidebarView: View {
             Spacer(minLength: 0)
             FleetSummary()
         }
-        .background(Theme.canvas)
+        // The floating panel (`floatingPanel()`) draws the fill; none here, so the sidebar reads as one panel.
         .sheet(isPresented: $showAddWorkspace) { AddWorkspaceSheet() }
     }
 }

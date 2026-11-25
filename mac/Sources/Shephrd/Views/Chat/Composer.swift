@@ -21,6 +21,14 @@ struct Composer: View {
     /// Set to take dropped images: each is uploaded to this Workspace (Store/Uploads.swift) and its stored path goes into
     /// the text on its own line, which is how the agent reads it and how the chat draws it inline.
     var uploadWorkspaceId: String? = nil
+    /// The side panel's composer (`ChatStyle.compact`): a smaller box and send button, the hint line only while uploading,
+    /// and the mention list as wide as the box.
+    var compact = false
+    /// Set (the side panel): keyboard focus comes only from this request turning true (it is set back to false once
+    /// taken) or a click into the box, never on appear by itself or from `AppStore.composerFocusToken`, so it can't take
+    /// focus from the main chat's composer. It also leaves `AppStore.composerFocused` (the main composer's mirror)
+    /// alone. Nil: the main composer, as it has always been.
+    var focusRequest: Binding<Bool>? = nil
 
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var renderingSnapshot
@@ -55,24 +63,35 @@ struct Composer: View {
                     mentionList.offset(y: -64).zIndex(1)
                 }
             }
-            Text(uploading > 0 ? "Uploading \(uploading == 1 ? "image" : "\(uploading) images")…" : hint)
-                .font(Theme.font(12)).foregroundStyle(Theme.textFaint).padding(.leading, 16)
+            if !compact || uploading > 0 {
+                Text(uploading > 0 ? "Uploading \(uploading == 1 ? "image" : "\(uploading) images")…" : hint)
+                    .font(Theme.font(compact ? 11.5 : 12)).foregroundStyle(Theme.textFaint).padding(.leading, compact ? 12 : 16)
+            }
         }
         .onAppear {
             usePrefill()
-            takeFocus()
+            if focusRequest == nil { takeFocus() } else { takeRequestedFocus() }
         }
         .onChange(of: prefill) { usePrefill() }
-        .onChange(of: store.composerFocusToken) { takeFocus() }
-        .onChange(of: focused) { store.composerFocused = focused }
-        .onDisappear { if focused { store.composerFocused = false } }
+        .onChange(of: store.composerFocusToken) { if focusRequest == nil { takeFocus() } }
+        .onChange(of: focusRequest?.wrappedValue) { takeRequestedFocus() }
+        .onChange(of: focused) { if focusRequest == nil { store.composerFocused = focused } }
+        .onDisappear { if focused && focusRequest == nil { store.composerFocused = false } }
+    }
+
+    /// The side panel's composer: take focus when asked (`focusRequest`), and mark the request done.
+    private func takeRequestedFocus() {
+        guard let focusRequest, focusRequest.wrappedValue else { return }
+        focusRequest.wrappedValue = false
+        takeFocus()
     }
 
     /// Take keyboard focus, unless something else is being typed into (`AppStore.isEditingElsewhere`). Waits for a
     /// closing sheet, popover or palette to finish its transition (0.15 s) and give up first responder.
     private func takeFocus() {
         guard !renderingSnapshot else { return }
-        let forced = store.composerFocusForced
+        // The side panel's composer is only ever asked by your own action (a pick, opening the panel).
+        let forced = focusRequest != nil || store.composerFocusForced
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             guard !disabled, !store.isEditingElsewhere(ignoringFirstResponder: forced) else { return }
             focused = true
@@ -102,10 +121,10 @@ struct Composer: View {
             }
             TextField("", text: $text, prompt: Text(target == nil ? placeholder : "Message \(target!.label)…").foregroundStyle(Theme.textFaint), axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(Theme.font(14.5))
+                .font(Theme.font(compact ? 13.5 : 14.5))
                 .foregroundStyle(Theme.textStrong)
                 // Grows with its content up to 8 lines, then scrolls inside.
-                .lineLimit(1...8)
+                .lineLimit(compact ? 1...6 : 1...8)
                 .focused($focused)
                 .disabled(disabled)
                 .onSubmit(submit)
@@ -129,22 +148,23 @@ struct Composer: View {
                 .help("Voice mode: the agent interviews you, one question at a time")
             }
             Button(action: submit) {
-                Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textStrong)
-                    .frame(width: 34, height: 34)
+                Image(systemName: "arrow.up").font(.system(size: compact ? 12 : 13, weight: .semibold)).foregroundStyle(Theme.textStrong)
+                    .frame(width: compact ? 28 : 34, height: compact ? 28 : 34)
                     .background(Circle().fill(Theme.page))
                     .overlay(Circle().strokeBorder(Theme.textStrong.opacity(0.85), lineWidth: 1.5))
             }
             .buttonStyle(.plain)
             .disabled(disabled)
             .opacity(disabled ? 0.4 : 1)
-            .keyboardShortcut(.return, modifiers: .command)
+            // One ⌘Return in the window: the main composer's (the side panel's sends with Return, `onSubmit`).
+            .keyboardShortcut(compact ? nil : KeyboardShortcut(.return, modifiers: .command))
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 9)
-        .padding(.vertical, 9)
+        .padding(.leading, compact ? 12 : 16)
+        .padding(.trailing, compact ? 7 : 9)
+        .padding(.vertical, compact ? 7 : 9)
         .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.raised.opacity(0.75)))
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.lineFaint))
-        .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
+        .shadow(color: .black.opacity(compact ? 0.25 : 0.35), radius: compact ? 8 : 12, y: compact ? 4 : 6)
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
         .overlay {
@@ -199,7 +219,8 @@ struct Composer: View {
             }
         }
         .padding(5)
-        .frame(width: 440)
+        .frame(width: compact ? nil : 440)
+        .frame(maxWidth: compact ? .infinity : nil)
         .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.raised))
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
         .shadow(color: .black.opacity(0.4), radius: 16, y: 8)

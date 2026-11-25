@@ -187,6 +187,8 @@ final class AppStore {
     var voice: VoiceSession?
     /// Which agent's chat a Project tab shows, when its tab has several (Lead by default).
     var chatPaneByOrchestrator: [String: String] = [:]
+    /// The right side chat panel's per-Workspace mount and focus token (`SideChat.swift`).
+    @ObservationIgnored let sideChat = SideChatState()
     /// The todo a Session was opened from (todo list), highlighted in its Todos, by Orchestrator id (`SessionOpen.swift`).
     var highlightedTodo: [String: String] = [:]
     /// Bumped to put keyboard focus in the visible composer (`requestComposerFocus`, `Navigation.swift`).

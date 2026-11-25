@@ -14,15 +14,21 @@ import SwiftUI
 /// The two columns are a `ChatDetailSplit` (the Workspace agent tab's split, `layout.overview.*`): the sidebar is
 /// resizable and can be hidden. In a narrow window it folds into the "Needs you N" button in the Updates header and
 /// opens over the updates from there. When nothing needs you it stays, with "All clear", so the page never reflows.
+///
+/// #177: the sidebar is the floating Needs-you bar (`NeedsYouDock`), as on the Workspace agent tab: an inset panel the
+/// updates reflow beside, collapsed (⌥⌘N, `LayoutPrefs.needsYouCollapsed`, shared with that tab) to the "Needs you N"
+/// pill in the Updates header. A page too narrow for both floats the expanded panel over the updates instead.
 struct OverviewView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var snapshot
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Optional: an off-screen render without the window's prefs shows the bar per `renderColumn` (else expanded).
+    @Environment(LayoutPrefs.self) private var layout: LayoutPrefs?
 
     /// The sidebar's width and visibility (`layout.overview.*`); the updates take the rest.
     private var detailPrefs = DetailColumnPrefs("overview")
     /// `--render-overview`: a fixed column (default width, shown, optionally open over the updates when narrow) in
-    /// place of the user's kept one.
+    /// place of the user's kept one. #177: only its `hidden` is read now, as the bar collapsed to its pill.
     var renderColumn: DetailColumn?
 
     /// The voice call open over the page, if any.
@@ -41,12 +47,13 @@ struct OverviewView: View {
 
     var body: some View {
         let column = renderColumn ?? detailPrefs.column
+        let collapsed = renderColumn.map { $0.hidden.wrappedValue } ?? layout?.needsYouCollapsed ?? false
         GeometryReader { geo in
             let total = geo.size.width
-            ChatDetailSplit(column: column, total: total) {
-                updates(store.allStandups, column: column, total: total)
-            } detail: {
-                OverviewNeedsYouSidebar(column: column, total: total)
+            NeedsYouDock(collapsed: collapsed, total: total) {
+                updates(store.allStandups, column: column, collapsed: collapsed, total: total)
+            } panel: {
+                OverviewNeedsYouSidebar()
             }
         }
         .background(Theme.surface)
@@ -63,9 +70,8 @@ struct OverviewView: View {
     }
 
     /// The updates column's width, for the masonry grid's column count.
-    private func mainWidth(column: DetailColumn, total: CGFloat) -> CGFloat {
-        guard !ChatDetailLayout.isNarrow(total: total), !column.hidden.wrappedValue else { return total }
-        return total - ChatDetailLayout.detailWidth(stored: column.width.wrappedValue, total: total) - 1
+    private func mainWidth(collapsed: Bool, total: CGFloat) -> CGFloat {
+        NeedsYouDockLayout.pageWidth(total: total, collapsed: collapsed)
     }
 
     // MARK: Calls
@@ -84,8 +90,8 @@ struct OverviewView: View {
 
     // MARK: Updates
 
-    @ViewBuilder private func updates(_ list: [Standup], column: DetailColumn, total: CGFloat) -> some View {
-        let inner = mainWidth(column: column, total: total) - Self.pagePadding * 2
+    @ViewBuilder private func updates(_ list: [Standup], column: DetailColumn, collapsed: Bool, total: CGFloat) -> some View {
+        let inner = mainWidth(collapsed: collapsed, total: total) - Self.pagePadding * 2
         let masonry = MasonryLayout(minColumnWidth: Self.standupMinWidth, maxColumns: Self.standupMaxColumns,
                                     spacing: Self.standupSpacing, rowSpacing: Self.standupSpacing)
         let content = VStack(alignment: .leading, spacing: 14) {
@@ -113,13 +119,13 @@ struct OverviewView: View {
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
         VStack(alignment: .leading, spacing: 0) {
-            updatesHeader(list, column: column, total: total)
+            updatesHeader(list, collapsed: collapsed)
             // ImageRenderer can't draw an NSScrollView: the snapshot draws the page whole.
             if snapshot { content } else { ScrollView { content }.scrollIndicators(.automatic) }
         }
     }
 
-    private func updatesHeader(_ list: [Standup], column: DetailColumn, total: CGFloat) -> some View {
+    private func updatesHeader(_ list: [Standup], collapsed: Bool) -> some View {
         HStack(spacing: 8) {
             Text("Updates").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
             Text(list.count == 1 ? "1 project" : "\(list.count) projects").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
@@ -130,8 +136,9 @@ struct OverviewView: View {
                     .frame(width: 22, height: 22).contentShape(Rectangle())
             }
             .buttonStyle(.plain).help("Refresh the updates").accessibilityLabel("Refresh the updates")
-            OverviewNeedsYouToggle(column: column, total: total)
+            OverviewNeedsYouToggle(collapsed: collapsed)
         }
+        .frame(minHeight: 26)
         .padding(.horizontal, Self.pagePadding)
         .padding(.top, 22)
         .padding(.bottom, 14)
@@ -140,54 +147,39 @@ struct OverviewView: View {
 
 /// The Updates header's sidebar button. While the sidebar shows, a quiet `sidebar.right` that hides it; while it
 /// doesn't (hidden, or a narrow window), "Needs you N" in amber, which opens it (over the updates when narrow).
+///
+/// #177: the collapsed bar's pill (`NeedsYouPill`); nothing while the bar is expanded (its own header collapses it).
 struct OverviewNeedsYouToggle: View {
     @Environment(AppStore.self) private var store
-    var column: DetailColumn
-    var total: CGFloat
+    var collapsed: Bool
 
     var body: some View {
-        let shown = column.isShown(total: total)
-        let count = store.overviewNeedsYou.count
-        Button { column.toggle(total: total) } label: {
-            if shown {
-                Image(systemName: "sidebar.right").font(.system(size: 13))
-            } else {
-                HStack(spacing: 6) {
-                    Image(systemName: "tray").font(.system(size: 11.5))
-                    Text("Needs you")
-                    if count > 0 {
-                        Text("\(count)").font(Theme.font(11, .bold)).monospacedDigit().foregroundStyle(Theme.page)
-                            .padding(.horizontal, 5).frame(minWidth: 17, minHeight: 17)
-                            .background(Capsule().fill(Theme.warning))
-                    }
-                }
-            }
+        if collapsed {
+            NeedsYouPill(count: store.overviewNeedsYou.count)
+                .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))
         }
-        .buttonStyle(QuietButtonStyle(fill: shown ? Theme.ink3 : (count > 0 ? Theme.warning.opacity(0.14) : Theme.ink2),
-                                      foreground: Theme.textStrong, size: 12.5,
-                                      horizontal: shown ? 9 : 8, vertical: shown ? 6 : 4))
-        .help(shown ? "Hide Needs you" : "Show Needs you")
-        .accessibilityLabel(shown ? "Hide Needs you" : "Show Needs you, \(count) waiting")
     }
 }
 
 /// The Overview's right sidebar: "Needs you N", then each Workspace with something waiting, newest first, as its
 /// `OverviewProjectHeader` over its paged `NeedsYouView` (every button as in the Workspace agent tab: options, reply,
 /// merge, dismiss, ↑/↓). Scrolls on its own. With nothing waiting, `OverviewAllClear` holds the column.
+/// #177: the floating Needs-you bar's content; its title row (`NeedsYouBarHeader`) carries the collapse button.
 struct OverviewNeedsYouSidebar: View {
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var snapshot
-    var column: DetailColumn
-    var total: CGFloat
 
     var body: some View {
         let groups = store.overviewNeedsYouGroups
         let ideaCards = store.ideaCards.count
-        let waiting = groups.reduce(0) { $0 + $1.count } + ideaCards
+        let systemCards = store.systemCards.count
+        let waiting = groups.reduce(0) { $0 + $1.count } + ideaCards + systemCards
         let content = VStack(alignment: .leading, spacing: 22) {
-            if groups.isEmpty && ideaCards == 0 {
+            if groups.isEmpty && ideaCards == 0 && systemCards == 0 {
                 OverviewAllClear().padding(.top, 60)
             } else {
+                // The load guard's cards (#181): this Mac, not a Workspace, so a group of their own, first.
+                SystemNeedsYouGroup()
                 // The idea checklist's cards (#90), as one more group: they belong to no Workspace.
                 IdeaNeedsYouGroup()
                 ForEach(groups) { g in
@@ -198,31 +190,19 @@ struct OverviewNeedsYouSidebar: View {
                 }
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.bottom, 24)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text("Needs you").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-                if waiting > 0 { AttentionBadge(count: waiting) }
-                Spacer()
-                // Open over the updates in a narrow window: the Updates header's button is under this column.
-                if ChatDetailLayout.isNarrow(total: total) {
-                    Button { column.toggle(total: total) } label: {
-                        Image(systemName: "xmark").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon)
-                            .frame(width: 22, height: 22).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).help("Close Needs you").accessibilityLabel("Close Needs you")
-                }
-            }
-            .frame(height: 22)
-            .padding(.horizontal, 18)
-            .padding(.top, 22)
-            .padding(.bottom, 14)
+            // Open over the updates in a narrow window: the Updates header's button is under this column.
+            // (#177: the collapse button in the title row closes it, wide or narrow.)
+            NeedsYouBarHeader(count: waiting)
+                .padding(.horizontal, 14)
+                .padding(.top, 16)
+                .padding(.bottom, 12)
             if snapshot { content } else { ScrollView { content }.scrollIndicators(.automatic) }
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Theme.canvas)
     }
 }
 

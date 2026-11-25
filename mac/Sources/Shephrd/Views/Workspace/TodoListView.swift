@@ -203,6 +203,7 @@ struct TodoList: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("todoList")
         let all = entries
         let active = all.filter { $0.archivedAt == nil }
         let open = active.filter { !$0.isDone }
@@ -338,6 +339,7 @@ struct ListItemRow: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("todoRow")
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Button(action: toggle) {
@@ -435,7 +437,8 @@ struct ListItemRow: View {
                 .help("Archive")
             }
             switch entry {
-            case .live:
+            case .live(let o):
+                if hovering && !snapshot { OpenInSideChatButton(paneId: o.leadPaneId) }
                 Image(systemName: "bubble.left").font(.system(size: 12)).foregroundStyle(Theme.icon)
             case .closed(let c):
                 if entry.archivedAt == nil && (hovering || snapshot) {
@@ -449,7 +452,10 @@ struct ListItemRow: View {
     }
 
     @ViewBuilder private var menu: some View {
-        if case .live(let o) = entry { Button("Open chat") { store.openSession(o.id) } }
+        if case .live(let o) = entry {
+            Button("Open chat") { store.openSession(o.id) }
+            OpenInSideChatMenuItem(paneId: o.leadPaneId)
+        }
         if case .closed(let c) = entry {
             Button("Show transcript") { store.openClosed(c) }
             Button("Reopen") { reopen(c) }
@@ -556,6 +562,7 @@ struct SubTodoRow: View {
         .padding(.vertical, 5)
         .contentShape(Rectangle())
         .onTapGesture { open?() }
+        .contextMenu { if let pane = todo.paneId { OpenInSideChatMenuItem(paneId: pane) } }
         .help(todo.detail ?? todo.title)
     }
 }
@@ -577,5 +584,6 @@ struct WorkerRow: View {
         .padding(.vertical, 4)
         .contentShape(Rectangle())
         .onTapGesture { open?() }
+        .contextMenu { OpenInSideChatMenuItem(paneId: worker.paneId) }
     }
 }
