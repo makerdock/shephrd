@@ -3,9 +3,15 @@ import SwiftUI
 /// The sidebar's "Ideas" section, right below Overview: a one-line quick-add field ("Jot an idea…": Enter saves a note
 /// idea, #96), one row per idea (name, checklist progress 0/4 … 4/4 as a small ring; a note shows a note glyph and no
 /// ring), graduated ones dimmed with "→ Workspace", and a "New idea" row that opens `NewIdeaSheet` (create and start now).
+/// Archived ideas (graduated, 5 days quiet, or archived by hand) are left out: a quiet "N archived" footer shows them
+/// below, dimmed. Each row's context menu archives or unarchives it.
 struct IdeasSection: View {
     @Environment(AppStore.self) private var store
     @State private var showNewIdea = false
+    /// The "N archived" footer is open (`--render-sidebar-ideas-archived` starts it open).
+    @State private var showArchived: Bool
+
+    init(showArchived: Bool = false) { _showArchived = State(initialValue: showArchived) }
 
     var body: some View {
         let ideas = store.sidebarIdeas
@@ -24,11 +30,36 @@ struct IdeasSection: View {
                 }
                 .buttonStyle(RowButtonStyle())
                 .help("Describe a product idea: Shephrd makes its folder and a planning agent shapes it")
+                archivedFooter
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 12)
         }
         .sheet(isPresented: $showNewIdea) { NewIdeaSheet() }
+    }
+
+    /// "N archived" (a disclosure): the archived ideas, dimmed, each still opens and unarchives from its menu.
+    @ViewBuilder private var archivedFooter: some View {
+        let archived = store.archivedIdeas
+        if !archived.isEmpty {
+            Button { showArchived.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                        .rotationEffect(.degrees(showArchived ? 90 : 0))
+                    Text("\(archived.count) archived").font(Theme.font(12))
+                    Spacer()
+                }
+                .foregroundStyle(Theme.textFaint)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showArchived ? "Hide \(archived.count) archived ideas" : "Show \(archived.count) archived ideas")
+            .help("Ideas that graduated or had no activity for 5 days. Nothing is deleted; ⌘K finds them too.")
+            if showArchived {
+                ForEach(archived) { idea in IdeaRow(idea: idea) }
+            }
+        }
     }
 }
 
@@ -77,6 +108,7 @@ struct IdeaRow: View {
 
     var body: some View {
         let graduated = idea.graduatedTo != nil
+        let dimmed = graduated || idea.isArchived
         Button { store.openIdea(idea.id) } label: {
             HStack(spacing: 10) {
                 if idea.isNote {
@@ -86,7 +118,9 @@ struct IdeaRow: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(idea.name).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
-                    if idea.isNote {
+                    if let label = idea.archiveLabel {
+                        Text(label).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
+                    } else if idea.isNote {
                         Text(idea.pitch.isEmpty ? "Note" : idea.pitch).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
                     } else if graduated {
                         Text("→ Workspace").font(Theme.font(12)).foregroundStyle(Theme.text)
@@ -102,10 +136,27 @@ struct IdeaRow: View {
                 }
             }
             .padding(8)
-            .opacity(graduated ? 0.55 : 1)
+            .opacity(dimmed ? 0.55 : 1)
         }
         .buttonStyle(RowButtonStyle(selected: store.selectedIdeaId == idea.id))
         .help(idea.pitch)
+        .contextMenu { IdeaArchiveButton(idea: idea) }
+    }
+}
+
+/// "Archive" / "Unarchive" for one idea (its sidebar row's menu and its page's header). Archiving hides it and stops
+/// its idle agents; its folder and files are never touched.
+struct IdeaArchiveButton: View {
+    @Environment(AppStore.self) private var store
+    var idea: Idea
+
+    var body: some View {
+        Button(idea.isArchived ? "Unarchive" : "Archive", systemImage: idea.isArchived ? "tray.and.arrow.up" : "archivebox") {
+            Task {
+                if let problem = await store.setIdeaArchived(idea, !idea.isArchived) { store.toast = problem }
+            }
+        }
+        .help(idea.isArchived ? "Back in the Ideas list for at least 5 days" : "Hide it from the Ideas list. Nothing is deleted; idle agents stop.")
     }
 }
 

@@ -129,6 +129,16 @@ struct IdeaTitleBlock: View {
                     .disabled(g.workspaceId == nil)
                     .help(g.root)
                 }
+                if let detail = idea.archiveDetail {
+                    Text("·").foregroundStyle(Theme.textFaint)
+                    Text(detail).font(Theme.font(12, .medium)).foregroundStyle(Theme.textFaint)
+                }
+                Text("·").foregroundStyle(Theme.textFaint)
+                IdeaArchiveButton(idea: idea)
+                    .labelStyle(.titleOnly)
+                    .buttonStyle(.plain)
+                    .font(Theme.font(12, .medium))
+                    .foregroundStyle(Theme.text)
             }
         }
     }

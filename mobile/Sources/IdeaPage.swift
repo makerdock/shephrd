@@ -49,6 +49,15 @@ struct IdeaPage: View {
         .navigationTitle(store.idea(ideaId)?.name ?? "Idea")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            if let idea = store.idea(ideaId) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu("More", systemImage: "ellipsis.circle") {
+                        IdeaArchiveButton(idea: idea)
+                    }
+                }
+            }
+        }
         .navigationDestination(item: $file) { f in IdeaFileView(link: f) }
         // The chat in a sheet: it gets the keyboard's own avoidance there (the pager's pages don't, ProjectsView.swift).
         .sheet(isPresented: $chatting) {

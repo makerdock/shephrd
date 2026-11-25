@@ -35,7 +35,9 @@ struct IdeasEntryRow: View {
         .accessibilityLabel("Ideas, \(Self.subtitle(list))")
     }
 
-    static func subtitle(_ list: [Idea]) -> String {
+    static func subtitle(_ all: [Idea]) -> String {
+        // Archived ideas are out of the list (its "N archived" footer has them).
+        let list = all.filter { !$0.isArchived }
         guard !list.isEmpty else { return "Start one from a description" }
         let ready = list.filter { $0.done == 4 }.count
         let graduated = list.filter { $0.graduatedTo != nil }.count
@@ -46,20 +48,26 @@ struct IdeasEntryRow: View {
     }
 }
 
-/// Every idea, newest change first, with its progress. Pull to refresh; "+" starts one.
+/// Every idea, newest change first, with its progress. Pull to refresh; "+" starts one. Archived ideas (graduated, 5
+/// days quiet, or archived by hand) are left out; an "N archived" footer shows them. Long-press a row to archive or
+/// unarchive it.
 struct IdeasList: View {
     @Environment(MobileStore.self) private var store
     @State private var creating = false
+    @State private var showArchived = false
+    @State private var archiveError: String?
     /// A just-made idea: its page is pushed once the sheet has gone.
     @State private var created: String?
     @State private var opened: IdeaLink?
 
     var body: some View {
-        let list = (store.ideas ?? []).sorted { $0.updatedAt > $1.updatedAt }
+        let all = (store.ideas ?? []).sorted { $0.updatedAt > $1.updatedAt }
+        let list = all.filter { !$0.isArchived }
+        let archived = Idea.archivedOnly(all)
         Group {
             if store.ideas == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if list.isEmpty {
+            } else if all.isEmpty {
                 ContentUnavailableView {
                     Label("No ideas yet", systemImage: "lightbulb")
                 } description: {
@@ -73,16 +81,32 @@ struct IdeasList: View {
                     IdeaQuickAddField()
                         .padding(.horizontal, Theme.Space.margin)
                         .padding(.top, Theme.Space.s)
-                    LazyVStack(spacing: 0) {
-                        ForEach(list) { idea in
-                            NavigationLink(value: OverviewRoute.idea(idea.id)) { IdeaRow(idea: idea) }
-                                .buttonStyle(.plain)
-                            if idea.id != list.last?.id { Rectangle().fill(Theme.line).frame(height: Theme.hairline).padding(.leading, Theme.Space.l) }
+                    if !list.isEmpty { rows(list) }
+                    if let archiveError {
+                        Text(archiveError).font(.footnote).foregroundStyle(Theme.destructive)
+                            .padding(.horizontal, Theme.Space.margin)
+                    }
+                    if !archived.isEmpty {
+                        Button {
+                            withAnimation(.snappy) { showArchived.toggle() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text("\(archived.count) archived")
+                                Image(systemName: "chevron.down").rotationEffect(.degrees(showArchived ? 0 : -90))
+                                    .accessibilityHidden(true)
+                            }
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Theme.text2)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, Theme.Space.s)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(showArchived ? "Hide \(archived.count) archived ideas" : "Show \(archived.count) archived ideas")
+                        if showArchived {
+                            rows(archived).opacity(0.75)
                         }
                     }
-                    .card()
-                    .padding(.horizontal, Theme.Space.margin)
-                    .padding(.vertical, Theme.Space.s)
                 }
             }
         }
@@ -104,6 +128,36 @@ struct IdeasList: View {
             NewIdeaSheet { idea in created = idea.id }
         }
         .navigationDestination(item: $opened) { link in IdeaPage(ideaId: link.id) }
+    }
+
+    private func rows(_ ideas: [Idea]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(ideas) { idea in
+                NavigationLink(value: OverviewRoute.idea(idea.id)) { IdeaRow(idea: idea) }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        IdeaArchiveButton(idea: idea) { archiveError = $0 }
+                    }
+                if idea.id != ideas.last?.id { Rectangle().fill(Theme.line).frame(height: Theme.hairline).padding(.leading, Theme.Space.l) }
+            }
+        }
+        .card()
+        .padding(.horizontal, Theme.Space.margin)
+        .padding(.vertical, Theme.Space.s)
+    }
+}
+
+/// "Archive" / "Unarchive" for one idea (a row's long-press, the idea page's ⋯ menu). Archiving only hides it on the
+/// Mac's list and stops its idle agents; its folder and files are never touched. `failed` gets the error, or nil.
+struct IdeaArchiveButton: View {
+    @Environment(MobileStore.self) private var store
+    let idea: Idea
+    var failed: (String?) -> Void = { _ in }
+
+    var body: some View {
+        Button(idea.isArchived ? "Unarchive" : "Archive", systemImage: idea.isArchived ? "tray.and.arrow.up" : "archivebox") {
+            Task { failed(await store.setIdeaArchived(idea.id, !idea.isArchived)) }
+        }
     }
 }
 
@@ -168,11 +222,19 @@ struct IdeaRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(idea.name).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                    if idea.graduatedTo != nil {
+                    if idea.isArchived {
+                        Text("Archived").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text2)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Theme.text2.opacity(0.15), in: Capsule())
+                    } else if idea.graduatedTo != nil {
                         Text("Graduated").font(.caption2.weight(.semibold)).foregroundStyle(Theme.done)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(Theme.done.opacity(0.15), in: Capsule())
                     }
+                }
+                // The tag says Archived; this line says why (graduated, or quiet for 5 days).
+                if let why = idea.archiveLabel, idea.archived?.reason == .stale || idea.archived?.reason == .graduated {
+                    Text(why).font(.caption).foregroundStyle(Theme.text2).lineLimit(1)
                 }
                 if !idea.pitch.isEmpty {
                     Text(idea.pitch).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2).multilineTextAlignment(.leading)

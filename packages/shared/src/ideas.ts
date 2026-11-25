@@ -109,6 +109,39 @@ export interface Idea {
   createdAt: string;
   /** ISO 8601: the newest change to IDEA.md, its outputs or its stored state. */
   updatedAt: string;
+  /**
+   * ISO 8601: the idea's last activity, which the stale rule measures from (never its creation time): the newest of
+   * its IDEA.md change, a file its items point at, its last agent turn (any of its agents' transcript write or status
+   * change), and for a note idea the note's last edit. Absent from older servers.
+   */
+  lastActivityAt?: string;
+  /**
+   * Set while the idea is archived: hidden from the Ideas list (the apps' "N archived" footer and ⌘K still show it),
+   * never deleted; its folder and files stay exactly as they are. Absent or null: not archived.
+   */
+  archived?: IdeaArchive | null;
+  /** ISO 8601: when it was last unarchived. The sweep leaves it alone for 5 days from then. */
+  unarchivedAt?: string | null;
+}
+
+/**
+ * Why an idea was archived: `graduated` (it became a Workspace), `stale` (no activity for 5 days),
+ * `manual` (you archived it).
+ */
+export type IdeaArchiveReason = 'graduated' | 'stale' | 'manual';
+
+export interface IdeaArchive {
+  /** ISO 8601. */
+  at: string;
+  reason: IdeaArchiveReason;
+}
+
+/**
+ * `POST /api/ideas/:id/archive` `{archived}` → `Idea`: archive it (`true`; its idle agents are stopped, busy ones left
+ * running) or bring it back (`false`; `unarchivedAt` is set, so the sweep leaves it for another 5 days). Archiving never touches the folder.
+ */
+export interface ArchiveIdeaRequest {
+  archived: boolean;
 }
 
 /**

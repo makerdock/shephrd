@@ -20,6 +20,7 @@ import { stats } from './transcripts/stats.ts';
 import { ideaAgentPanes } from './herdr/model.ts';
 import { ideasHome } from './ideas/home.ts';
 import { ideasRouter } from './ideas/routes.ts';
+import { IdeaArchiver, fleetArchiveDeps, liveIdeaActivity } from './ideas/archive.ts';
 import { warmCheapModel } from './workspace-agent/cheap-model.ts';
 
 const fleet = new Fleet();
@@ -41,8 +42,12 @@ app.use(localOnly);
 const api = apiRouter(fleet);
 // Ideas (ideas/): the ideas folder's IDEA.md ideas and their planning agents. On the same router, so the LAN allowlist
 // and the body parsers and redaction above apply; a change on disk or in the store goes out as the SSE `ideas` event.
-api.use(ideasRouter(fleet));
+// The archive sweep (ideas/archive.ts): graduated and 5-day-stale ideas are hidden (never deleted), on start and hourly.
+const ideaArchiver = new IdeaArchiver(fleetArchiveDeps(fleet));
+api.use(ideasRouter(fleet, { archiver: ideaArchiver }));
 ideasHome.agentPanes = () => (fleet.snapshot ? ideaAgentPanes(fleet.snapshot) : new Map());
+ideasHome.agentActivity = () => liveIdeaActivity(fleet);
+ideaArchiver.start();
 ideasHome.on('ideas', (ideas) => fleet.emit('event', { type: 'ideas', ideas }));
 ideasHome.start();
 // Every store has created its tables by now (on import). Redact secrets written before redaction existed, once.

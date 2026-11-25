@@ -1,4 +1,4 @@
-import type { Idea, IdeaBrandOption, IdeaEstimate, IdeaItemId, IdeaProgress } from '@shephrd/shared';
+import type { Idea, IdeaArchiveReason, IdeaBrandOption, IdeaEstimate, IdeaItemId, IdeaProgress } from '@shephrd/shared';
 import { db, parseJson } from '../store/db.ts';
 
 /**
@@ -146,4 +146,74 @@ export function updateIdeaNote(id: string, patch: { title: string; note: string 
 /** True when a note was there to delete. */
 export function deleteIdeaNote(id: string): boolean {
   return Number(dropNote.run(id).changes) > 0;
+}
+
+/**
+ * Archived ideas (archive.ts): one row per idea id (a folder name or a note's id), kept apart from `ideas` so archiving
+ * never bumps an idea's `updatedAt` and works for notes too. Archiving only sets `archived_at`: the idea's folder and
+ * every file in it stay exactly as they are. `last_agent_at` remembers the idea's last agent turn after its pane is gone.
+ */
+db.exec(`
+  CREATE TABLE IF NOT EXISTS idea_archive (
+    id TEXT PRIMARY KEY,
+    archived_at INTEGER,
+    reason TEXT,
+    unarchived_at INTEGER,
+    last_agent_at INTEGER
+  );
+`);
+
+export interface IdeaArchiveRow {
+  id: string;
+  /** ms; null while not archived. */
+  archivedAt: number | null;
+  reason: IdeaArchiveReason | null;
+  /** ms; when it was last unarchived. */
+  unarchivedAt: number | null;
+  /** ms; the newest agent turn seen for it (a transcript write or status change of any of its agents). */
+  lastAgentAt: number | null;
+}
+
+type ArchiveRow = { id: string; archived_at: number | null; reason: string | null; unarchived_at: number | null; last_agent_at: number | null };
+const REASONS = new Set<string>(['graduated', 'stale', 'manual']);
+const archiveOf = (r: ArchiveRow): IdeaArchiveRow => ({
+  id: r.id,
+  archivedAt: r.archived_at ?? null,
+  reason: r.reason && REASONS.has(r.reason) ? (r.reason as IdeaArchiveReason) : null,
+  unarchivedAt: r.unarchived_at ?? null,
+  lastAgentAt: r.last_agent_at ?? null,
+});
+const archiveById = db.prepare(`SELECT * FROM idea_archive WHERE id = ?`);
+const allArchive = db.prepare(`SELECT * FROM idea_archive`);
+const ensureArchive = db.prepare(`INSERT INTO idea_archive (id) VALUES (?) ON CONFLICT (id) DO NOTHING`);
+const setArchived = db.prepare(`UPDATE idea_archive SET archived_at = ?, reason = ? WHERE id = ?`);
+const setUnarchived = db.prepare(`UPDATE idea_archive SET archived_at = NULL, reason = NULL, unarchived_at = ? WHERE id = ?`);
+const bumpAgent = db.prepare(`UPDATE idea_archive SET last_agent_at = ? WHERE id = ? AND (last_agent_at IS NULL OR last_agent_at < ?)`);
+
+export function getIdeaArchive(id: string): IdeaArchiveRow | null {
+  const row = archiveById.get(id) as ArchiveRow | undefined;
+  return row ? archiveOf(row) : null;
+}
+
+export function allIdeaArchive(): Map<string, IdeaArchiveRow> {
+  return new Map((allArchive.all() as unknown as ArchiveRow[]).map((r) => [r.id, archiveOf(r)]));
+}
+
+export function markIdeaArchived(id: string, reason: IdeaArchiveReason, now = Date.now()): IdeaArchiveRow {
+  ensureArchive.run(id);
+  setArchived.run(now, reason, id);
+  return getIdeaArchive(id)!;
+}
+
+export function markIdeaUnarchived(id: string, now = Date.now()): IdeaArchiveRow {
+  ensureArchive.run(id);
+  setUnarchived.run(now, id);
+  return getIdeaArchive(id)!;
+}
+
+/** Remember an agent turn at `at` (ms) for the idea; only ever moves forward. True when it moved. */
+export function recordIdeaAgentTurn(id: string, at: number): boolean {
+  if (!(at > 0)) return false;
+  ensureArchive.run(id);
+  return Number(bumpAgent.run(at, id, at).changes) > 0;
 }
