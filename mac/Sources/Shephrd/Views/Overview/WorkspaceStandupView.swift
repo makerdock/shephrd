@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The Workspace tab's "Standup" quick action: that Workspace's project standup in a popover under the header button
-/// (also opened by ⌘K "Standup: <workspace>" and the sidebar row's context menu, `AppStore.openStandup`). The card is
+/// (also opened by the sidebar row's context menu, `AppStore.openStandup`). The card is
 /// the Overview's own `ProjectStandupCard`; around it, when it was written and a Refresh (`GET /standups?workspaceId=`).
 struct WorkspaceStandupPopover: View {
     @Environment(AppStore.self) private var store

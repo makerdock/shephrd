@@ -53,7 +53,7 @@ extension AppStore {
         }
     }
 
-    /// The Standup quick action from anywhere (⌘K, the sidebar row's context menu): that Workspace's agent tab, with its
+    /// The Standup quick action from anywhere (the header button, the sidebar row's context menu): that Workspace's agent tab, with its
     /// Standup popover open under the header button.
     func openStandup(_ workspaceId: String) {
         guard workspaces.contains(where: { $0.id == workspaceId }) else { return }
