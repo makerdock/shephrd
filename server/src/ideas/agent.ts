@@ -10,6 +10,7 @@ import { freeAgentName } from '../tabs/new-tab.ts';
 import { answerStartupPrompts, startWhenShellReady, startupAnswer } from '../workspace-agent/sessions.ts';
 import { attachmentPaths } from '../uploads/uploads.ts';
 import { createIdea, readNewIdea } from './create.ts';
+import { aiNamer } from './naming.ts';
 import { IDEA_ITEMS } from './idea-md.ts';
 import { IdeaError, ideaRoot, ideasDirSetting, ideasHome, isInside } from './home.ts';
 import { updateStoredIdea } from './store.ts';
@@ -259,7 +260,8 @@ export async function newIdea(fleet: Pick<Fleet, 'sync'>, body: unknown): Promis
     dir = ideasHome.dir();
     if (!dir) throw new IdeaError(500, 'Could not create the ideas folder');
   }
-  const made = await createIdea(dir, req, attachments);
+  // No name given: one AI call names it (about 5 s at most, else the description's first words).
+  const made = await createIdea(dir, req, attachments, Date.now(), aiNamer());
   let agentError: string | null = null;
   try {
     await startIdeaChecklist(fleet, made.id, { description: made.description });

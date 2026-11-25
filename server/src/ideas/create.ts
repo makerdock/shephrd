@@ -4,6 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { newIdeaMd } from './idea-md.ts';
 import { IdeaError, isInside } from './home.ts';
+import { heuristicName, heuristicNamer, type IdeaNamer } from './naming.ts';
 import { getStoredIdea, updateStoredIdea } from './store.ts';
 
 /**
@@ -56,14 +57,20 @@ export function freeSlug(dir: string, base: string, taken: (p: string) => boolea
   throw new IdeaError(409, 'Too many ideas with that name');
 }
 
-/** A name from the description: its first line, without Markdown marks, cut at a sentence end, up to 8 words. */
+/**
+ * A name from the description without a model: its first line, without Markdown marks, cut at a sentence end, minus
+ * the filler in front ("I want to build a"), up to 6 words (`naming.ts` `heuristicName`).
+ */
 export function nameFromDescription(description: string): string {
-  const first = description.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
-  const plain = first.replace(/^#+\s*/, '').replace(/[*_`>#[\]]/g, '').trim();
-  const sentence = plain.split(/(?<=[.!?])\s|\s[—–-]\s|:\s/)[0] ?? plain;
-  const words = sentence.replace(/[.!?]+$/, '').split(/\s+/).filter(Boolean);
-  const name = words.slice(0, 8).join(' ');
-  return name ? name[0]!.toUpperCase() + name.slice(1) : 'New idea';
+  return heuristicName(description);
+}
+
+/** The slug for a name: the namer's slug hint when it spells the same name (`fern-friend` for "Fern Friend"), else the name's. */
+export function slugForName(name: string, hint: string | null = null): string {
+  const own = slugify(name);
+  if (!hint) return own;
+  const h = slugify(hint);
+  return h !== 'idea' && h.replace(/-/g, '') === own.replace(/-/g, '') ? h : own;
 }
 
 /** The description's first paragraph, on one line, at most 600 characters. */
@@ -102,11 +109,20 @@ export interface CreatedIdea {
 /**
  * Make the idea's folder in `dir` (the ideas folder's real path). `pitch` overrides the one taken from the description
  * (a note idea's note, `notes.ts`). `attachments` are already-checked real paths of
- * uploads (`attachmentPaths`). Throws `IdeaError`; a half-made folder is removed.
+ * uploads (`attachmentPaths`). A name the request gives is kept as it is; without one, `namer` names the idea from the
+ * description (`newIdea` passes the AI namer, `naming.ts`; the default is the heuristic) and the folder, IDEA.md and
+ * the agent's tab all use that name. Throws `IdeaError`; a half-made folder is removed.
  */
-export async function createIdea(dir: string, req: { description: string; name: string | null; pitch?: string | null }, attachments: readonly string[] = [], now = Date.now()): Promise<CreatedIdea> {
-  const name = req.name ?? nameFromDescription(req.description);
-  const base = slugify(name);
+export async function createIdea(
+  dir: string,
+  req: { description: string; name: string | null; pitch?: string | null },
+  attachments: readonly string[] = [],
+  now = Date.now(),
+  namer: IdeaNamer = heuristicNamer,
+): Promise<CreatedIdea> {
+  const named = req.name ? { name: req.name, slug: null } : await namer(req.description);
+  const name = named.name;
+  const base = slugForName(name, named.slug);
   let id = '';
   let root = '';
   // A folder that appeared between the free-name check and mkdir: take the next name.
