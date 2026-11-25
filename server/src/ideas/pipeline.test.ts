@@ -15,7 +15,7 @@ import { ideasRouter } from './routes.ts';
 import { newIdeaMd } from './idea-md.ts';
 import { IDEAS_ATTENTION_SCOPE, IdeaPipeline, commitIdeaFiles, galleryHtml, isPng, type PipelineDeps } from './pipeline.ts';
 import { brandPrompt, mockupsPrompt, parseScreens } from './prompts.ts';
-import { getStoredIdea } from './store.ts';
+import { getStoredIdea, updateStoredIdea } from './store.ts';
 import { StuckPrompts } from '../prompts/stuck.ts';
 
 // ---- A fake world: temp ideas folder, fake agents, no herdr, no Codex, no real images ----------
@@ -508,7 +508,7 @@ describe('idea pipeline: an agent stuck on a terminal prompt', () => {
     const stuck = new StuckPrompts({ read: async (p) => screens.get(p) ?? '', keys: async () => {}, text: async () => {}, now: Date.now, sleep: async () => {} });
     const deps = w.deps();
     deps.stuck = {
-      observe: (pane, agent) => stuck.observe(pane, agent),
+      observe: (pane, agent, opts) => stuck.observe(pane, agent, opts),
       forget: (pane) => stuck.forget(pane),
       startup: async (_root, pane) => ownStartup.has(pane),
     };
@@ -564,5 +564,64 @@ describe('idea pipeline: an agent stuck on a terminal prompt', () => {
     const card = w.cards().find((c) => c.id.startsWith('stuck:'))!;
     assert.equal(card.screenPrompt?.question, 'Trust this folder so Claude Code can work in it?');
     assert.equal(card.screenPrompt?.destructive, true);
+  });
+
+  const fixture = (name: string) => readFileSync(new URL(`../prompts/fixtures/screens/${name}`, import.meta.url), 'utf8');
+  const CODEX_AT_REST = '  >_ OpenAI Codex (v0.160.0)\n     ~/Documents/code/expeiremnts/x\n\n› Ask Codex to do anything\n  ? for shortcuts\n';
+
+  it("regression: a brand Codex job herdr reports `idle` on its hook review is read, answered, or carded as \"Needs you\"", async () => {
+    // What left adhd-cooking-assist's "Logo & branding" at "Working": Codex sat on "Hooks need review" and herdr
+    // called it idle, so the pipeline (which read only `blocked` panes) never looked at it.
+    const { w, screens, ownStartup } = stuckWorld();
+    updateStoredIdea(w.id, { items: { brand: { status: 'working', paneId: 'cx-brand', startedAt: Date.now(), gate: null } } });
+    w.status.set('cx-brand', 'idle');
+    screens.set('cx-brand', fixture('codex-hooks.txt'));
+    // Its own pane: the startup answer takes it ("Continue without trusting"), no card.
+    ownStartup.add('cx-brand');
+    await w.pipeline.tick();
+    assert.equal(w.idea().needsYou, null);
+    // Not one it can answer: a card, and the brand item says "Needs you", not "Working".
+    ownStartup.clear();
+    await w.pipeline.tick();
+    assert.equal(w.idea().needsYou?.paneId, 'cx-brand');
+    assert.equal(w.item('brand').status, 'working');
+    assert.equal(w.item('brand').needsYou, true);
+    const card = w.cards().find((c) => c.id.startsWith(`stuck:${w.id}:`))!;
+    assert.equal(card.screenPrompt?.agent, 'Logo & branding agent · Pocket Coach');
+    assert.deepEqual(card.options.map((o) => o.label), ['Review hooks', 'Trust all and continue', "Continue without trusting (hooks won't run)"]);
+    // Answered: Codex at rest (or at work) shows no menu, so the card and "Needs you" go, while it stays idle.
+    screens.set('cx-brand', CODEX_AT_REST);
+    await w.pipeline.tick();
+    assert.equal(w.idea().needsYou, null);
+    assert.equal(w.item('brand').needsYou, undefined);
+    assert.equal(w.cards().filter((c) => c.id.startsWith('stuck:')).length, 0);
+  });
+
+  it('regression: the Screens mockups tab (Screens already approved) is read too: stuck on folder trust, Screens needs you', async () => {
+    const { w, screens, ownStartup } = stuckWorld();
+    w.write('docs/SCREENS.md', SCREENS);
+    fs.writeFileSync(path.join(w.root, 'IDEA.md'), w.ideaMd().replace('- [ ] Screens', '- [x] Screens'));
+    updateStoredIdea(w.id, { items: { screens: { status: null, mockups: { paneId: 'cx-mock', startedAt: Date.now(), total: 2, finished: false } } } });
+    assert.equal(w.item('screens').status, 'done');
+    w.status.set('cx-mock', 'blocked');
+    screens.set('cx-mock', fixture('codex-trust.txt'));
+    ownStartup.add('cx-mock');
+    await w.pipeline.tick();
+    assert.equal(w.idea().needsYou, null, 'its own trust screen is answered, not carded');
+    ownStartup.clear();
+    await w.pipeline.tick();
+    assert.equal(w.idea().needsYou?.paneId, 'cx-mock');
+    assert.equal(w.item('screens').needsYou, true);
+    assert.equal(w.cards().find((c) => c.id.startsWith('stuck:'))?.screenPrompt?.agent, 'Mockups agent · Pocket Coach');
+  });
+
+  it('an idle Codex job at rest is not a prompt: no card', async () => {
+    const { w, screens } = stuckWorld();
+    updateStoredIdea(w.id, { items: { brand: { status: 'working', paneId: 'cx-brand', startedAt: Date.now(), gate: null } } });
+    w.status.set('cx-brand', 'idle');
+    screens.set('cx-brand', CODEX_AT_REST);
+    await w.pipeline.tick();
+    assert.equal(w.idea().needsYou, null);
+    assert.equal(w.cards().filter((c) => c.id.startsWith('stuck:')).length, 0);
   });
 });

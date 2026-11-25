@@ -183,7 +183,8 @@ export function buildIdea(root: string, id: string, stored: StoredIdea | null, a
       paneId: s?.paneId ?? null,
       ...(media.length ? { media } : {}),
       // Its agent is stuck on a terminal prompt: "Needs you", not "Working".
-      ...(stuck && !p.checked && s?.status === 'working' && s.paneId === stuck.paneId ? { needsYou: true } : {}),
+      // Screens' mockups run on their own Codex tab after Screens is approved (checked): stuck there, Screens needs you too.
+      ...(stuck && ((!p.checked && s?.status === 'working' && s.paneId === stuck.paneId) || (s?.mockups && !s.mockups.finished && s.mockups.paneId === stuck.paneId)) ? { needsYou: true } : {}),
     };
   });
   let created = stored?.createdAt ?? 0;

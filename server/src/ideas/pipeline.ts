@@ -98,7 +98,7 @@ export interface PipelineDeps {
    * (agent.ts `answerOwnStartupPrompt`; true when it did). Absent in tests that don't need it: no stuck cards then.
    */
   stuck?: {
-    observe(paneId: string, agent: string): Promise<ScreenPrompt | null>;
+    observe(paneId: string, agent: string, opts?: { menuOnly?: boolean }): Promise<ScreenPrompt | null>;
     forget(paneId: string): void;
     startup(root: string, paneId: string): Promise<boolean>;
   };
@@ -335,8 +335,9 @@ export class IdeaPipeline {
   }
 
   /**
-   * Read every `blocked` idea agent's screen. Its own folder-trust or hook-review screen is answered (an idea folder
-   * Shephrd made, on a pane it started: agent.ts); anything else becomes the idea's `stuck:` card and "Needs you".
+   * Read every `blocked` idea agent's screen, and an `idle` working Codex job's. Its own folder-trust or hook-review
+   * screen is answered (an idea folder Shephrd made, on a pane it started: agent.ts); any other prompt becomes the idea's
+   * `stuck:` card and "Needs you" (on an idle pane, only a menu or y/n question: `observe`'s `menuOnly`).
    */
   private async tickStuck(ideas: Idea[]) {
     const stuck = this.deps.stuck;
@@ -345,13 +346,22 @@ export class IdeaPipeline {
     const panes = new Set<string>();
     for (const idea of ideas) {
       if (idea.graduatedTo || idea.stage === 'note' || !idea.root) continue;
-      const candidates = [...new Set([idea.agentPaneId, ...idea.items.filter((i) => i.status === 'working').map((i) => i.paneId)].filter((p): p is string => !!p))];
+      // Its planning agent, each working item's agent, and the Screens mockups' Codex tab (which runs after Screens is
+      // approved, so its item is not `working`: it was never read, and a stuck mockups tab sat silent).
+      const mockups = getStoredIdea(idea.id)?.items?.screens?.mockups;
+      const jobs = new Map<string, string>();
+      for (const i of idea.items) if (i.status === 'working' && i.paneId && i.paneId !== idea.agentPaneId) jobs.set(i.paneId, `${i.label} agent`);
+      if (mockups?.paneId && !mockups.finished && mockups.paneId !== idea.agentPaneId) jobs.set(mockups.paneId, 'Mockups agent');
+      const candidates = [...new Set([idea.agentPaneId, ...jobs.keys()].filter((p): p is string => !!p))];
       for (const pane of candidates) {
-        if (this.deps.status(pane) !== 'blocked') continue;
+        const status = this.deps.status(pane);
+        // herdr reports a fresh Codex `idle` while its hook review is up, so a Codex job's pane is read when it is idle
+        // too: a menu there is a prompt it is stuck on, never the job at rest.
+        const idleJob = jobs.has(pane) && (status === 'idle' || status === 'done' || status === 'unknown');
+        if (status !== 'blocked' && !idleJob) continue;
         if (await stuck.startup(idea.root, pane).catch(() => false)) continue;
-        const item = idea.items.find((i) => i.paneId === pane && i.status === 'working');
-        const who = pane === idea.agentPaneId ? 'Planning agent' : `${item?.label ?? 'Codex'} agent`;
-        const sp = await stuck.observe(pane, `${who} · ${idea.name}`).catch(() => null);
+        const who = jobs.get(pane) ?? 'Planning agent';
+        const sp = await stuck.observe(pane, `${who} · ${idea.name}`, { menuOnly: status !== 'blocked' }).catch(() => null);
         if (!sp) continue;
         panes.add(pane);
         if (!next.has(idea.id)) next.set(idea.id, sp);
@@ -900,7 +910,7 @@ export function fleetDeps(fleet: Fleet): PipelineDeps {
     emit: (ev) => (fleet as Partial<Fleet>).emit?.('event', ev),
     now: Date.now,
     stuck: {
-      observe: (pane, agent) => stuckPrompts.observe(pane, agent),
+      observe: (pane, agent, opts) => stuckPrompts.observe(pane, agent, opts),
       forget: (pane) => stuckPrompts.forget(pane),
       startup: (root, pane) => {
         const dir = ideasHome.dir();

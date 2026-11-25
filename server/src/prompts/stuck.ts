@@ -1,5 +1,5 @@
 import type { ScreenPrompt, ScreenPromptAnswer, ScreenPromptAnswerResult } from '@shephrd/shared';
-import { readPane, sendKeys, sendText } from '../herdr/client.ts';
+import { readPane, sendKeys, sendText, startupMenuShown } from '../herdr/client.ts';
 import { inputFor, parseScreen, screenPromptId, toScreenPrompt, type ParsedScreen, type ScreenInput } from './screen.ts';
 
 /**
@@ -61,10 +61,22 @@ export class StuckPrompts {
     for (const fn of this.listeners) fn(paneId);
   }
 
-  /** Read `paneId`'s screen and keep the prompt on it (an `unknown` one included). Keeps `at` while it is the same prompt. */
-  async observe(paneId: string, agent: string | null): Promise<ScreenPrompt> {
+  /**
+   * Read `paneId`'s screen and keep the prompt on it (an `unknown` one included). Keeps `at` while it is the same prompt.
+   * `menuOnly`: for a pane herdr does not report `blocked` (Codex reports its hook review `idle`), keep it only when the
+   * screen shows a menu with a numbered cursor row or an "enter … esc" footer (`startupMenuShown`): anything else is the
+   * agent at rest (Codex's `› Ask Codex to do anything` composer parses as a menu), so it returns null and keeps nothing.
+   */
+  observe(paneId: string, agent: string | null): Promise<ScreenPrompt>;
+  observe(paneId: string, agent: string | null, opts?: { menuOnly?: boolean }): Promise<ScreenPrompt | null>;
+  async observe(paneId: string, agent: string | null, opts: { menuOnly?: boolean } = {}): Promise<ScreenPrompt | null> {
     const screen = await this.io.read(paneId);
-    return this.keep(paneId, parseScreen(screen), agent);
+    const parsed = parseScreen(screen);
+    if (opts.menuOnly && (parsed.kind === 'unknown' || !startupMenuShown(screen))) {
+      this.forget(paneId);
+      return null;
+    }
+    return this.keep(paneId, parsed, agent);
   }
 
   private keep(paneId: string, parsed: ParsedScreen, agent: string | null): ScreenPrompt {
