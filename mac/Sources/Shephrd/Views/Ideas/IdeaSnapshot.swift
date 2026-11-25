@@ -203,6 +203,14 @@ enum IdeaSnapshot {
         }
         .background(Theme.surface)
         ok = write(page, store: store, width: 1240, height: 1480, to: out, "idea-page.png") && ok
+        // The title row alone at the details column's full width (820 − 64), a narrow window and the narrowest:
+        // Graduate folds to an icon before the name is squeezed.
+        if let idea = store.selectedIdea {
+            for w: CGFloat in [756, 420, 260] {
+                let title = IdeaTitleBlock(idea: idea).padding(.vertical, 8).background(Theme.surface)
+                ok = write(title, store: store, width: w, height: nil, to: out, "idea-title-\(Int(w)).png") && ok
+            }
+        }
         store.openIdea("tiny-ledger")
         let fresh = VStack(spacing: 0) {
             if let idea = store.selectedIdea { IdeaHeader(idea: idea); IdeaView(idea: idea) }

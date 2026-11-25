@@ -102,15 +102,14 @@ struct IdeaTitleBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(idea.name).font(Theme.font(22, .semibold)).foregroundStyle(Theme.textStrong)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                IdeaProgressRing(idea: idea, size: 14)
-                Text("\(IdeaProgressSummary.label(idea)) ready").font(Theme.font(12.5)).foregroundStyle(Theme.text).monospacedDigit()
-                // MARK: Graduate slot (#82)
-                // #82 puts the "Graduate" button here (it turns the idea into a Workspace once its four items are done).
-                IdeaGraduateSlot(idea: idea)
+            // The name and, on the right, progress and Graduate: the same title line as the Session and Workspace
+            // headers (`ProjectHeaderTitleLine`). Graduate folds to an icon before the name is squeezed: the name on one
+            // line, else at least `ProjectHeader.titleMinWidth` for a long name, else the icon. Regression: a plain
+            // HStack broke the name mid-word ("Strea/mer") and wrapped "Graduate" one letter per line in a narrow window.
+            ViewThatFits(in: .horizontal) {
+                titleLine(titleMinWidth: nil, compact: false)
+                titleLine(titleMinWidth: ProjectHeader.titleMinWidth, compact: false)
+                titleLine(titleMinWidth: 0, compact: true)
             }
             if !idea.pitch.isEmpty {
                 Text(idea.pitch).font(Theme.font(14.5)).foregroundStyle(Theme.text).lineSpacing(4)
@@ -133,6 +132,20 @@ struct IdeaTitleBlock: View {
             }
         }
     }
+
+    private func titleLine(titleMinWidth: CGFloat?, compact: Bool) -> some View {
+        ProjectHeaderTitleLine(title: idea.name, help: idea.name, titleMinWidth: titleMinWidth) {
+            HStack(spacing: 10) {
+                IdeaProgressRing(idea: idea, size: 14)
+                Text("\(IdeaProgressSummary.label(idea)) ready").font(Theme.font(12.5)).foregroundStyle(Theme.text).monospacedDigit()
+                // MARK: Graduate slot (#82)
+                // #82 puts the "Graduate" button here (it turns the idea into a Workspace once its four items are done).
+                IdeaGraduateSlot(idea: idea, compact: compact)
+            }
+            .frame(minHeight: 30)
+            .fixedSize()
+        }
+    }
 }
 
 /// Reserved for #82 ("Ideas 5/5: Graduate"): the Graduate button on the idea page's title row. Enabled at 4/4; it opens
@@ -140,6 +153,8 @@ struct IdeaTitleBlock: View {
 /// block's "Graduated → Workspace" takes over).
 struct IdeaGraduateSlot: View {
     var idea: Idea
+    /// The icon alone (a narrow page); the label stays the tooltip's and VoiceOver's (`ActionLabelStyle`).
+    var compact = false
     @State private var confirming = false
 
     var body: some View {
@@ -148,6 +163,7 @@ struct IdeaGraduateSlot: View {
             Button { confirming = true } label: {
                 Label(idea.graduatedTo == nil ? "Graduate" : "Finish graduating", systemImage: "graduationcap")
             }
+            .labelStyle(ActionLabelStyle(compact: compact))
             .buttonStyle(PrimaryButtonStyle())
             .disabled(!ready)
             .opacity(ready ? 1 : 0.45)
