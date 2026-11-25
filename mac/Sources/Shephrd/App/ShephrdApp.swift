@@ -34,6 +34,8 @@ import SwiftUI
 /// GETs only), then exits. `--render-idea <id> <dir>` renders that one idea's page the same way.
 /// `--render-floating-shell <dir>` renders the floating shell (`RootView`) on demo fixtures: both panels open, the sidebar
 /// collapsed, and its hover-peek (`FloatingShellSnapshot`), then exits.
+/// `--render-needs-you-floating <dir>` renders the floating Needs-you bar (#177) on the Workspace agent tab and the
+/// Overview, expanded, collapsed to its pill, and beside the side chat (demo fixtures), then exits.
 /// `--render-shell-side-chat <dir>` renders the shell with the real side chat in four states (both open on the Workspace
 /// agent's chat, left collapsed, hover-peek, a Worker's chat) for #172, then exits.
 /// `--render-replies <dir>` renders the reply flow (Reply, the quote above the composer, the sent reply, a Needs-you reply) off screen, then exits.
@@ -56,6 +58,7 @@ struct ShephrdApp: App {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--self-check") { SelfCheckRunner.runAndExit() }
         if let i = args.firstIndex(of: "--bench-chat"), i + 2 < args.count { ChatBench.runAndExit(workspaceId: args[i + 1], out: args[i + 2]) }
+        if let i = args.firstIndex(of: "--render-needs-you-floating"), i + 1 < args.count { FloatingShellSnapshot.renderNeedsYouAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-orbs"), i + 1 < args.count { OrbSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-rich"), i + 1 < args.count { RichSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-call"), i + 1 < args.count { CallSnapshot.renderAndExit(to: args[i + 1]) }
@@ -169,6 +172,9 @@ struct ShephrdApp: App {
                     .keyboardShortcut("s", modifiers: [.control, .command])
                 Button("Toggle Side Chat") { layout.toggleSideChat() }
                     .keyboardShortcut("\\", modifiers: .command)
+                // The pages' floating Needs-you bar (#177): collapses to its pill and back.
+                Button("Toggle Needs You") { layout.toggleNeedsYou() }
+                    .keyboardShortcut("n", modifiers: [.option, .command])
                 Divider()
                 Button("Jump to Workspace or Project…") { store.showPalette.toggle() }
                     .keyboardShortcut("k", modifiers: .command)

@@ -2,8 +2,15 @@ import SwiftUI
 
 /// Tab 01: chat with the Workspace agent, a headless Claude Code session the server runs for this Workspace (pane
 /// `agent:<id>`; the first message starts it). Right column: "Needs you" on top, then the collapsible Projects list.
+///
+/// #177: the right column is now the floating Needs-you bar (`NeedsYouDock`, Views/Shell/NeedsYouDock.swift): Needs
+/// you and Scheduled, no Projects list (Sessions stay reachable from the tab strip and ⌘K). Expanded it is an inset
+/// panel the chat reflows beside; collapsed (⌥⌘N, `LayoutPrefs.needsYouCollapsed`) a pill with the count at the chat's
+/// top-trailing corner. In voice mode the column is the alignment panel, in the old `ChatDetailSplit`.
 struct WorkspaceAgentView: View {
     @Environment(AppStore.self) private var store
+    /// Optional: an off-screen render without the window's prefs shows the bar expanded.
+    @Environment(LayoutPrefs.self) private var layout: LayoutPrefs?
     var workspace: Workspace
 
     /// The right column's width and visibility (`layout.workspace.*`); the chat takes the rest.
@@ -12,16 +19,27 @@ struct WorkspaceAgentView: View {
     init(workspace: Workspace) { self.workspace = workspace }
 
     var body: some View {
+        let _ = RenderProbe.hit("workspacePage")
         let pane = AppStore.agentPane(workspace.id)
         let inVoice = store.voice?.orchestratorId == pane
         let column = detailPrefs.column
+        let collapsed = layout?.needsYouCollapsed ?? false
         GeometryReader { geo in
-            ChatDetailSplit(column: column, total: geo.size.width) {
-                VStack(alignment: .leading, spacing: 0) {
-                    WorkspaceHeader(workspace: workspace, inVoice: inVoice, detail: column, total: geo.size.width)
-                    if inVoice {
+            if inVoice {
+                // Voice: the alignment panel beside the call, with its own show/hide (the header toggle).
+                ChatDetailSplit(column: column, total: geo.size.width) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        WorkspaceHeader(workspace: workspace, inVoice: true, detail: column, total: geo.size.width)
                         WorkspaceVoiceView(workspace: workspace)
-                    } else {
+                    }
+                } detail: {
+                    AlignmentPanel(alignment: store.voiceAlignment)
+                }
+            } else {
+                NeedsYouDock(collapsed: collapsed, total: geo.size.width) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        // No column toggle in the header: the bar's own collapse button and pill replace it.
+                        WorkspaceHeader(workspace: workspace, inVoice: false)
                         ChatView(
                             paneId: pane,
                             orchestrator: nil,
@@ -31,24 +49,27 @@ struct WorkspaceAgentView: View {
                                 Mentionable(id: $0.id, label: $0.displayName, detail: ProjectSummary.subtitle($0, plan: store.plan(for: $0), prompt: store.prompts[$0.leadPaneId]), paneId: pane)
                             }
                         )
+                        .overlay(alignment: .topTrailing) {
+                            if collapsed {
+                                WorkspaceNeedsYouPill(workspaceId: workspace.id)
+                                    .padding(.top, 6)
+                                    .padding(.trailing, 16)
+                                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .topTrailing)))
+                            }
+                        }
                     }
-                }
-            } detail: {
-                if inVoice {
-                    AlignmentPanel(alignment: store.voiceAlignment)
-                } else {
+                } panel: {
                     WorkspaceRightColumn(workspace: workspace)
                 }
             }
-            // "K need you" in the header scrolls to Needs you: open the column first when it is hidden.
-            .onChange(of: store.focusNeedsYou) {
-                if !column.isShown(total: geo.size.width) { column.toggle(total: geo.size.width) }
-            }
-            // A notification click on this Workspace's card: the same, also when the click is what put the tab on screen.
-            .onChange(of: store.needsYouFocus?.token, initial: true) {
-                guard store.needsYouFocus?.workspaceId == workspace.id, !inVoice else { return }
-                if !column.isShown(total: geo.size.width) { column.toggle(total: geo.size.width) }
-            }
+        }
+        // "K need you" in the header scrolls to Needs you: open the column first when it is hidden.
+        // (#177: the column is the floating bar, so that's expanding it from its pill.)
+        .onChange(of: store.focusNeedsYou) { layout?.showNeedsYou() }
+        // A notification click on this Workspace's card: the same, also when the click is what put the tab on screen.
+        .onChange(of: store.needsYouFocus?.token, initial: true) {
+            guard store.needsYouFocus?.workspaceId == workspace.id, !inVoice else { return }
+            layout?.showNeedsYou()
         }
     }
 }
@@ -88,29 +109,38 @@ struct AgentStatusLabel: View {
 
 /// Needs you on top, then the Projects list (collapsible), Scheduled, and Closed. The header's "K need you" scrolls
 /// back here.
+///
+/// #177: the floating Needs-you bar's content: its title row (count, collapse button), Needs you, then Scheduled. The
+/// Projects `TodoList` is gone from here (TodoListView.swift stays: `WorkspaceSnapshot` still draws it).
 struct WorkspaceRightColumn: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
-    @AppStorage("projectsCollapsed") private var projectsCollapsed = false
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    NeedsYouView(workspace: workspace).id("needs-you")
-                    // Projects, Sessions and closed ones as one nested todo list, Archived below (TodoListView.swift).
-                    TodoList(workspace: workspace, collapsed: $projectsCollapsed)
-                    ScheduledList(workspace: workspace)
+        let _ = RenderProbe.hit("needsYouBar")
+        VStack(alignment: .leading, spacing: 0) {
+            NeedsYouBarHeader(count: store.attentionItems(workspace.id).count)
+                .padding(.horizontal, 14)
+                .padding(.top, 16)
+                .padding(.bottom, 12)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        NeedsYouView(workspace: workspace).id("needs-you")
+                        // Projects, Sessions and closed ones as one nested todo list, Archived below (TodoListView.swift).
+                        // #177: no longer here; the tab strip and ⌘K reach the Sessions.
+                        ScheduledList(workspace: workspace)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 2)
+                    .padding(.bottom, 20)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 24)
-                .padding(.bottom, 24)
-            }
-            .scrollIndicators(.never)
-            .onChange(of: store.focusNeedsYou) { withAnimation { proxy.scrollTo("needs-you", anchor: .top) } }
-            .onChange(of: store.needsYouFocus?.token, initial: true) {
-                guard store.needsYouFocus?.workspaceId == workspace.id else { return }
-                withAnimation { proxy.scrollTo("needs-you", anchor: .top) }
+                .scrollIndicators(.never)
+                .onChange(of: store.focusNeedsYou) { withAnimation { proxy.scrollTo("needs-you", anchor: .top) } }
+                .onChange(of: store.needsYouFocus?.token, initial: true) {
+                    guard store.needsYouFocus?.workspaceId == workspace.id else { return }
+                    withAnimation { proxy.scrollTo("needs-you", anchor: .top) }
+                }
             }
         }
         .task(id: workspace.id) { await store.loadAttention(workspaceId: workspace.id) }

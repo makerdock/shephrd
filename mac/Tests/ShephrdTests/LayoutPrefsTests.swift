@@ -59,4 +59,34 @@ final class LayoutPrefsTests: XCTestCase {
         defaults.set(9999.0, forKey: LayoutPrefs.sideChatWidthKey)
         XCTAssertEqual(LayoutPrefs(defaults: defaults).sideChatWidth, LayoutPrefs.sideChatRange.upperBound)
     }
+
+    // MARK: - Needs you (#177)
+
+    func testNeedsYouIsExpandedOnFirstLaunchAndKeptAcrossRelaunch() {
+        let prefs = LayoutPrefs(defaults: defaults)
+        XCTAssertFalse(prefs.needsYouCollapsed)
+        prefs.toggleNeedsYou()
+        XCTAssertTrue(LayoutPrefs(defaults: defaults).needsYouCollapsed)
+        prefs.showNeedsYou()
+        XCTAssertFalse(prefs.needsYouCollapsed)
+        prefs.showNeedsYou()
+        XCTAssertFalse(prefs.needsYouCollapsed, "show never collapses")
+        XCTAssertFalse(LayoutPrefs(defaults: defaults).needsYouCollapsed)
+    }
+
+    func testNeedsYouDockReflowsOrFloats() {
+        let slot = NeedsYouDockLayout.slot
+        // Wide: the page loses the panel's slot.
+        XCTAssertFalse(NeedsYouDockLayout.floats(total: 900))
+        XCTAssertEqual(NeedsYouDockLayout.pageWidth(total: 900, collapsed: false), 900 - slot)
+        // Collapsed: the page keeps all of it.
+        XCTAssertEqual(NeedsYouDockLayout.pageWidth(total: 900, collapsed: true), 900)
+        // Too narrow for both: the expanded panel floats over the page, which keeps its width.
+        let narrow = NeedsYouDockLayout.minPage + slot - 1
+        XCTAssertTrue(NeedsYouDockLayout.floats(total: narrow))
+        XCTAssertEqual(NeedsYouDockLayout.pageWidth(total: narrow, collapsed: false), narrow)
+        // The default window (1440) with the sidebar and the side chat open still fits both side by side.
+        let page: CGFloat = 1440 - (Theme.sidebarWidth + 2 * Theme.panelInset) - (LayoutPrefs.defaultSideChatWidth + 2 * Theme.panelInset)
+        XCTAssertFalse(NeedsYouDockLayout.floats(total: page), "content | Needs you | side chat at 1440")
+    }
 }
