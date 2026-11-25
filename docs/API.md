@@ -370,7 +370,8 @@ another site opens in the system browser, any other navigation is cancelled (`ma
 
 A product idea that is not a repo yet. Types: `packages/shared/src/ideas.ts` (`Idea`, `IdeaItem`, `IdeaItemId`,
 `IdeaItemStatus`, `IdeaProgress`, `IdeaBrandOption`, `IdeaEstimate`, `NewIdeaRequest`, `NewIdeaResult`,
-`StartIdeaAgentRequest`, `StartIdeaAgentResult`, `IdeaStage`, `NewIdeaNoteRequest`, `UpdateIdeaNoteRequest`); Swift mirrors in `mac/Sources/Shephrd/Models/Ideas.swift` (also
+`StartIdeaAgentRequest`, `StartIdeaAgentResult`, `IdeaStage`, `NewIdeaNoteRequest`, `UpdateIdeaNoteRequest`,
+`IdeaArchive`, `IdeaArchiveReason`, `ArchiveIdeaRequest`); Swift mirrors in `mac/Sources/Shephrd/Models/Ideas.swift` (also
 compiled into the iPhone app). Code: `server/src/ideas/`.
 
 - **The ideas folder.** `SHEPHRD_IDEAS_DIR`, default `~/Documents/code/expeiremnts` (sic: the user's real folder). It
@@ -407,7 +408,7 @@ compiled into the iPhone app). Code: `server/src/ideas/`.
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/ideas` | `Idea[]`: note ideas and folder ideas together, newest first (`createdAt`). Also on the LAN. |
+| GET | `/ideas` | `Idea[]`: note ideas and folder ideas together, newest first (`createdAt`), archived ones included (`archived` set: the apps hide them, see "Archiving ideas"). Also on the LAN. |
 | GET | `/ideas/:id` | `Idea`; 404 for anything that isn't an idea (unknown, `..`, a dotfile, a symlinked folder, no IDEA.md). Also on the LAN. |
 | POST | `/ideas` `NewIdeaRequest` | Makes the idea and starts its planning agent with the PRD under way (the checklist's first item, as `/pipeline` would) → `NewIdeaResult` `{idea, agentError}`. Name: `name` as given; without one, one Haiku call (`ideas/naming.ts`, aborted after 5 s) suggests a 1–3 word brandable name, and on any failure the description's first words minus the filler ("I want to build a tool which is…") are used, up to 6. The folder, IDEA.md's title and the agent's herdr tab all use that name. Folder name: a slug of the name, `[a-z0-9-]`, 1–48 characters, `-2`, `-3`… on a collision (a symlink of that name counts as taken), and its real path must be a direct child of the ideas folder. 400 for no `description` (≤ 20 000 characters), a `name` with `/`, `\`, `..` or NUL (≤ 120 characters), or an attachment that isn't one of `/ideas/uploads`' files (≤ 5). The folder gets `git init -b main` (no commit), `IDEA.md` (the name, the description's first paragraph as the pitch, the four unchecked items) and `docs/brief/DESCRIPTION.md` (the whole description) with the attachments copied next to it. The ideas folder is made when missing (inside home only). When the agent can't start (herdr down) the idea stays and `agentError` says why. Also on the LAN. |
 | POST | `/ideas/uploads` | An image for a new idea or an idea chat: raw bytes, the same checks, cleaning and limits as `POST /workspaces/:id/uploads`, stored under `<dataDir>/uploads/_ideas/` → `UploadedImage`. Also on the LAN. |
@@ -465,6 +466,41 @@ approved, `failed` when its agent went away (Retry).
 | GET | `/attention/ideas` | The open idea cards, `AttentionItem[]` (newest first). Also on the LAN. |
 | POST | `/ideas/:id/answer` `{item, choice, note?}` | Your answer on an idea card → `{ok, item, status, sentTo}`. `item`: `prd` `flows` `screens` `brand`. `choice`: `start`, `approve`, `approve-mockups` (screens), `redirect` (`note` sent to the agent; required for brand), `1`/`2`/`3` (brand pick), `reroll`, `skip` (brand go-ahead), `retry` (a failed run). 400 for an unknown item/choice or a non-string note, 404 for no idea, 409 when the item's state doesn't allow it (out of order, not in review, already running). Also on the LAN. |
 | POST | `/ideas/:id/pipeline` | Starts the first item that isn't done (the brand item opens its go-ahead card) → as `/answer`. 409 when all are done, or for a note idea (start it with `/ideas/:id/start`). Also on the LAN. |
+
+### Archiving ideas
+
+`server/src/ideas/archive.ts`. So the Ideas list stays focused, ideas are archived on their own. **Archived means
+hidden, never deleted**: the only change is a row in Shephrd's store (`idea_archive` table); the idea's folder in the ideas
+folder and every file in it stay exactly as they are, and nothing is moved.
+
+- **When.** A sweep runs 30 s after the server starts (once herdr has been read) and then every hour. It archives an
+  idea that is not archived yet and
+  - **graduated** (`graduatedTo` set: it became a Workspace) → `reason: "graduated"`, or
+  - had **no activity for 5 days** → `reason: "stale"`.
+- **Last activity** (`Idea.lastActivityAt`, what the 5 days are measured from; never the creation time) is the newest of:
+  1. the idea's `IDEA.md` modification time (an item checked off, the agent or you editing it);
+  2. the modification time of any file its checklist items point at (`docs/PRD.md`, `docs/FLOWS.md`, `design/brand/…`);
+  3. its last agent turn: the newest activity of any of its agents in the `Ideas` herdr workspace (planning agent or a
+     Codex job, `shephrd_idea` / `shephrd_idea_job`), i.e. a transcript write or a status change Shephrd saw. Written
+     to the store every minute (`last_agent_at`), so it still counts after the pane is gone;
+  4. for a note idea, the note's last edit (`updatedAt`).
+  An idea with nothing on record at all is left alone.
+- **Agents.** Archiving stops the idea's agents that are `idle` or `done` (their herdr tab is closed). A `working` or
+  `blocked` agent is left running.
+- **Bringing one back.** `POST /ideas/:id/archive {archived: false}` clears the flag and sets `unarchivedAt`; the sweep
+  then leaves the idea alone for 5 days from that moment, whichever rule would apply (a graduated idea included). Its
+  stopped agent is not restarted: `POST /ideas/:id/agent` starts it again. The Mac's ⌘K lists every idea, archived ones
+  tagged "Archived"; picking one unarchives it and opens it. Each idea also has Archive / Unarchive by hand (Mac: its
+  row's context menu and its page; iPhone: a long-press on its row and the idea page's ⋯ menu). The apps show archived
+  ideas only under an "N archived" footer below the list.
+- **Wire.** `Idea.archived` `{at, reason: "graduated" | "stale" | "manual"}` (null when not archived), `Idea.unarchivedAt`,
+  `Idea.lastActivityAt` (all ISO 8601; absent from older servers). An archive change goes out as the SSE `ideas` list.
+- **Dry run.** `node server/scripts/ideas-archive-dry-run.ts` prints what the first sweep would archive, archiving and
+  stopping nothing: it copies the store to a temp folder, only reads the ideas folder, and asks herdr for its snapshot.
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/ideas/:id/archive` `ArchiveIdeaRequest` `{archived}` | `true`: archive it now (`reason: "manual"`), stopping its idle agents → `Idea`. `false`: bring it back (`unarchivedAt` = now) → `Idea`. 400 when `archived` isn't a boolean, 404 for no idea. Also on the LAN. |
 
 ### Graduating an idea to a Workspace
 

@@ -59,6 +59,7 @@ struct IdeaNoteView: View {
                     Button(busy == .saving ? "Saving…" : "Save", action: save).buttonStyle(QuietButtonStyle())
                 }
                 Spacer()
+                IdeaArchiveButton(idea: idea).labelStyle(.titleOnly).buttonStyle(QuietButtonStyle())
                 Button("Delete", role: .destructive) { confirmDelete = true }
                     .buttonStyle(QuietButtonStyle(foreground: Theme.warning))
             }

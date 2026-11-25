@@ -59,4 +59,29 @@ enum PaletteSearch {
         }
         .map(\.c.id)
     }
+
+    /// An idea as the palette ranks it.
+    struct IdeaCandidate: Equatable {
+        var id: String
+        var name: String
+        /// ISO 8601 (`Idea.updatedAt`).
+        var updatedAt: String
+        var archived: Bool
+    }
+
+    /// The palette's idea rows, by id, archived ones included (picking one brings it back). Best match first; ties and
+    /// an empty query: ideas in the list before archived ones, then the most recently changed.
+    static func ideas(_ candidates: [IdeaCandidate], query: String) -> [String] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let scored: [(offset: Int, c: IdeaCandidate, score: Int)] = candidates.enumerated().compactMap { i, c in
+            score(q, in: c.name).map { (i, c, $0) }
+        }
+        return scored.sorted { a, b in
+            if a.score != b.score { return a.score > b.score }
+            if a.c.archived != b.c.archived { return b.c.archived }
+            if a.c.updatedAt != b.c.updatedAt { return a.c.updatedAt > b.c.updatedAt }
+            return a.offset < b.offset
+        }
+        .map(\.c.id)
+    }
 }

@@ -5,7 +5,9 @@ import SwiftUI
 /// every request is a GET (`/ideas`, `/attention/ideas`, the idea agent's `/agents/:paneId/content`, and the logos and
 /// mockups under `/ideas/:id/files/`), so pointing it at the live server changes nothing.
 /// - `--render-ideas-live <dir>`: the real sidebar Ideas section (`ideas-live-sidebar.png`) and every idea's page
-///   (`idea-<id>.png`).
+///   (`idea-<id>.png`); with archived ideas also the section with its "N archived" footer open
+///   (`ideas-live-sidebar-archived.png`) and ⌘K listing them (`ideas-live-palette.png`, and `ideas-live-palette-query.png`
+///   with the first archived idea's name typed).
 /// - `--render-idea <id> <dir>`: that idea's page alone (`idea-<id>.png`).
 @MainActor
 enum IdeaLiveSnapshot {
@@ -34,6 +36,16 @@ enum IdeaLiveSnapshot {
                 .padding(.vertical, 14)
                 .background(Theme.canvas)
             ok = write(sidebar, store: store, width: Theme.sidebarWidth, height: nil, to: out, "ideas-live-sidebar.png")
+            // Archived ideas: the section with its "N archived" footer open, and ⌘K listing them, tagged Archived.
+            if let archived = store.archivedIdeas.first {
+                let open = VStack(alignment: .leading, spacing: 0) { IdeasSection(showArchived: true) }
+                    .padding(.vertical, 14)
+                    .background(Theme.canvas)
+                ok = write(open, store: store, width: Theme.sidebarWidth, height: nil, to: out, "ideas-live-sidebar-archived.png") && ok
+                ok = write(CommandPalette(query: "").background(Theme.surface), store: store, width: 760, height: 560, to: out, "ideas-live-palette.png") && ok
+                let query = String(archived.name.prefix(5))
+                ok = write(CommandPalette(query: query).background(Theme.surface), store: store, width: 760, height: 360, to: out, "ideas-live-palette-query.png") && ok
+            }
         }
         let ids = ideaId.map { [$0] } ?? loaded.ideas.map(\.id)
         for id in ids {

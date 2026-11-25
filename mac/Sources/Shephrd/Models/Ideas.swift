@@ -104,6 +104,30 @@ struct Idea: Codable, Hashable, Sendable, Identifiable {
     var updatedAt: String
     /// One of its agents is stuck on a terminal prompt (also its `stuck:` card): the idea shows "Needs you".
     var needsYou: ScreenPrompt? = nil
+    /// ISO 8601: its last activity (IDEA.md, its item files, an agent turn, a note's edit), which the 5-day rule uses.
+    var lastActivityAt: String? = nil
+    /// Set while archived: hidden from the Ideas list, shown under "N archived" and in ⌘K. Never deleted.
+    var archived: IdeaArchive? = nil
+    /// ISO 8601: when it was last unarchived (the server leaves it for 5 days from then).
+    var unarchivedAt: String? = nil
+}
+
+/// Why an idea was archived (`IdeaArchiveReason`).
+enum IdeaArchiveReason: String, LenientEnum {
+    case graduated, stale, manual, unknown
+    static let unknownCase = IdeaArchiveReason.unknown
+}
+
+/// `Idea.archived` (`IdeaArchive`).
+struct IdeaArchive: Codable, Hashable, Sendable {
+    /// ISO 8601.
+    var at: String
+    var reason: IdeaArchiveReason
+}
+
+/// `POST /api/ideas/:id/archive` (`ArchiveIdeaRequest`).
+struct ArchiveIdeaRequest: Codable, Hashable, Sendable {
+    var archived: Bool
 }
 
 /// `POST /api/ideas` (`NewIdeaRequest`): `attachments` are `UploadedImage.path`s from `POST /api/ideas/uploads`.
@@ -122,6 +146,33 @@ extension Idea {
 
     /// A note idea (#96): no folder, no agent, no checklist running.
     var isNote: Bool { stageOrDefault == .note }
+
+    /// Archived (graduated, 5 days quiet, or by hand): out of the Ideas list, still in "N archived" and ⌘K.
+    var isArchived: Bool { archived != nil }
+
+    /// Why it is archived, for its row: "Graduated" · "No activity for 5 days" · "Archived".
+    var archiveLabel: String? {
+        switch archived?.reason {
+        case nil: return nil
+        case .graduated: return "Graduated"
+        case .stale: return "No activity for 5 days"
+        case .manual, .unknown: return "Archived"
+        }
+    }
+
+    /// The archived ideas of `ideas`, most recently archived first (the "N archived" footers, Mac and iPhone).
+    static func archivedOnly(_ ideas: [Idea]) -> [Idea] {
+        ideas.filter(\.isArchived).sorted { a, b in
+            let x = a.archived?.at ?? "", y = b.archived?.at ?? ""
+            return x != y ? x > y : a.id < b.id
+        }
+    }
+
+    /// The idea page's line: "Archived · Graduated" · "Archived · No activity for 5 days" · "Archived".
+    var archiveDetail: String? {
+        guard let label = archiveLabel else { return nil }
+        return archived?.reason == .graduated || archived?.reason == .stale ? "Archived · \(label)" : label
+    }
 }
 
 /// `POST /api/ideas/notes` (`NewIdeaNoteRequest`); `PATCH /api/ideas/:id` (`UpdateIdeaNoteRequest`) sends either field.

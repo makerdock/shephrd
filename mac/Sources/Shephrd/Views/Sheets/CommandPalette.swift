@@ -2,7 +2,8 @@ import SwiftUI
 
 // MARK: - ⌘K
 
-/// "Jump to…": a filterable palette over every Workspace, then every Project in every Workspace. A Workspace row
+/// "Jump to…": a filterable palette over every Workspace, then every Project in every Workspace, then every idea
+/// (archived ones too, tagged Archived: picking one unarchives it and opens its page). A Workspace row
 /// selects that Workspace exactly as its sidebar row does (`AppStore.select(workspace:)`); a Project row jumps to its
 /// tab. With nothing typed, the Workspaces you opened most recently come first and the current one last, marked
 /// Current (`AppStore.paletteWorkspaces`). Typing fuzzy-matches names (`PaletteSearch`). ↑/↓ move, Return opens,
@@ -71,7 +72,7 @@ struct CommandPalette: View {
         .onAppear { focused = true }
     }
 
-    private static let prompt = "Jump to Workspace or project…"
+    private static let prompt = "Jump to Workspace, project or idea…"
 
     private func rows(_ sections: PaletteIndex.Rows) -> some View {
         LazyVStack(alignment: .leading, spacing: 2) {
@@ -87,8 +88,14 @@ struct CommandPalette: View {
                     projectRow(row, index: sections.workspaces.count + i)
                 }
             }
+            if !sections.ideas.isEmpty {
+                header("Ideas")
+                ForEach(Array(sections.ideas.enumerated()), id: \.element.id) { i, row in
+                    ideaRow(row, index: sections.workspaces.count + sections.projects.count + i)
+                }
+            }
             if sections.isEmpty {
-                Text("No Workspace or project matches").font(Theme.font(13)).foregroundStyle(Theme.textFaint).padding(16)
+                Text("No Workspace, project or idea matches").font(Theme.font(13)).foregroundStyle(Theme.textFaint).padding(16)
             }
         }
         .padding(6)
@@ -118,6 +125,25 @@ struct CommandPalette: View {
             Text(row.workspace).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
             Spacer()
             Text(ProjectSummary.fraction(row.plan)).font(Theme.font(12.5)).foregroundStyle(Theme.text)
+        }
+    }
+
+    /// An idea row opens its page, unarchiving it first when it is archived.
+    private func ideaRow(_ row: PaletteIndex.IdeaRow, index: Int) -> some View {
+        let idea = row.idea
+        return rowButton(id: row.id, index: index, action: { store.openIdeaFromPalette(idea) }) {
+            Image(systemName: idea.isNote ? "note.text" : "lightbulb").font(.system(size: 13)).foregroundStyle(Theme.icon)
+                .frame(width: 16)
+            Text(idea.name).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+            Spacer()
+            if idea.isArchived {
+                Text("Archived").font(Theme.font(11, .medium)).foregroundStyle(Theme.textStrong)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Capsule().fill(Theme.ink4))
+            }
+            if !idea.isNote {
+                Text(IdeaProgressSummary.label(idea)).font(Theme.font(12.5)).foregroundStyle(Theme.text).monospacedDigit()
+            }
         }
     }
 
@@ -160,16 +186,19 @@ struct CommandPalette: View {
         return .handled
     }
 
-    /// Return opens the highlighted row: the Workspace or Project it stands for.
+    /// Return opens the highlighted row: the Workspace, Project or idea it stands for.
     private func open(_ sections: PaletteIndex.Rows) {
-        let n = sections.workspaces.count + sections.projects.count
+        let n = sections.workspaces.count + sections.projects.count + sections.ideas.count
         guard n > 0 else { return }
         let i = min(highlighted, n - 1)
+        let p = sections.workspaces.count, q = p + sections.projects.count
         store.showPalette = false
-        if i < sections.workspaces.count {
+        if i < p {
             store.select(workspace: sections.workspaces[i].workspace.id)
+        } else if i < q {
+            store.jump(to: sections.projects[i - p].orchestrator.id)
         } else {
-            store.jump(to: sections.projects[i - sections.workspaces.count].orchestrator.id)
+            store.openIdeaFromPalette(sections.ideas[i - q].idea)
         }
     }
 }

@@ -1178,6 +1178,19 @@ final class MobileStore {
         }
     }
 
+    /// Archive / Unarchive (an idea row's long-press, the idea page's ⋯ menu). Returns the error text, or nil.
+    @discardableResult
+    func setIdeaArchived(_ id: String, _ archived: Bool) async -> String? {
+        guard let client else { return "Not connected to your Mac." }
+        do {
+            let idea = try await client.setIdeaArchived(id, archived: archived)
+            if isCurrent(client) { upsertIdea(idea) }
+            return nil
+        } catch {
+            return ideaError(error, archived ? "Couldn't archive it." : "Couldn't unarchive it.")
+        }
+    }
+
     /// Saves a note idea's title or note. Returns the error text, or nil.
     func updateIdeaNote(_ id: String, title: String?, note: String?) async -> String? {
         guard let client else { return "Not connected to your Mac." }

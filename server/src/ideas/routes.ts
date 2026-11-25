@@ -11,6 +11,7 @@ import { MAX_UPLOAD_BYTES, UPLOADS_PER_MINUTE, UPLOAD_TYPES, UploadError, attach
 import { IDEAS_UPLOAD_KEY, newIdea, startIdeaAgent } from './agent.ts';
 import { IdeaError, ideaFile, ideasHome } from './home.ts';
 import { IdeaPipeline, fleetDeps } from './pipeline.ts';
+import { IdeaArchiver, fleetArchiveDeps } from './archive.ts';
 import { type GraduateDeps, graduateDeps, graduateIdea, previewGraduation } from './graduate.ts';
 import { deleteNote, editNote, jotIdea, startNote } from './notes.ts';
 import { getIdeaNote } from './store.ts';
@@ -37,6 +38,8 @@ import { getIdeaNote } from './store.ts';
  * - Graduation (graduate.ts): `GET /ideas/:id/graduate` → `GraduateIdeaPreview` (where it would move, whether it can),
  *   `POST /ideas/:id/graduate` → `GraduateIdeaResult` (moves it, opens its Workspace, briefs the Workspace agent, puts
  *   up the GitHub card). The MCP tool `graduate_idea` posts the same.
+ * - Archiving (archive.ts): `POST /ideas/:id/archive` `{archived}` → `Idea`: archive it (its idle agents stop; its folder
+ *   is never touched) or bring it back. The hourly sweep archives graduated and stale ideas on its own.
  */
 
 function fail(res: Response, err: unknown) {
@@ -61,9 +64,11 @@ const FILE_HEADERS = {
   'Cache-Control': 'no-cache',
 };
 
-export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?: IdeaPipeline; graduate?: GraduateDeps } = {}) {
+export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?: IdeaPipeline; graduate?: GraduateDeps; archiver?: IdeaArchiver } = {}) {
   const r = express.Router();
   const graduation = opts.graduate ?? graduateDeps(fleet);
+  // Started (the sweep) by index.ts, which passes it; otherwise only the route uses it.
+  const archiver = opts.archiver ?? new IdeaArchiver(fleetArchiveDeps(fleet));
   const limiter = new RateLimiter(UPLOADS_PER_MINUTE, 60_000, opts.now);
   // The checklist pipeline over the live fleet: watched every few seconds and on every ideas change.
   const pipeline = opts.pipeline ?? new IdeaPipeline(fleetDeps(fleet));
@@ -267,6 +272,21 @@ export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?:
   r.post('/ideas/:id/graduate', async (req, res) => {
     try {
       res.json(await graduateIdea(graduation, String(req.params.id)));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /**
+   * `{archived: true}` → `Idea`: archive it (hidden from the list; its idle agents stop, busy ones keep running; its
+   * folder and files stay exactly as they are). `{archived: false}`: bring it back for at least another 5 days.
+   */
+  r.post('/ideas/:id/archive', async (req, res) => {
+    try {
+      const archived = (req.body ?? {}).archived;
+      if (typeof archived !== 'boolean') return void res.status(400).json({ error: 'archived must be true or false' });
+      const id = String(req.params.id);
+      res.json(archived ? (await archiver.archive(id, 'manual')).idea : archiver.unarchive(id));
     } catch (err) {
       fail(res, err);
     }

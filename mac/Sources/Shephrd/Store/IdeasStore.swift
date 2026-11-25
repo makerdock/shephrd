@@ -33,6 +33,12 @@ extension APIClient {
         try await send(GraduateIdeaResult.self, "POST", "ideas/\(Self.pathSegment(id))/graduate", timeout: APIClient.slowTimeout)
     }
 
+    /// `POST /ideas/:id/archive`: archive the idea (hidden, never deleted; its idle agents stop) or bring it back.
+    func setIdeaArchived(id: String, archived: Bool) async throws -> Idea {
+        try await send(Idea.self, "POST", "ideas/\(Self.pathSegment(id))/archive", body: ArchiveIdeaRequest(archived: archived),
+                       timeout: APIClient.slowTimeout)
+    }
+
     /// `POST /ideas/notes` (#96): a note idea, a title and a line with no folder or agent.
     func jotIdea(_ req: IdeaNoteRequest) async throws -> Idea {
         try await send(Idea.self, "POST", "ideas/notes", body: req)
@@ -124,6 +130,12 @@ enum IdeaProgressSummary {
         return "\(p.done)/\(p.total)" + (p.current.map { " · \($0)" } ?? "")
     }
 
+    /// The Ideas list: archived ideas left out (they sit under "N archived" and in ⌘K).
+    static func visible(_ ideas: [Idea]) -> [Idea] { sorted(ideas.filter { !$0.isArchived }) }
+
+    /// The archived ones, most recently archived first (`Idea.archivedOnly`, shared with the iPhone).
+    static func archived(_ ideas: [Idea]) -> [Idea] { Idea.archivedOnly(ideas) }
+
     /// The sidebar order: ideas still being shaped first (notes among them; most recently changed first), graduated
     /// ones last.
     static func sorted(_ ideas: [Idea]) -> [Idea] {
@@ -166,8 +178,11 @@ enum NewIdeaForm {
 extension AppStore {
     var selectedIdea: Idea? { selectedIdeaId.flatMap { id in ideas.first { $0.id == id } } }
 
-    /// The sidebar's Ideas section, in its order (`IdeaProgressSummary.sorted`).
-    var sidebarIdeas: [Idea] { IdeaProgressSummary.sorted(ideas) }
+    /// The sidebar's Ideas section, in its order (`IdeaProgressSummary.visible`): archived ideas left out.
+    var sidebarIdeas: [Idea] { IdeaProgressSummary.visible(ideas) }
+
+    /// The archived ideas, for the section's "N archived" footer.
+    var archivedIdeas: [Idea] { IdeaProgressSummary.archived(ideas) }
 
     /// Opens an idea's page in the main area (leaves the Overview; the selected Workspace stays selected underneath).
     func openIdea(_ id: String) {
@@ -248,6 +263,34 @@ extension AppStore {
             return r.agentError
         } catch {
             return AddWorkspaceSheet.message(error)
+        }
+    }
+
+    /// Archive / Unarchive (an idea row's menu, the idea page, ⌘K). Returns the error text, or nil.
+    @discardableResult
+    func setIdeaArchived(_ idea: Idea, _ archived: Bool) async -> String? {
+        if demo {
+            if let i = ideas.firstIndex(where: { $0.id == idea.id }) {
+                let now = ISO8601DateFormatter().string(from: Date())
+                ideas[i].archived = archived ? IdeaArchive(at: now, reason: .manual) : nil
+                if !archived { ideas[i].unarchivedAt = now }
+            }
+            return nil
+        }
+        do {
+            upsertIdea(try await api.setIdeaArchived(id: idea.id, archived: archived))
+            return nil
+        } catch {
+            return AddWorkspaceSheet.message(error)
+        }
+    }
+
+    /// Opens an idea from ⌘K: an archived one is brought back first (5 more days in the list), then its page opens.
+    func openIdeaFromPalette(_ idea: Idea) {
+        openIdea(idea.id)
+        guard idea.isArchived else { return }
+        Task {
+            toast = await setIdeaArchived(idea, false) ?? "Unarchived \(idea.name)"
         }
     }
 

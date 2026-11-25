@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Idea, IdeaItem, ScreenPrompt } from '@shephrd/shared';
 import { IDEA_ITEMS, parseIdeaMd, safeRelative } from './idea-md.ts';
-import { allStoredIdeas, getIdeaNote, getStoredIdea, listIdeaNotes, type IdeaNote, type StoredIdea } from './store.ts';
+import { allIdeaArchive, allStoredIdeas, getIdeaArchive, getIdeaNote, getStoredIdea, listIdeaNotes, type IdeaArchiveRow, type IdeaNote, type StoredIdea } from './store.ts';
 
 /**
  * The ideas home: one folder (`SHEPHRD_IDEAS_DIR`, default `~/Documents/code/expeiremnts` — that spelling is the user's
@@ -165,12 +165,15 @@ const mtime = (p: string) => {
 /** One idea, from its folder, IDEA.md and stored state. `agentPaneId`: its live planning agent, if any. */
 export function buildIdea(root: string, id: string, stored: StoredIdea | null, agentPaneId: string | null, stuck: ScreenPrompt | null = null): Idea {
   const parsed = parseIdeaMd(readIdeaMd(root), id);
-  let updated = Math.max(mtime(path.join(root, 'IDEA.md')), stored?.updatedAt ?? 0);
+  // Activity on disk (archive.ts's stale rule): IDEA.md and the files its items point at, never the stored row.
+  let onDisk = mtime(path.join(root, 'IDEA.md'));
+  let updated = Math.max(onDisk, stored?.updatedAt ?? 0);
   const items = IDEA_ITEMS.map((spec): IdeaItem => {
     const p = parsed.items[spec.id];
     const s = stored?.items?.[spec.id];
     const files = itemFiles(root, p.path);
-    for (const f of files) updated = Math.max(updated, mtime(path.join(root, f)));
+    for (const f of files) onDisk = Math.max(onDisk, mtime(path.join(root, f)));
+    updated = Math.max(updated, onDisk);
     const media = files.filter((f) => IMAGE.test(f)).map((f) => ideaFileUrl(id, f));
     return {
       id: spec.id,
@@ -212,6 +215,7 @@ export function buildIdea(root: string, id: string, stored: StoredIdea | null, a
     stage: stored?.graduatedTo ? 'graduated' : 'active',
     createdAt: new Date(created).toISOString(),
     updatedAt: new Date(updated || created).toISOString(),
+    ...(onDisk ? { lastActivityAt: new Date(onDisk).toISOString() } : {}),
   };
 }
 
@@ -231,6 +235,26 @@ export function noteIdea(n: IdeaNote): Idea {
     graduatedTo: null,
     createdAt: new Date(n.createdAt).toISOString(),
     updatedAt: new Date(n.updatedAt).toISOString(),
+    // A note's activity is its last edit.
+    lastActivityAt: new Date(n.updatedAt).toISOString(),
+  };
+}
+
+const iso = (ms: number | null | undefined) => (ms ? new Date(ms).toISOString() : null);
+
+/**
+ * An idea with its archive state (archive.ts) and its full `lastActivityAt`: the newest of what it was built with (its
+ * files on disk, or a note's last edit), its last agent turn on record (`row.lastAgentAt`) and its live agents' latest
+ * (`liveAgentAt`). A graduated idea whose folder moved out falls back to its graduation time.
+ */
+export function withArchive(idea: Idea, row: IdeaArchiveRow | null | undefined, liveAgentAt = 0): Idea {
+  const base = idea.lastActivityAt ? Date.parse(idea.lastActivityAt) : idea.graduatedTo ? Date.parse(idea.graduatedTo.at) : 0;
+  const last = Math.max(base || 0, row?.lastAgentAt ?? 0, liveAgentAt);
+  return {
+    ...idea,
+    lastActivityAt: iso(last) ?? idea.updatedAt,
+    archived: row?.archivedAt && row.reason ? { at: iso(row.archivedAt)!, reason: row.reason } : null,
+    unarchivedAt: iso(row?.unarchivedAt),
   };
 }
 
@@ -283,6 +307,9 @@ export class IdeasHome extends EventEmitter {
   /** Set by the server once Fleet is up: the idea agents it can see. */
   agentPanes: (() => Map<string, string>) | null = null;
 
+  /** Set by the server once Fleet is up: each idea's newest agent activity (ms), over all its agents' panes. */
+  agentActivity: (() => Map<string, number>) | null = null;
+
   /** Set by the idea pipeline: the terminal prompt one of an idea's agents is stuck on (`Idea.needsYou`). */
   stuckOf: ((id: string) => ScreenPrompt | null) | null = null;
 
@@ -302,10 +329,25 @@ export class IdeasHome extends EventEmitter {
     return stored?.agentPaneId && [...live.values()].includes(stored.agentPaneId) ? stored.agentPaneId : null;
   }
 
-  /** Every idea, newest first: note ideas (store.ts) and the folders of the ideas folder, graduated ones included. */
+  private activity(): Map<string, number> {
+    try {
+      return this.agentActivity?.() ?? new Map();
+    } catch {
+      return new Map();
+    }
+  }
+
+  /**
+   * Every idea, newest first: note ideas (store.ts) and the folders of the ideas folder, graduated ones included, and
+   * archived ones too (`Idea.archived`): the apps hide those from the list and show them under "N archived" and ⌘K.
+   */
   list(): Idea[] {
     const notes = listIdeaNotes().map(noteIdea);
-    return [...notes, ...this.folderIdeas()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    const rows = allIdeaArchive();
+    const live = this.activity();
+    return [...notes, ...this.folderIdeas()]
+      .map((i) => withArchive(i, rows.get(i.id), live.get(i.id)))
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   }
 
   private folderIdeas(): Idea[] {
@@ -334,6 +376,11 @@ export class IdeasHome extends EventEmitter {
 
   /** An idea in the ideas folder, else a graduated one whose folder moved out (its record), else a note idea, else null. */
   get(id: string): Idea | null {
+    const idea = this.bare(id);
+    return idea && withArchive(idea, getIdeaArchive(id), this.activity().get(id));
+  }
+
+  private bare(id: string): Idea | null {
     const dir = this.dir();
     const root = dir ? ideaRoot(dir, id) : null;
     const stored = getStoredIdea(id);
@@ -355,7 +402,8 @@ export class IdeasHome extends EventEmitter {
     const notes = listIdeaNotes()
       .map((n) => `${n.id}:${n.updatedAt}`)
       .join(',');
-    return `${notes}\n${this.folderSignature()}`;
+    const archive = [...allIdeaArchive().values()].map((r) => `${r.id}:${r.archivedAt ?? ''}:${r.unarchivedAt ?? ''}`).join(',');
+    return `${notes}\n${archive}\n${this.folderSignature()}`;
   }
 
   private folderSignature(): string {

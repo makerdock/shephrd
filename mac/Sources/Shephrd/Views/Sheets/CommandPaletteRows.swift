@@ -22,12 +22,19 @@ struct PaletteIndex {
         var id: String { orchestrator.id }
     }
 
+    /// An idea, archived ones included (tagged Archived; picking one unarchives it).
+    struct IdeaRow: Identifiable {
+        var idea: Idea
+        var id: String { "idea:\(idea.id)" }
+    }
+
     struct Rows {
         var workspaces: [WorkspaceRow]
         var projects: [ProjectRow]
-        /// One flat list, so ↑/↓ cross from one section into the other.
-        var ids: [String] { workspaces.map(\.id) + projects.map(\.id) }
-        var isEmpty: Bool { workspaces.isEmpty && projects.isEmpty }
+        var ideas: [IdeaRow] = []
+        /// One flat list, so ↑/↓ cross from one section into the next.
+        var ids: [String] { workspaces.map(\.id) + projects.map(\.id) + ideas.map(\.id) }
+        var isEmpty: Bool { workspaces.isEmpty && projects.isEmpty && ideas.isEmpty }
     }
 
     private var candidates: [PaletteSearch.Candidate]
@@ -35,6 +42,8 @@ struct PaletteIndex {
     private var workspaceRows: [String: WorkspaceRow]
     /// Every Project in sidebar order.
     private var projects: [ProjectRow]
+    private var ideaCandidates: [PaletteSearch.IdeaCandidate]
+    private var ideaRows: [String: IdeaRow]
 
     @MainActor init(_ store: AppStore) {
         let workspaces = store.workspaces
@@ -54,10 +63,15 @@ struct PaletteIndex {
                 return ProjectRow(orchestrator: o, plan: plan, title: plan?.title ?? o.displayName, workspace: ws.displayName)
             }
         }
+        ideaCandidates = store.ideas.map {
+            PaletteSearch.IdeaCandidate(id: $0.id, name: $0.name, updatedAt: $0.updatedAt, archived: $0.isArchived)
+        }
+        ideaRows = Dictionary(store.ideas.map { ($0.id, IdeaRow(idea: $0)) }, uniquingKeysWith: { a, _ in a })
     }
 
     /// Workspaces ranked by `PaletteSearch.workspaces` (most recently opened first when `query` is empty), then the
-    /// Projects whose title, or less strongly their Workspace's name, fuzzy-matches.
+    /// Projects whose title, or less strongly their Workspace's name, fuzzy-matches, then the ideas
+    /// (`PaletteSearch.ideas`: those in the Ideas list before archived ones).
     func rows(for query: String) -> Rows {
         let q = query.trimmingCharacters(in: .whitespaces)
         let workspaces = PaletteSearch.workspaces(candidates, current: current, query: q).compactMap { workspaceRows[$0] }
@@ -68,7 +82,8 @@ struct PaletteIndex {
         }
         // Stable: equal scores keep the sidebar's order.
         let projects = scored.sorted { a, b in a.score != b.score ? a.score > b.score : a.offset < b.offset }.map(\.row)
-        return Rows(workspaces: workspaces, projects: projects)
+        let ideas = PaletteSearch.ideas(ideaCandidates, query: q).compactMap { ideaRows[$0] }
+        return Rows(workspaces: workspaces, projects: projects, ideas: ideas)
     }
 }
 

@@ -159,6 +159,11 @@ final class LanClient: @unchecked Sendable {
         try await send(GraduateIdeaResult.self, "POST", "api/ideas/\(id)/graduate", timeout: 60)
     }
 
+    /// `POST /api/ideas/:id/archive`: hide the idea (never deleted; its idle agents stop) or bring it back.
+    func setIdeaArchived(_ id: String, archived: Bool) async throws -> Idea {
+        try await send(Idea.self, "POST", "api/ideas/\(id)/archive", body: ArchiveIdeaRequest(archived: archived), timeout: 45)
+    }
+
     /// `POST /api/ideas/notes` (#96): a note idea (a title and a line; no folder, no agent).
     func jotIdea(_ body: IdeaNoteRequest) async throws -> Idea {
         try await send(Idea.self, "POST", "api/ideas/notes", body: body)
