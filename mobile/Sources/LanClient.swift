@@ -164,6 +164,16 @@ final class LanClient: @unchecked Sendable {
         try await send(Idea.self, "POST", "api/ideas/\(id)/archive", body: ArchiveIdeaRequest(archived: archived), timeout: 45)
     }
 
+    /// `POST /api/ideas/:id/rename`: the idea's display name (IDEA.md's title, its agents' tab labels); never its folder.
+    func renameIdea(_ id: String, name: String) async throws -> RenameIdeaResult {
+        try await send(RenameIdeaResult.self, "POST", "api/ideas/\(id)/rename", body: RenameIdeaRequest(name: name))
+    }
+
+    /// `POST /api/ideas/:id/suggest-name`: a name from the idea's description (one AI turn, ≤ 5 s; else its first words).
+    func suggestIdeaName(_ id: String) async throws -> IdeaNameSuggestion {
+        try await send(IdeaNameSuggestion.self, "POST", "api/ideas/\(id)/suggest-name", timeout: 30)
+    }
+
     /// `POST /api/ideas/notes` (#96): a note idea (a title and a line; no folder, no agent).
     func jotIdea(_ body: IdeaNoteRequest) async throws -> Idea {
         try await send(Idea.self, "POST", "api/ideas/notes", body: body)

@@ -26,6 +26,7 @@ import SwiftUI
 /// `--render-decisions <dir>` renders a decision's buttons under its chat message, open and picked (own fixtures), then exits.
 /// `--render-ideas <dir>` renders the sidebar's Ideas section and an idea page from fixtures (`IdeaSnapshot`), then exits.
 /// `--render-new-idea <dir>` renders the New idea sheet, empty and filled in, then exits.
+/// `--render-idea-rename <dir>` renders an idea's Rename and "Suggest a name" (the title block, the sheet's states), then exits.
 /// `--render-idea-cards <dir>` renders the idea checklist's cards (#90): the logo pick with 3 logos, in Overview and on the idea page, then exits.
 /// `--render-ideas-live <dir>` renders the real sidebar Ideas section and every idea's page from the live API (`SHEPHRD_URL`;
 /// GETs only), then exits. `--render-idea <id> <dir>` renders that one idea's page the same way.
@@ -81,6 +82,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-ideas"), i + 1 < args.count { IdeaSnapshot.renderIdeasAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-new-idea"), i + 1 < args.count { IdeaSnapshot.renderNewIdeaAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-idea-rename"), i + 1 < args.count { IdeaSnapshot.renderIdeaRenameAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-idea-cards"), i + 1 < args.count { IdeaSnapshot.renderIdeaCardsAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-idea-stuck"), i + 1 < args.count { IdeaSnapshot.renderIdeaStuckAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-ideas-live"), i + 1 < args.count { IdeaLiveSnapshot.renderAndExit(ideaId: nil, to: args[i + 1]) }

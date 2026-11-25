@@ -194,6 +194,10 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/attention/ideas'),
   route('POST', '/api/ideas/:id/answer'),
   route('POST', '/api/ideas/:id/pipeline'),
+  // Renaming (ideas/rename.ts): the display name only (IDEA.md's title, the tab labels); never a folder. A suggestion
+  // is one cheap-model turn and saves nothing.
+  route('POST', '/api/ideas/:id/rename'),
+  route('POST', '/api/ideas/:id/suggest-name'),
   // Archiving (ideas/archive.ts): hide an idea or bring it back. Only a flag in the store; its folder is never touched.
   route('POST', '/api/ideas/:id/archive'),
   // Graduation (ideas/graduate.ts): where a 4/4 idea would move, and graduating it. It moves only that idea's folder,

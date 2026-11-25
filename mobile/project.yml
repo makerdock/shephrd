@@ -49,6 +49,9 @@ targets:
       # Ideas (`Idea` and its request/result types): the same Codable mirrors as the Mac's (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/Ideas.swift
         group: Shared
+      # Renaming an idea: `RenameIdeaRequest` / `RenameIdeaResult` / `IdeaNameSuggestion` and the Rename sheet's rules.
+      - path: ../mac/Sources/Shephrd/Models/IdeaRename.swift
+        group: Shared
       # Screen prompts (`ScreenPrompt`: an agent stuck on a terminal prompt) and their answer (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/ScreenPrompt.swift
         group: Shared

@@ -39,6 +39,16 @@ extension APIClient {
                        timeout: APIClient.slowTimeout)
     }
 
+    /// `POST /ideas/:id/rename`: the idea's display name (IDEA.md's title, its agents' tab labels); never its folder.
+    func renameIdea(id: String, name: String) async throws -> RenameIdeaResult {
+        try await send(RenameIdeaResult.self, "POST", "ideas/\(Self.pathSegment(id))/rename", body: RenameIdeaRequest(name: name))
+    }
+
+    /// `POST /ideas/:id/suggest-name`: a name from the idea's description (one AI turn, ≤ 5 s; else its first words).
+    func suggestIdeaName(id: String) async throws -> IdeaNameSuggestion {
+        try await send(IdeaNameSuggestion.self, "POST", "ideas/\(Self.pathSegment(id))/suggest-name", timeout: APIClient.slowTimeout)
+    }
+
     /// `POST /ideas/notes` (#96): a note idea, a title and a line with no folder or agent.
     func jotIdea(_ req: IdeaNoteRequest) async throws -> Idea {
         try await send(Idea.self, "POST", "ideas/notes", body: req)
@@ -282,6 +292,32 @@ extension AppStore {
             return nil
         } catch {
             return AddWorkspaceSheet.message(error)
+        }
+    }
+
+    /// Rename (the idea page, its row's menu). Success carries the server's note when a tab kept its old label.
+    func renameIdea(_ idea: Idea, to name: String) async -> Result<String?, IdeaRequestError> {
+        let name = IdeaRenameForm.cleaned(name)
+        if demo {
+            if let i = ideas.firstIndex(where: { $0.id == idea.id }) { ideas[i].name = name }
+            return .success(nil)
+        }
+        do {
+            let r = try await api.renameIdea(id: idea.id, name: name)
+            upsertIdea(r.idea)
+            return .success(r.tabError)
+        } catch {
+            return .failure(IdeaRequestError(message: AddWorkspaceSheet.message(error)))
+        }
+    }
+
+    /// "Suggest a name": the server's suggestion (never saved), or the error text when the request itself failed.
+    func suggestIdeaName(_ idea: Idea) async -> Result<IdeaNameSuggestion, IdeaRequestError> {
+        if demo { return .success(IdeaNameSuggestion(name: "Tilt Maze", source: "ai")) }
+        do {
+            return .success(try await api.suggestIdeaName(id: idea.id))
+        } catch {
+            return .failure(IdeaRequestError(message: AddWorkspaceSheet.message(error)))
         }
     }
 
