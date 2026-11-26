@@ -205,8 +205,8 @@ as_user() {
 as_user mkdir -p "$SH_HOME/.local/bin" "$SH_HOME/.config/systemd/user" "$STATE_DIR" "$SH_HOME/code"
 as_user install -d -m 700 "$SH_HOME/.config/shephrd"
 
-# ---- 4. herdr and Claude Code ------------------------------------------------------------------------------------------
-step "herdr and Claude Code"
+# ---- 4. herdr, Claude Code and NoMac -----------------------------------------------------------------------------------
+step "herdr, Claude Code and NoMac"
 if [ ! -x "$SH_HOME/.local/bin/herdr" ]; then
   as_user bash -c 'curl -fsSL https://herdr.dev/install.sh | sh' >/dev/null
   did "installed $(as_user herdr --version)"
@@ -218,6 +218,18 @@ if [ ! -x "$SH_HOME/.local/bin/claude" ]; then
   did "installed Claude Code $(as_user claude --version 2>/dev/null | head -1)"
 else
   ok "Claude Code $(as_user claude --version 2>/dev/null | head -1) (it updates itself)"
+fi
+# NoMac (nomac.app): cloud Macs for Xcode builds and the iOS Simulator, which agents on this Linux box can't run here.
+# A user-prefix npm install, so it lands in ~/.local/bin beside herdr. Signing in is a browser approval, so it's left to
+# you: `runuser -u shephrd -- nomac login`, then approve the link it prints.
+if [ ! -x "$SH_HOME/.local/bin/nomac" ]; then
+  as_user npm install -g --prefix "$SH_HOME/.local" @nomac/cli >/dev/null 2>&1 || die "npm couldn't install @nomac/cli"
+  did "installed NoMac CLI $(as_user nomac --version)"
+else
+  ok "NoMac CLI $(as_user nomac --version) (upgrade: npm install -g --prefix ~/.local @nomac/cli)"
+fi
+if ! as_user nomac whoami >/dev/null 2>&1; then
+  skip "NoMac isn't signed in: runuser -u $SH_USER -- nomac login"
 fi
 
 # ---- 5. Tailscale ------------------------------------------------------------------------------------------------------
