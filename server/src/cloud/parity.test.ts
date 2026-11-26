@@ -1,15 +1,11 @@
 import assert from 'node:assert/strict';
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { after, before, describe, test } from 'node:test';
-import express from 'express';
 
 /**
  * The cloud parity contract (#192): every tool the shephrd plugin lists, and every hook event its `hooks.json` names,
@@ -29,8 +25,9 @@ import express from 'express';
  *
  * Results are written to `docs/reports/cloud-parity.{md,html}` (only when they change), so the table can't drift.
  *
- * Only herdr (a fake unix socket speaking its NDJSON protocol) and Instabox (`FakeProvider`, boxes are temp folders:
- * `fake-box.ts`) are stood in. No real box, no herdr, no port 4848, no live `~/.shephrd`: HOME, the data dir, the ideas
+ * The core side (test app, fake herdr, `CloudBridge` + `runCall`) is `parity-harness.ts` `startParityCore`, which takes
+ * the `BoxProvider` (a live run can pass the real one). Only herdr (a fake unix socket speaking its NDJSON protocol) and
+ * Instabox (here `FakeProvider`, boxes are temp folders: `fake-box.ts`) are stood in. No real box, no herdr, no port 4848, no live `~/.shephrd`: HOME, the data dir, the ideas
  * folder and the herdr socket all live in one temp dir. The headless Workspace agent never starts: the Workspace has
  * no folder except while a spawn runs (`withRoot`), and `report()` returns early for a Workspace with no folder.
  */
@@ -38,42 +35,9 @@ import express from 'express';
 const repo = path.resolve(import.meta.dirname, '../../..');
 const pluginRoot = path.join(repo, 'plugins/claude-code');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-parity-')));
-const macHome = path.join(tmp, 'mac-home');
-fs.mkdirSync(macHome, { recursive: true });
-process.env.HOME = macHome;
-process.env.SHEPHRD_DATA_DIR = path.join(tmp, 'data');
-fs.mkdirSync(process.env.SHEPHRD_DATA_DIR, { recursive: true });
-process.env.HERDR_SOCKET_PATH = path.join(tmp, 'h.sock');
-process.env.SHEPHRD_HERDR_AUTOSTART = '0';
-process.env.SHEPHRD_ARTIFACT_TMP_ROOTS = '';
-process.env.SHEPHRD_IDEAS_DIR = path.join(macHome, 'ideas');
-process.env.SHEPHRD_CLOUD_SNAPSHOT = 'parity-snapshot';
-process.env.SHEPHRD_CLOUD_MAX = '20';
-delete process.env.SHEPHRD_MEMORY_EMBEDDINGS;
-delete process.env.HERDR_PANE_ID;
 
-// The server listens before its modules load, so `config.port` (the cloud singleton's loopback) is this server's port.
-const server = http.createServer();
-await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-const port = (server.address() as AddressInfo).port;
-process.env.SHEPHRD_PORT = String(port);
-
+// The boxes: temp folders behind one FakeProvider (fake-box.ts imports nothing that reads config).
 const { fakeBoxes, newBoxHome } = await import('./fake-box.ts');
-const { CloudBridge } = await import('./bridge.ts');
-const { CLOUD_CALLS, NOT_YET, httpLoopback } = await import('./calls.ts');
-const { cloud } = await import('./session.ts');
-const { localOnly } = await import('../http/guard.ts');
-const { apiRouter } = await import('../http/routes.ts');
-const { ideasRouter } = await import('../ideas/routes.ts');
-const { Fleet } = await import('../fleet.ts');
-const { pendingPrompts } = await import('../prompts/pending.ts');
-const { secretRequests } = await import('../secrets/requests.ts');
-const { BOX_ENV_PATH } = await import('./envwrite.ts');
-const { contextJson } = await import('./prework.ts');
-const { OUTBOX_PROTOCOL_VERSION } = await import('@shephrd/shared');
-
-// ---- herdr: a fake socket over a live raw snapshot --------------------------------------------------------------
-
 const boxes = fakeBoxes();
 const provider = boxes.provider;
 const opts = (name: string) => ({ name, snapshot: null, template: 't', vcpus: 2, memMib: 4096, env: {}, secrets: [], meta: { shephrd: '1' }, autoSuspendMin: 10, deleteAfterHours: 24 });
@@ -81,149 +45,18 @@ const projectBox = (await provider.create(opts('parity-project'))).id;
 const wsBox = (await provider.create(opts('parity-workspace'))).id;
 boxes.homes.set(projectBox, newBoxHome(tmp, 'box-project'));
 boxes.homes.set(wsBox, newBoxHome(tmp, 'box-workspace'));
-const PROJECT_PANE = 'wP:p2';
-const WS_PANE = 'wP:p1';
 
-/** The Workspace's checkout: a git repo whose origin names a GitHub repo (never fetched: no branch to look up). */
-const wsRoot = path.join(tmp, 'repo');
-fs.mkdirSync(wsRoot);
-spawnSync('git', ['init', '-q', '-b', 'main', wsRoot]);
-spawnSync('git', ['-C', wsRoot, 'remote', 'add', 'origin', 'https://github.com/makerdock/parity-fixture.git']);
+// The core side (parity-harness.ts): sets the env, then loads the server; every server import comes after it.
+const { startParityCore, PROJECT_PANE, WS_PANE, PROJECT_TAB } = await import('./parity-harness.ts');
+const core = await startParityCore({ provider, dir: path.join(tmp, 'core'), boxes: { project: projectBox, workspace: wsBox } });
+const { port, macHome, wsRoot, seen, appSeen, appCall, bridge } = core;
 
-const projectTokens = { shephrd_parent: 'wP', shephrd_request: 'r_parity', shephrd_kind: 'feature', shephrd_runner: 'cloud', shephrd_box: projectBox };
-const wsTokens = { shephrd_level: 'workspace' };
-const raw = {
-  version: 'test',
-  protocol: 19,
-  workspaces: [{ workspace_id: 'wP', label: 'parity', number: 1, agent_status: 'working', tab_count: 2, pane_count: 2 }],
-  tabs: [
-    { tab_id: 'wP:t1', workspace_id: 'wP', label: 'Workspace agent', number: 1, agent_status: 'working', pane_count: 1 },
-    { tab_id: 'wP:t2', workspace_id: 'wP', label: '☁︎ Parity Project', number: 2, agent_status: 'working', pane_count: 1 },
-  ],
-  panes: [
-    { pane_id: WS_PANE, tab_id: 'wP:t1', workspace_id: 'wP', cwd: wsRoot, agent_status: 'working', tokens: wsTokens },
-    { pane_id: PROJECT_PANE, tab_id: 'wP:t2', workspace_id: 'wP', cwd: wsRoot, agent_status: 'working', tokens: projectTokens },
-  ] as Record<string, unknown>[],
-  layouts: [],
-  agents: [
-    { agent: 'claude', agent_status: 'working', cwd: wsRoot, pane_id: WS_PANE, tab_id: 'wP:t1', workspace_id: 'wP', tokens: wsTokens },
-    { agent: 'claude', agent_status: 'working', cwd: wsRoot, pane_id: PROJECT_PANE, tab_id: 'wP:t2', workspace_id: 'wP', tokens: projectTokens },
-  ] as Record<string, unknown>[],
-};
-const herdrCalls: string[] = [];
-let tabN = 10;
-function herdr(method: string, p: Record<string, any>): unknown {
-  herdrCalls.push(method);
-  switch (method) {
-    case 'session.snapshot':
-      return { snapshot: raw };
-    case 'tab.create': {
-      const n = ++tabN;
-      const tab = { tab_id: `wP:t${n}`, workspace_id: 'wP', label: p.label ?? '', number: n, agent_status: 'idle', pane_count: 1 };
-      raw.tabs.push(tab);
-      raw.panes.push({ pane_id: `wP:p${n}`, tab_id: tab.tab_id, workspace_id: 'wP', cwd: p.cwd ?? wsRoot, agent_status: 'idle', tokens: {} });
-      return { tab: { tab_id: tab.tab_id }, root_pane: { pane_id: `wP:p${n}` } };
-    }
-    case 'pane.read':
-      return { read: { text: '❯ ' } };
-    case 'agent.get':
-      return { agent: { agent: 'claude', interactive_ready: true, agent_status: 'idle' } };
-    case 'pane.report_metadata':
-    case 'pane.report_agent':
-    case 'pane.send_text':
-    case 'pane.send_keys':
-    case 'agent.prompt':
-    case 'agent.start':
-    case 'tab.close':
-    case 'pane.close':
-      return {};
-    default:
-      throw Object.assign(new Error(`fake herdr has no ${method}`), { code: 'unsupported' });
-  }
-}
-const herdrServer = net.createServer((sock) => {
-  let buf = '';
-  sock.setEncoding('utf8');
-  sock.on('data', (chunk: string) => {
-    buf += chunk;
-    let nl: number;
-    while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl);
-      buf = buf.slice(nl + 1);
-      if (!line.trim()) continue;
-      const req = JSON.parse(line);
-      try {
-        sock.write(`${JSON.stringify({ id: req.id, result: herdr(req.method, req.params ?? {}) })}\n`);
-      } catch (err) {
-        sock.write(`${JSON.stringify({ id: req.id, error: { code: (err as { code?: string }).code ?? 'error', message: (err as Error).message } })}\n`);
-      }
-    }
-  });
-  sock.on('error', () => {});
-});
-await new Promise<void>((r) => herdrServer.listen(process.env.HERDR_SOCKET_PATH, r));
-
-// ---- the server: the real Fleet model over that snapshot, the real routers ----------------------------------------
-
-// The process-wide cloud runner (spawned Worker boxes) runs on the fake provider too: made here, before any route can.
-const rt = cloud(provider);
-const fleet = new Fleet();
-// Off: the Workspace profiler (git fetch), the logo finder (a headless Claude run) and Status checks (a model run).
-const quiet = fleet as unknown as Record<string, unknown>;
-const silence = (o: unknown, methods: string[]) => {
-  for (const m of methods) (o as Record<string, unknown>)[m] = () => null;
-};
-silence(quiet.profiler, ['observe', 'refreshAll']);
-silence(quiet.logos, ['observe']);
-silence(quiet.statusChecks, ['checkSoon', 'start']);
-let refreshes = 0;
-fleet.refreshNow = () => void refreshes++;
-await fleet.sync();
-const ws = fleet.state.workspaces.find((w) => w.id === 'wP')!;
-assert.ok(ws, 'the fixture Workspace is built');
-assert.equal(fleet.orchestratorOf(WS_PANE)?.level, 'workspace');
-assert.equal(fleet.orchestratorOf(PROJECT_PANE)?.level, 'project');
-assert.deepEqual(fleet.orchestratorOf(PROJECT_PANE)?.session?.cloud, { box: projectBox, provider: 'instabox' });
-ws.root = null as unknown as string;
-
-const app = express();
-app.disable('x-powered-by');
-/** Every request the app got, whoever made it (the bridge's loopback, a local plugin or hook). */
-const appSeen: { pane: string | undefined; method: string; route: string }[] = [];
-app.use((req, _res, next) => {
-  appSeen.push({ pane: req.headers['x-shephrd-pane'] as string | undefined, method: req.method, route: req.originalUrl });
-  next();
-});
-app.use(localOnly);
-const api = apiRouter(fleet);
-api.use(ideasRouter(fleet));
-app.use('/api', api);
-server.on('request', app);
-
-/** Every loopback request the bridge (or a handler) made, as the mirror pane. */
-const seen: { paneId: string; method: string; route: string; status: number; event?: string }[] = [];
-const real = httpLoopback(() => port);
-const bridge = new CloudBridge(provider, {
-  loopback: async (req) => {
-    const res = await real(req);
-    seen.push({ paneId: req.paneId, method: req.method, route: req.route, status: res.status, event: typeof req.body?.event === 'string' ? req.body.event : undefined });
-    return res;
-  },
-  reportState: async () => {},
-});
-bridge.track(projectBox, PROJECT_PANE);
-bridge.track(wsBox, WS_PANE);
-const pump = setInterval(() => void bridge.tick(), 30);
-
-/** A request to the app as the Mac app or a phone would make it (no pane). */
-async function appCall(method: string, route: string, body?: unknown, pane?: string): Promise<{ status: number; body: any }> {
-  const res = await fetch(`http://127.0.0.1:${port}${route}`, {
-    method,
-    headers: { 'Content-Type': 'application/json', 'X-Shephrd': '1', ...(pane ? { 'X-Shephrd-Pane': pane } : {}) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  return { status: res.status, body: await res.json().catch(() => null) };
-}
+const { CLOUD_CALLS, NOT_YET } = await import('./calls.ts');
+const { pendingPrompts } = await import('../prompts/pending.ts');
+const { secretRequests } = await import('../secrets/requests.ts');
+const { BOX_ENV_PATH } = await import('./envwrite.ts');
+const { contextJson } = await import('./prework.ts');
+const { OUTBOX_PROTOCOL_VERSION } = await import('@shephrd/shared');
 
 // ---- the plugin, as Claude Code runs it -------------------------------------------------------------------------
 
@@ -353,7 +186,7 @@ const reminder = async (ctx: Ctx) => {
 };
 /** An alignment interview of the Project, started the way the app starts one. */
 const alignment = async () => {
-  const r = await appCall('POST', '/api/alignments', { orchestratorId: 'wP:t2', topic: 'Parity' });
+  const r = await appCall('POST', '/api/alignments', { orchestratorId: PROJECT_TAB, topic: 'Parity' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return String(r.body.id);
 };
@@ -369,7 +202,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const FIXTURES: Record<string, Fixture> = {
   hierarchy: { caller: 'project', args: () => ({}), expect: 'ok', check: (r) => assert.deepEqual([r.you.paneId, r.you.level], [PROJECT_PANE, 'project']), note: 'Scope as the mirror pane: the box is the Project agent.' },
   read_agent: { caller: 'project', args: () => ({ paneId: PROJECT_PANE, lines: 20 }), expect: 'ok', note: 'Its own pane; read through herdr.' },
-  message_project: { caller: 'workspace', args: () => ({ orchestrator: 'wP:t2', text: 'Parity check: carry on.' }), expect: 'ok', check: (r) => assert.equal(r.delivered, PROJECT_PANE), note: 'Workspace-level caller (Workspace-only tool).' },
+  message_project: { caller: 'workspace', args: () => ({ orchestrator: PROJECT_TAB, text: 'Parity check: carry on.' }), expect: 'ok', check: (r) => assert.equal(r.delivered, PROJECT_PANE), note: 'Workspace-level caller (Workspace-only tool).' },
   start_project: {
     caller: 'workspace',
     args: (c) => ({ prompt: `Parity child Project ${++c.n}`, label: `Parity child ${c.n}` }),
@@ -555,16 +388,12 @@ before(async () => {
 });
 
 after(async () => {
-  clearInterval(pump);
-  rt.bridge.stop();
   writeReport();
   for (const c of children) {
     c.stdin?.end();
     c.kill();
   }
-  server.closeAllConnections();
-  server.close();
-  herdrServer.close();
+  await core.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   // The real routers start timers of their own (the calendar, routines, a Project's delivery wait) that would keep this
   // file's process alive after its last test.
@@ -602,7 +431,7 @@ describe('cloud parity: every tool in tools/list', () => {
         row.kind = fx.kind ?? (spec?.handler ? (spec.timeoutMs && spec.timeoutMs > 60_000 ? 'handler (detached)' : 'handler') : spec?.method === 'GET' ? 'request/response' : 'one-way (POST, reply back)');
         if (fx.caller === 'workspace') row.notes = row.notes || 'Workspace-level caller.';
         const pane = fx.caller === 'project' ? PROJECT_PANE : WS_PANE;
-        if (fx.withRoot) ws.root = wsRoot;
+        if (fx.withRoot) core.setRoot(true);
         try {
           const before = seen.length;
           const args = await fx.args(ctx);
@@ -633,7 +462,7 @@ describe('cloud parity: every tool in tools/list', () => {
           }
           row.ok = true;
         } finally {
-          if (fx.withRoot) ws.root = null as unknown as string;
+          if (fx.withRoot) core.setRoot(false);
         }
       });
     }
