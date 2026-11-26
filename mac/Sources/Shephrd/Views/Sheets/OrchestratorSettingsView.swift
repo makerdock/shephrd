@@ -15,6 +15,9 @@ struct OrchestratorSettingsView: View {
     @State private var token = ""
     /// Set when the token field was touched this load: distinguishes "keep" from "unchanged because empty".
     @State private var tokenEdited = false
+    @State private var harnessStatus: OrchestratorHarnessStatus?
+    @State private var driver = DriverChoice.sdk
+    @State private var harnessModel = ""
     @State private var error: String?
     @State private var busy = false
     private var api: APIClient { store.api }
@@ -75,6 +78,43 @@ struct OrchestratorSettingsView: View {
         }
     }
 
+    /// The three driver combinations the server supports (`GET`/`PUT /api/orchestrator/harness`,
+    /// docs/plans/orchestrator-harness.md): the embedded Claude Agent SDK at full fidelity, or acpx driving the
+    /// Claude Code or Codex CLI — for a third-party endpoint the SDK's Anthropic-shaped pipe degrades, or GPT.
+    enum DriverChoice: String, CaseIterable, Identifiable {
+        case sdk, acpxClaude, acpxCodex
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .sdk: return "Claude Code (embedded)"
+            case .acpxClaude: return "Claude Code via acpx"
+            case .acpxCodex: return "Codex via acpx"
+            }
+        }
+
+        var note: String {
+            switch self {
+            case .sdk: return "Full fidelity: your skills, hooks and the Needs-you approval cards."
+            case .acpxClaude: return "Same Claude login, driven through acpx. Shell runs through Shephrd's own enforced tool; no approval cards — commands show in chat instead."
+            case .acpxCodex: return "GPT on your local Codex login, driven through acpx. Same shell enforcement; no approval cards."
+            }
+        }
+
+        static func of(_ s: OrchestratorHarnessStatus) -> DriverChoice {
+            if s.driver == .sdk { return .sdk }
+            return s.harness == .codex ? .acpxCodex : .acpxClaude
+        }
+
+        var values: (OrchestratorHarnessStatus.Driver, OrchestratorHarnessStatus.Harness) {
+            switch self {
+            case .sdk: return (.sdk, .claude)
+            case .acpxClaude: return (.acpx, .claude)
+            case .acpxCodex: return (.acpx, .codex)
+            }
+        }
+    }
+
     var body: some View {
         Group {
             if snapshot { content } else { ScrollView { content } }
@@ -114,6 +154,20 @@ struct OrchestratorSettingsView: View {
                 }
             }
 
+            section("Harness") {
+                Picker("Driver", selection: $driver) {
+                    ForEach(DriverChoice.allCases) { d in Text(d.label).tag(d) }
+                }
+                if driver != .sdk {
+                    HStack { Text("Model"); Spacer(); TextField("harness default", text: $harnessModel).textFieldStyle(.roundedBorder).frame(width: 320) }
+                }
+                Text(driver.note).font(.caption).foregroundStyle(.secondary)
+                if driver != .sdk {
+                    Text("Switching driver starts a fresh session on the next wake — the conversation doesn't carry over, but everything the agent knows lives in Shephrd and is re-injected every turn.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
             if let s = status, s.envOverrides.map({ $0.baseUrl || $0.model || $0.token }) == true {
                 Label("Some fields are set by SHEPHRD_ORCHESTRATOR_* on the server and can't change here.", systemImage: "lock")
                     .font(.caption).foregroundStyle(.orange)
@@ -149,7 +203,15 @@ struct OrchestratorSettingsView: View {
         let s = status
         let wantUrl = provider == .anthropic ? "" : baseUrl.trimmingCharacters(in: .whitespaces)
         let wantModel = model.trimmingCharacters(in: .whitespaces)
-        return (s?.baseUrl ?? "") != wantUrl || (s?.model ?? "") != wantModel || tokenEdited
+        let endpointDirty = (s?.baseUrl ?? "") != wantUrl || (s?.model ?? "") != wantModel || tokenEdited
+        return endpointDirty || harnessDirty
+    }
+
+    /// The harness choice or its model override differs from what the server reported.
+    private var harnessDirty: Bool {
+        guard let h = harnessStatus else { return false }
+        let (d, hh) = driver.values
+        return d != h.driver || hh != h.harness || harnessModel.trimmingCharacters(in: .whitespaces) != (h.model ?? "")
     }
 
     private func load() async {
@@ -162,6 +224,10 @@ struct OrchestratorSettingsView: View {
             model = s.model ?? ""
             token = ""
             tokenEdited = false
+            let h = try await api.orchestratorHarness()
+            harnessStatus = h
+            driver = DriverChoice.of(h)
+            harnessModel = h.model ?? ""
         } catch {
             self.error = AddWorkspaceSheet.message(error)
         }
@@ -186,6 +252,20 @@ struct OrchestratorSettingsView: View {
             model = next.model ?? ""
             token = ""
             tokenEdited = false
+            if harnessDirty {
+                var hu = OrchestratorHarnessUpdate()
+                let (d, hh) = driver.values
+                if let h = harnessStatus {
+                    if d != h.driver { hu.driver = .set(d) }
+                    if hh != h.harness { hu.harness = .set(hh) }
+                    let wantHarnessModel = harnessModel.trimmingCharacters(in: .whitespaces)
+                    if wantHarnessModel != (h.model ?? "") { hu.model = wantHarnessModel.isEmpty ? .clear : .set(wantHarnessModel) }
+                }
+                let nextHarness = try await api.setOrchestratorHarness(hu)
+                harnessStatus = nextHarness
+                driver = DriverChoice.of(nextHarness)
+                harnessModel = nextHarness.model ?? ""
+            }
         } catch {
             self.error = AddWorkspaceSheet.message(error)
         }
