@@ -12,7 +12,7 @@ import { localOnly } from '../http/guard.ts';
 import type { LanScope, ServerInfo } from '@shephrd/shared';
 import { createLanApp, isAllowed, isDeniedForFull, LAN_ALLOWLIST } from './app.ts';
 import { FULL_TTL_MS, LanDevices } from './devices.ts';
-import { detectBindHost, detectLanHost, phoneLinkHost, remoteHostnames, type LanListener } from './listener.ts';
+import { detectBindHost, detectLanHost, linkHost, remoteHostnames, type LanListener } from './listener.ts';
 import { normalizeCode, Pairing, PAIRING_MAX_FAILURES, PAIRING_TTL_MS } from './pairing.ts';
 import { lanRouter } from './routes.ts';
 
@@ -866,12 +866,12 @@ describe('remote bind address (Linux over Tailscale)', () => {
     );
   });
 
-  it('phone links name the MagicDNS host on Tailscale (iOS ATS), the IP on the LAN', () => {
+  it('pairing links name the MagicDNS host on Tailscale (ATS), the IP on the LAN', () => {
     const names = ['box', 'box.tail1234.ts.net'];
-    assert.equal(phoneLinkHost('100.101.102.103', 'tailscale', names), 'box.tail1234.ts.net');
-    assert.equal(phoneLinkHost('100.101.102.103', 'remote-host', names), 'box.tail1234.ts.net');
-    assert.equal(phoneLinkHost('100.101.102.103', 'tailscale', ['box']), '100.101.102.103');
-    assert.equal(phoneLinkHost('192.168.1.5', 'lan', names), '192.168.1.5');
+    assert.equal(linkHost('100.101.102.103', 'tailscale', names), 'box.tail1234.ts.net');
+    assert.equal(linkHost('100.101.102.103', 'remote-host', names), 'box.tail1234.ts.net');
+    assert.equal(linkHost('100.101.102.103', 'tailscale', ['box']), '100.101.102.103');
+    assert.equal(linkHost('192.168.1.5', 'lan', names), '192.168.1.5');
   });
 });
 
