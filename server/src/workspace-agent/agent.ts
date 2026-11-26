@@ -29,6 +29,7 @@ import { closeSession, readAgentText, sendToSession, spawnSession } from './sess
 import { listClosed, reopenSession } from './archive.ts';
 import { mergePr } from './attention.ts';
 import { findSession, headlessEnv, planPrInScope, workspaceRepos } from './scope.ts';
+import { orchestratorModelEnv } from './model.ts';
 import type { Activity } from './activity.ts';
 import { addRoutine, cancelRoutine, describeCheck, listRoutines } from './routines.ts';
 import { listReminders } from './reminders.ts';
@@ -441,12 +442,16 @@ export class WorkspaceAgent {
     this.skillsAllowed = toolOptions.skills;
     this.lastInit = null;
     this.mcpsLogged = false;
+    // The orchestrator's endpoint and model (workspace-agent/model.ts): Anthropic unless the app switched it, e.g.
+    // Claude Code on GLM through z.ai or Baseten. Read at each start, so a Settings change applies on (re)start.
+    const endpoint = orchestratorModelEnv();
     this.q = query({
       prompt: this.inbox,
       options: {
         cwd: ws.root,
         // Never inherit a herdr pane identity from the server's own terminal: herdr would bind this session to that pane.
-        env: headlessEnv(),
+        env: { ...headlessEnv(), ...endpoint.env },
+        ...(endpoint.model ? { model: endpoint.model } : {}),
         resume,
         systemPrompt: { type: 'preset', preset: 'claude_code', append: buildSystemPrompt(ws, playbook) },
         settingSources: ['user', 'project'],

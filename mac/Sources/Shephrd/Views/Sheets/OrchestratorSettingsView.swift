@@ -1,0 +1,193 @@
+import SwiftUI
+
+/// Settings → Orchestrator: which Anthropic-compatible endpoint and model the Workspace agents run on
+/// (`GET`/`PUT /api/orchestrator/model`, docs/API.md "Orchestrator model"). The harness stays Claude Code — hooks,
+/// Needs-you cards and the plugin's SessionStart role keep working — while the model behind it can be a cheaper one
+/// (z.ai GLM, Baseten, DeepSeek, MiniMax, or a custom endpoint). Anthropic (default) clears the endpoint back to the
+/// local Claude login. Saving restarts every running Workspace agent; each resumes its session on the new endpoint.
+/// The token goes to the server once and is never shown again (`tokenSource` says where it lives).
+struct OrchestratorSettingsView: View {
+    @Environment(AppStore.self) private var store
+    @State private var status: OrchestratorModelStatus?
+    @State private var provider = Provider.anthropic
+    @State private var baseUrl = ""
+    @State private var model = ""
+    @State private var token = ""
+    /// Set when the token field was touched this load: distinguishes "keep" from "unchanged because empty".
+    @State private var tokenEdited = false
+    @State private var error: String?
+    @State private var busy = false
+    private var api: APIClient { store.api }
+    /// Off-screen renders pass the status in (`--render-orchestrator-settings`), since `.task` doesn't run there.
+    private let snapshot: Bool
+
+    init(initial: OrchestratorModelStatus? = nil) {
+        _status = State(initialValue: initial)
+        snapshot = initial != nil
+        if let s = initial {
+            _provider = State(initialValue: Provider.of(s.baseUrl))
+            _baseUrl = State(initialValue: s.baseUrl ?? "")
+            _model = State(initialValue: s.model ?? "")
+        }
+    }
+
+    enum Provider: String, CaseIterable, Identifiable {
+        case anthropic, zai, baseten, deepseek, minimax, custom
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .anthropic: return "Anthropic"
+            case .zai: return "z.ai"
+            case .baseten: return "Baseten"
+            case .deepseek: return "DeepSeek"
+            case .minimax: return "MiniMax"
+            case .custom: return "Custom"
+            }
+        }
+
+        /// The Anthropic Messages-compatible endpoint; nil for Anthropic itself.
+        var baseUrl: String? {
+            switch self {
+            case .anthropic: return nil
+            case .zai: return "https://api.z.ai/api/anthropic"
+            case .baseten: return "https://inference.baseten.co"
+            case .deepseek: return "https://api.deepseek.com/anthropic"
+            case .minimax: return "https://api.minimaxi.com/anthropic"
+            case .custom: return nil
+            }
+        }
+
+        /// A model the endpoint is known to serve, as a starting point.
+        var modelPlaceholder: String {
+            switch self {
+            case .anthropic: return "Claude default"
+            case .zai: return "GLM-5.3"
+            case .baseten: return "zai-org/GLM-5.3"
+            case .deepseek: return "deepseek-chat"
+            case .minimax: return "MiniMax-M3"
+            case .custom: return "model id"
+            }
+        }
+
+        static func of(_ baseUrl: String?) -> Provider {
+            allCases.first { $0 != .custom && $0.baseUrl == baseUrl } ?? .custom
+        }
+    }
+
+    var body: some View {
+        Group {
+            if snapshot { content } else { ScrollView { content } }
+        }
+        .frame(width: 520)
+        .frame(minHeight: 200)
+        .task(id: store.serverId) {
+            guard !snapshot else { return }
+            status = nil
+            await load()
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            section("Endpoint") {
+                Picker("Provider", selection: $provider) {
+                    ForEach(Provider.allCases) { p in Text(p.label).tag(p) }
+                }
+                .onChange(of: provider) { _, p in
+                    if let url = p.baseUrl { baseUrl = url }
+                    if p != .custom { model = "" }
+                }
+                if provider != .anthropic {
+                    HStack { Text("Endpoint"); Spacer(); TextField("https://…", text: $baseUrl).textFieldStyle(.roundedBorder).frame(width: 320) }
+                        .disabled(status?.envOverrides?.baseUrl == true)
+                    HStack { Text("Model"); Spacer(); TextField(provider.modelPlaceholder, text: $model).textFieldStyle(.roundedBorder).frame(width: 320) }
+                        .disabled(status?.envOverrides?.model == true)
+                    HStack { Text("Token"); Spacer(); SecureField(tokenHint, text: $token).textFieldStyle(.roundedBorder).frame(width: 320) }
+                        .disabled(status?.envOverrides?.token == true)
+                        .onChange(of: token) { _, _ in tokenEdited = true }
+                    Text("Sent to the agent as ANTHROPIC_BASE_URL, ANTHROPIC_MODEL and ANTHROPIC_AUTH_TOKEN.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("The Workspace agents run on Anthropic with your local Claude login.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            if let s = status, s.envOverrides.map({ $0.baseUrl || $0.model || $0.token }) == true {
+                Label("Some fields are set by SHEPHRD_ORCHESTRATOR_* on the server and can't change here.", systemImage: "lock")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+
+            HStack {
+                if let error { Text(error).foregroundStyle(.red).font(.caption) }
+                Spacer()
+                if provider != .anthropic, status?.tokenSource != nil, status?.envOverrides?.token != true {
+                    Button("Clear token") { Task { await save(clearToken: true) } }.disabled(busy)
+                }
+                Button("Save") { Task { await save() } }.disabled(busy || !dirty)
+            }
+            Text("Saving restarts every running Workspace agent; each resumes its session on the new endpoint.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(20)
+    }
+
+    private func section(_ title: String?, @ViewBuilder body: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let title { Text(title).font(.headline) }
+            body()
+        }
+    }
+
+    private var tokenHint: String {
+        status?.tokenSource != nil ? "saved — leave blank to keep" : "endpoint token"
+    }
+
+    /// Anything on screen that differs from the status the server reported.
+    private var dirty: Bool {
+        let s = status
+        let wantUrl = provider == .anthropic ? "" : baseUrl.trimmingCharacters(in: .whitespaces)
+        let wantModel = model.trimmingCharacters(in: .whitespaces)
+        return (s?.baseUrl ?? "") != wantUrl || (s?.model ?? "") != wantModel || tokenEdited
+    }
+
+    private func load() async {
+        error = nil
+        do {
+            let s = try await api.orchestratorModel()
+            status = s
+            provider = Provider.of(s.baseUrl)
+            baseUrl = s.baseUrl ?? ""
+            model = s.model ?? ""
+            token = ""
+            tokenEdited = false
+        } catch {
+            self.error = AddWorkspaceSheet.message(error)
+        }
+    }
+
+    private func save(clearToken: Bool = false) async {
+        busy = true
+        defer { busy = false }
+        error = nil
+        var u = OrchestratorModelUpdate()
+        let s = status
+        let wantUrl = provider == .anthropic ? "" : baseUrl.trimmingCharacters(in: .whitespaces)
+        let wantModel = model.trimmingCharacters(in: .whitespaces)
+        if (s?.baseUrl ?? "") != wantUrl { u.baseUrl = wantUrl.isEmpty ? .clear : .set(wantUrl) }
+        if (s?.model ?? "") != wantModel { u.model = wantModel.isEmpty ? .clear : .set(wantModel) }
+        if clearToken { u.token = .clear } else if tokenEdited && !token.isEmpty { u.token = .set(token) }
+        do {
+            let next = try await api.setOrchestratorModel(u)
+            status = next
+            provider = Provider.of(next.baseUrl)
+            baseUrl = next.baseUrl ?? ""
+            model = next.model ?? ""
+            token = ""
+            tokenEdited = false
+        } catch {
+            self.error = AddWorkspaceSheet.message(error)
+        }
+    }
+}
