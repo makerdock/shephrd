@@ -115,6 +115,9 @@ struct ChatView: View {
     var style: ChatStyle = .regular
     /// The side panel: its composer takes focus only when this turns true (`SideChatState.wantsFocus`, `Composer.focusRequest`).
     var composerFocusRequest: Binding<Bool>? = nil
+    /// Reports the bottom section's measured height (composer or footer, including its bottom padding) when a
+    /// floating overlay beside the chat needs to stop above it.
+    var composerClearance: Binding<CGFloat>? = nil
 
     private var agent: Agent? { orchestrator?.agents.first { $0.paneId == paneId } }
 
@@ -142,6 +145,7 @@ struct ChatView: View {
                     .padding(.horizontal, horizontalPadding)
                     .padding(.trailing, scrollGutter)
                     .padding(.bottom, style.composerBottom)
+                    .reportsComposerClearance(composerClearance)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
             Composer(
@@ -177,6 +181,7 @@ struct ChatView: View {
             .padding(.horizontal, horizontalPadding)
             .padding(.trailing, scrollGutter)
             .padding(.bottom, style.composerBottom)
+            .reportsComposerClearance(composerClearance)
             .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -204,6 +209,18 @@ struct ChatView: View {
     }
 }
 
+private extension View {
+    /// Writes this bottom section's height into the optional clearance binding. Height changes are rare (typing
+    /// another composer line, or a reply accessory), and the binding only moves the floating Needs-you panel.
+    @ViewBuilder func reportsComposerClearance(_ binding: Binding<CGFloat>?) -> some View {
+        if let binding {
+            onGeometryChange(for: CGFloat.self) { $0.size.height } action: { binding.wrappedValue = $0 }
+        } else {
+            self
+        }
+    }
+}
+
 /// A chat's transcript and its scroll state, for one pane (`ChatView` keys it by `paneId`): the rows, the ↓ button, and
 /// following the newest message (`ScrollBottomState`).
 private struct ChatTranscript: View {
@@ -225,21 +242,20 @@ private struct ChatTranscript: View {
     private var agent: Agent? { orchestrator?.agents.first { $0.paneId == paneId } }
     private var agentWorkspaceId: String? { AppStore.workspaceId(ofAgentPane: paneId) }
 
-    /// The ↓ button: to the newest row through the scroll position (it reaches rows the lazy stack hasn't built, which
-    /// `ScrollViewProxy.scrollTo` didn't on the phone), cleared first so the same id still moves, then onto the marker.
+    /// The ↓ button and your own sends: first to the newest row through the scroll position (it reaches rows the
+    /// lazy stack hasn't built), then onto the bottom marker after the new rows have been measured. The marker is
+    /// data in the lazy stack now, so the imperative second jump can realize it even after it was thrown away.
     private func jumpToBottom(_ proxy: ScrollViewProxy, last: String?) {
         bottom.follow()
         Task { @MainActor in
             if let last {
                 scrollAnchor = nil
                 await Task.yield()
-                withAnimation(.snappy) { scrollAnchor = last }
+                scrollAnchor = last
             }
             try? await Task.sleep(for: .milliseconds(250))
-            withAnimation(.snappy) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
-            // At the end: let go of the row, or the scroll position holds it in place as a reply streams in and the chat
-            // stops following (measured on the phone, which shares this route).
             scrollAnchor = nil
+            proxy.scrollTo("chat-bottom", anchor: .bottom)
         }
     }
 
@@ -283,8 +299,12 @@ private struct ChatTranscript: View {
                     } else if blocked {
                         PromptCard(paneId: paneId, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
                     }
-                    Color.clear.frame(height: 1).id("chat-bottom")
-                        .marksScrollBottom($bottom)
+                    // Data in a `ForEach`, even though it is one fixed row: `scrollPosition` can realize the
+                    // marker while it is still unbuilt by the lazy stack. A stray view after the message rows cannot be.
+                    ForEach(["chat-bottom"], id: \.self) { id in
+                        Color.clear.frame(height: 1).id(id)
+                            .marksScrollBottom($bottom)
+                    }
                 }
                 .scrollTargetLayout()
                 .padding(.top, style.verticalPadding)
@@ -316,14 +336,11 @@ private struct ChatTranscript: View {
                 // Your own: not a turn Shephrd wrote (a report, reminder, compaction summary: SystemChips.swift),
                 // which is a `user` line too but must not pull you down.
                 if let last = messages.last, last.role == .user, last.folded == nil {
-                    bottom.follow()
-                    scrollAnchor = nil
-                    withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) }
-                } else if bottom.following {
+                    jumpToBottom(proxy, last: ChatItem.build(messages).last?.id)
+                } else if bottom.following, bottom.atBottom(slack: 120) {
                     // Following: no row to hold in place (`scrollPosition(id:)` keeps its row where it is as the
                     // content grows), so the end stays in view.
-                    scrollAnchor = nil
-                    proxy.scrollTo("chat-bottom", anchor: .bottom)
+                    jumpToBottom(proxy, last: ChatItem.build(messages).last?.id)
                 }
             }
             // Scrolled up: a round ↓ at the bottom right of the transcript with the count of new messages.
@@ -336,10 +353,14 @@ private struct ChatTranscript: View {
                 }
             }
             .animation(.snappy, value: bottom.following)
-            .onChange(of: bottom.following) { _, now in countWhenLeft = now ? nil : messages.count }
+            .onChange(of: bottom.following) { _, now in
+                countWhenLeft = now ? nil : messages.count
+                // A hand scroll up must win over the bottom marker's anchor; the anchor is set again by ↓ or a send.
+                if !now { scrollAnchor = nil }
+            }
             // A new question at the end: shown when you're following; scrolled up, the ↓ button takes you there.
-            .onChange(of: blocked) { if bottom.following { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } } }
-            .onChange(of: approval?.id) { if bottom.following { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } } }
+            .onChange(of: blocked) { if bottom.following { jumpToBottom(proxy, last: ChatItem.build(messages).last?.id) } }
+            .onChange(of: approval?.id) { if bottom.following { jumpToBottom(proxy, last: ChatItem.build(messages).last?.id) } }
             // A chat card's "Show in chat": scroll to its message (ChatCardViews.swift).
             .onChange(of: store.chatFocus[paneId]) { _, focus in
                 guard let focus, let id = ChatItem.scrollTarget(ChatItem.build(messages), messages: messages, focus: focus) else { return }

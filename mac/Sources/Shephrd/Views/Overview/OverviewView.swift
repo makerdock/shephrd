@@ -50,7 +50,7 @@ struct OverviewView: View {
         let collapsed = renderColumn.map { $0.hidden.wrappedValue } ?? layout?.needsYouCollapsed ?? false
         GeometryReader { geo in
             let total = geo.size.width
-            NeedsYouDock(collapsed: collapsed, total: total) {
+            NeedsYouDock(collapsed: collapsed, total: total, height: geo.size.height) {
                 updates(store.allStandups, column: column, collapsed: collapsed, total: total)
             } panel: {
                 OverviewNeedsYouSidebar()

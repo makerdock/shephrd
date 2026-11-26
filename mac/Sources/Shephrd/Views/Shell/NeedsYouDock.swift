@@ -18,6 +18,12 @@ enum NeedsYouDockLayout {
     /// Too narrow to put the panel beside the page: expanded, it floats over the page's trailing edge.
     static func floats(total: CGFloat) -> Bool { total - slot < minPage }
 
+    /// How tall a floating panel may be while leaving `bottomClearance` (the chat composer, on the Workspace tab)
+    /// uncovered at the page's bottom edge. The panel's own top and bottom insets are the other two gaps.
+    static func floatingMaxHeight(totalHeight: CGFloat, bottomClearance: CGFloat) -> CGFloat {
+        max(0, totalHeight - bottomClearance - 2 * Theme.panelInset)
+    }
+
     /// The page's width beside the bar (`total` when it is collapsed or floating over the page).
     static func pageWidth(total: CGFloat, collapsed: Bool) -> CGFloat {
         collapsed || floats(total: total) ? total : total - slot
@@ -38,6 +44,10 @@ enum NeedsYouDockLayout {
 struct NeedsYouDock<Page: View, Panel: View>: View {
     var collapsed: Bool
     var total: CGFloat
+    /// The page's height, used only when the panel floats over it.
+    var height: CGFloat
+    /// Bottom room the floating panel must leave uncovered (the chat composer's measured height; 0 where there is none).
+    var bottomClearance: CGFloat = 0
     @ViewBuilder var page: Page
     @ViewBuilder var panel: Panel
 
@@ -64,7 +74,8 @@ struct NeedsYouDock<Page: View, Panel: View>: View {
     private func bar(overPage: Bool) -> some View {
         panel
             .frame(width: NeedsYouDockLayout.width)
-            .frame(maxHeight: .infinity, alignment: .top)
+            .frame(maxHeight: overPage ? NeedsYouDockLayout.floatingMaxHeight(totalHeight: height, bottomClearance: bottomClearance) : .infinity,
+                   alignment: .top)
             .floatingPanel(overPage: overPage)
             .padding(.vertical, Theme.panelInset)
             .padding(.trailing, Theme.panelInset)
