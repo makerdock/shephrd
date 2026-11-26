@@ -84,7 +84,8 @@ nothing. It installs:
 - a `shephrd` user (password login locked) with `loginctl enable-linger`, so its user units run without a login;
 - git, curl, build-essential, openssl, `gh`, `unattended-upgrades` (on), ufw, and Node 24 from NodeSource;
 - herdr from `https://herdr.dev/install.sh`, running headless as the `herdr.service` user unit (`herdr server`);
-- Claude Code (native installer), the `shephrd` Claude Code plugin, and `herdr plugin link plugins/herdr`;
+- Claude Code (native installer), the `shephrd` Claude Code plugin, `herdr plugin link plugins/herdr`, and acpx
+  (the npm CLI the orchestrator's acpx harness drives — docs/plans/orchestrator-harness.md);
 - this repo at `~shephrd/shephrd` (`npm ci` only when `package-lock.json` changed), run by `shephrd.service` through
   `scripts/install-systemd.sh` (the Linux twin of `install-launchd.sh`) with `SHEPHRD_LAN=1` and the phone/Mac listener
   bound to the box's Tailscale address (`SHEPHRD_REMOTE_HOST`, `SHEPHRD_REMOTE=1`, `SHEPHRD_REMOTE_HOSTNAMES`);
