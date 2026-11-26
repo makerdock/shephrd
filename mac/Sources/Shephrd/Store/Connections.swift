@@ -2,10 +2,11 @@ import Foundation
 import Observation
 import Security
 
-/// The servers this Mac can drive, one active at a time (plan D6). "This Mac" (the local server,
+/// The servers this Mac can drive (plan D6). "This Mac" (the local server,
 /// `APIClient.defaultBaseURL`) is always first and can't be removed; remote boxes are added by redeeming a full-scope
 /// `shephrd://pair?url&code&fp&name` link (`ServerPairing`) and persisted: the list (no secrets) in UserDefaults, each
-/// token in the login Keychain only (`KeychainVault`). `AppStore.switchServer(to:)` swaps the whole store onto one.
+/// token in the login Keychain only (`KeychainVault`). Each window picks its own server (`StoreRegistry`, one `AppStore`
+/// per server); `activeId` is the server of the window used last, where a window without a saved server opens.
 
 /// One server the Mac can connect to.
 struct ServerConnection: Codable, Hashable, Identifiable, Sendable {
@@ -309,9 +310,11 @@ final class ConnectionStore {
 // MARK: - Remote-aware UI
 
 extension AppStore {
-    /// The active server runs on another machine. Views read this (never the URL) to hide what only works next to the
+    /// This store's server (`serverId`), This Mac when it was removed meanwhile.
+    var server: ServerConnection { connections.connection(serverId) ?? ServerConnection.thisMac }
+    /// This store's server runs on another machine. Views read this (never the URL) to hide what only works next to the
     /// server: Finder and editor actions, files read from disk, the file panel, "Open in Browser", the LAN toggle.
-    var isRemote: Bool { connections.active.isRemote }
-    /// The active server's name, for "on <name>" in remote-only copy.
-    var serverName: String { connections.active.name }
+    var isRemote: Bool { server.isRemote }
+    /// This store's server name, for "on <name>" in remote-only copy and the window title.
+    var serverName: String { server.name }
 }

@@ -1,20 +1,29 @@
 import AppKit
 import SwiftUI
 
-/// The sidebar header's server switcher: the active server's name and host (a laptop glyph for This Mac, a cloud for a
-/// remote box, a warning when it needs pairing again). Its menu switches servers, pairs a new one (`PairServerSheet`)
-/// and removes paired ones. Switching swaps the whole store (`AppStore.switchServer(to:)`).
+/// The sidebar header's server switcher: this window's server name and host (a laptop glyph for This Mac, a cloud for a
+/// remote box, a warning when it needs pairing again). Its menu moves this window to another server (the other windows
+/// stay where they are, `WindowServerActions`), opens a server in a new window, pairs a new one (`PairServerSheet`) and
+/// removes paired ones. Off a window (the harnesses) it swaps the store instead (`AppStore.switchServer(to:)`).
 struct ServerSwitcher: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.windowServer) private var windowServer
     @State private var showPair = false
     @State private var confirmRemove: ServerConnection?
 
     var body: some View {
-        let active = store.connections.active
+        let active = store.server
         Menu {
             ForEach(store.connections.connections) { c in
-                Button { store.switchServer(to: c.id) } label: {
+                Button { switchTo(c.id) } label: {
                     Label(Self.title(c, active: c.id == active.id), systemImage: Self.glyph(c))
+                }
+            }
+            if let windowServer, store.connections.connections.count > 1 {
+                Menu("Open in New Window") {
+                    ForEach(store.connections.connections) { c in
+                        Button(Self.title(c, active: false)) { windowServer.openInNewWindow(c.id) }
+                    }
                 }
             }
             Divider()
@@ -46,6 +55,10 @@ struct ServerSwitcher: View {
         } message: { _ in
             Text("This Mac forgets the server and its token. Pair again with a new code to come back.")
         }
+    }
+
+    private func switchTo(_ id: String) {
+        if let windowServer { windowServer.switchTo(id) } else { store.switchServer(to: id) }
     }
 
     static func glyph(_ c: ServerConnection) -> String {

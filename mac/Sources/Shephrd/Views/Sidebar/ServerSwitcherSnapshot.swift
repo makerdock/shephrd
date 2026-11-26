@@ -83,7 +83,7 @@ enum ServerSwitcherSnapshot {
             let (paired, token) = try await ServerPairing.redeem(link, deviceName: "Shephrd render harness")
             guard store.connections.add(paired, token: token) else { log("couldn't keep the token"); return false }
             store.switchServer(to: paired.id, force: true)
-            c = store.connections.active
+            c = store.server
         } catch {
             log("pairing failed: \(error.localizedDescription)")
             return false
@@ -178,7 +178,7 @@ enum ServerSwitcherSnapshot {
                 ShephrdMark().fill(Theme.icon).frame(width: 16, height: 16).padding(.trailing, 18)
             }
             .frame(height: 40)
-            ServerSwitcherLabel(active: store.connections.active).padding(.horizontal, 10).padding(.bottom, 6)
+            ServerSwitcherLabel(active: store.server).padding(.horizontal, 10).padding(.bottom, 6)
             SectionLabel(title: "Workspaces", count: workspaces.count).padding(.top, 6)
             VStack(spacing: 2) { ForEach(workspaces) { WorkspaceRow(workspace: $0) } }.padding(.horizontal, 10)
         }
@@ -188,7 +188,7 @@ enum ServerSwitcherSnapshot {
         var ok = write(header, width: Theme.sidebarWidth, store: store, to: out.appendingPathComponent("mac-switcher.png"))
 
         let menu = VStack(alignment: .leading, spacing: 4) {
-            ServerSwitcherLabel(active: store.connections.active).padding(.horizontal, 10).frame(width: Theme.sidebarWidth)
+            ServerSwitcherLabel(active: store.server).padding(.horizontal, 10).frame(width: Theme.sidebarWidth)
             HStack(alignment: .bottom, spacing: -6) {
                 SwitcherMenuRows()
                 MenuPanel { ForEach(store.connections.remotes) { MenuRow(title: $0.name) } }
@@ -264,7 +264,7 @@ private struct SwitcherMenuRows: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        let active = store.connections.active
+        let active = store.server
         MenuPanel {
             ForEach(store.connections.connections) { c in
                 MenuRow(title: ServerSwitcher.title(c, active: c.id == active.id), glyph: ServerSwitcher.glyph(c),

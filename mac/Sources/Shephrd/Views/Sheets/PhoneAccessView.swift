@@ -34,7 +34,7 @@ struct PhoneAccessView: View {
         .frame(width: 520)
         .frame(minHeight: 260)
         // Again on a server switch, so the sheet never shows the previous server's devices or code.
-        .task(id: store.connections.activeId) {
+        .task(id: store.serverId) {
             guard !snapshot else { return }
             status = nil
             await load()
@@ -136,14 +136,14 @@ struct PhoneAccessView: View {
         HStack {
             Text("Phones pair with \(store.serverName)")
             Spacer()
-            Text(store.connections.active.hostLabel).font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+            Text(store.server.hostLabel).font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
         }
         Text("Phone access is managed on \(store.serverName): its listener is how this Mac reaches it, so it stays on. Phones you pair here talk to that server and can only read its Workspaces and Sessions and talk to its Workspace agent.")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
     private func isThisMac(_ d: LanDevice) -> Bool {
-        store.isRemote && d.id == store.connections.active.deviceId
+        store.isRemote && d.id == store.server.deviceId
     }
 
     private func section<C: View>(_ title: String?, @ViewBuilder _ content: () -> C) -> some View {
