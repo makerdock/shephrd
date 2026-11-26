@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createSdkMcpServer, query, tool, type CanUseTool, type Query, type SDKSystemMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { z } from 'zod';
+import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AgentApproval,
   AgentCapabilities,
@@ -19,7 +18,7 @@ import { claudeMcpRule } from '../capabilities/launch.ts';
 import { getPolicy, resolve as resolvePolicy, type ResolvedCapabilities } from '../capabilities/policy.ts';
 import { setAgentCapabilities } from '../capabilities/status.ts';
 import type { Fleet } from '../fleet.ts';
-import { agentSession, listRequests, saveAgentSession } from './ledger.ts';
+import { agentSession, saveAgentSession } from './ledger.ts';
 import { findSession, headlessEnv } from './scope.ts';
 import { orchestratorModelEnv } from './model.ts';
 import { describeImages, supportsImages } from './describe.ts';
@@ -36,6 +35,10 @@ import type { Approval } from '../composio/proxy.ts';
 import type { GateVerdict } from '../composio/gate.ts';
 import { orchestratorTools, type OrchestratorToolContext } from './orchestrator-tools.ts';
 import { buildAgentContext } from './turn-context.ts';
+import { SdkBackend } from './sdk-backend.ts';
+import type { AgentBackend, BackendEvents, LiveInit, LiveMcp } from './backend.ts';
+export type { LiveMcp, LiveInit } from './backend.ts';
+export { liveInit } from './sdk-backend.ts';
 
 /**
  * The Workspace agent: one headless Claude Code session per Workspace, run by the Shephrd server through the Claude
@@ -232,32 +235,6 @@ export function claudeSkillNames(inventory: CapabilityInventory): string[] {
   return inventory.skills.filter((s) => s.harnesses.claude).map((s) => s.name);
 }
 
-/** One MCP server as the SDK reports it: the `init` message's `mcp_servers`, or `mcpServerStatus()`. Names only. */
-export interface LiveMcp {
-  name: string;
-  status: string;
-  /** `sdk`, `plugin`, or a config scope (`user`, `project`, `local`, `claudeai`, `dynamic`…). */
-  source?: string;
-}
-
-/** The live parts of the SDK `init` message this agent keeps. No configs, URLs or paths go further than `plugins`. */
-export interface LiveInit {
-  mcpServers: LiveMcp[];
-  skills: string[];
-  plugins: { name: string; version?: string }[];
-  pluginErrors: { plugin: string; type: string; message: string }[];
-}
-
-/** The parts of an SDK `init` message `LiveInit` keeps (plugin paths dropped). */
-export function liveInit(m: Pick<SDKSystemMessage, 'mcp_servers' | 'skills' | 'plugins' | 'plugin_errors'>): LiveInit {
-  return {
-    mcpServers: (m.mcp_servers ?? []).map((s) => ({ name: s.name, status: s.status, source: s.source })),
-    skills: [...(m.skills ?? [])],
-    plugins: (m.plugins ?? []).map((p) => ({ name: p.name, version: p.version })),
-    pluginErrors: (m.plugin_errors ?? []).map((e) => ({ plugin: e.plugin, type: e.type, message: e.message })),
-  };
-}
-
 const MCP_STATUSES = new Set<AgentMcpStatus>(['connected', 'failed', 'needs-auth', 'pending']);
 
 /** Where a live server came from, in the wire's terms. */
@@ -319,39 +296,12 @@ export function liveCapabilities(
   return { paneId: workspaceAgentPaneId(workspaceId), workspaceId, harness: 'claude', mcps, skills, pluginErrors, observedAt: now, source: 'live' };
 }
 
-/** An async queue the SDK reads user messages from; `push` feeds it, `close` ends the session. */
-class Inbox implements AsyncIterable<SDKUserMessage> {
-  private items: SDKUserMessage[] = [];
-  private wake: (() => void) | null = null;
-  private closed = false;
-
-  push(m: SDKUserMessage) {
-    this.items.push(m);
-    this.wake?.();
-  }
-
-  close() {
-    this.closed = true;
-    this.wake?.();
-  }
-
-  async *[Symbol.asyncIterator]() {
-    for (;;) {
-      while (this.items.length) yield this.items.shift()!;
-      if (this.closed) return;
-      await new Promise<void>((r) => (this.wake = r));
-      this.wake = null;
-    }
-  }
-}
-
 export class WorkspaceAgent {
   readonly workspaceId: string;
   state: WorkspaceAgentState;
   private fleet: Fleet;
   private emit: (ev: ServerEvent) => void;
-  private inbox: Inbox | null = null;
-  private q: Query | null = null;
+  private backend: AgentBackend | null = null;
   /** `send()`s run one at a time through this chain so an image describe can't reorder your messages. */
   private pushes: Promise<unknown> = Promise.resolve();
   private pending = new Map<string, { approval: AgentApproval; resolve: (key: string) => void }>();
@@ -402,13 +352,12 @@ export class WorkspaceAgent {
   // ---- Lifecycle --------------------------------------------------------------------
 
   private start() {
-    if (this.q) return;
+    if (this.backend) return;
     const ws = this.ws();
     if (!ws.root) throw new Error(`${ws.name} has no folder`);
     this.cwd = ws.root;
     const saved = agentSession(this.workspaceId);
     const resume = saved && saved.root === ws.root ? saved.sessionId : undefined;
-    this.inbox = new Inbox();
     this.set({ status: 'starting', error: null });
     const playbook = effectivePlaybook(this.workspaceId);
     this.playbookSeen = fingerprintOf(playbook);
@@ -422,61 +371,56 @@ export class WorkspaceAgent {
     // The orchestrator's endpoint and model (workspace-agent/model.ts): Anthropic unless the app switched it, e.g.
     // Claude Code on GLM through z.ai or Baseten. Read at each start, so a Settings change applies on (re)start.
     const endpoint = orchestratorModelEnv();
-    this.q = query({
-      prompt: this.inbox,
-      options: {
+    // The driver is the embedded Claude Agent SDK (sdk-backend.ts) until the harness setting picks acpx.
+    this.backend = new SdkBackend(
+      {
         cwd: ws.root,
         // Never inherit a herdr pane identity from the server's own terminal: herdr would bind this session to that pane.
         env: { ...headlessEnv(), ...endpoint.env },
-        ...(endpoint.model ? { model: endpoint.model } : {}),
+        model: endpoint.model,
         resume,
-        systemPrompt: { type: 'preset', preset: 'claude_code', append: buildSystemPrompt(ws, playbook) },
-        settingSources: ['user', 'project'],
-        // Composio (composio/): its session MCP server through Shephrd's proxy, which adds the key and holds outward calls
-        // for `approveOutward`. Only when a key is set; a key added later reaches the agent on its next start.
-        mcpServers: { shephrd: this.tools(), ...composioMcpServer(this.workspaceId) },
+        systemPromptAppend: buildSystemPrompt(ws, playbook),
+        tools: orchestratorTools(this.toolContext()),
+        httpMcpServers: composioMcpServer(this.workspaceId),
         canUseTool: this.canUseTool,
         allowedTools: toolOptions.allowedTools,
-        // The edit tools, plus `mcp__<name>` for each MCP server the policy denies (and the shephrd plugin's stdio server).
         disallowedTools: toolOptions.disallowedTools,
-        // Only when the policy denies a skill: every known skill but those. Omitted, the CLI loads every skill.
-        ...(toolOptions.skills ? { skills: toolOptions.skills } : {}),
-        hooks: {
-          UserPromptSubmit: [{ hooks: [async (input) => this.turnContext(input)] }],
-          // Enforced whatever your settings allow (bypass/auto mode skips canUseTool): see guard().
-          PreToolUse: [{ hooks: [async (input, _id, { signal }) => this.guard(input, signal)], timeout: 6 * 3600 }],
-        },
+        skills: toolOptions.skills,
+        turnContext: (input) => this.turnContext(input),
+        guard: (input, signal) => this.guard(input, signal),
       },
-    });
-    void this.consume(this.q);
+      this.backendEvents,
+    );
+    this.backend.start();
   }
 
-  private async consume(q: Query) {
-    try {
-      for await (const m of q) {
-        if (m.type === 'system' && m.subtype === 'init') {
-          saveAgentSession(this.workspaceId, m.session_id, this.cwd!);
-          this.set({ sessionId: m.session_id, status: 'working' });
-          this.onInit(m);
-        } else if (m.type === 'assistant' || m.type === 'user') {
-          if (this.state.status !== 'waiting') this.set({ status: 'working' });
-        } else if (m.type === 'result') {
-          this.state.queued = Math.max(0, this.state.queued - 1);
-          this.armIdle();
-          this.set({ status: this.pending.size ? 'waiting' : 'idle', error: m.subtype === 'success' ? null : `Turn ended: ${m.subtype}` });
-          // The MCP servers' status after the turn (one may have connected, failed or asked for auth since init).
-          void this.refreshCapabilities(q);
-        }
-      }
+  /** The consume loop's state transitions, however the harness reports them (backend.ts). */
+  private readonly backendEvents: BackendEvents = {
+    sessionReady: (id) => {
+      saveAgentSession(this.workspaceId, id, this.cwd!);
+      this.set({ sessionId: id, status: 'working' });
+    },
+    init: (live) => this.onInitLive(live),
+    turnActivity: () => {
+      if (this.state.status !== 'waiting') this.set({ status: 'working' });
+    },
+    turnEnded: (errorDetail) => {
+      this.state.queued = Math.max(0, this.state.queued - 1);
+      this.armIdle();
+      this.set({ status: this.pending.size ? 'waiting' : 'idle', error: errorDetail });
+      // The MCP servers' status after the turn (one may have connected, failed or asked for auth since init).
+      void this.refreshCapabilities();
+    },
+    processEnded: () => {
       // The process ended (idle shutdown or closed inbox). Its session is saved: it resumes on the next message.
       this.set({ status: this.state.sessionId ? 'idle' : 'off' });
-    } catch (err) {
-      this.set({ status: 'error', error: (err as Error).message });
-    } finally {
-      this.q = null;
-      this.inbox = null;
-    }
-  }
+      this.backend = null;
+    },
+    failed: (err) => {
+      this.set({ status: 'error', error: err.message });
+      this.backend = null;
+    },
+  };
 
   // ---- Agent tools: live capabilities -------------------------------------------------------
 
@@ -491,9 +435,8 @@ export class WorkspaceAgent {
     }
   }
 
-  /** Keep the `init` message's MCP servers, skills, plugins and plugin errors, and publish them as live capabilities. */
-  private onInit(m: SDKSystemMessage) {
-    const init = liveInit(m);
+  /** Keep the init handshake's MCP servers, skills, plugins and plugin errors, and publish them as live capabilities. */
+  private onInitLive(init: LiveInit) {
     this.lastInit = init;
     for (const s of init.skills) skillsSeen.add(s);
     if (!this.mcpsLogged) {
@@ -504,14 +447,10 @@ export class WorkspaceAgent {
     this.publishCapabilities(init.mcpServers);
   }
 
-  /** After a turn: `mcpServerStatus()` is fresher than `init`. A failed query keeps what was published. */
-  private async refreshCapabilities(q: Query) {
-    try {
-      const status = await q.mcpServerStatus();
-      this.publishCapabilities(status.map((s) => ({ name: s.name, status: s.status, source: s.source })));
-    } catch (err) {
-      console.error(`[workspace-agent] ${this.workspaceId} mcpServerStatus failed:`, (err as Error).message);
-    }
+  /** After a turn: the backend's probe (`mcpServerStatus()` on the SDK) is fresher than `init`. A failed probe keeps what was published. */
+  private async refreshCapabilities() {
+    const probe = (await this.backend?.probeMcp?.().catch(() => null)) ?? null;
+    if (probe) this.publishCapabilities(probe);
   }
 
   private publishCapabilities(servers: LiveMcp[]) {
@@ -534,7 +473,7 @@ export class WorkspaceAgent {
    */
   send(message: string) {
     if (this.idleTimer) clearTimeout(this.idleTimer);
-    if (!this.q && !this.ws().root) throw new Error(`${this.ws().name} has no folder`);
+    if (!this.backend && !this.ws().root) throw new Error(`${this.ws().name} has no folder`);
     this.state.queued++;
     this.set({ status: 'working' });
     this.pushes = this.pushes.then(() => this.pushUser(message)).catch((err) => {
@@ -558,8 +497,8 @@ export class WorkspaceAgent {
       const described = await describeImages(images).catch(() => null);
       content = `${message}\n\n${described ?? '(The attached images could not be described; their paths are above.)'}`;
     }
-    if (!this.inbox) this.start();
-    this.inbox!.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, priority: 'next' });
+    if (!this.backend) this.start();
+    this.backend!.pushUser(content);
     this.set({ status: 'working' });
   }
 
@@ -575,16 +514,16 @@ export class WorkspaceAgent {
       return; // a Workspace with no folder has no agent
     }
     this.state.queued++;
-    this.inbox!.push({ type: 'user', message: { role: 'user', content: systemTurn(tag, redact(message)) }, parent_tool_use_id: null, priority: 'later' });
+    this.backend!.pushSystem(systemTurn(tag, redact(message)));
     this.set({});
   }
 
   async interrupt() {
-    await this.q?.interrupt();
+    await this.backend?.interrupt();
   }
 
   stop() {
-    this.inbox?.close();
+    this.backend?.close();
   }
 
   // ---- Approvals ----------------------------------------------------------------------
@@ -662,16 +601,6 @@ export class WorkspaceAgent {
   }
 
   // ---- Tools --------------------------------------------------------------------------------
-
-  private tools() {
-    return createSdkMcpServer({
-      name: 'shephrd',
-      tools: orchestratorTools(this.toolContext()).map((d) =>
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        tool(d.name, d.description, d.schema as any, (args: any) => d.run(args)),
-      ),
-    });
-  }
 
   /** The tools' narrow view of this agent (orchestrator-tools.ts): workspace state and the report channel. */
   private toolContext(): OrchestratorToolContext {
