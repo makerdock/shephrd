@@ -16,6 +16,8 @@ struct WorkspaceAgentView: View {
 
     /// The right column's width and visibility (`layout.workspace.*`); the chat takes the rest.
     private var detailPrefs = DetailColumnPrefs("workspace")
+    /// Measured height of the composer's whole bottom section; the floating Needs-you panel stops above it.
+    @State private var composerClearance: CGFloat = 96
 
     init(workspace: Workspace) { self.workspace = workspace }
 
@@ -37,7 +39,7 @@ struct WorkspaceAgentView: View {
                     AlignmentPanel(alignment: store.voiceAlignment)
                 }
             } else {
-                NeedsYouDock(collapsed: collapsed, total: geo.size.width) {
+                NeedsYouDock(collapsed: collapsed, total: geo.size.width, height: geo.size.height, bottomClearance: composerClearance) {
                     VStack(alignment: .leading, spacing: 0) {
                         // No column toggle in the header: the bar's own collapse button and pill replace it.
                         WorkspaceHeader(workspace: workspace, inVoice: false)
@@ -48,7 +50,8 @@ struct WorkspaceAgentView: View {
                             hint: "@ a session to point the agent at it",
                             mentionables: store.projects(in: workspace).map {
                                 Mentionable(id: $0.id, label: $0.displayName, detail: ProjectSummary.subtitle($0, plan: store.plan(for: $0), prompt: store.prompts[$0.leadPaneId]), paneId: pane)
-                            }
+                            },
+                            composerClearance: $composerClearance
                         )
                         .overlay(alignment: .topTrailing) {
                             if collapsed {

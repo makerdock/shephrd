@@ -74,7 +74,8 @@ final class ChatTabSwitchTests: XCTestCase {
         XCTAssertLessThan(distanceFromEnd(a), 40, "back on chat A: at its newest message")
 
         // Within one chat nothing changes: scrolled up by hand, a new reply doesn't pull you down.
-        a.contentView.scroll(to: .zero)
+        // A point above zero, so the wheel-up event can really move the scroll view like a hand scroll does.
+        a.contentView.scroll(to: NSPoint(x: 0, y: 50))
         a.reflectScrolledClipView(a.contentView)
         a.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: try XCTUnwrap(
             CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 40, wheel2: 0, wheel3: 0)))))

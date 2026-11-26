@@ -99,17 +99,19 @@ enum FloatingShellSnapshot {
         let layout = LayoutPrefs(defaults: defaults)
 
         var ok = true
-        func shot(_ name: String, collapsed: Bool, chat: Bool, overview: Bool = false) {
+        func shot(_ name: String, collapsed: Bool, chat: Bool, overview: Bool = false, windowSize: NSSize? = nil) {
             layout.needsYouCollapsed = collapsed
             layout.sideChatOpen = chat
             store.showOverview = overview
-            ok = write(store: store, layout: layout, peek: false, to: out.appendingPathComponent(name)) && ok
+            ok = write(store: store, layout: layout, peek: false, size: windowSize ?? size, to: out.appendingPathComponent(name)) && ok
         }
         store.select(tab: .workspaceAgent)
         shot("workspace-expanded.png", collapsed: false, chat: false)
         shot("workspace-collapsed.png", collapsed: true, chat: false)
         shot("workspace-side-chat.png", collapsed: false, chat: true)
         shot("workspace-collapsed-side-chat.png", collapsed: true, chat: true)
+        // Narrow enough that the expanded bar floats over the chat: it must stop above the composer.
+        shot("workspace-floating-narrow.png", collapsed: false, chat: false, windowSize: NSSize(width: 980, height: 760))
         shot("overview-expanded.png", collapsed: false, chat: false, overview: true)
         shot("overview-collapsed.png", collapsed: true, chat: false, overview: true)
         // #181's load guard: a busy Mac in the sidebar footer and its system cards ("This Mac") in the bar, both pages.
@@ -126,7 +128,8 @@ enum FloatingShellSnapshot {
 
     /// `appStorage`: the suite `@AppStorage` reads (a scratch one, so a render never touches the app's own prefs); nil
     /// keeps the default.
-    static func write(store: AppStore, layout: LayoutPrefs, peek: Bool, appStorage: UserDefaults? = nil, to file: URL) -> Bool {
+    static func write(store: AppStore, layout: LayoutPrefs, peek: Bool, appStorage: UserDefaults? = nil, size requestedSize: NSSize? = nil, to file: URL) -> Bool {
+        let windowSize = requestedSize ?? size
         let view = RootView()
             .defaultAppStorage(appStorage ?? .standard)
             .overlay(alignment: .topLeading) { TrafficLights().allowsHitTesting(false) }
@@ -135,10 +138,10 @@ enum FloatingShellSnapshot {
             .environment(\.shellPeekOpen, peek)
             .environment(\.renderingSnapshot, true)
             .environment(\.colorScheme, .dark)
-            .frame(width: size.width, height: size.height)
+            .frame(width: windowSize.width, height: windowSize.height)
         let host = NSHostingView(rootView: view)
         host.appearance = NSAppearance(named: .darkAqua)
-        host.frame = NSRect(origin: .zero, size: size)
+        host.frame = NSRect(origin: .zero, size: windowSize)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
@@ -152,7 +155,7 @@ enum FloatingShellSnapshot {
         host.cacheDisplay(in: host.bounds, to: rep)
         guard let png = rep.representation(using: .png, properties: [:]) else { return false }
         try? png.write(to: file)
-        print("\(file.path)  \(Int(size.width))×\(Int(size.height)) pt")
+        print("\(file.path)  \(Int(windowSize.width))×\(Int(windowSize.height)) pt")
         return true
     }
 

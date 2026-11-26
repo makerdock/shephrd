@@ -85,6 +85,9 @@ final class LayoutPrefsTests: XCTestCase {
         let narrow = NeedsYouDockLayout.minPage + slot - 1
         XCTAssertTrue(NeedsYouDockLayout.floats(total: narrow))
         XCTAssertEqual(NeedsYouDockLayout.pageWidth(total: narrow, collapsed: false), narrow)
+        // Floating over a chat: the panel's height leaves the measured composer uncovered at the bottom edge.
+        XCTAssertEqual(NeedsYouDockLayout.floatingMaxHeight(totalHeight: 760, bottomClearance: 96), 760 - 96 - 2 * Theme.panelInset)
+        XCTAssertEqual(NeedsYouDockLayout.floatingMaxHeight(totalHeight: 80, bottomClearance: 96), 0)
         // The default window (1440) with the sidebar and the side chat open still fits both side by side.
         let page: CGFloat = 1440 - (Theme.sidebarWidth + 2 * Theme.panelInset) - (LayoutPrefs.defaultSideChatWidth + 2 * Theme.panelInset)
         XCTAssertFalse(NeedsYouDockLayout.floats(total: page), "content | Needs you | side chat at 1440")
