@@ -32,7 +32,7 @@ test('rejects unknown kinds, bad ids, non-object bodies, garbage and oversized l
   assert.equal(readEntry('not json'), null);
   assert.equal(readEntry('[1,2]'), null);
   // A route field is ignored: the kind alone decides where it goes.
-  assert.deepEqual(readEntry(JSON.stringify({ id: 'a', kind: 'plan', route: '/api/sessions/x/close', body: {} })), { id: 'a', ts: 0, kind: 'plan', body: {} });
+  assert.deepEqual(readEntry(JSON.stringify({ id: 'a', kind: 'plan', route: '/api/sessions/x/close', body: {} })), { id: 'a', ts: 0, kind: 'plan', body: {}, v: null });
   const big = line({ id: 'big', kind: 'report', body: { summary: 'x'.repeat(MAX_LINE_BYTES) } });
   const out = parseOutboxChunk(big + line({ id: 'ok', kind: 'hook', body: { event: 'Stop' } }));
   assert.equal(out.rejected, 1);
@@ -62,12 +62,15 @@ test('hook events map to herdr states', () => {
   assert.equal(stateForHook('Notification'), 'blocked');
   assert.equal(stateForHook('Stop'), 'idle');
   assert.equal(stateForHook('SubagentStop'), null);
+  assert.equal(stateForHook('PreToolUse'), 'working');
+  assert.equal(stateForHook('PreCompact'), 'working');
+  assert.equal(stateForHook('SessionStart'), null);
   assert.equal(stateForHook(undefined), null);
 });
 
 test('only reports go stale', () => {
   const now = 10 * 3600_000;
-  assert.equal(isStale({ id: 'a', ts: 1, kind: 'report', body: {} }, now), true);
-  assert.equal(isStale({ id: 'a', ts: 1, kind: 'hook', body: {} }, now), false);
-  assert.equal(isStale({ id: 'a', ts: now - 60_000, kind: 'report', body: {} }, now), false);
+  assert.equal(isStale({ id: 'a', ts: 1, kind: 'report', body: {}, v: null }, now), true);
+  assert.equal(isStale({ id: 'a', ts: 1, kind: 'hook', body: {}, v: null }, now), false);
+  assert.equal(isStale({ id: 'a', ts: now - 60_000, kind: 'report', body: {}, v: null }, now), false);
 });

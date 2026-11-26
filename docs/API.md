@@ -81,8 +81,10 @@ back through the hook. Code: `server/src/prompts/pending.ts`, `routes.ts`; hook 
   (`interrupt: true`).
 - **Waiting and falling back.** The hook waits `SHEPHRD_PROMPT_WAIT_S` (default 300, at most 540; its hooks.json `timeout`
   is 600). If nobody answers in that time, the hook closes the prompt and prints nothing, and Claude Code shows its normal
-  terminal prompt. It does the same outside herdr, in a cloud box, with Shephrd down, and for a pane that no Orchestrator
-  owns.
+  terminal prompt. It does the same outside herdr, with Shephrd down, and for a pane that no Orchestrator owns. In a
+  cloud Session's box the hook reaches these same three routes through the return channel (calls `hook_prompt`,
+  `hook_prompt_poll`, `hook_prompt_close`; "Cloud Sessions" below), so a box's AskUserQuestion and permission prompts get
+  the same card.
 - **Behaviour checked on Claude Code 2.1.331.** A permission dialog shows in the terminal while the hook waits, so you can
   still answer there. The hook isn't stopped then, so the server drops the prompt when that tool's `PostToolUse` arrives, or
   on `Stop` / `UserPromptSubmit`. While an AskUserQuestion hook waits, the terminal shows no menu until the hook returns.
@@ -133,6 +135,19 @@ agent `cat`s the file) it is redacted like a typed token.
 The card: `kind: 'blocked'`, id `vault:<id>`, `secret: SecretRequest {id, name, why, target, replaces, who, paneId,
 orchestratorId, workspaceId, createdAt, expiresAt}`, no options or actions. The notification title is `Secret · <who>
 needs <name>`.
+
+**From a cloud Session's box** (#188): the same tool, the same routes, the same card, but nothing is written on this
+Mac. The box's call (`kind: 'call'`, `tool: 'request_secret'`) runs a server-side handler (`server/src/secrets/cloud.ts`)
+that drives `POST /mcp/secret` → `/poll` (repeated) → `/close` on loopback as the mirror pane, so `guard.ts` and
+`scope.ts` judge it as a local Session. For a cloud caller the target is always the box's `~/.config/shephrd/env`
+(`target` must be absent or exactly that; anything else is 400), `replaces` is always false, and the card summary says
+"in its cloud box". When the user saves, the value goes into the box over `instabox exec` **stdin**, base64'd inside a
+script (`server/src/cloud/envwrite.ts`: `umask 077`, folder 0700, file 0600, a symlinked file refused, every `NAME=` /
+`export NAME=` line dropped and the new one appended through a temp file and `mv`), never in argv, the outbox, the
+inbox or a log. A failed box write answers the app 502 (redacted, the value cut out) and the request stays open; a
+request whose handler is gone answers 409. The box gets `{saved: true, name, path: "~/.config/shephrd/env"}` or
+`{cancelled: true, name, reason?}`. The plugin waits up to 18 minutes for this tool (the server's 15 plus grace), and the
+bridge keeps the box on the 1 s poll and holds its lease while the handler runs.
 
 ## Harnesses
 
@@ -301,6 +316,8 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | GET | `/mcp/hierarchy` | The caller's scope: Workspace → Projects → Workers, with status and plan summary. |
 | GET | `/mcp/agents/:paneId?lines=` | Transcript (or terminal) of any agent in scope. |
 | POST | `/mcp/message` `{orchestrator, text}` | Message to a Project agent (Workspace agent only). |
+| POST | `/mcp/projects` `{prompt, label?, kind?}` | `start_project` (Workspace agent only; 403 otherwise, a Project agent is pointed at `spawn_worker`). A new Project tab, queued while the Mac is overloaded (`{queued: true, …}`). When the caller's own Orchestrator is a cloud Session, the new Project is a cloud Session too (`spawn_session` with `runner: 'cloud'`, Claude Code only, cloud caps → 429), and the reply is that `Spawned`. |
+| POST | `/mcp/workers` `{title, brief, branch?, base?}` | `spawn_worker` (Project agent only; 403 for a Worker or the Workspace agent). Starts a Worker under the caller: stamped `fleet_parent=<caller pane>`, `fleet_role=task`, so `/mcp/hierarchy` lists it in the Project's `workers`. From a cloud Project: a **sibling** box under the cloud caps (429 with the reason past them, never queued), labelled `shephrd_role=worker`, `shephrd_parent_pane=<caller pane>`, with its own ☁︎ mirror tab tracked by the bridge; `base` defaults to the Project's branch when it is on origin, else the default branch. Locally: a herdr worktree workspace (`worktree.create`, trusted) with Claude Code and the brief, admitted by the load guard like a Session; `base` defaults to the Project's branch. `brief` ≤ 20,000 chars; `branch` / `base` are checked branch names, never `main`. → `SpawnWorkerResult {workerId, paneId, tabId, parentPaneId, branch, base, runner, box?, warning?}`. |
 | POST | `/mcp/plan` `ProjectPlan` (minus ids) | The caller reports its Project's plan. |
 | POST | `/mcp/alignment/question` `{alignmentId, text, options[], expected?}` | The caller asks its next alignment question. |
 | POST | `/mcp/alignment/finish` `{alignmentId, outcome}` | The caller closes the interview. |
@@ -1108,13 +1125,55 @@ SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane sta
   `instabox exec` and posts each one, once, to its own `/api/mcp/report`, `/api/mcp/plan` or `/api/hooks/claude` on
   127.0.0.1 with `X-Shephrd: 1` and the tab's pane as `X-Shephrd-Pane`. The kind alone picks the route, so a box can
   reach no other route, and `guard.ts` is unchanged. Hook events also set the pane's herdr state (`pane.report_agent`).
+- **Calls (return channel).** Every other shephrd tool works from a box too. The plugin appends
+  `CloudCall {id, v, ts, kind: 'call', tool, args}` (`v` = `OUTBOX_PROTOCOL_VERSION`, 1); the server maps the **tool name**
+  to one fixed route (`server/src/cloud/calls.ts`), runs it on loopback as the mirror pane (GET or POST, the same route
+  the local plugin calls: `hierarchy`, `read_agent` (`/mcp/agents/:paneId`), `list_open_cards`, `recall`,
+  `read_playbook`, `list_artifacts`, `list_reminders`, `answer_question`, `ask_decision`, `update_playbook`,
+  `message_project`, `add_routine`, `add_reminder`, `cancel_reminder`, `snooze_reminder`, `book_meeting`,
+  `ask_alignment_question`, `finish_alignment`, `start_idea_from_description`, `graduate_idea`, `report_to_workspace`,
+  `report_plan`, and as detached handlers that may take minutes `start_project` and `spawn_worker`), and writes `CloudReply {id, v, ok, status, result | error}` into the box at
+  `~/.shephrd/inbox/<id>.json` (tmp then rename, over exec stdin). Path and query params are built from validated args;
+  a line with any other key (a route, method, header), an unknown tool, bad args or another `v` gets an `ok: false`
+  reply (400/404) and runs nothing (a tool in `NOT_YET` would answer 501; none is left). `request_secret` runs a
+  handler (open → poll → close; the value goes into the box only: "Secret requests" above). Args
+  strings are capped at 32 KB, lines at 64 KB, replies at 256 KB (413). At most once per id. The box is read every 1 s
+  while a call is open or was made in the last 10 s, else 3 s. The plugin waits up to 60 s (15 s for reports) and then
+  returns `{pending: true, id, note}`. Old `report` / `plan` lines still work (run as those tools, no reply).
+- **File pull (#189).** `publish_artifact` and `report_to_workspace` `media` paths from a box are the box's paths: the
+  plugin adds the box's `cwd` and the server pulls the files over `instabox exec` (`server/src/cloud/pull.ts`), never
+  resolving a box path on the Mac. In the box, the path is `realpath`'d and must be inside the box user's `$HOME` or
+  `/data/work` (no `..`, no symlink escape); sizes come from `stat` before any bytes are sent, then the bytes travel
+  base64 on stdout in reads of at most 4 MB per exec, each file re-checked (same realpath, no symlink) and its size
+  verified on arrival. `publish_artifact`: a file or folder, **16 MB** total and 200 files at most (folders skip
+  dotfiles, `node_modules`, symlinks), staged in `<dataDir>/cloud/pull/` (a publish root only for a cloud Session's
+  mirror pane), then `POST /api/mcp/artifacts` as the mirror pane; same `art-…` reply as locally, `id` republishes,
+  `content` goes straight through. A refused pull is `ok: false`, status 422, with the reason. `report_to_workspace`:
+  each media `path` (an image or video by `MEDIA_TYPES`: png jpg jpeg gif webp heic mp4 m4v mov webm) is pulled, at
+  most **50 MB** per file, into the media store (`<dataDir>/media/<hash>.<ext>`) and the report is posted with those
+  core-side paths, so cards and chat show it. A media path that can't be pulled (wrong type, oversize, outside, missing)
+  is dropped, never forwarded, and named in the reply's `mediaSkipped`; the rest goes through. A report without media
+  paths is the same single POST as before (the box `cwd` is dropped). The plugin waits up to 180 s for a publish.
+- **Workers and Projects from a box.** `spawn_worker` and `start_project` from a box go to `/mcp/workers` /
+  `/mcp/projects` as the mirror pane, so scope decides exactly as for a local pane. A box never makes a box and never
+  holds Instabox credentials: the core makes the new (sibling) box. Their body is only the tool's own fields, and the
+  plugin waits up to 12 min for the reply. A Worker's mirror pane is re-tracked at boot from the herdr snapshot (it is not
+  an Orchestrator), and its box is never reaped while that pane exists.
+- **Hooks (#191).** A box sends every Claude Code hook event (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,
+  Notification, PreCompact, Stop, SubagentStop) as a `hook` line to `/api/hooks/claude`; PreToolUse and PreCompact set
+  the pane working. The prompt hook's calls run the "Pending prompts" routes as the mirror pane:
+  `hook_prompt {inputJson, waitSeconds}` → `POST /api/hooks/claude/prompt` (`inputJson` is the hook input as a JSON
+  string, parsed here; `waitSeconds` clamped to 5–540), `hook_prompt_poll {id}` → `POST /api/hooks/claude/prompt/:id/poll`
+  (run beside the box's reads), `hook_prompt_close {id}` → `…/close`; `id` must be a UUID. Replies that land after the
+  plugin returned `pending` reach the model from the box's own UserPromptSubmit (`additionalContext`) and Stop
+  (`decision: "block"`) hooks, framed as data from Shephrd and capped; nothing is typed into the pane.
 - **Prompts.** `POST /agents/:paneId/prompt` types into the tab's pane, which is attached to the box's tmux, and marks
   the box working so the bridge polls it.
 - **Close.** `POST /sessions/:id/close` and `close_session` check the box for uncommitted or unpushed work over exec and
   refuse (`closed: false` with the reason) unless `discard: true`; then the box is deleted and the tab closed. A box that
   can't be read is never treated as safe. Reopening a closed cloud Session is not supported.
 - **Caps.** `SHEPHRD_CLOUD_MAX` (4 boxes alive at once) and `SHEPHRD_CLOUD_DAILY_USD` (5) refuse `spawn_session` with a
-  reason (the agent then runs it locally); at 80% of the daily cap the spawn result carries a `warning`.
+  reason (the agent then runs it locally), and `spawn_worker` / `start_project` from a box the same way; at 80% of the daily cap the spawn result carries a `warning`.
 - **Config.** `SHEPHRD_CLOUD_SNAPSHOT` (from `npm run cloud:snapshot -w @shephrd/server -- <owner/repo>`),
   `SHEPHRD_CLOUD_TEMPLATE` (`agent-browser` when no snapshot), `SHEPHRD_CLOUD_VCPUS` / `_MEM_MIB` (2 / 4096),
   `SHEPHRD_CLOUD_AUTO_SUSPEND_MIN` (10), `SHEPHRD_CLOUD_CLAUDE_SECRET` / `SHEPHRD_CLOUD_GH_SECRET` (Instabox Secret names,

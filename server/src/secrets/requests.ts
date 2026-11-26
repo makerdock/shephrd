@@ -4,7 +4,8 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { AttentionItem, Orchestrator, SecretAnswer, SecretRequest, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
-import { addLiteralSecret } from '../redact.ts';
+import { BOX_ENV_PATH } from '../cloud/envwrite.ts';
+import { addLiteralSecret, redact } from '../redact.ts';
 import { SecretError, checkGitSafe, checkName, checkValue, hasKey, realRoots, resolveTarget, upsertEnv } from './envfile.ts';
 
 /**
@@ -21,6 +22,12 @@ import { SecretError, checkGitSafe, checkName, checkValue, hasKey, realRoots, re
  * Like hook-captured prompts (prompts/pending.ts), a request lives while its caller waits: the plugin's MCP tool and the
  * headless Workspace agent `open` one and then `wait` on it in short polls; a caller not heard from for `STALE_MS` is
  * gone and so is its card. A request not answered by `expiresAt` is cancelled. Nothing is persisted.
+ *
+ * From a cloud Session (#188) the caller is the box's mirror pane (`cloud/calls.ts` drives open → poll → close on
+ * loopback). Such a request's target is always the box's `~/.config/shephrd/env` (`BOX_ENV_PATH`), nothing is written
+ * on this Mac: the call handler attaches a `BoxWriter` (`attachBoxWriter`) that sends the value into the box over exec
+ * stdin (`cloud/envwrite.ts`), and `answer` hands the value to it instead of `upsertEnv`. No writer attached (the
+ * handler is gone) → 409, never a fallback to a local file.
  */
 
 export type SecretOutcome = { saved: true; name: string; path: string } | { cancelled: true; name: string; reason?: string };
@@ -32,6 +39,9 @@ export const WAIT_MS = 15 * 60_000;
 
 const run = promisify(execFile);
 
+/** Writes a saved value into a cloud box (`cloud/envwrite.ts` `writeBoxEnv`, bound to the box). Throws without the value. */
+export type BoxWriter = (name: string, value: string) => Promise<void>;
+
 type Entry = {
   req: SecretRequest;
   lastPoll: number;
@@ -39,6 +49,8 @@ type Entry = {
   /** An answer is being written: a second Save gets 409. */
   busy: boolean;
   waiters: Set<(o: SecretOutcome | 'pending' | 'gone') => void>;
+  /** A cloud Session's request: the box id, and the writer its call handler attached. */
+  box?: { id: string; writer: BoxWriter | null };
 };
 
 /** Who's asking, as the request needs it. */
@@ -95,7 +107,7 @@ export function secretCard(r: SecretRequest): AttentionItem {
     workspaceId: r.workspaceId,
     kind: 'blocked',
     title: `${r.who} needs ${r.name}`,
-    summary: `${r.why} Saved to ${r.target}.`,
+    summary: `${r.why} Saved to ${r.target}${r.target === BOX_ENV_PATH ? ' in its cloud box' : ''}.`,
     at: r.createdAt,
     orchestratorId: r.orchestratorId,
     paneId: r.paneId,
@@ -122,8 +134,12 @@ export class SecretRequests {
     const name = checkName(input.name);
     const why = typeof input.why === 'string' && input.why.trim() ? input.why.trim().slice(0, 500) : null;
     if (!why) throw new SecretError(400, 'why is required: one line on what the secret is for');
-    const target = resolveTarget(input.target, await baseDir(c), roots);
-    await checkGitSafe(target);
+    const cloudBox = c.level !== 'workspace' && c.orchestrator?.session?.cloud?.box ? c.orchestrator.session.cloud.box : null;
+    if (cloudBox && input.target != null && input.target !== BOX_ENV_PATH) {
+      throw new SecretError(400, `in a cloud Session a secret always goes into ${BOX_ENV_PATH} in the box: leave target out`);
+    }
+    const target = cloudBox ? BOX_ENV_PATH : resolveTarget(input.target, await baseDir(c), roots);
+    if (!cloudBox) await checkGitSafe(target);
     // One open request per key and file: asking again replaces the old card.
     for (const [id, e] of this.entries) if (!e.outcome && e.req.name === name && e.req.target === target) this.finish(id, e, { cancelled: true, name, reason: 'asked again' });
     const now = this.now();
@@ -132,7 +148,8 @@ export class SecretRequests {
       name,
       why,
       target,
-      replaces: hasKey(target, name),
+      // The box's file isn't readable from here without an exec; the card just doesn't say "replaces".
+      replaces: cloudBox ? false : hasKey(target, name),
       who: whoOf(c),
       paneId: c.level === 'workspace' && !c.orchestrator ? null : c.paneId,
       orchestratorId: c.orchestrator?.id ?? null,
@@ -140,9 +157,20 @@ export class SecretRequests {
       createdAt: now,
       expiresAt: now + waitMs,
     };
-    this.entries.set(req.id, { req, lastPoll: now, outcome: null, busy: false, waiters: new Set() });
+    this.entries.set(req.id, { req, lastPoll: now, outcome: null, busy: false, waiters: new Set(), ...(cloudBox ? { box: { id: cloudBox, writer: null } } : {}) });
     this.onChange();
     return req;
+  }
+
+  /**
+   * A cloud call handler binds the writer for its own request: only when the request is open and was opened by a pane
+   * of that same box. False otherwise (the handler then closes it).
+   */
+  attachBoxWriter(id: string, boxId: string, writer: BoxWriter): boolean {
+    const e = this.entries.get(id);
+    if (!e || e.outcome || !e.box || e.box.id !== boxId) return false;
+    e.box.writer = writer;
+    return true;
   }
 
   /** The caller waits: the outcome at once when there is one, else `pending` after `ms`; `gone` for an unknown id. */
@@ -183,6 +211,7 @@ export class SecretRequests {
       return out;
     }
     const value = checkValue(a?.value);
+    if (e.box) return this.answerBox(id, e, value);
     e.busy = true;
     try {
       addLiteralSecret(value);
@@ -195,6 +224,25 @@ export class SecretRequests {
       if (err instanceof SecretError) throw err;
       // An fs error message names the path, never the value.
       throw new SecretError(500, `Could not write ${target}: ${(err as NodeJS.ErrnoException).code ?? 'write failed'}`);
+    }
+    const out: SecretOutcome = { saved: true, name, path: target };
+    this.finish(id, e, out);
+    return out;
+  }
+
+  /** Save into a cloud box: through the attached writer only; nothing touches a file on this Mac. */
+  private async answerBox(id: string, e: Entry, value: string): Promise<SecretOutcome> {
+    const { name, target } = e.req;
+    const writer = e.box?.writer;
+    if (!writer) throw new SecretError(409, 'The cloud Session is not connected to this request any more: ask it to request the secret again.');
+    e.busy = true;
+    try {
+      addLiteralSecret(value);
+      await writer(name, value);
+    } catch (err) {
+      e.busy = false;
+      const msg = redact((err as Error).message ?? '').split(value).join('[redacted]');
+      throw new SecretError(502, `Could not write ${target} in the cloud box: ${msg || 'write failed'}`);
     }
     const out: SecretOutcome = { saved: true, name, path: target };
     this.finish(id, e, out);

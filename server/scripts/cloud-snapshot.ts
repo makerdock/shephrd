@@ -2,8 +2,8 @@
  * Build (or refresh) the base snapshot cloud Sessions start from. `npm run cloud:snapshot -w @shephrd/server -- <owner/repo>`
  *
  * Like a Codespaces prebuild: everything slow and secret-free goes in the snapshot (OS packages, tmux, Claude Code, gh,
- * the shephrd Claude Code plugin, the repo cloned with its dependencies, Claude Code's onboarding and bypass-prompt
- * settings), and nothing per user or per Session does. There is no "refresh" on Instabox: each run saves a new snapshot
+ * the shephrd Claude Code plugin, the pinned skills (`CLOUD_SKILLS` in prework.ts; prework refreshes both at every
+ * spawn), the repo cloned with its dependencies, Claude Code's onboarding and bypass-prompt settings), and nothing per user or per Session does. There is no "refresh" on Instabox: each run saves a new snapshot
  * `shephrd-base-<repo>-<yyyymmdd-hhmm>` and prints the `SHEPHRD_CLOUD_SNAPSHOT=` line to use. Old ones stay until you
  * `instabox snapshot rm` them.
  *
@@ -16,7 +16,7 @@
  */
 import { secretNames } from '../src/cloud/secrets.ts';
 import { InstaboxProvider, runCli } from '../src/cloud/instabox.ts';
-import { WORK_ROOT, repoDir } from '../src/cloud/prework.ts';
+import { CLOUD_SKILLS, WORK_ROOT, repoDir, skillsInstallScript } from '../src/cloud/prework.ts';
 
 const repo = process.argv[2];
 /** Install the shephrd plugin from this ref instead of the default branch (to test a plugin change before it merges). */
@@ -57,7 +57,9 @@ if [ -d "$plugin_src/plugins/claude-code" ]; then
   claude plugin install shephrd@shephrd >/dev/null 2>&1 || echo 'warning: the shephrd plugin did not install; reports will not reach Shephrd' >&2
   claude plugin list 2>/dev/null | grep -q shephrd && echo 'plugin: shephrd installed' >&2
 fi
-node -e '
+# The pinned skills (CLOUD_SKILLS in prework.ts: ${CLOUD_SKILLS.map((x) => x.name).join(', ')}), baked in so prework's
+# per-spawn pin check finds them and fetches nothing. Never composio, swift-lsp, simfleet, asc-* or gui-automation.
+${skillsInstallScript()}node -e '
 const fs = require("fs"), os = require("os");
 const p = os.homedir() + "/.claude.json";
 let j = {}; try { j = JSON.parse(fs.readFileSync(p, "utf8")); } catch {}

@@ -2,6 +2,9 @@
  * A cloud Session's box, from create to delete. No herdr here (that is `session.ts`), so the whole lifecycle runs
  * against `FakeProvider` in tests.
  *
+ * A Worker's box (`spawn_worker` from a box) starts the same way, labelled with its parent pane: a sibling box, never one
+ * inside another.
+ *
  * start: caps (alive boxes, today's spend) → create from the snapshot with plain env + Secret names → prework over exec
  *        (branch, brief, Claude Code in tmux). Any failure after create deletes the box: nothing half-made is billed.
  * close: unless discarding, read uncommitted / unpushed work over exec and refuse if there is any (or if the box can't
@@ -15,6 +18,9 @@ import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.
 /** The label every Shephrd box carries, so caps and the reaper find them in the provider's own list. */
 export const SESSION_META = 'shephrd_session';
 export const APP_META = 'shephrd';
+/** A Worker's box (`spawn_worker`): `shephrd_role=worker` and the Project pane it works for. A Session's box has neither. */
+export const ROLE_META = 'shephrd_role';
+export const PARENT_PANE_META = 'shephrd_parent_pane';
 
 export interface CloudSettings {
   snapshot: string | null;
@@ -49,6 +55,12 @@ export interface StartInput extends PreworkInput {
   /** A short id for this Session (the request id), used for the box name and its label. */
   sessionId: string;
   workspaceId: string;
+  /**
+   * Set for a Worker's box: the Project agent's mirror pane it works for. Labels the box (`ROLE_META`,
+   * `PARENT_PANE_META`) and sets `SHEPHRD_PARENT_PANE` in its env. The box is a sibling, made by the core like every
+   * other box under the same caps; a box never makes one itself.
+   */
+  parentPaneId?: string;
 }
 
 export interface Started {
@@ -96,6 +108,7 @@ export class CloudBoxes {
         SHEPHRD_WORKSPACE: input.workspaceId,
         SHEPHRD_BRANCH: input.branch,
         SHEPHRD_REPO: input.repo,
+        ...(input.parentPaneId ? { SHEPHRD_ROLE: 'worker', SHEPHRD_PARENT_PANE: input.parentPaneId } : {}),
       });
       const created = await this.provider.create({
         name: `shephrd-${input.sessionId}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40),
@@ -105,7 +118,12 @@ export class CloudBoxes {
         memMib: s.memMib,
         env,
         secrets: [names.claude, names.github],
-        meta: { [APP_META]: '1', [SESSION_META]: input.sessionId, shephrd_workspace: input.workspaceId },
+        meta: {
+          [APP_META]: '1',
+          [SESSION_META]: input.sessionId,
+          shephrd_workspace: input.workspaceId,
+          ...(input.parentPaneId ? { [ROLE_META]: 'worker', [PARENT_PANE_META]: input.parentPaneId } : {}),
+        },
         autoSuspendMin: s.autoSuspendMin,
         deleteAfterHours: s.deleteAfterHours,
       });

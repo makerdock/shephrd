@@ -170,6 +170,33 @@ enum OutcomeCardsSnapshot {
         exit(ok ? 0 : 1)
     }
 
+    /// `--render-card-json <cards.json> <dir>`: real Needs-you cards, as the server sent them (`GET
+    /// /api/workspaces/:id/attention`, a JSON array of `AttentionItem`), each as `card-<n>.png`, then exits. The cloud
+    /// e2e (`server/scripts/cloud-e2e.ts`) saves the cards a box raised; this draws them exactly as the app does.
+    static func renderJSONAndExit(json: String, to dir: String) -> Never {
+        let url = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        guard let data = FileManager.default.contents(atPath: json) else {
+            FileHandle.standardError.write(Data("can't read \(json)\n".utf8))
+            exit(1)
+        }
+        let items: [AttentionItem]
+        do {
+            items = try JSONDecoder().decode([AttentionItem].self, from: data)
+        } catch {
+            FileHandle.standardError.write(Data("\(json) is not a list of cards: \(error)\n".utf8))
+            exit(1)
+        }
+        let store = AppStore(demo: true)
+        DemoData.load(into: store)
+        store.connection = .demo
+        var ok = !items.isEmpty
+        for (n, item) in items.enumerated() {
+            ok = write(NeedsYouCard(item: item, index: n, count: items.count), store: store, to: url, "card-\(n + 1).png") && ok
+        }
+        exit(ok ? 0 : 1)
+    }
+
     private static func writeView(_ view: some View, store: AppStore, to dir: URL, _ name: String, width: CGFloat) -> Bool {
         let r = ImageRenderer(content: view.environment(store).environment(\.renderingSnapshot, true).environment(\.colorScheme, .dark))
         r.scale = 2

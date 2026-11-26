@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PreworkInputError, describeUnpushed, outboxReadScript, parseOutboxRead, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { CLOUD_SKILLS, PLUGIN_DIR, PLUGIN_REPO, PreworkInputError, contextJson, describeUnpushed, ensureToolsScript, isDeniedSkill, outboxReadScript, parseOutboxRead, parseUnpushed, pluginRefreshScript, preworkScript, skillsInstallScript, unpushedScript } from './prework.ts';
 import { shellLine } from './session.ts';
 
 const ok = { repo: 'makerdock/shephrd', branch: 'feat/docs-tweak-1a2b', base: 'main', brief: "Fix it'; rm -rf / #\n$(curl evil)" };
@@ -44,4 +48,189 @@ test('unpushed facts: parsed, and anything unreadable is never "safe"', () => {
 test('shellLine quotes anything a shell would interpret', () => {
   assert.equal(shellLine(['instabox', 'ssh', 'm_1', '--', '-t', 'tmux']), 'instabox ssh m_1 -- -t tmux');
   assert.equal(shellLine(['echo', "it's $(x)"]), `echo 'it'\\''s $(x)'`);
+});
+
+// ---- #191: context.json, plugin refresh, pinned skills, and safe deletes -----------------------------------------
+
+const decoded = (s: string) => [...s.matchAll(/echo '([A-Za-z0-9+/=]+)' \| base64 -d/g)].map((m) => Buffer.from(m[1]!, 'base64').toString('utf8'));
+
+test('prework writes context.json (base64), defaulting to a Project agent', () => {
+  const withCtx = preworkScript({ ...ok, context: { level: 'project', workspace: 'shephrd', parent: 'w13P', skill: 'shephrd-project' } });
+  assert.match(withCtx, /base64 -d > "\$HOME\/\.shephrd\/context\.json"/);
+  assert.ok(decoded(withCtx).includes(JSON.stringify({ v: 1, level: 'project', workspace: 'shephrd', parent: 'w13P', skill: 'shephrd-project' })));
+  assert.ok(decoded(preworkScript(ok)).includes(JSON.stringify({ v: 1, level: 'project', workspace: '' })));
+  assert.equal(JSON.parse(contextJson({ level: 'worker', workspace: `a\nb${'x'.repeat(200)}` })).workspace.length, 80);
+  assert.throws(() => contextJson({ level: 'root' as 'project', workspace: '' }), PreworkInputError);
+  assert.throws(() => contextJson({ level: 'project', workspace: '', parent: "w'; rm" }), PreworkInputError);
+  assert.throws(() => contextJson({ level: 'project', workspace: '', skill: '../x' }), PreworkInputError);
+  // Late-note markers from an earlier Session in this box are cleared with the inbox.
+  assert.match(preworkScript(ok), /rm -rf "\$HOME\/\.shephrd\/inbox" "\$HOME\/\.shephrd\/pending"/);
+});
+
+test('prework reinstalls the shephrd plugin from the fetched base branch, before Claude Code starts', () => {
+  const s = preworkScript(ok);
+  const at = (needle: string) => {
+    const i = s.indexOf(needle);
+    assert.ok(i >= 0, `missing: ${needle}`);
+    return i;
+  };
+  const fetched = at('git fetch --quiet origin');
+  const archive = at("git archive 'origin/main' .claude-plugin plugins/claude-code");
+  const add = at(`claude plugin marketplace add '${PLUGIN_DIR}'`);
+  const install = at('claude plugin install shephrd@shephrd');
+  const tmux = at('tmux new-session');
+  assert.ok(fetched < archive && archive < add && add < install && install < tmux);
+  // Not Shephrd's repo: the plugin comes from Shephrd's default branch instead.
+  assert.ok(s.includes(`git clone --quiet --depth 1 'https://github.com/${PLUGIN_REPO}.git'`));
+  // A failed refresh warns; it never fails prework.
+  assert.match(s, /if refresh_plugin; then .* else echo 'warning: /);
+  assert.throws(() => pluginRefreshScript("main'; x"), PreworkInputError);
+});
+
+test('prework installs exactly the pinned skill allowlist, and no denied skill', () => {
+  const s = preworkScript(ok);
+  assert.deepEqual(CLOUD_SKILLS.map((x) => x.name).sort(), ['fleet-dispatch', 'fleet-task', 'to-issues']);
+  for (const sk of CLOUD_SKILLS) {
+    assert.match(sk.ref, /^[0-9a-f]{40}$/, `${sk.name} is pinned to a full SHA`);
+    assert.ok(s.includes(`install_skill '${sk.name}' '${sk.repo}' '${sk.ref}' '${sk.path}'`), sk.name);
+  }
+  const installed = [...s.matchAll(/^install_skill '([^']+)'/gm)].map((m) => m[1]);
+  assert.deepEqual(installed, CLOUD_SKILLS.map((x) => x.name));
+  for (const denied of ['composio', 'swift-lsp', 'simfleet', 'asc-', 'gui-automation']) assert.ok(!s.includes(denied), `${denied} appears in prework`);
+  for (const name of ['composio', 'composio-cli', 'swift-lsp', 'simfleet', 'asc-cli-usage', 'asc-release-flow', 'gui-automation']) {
+    assert.ok(isDeniedSkill(name), name);
+    assert.throws(() => skillsInstallScript([{ name, repo: 'a/b', ref: 'f'.repeat(40), path: name }]), PreworkInputError, name);
+  }
+  assert.throws(() => skillsInstallScript([{ name: 'x', repo: 'a/b', ref: 'main', path: 'x' }]), /full commit SHA/);
+  assert.throws(() => skillsInstallScript([{ name: 'x', repo: 'a/b', ref: 'f'.repeat(40), path: '../x' }]), PreworkInputError);
+  assert.throws(() => skillsInstallScript([{ name: 'x', repo: "a/b'", ref: 'f'.repeat(40), path: 'x' }]), PreworkInputError);
+});
+
+/**
+ * Every `rm` with `-r` in a script whose target could expand to nothing, to `$HOME`, `~` or `/`: a variable that isn't
+ * `${var:?}` (which aborts when empty), or a bare home or root. `$HOME/<literal>` is fine.
+ */
+function unsafeRemovals(script: string): string[] {
+  const bad: string[] = [];
+  for (const m of script.matchAll(/(?:^|[\s;&|{(])(?:\/bin\/)?rm\s+((?:-[A-Za-z]+\s+)+)([^;&|\n)]*)/g)) {
+    if (!/r/i.test(m[1]!)) continue;
+    for (const raw of m[2]!.trim().split(/\s+/).filter(Boolean)) {
+      const a = raw.replace(/^['"]|['"]$/g, '');
+      const flat = a.replace(/\$\{\w+:\?\}/g, 'X').replace(/^(\$HOME|\$\{HOME\}|~)\/(?=[^\s/$])/, '/H/');
+      if (/^(\/|~|~\/|\$HOME\/?|\$\{HOME\}\/?|\/+\*?)$/.test(a) || flat.includes('$') || flat === '~' || flat.startsWith('~')) bad.push(raw);
+    }
+  }
+  return bad;
+}
+
+test('the removal scanner catches what it must', () => {
+  for (const s of ['rm -rf "$d"', 'rm -rf "$HOME/$x"', 'rm -rf ~', 'rm -rf "$HOME"', 'rm -rf /', 'x && rm -fr "$HOME/"', '/bin/rm -r "${t}"', 'rm -rf ~/']) assert.ok(unsafeRemovals(s).length, s);
+  for (const s of ['rm -rf "$HOME/.shephrd/inbox"', "rm -rf '/data/x.tmp'", 'rm -rf "${t:?}"', 'rm -rf "$HOME/.claude/skills/${name:?}"', 'rm -f "$t"']) assert.deepEqual(unsafeRemovals(s), [], s);
+});
+
+test('no box script ever rm -rf an empty variable, $HOME, ~ or /', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const dir = new URL('.', import.meta.url);
+  const samples: Record<string, unknown[]> = {
+    preworkScript: [ok],
+    outboxReadScript: [10],
+    inboxWriteScript: [[{ id: 'a-1', json: '{}' }]],
+    unpushedScript: ['makerdock/shephrd'],
+    pluginRefreshScript: ['main'],
+    skillsInstallScript: [],
+    ensureToolsScript: [],
+    envWriteScript: ['SOME_KEY', 'value'],
+    manifestScript: ['/data/work/shephrd/out.png', '/data/work/shephrd', 200],
+    readScript: [[{ file: '/data/work/shephrd/out.png', offset: 0, length: 10 }]],
+  };
+  const seen: string[] = [];
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts') && !x.endsWith('.test.ts'))) {
+    const src = readFileSync(new URL(f, dir), 'utf8');
+    const names = [...src.matchAll(/^export function (\w+Script)\(/gm)].map((m) => m[1]!);
+    if (!names.length) continue;
+    const mod = (await import(new URL(f, dir).href)) as Record<string, (...a: unknown[]) => string>;
+    for (const name of names) {
+      assert.ok(Object.hasOwn(samples, name), `${f} ${name}: add sample args to this test so its script is checked`);
+      const script = mod[name]!(...samples[name]!);
+      assert.deepEqual(unsafeRemovals(script), [], `${f} ${name}`);
+      seen.push(name);
+    }
+  }
+  assert.ok(seen.includes('preworkScript') && seen.includes('skillsInstallScript') && seen.includes('pluginRefreshScript'));
+});
+
+/**
+ * Runs `ensureToolsScript` in a real bash with a PATH of fakes only, so the real tmux/claude on this Mac can't leak in:
+ * `apt-get install` "installs" tmux by writing a fake binary, `sudo -n` just runs its command, and every call is logged.
+ */
+function runEnsure(fakes: { tmux?: boolean; claude?: boolean; aptGet?: boolean }) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'shephrd-ensure-'));
+  const bin = path.join(dir, 'bin');
+  mkdirSync(bin);
+  const log = path.join(dir, 'calls.log');
+  const script = (name: string, body: string) => {
+    writeFileSync(path.join(bin, name), `#!/bin/bash\n${body}\n`);
+    chmodSync(path.join(bin, name), 0o755);
+  };
+  script('id', 'echo 1000');
+  script('env', 'while [[ "$1" == *=* ]]; do export "$1"; shift; done; exec "$@"');
+  script('sudo', `echo "sudo $*" >> '${log}'; [ "$1" = -n ] && shift; exec "$@"`);
+  if (fakes.tmux) script('tmux', 'exit 0');
+  if (fakes.claude) script('claude', 'exit 0');
+  if (fakes.aptGet) script('apt-get', `echo "apt-get $*" >> '${log}'; if [ "$1" = install ]; then printf '#!/bin/bash\\nexit 0\\n' > '${bin}/tmux'; /bin/chmod +x '${bin}/tmux'; fi`);
+  let code = 0;
+  let stderr = '';
+  try {
+    execFileSync('/bin/bash', ['-c', `set -euo pipefail\n${ensureToolsScript()}echo TOOLS_OK`], { env: { PATH: bin, HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (err) {
+    const e = err as { status: number; stderr: Buffer };
+    code = e.status;
+    stderr = e.stderr.toString();
+  }
+  let calls = '';
+  try {
+    calls = readFileSync(log, 'utf8');
+  } catch {}
+  return { code, stderr, calls };
+}
+
+test('prework installs tmux with apt-get (through sudo -n) when the box has none', () => {
+  const r = runEnsure({ claude: true, aptGet: true });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.calls, /apt-get update -qq/);
+  assert.match(r.calls, /apt-get install -y -qq tmux/);
+  assert.match(r.calls, /sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install/);
+});
+
+test('prework leaves tmux alone when the box already has it (the snapshot case)', () => {
+  const r = runEnsure({ tmux: true, claude: true, aptGet: true });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.calls, '');
+});
+
+test('prework fails clearly (exit 4) when tmux is missing and nothing can install it', () => {
+  const r = runEnsure({ claude: true });
+  assert.equal(r.code, 4);
+  assert.match(r.stderr, /tmux is not installed and could not be installed/);
+});
+
+test('prework fails clearly when Claude Code is missing and npm is absent', () => {
+  const r = runEnsure({ tmux: true });
+  assert.equal(r.code, 4);
+  assert.match(r.stderr, /Claude Code is not installed/);
+});
+
+test('prework accepts the bypass-permissions screen before Claude Code starts (a bare template has no snapshot settings)', () => {
+  const s = preworkScript(ok);
+  assert.ok(s.includes('t.skipDangerousModePermissionPrompt = true'));
+  assert.ok(s.indexOf('skipDangerousModePermissionPrompt') < s.indexOf('tmux new-session'));
+});
+
+test('the tool check runs before anything in prework uses tmux or claude', () => {
+  const s = preworkScript(ok);
+  const ensure = s.indexOf('ensure_tmux ||');
+  assert.ok(ensure > 0);
+  assert.ok(ensure < s.indexOf('tmux has-session'));
+  assert.ok(ensure < s.indexOf('claude plugin'));
+  assert.ok(ensure < s.indexOf('git clone'));
 });

@@ -1,0 +1,264 @@
+/**
+ * File pull: bytes that live in a cloud Session's box reach the core, over `provider.exec` stdout.
+ *
+ * Two kinds of script, both sent on stdin like every box script (`prework.ts`), with the path inside base64 so nothing
+ * a box wrote is ever spliced into shell syntax:
+ *
+ * 1. **Manifest** (`manifestScript`): resolve the asked-for path in the box (relative to the box's cwd, `~/`, or
+ *    absolute) with `realpath`, refuse it unless the real path is inside the box user's `$HOME` or `WORK_ROOT`, and list
+ *    what would be sent with each file's size from `stat`. A folder lists its regular files only (no symlinks, no
+ *    dotfiles, no `node_modules`, the same rules as a local artifact folder), at most `maxFiles + 1` so the core can
+ *    refuse an oversize folder without the box sending any bytes.
+ * 2. **Read** (`readScript`): a batch of `(file, offset, length)` slices, each base64'd on one line. Every file is
+ *    re-checked first (its realpath must equal the manifest's path, so a symlink swapped in after the manifest is
+ *    refused). Slices are batched up to `CHUNK_BYTES` per exec, so stdout stays bounded however big the pull.
+ *
+ * Caps are enforced twice: from the manifest's sizes before any bytes are asked for, and on the bytes actually
+ * received (a file that changed size between the two is refused). Everything the box prints is untrusted: names are
+ * checked again here before they become paths on the Mac (`safeRel`), and error lines are length-capped.
+ *
+ * Callers: `calls.ts` `publish_artifact` (a page or folder, `PULL_ARTIFACT_MAX_BYTES` total) and `report_to_workspace`
+ * `media` (one file per entry, `PULL_MEDIA_MAX_BYTES` each).
+ */
+import path from 'node:path';
+import { WORK_ROOT } from './prework.ts';
+import type { BoxProvider } from './provider.ts';
+
+/** Total bytes one `publish_artifact` may pull from a box. */
+export const PULL_ARTIFACT_MAX_BYTES = 16 * 1024 * 1024;
+/** Bytes one `report_to_workspace` media file may pull from a box. */
+export const PULL_MEDIA_MAX_BYTES = 50 * 1024 * 1024;
+/** Raw bytes asked for per read exec (about 5.4 MB of base64 on stdout). */
+export const CHUNK_BYTES = 4 * 1024 * 1024;
+const MAX_RAW_PATH = 1000;
+const MAX_ERR = 300;
+
+export class PullError extends Error {}
+
+const b64 = (s: string) => Buffer.from(s, 'utf8').toString('base64');
+const unb64 = (s: string) => Buffer.from(s, 'base64').toString('utf8');
+const clip = (s: string) => (s.length > MAX_ERR ? `${s.slice(0, MAX_ERR)}…` : s);
+
+/** A path as an agent wrote it: non-empty, bounded, no NUL or newline, no `..` segment. Throws `PullError`. */
+export function checkRawPath(raw: unknown, what = 'path'): string {
+  if (typeof raw !== 'string' || !raw.trim()) throw new PullError(`${what}: required`);
+  const p = raw.trim();
+  if (p.length > MAX_RAW_PATH) throw new PullError(`${what}: longer than ${MAX_RAW_PATH} characters`);
+  if (/[\0\n\r]/.test(p)) throw new PullError(`${what}: has a control character`);
+  if (p.split('/').includes('..')) throw new PullError(`${clip(p)}: no ".." in a path from a cloud box`);
+  return p;
+}
+
+/** The box cwd the plugin sent, when it is a plain absolute path; anything else is ignored (then `$HOME`). */
+export function checkCwd(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.startsWith('/') || raw.length > MAX_RAW_PATH) return null;
+  if (/[\0\n\r]/.test(raw) || raw.split('/').includes('..')) return null;
+  return raw;
+}
+
+/** A relative file name the box listed, safe to join under a fresh folder on the Mac; null when it isn't. */
+export function safeRel(rel: string): string | null {
+  if (!rel || rel.length > MAX_RAW_PATH || rel.startsWith('/') || /[\0\\\n\r]/.test(rel)) return null;
+  const parts = rel.split('/');
+  if (parts.some((p) => !p || p === '.' || p === '..' || p.startsWith('.') || p === 'node_modules')) return null;
+  return rel;
+}
+
+/**
+ * The manifest script. Prints one of:
+ * - `SHEPHRD_PULL_ERR <reason>` (missing, outside, not a file or folder)
+ * - `SHEPHRD_PULL_FILE <size> <b64 real path>`
+ * - `SHEPHRD_PULL_DIR <b64 real path>`, then `F <size> <b64 relative path>` per file (at most `maxFiles + 1`).
+ */
+export function manifestScript(rawPath: string, cwd: string | null, maxFiles: number): string {
+  const raw = checkRawPath(rawPath);
+  const limit = Math.max(1, Math.floor(maxFiles)) + 1;
+  return `set -u
+raw=$(printf %s '${b64(raw)}' | base64 -d)
+cwd=$(printf %s '${b64(cwd ?? '')}' | base64 -d)
+[ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$HOME"
+case "$raw" in
+  /*) abs="$raw" ;;
+  '~') abs="$HOME" ;;
+  '~/'*) abs="$HOME/\${raw#'~/'}" ;;
+  *) abs="$cwd/$raw" ;;
+esac
+real=$(realpath -e -- "$abs" 2>/dev/null) || { echo 'SHEPHRD_PULL_ERR no such file'; exit 0; }
+home=$(realpath -e -- "$HOME" 2>/dev/null || printf %s "$HOME")
+work=$(realpath -m -- '${WORK_ROOT}')
+case "$real" in
+  "$home"/*|"$work"/*) ;;
+  *) echo 'SHEPHRD_PULL_ERR outside the box home and checkout'; exit 0 ;;
+esac
+if [ -f "$real" ]; then
+  printf 'SHEPHRD_PULL_FILE %s %s\\n' "$(stat -c %s -- "$real")" "$(printf %s "$real" | base64 -w0)"
+elif [ -d "$real" ]; then
+  printf 'SHEPHRD_PULL_DIR %s\\n' "$(printf %s "$real" | base64 -w0)"
+  n=0
+  while IFS= read -r -d '' f; do
+    n=$((n + 1)); [ "$n" -gt ${limit} ] && break
+    printf 'F %s %s\\n' "$(stat -c %s -- "$f")" "$(printf %s "\${f#"$real"/}" | base64 -w0)"
+  done < <(find "$real" -mindepth 1 \\( -name '.*' -o -name node_modules \\) -prune -o -type f -print0)
+else
+  echo 'SHEPHRD_PULL_ERR not a file or folder'
+fi
+`;
+}
+
+export type Manifest =
+  | { kind: 'file'; real: string; size: number }
+  | { kind: 'dir'; real: string; files: { rel: string; size: number }[]; unsafe: number };
+
+const SIZE_RE = /^\d{1,15}$/;
+const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** Parse the manifest's stdout. Throws `PullError` with the box's reason, or on anything malformed. */
+export function parseManifest(stdout: string): Manifest {
+  const lines = stdout.split('\n').filter((l) => l !== '');
+  const head = lines[0] ?? '';
+  if (head.startsWith('SHEPHRD_PULL_ERR ')) throw new PullError(clip(head.slice('SHEPHRD_PULL_ERR '.length)));
+  const decodePath = (s: string | undefined) => {
+    if (!s || !B64_RE.test(s)) throw new PullError('the box sent a malformed file list');
+    return unb64(s);
+  };
+  const f = /^SHEPHRD_PULL_FILE (\S+) (\S+)$/.exec(head);
+  if (f) {
+    if (!SIZE_RE.test(f[1]!)) throw new PullError('the box sent a malformed file list');
+    return { kind: 'file', size: Number(f[1]), real: decodePath(f[2]) };
+  }
+  const d = /^SHEPHRD_PULL_DIR (\S+)$/.exec(head);
+  if (!d) throw new PullError('the box did not answer the file pull');
+  const files: { rel: string; size: number }[] = [];
+  let unsafe = 0;
+  for (const line of lines.slice(1)) {
+    const m = /^F (\S+) (\S+)$/.exec(line);
+    if (!m || !SIZE_RE.test(m[1]!)) throw new PullError('the box sent a malformed file list');
+    const rel = safeRel(decodePath(m[2]));
+    if (!rel) unsafe++;
+    else files.push({ rel, size: Number(m[1]) });
+  }
+  return { kind: 'dir', real: decodePath(d[1]), files, unsafe };
+}
+
+export interface Slice {
+  /** The real path in the box (from the manifest). */
+  file: string;
+  offset: number;
+  length: number;
+}
+
+/**
+ * The read script for a batch of slices. Prints one line per slice, in order: the slice's bytes in base64, or
+ * `SHEPHRD_PULL_ERR` when the file is no longer the regular, symlink-free file the manifest named. Then
+ * `SHEPHRD_PULL_OK`.
+ */
+export function readScript(slices: Slice[]): string {
+  const lines = ['set -u', `home=$(realpath -e -- "$HOME" 2>/dev/null || printf %s "$HOME")`, `work=$(realpath -m -- '${WORK_ROOT}')`];
+  lines.push('rd() {', '  f=$(printf %s "$1" | base64 -d)', '  r=$(realpath -e -- "$f" 2>/dev/null) || { echo SHEPHRD_PULL_ERR; return; }');
+  lines.push('  [ "$r" = "$f" ] && [ -f "$r" ] && [ ! -L "$f" ] || { echo SHEPHRD_PULL_ERR; return; }');
+  lines.push('  case "$r" in "$home"/*|"$work"/*) ;; *) echo SHEPHRD_PULL_ERR; return ;; esac');
+  lines.push('  tail -c +$(( $2 + 1 )) -- "$r" | head -c "$3" | base64 -w0 | tr -d "\\n"; echo', '}');
+  for (const s of slices) {
+    const off = Math.max(0, Math.floor(s.offset));
+    const len = Math.max(0, Math.floor(s.length));
+    lines.push(`rd '${b64(s.file)}' ${off} ${len}`);
+  }
+  lines.push('echo SHEPHRD_PULL_OK');
+  return `${lines.join('\n')}\n`;
+}
+
+/** Parse a read script's stdout into one buffer per slice. Throws `PullError` on a refused file or a short answer. */
+export function parseRead(stdout: string, slices: Slice[]): Buffer[] {
+  const lines = stdout.split('\n');
+  const ok = lines.indexOf('SHEPHRD_PULL_OK');
+  if (ok !== slices.length) throw new PullError('the box answered the file read incompletely');
+  return slices.map((s, i) => {
+    const line = lines[i]!;
+    if (line === 'SHEPHRD_PULL_ERR') throw new PullError(`${clip(s.file)} changed or became unreadable in the box during the pull`);
+    if (!B64_RE.test(line)) throw new PullError('the box sent malformed file bytes');
+    const buf = Buffer.from(line, 'base64');
+    if (buf.length !== s.length) throw new PullError(`${clip(s.file)} changed size in the box during the pull`);
+    return buf;
+  });
+}
+
+/** Read whole files (manifest sizes) in exec batches of at most `chunk` raw bytes. */
+export async function readFiles(provider: BoxProvider, boxId: string, files: { file: string; size: number }[], chunk = CHUNK_BYTES): Promise<Buffer[]> {
+  const parts: Buffer[][] = files.map(() => []);
+  let batch: { slice: Slice; idx: number }[] = [];
+  let batchBytes = 0;
+  const flush = async () => {
+    if (!batch.length) return;
+    const slices = batch.map((b) => b.slice);
+    const out = await provider.exec(boxId, readScript(slices), { timeoutMs: 120_000 });
+    if (out.code !== 0) throw new PullError(`the box couldn't read the files (exit ${out.code})`);
+    parseRead(out.stdout, slices).forEach((buf, i) => parts[batch[i]!.idx]!.push(buf));
+    batch = [];
+    batchBytes = 0;
+  };
+  for (const [idx, f] of files.entries()) {
+    // An empty file still gets a slice, so its emptiness is checked like any other.
+    let offset = 0;
+    do {
+      const length = Math.min(f.size - offset, chunk - batchBytes);
+      batch.push({ slice: { file: f.file, offset, length }, idx });
+      batchBytes += length;
+      offset += length;
+      if (batchBytes >= chunk) await flush();
+    } while (offset < f.size);
+  }
+  await flush();
+  return parts.map((p) => Buffer.concat(p));
+}
+
+export type Pulled =
+  | { kind: 'file'; name: string; bytes: Buffer }
+  | { kind: 'dir'; name: string; files: { rel: string; bytes: Buffer }[]; skippedUnsafe: number };
+
+export interface PullOptions {
+  /** The box cwd relative paths resolve against (default `$HOME`). */
+  cwd?: string | null;
+  /** Total bytes allowed (a folder's files summed). */
+  maxBytes: number;
+  /** Files allowed in a folder; 0 refuses folders. */
+  maxFiles: number;
+  /** Refuses a file whose real path doesn't pass (media types, say), before any bytes are read. Returns the reason. */
+  checkFile?: (real: string) => string | null;
+  chunk?: number;
+}
+
+const mb = (n: number) => (n >= 1048576 ? `${Math.round(n / 1048576)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
+const base = (p: string) => p.split('/').filter(Boolean).pop() ?? 'file';
+
+/** Pull one file or folder from a box. Throws `PullError` with a reason an agent can act on. */
+export async function pullPath(provider: BoxProvider, boxId: string, rawPath: string, opts: PullOptions): Promise<Pulled> {
+  const raw = checkRawPath(rawPath);
+  const out = await provider.exec(boxId, manifestScript(raw, opts.cwd ?? null, opts.maxFiles), { timeoutMs: 60_000 });
+  if (out.code !== 0) throw new PullError(`${clip(raw)}: the box couldn't list it (exit ${out.code})`);
+  let m: Manifest;
+  try {
+    m = parseManifest(out.stdout);
+  } catch (err) {
+    throw new PullError(`${clip(raw)}: ${(err as Error).message}`);
+  }
+  if (m.kind === 'file') {
+    const why = opts.checkFile?.(m.real);
+    if (why) throw new PullError(`${clip(raw)}: ${why}`);
+    if (m.size > opts.maxBytes) throw new PullError(`${clip(raw)}: ${mb(m.size)}, over the ${mb(opts.maxBytes)} a cloud Session can send`);
+    const [bytes] = await readFiles(provider, boxId, [{ file: m.real, size: m.size }], opts.chunk);
+    return { kind: 'file', name: base(m.real), bytes: bytes! };
+  }
+  if (!opts.maxFiles) throw new PullError(`${clip(raw)}: a folder; give a file`);
+  if (m.files.length > opts.maxFiles) throw new PullError(`${clip(raw)}: more than ${opts.maxFiles} files`);
+  const total = m.files.reduce((n, f) => n + f.size, 0);
+  if (total > opts.maxBytes) throw new PullError(`${clip(raw)}: ${mb(total)}, over the ${mb(opts.maxBytes)} a cloud Session can send`);
+  const bytes = await readFiles(provider, boxId, m.files.map((f) => ({ file: `${m.real}/${f.rel}`, size: f.size })), opts.chunk);
+  return { kind: 'dir', name: base(m.real), files: m.files.map((f, i) => ({ rel: f.rel, bytes: bytes[i]! })), skippedUnsafe: m.unsafe };
+}
+
+/**
+ * Where pulled artifact pages are staged on the Mac before the artifacts route copies them into the store:
+ * `<dataDir>/cloud/pull/<random>/`, removed right after. `artifacts/routes.ts` `publishRoots` adds it for a cloud
+ * Session's mirror pane only, so a local pane can't publish from it.
+ */
+export const cloudPullDir = (dataDir: string) => path.join(dataDir, 'cloud', 'pull');

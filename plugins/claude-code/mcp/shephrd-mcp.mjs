@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-import { appendFileSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import readline from 'node:readline';
+import { appendOutbox, cloudCall } from './cloud-call.mjs';
 
 /**
  * The `shephrd` MCP server: supervisor tools for agents running in herdr panes (Claude Code, OpenCode, any MCP host).
@@ -22,23 +21,57 @@ const PROTOCOL = '2025-06-18';
  * Cloud mode (`SHEPHRD_CLOUD=1`, set in a cloud Session's box): there is no Shephrd to call. `report_to_workspace` and
  * `report_plan` append to the outbox, which the Mac's bridge reads over exec (server/src/cloud/bridge.ts); every other
  * tool says it isn't available in a box. Each line is `{id, ts, kind, body}`; the kind alone decides the route.
+ *
+ * Since the return channel (`cloud-call.mjs`), every tool goes through `cloudCall`: one `{id, v, ts, kind: 'call', tool,
+ * args}` line, answered by the Mac into `~/.shephrd/inbox/<id>.json`. The **tool name** alone picks the route, from
+ * the server's allowlist (server/src/cloud/calls.ts). request_secret runs as a server-side handler (#188): the value
+ * goes into the box's `~/.config/shephrd/env`, and this waits for it as long as the local tool does. `publish_artifact`
+ * paths and `report_to_workspace` media paths are pulled out of the box by the Mac (`cloudArgs`, #189). `start_project`
+ * and `spawn_worker` from a box start their Session / Worker as cloud boxes made by the core (a box never makes a box),
+ * which takes minutes, so they wait longer for the reply (#190). `api()` is never reached in a box.
  */
 const CLOUD = process.env.SHEPHRD_CLOUD === '1';
-const OUTBOX_ROUTES = { '/report': 'report', '/plan': 'plan' };
+export { appendOutbox };
 
-export function appendOutbox(kind, body) {
-  const dir = `${homedir()}/.shephrd`;
-  mkdirSync(dir, { recursive: true });
-  const entry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`, ts: Date.now(), kind, body };
-  appendFileSync(`${dir}/outbox.jsonl`, `${JSON.stringify(entry)}\n`);
+/**
+ * request_secret waits for the user to paste the key: the server's own wait (15 min, secrets/requests.ts `WAIT_MS`)
+ * plus its handler's grace, so the box hears the real outcome rather than `pending`.
+ */
+const REQUEST_SECRET_TIMEOUT_MS = 18 * 60_000;
+const SECRET_PENDING_NOTE = "Shephrd hasn't answered request_secret yet (the Mac may be asleep). Don't ask again; check ~/.config/shephrd/env later.";
+
+/** Per-tool wait for a reply in a box, when not the default 60 s. Reports return fast: they matter even unanswered. */
+const CLOUD_TIMEOUTS = { report_to_workspace: 15_000, report_plan: 15_000, request_secret: REQUEST_SECRET_TIMEOUT_MS, start_project: 12 * 60_000, spawn_worker: 12 * 60_000 };
+/** What a timed-out spawn says (#190). */
+const SPAWN_NOTE = "Shephrd is still starting it in its own cloud box (it can take several minutes, or the Mac may be asleep). Don't call it again: check `hierarchy` in a few minutes for the new pane.";
+const CLOUD_NOTES = { request_secret: SECRET_PENDING_NOTE, start_project: SPAWN_NOTE, spawn_worker: SPAWN_NOTE };
+/** A publish pulls the page out of the box first (up to 16 MB), so it may take longer than the default. */
+const CLOUD_LONG_TIMEOUTS = { publish_artifact: 180_000 };
+
+/**
+ * The box's own working directory, for the tools whose paths are the box's (`publish_artifact` `path`,
+ * `report_to_workspace` `media`): the Mac pulls those files out of the box (server/src/cloud/pull.ts) and resolves a
+ * relative path against this cwd **in the box**, never on the Mac. A report without media paths is sent unchanged.
+ */
+function cloudArgs(name, args) {
+  if (name === 'publish_artifact' && args.path) return { ...args, cwd: process.cwd() };
+  if (name === 'report_to_workspace' && Array.isArray(args.media) && args.media.length) return { ...args, cwd: process.cwd() };
+  return args;
+}
+const QUEUED_NOTE = "Queued in the box outbox; Shephrd hasn't answered yet (the Mac may be asleep) and delivers it when it next reads this box. Don't send it again.";
+
+/** A tool call from a box: the reply's result, a `{pending}` note on timeout, or the reply's error thrown for the model. */
+async function callFromBox(name, args) {
+  const pendingNote = CLOUD_NOTES[name] ?? (CLOUD_TIMEOUTS[name] ? QUEUED_NOTE : undefined);
+  const reply = await cloudCall(name, cloudArgs(name, args), { timeoutMs: CLOUD_TIMEOUTS[name] ?? CLOUD_LONG_TIMEOUTS[name], pendingNote });
+  if (reply.pending) return reply;
+  if (!reply.ok) throw new Error(reply.error ?? `Shephrd answered HTTP ${reply.status}`);
+  return reply.result ?? {};
 }
 
 async function api(method, path, body) {
   if (CLOUD) {
-    const kind = method === 'POST' ? OUTBOX_ROUTES[path] : undefined;
-    if (!kind) throw new Error('Not available in a cloud Session: only report_to_workspace and report_plan work from a box. Ask through report_to_workspace (needs) instead.');
-    appendOutbox(kind, body ?? {});
-    return { ok: true, queued: true, note: 'Queued in the box outbox; Shephrd picks it up while you work.' };
+    throw new Error('Internal: in a cloud Session every tool goes through cloudCall.');
   }
   if (!PANE) throw new Error('Not running inside a herdr pane ($HERDR_PANE_ID is unset), so Shephrd cannot tell who you are.');
   let res;
@@ -178,7 +211,7 @@ const TOOLS = [
   {
     name: 'start_project',
     description:
-      'Workspace agent only: start a new Project — a herdr tab with its own agent — for one feature or bug. `prompt` is its first message (include the PRD or ticket and say which fleet skill to use). While the Mac is overloaded it is queued instead: the result is `{queued: true, id, position, reason}` and it starts by itself when load drops (you get a [shephrd] note then).',
+      'Workspace agent only: start a new Project — a herdr tab with its own agent — for one feature or bug. `prompt` is its first message (include the PRD or ticket and say which fleet skill to use). While the Mac is overloaded it is queued instead: the result is `{queued: true, id, position, reason}` and it starts by itself when load drops (you get a [shephrd] note then). Called from a cloud box, the Project is a cloud Session (Claude Code only).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -189,6 +222,22 @@ const TOOLS = [
       required: ['prompt'],
     },
     call: (a) => api('POST', '/projects', a),
+  },
+  {
+    name: 'spawn_worker',
+    description:
+      "Project agent only: hand one slice of your work to a Worker, which Shephrd starts under you (it shows as your Worker in `hierarchy`; read it with `read_agent`). `brief` is its whole first message: the ticket or task, what done looks like, and the base branch its PR targets. In a cloud box the Worker gets its own sibling cloud box on its own branch (cloud caps apply: past them this fails with the reason, nothing is queued); locally a herdr worktree. Returns `{workerId, paneId, tabId, branch, base, runner, box?}`. Use it instead of creating worktrees or panes yourself when you are in a box.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Short label for its tab, e.g. "#190 Workers from a box".' },
+        brief: { type: 'string', description: 'Its first message, in full (max 20,000 characters).' },
+        branch: { type: 'string', description: 'Branch name to create. Default `feat/<title>-<id>`.' },
+        base: { type: 'string', description: 'Branch to cut from (and open its PR against). Default your own branch when it is on origin, else the default branch.' },
+      },
+      required: ['title', 'brief'],
+    },
+    call: (a) => api('POST', '/workers', { title: a.title, brief: a.brief, ...(a.branch ? { branch: a.branch } : {}), ...(a.base ? { base: a.base } : {}) }),
   },
   {
     name: 'start_idea_from_description',
@@ -348,7 +397,7 @@ const TOOLS = [
   {
     name: 'request_secret',
     description:
-      'Ask the user for an API key or other secret without it passing through you or the chat. Call this instead of asking the user to paste a key in chat. A "Needs you" card on their Mac and iPhone (with a push) shows the key name, why you need it and the file, with a secure paste field. When they save, Shephrd writes `NAME=value` into the env file (created if missing, other lines kept, mode 600) and you get only `{saved: true, name, path}`, or `{cancelled: true}` if they cancel or it times out (15 minutes). The call waits until then. The target defaults to `.env` at the root of your worktree; it must be an env file (.env, .env.local, name.env) inside your worktree, this Workspace\'s repo or Shephrd\'s data dir, and gitignored. Load the key from that file; never print, echo or log it.',
+      'Ask the user for an API key or other secret without it passing through you or the chat. Call this instead of asking the user to paste a key in chat. A "Needs you" card on their Mac and iPhone (with a push) shows the key name, why you need it and the file, with a secure paste field. When they save, Shephrd writes `NAME=value` into the env file (created if missing, other lines kept, mode 600) and you get only `{saved: true, name, path}`, or `{cancelled: true}` if they cancel or it times out (15 minutes). The call waits until then. The target defaults to `.env` at the root of your worktree; it must be an env file (.env, .env.local, name.env) inside your worktree, this Workspace\'s repo or Shephrd\'s data dir, and gitignored. Load the key from that file; never print, echo or log it. In a cloud Session the key always goes into `~/.config/shephrd/env` in your box (leave target out): `set -a; . ~/.config/shephrd/env; set +a` before the command that needs it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -554,7 +603,7 @@ async function handle(req) {
       const tool = TOOLS.find((t) => t.name === req.params?.name);
       if (!tool) throw Object.assign(new Error(`Unknown tool ${req.params?.name}`), { code: -32602 });
       try {
-        const out = await tool.call(req.params?.arguments ?? {});
+        const out = CLOUD ? await callFromBox(tool.name, req.params?.arguments ?? {}) : await tool.call(req.params?.arguments ?? {});
         // An agent's conversation reads best as itself; everything else as compact JSON.
         const text = typeof out.text === 'string' && out.paneId ? `${out.paneId} (${out.mode}):\n${out.text}` : JSON.stringify(out);
         return { content: [{ type: 'text', text }] };

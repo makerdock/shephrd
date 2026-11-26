@@ -5,15 +5,20 @@
  * turn to end. POSTs a trimmed summary to /api/hooks/claude (server/src/workspace-agent/activity.ts).
  *
  * Never in the way: no output, exit 0 always, a 1.5 s cap on the call, and silent outside herdr or with Shephrd down.
+ *
+ * In a cloud Session's box it is also registered for PreToolUse (every tool), PreCompact and SessionStart, so the Mac
+ * sees the box live the way herdr shows a local pane: every event is one outbox line (`appendOutbox`), no waiting.
+ * Outside a box those three are skipped, so a local Session posts exactly what it did before.
  */
-import { appendFileSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { appendOutbox } from '../mcp/cloud-call.mjs';
 
 const pane = process.env.HERDR_PANE_ID;
 const port = Number(process.env.SHEPHRD_PORT ?? 4848);
 /** In a cloud Session's box (`SHEPHRD_CLOUD=1`) there is no herdr pane and no Shephrd: the hook goes to the outbox. */
 const cloud = process.env.SHEPHRD_CLOUD === '1';
 if (!pane && !cloud) process.exit(0);
+/** The events a local pane posts; a box sends every event hooks.json routes here. */
+const LOCAL_EVENTS = new Set(['UserPromptSubmit', 'PostToolUse', 'Notification', 'Stop', 'SubagentStop']);
 
 const cut = (v, n) => (typeof v === 'string' ? (v.length > n ? v.slice(0, n) : v) : undefined);
 const tailOf = (v, n) => (typeof v === 'string' ? (v.length > n ? v.slice(-n) : v) : undefined);
@@ -47,11 +52,10 @@ try {
   };
   if (cloud) {
     // Read by the Mac's bridge over exec (server/src/cloud/bridge.ts); one line per event, never more than a few KB.
-    mkdirSync(`${homedir()}/.shephrd`, { recursive: true });
-    const entry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`, ts: Date.now(), kind: 'hook', body };
-    appendFileSync(`${homedir()}/.shephrd/outbox.jsonl`, `${JSON.stringify(entry)}\n`);
+    appendOutbox('hook', body);
     process.exit(0);
   }
+  if (!LOCAL_EVENTS.has(body.event)) process.exit(0);
   await fetch(`http://127.0.0.1:${port}/api/hooks/claude`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Shephrd': '1', 'X-Shephrd-Pane': pane },

@@ -11,6 +11,7 @@
     "e2e:reminders": "node --disable-warning=ExperimentalWarning scripts/e2e-reminders.ts",
     "purge:secrets": "node --disable-warning=ExperimentalWarning scripts/purge-secrets.ts",
     "cloud:snapshot": "node --disable-warning=ExperimentalWarning scripts/cloud-snapshot.ts",
+    "cloud:e2e": "node --disable-warning=ExperimentalWarning scripts/cloud-e2e.ts",
     "qa:prompts": "node --disable-warning=ExperimentalWarning scripts/qa-prompts.ts",
     "qa:secrets": "node --disable-warning=ExperimentalWarning scripts/qa-secrets.ts",
     "demo:artifacts": "node --disable-warning=ExperimentalWarning scripts/demo-artifacts.ts"

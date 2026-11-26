@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import express, { type Request, type Response } from 'express';
 import type { Artifact, PublishArtifactResult, ServerEvent } from '@shephrd/shared';
+import { cloudPullDir } from '../cloud/pull.ts';
+import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
 import { ScopeError, resolveCaller, type Caller } from '../hierarchy/scope.ts';
 import { ArtifactError, artifactFile, compactArtifact, getArtifact, listArtifacts, publishArtifact, readPublish, type Publisher } from './store.ts';
@@ -118,9 +120,12 @@ export const tempRoots = (): string[] =>
   process.env.SHEPHRD_ARTIFACT_TMP_ROOTS !== undefined ? process.env.SHEPHRD_ARTIFACT_TMP_ROOTS.split(',').filter(Boolean) : [os.tmpdir(), '/tmp'];
 
 /** The directories a caller may publish from: its pane's working directory (from herdr, not the request), its Session's
- * checkout, the Workspace root, and the system temp dir (agents keep scratch files there). */
+ * checkout, the Workspace root, and the system temp dir (agents keep scratch files there). A cloud Session's mirror pane
+ * also gets `cloudPullDir`, where its box's pages are staged. */
 export function publishRoots(fleet: Pick<Fleet, 'herdrAgent'>, c: Caller): string[] {
   const roots = [fleet.herdrAgent(c.paneId)?.cwd, c.orchestrator.session?.path, c.workspace.root, ...tempRoots()];
+  // A cloud Session's page is pulled from its box into this staging folder first (cloud/pull.ts, #189).
+  if (c.orchestrator.session?.cloud) roots.push(cloudPullDir(config.dataDir));
   return [...new Set(roots.filter((r): r is string => !!r && path.isAbsolute(r) && r !== '/'))];
 }
 

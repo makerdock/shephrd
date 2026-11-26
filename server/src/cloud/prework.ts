@@ -34,12 +34,184 @@ export interface PreworkInput {
   base: string;
   /** The whole first message: kind brief + prompt + reporting footer. Not secret, but untrusted text. */
   brief: string;
+  /** Who the agent is, for `~/.shephrd/context.json` (session-start.mjs reads it). Default: a Project agent. */
+  context?: CloudContext;
+}
+
+// ---- context.json: the SessionStart level line without a herdr pane ---------------------------------------------
+
+/** What session-start.mjs needs to print the same level line a local pane gets from `/api/mcp/hierarchy`. */
+export interface CloudContext {
+  level: 'workspace' | 'project' | 'worker';
+  /** The Workspace's name, as the line shows it. */
+  workspace: string;
+  /** The parent's id (the Workspace id for a Project, the Project for a Worker). */
+  parent?: string;
+  /** The skill the line names (`shephrd-project`, …), recorded for the agent and the tests. */
+  skill?: string;
+  /** For a Workspace agent's line: Projects counting itself, as `/api/mcp/hierarchy` returns them. */
+  projects?: number;
+}
+
+const LEVELS = new Set(['workspace', 'project', 'worker']);
+const ID_RE = /^[A-Za-z0-9_:.-]{1,64}$/;
+const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+/** `context.json`'s text: validated and length-capped (it is read inside the box, but comes from the Mac). */
+export function contextJson(c: CloudContext = { level: 'project', workspace: '' }): string {
+  if (!LEVELS.has(c.level)) throw new PreworkInputError(`bad level ${JSON.stringify(String(c.level).slice(0, 20))}`);
+  const out: Record<string, unknown> = { v: 1, level: c.level, workspace: String(c.workspace ?? '').replace(/[\r\n\t]+/g, ' ').slice(0, 80) };
+  if (c.parent !== undefined) {
+    if (!ID_RE.test(c.parent)) throw new PreworkInputError('bad parent id');
+    out.parent = c.parent;
+  }
+  if (c.skill !== undefined) {
+    if (!SKILL_NAME_RE.test(c.skill)) throw new PreworkInputError('bad skill name');
+    out.skill = c.skill;
+  }
+  if (c.projects !== undefined) out.projects = Math.max(1, Math.min(Math.floor(Number(c.projects)) || 1, 1000));
+  return JSON.stringify(out);
+}
+
+// ---- The shephrd plugin and the pinned skills, fresh at every spawn ---------------------------------------------
+// Every `rm -rf` in these scripts names a literal path or a `${var:?}` (which aborts when empty); prework.test.ts
+// walks every generated script and fails on anything else.
+
+/** Where prework unpacks the plugin (and its marketplace file) before installing it. Outside the checkout the agent edits. */
+export const PLUGIN_DIR = '/data/shephrd-plugin';
+/** Where the plugin comes from when the Session's repo isn't Shephrd itself: Shephrd's default branch. */
+export const PLUGIN_REPO = 'makerdock/shephrd';
+
+/**
+ * Bash that reinstalls the shephrd plugin from `origin/<base>` of the freshly fetched checkout when the repo carries it
+ * (Shephrd's own repo), otherwise from a shallow clone of `PLUGIN_REPO`, so every box runs the plugin from the base
+ * branch, not whatever the snapshot baked. Defines and calls `refresh_plugin`; a failure only warns (the snapshot's
+ * plugin, if any, stays), so prework never fails over it. Same marketplace and plugin names as the snapshot
+ * (`cloud-snapshot.ts`): marketplace `shephrd` from a directory, plugin `shephrd@shephrd`. Runs in the checkout.
+ */
+export function pluginRefreshScript(base: string): string {
+  if (!REF_RE.test(base) || base.startsWith('-')) throw new PreworkInputError(`bad base ${JSON.stringify(base)}`);
+  const tmp = `${PLUGIN_DIR}.tmp`;
+  return `refresh_plugin() {
+  rm -rf '${tmp}' && mkdir -p '${tmp}' || return 1
+  if git cat-file -e 'origin/${base}:plugins/claude-code/.claude-plugin/plugin.json' 2>/dev/null && git cat-file -e 'origin/${base}:.claude-plugin/marketplace.json' 2>/dev/null; then
+    git archive 'origin/${base}' .claude-plugin plugins/claude-code | tar -x -C '${tmp}' || return 1
+  else
+    git clone --quiet --depth 1 'https://github.com/${PLUGIN_REPO}.git' '${tmp}/.src' || return 1
+    git -C '${tmp}/.src' archive HEAD .claude-plugin plugins/claude-code | tar -x -C '${tmp}' || return 1
+    rm -rf '${tmp}/.src'
+  fi
+  rm -rf '${PLUGIN_DIR}' && mv '${tmp}' '${PLUGIN_DIR}' || return 1
+  claude plugin uninstall shephrd@shephrd >/dev/null 2>&1 || true
+  claude plugin marketplace remove shephrd >/dev/null 2>&1 || true
+  claude plugin marketplace add '${PLUGIN_DIR}' >/dev/null 2>&1 || return 1
+  claude plugin install shephrd@shephrd >/dev/null 2>&1 || return 1
+}
+if refresh_plugin; then echo 'plugin: shephrd refreshed from the base branch' >&2; else echo 'warning: the shephrd plugin did not refresh; the snapshot one (if any) stays' >&2; fi
+`;
+}
+
+/** A skill a cloud box gets, pinned to one commit of its source repo. */
+export interface PinnedSkill {
+  name: string;
+  /** `owner/repo` on GitHub. */
+  repo: string;
+  /** A full commit SHA: what is installed never moves under a box. */
+  ref: string;
+  /** The skill's folder in that repo (holds SKILL.md). */
+  path: string;
 }
 
 /**
- * Prepare the box for a Session and start Claude Code: clone the repo if the snapshot didn't, fetch, create the branch
- * from `origin/<base>`, write the brief, trust the folder for Claude Code, and start Claude Code in tmux with the brief
- * as its first message. Idempotent enough to re-run after a failed step: an existing branch is checked out, an existing
+ * The skills a cloud box gets beyond the plugin's own (shephrd-project, shephrd-workspace). Pinned: bump a `ref` to
+ * update one. `cloud-snapshot.ts` bakes them into the snapshot and prework re-checks the pin at every spawn.
+ */
+export const CLOUD_SKILLS: readonly PinnedSkill[] = [
+  { name: 'fleet-dispatch', repo: 'makerdock/fleet-skills', ref: 'ef824ab8d82b7775f9b7a7fd6cee27265da13144', path: 'fleet-dispatch' },
+  { name: 'fleet-task', repo: 'makerdock/fleet-skills', ref: 'ef824ab8d82b7775f9b7a7fd6cee27265da13144', path: 'fleet-task' },
+  // Renamed upstream after this commit (to-tickets); pinned to the last commit that has to-issues.
+  { name: 'to-issues', repo: 'mattpocock/skills', ref: 'c5a4a8c2e966e28628f56d1bfef07f401d399df0', path: 'skills/engineering/to-issues' },
+];
+
+/**
+ * Never in a box, whatever the allowlist says: they need the Mac (simulators, the screen, App Store Connect), an LSP the
+ * box doesn't run, or an account the box must not hold.
+ */
+export const DENIED_SKILLS: readonly RegExp[] = [/^composio/, /^swift-lsp$/, /^simfleet/, /^asc-/, /^gui-automation$/];
+
+export const isDeniedSkill = (name: string) => DENIED_SKILLS.some((re) => re.test(name));
+
+const SHA_RE = /^[0-9a-f]{40}$/;
+const SKILL_PATH_RE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+
+/**
+ * Bash that installs each pinned skill into `~/.claude/skills/<name>` unless it is already there at that pin (a
+ * `.shephrd-pin` file), fetching only that commit. A skill that fails to install warns and the rest go on. Throws
+ * before building anything for a denied or malformed entry.
+ */
+export function skillsInstallScript(skills: readonly PinnedSkill[] = CLOUD_SKILLS): string {
+  const lines = [
+    'install_skill() {',
+    '  local name="$1" repo="$2" ref="$3" path="$4" t',
+    '  [ "$(cat "$HOME/.claude/skills/$name/.shephrd-pin" 2>/dev/null)" = "$repo@$ref" ] && return 0',
+    '  t=$(mktemp -d) || return 1',
+    '  git -C "$t" init --quiet && git -C "$t" fetch --quiet --depth 1 "https://github.com/$repo.git" "$ref" && mkdir "$t/x" && git -C "$t" archive FETCH_HEAD "$path" | tar -x -C "$t/x" && [ -f "$t/x/$path/SKILL.md" ] || { rm -rf "${t:?}"; return 1; }',
+    '  mkdir -p "$HOME/.claude/skills" && rm -rf "$HOME/.claude/skills/${name:?}" && mv "$t/x/$path" "$HOME/.claude/skills/$name" && echo "$repo@$ref" > "$HOME/.claude/skills/$name/.shephrd-pin"',
+    '  local ok=$?; rm -rf "${t:?}"; return $ok',
+    '}',
+  ];
+  for (const s of skills) {
+    if (!SKILL_NAME_RE.test(s.name)) throw new PreworkInputError(`bad skill name ${JSON.stringify(s.name)}`);
+    if (isDeniedSkill(s.name)) throw new PreworkInputError(`skill ${s.name} is denied in cloud boxes`);
+    if (!REPO_RE.test(s.repo) || s.repo.split('/').some((x) => /^\.+$/.test(x))) throw new PreworkInputError(`bad skill repo ${JSON.stringify(s.repo)}`);
+    if (!SHA_RE.test(s.ref)) throw new PreworkInputError(`skill ${s.name}: ref must be a full commit SHA`);
+    if (!SKILL_PATH_RE.test(s.path) || s.path.split('/').some((x) => /^\.+$/.test(x))) throw new PreworkInputError(`bad skill path ${JSON.stringify(s.path)}`);
+    lines.push(`install_skill '${s.name}' '${s.repo}' '${s.ref}' '${s.path}' && echo 'skill: ${s.name}' >&2 || echo 'warning: skill ${s.name} did not install' >&2`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/**
+ * Bash that makes sure the tools prework and the mirror pane need are on the box, installing what's missing: tmux
+ * (apt-get, dnf, apk or brew, with sudo when not root) and Claude Code (npm). A box made from the snapshot has both and
+ * this is two `command -v` checks; a box made from a bare template (no `SHEPHRD_CLOUD_SNAPSHOT`) gets them here instead
+ * of failing later with "tmux: command not found". Still missing after that → a clear error and exit 4.
+ */
+export function ensureToolsScript(): string {
+  return `ensure_tmux() {
+  command -v tmux >/dev/null 2>&1 && return 0
+  echo 'prework: tmux is missing; installing it' >&2
+  local sudo=''
+  if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then sudo='sudo -n'; fi
+  if command -v apt-get >/dev/null 2>&1; then
+    $sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null && $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tmux >/dev/null
+  elif command -v dnf >/dev/null 2>&1; then
+    $sudo dnf install -y -q tmux >/dev/null
+  elif command -v apk >/dev/null 2>&1; then
+    $sudo apk add --quiet tmux >/dev/null
+  elif command -v brew >/dev/null 2>&1; then
+    brew install --quiet tmux >/dev/null
+  fi
+  command -v tmux >/dev/null 2>&1
+}
+ensure_claude() {
+  command -v claude >/dev/null 2>&1 && return 0
+  echo 'prework: Claude Code is missing; installing it' >&2
+  if command -v npm >/dev/null 2>&1; then npm install -g --silent @anthropic-ai/claude-code >/dev/null 2>&1 || true; fi
+  hash -r
+  command -v claude >/dev/null 2>&1
+}
+ensure_tmux || { echo 'prework: tmux is not installed and could not be installed (no apt-get, dnf, apk or brew that worked); build the box from the Shephrd snapshot (npm run cloud:snapshot)' >&2; exit 4; }
+ensure_claude || { echo 'prework: Claude Code is not installed and npm could not install it; build the box from the Shephrd snapshot (npm run cloud:snapshot)' >&2; exit 4; }
+`;
+}
+
+/**
+ * Prepare the box for a Session and start Claude Code: make sure tmux and Claude Code are there (`ensureToolsScript`),
+ * clone the repo if the snapshot didn't, fetch, create the branch
+ * from `origin/<base>`, write the brief and `context.json`, reinstall the shephrd plugin from the base branch and check
+ * the pinned skills (`pluginRefreshScript`, `skillsInstallScript`), trust the folder for Claude Code, and start Claude
+ * Code in tmux with the brief as its first message. Idempotent enough to re-run after a failed step: an existing branch is checked out, an existing
  * tmux session is left alone.
  */
 export function preworkScript(input: PreworkInput): string {
@@ -48,7 +220,7 @@ export function preworkScript(input: PreworkInput): string {
   if (!REF_RE.test(input.base) || input.base.startsWith('-')) throw new PreworkInputError(`bad base ${JSON.stringify(input.base)}`);
   return `set -euo pipefail
 export GIT_TERMINAL_PROMPT=0
-mkdir -p "$HOME/.shephrd" ${WORK_ROOT}
+${ensureToolsScript()}mkdir -p "$HOME/.shephrd" ${WORK_ROOT}
 if [ ! -d '${dir}/.git' ]; then
   gh auth setup-git >/dev/null 2>&1 || true
   git clone --quiet 'https://github.com/${input.repo}.git' '${dir}'
@@ -66,14 +238,24 @@ else
   git switch --quiet -c '${input.branch}' 'origin/${input.base}'
 fi
 echo '${b64(input.brief)}' | base64 -d > "$HOME/.shephrd/brief.md"
+echo '${b64(contextJson(input.context))}' | base64 -d > "$HOME/.shephrd/context.json"
 : > "$HOME/.shephrd/outbox.jsonl"
-node -e '
+rm -rf "$HOME/.shephrd/inbox" "$HOME/.shephrd/pending" && mkdir -p "$HOME/.shephrd/inbox"
+${pluginRefreshScript(input.base)}${skillsInstallScript()}node -e '
 const fs = require("fs"), p = require("os").homedir() + "/.claude.json";
 let j = {}; try { j = JSON.parse(fs.readFileSync(p, "utf8")); } catch {}
 j.hasCompletedOnboarding = true;
 j.projects = j.projects || {};
 j.projects[process.argv[1]] = Object.assign({}, j.projects[process.argv[1]], { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true });
 fs.writeFileSync(p, JSON.stringify(j, null, 2));
+// The one-time "Bypass Permissions mode" confirmation: the snapshot accepts it (cloud-snapshot.ts); a box from a bare
+// template would otherwise sit on that screen and never read its brief.
+const sd = require("os").homedir() + "/.claude", s = sd + "/settings.json";
+fs.mkdirSync(sd, { recursive: true });
+let t = {}; try { t = JSON.parse(fs.readFileSync(s, "utf8")); } catch {}
+t.skipDangerousModePermissionPrompt = true;
+t.env = Object.assign({}, t.env, { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1" });
+fs.writeFileSync(s, JSON.stringify(t, null, 2));
 ' '${dir}'
 if ! tmux has-session -t ${TMUX_SESSION} 2>/dev/null; then
   tmux new-session -d -s ${TMUX_SESSION} -x 200 -y 50 -c '${dir}' \\
@@ -94,6 +276,27 @@ size=$(stat -c %s "$f")
 echo "$size"
 if [ "$size" -gt ${o} ]; then tail -c +${o + 1} "$f" | head -c ${m}; fi
 `;
+}
+
+/** Where replies land in the box, relative to its home; the plugin waits on `<INBOX_DIR>/<id>.json`. */
+export const INBOX_DIR = '.shephrd/inbox';
+/** Calls the plugin gave up waiting on, whose late replies the hooks deliver (plugins/claude-code/mcp/cloud-call.mjs). */
+export const PENDING_DIR = '.shephrd/pending';
+const INBOX_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+
+/**
+ * Write replies into the box's inbox, each atomically (a dot-tmp file, then `mv` over the final name, so the plugin
+ * never reads half a reply). The JSON goes in base64 inside the script, which travels on stdin, never in argv. Ids
+ * must be safe file names (`CALL_ID_RE`); anything else throws before a script is built.
+ */
+export function inboxWriteScript(replies: { id: string; json: string }[]): string {
+  const lines = ['set -eu', `d="$HOME/${INBOX_DIR}"`, 'mkdir -p "$d"'];
+  for (const r of replies) {
+    if (!INBOX_ID_RE.test(r.id)) throw new PreworkInputError(`bad inbox id ${JSON.stringify(r.id.slice(0, 100))}`);
+    lines.push(`printf %s '${b64(r.json)}' | base64 -d > "$d/.${r.id}.tmp" && mv -f "$d/.${r.id}.tmp" "$d/${r.id}.json"`);
+  }
+  lines.push('echo SHEPHRD_INBOX_OK');
+  return `${lines.join('\n')}\n`;
 }
 
 export interface OutboxRead {
