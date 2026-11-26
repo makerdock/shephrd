@@ -3,51 +3,112 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { launchArgs, rolePreamble, setupWarning } from './harness.ts';
-import { startupMenuShown } from '../herdr/client.ts';
-import { locateOptions } from '../prompts/answer.ts';
+import { firstMessageArgs, trustWorktreeFolder, unattendedArgs, writePromptFile } from './harness.ts';
 
-// Screens as each harness drew them at startup (herdr `pane.read`, trailing blank rows included: Codex draws inline at
-// the top of the pane, so its screen ends in empty rows).
-const CODEX_HOOKS = `  Hooks need review\n  4 hooks are new or changed.\n\n› 1. Review hooks\n  2. Trust all and continue\n  3. Continue without trusting (hooks won't run)\n\n  enter confirm · esc skip${'\n'.repeat(25)}`;
-const CODEX_IDLE = `  >_ OpenAI Codex (v0.160.0)\n\n› Ask Codex to do anything\n\n  GPT-6-Astra high fast · /tmp/x\n  ? for shortcuts${'\n'.repeat(25)}`;
-const DEVIN_TRUST = ` ✱ Do you trust the authors of this directory?\n   For security, devin should not be run in directories with untrusted content.\n /tmp/wt\n ❭ 1 Yes, trust\n   2 No, exit\n ↑↓ select · ↵ confirm · esc cancel\n`;
-const DEVIN_IDLE = `───\n❭ Ask Devin to build features, fix bugs, or work on your code\n───\nSWE-2 High        Type @ to mention files\n`;
-const CLAUDE_TRUST = ` Do you trust the files in this folder?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel\n`;
+// Runs under `npm test` (a temp SHEPHRD_DATA_DIR). The trust-seeding tests give the harnesses a temp home through
+// CLAUDE_CONFIG_DIR / CODEX_HOME, so the user's real ~/.claude.json and ~/.codex/config.toml are never touched.
 
-test('a startup menu holds the first message back; an idle composer does not', () => {
-  assert.equal(startupMenuShown(CODEX_HOOKS), true);
-  assert.equal(startupMenuShown(DEVIN_TRUST), true);
-  assert.equal(startupMenuShown(CLAUDE_TRUST), true);
-  assert.equal(startupMenuShown(CODEX_IDLE), false);
-  assert.equal(startupMenuShown(DEVIN_IDLE), false);
-  assert.equal(startupMenuShown(''), false);
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'harness-test-'));
+
+test('unattendedArgs: the verified non-interactive launch mode per harness', () => {
+  assert.deepEqual(unattendedArgs('devin'), ['--respect-workspace-trust', 'false', '--permission-mode', 'dangerous']);
+  assert.deepEqual(unattendedArgs('claude'), ['--permission-mode', 'bypassPermissions']);
+  assert.deepEqual(unattendedArgs('codex'), ['--dangerously-bypass-approvals-and-sandbox']);
+  // OpenCode and anything unknown: no lever — the liveness check is their backstop.
+  assert.deepEqual(unattendedArgs('opencode'), []);
+  assert.deepEqual(unattendedArgs('gemini'), []);
 });
 
-test("Devin's options (❭ cursor, no dot after the number) are located for answering", () => {
-  assert.deepEqual(locateOptions(DEVIN_TRUST, ['Yes, trust', 'No, exit']), { lines: [3, 4], cursor: 0 });
-  assert.deepEqual(locateOptions(CODEX_HOOKS, ['Review hooks', 'Trust all and continue', "Continue without trusting (hooks won't run)"])?.cursor, 0);
+test('firstMessageArgs: Devin takes the file, Claude Code and Codex a one-line pointer, OpenCode nothing', () => {
+  const file = '/tmp/shephrd/session-prompts/req_1.md';
+  assert.deepEqual(firstMessageArgs('devin', file), ['--prompt-file', file]);
+  for (const kind of ['claude', 'codex']) {
+    const args = firstMessageArgs(kind, file)!;
+    assert.equal(args.length, 1, `${kind}: one positional prompt`);
+    assert.ok(args[0]!.includes(file));
+    // herdr types the command and rejects control characters: the pointer must be a single line.
+    assert.ok(!/[\r\n\t]/.test(args[0]!), `${kind}: no control characters in argv`);
+  }
+  assert.equal(firstMessageArgs('opencode', file), null);
+  assert.equal(firstMessageArgs('gemini', file), null);
 });
 
-test('non-Claude harnesses get the role line and Codex its quiet-start flags', () => {
-  assert.equal(rolePreamble('claude', 'shephrd'), '');
-  assert.match(rolePreamble('devin', 'shephrd'), /^Shephrd: you are a Project agent in shephrd, running on Devin\. .*report_to_workspace/);
-  assert.deepEqual(launchArgs('codex'), ['--no-daemon', '-c', 'check_for_update_on_startup=false']);
-  assert.deepEqual(launchArgs('devin'), []);
+test('writePromptFile: the brief lands verbatim — spaces, newlines, quotes, metacharacters — at mode 0600', () => {
+  const dir = tmp();
+  const brief = 'Type: feature. Build "the thing" && don\'t break `main`.\n\nLine two with $vars and a | pipe — verbatim, unquoted.\n';
+  const file = writePromptFile('req_ABC:12/odd', brief, dir);
+  assert.equal(path.basename(file), 'req_ABC_12_odd.md', 'the id is reduced to a safe file name');
+  assert.equal(fs.readFileSync(file, 'utf8'), brief);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  // A stale file is pruned on the next write; the fresh one stays.
+  const old = path.join(dir, 'session-prompts', 'stale.md');
+  fs.mkdirSync(path.dirname(old), { recursive: true });
+  fs.writeFileSync(old, 'old');
+  const past = Date.now() / 1000 - 31 * 24 * 3600;
+  fs.utimesSync(old, past, past);
+  writePromptFile('req_new', 'x', dir);
+  assert.equal(fs.existsSync(old), false);
+  assert.equal(fs.existsSync(path.join(dir, 'session-prompts', 'req_new.md')), true);
 });
 
-test('a harness without the shephrd MCP server in its config is flagged at spawn', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-codex-home-'));
-  const prev = process.env.CODEX_HOME;
-  process.env.CODEX_HOME = home;
+test('trustWorktreeFolder claude: seeds hasTrustDialogAccepted, keeps every other key, is idempotent', () => {
+  const dir = tmp();
+  process.env.CLAUDE_CONFIG_DIR = dir;
   try {
-    fs.writeFileSync(path.join(home, 'config.toml'), 'model = "x"\n[mcp_servers.linear]\nurl = "https://x"\n');
-    assert.match(setupWarning('codex') ?? '', /Codex has no shephrd MCP server .* plugins\/codex\/install\.sh/);
-    fs.appendFileSync(path.join(home, 'config.toml'), '\n[mcp_servers.shephrd]\ncommand = "node"\n');
-    assert.equal(setupWarning('codex'), null);
-    assert.equal(setupWarning('claude'), null, 'Claude Code gets it from its plugin');
+    const file = path.join(dir, '.claude.json');
+    fs.writeFileSync(file, JSON.stringify({ foo: 1, projects: { '/other': { hasTrustDialogAccepted: false, allowedTools: ['Bash'] } } }));
+    trustWorktreeFolder('claude', '/wt/feat-x');
+    const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(json.foo, 1);
+    assert.deepEqual(json.projects['/other'], { hasTrustDialogAccepted: false, allowedTools: ['Bash'] });
+    assert.equal(json.projects['/wt/feat-x'].hasTrustDialogAccepted, true);
+    const before = fs.readFileSync(file, 'utf8');
+    trustWorktreeFolder('claude', '/wt/feat-x');
+    assert.equal(fs.readFileSync(file, 'utf8'), before, 'a second pass writes nothing');
+    // A file that isn't JSON is never clobbered.
+    fs.writeFileSync(file, 'not json{');
+    trustWorktreeFolder('claude', '/wt/feat-y');
+    assert.equal(fs.readFileSync(file, 'utf8'), 'not json{');
+    // No file yet: a minimal one is created (Claude Code writes the same key on "Yes, I trust").
+    fs.unlinkSync(file);
+    trustWorktreeFolder('claude', '/wt/feat-z');
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).projects['/wt/feat-z'].hasTrustDialogAccepted, true);
   } finally {
-    if (prev === undefined) delete process.env.CODEX_HOME;
-    else process.env.CODEX_HOME = prev;
+    delete process.env.CLAUDE_CONFIG_DIR;
+  }
+});
+
+test('trustWorktreeFolder codex: appends a projects block, never duplicates one', () => {
+  const dir = tmp();
+  process.env.CODEX_HOME = dir;
+  try {
+    const file = path.join(dir, 'config.toml');
+    fs.writeFileSync(file, 'model = "gpt-6-astra"\n\n[projects."/other"]\ntrust_level = "trusted"\n');
+    trustWorktreeFolder('codex', '/wt/feat-x');
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(text.includes('[projects."/wt/feat-x"]\ntrust_level = "trusted"'));
+    assert.ok(text.startsWith('model = "gpt-6-astra"'), 'the user config is untouched');
+    trustWorktreeFolder('codex', '/wt/feat-x');
+    assert.equal(fs.readFileSync(file, 'utf8'), text, 'an existing entry is never duplicated or overridden');
+    // A missing file is created.
+    fs.unlinkSync(file);
+    trustWorktreeFolder('codex', '/wt/feat-y');
+    assert.ok(fs.readFileSync(file, 'utf8').includes('[projects."/wt/feat-y"]\ntrust_level = "trusted"'));
+  } finally {
+    delete process.env.CODEX_HOME;
+  }
+});
+
+test('trustWorktreeFolder: devin and opencode keep no persisted trust — nothing is written', () => {
+  const dir = tmp();
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  process.env.CODEX_HOME = path.join(dir, 'codex');
+  try {
+    trustWorktreeFolder('devin', '/wt/feat-x');
+    trustWorktreeFolder('opencode', '/wt/feat-x');
+    assert.deepEqual(fs.readdirSync(dir), []);
+  } finally {
+    delete process.env.CLAUDE_CONFIG_DIR;
+    delete process.env.CODEX_HOME;
   }
 });

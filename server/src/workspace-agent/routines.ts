@@ -9,6 +9,8 @@ import { remember } from './ledger.ts';
 import { askHaiku } from './cheap-model.ts';
 import { sessionContext } from './sessions.ts';
 import { ReminderScheduler } from './reminders.ts';
+import { SessionLiveness } from './liveness.ts';
+import { readPane } from '../herdr/client.ts';
 
 /**
  * Routines: a yes/no check an orchestrator registers when it is waiting on something ("is PR #19 merged?", "has the
@@ -23,6 +25,8 @@ import { ReminderScheduler } from './reminders.ts';
  * - Each routine runs every `everyMs` (≥ 1 min) until it fires, is cancelled, or expires (default 24 h; the agent is
  *   told when one expires).
  * - The same 30 s timer also runs reminders (`reminders.ts`, the time-triggered sibling): one scheduler for both.
+ *   It drives the Session liveness check too (`liveness.ts`): the five-minute startup check and the mid-run
+ *   prompt scan that relays a stuck Session's prompt to the Workspace agent, never answering it.
  */
 
 db.exec(`CREATE TABLE IF NOT EXISTS routines (
@@ -121,6 +125,7 @@ export class Routines {
   private activity: Activity;
   private running = false;
   readonly reminders: ReminderScheduler;
+  readonly liveness: SessionLiveness;
 
   constructor(fleet: Fleet, agents: WorkspaceAgents, activity: Activity) {
     this.fleet = fleet;
@@ -132,12 +137,28 @@ export class Routines {
       sessionName: (id) => this.fleet.orchestrators().find((o) => o.id === id)?.name ?? null,
       changed: () => this.fleet.publishStateSoon(),
     });
+    this.liveness = new SessionLiveness({
+      // Only spawned Sessions (`o.session`) are watched: their rows are armed by spawnSession, and a plain Project
+      // tab or a Workspace agent is someone else's liveness story.
+      watched: () =>
+        this.fleet
+          .orchestrators()
+          .filter((o) => o.session)
+          .map((o) => ({ paneId: o.leadPaneId, orchestratorId: o.id, workspaceId: o.workspaceId, name: o.name, status: o.status })),
+      screen: (paneId) => readPane(paneId, 60).then((s) => s, () => null),
+      output: async (paneId) => {
+        const c = await this.fleet.content(paneId).catch(() => null);
+        return !c || c.mode === 'terminal' ? -1 : c.messages.length;
+      },
+      alert: (workspaceId, text) => this.agents.get(workspaceId).report(text),
+    });
     setInterval(() => void this.tick(), TICK_MS);
   }
 
   private async tick() {
     // Reminders first, on their own guard: a slow routine check (a model call) never holds a due reminder back.
     void this.reminders.tick().catch((err) => console.error('[reminders] tick failed:', (err as Error).message));
+    void this.liveness.tick().catch((err) => console.error('[liveness] tick failed:', (err as Error).message));
     if (this.running) return;
     this.running = true;
     try {
