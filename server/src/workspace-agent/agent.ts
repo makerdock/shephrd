@@ -33,7 +33,7 @@ import { composioMcpServer } from '../composio/agent-config.ts';
 import { composio } from '../composio/service.ts';
 import type { Approval } from '../composio/proxy.ts';
 import type { GateVerdict } from '../composio/gate.ts';
-import { orchestratorTools, type OrchestratorToolContext } from './orchestrator-tools.ts';
+import { orchestratorTools, parseToolArgs, toolJsonSchema, type OrchestratorToolContext, type OrchestratorToolDef } from './orchestrator-tools.ts';
 import { buildAgentContext } from './turn-context.ts';
 import { SdkBackend } from './sdk-backend.ts';
 import type { AgentBackend, BackendEvents, LiveInit, LiveMcp } from './backend.ts';
@@ -380,7 +380,7 @@ export class WorkspaceAgent {
         model: endpoint.model,
         resume,
         systemPromptAppend: buildSystemPrompt(ws, playbook),
-        tools: orchestratorTools(this.toolContext()),
+        tools: this.toolDefs(),
         httpMcpServers: composioMcpServer(this.workspaceId),
         canUseTool: this.canUseTool,
         allowedTools: toolOptions.allowedTools,
@@ -612,6 +612,36 @@ export class WorkspaceAgent {
       activity: () => this.activity,
       report: (message) => this.report(message),
     };
+  }
+
+  /**
+   * The tool defs, built once: they close over the context's accessors (live — `ws()` re-reads the state every
+   * call), never over anything start-specific, so one build serves every (re)start and the stdio bridge alike.
+   */
+  private defs: OrchestratorToolDef[] | null = null;
+  private toolDefs(): OrchestratorToolDef[] {
+    return (this.defs ??= orchestratorTools(this.toolContext()));
+  }
+
+  /** The catalog the stdio MCP server (mcp-stdio.ts) lists: names, descriptions, JSON Schemas. */
+  toolList(): { name: string; description: string; inputSchema: Record<string, unknown> }[] {
+    return this.toolDefs().map((t) => ({ name: t.name, description: t.description, inputSchema: toolJsonSchema(t.schema) }));
+  }
+
+  /**
+   * One tool call through this agent's context, for the stdio bridge: validated against the shape (the harness
+   * only saw a JSON Schema), the failure a tool error result the model reads rather than a thrown error.
+   */
+  async callTool(name: string, args: unknown): Promise<unknown> {
+    const tool = this.toolDefs().find((t) => t.name === name);
+    if (!tool) throw new Error(`Unknown tool ${name}`);
+    const parsed = parseToolArgs(tool.schema, args);
+    if (!parsed.ok) return { content: [{ type: 'text', text: parsed.error }], isError: true };
+    try {
+      return await tool.run(parsed.value);
+    } catch (err) {
+      return { content: [{ type: 'text', text: (err as Error).message }], isError: true };
+    }
   }
 }
 

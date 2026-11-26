@@ -266,6 +266,28 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     res.json({ ok: true });
   });
 
+  // ---- The tools, for the stdio MCP server (mcp-stdio.ts) the acpx backend points its harness at --------------
+  // The stdio process is a child of the harness, not of this server, so it reaches the in-process tool context
+  // over these two routes, exactly the pa/mcp.ts → /api/pa/tools pattern. Loopback + X-Shephrd, as everything.
+
+  r.get('/workspaces/:id/agent/tools', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    res.json({ tools: agents.get(w.id).toolList() });
+  });
+
+  r.post('/workspaces/:id/agent/tools/call', async (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    const name = typeof req.body?.name === 'string' ? req.body.name : '';
+    if (!name) return void res.status(400).json({ error: 'name is required' });
+    try {
+      res.json({ result: await agents.get(w.id).callTool(name, req.body?.arguments) });
+    } catch (err) {
+      res.status(404).json({ error: (err as Error).message });
+    }
+  });
+
   // ---- Ledger and recall -------------------------------------------------------------------
   r.get('/workspaces/:id/requests', (req, res) => {
     const w = ws(req, res);

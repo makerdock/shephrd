@@ -76,6 +76,28 @@ export function def<S>(name: string, description: string, schema: S, run: (args:
   return { name, description, schema, run: run as OrchestratorToolDef['run'] };
 }
 
+/**
+ * One tool's zod shape as a JSON Schema for the stdio MCP server (mcp-stdio.ts): the harness validates its own
+ * calls against it. The defs carry raw shapes (`{title: z.string()…}`), so `z.object` rebuilds the schema first.
+ */
+export function toolJsonSchema(schema: unknown): Record<string, unknown> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { $schema: _drop, ...json } = z.toJSONSchema(z.object((schema ?? {}) as any)) as Record<string, unknown>;
+  return json;
+}
+
+/**
+ * Validate one tool call's arguments against its shape, filling `.default()` fields. The SDK backend validates
+ * in-process; the acpx harness only has the JSON Schema, so the stdio bridge re-validates here — a failure is a
+ * tool error result the model reads and corrects, never a thrown protocol error.
+ */
+export function parseToolArgs(schema: unknown, args: unknown): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const parsed = z.object((schema ?? {}) as any).safeParse(args ?? {});
+  if (!parsed.success) return { ok: false, error: `Invalid arguments: ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')}` };
+  return { ok: true, value: parsed.data as Record<string, unknown> };
+}
+
 /** Every tool the Workspace agent gets, whoever drives it. */
 export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToolDef[] {
   const ref = z.string().describe('The Session or Project: its tab id, branch, request id, or name (from list_sessions).');
