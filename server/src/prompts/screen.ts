@@ -48,6 +48,8 @@ export interface ParsedScreen {
   fingerprint: string;
   /** Which known prompt this is, if any (`trust`, `hooks`, `permission`). */
   known: 'trust' | 'hooks' | 'permission' | null;
+  /** The options' screen positions when the menu isn't a column (Devin's scope row), for `inputFor`. */
+  grid?: Menu['grid'];
 }
 
 const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -77,6 +79,12 @@ interface Menu {
   /** Row indices: the first option's and the last option's (with its continuation rows). */
   first: number;
   last: number;
+  /**
+   * The options' screen positions when the menu isn't a column: Devin's permission menu draws its scope as
+   * `Allow ← ▓ → Once Exec(gh issue)` on the cursor row — ←→ moves between the scopes on that row, ↑↓ between
+   * it and the rows below. `row` is relative to that row (0), `col` the scope's place on it.
+   */
+  grid?: { cursor: { row: number; col: number }; options: { row: number; col: number }[] };
 }
 
 /** A row's option text, after any cursor mark: its column, and the text. */
@@ -105,6 +113,19 @@ function inlineMenu(row: string): Menu | null {
     options.push({ key: m[1]!, label: m[2]!.trim(), description: null });
   }
   return marked ? { options, cursor: 0, first: -1, last: -1 } : null;
+}
+
+/**
+ * A Devin permission scope row — `Allow ← ▓ → Once Exec(gh issue)` — as its segments and the one the slider
+ * marks (it sits just right of the focused scope; without arrows on the row, null).
+ */
+function scopeRow(text: string): { labels: string[]; cursor: number } | null {
+  if (!/[←→]/.test(text)) return null;
+  const labels = text.split(/←[^→]*→|[←→]|\s{2,}/).map((s) => s.trim()).filter(Boolean);
+  if (labels.length < 2) return null;
+  const before = text.slice(0, text.search(/[←→]/)).trim();
+  const cursor = before ? labels.findIndex((l) => before === l || before.endsWith(` ${l}`)) : -1;
+  return { labels, cursor: cursor < 0 ? 0 : cursor };
 }
 
 /** The menu around the last cursor row near the end of `rows`, or null. */
@@ -196,6 +217,26 @@ function findMenu(rows: string[]): Menu | null {
   const below = rows.slice(last + 1).filter((r) => r.trim() && !CHROME.test(r.trim()));
   if (below.length > NEAR_END) return null;
   const cursor = opts.findIndex((o) => o.row === at);
+  // Devin's permission menu draws its scope on the cursor row (`Allow ← ▓ → Once Exec(gh issue)`): each segment
+  // is an option ←→ reaches, the rows under it the plain ones ↑↓ reaches — positions go on `grid`.
+  const scope = scopeRow(cur.text);
+  if (scope) {
+    const rest = opts.filter((o) => o.row !== at);
+    const options = [
+      ...scope.labels.map((label) => ({ key: null as string | null, label, description: null })),
+      ...rest.map((o) => ({ key: o.key, label: o.label, description: o.more.length ? flat(o.more.join(' ')) : null })),
+    ];
+    return {
+      options: options.map((o, i) => ({ ...o, key: o.key ?? String(i + 1) })),
+      cursor: scope.cursor,
+      first: opts[0]!.row,
+      last,
+      grid: {
+        cursor: { row: 0, col: scope.cursor },
+        options: [...scope.labels.map((_, col) => ({ row: 0, col })), ...rest.map((o) => ({ row: o.row - at, col: 0 }))],
+      },
+    };
+  }
   return {
     options: opts.map((o, i) => ({ key: o.key ?? String(i + 1), label: o.label, description: o.more.length ? flat(o.more.join(' ')) : null })),
     cursor,
@@ -237,7 +278,7 @@ function questionAbove(rows: string[], row: number): string | null {
 
 const TRUST = /trust this folder|trust the files in this folder|trust the authors of this directory|quick safety check: is this a project you created/i;
 const HOOKS = /\bhooks? (?:is|are) new or changed\b|hooks need review/i;
-const PERMISSION = /do you want to (proceed|make this edit|create|allow|run|fetch)\b|requires approval/i;
+const PERMISSION = /do you want to (proceed|make this edit|create|allow|run|fetch)\b|requires approval|running command/i;
 
 /** The command or path a Claude Code permission menu shows between its dashed rules, else the row under its title. */
 function permissionDetail(rows: string[], first: number): string | null {
@@ -266,11 +307,13 @@ function permissionSummary(rows: string[], first: number): string | null {
   return null;
 }
 
-/** What kind of permission it asks for, from its title row ("Bash command", "Edit file"…). */
+/** What kind of permission it asks for, from its title row ("Bash command", "Edit file", Devin's "Running command"…). */
 function permissionTool(rows: string[], first: number): string | null {
   for (let i = first - 1; i >= Math.max(0, first - 25); i--) {
     const t = rows[i]!.trim();
     if (/^(bash command|edit file|create file|write file|read file|fetch|web search|notebook edit)$/i.test(t)) return t.toLowerCase();
+    // Devin titles its command permission "● Running command".
+    if (/^running command$/i.test(t.replace(/^[●○◉*·›>-]\s*/, ''))) return 'running command';
   }
   return null;
 }
@@ -291,7 +334,7 @@ const DANGER: [RegExp, string][] = [
 /** Whether answering looks risky, and why. Permission menus and folder trust always count: they let an agent act. */
 export function dangerOf(text: string, known: ParsedScreen['known'], tool: string | null = null): string | null {
   for (const [re, why] of DANGER) if (re.test(text)) return why;
-  if (known === 'permission') return tool === 'bash command' ? 'Lets the agent run a command' : 'Lets the agent act';
+  if (known === 'permission') return tool === 'bash command' || tool === 'running command' ? 'Lets the agent run a command' : 'Lets the agent act';
   if (known === 'trust') return 'Lets the agent read, edit and run files in this folder';
   if (known === 'hooks') return 'Hooks can run outside the sandbox';
   return null;
@@ -326,12 +369,19 @@ export function parseScreen(screen: string): ParsedScreen {
       detail = path;
       question = /codex/i.test(above) || /trust and continue/i.test(menu.options.map((o) => o.label).join(' ')) ? 'Trust this folder so Codex can work in it?' : 'Trust this folder so the agent can work in it?';
       if (/claude code/i.test(above)) question = 'Trust this folder so Claude Code can work in it?';
+      if (/devin/i.test(above)) question = 'Trust this folder so Devin can work in it?';
     } else if (PERMISSION.test(above)) {
       known = 'permission';
       tool = permissionTool(rows, menu.first);
       detail = permissionDetail(rows, menu.first);
+      // Devin shows the command under its "Running command" title ("│ $ gh …"), in the same paragraph.
+      const para = paragraphsAbove(rows, menu.first)[0];
+      if (detail == null && para && /running command/i.test(para)) {
+        const cmd = para.replace(/running command\s*/i, '').replace(/^[●○◉*·›>-]\s*/, '').replace(/^\$\s*/, '').trim();
+        if (cmd) detail = cmd;
+      }
       const summary = permissionSummary(rows, menu.first);
-      const verb = tool === 'bash command' ? 'Run this command' : tool === 'edit file' ? 'Make this edit' : tool === 'create file' || tool === 'write file' ? 'Create this file' : tool === 'fetch' ? 'Fetch this page' : null;
+      const verb = tool === 'bash command' || tool === 'running command' ? 'Run this command' : tool === 'edit file' ? 'Make this edit' : tool === 'create file' || tool === 'write file' ? 'Create this file' : tool === 'fetch' ? 'Fetch this page' : null;
       // Claude Code's own one-line summary reads as the question ("Delete build cache and force-push current branch?").
       question = summary ? `${summary.replace(/[.?]$/, '')}?` : verb ? `${verb}?` : (question ?? 'Allow this?');
     }
@@ -348,6 +398,7 @@ export function parseScreen(screen: string): ParsedScreen {
       screen: tail,
       fingerprint: fingerprintOf('menu', question, menu.options, tail),
       known,
+      ...(menu.grid ? { grid: menu.grid } : {}),
     };
   }
 
@@ -392,6 +443,20 @@ export function inputFor(p: ParsedScreen, answer: { option?: number; text?: stri
   const i = answer.option;
   if (typeof i !== 'number' || !Number.isInteger(i) || i < 0 || i >= p.options.length) throw new Error('no such option');
   if (p.kind === 'yesno') return [{ text: p.options[i]!.key }, { keys: ['enter'] }];
+  if (p.grid) {
+    // Not a column: ↑↓ between rows and ←→ between the cursor row's scopes (Devin's permission menu).
+    const want = p.grid.options[i]!;
+    const down = want.row - p.grid.cursor.row;
+    const right = want.row === 0 && p.grid.cursor.row === 0 ? want.col - p.grid.cursor.col : 0;
+    const keys = [
+      ...Array<string>(Math.max(0, -down)).fill('up'),
+      ...Array<string>(Math.max(0, down)).fill('down'),
+      ...Array<string>(Math.max(0, -right)).fill('left'),
+      ...Array<string>(Math.max(0, right)).fill('right'),
+      'enter',
+    ];
+    return [{ keys }];
+  }
   const d = i - p.cursor;
   return [{ keys: [...Array<string>(Math.abs(d)).fill(d > 0 ? 'down' : 'up'), 'enter'] }];
 }

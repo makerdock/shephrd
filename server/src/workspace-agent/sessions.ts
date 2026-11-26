@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { mkdir } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import type { ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
@@ -121,6 +122,17 @@ const TRUST_MENUS: { labels: string[]; yes: number }[] = [
 const TRUST_QUESTION = /trust this folder|trust the authors of this directory/i;
 
 /**
+ * Whether the trust screen names our own worktree: its basename is on screen and the full path is — in either
+ * spelling, since Devin shortens a path under your home to `~/…`.
+ */
+export function trustNamesPath(screen: string, worktreePath: string): boolean {
+  const squash = (s: string) => s.replace(/\s+/g, '');
+  const home = os.homedir();
+  const spellings = [worktreePath, worktreePath.startsWith(`${home}/`) ? `~/${worktreePath.slice(home.length + 1)}` : null];
+  return screen.includes(worktreePath.split('/').slice(-1)[0]!) && spellings.some((p) => p != null && squash(screen).includes(squash(p)));
+}
+
+/**
  * Claude Code, Codex and Devin ask whether to trust a folder they haven't seen, and a Session's worktree is always new. It is
  * a checkout of your own repo that Shephrd just made, so its prompt is answered "Yes" — only when the prompt names that
  * exact path. (herdr's `trust_repository` is herdr's own repo trust and doesn't reach the agent.) Watches for 60 s.
@@ -130,7 +142,7 @@ export function acceptOwnWorktreeTrust(paneId: string, worktreePath: string) {
   const deadline = Date.now() + 60_000;
   const tick = async () => {
     const screen = await readPane(paneId, 40).catch(() => '');
-    if (TRUST_QUESTION.test(screen) && screen.includes(worktreePath.split('/').slice(-1)[0]!) && screen.replace(/\s+/g, '').includes(worktreePath.replace(/\s+/g, ''))) {
+    if (TRUST_QUESTION.test(screen) && trustNamesPath(screen, worktreePath)) {
       const menu = TRUST_MENUS.map((m) => ({ m, where: locateOptions(screen, m.labels) })).find((x) => x.where);
       if (menu?.where) {
         const { m, where } = menu;

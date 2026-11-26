@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { startupAnswer } from '../workspace-agent/sessions.ts';
+import { startupAnswer, trustNamesPath } from '../workspace-agent/sessions.ts';
 import { inputFor, parseScreen, screenPromptId } from './screen.ts';
 import { ScreenPromptError, StuckPrompts, type StuckIo } from './stuck.ts';
 
 /**
  * Screen prompts (screen.ts, stuck.ts): real screens recorded from a throwaway herdr pane (`fixtures/screens/`): Claude
- * Code 2.1.331's folder trust and Bash permission menus, Codex 0.160's trust and hook review, npx's and a shell's y/n
- * questions, a free-text prompt nothing recognises, and an idle Claude Code that is not a prompt at all.
+ * Code 2.1.331's folder trust and Bash permission menus, Codex 0.160's trust and hook review, Devin's folder trust and
+ * permission scope menus, npx's and a shell's y/n questions, a free-text prompt nothing recognises, and an idle Claude
+ * Code that is not a prompt at all.
  */
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -73,6 +75,47 @@ describe('parseScreen: recorded screens', () => {
     assert.deepEqual(inputFor(p, { option: 3 }), [{ keys: ['down', 'down', 'down', 'enter'] }]);
     // Never something the startup auto-answer touches.
     assert.equal(startupAnswer(screen('claude-permission-bash.txt')), null);
+  });
+
+  it("Devin's folder trust: ❭ cursor, `1 label` without the dot, and the startup answer trusts it", () => {
+    const p = parseScreen(screen('devin-trust.txt'));
+    assert.equal(p.kind, 'menu');
+    assert.equal(p.known, 'trust');
+    assert.equal(p.question, 'Trust this folder so Devin can work in it?');
+    assert.equal(p.detail, '/Users/me/code/shephrd/fix-fix-iphone-issue-afab');
+    assert.deepEqual(p.options.map((o) => o.label), ['Yes, trust', 'No, exit']);
+    assert.equal(p.cursor, 0);
+    assert.equal(p.destructive, true);
+    assert.deepEqual(inputFor(p, { option: 0 }), [{ keys: ['enter'] }]);
+    assert.deepEqual(inputFor(p, { option: 1 }), [{ keys: ['down', 'enter'] }]);
+    assert.deepEqual(startupAnswer(screen('devin-trust.txt')), { prompt: 'trust', keys: ['enter'] });
+  });
+
+  it("Devin's permission menu: the scope row is a grid — ←→ between Allow/Once/Exec on it, ↑↓ to Bypass/Deny", () => {
+    const p = parseScreen(screen('devin-permission.txt'));
+    assert.equal(p.kind, 'menu');
+    assert.equal(p.known, 'permission');
+    assert.equal(p.question, 'Run this command?');
+    assert.equal(p.detail, 'gh issue list --state open --limit 30 2>/dev/null; echo "───"; gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null');
+    assert.deepEqual(p.options.map((o) => o.label), ['Allow', 'Once', 'Exec(gh issue)', 'Bypass mode', 'Deny']);
+    assert.equal(p.cursor, 0);
+    assert.equal(p.destructive, true);
+    assert.equal(p.reason, 'Lets the agent run a command');
+    assert.deepEqual(inputFor(p, { option: 0 }), [{ keys: ['enter'] }]);
+    assert.deepEqual(inputFor(p, { option: 1 }), [{ keys: ['right', 'enter'] }]);
+    assert.deepEqual(inputFor(p, { option: 2 }), [{ keys: ['right', 'right', 'enter'] }]);
+    assert.deepEqual(inputFor(p, { option: 3 }), [{ keys: ['down', 'enter'] }]);
+    assert.deepEqual(inputFor(p, { option: 4 }), [{ keys: ['down', 'down', 'enter'] }]);
+    assert.equal(startupAnswer(screen('devin-permission.txt')), null);
+  });
+
+  it("the own-worktree trust check reads Devin's `~/…` spelling of a path under home", () => {
+    const wt = `${os.homedir()}/.shephrd/worktrees/shephrd/fix-fix-iphone-issue-afab`;
+    const tilde = `~/.shephrd/worktrees/shephrd/fix-fix-iphone-issue-afab`;
+    assert.equal(trustNamesPath(`Trust ${tilde}?\n ❭ 1 Yes, trust\n   2 No, exit`, wt), true);
+    assert.equal(trustNamesPath(`Trust ${wt}?`, wt), true);
+    assert.equal(trustNamesPath(`Trust ~/.shephrd/worktrees/shephrd/other-branch?`, wt), false);
+    assert.equal(trustNamesPath(`Trust /somewhere/else/fix-fix-iphone-issue-afab?`, wt), false);
   });
 
   it('y/n questions: npx "(y)" and a shell "[y/N]", answered with the letter and Enter', () => {

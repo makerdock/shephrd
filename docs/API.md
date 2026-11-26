@@ -30,12 +30,17 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 ### Screen prompts (an agent stuck on an interactive terminal prompt)
 
 When herdr reports an agent pane `blocked`, the server reads its visible screen and recognises the prompt it is stuck on,
-with no model call (`server/src/prompts/screen.ts`; recorded screens in `prompts/fixtures/screens/`):
+with no model call (`server/src/prompts/screen.ts`; recorded screens in `prompts/fixtures/screens/`). Panes herdr never
+calls `blocked` are watched too, but only for a real startup menu (`menuOnly`: a numbered cursor row or an "enter … esc"
+footer) — a Devin pane holds its trust and permission menus while herdr still says "working", and Codex's hook review
+says "idle"; an idle composer never becomes a card.
 
 - a TUI menu: a cursor (`❯`, `›`, `❭`, `>`) on one of two or more options, numbered or not, usually over a footer like
-  "Enter to confirm · Esc to cancel". Known menus get a plain-English question: Claude Code's folder trust (2.1.331 draws
-  it unnumbered, "No, exit" first), Codex's folder trust and hook review, Claude Code's permission menu when no hook holds
-  it ("Do you want to proceed?": its one-line summary is the question, the command is `detail`);
+  "Enter to confirm · Esc to cancel". Devin's permission menu draws its scope as `Allow ← ▓ → Once Exec(gh issue)` on the
+  cursor row: each scope is an option `←`/`→` reaches, the rows under it the plain ones `↑`/`↓` reaches. Known menus get
+  a plain-English question: Claude Code's folder trust (2.1.331 draws it unnumbered, "No, exit" first), Codex's folder
+  trust and hook review, Devin's folder trust, Claude Code's permission menu when no hook holds it ("Do you want to
+  proceed?": its one-line summary is the question, the command is `detail`), Devin's "Running command" permission;
 - a y/n question: a last line ending in `(y/n)`, `[Y/n]`, `(yes/no)` or npx's `(y)`;
 - anything else is `unknown`: the screen's last lines and a reply box.
 
@@ -53,8 +58,8 @@ the card goes when the screen no longer shows it.
   worktree; an idea folder, checked by the pane's stamp and cwd). The idea pipeline also answers them later on, when such a
   pane is found stuck on one after its start-up watch ended (a server restart). Any other trust screen is a card.
 - **Answering** re-reads the screen and refuses (409) when the prompt there is not that one; then it types the answer: a
-  menu option as ↑/↓ from the cursor then Enter (never a digit), a y/n as `y`/`n` then Enter, text then Enter. It re-reads
-  the screen for up to 5 s and says whether the agent moved on.
+  menu option as ↑/↓ from the cursor then Enter (never a digit; on a scope row, ←/→ between its scopes), a y/n as `y`/`n`
+  then Enter, text then Enter. It re-reads the screen for up to 5 s and says whether the agent moved on.
 
 | Method | Path | Does |
 |---|---|---|

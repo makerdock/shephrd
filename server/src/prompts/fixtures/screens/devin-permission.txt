@@ -1,0 +1,9 @@
+
+ ● Running command
+ │ $ gh issue list --state open --limit 30 2>/dev/null; echo "───"; gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null
+
+ ❭ Allow        ← ▓ → Once        Exec(gh issue)
+   Bypass mode
+   Deny
+
+ ↑↓ select · ←→ 1-4 scope · e edit · ↵ confirm · esc cancel

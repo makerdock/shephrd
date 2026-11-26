@@ -939,6 +939,39 @@ export class Attention {
     return [...new Set(urls)];
   }
 
+  /**
+   * The Needs-you card for a menu on a pane herdr never flags `blocked`: Devin's hook reports no status (a trust
+   * or permission menu sits while the pane says "working"), Codex holds its hook review "idle". `menuOnly`
+   * keeps only a real startup menu — a numbered one or a confirm/esc footer — so an idle composer is never a
+   * card. Lead pane first, then its Workers; one card per Orchestrator.
+   */
+  private async menuCard(workspaceId: string, wsName: string, o: Orchestrator): Promise<AttentionItem | null> {
+    const lead = o.agents[0];
+    for (const paneId of [lead?.paneId, ...o.spawned.map((w) => w.paneId)]) {
+      if (!paneId) continue;
+      const who = paneId === lead?.paneId ? o.name : `A Worker of ${o.name}`;
+      const sp = await stuckPrompts.observe(paneId, `${who} · ${wsName}`, { menuOnly: true }).catch(() => null);
+      if (!sp) continue;
+      this.stuckNow.add(paneId);
+      return {
+        id: `blocked:${paneId}:${sp.id}`,
+        workspaceId,
+        kind: 'blocked',
+        title: sp.question ? `${who}: ${sp.question}` : `${who} is stuck on its terminal`,
+        summary: sp.detail ?? '',
+        at: sp.at,
+        orchestratorId: o.id,
+        paneId,
+        requestId: o.session?.requestId ?? null,
+        pr: await this.prFor(o),
+        options: sp.options,
+        actions: ['answer', 'open'],
+        screenPrompt: sp,
+      };
+    }
+    return null;
+  }
+
   /** The open PR behind a Project or Session, if any: its ledger request, its reported plan, or a PR its transcript opened. */
   private async prFor(o: Orchestrator): Promise<AttentionPr | null> {
     for (const url of (await this.prUrls(o)).reverse()) {
@@ -1086,8 +1119,15 @@ export class Attention {
       for (const s of secretRequests.forWorkspace(ws.id)) items.push(secretCard(s));
 
       for (const o of ws.orchestrators) {
-        if (!o.needsYou) continue;
         const lead = o.agents[0];
+        if (!o.needsYou) {
+          // `needsYou` only sees herdr's `blocked`: a pane can hold a prompt without it (Devin's hook reports no
+          // status at all — its trust and permission menus sit while the pane says "working"; Codex's hook
+          // review says "idle"). Watch those screens too, `menuOnly` so only a real menu ever becomes a card.
+          const menu = await this.menuCard(ws.id, ws.name, o);
+          if (menu) items.push(menu);
+          continue;
+        }
         // A prompt the plugin's hooks captured (prompts/pending.ts): its own card, answered without touching the screen.
         const card = promptCard(ws.id, o);
         if (card) {
@@ -1095,7 +1135,12 @@ export class Attention {
           continue;
         }
         const blockedPane = lead?.status === 'blocked' ? lead.paneId : (o.spawned.find((w) => w.status === 'blocked')?.paneId ?? null);
-        if (!blockedPane) continue;
+        if (!blockedPane) {
+          // needsYou without a blocked pane (a blocked in-process planner): a screen menu can still be the answer.
+          const menu = await this.menuCard(ws.id, ws.name, o);
+          if (menu) items.push(menu);
+          continue;
+        }
         const who = blockedPane === lead?.paneId ? o.name : `A Worker of ${o.name}`;
         // The prompt read off its screen (prompts/screen.ts): a menu or y/n question with its options as buttons, else
         // the screen's last lines and a reply box. No model call: the same screen always gives the same card.
