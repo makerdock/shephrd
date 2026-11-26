@@ -34,6 +34,12 @@ final class AppStore {
     let demo: Bool
     /// The servers this Mac can drive and which one is active (`Store/Connections.swift`).
     let connections: ConnectionStore
+    /// The server this store talks to (`ServerConnection.id`). In the app the `StoreRegistry` keeps one store per server
+    /// and never moves it (a window moves between stores instead); `switchServer(to:)` moves it in the off-screen harnesses.
+    private(set) var serverId: String
+    /// The app's registry of per-server stores (`Store/StoreRegistry.swift`), nil in harnesses and tests that build a store
+    /// alone. Pairing and removing a server go through it, so every window on the server follows.
+    @ObservationIgnored weak var registry: StoreRegistry?
     /// The active server's client. Swapped by `switchServer(to:)`; read it at call time, never keep a copy.
     private(set) var api: APIClient
     @ObservationIgnored private var stream: EventStream?
@@ -243,7 +249,7 @@ final class AppStore {
     /// it never writes the app's preferences (`--render-server-switcher`).
     @ObservationIgnored let prefs: UserDefaults
 
-    init(demo: Bool, connections: ConnectionStore? = nil, prefs: UserDefaults = .standard) {
+    init(demo: Bool, connections: ConnectionStore? = nil, prefs: UserDefaults = .standard, serverId: String? = nil) {
         self.demo = demo
         self.prefs = prefs
         archivedWorkspaceKeys = Set(prefs.stringArray(forKey: "archivedWorkspaces") ?? [])
@@ -255,9 +261,11 @@ final class AppStore {
         let connections = connections ?? (demo ? ConnectionStore(defaults: UserDefaults(suiteName: "dev.shephrd.demo") ?? .standard,
                                                                  vault: MemoryVault()) : ConnectionStore())
         self.connections = connections
-        api = demo ? APIClient() : connections.api(for: connections.active)
+        let id = demo ? ServerConnection.localId : (serverId.flatMap { connections.connection($0)?.id } ?? connections.activeId)
+        self.serverId = id
+        api = demo ? APIClient() : connections.api(for: connections.connection(id) ?? .thisMac)
         trackChips()
-        if !demo { api = clientWatchingAuth(api, id: connections.activeId) }
+        if !demo { api = clientWatchingAuth(api, id: id) }
     }
 
     // MARK: - Lifecycle
@@ -276,8 +284,20 @@ final class AppStore {
             applyLaunchArgumentsOnce()
             return
         }
-        MacNotifications.shared.store = self
         connectServer()
+    }
+
+    /// The last window on this server closed (`StoreRegistry`): stop the event stream, the polls and every request in
+    /// flight, so a store nobody shows costs nothing. `start()` again reconnects from scratch.
+    func stop() {
+        minuteTimer?.cancel()
+        minuteTimer = nil
+        stream?.stop()
+        stream = nil
+        auditPoll?.cancel()
+        auditDebounce?.cancel()
+        serverGeneration += 1
+        if !demo { api.session.invalidateAndCancel() }
     }
 
     /// Reads the active server's state and audit and opens its event stream. Events and replies are tagged with the
@@ -308,7 +328,7 @@ final class AppStore {
     private func streamStatus(_ status: EventStream.Status) {
         switch status {
         case .unauthorized:
-            serverUnauthorized(connections.activeId)
+            serverUnauthorized(serverId)
         case .connecting:
             if case .offline = connection { return } // keep the banner up while retrying
             connection = .connecting
@@ -450,7 +470,7 @@ final class AppStore {
         case .slackSummary(let s):
             slackSummary = s
         case .notify(let n):
-            MacNotifications.shared.post(n)
+            MacNotifications.shared.post(n, serverId: serverId)
         case .ideas(let list):
             // The sidebar's Ideas section and the idea page (#80; `IdeasStore.swift`).
             setIdeas(list)
@@ -1044,14 +1064,14 @@ extension AppStore {
 
     /// A remote server refused the token: mark the connection "needs re-pairing", stop the stream, and say so once.
     func serverUnauthorized(_ id: String) {
-        guard id == connections.activeId, connections.connection(id)?.isRemote == true else { return }
+        guard id == serverId, connections.connection(id)?.isRemote == true else { return }
         let already = connections.connection(id)?.needsRepair == true
         connections.setNeedsRepair(id)
         stream?.stop()
         stream = nil
         auditPoll?.cancel()
-        connection = .offline(reason: "\(connections.active.name) refused this Mac's token (expired or revoked). Pair it again.")
-        if !already { toast = "\(connections.active.name) needs pairing again" }
+        connection = .offline(reason: "\(server.name) refused this Mac's token (expired or revoked). Pair it again.")
+        if !already { toast = "\(server.name) needs pairing again" }
     }
 
     /// Makes `id` the active server: stops the old stream and in-flight requests, clears every piece of server state
@@ -1059,7 +1079,7 @@ extension AppStore {
     /// is already active and online does nothing unless `force` (a re-pairing, whose new token must be picked up).
     func switchServer(to id: String, force: Bool = false) {
         guard !demo, let target = connections.connection(id) else { return }
-        guard force || id != connections.activeId || connection != .online else { return }
+        guard force || id != serverId || connection != .online else { return }
         stream?.stop()
         stream = nil
         auditPoll?.cancel()
@@ -1067,6 +1087,7 @@ extension AppStore {
         serverGeneration += 1
         // In-flight requests to the old server fail as cancelled (and are dropped) instead of landing here later.
         api.session.invalidateAndCancel()
+        serverId = id
         connections.activate(id)
         resetServerState()
         api = clientWatchingAuth(connections.api(for: target), id: id)
@@ -1081,8 +1102,14 @@ extension AppStore {
         do {
             let (c, token) = try await ServerPairing.redeem(link)
             guard connections.add(c, token: token) else { return "Couldn't save the token in the Keychain" }
-            switchServer(to: c.id, force: true)
-            toast = "Connected to \(c.name)"
+            // In the app the registry reconnects that server's store with the new token and moves the windows on this
+            // server that asked (the key one) onto it; alone, this store moves itself.
+            if let registry {
+                registry.paired(c.id, from: self)
+            } else {
+                switchServer(to: c.id, force: true)
+                toast = "Connected to \(c.name)"
+            }
             return nil
         } catch {
             return error.localizedDescription
@@ -1091,7 +1118,8 @@ extension AppStore {
 
     /// Forgets a paired server; when it was active, This Mac becomes active.
     func removeServer(_ id: String) {
-        let wasActive = id == connections.activeId
+        if let registry { registry.removeServer(id); return }
+        let wasActive = id == serverId
         connections.remove(id)
         if wasActive { switchServer(to: ServerConnection.localId) }
     }

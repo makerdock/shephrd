@@ -1,0 +1,101 @@
+import AppKit
+import SwiftUI
+
+/// One Shephrd window on one server. The server comes from the window's scene storage (a relaunch puts it back), else
+/// the `WindowRequest` it was opened with (⌘N, "Open <server> in New Window", a notification), else the server of the
+/// window used last. The store is the registry's one for that server, shared with every other window on it; the switcher
+/// moves only this window (`WindowServerActions`). Its sidebar / side chat layout is its own (`LayoutPrefs`).
+struct ServerWindow: View {
+    @Environment(StoreRegistry.self) private var registry
+    @Environment(\.openWindow) private var openWindow
+    var request: WindowRequest?
+    /// The server this window shows, across relaunches (empty until the window first appears).
+    @SceneStorage("shephrd.window.serverId") private var savedServer = ""
+    @State private var windowId = UUID()
+    @State private var layout = LayoutPrefs()
+
+    private var serverId: String {
+        registry.windowServers[windowId] ?? registry.resolve(!savedServer.isEmpty ? savedServer : (request?.serverId ?? registry.lastServer))
+    }
+
+    var body: some View {
+        let id = serverId
+        let store = registry.store(for: id)
+        let actions = WindowServerActions(
+            serverId: id,
+            switchTo: { [registry, windowId] in registry.move(windowId, to: $0) },
+            openInNewWindow: { [openWindow] in openWindow(value: WindowRequest(serverId: $0)) }
+        )
+        // A stable container: the window's lifecycle (register, the NSWindow reader) stays put while the page inside is
+        // replaced on a server switch.
+        ZStack {
+            RootView()
+                // The Playbook sheet: from the Workspace header, the menu (⇧⌘P) or `--playbook`.
+                .modifier(PlaybookSheetPresenter())
+                // A chat image's full-size viewer (ChatMediaViews.swift), over the whole window.
+                .overlay { ChatMediaViewerOverlay() }
+                // A new server is a new page: no scroll position, popover or sheet carries over from the old one.
+                .id(id)
+        }
+            .environment(store)
+            .environment(layout)
+            .environment(\.windowServer, actions)
+            .focusedSceneValue(\.appStore, store)
+            .focusedSceneValue(\.windowLayout, layout)
+            .focusedSceneValue(\.windowServer, actions)
+            // The title bar is hidden, but the Window menu, Mission Control and ⌘` name the server.
+            .navigationTitle("Shephrd — \(store.serverName)")
+            .background(WindowReader(
+                attached: { [registry, windowId] in registry.attach(windowId, $0) },
+                becameKey: { [registry, windowId] in registry.becameKey(windowId) }
+            ).frame(width: 0, height: 0))
+            .frame(minWidth: 1180, minHeight: 720)
+            .preferredColorScheme(.dark)
+            .onAppear {
+                registry.requestWindow = { [openWindow] in openWindow(value: $0) }
+                registry.register(windowId, server: id)
+                if savedServer != id { savedServer = id }
+                Self.applyLaunchArtifactOnce(store)
+            }
+            .onChange(of: id) { _, new in if savedServer != new { savedServer = new } }
+            .onDisappear { registry.unregister(windowId) }
+            // shephrd:// from outside (the herdr plugin's "Open in Shephrd", a `shephrd://pair` link).
+            .onOpenURL { [registry, windowId] in registry.openExternal($0, arrivedAt: windowId) }
+            // Every link inside the app: file paths, @mentions, PR links, shephrd:// routes, on this window's server.
+            .environment(\.openURL, OpenURLAction { url in
+                store.open(url)
+                return .handled
+            })
+    }
+
+    private static var launchArtifactApplied = false
+
+    /// Screenshot helper: `--artifact <art-…>` opens that artifact's viewer once the Workspaces load (first window only).
+    private static func applyLaunchArtifactOnce(_ store: AppStore) {
+        guard !launchArtifactApplied else { return }
+        launchArtifactApplied = true
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "--artifact"), i + 1 < args.count {
+            let id = args[i + 1]
+            Task { try? await Task.sleep(for: .seconds(2)); store.openArtifact(id) }
+        }
+    }
+}
+
+/// Settings (⌘,) on the server of the window used last: Phone access, Apps and Agent tools talk to that server.
+struct SettingsRoot: View {
+    @Environment(StoreRegistry.self) private var registry
+    @State private var holder = UUID()
+
+    var body: some View {
+        let id = registry.lastServer
+        SettingsView()
+            .id(id)
+            .environment(registry.store(for: id))
+            .preferredColorScheme(.dark)
+            // Settings keeps its server's store alive like a window does, without becoming a routing target.
+            .onAppear { registry.register(holder, server: id) }
+            .onChange(of: id) { _, new in registry.register(holder, server: new) }
+            .onDisappear { registry.unregister(holder) }
+    }
+}

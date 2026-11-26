@@ -43,6 +43,8 @@ import SwiftUI
 /// Overview, expanded, collapsed to its pill, and beside the side chat (demo fixtures), then exits.
 /// `--render-shell-side-chat <dir>` renders the shell with the real side chat in four states (both open on the Workspace
 /// agent's chat, left collapsed, hover-peek, a Worker's chat) for #172, then exits.
+/// `--render-server-windows <dir> --remote <api url> [--remote-name <name>]` renders three real windows off screen on one
+/// registry, This Mac (`SHEPHRD_URL`) and a remote server live at once, then one window switched (`ServerWindowsSnapshot`).
 /// `--render-replies <dir>` renders the reply flow (Reply, the quote above the composer, the sent reply, a Needs-you reply) off screen, then exits.
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--render-call <dir>` renders the call screen (`CallView`) off screen along the scripted demo call, muted, ended and no-key, then exits.
@@ -53,9 +55,8 @@ import SwiftUI
 @main
 struct ShephrdApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var store: AppStore
-    /// The window shell's sidebar / side chat layout (`LayoutPrefs`), in the environment beside the store.
-    @State private var layout = LayoutPrefs()
+    /// One `AppStore` per server, shared by the windows on it (`StoreRegistry`). Each window picks its own server.
+    @State private var registry: StoreRegistry
     private let orbsOnly = ProcessInfo.processInfo.arguments.contains("--orbs")
     private let callDemo = ProcessInfo.processInfo.arguments.contains("--call-demo")
 
@@ -111,6 +112,11 @@ struct ShephrdApp: App {
             let pair = args.firstIndex(of: "--pair").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
             ServerSwitcherSnapshot.renderAndExit(to: args[i + 1], pair: pair)
         }
+        if let i = args.firstIndex(of: "--render-server-windows"), i + 1 < args.count {
+            let value = { (flag: String) in args.firstIndex(of: flag).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
+            ServerWindowsSnapshot.renderAndExit(to: args[i + 1], remote: value("--remote") ?? "http://127.0.0.1:4872/api",
+                                                remoteName: value("--remote-name") ?? "Remote server")
+        }
         if let i = args.firstIndex(of: "--render-sidebar-tabs"), i + 1 < args.count { SidebarTabsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-floating-shell"), i + 1 < args.count { FloatingShellSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-shell-side-chat"), i + 1 < args.count { FloatingShellSnapshot.renderSideChatAndExit(to: args[i + 1]) }
@@ -122,11 +128,15 @@ struct ShephrdApp: App {
             SidebarSnapshot.renderAndExit(to: args[i + 1], logos: logos)
         }
         let demo = args.contains("--demo") || ProcessInfo.processInfo.environment["SHEPHRD_DEMO"] == "1"
-        _store = State(initialValue: AppStore(demo: demo))
+        let registry = StoreRegistry(demo: demo)
+        _registry = State(initialValue: registry)
+        // Notification clicks go to a window on the server that posted them (`StoreRegistry.route`).
+        MacNotifications.shared.router = { [weak registry] url, server in registry?.route(url, server: server) }
     }
 
     var body: some Scene {
-        WindowGroup("Shephrd") {
+        // A window per request: `WindowRequest` names its server (nil for the launch window, which uses its saved one).
+        WindowGroup("Shephrd", for: WindowRequest.self) { $request in
             if orbsOnly {
                 OrbStatesPanel(size: 110)
                     .padding(28)
@@ -136,107 +146,114 @@ struct ShephrdApp: App {
             } else if callDemo {
                 CallDemoWindow().preferredColorScheme(.dark)
             } else {
-                RootView()
-                    // The Playbook sheet: from the Workspace header, the menu (⇧⌘P) or `--playbook`.
-                    .modifier(PlaybookSheetPresenter())
-                    // A chat image's full-size viewer (ChatMediaViews.swift), over the whole window.
-                    .overlay { ChatMediaViewerOverlay() }
-                    .environment(store)
-                    .environment(layout)
-                    .frame(minWidth: 1180, minHeight: 720)
-                    .preferredColorScheme(.dark)
-                    .onAppear {
-                        store.start()
-                        // Screenshot helper: `--artifact <art-…>` opens that artifact's viewer once the Workspaces load.
-                        let args = ProcessInfo.processInfo.arguments
-                        if let i = args.firstIndex(of: "--artifact"), i + 1 < args.count {
-                            let id = args[i + 1]
-                            Task { try? await Task.sleep(for: .seconds(2)); store.openArtifact(id) }
-                        }
-                    }
-                    // shephrd:// from outside (the herdr plugin's "Open in Shephrd", a `shephrd://pair` link).
-                    .onOpenURL { store.open($0) }
-                    // Every link inside the app: file paths, @mentions, PR links, shephrd:// routes.
-                    .environment(\.openURL, OpenURLAction { url in
-                        store.open(url)
-                        return .handled
-                    })
+                ServerWindow(request: request).environment(registry)
             }
         }
         .handlesExternalEvents(matching: ["*"])
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)
-        .commands {
-            CommandGroup(replacing: .newItem) {}
-            // ⌘W closes the selected Session or Project tab (the × path), not the window.
-            CommandGroup(replacing: .saveItem) {
-                Button("Close Tab") { if let id = store.closableSelectedTab { store.requestClose(id) } }
-                    .keyboardShortcut("w", modifiers: .command)
-                    .disabled(store.closableSelectedTab == nil || store.tabClose != nil)
-            }
-            CommandGroup(after: .toolbar) {
-                // The floating shell (`LayoutPrefs`): ⌃⌘S is macOS's sidebar shortcut (⌘S stays Save's).
-                Button("Toggle Sidebar") { layout.toggleSidebar() }
-                    .keyboardShortcut("s", modifiers: [.control, .command])
-                Button("Toggle Side Chat") { layout.toggleSideChat() }
-                    .keyboardShortcut("\\", modifiers: .command)
-                // The pages' floating Needs-you bar (#177): collapses to its pill and back.
-                Button("Toggle Needs You") { layout.toggleNeedsYou() }
-                    .keyboardShortcut("n", modifiers: [.option, .command])
-                // The sidebar's Workspaces | Ideas tabs (`SidebarTabs`); a two-finger swipe on the sidebar does the same.
-                Button("Show Workspaces") { store.showSidebarTab(.workspaces) }
-                    .keyboardShortcut("1", modifiers: [.control, .command])
-                Button("Show Ideas") { store.showSidebarTab(.ideas) }
-                    .keyboardShortcut("2", modifiers: [.control, .command])
-                Button("Previous Sidebar Tab") { if let t = store.adjacentSidebarTab(-1) { store.showSidebarTab(t) } }
-                    .keyboardShortcut(.leftArrow, modifiers: [.control, .command])
-                    .disabled(store.adjacentSidebarTab(-1) == nil)
-                Button("Next Sidebar Tab") { if let t = store.adjacentSidebarTab(1) { store.showSidebarTab(t) } }
-                    .keyboardShortcut(.rightArrow, modifiers: [.control, .command])
-                    .disabled(store.adjacentSidebarTab(1) == nil)
-                Divider()
-                Button("Jump to Workspace or Project…") { store.showPalette.toggle() }
-                    .keyboardShortcut("k", modifiers: .command)
-                Button("Book Time with an Agent…") { store.showBooking = true }
-                    .keyboardShortcut("b", modifiers: [.command, .shift])
-                Button("Playbook…") { store.showPlaybook = true }
-                    .keyboardShortcut("p", modifiers: [.command, .shift])
-            }
-            // ⌘-arrows navigate when the composer is empty or no text field has focus; with text in the composer they
-            // keep their text meaning (start/end of line or text) and ⌥⌘-arrows navigate instead. An item at the end
-            // of its list is disabled, so the key falls through to the text field.
-            CommandMenu("Navigate") {
-                Button("Previous Workspace") { store.navigate(.up) }
-                    .keyboardShortcut(.upArrow, modifiers: .command)
-                    .disabled(store.adjacentWorkspace(-1) == nil)
-                Button("Next Workspace") { store.navigate(.down) }
-                    .keyboardShortcut(.downArrow, modifiers: .command)
-                    .disabled(store.adjacentWorkspace(1) == nil)
-                Button("Previous Tab") { store.navigate(.left) }
-                    .keyboardShortcut(.leftArrow, modifiers: .command)
-                    .disabled(store.adjacentTab(-1) == nil)
-                Button("Next Tab") { store.navigate(.right) }
-                    .keyboardShortcut(.rightArrow, modifiers: .command)
-                    .disabled(store.adjacentTab(1) == nil)
-                Divider()
-                Section("While Typing in the Composer") {
-                    Button("Previous Workspace") { store.navigate(.up, force: true) }
-                        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
-                        .disabled(store.adjacentWorkspace(-1) == nil)
-                    Button("Next Workspace") { store.navigate(.down, force: true) }
-                        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
-                        .disabled(store.adjacentWorkspace(1) == nil)
-                    Button("Previous Tab") { store.navigate(.left, force: true) }
-                        .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
-                        .disabled(store.adjacentTab(-1) == nil)
-                    Button("Next Tab") { store.navigate(.right, force: true) }
-                        .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
-                        .disabled(store.adjacentTab(1) == nil)
+        .commands { ShephrdCommands(registry: registry) }
+        // Settings → Phone, Apps and Agent tools talk to the server of the window used last.
+        Settings { SettingsRoot().environment(registry) }
+    }
+}
+
+/// The menu bar's commands, on the key window's store and layout (`focusedSceneValue` in `ServerWindow`). With no
+/// Shephrd window key (Settings in front, every window closed) they are disabled.
+struct ShephrdCommands: Commands {
+    let registry: StoreRegistry
+    @FocusedValue(\.appStore) private var store
+    @FocusedValue(\.windowLayout) private var layout
+    @FocusedValue(\.windowServer) private var windowServer
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            // ⌘N opens on the server of the window it came from.
+            Button("New Window") { openWindow(value: WindowRequest(serverId: windowServer?.serverId ?? registry.lastServer)) }
+                .keyboardShortcut("n", modifiers: .command)
+            if !registry.demo && registry.connections.connections.count > 1 {
+                Menu("Open Server in New Window") {
+                    ForEach(registry.connections.connections) { c in
+                        Button(c.name + (c.isRemote ? " · \(c.hostLabel)" : "")) { openWindow(value: WindowRequest(serverId: c.id)) }
+                    }
                 }
             }
         }
-        // The store too: Settings → Phone talks to the active server (`AppStore.api`).
-        Settings { SettingsView().environment(store).preferredColorScheme(.dark) }
+        // ⌘W closes the selected Session or Project tab (the × path), not the window.
+        CommandGroup(replacing: .saveItem) {
+            Button("Close Tab") { if let store, let id = store.closableSelectedTab { store.requestClose(id) } }
+                .keyboardShortcut("w", modifiers: .command)
+                .disabled(store?.closableSelectedTab == nil || store?.tabClose != nil)
+        }
+        CommandGroup(after: .toolbar) {
+            // The floating shell (`LayoutPrefs`): ⌃⌘S is macOS's sidebar shortcut (⌘S stays Save's).
+            Button("Toggle Sidebar") { layout?.toggleSidebar() }
+                .keyboardShortcut("s", modifiers: [.control, .command])
+                .disabled(layout == nil)
+            Button("Toggle Side Chat") { layout?.toggleSideChat() }
+                .keyboardShortcut("\\", modifiers: .command)
+                .disabled(layout == nil)
+            // The pages' floating Needs-you bar (#177): collapses to its pill and back.
+            Button("Toggle Needs You") { layout?.toggleNeedsYou() }
+                .keyboardShortcut("n", modifiers: [.option, .command])
+                .disabled(layout == nil)
+            // The sidebar's Workspaces | Ideas tabs (`SidebarTabs`); a two-finger swipe on the sidebar does the same.
+            Button("Show Workspaces") { store?.showSidebarTab(.workspaces) }
+                .keyboardShortcut("1", modifiers: [.control, .command])
+                .disabled(store == nil)
+            Button("Show Ideas") { store?.showSidebarTab(.ideas) }
+                .keyboardShortcut("2", modifiers: [.control, .command])
+                .disabled(store == nil)
+            Button("Previous Sidebar Tab") { if let t = store?.adjacentSidebarTab(-1) { store?.showSidebarTab(t) } }
+                .keyboardShortcut(.leftArrow, modifiers: [.control, .command])
+                .disabled(store?.adjacentSidebarTab(-1) == nil)
+            Button("Next Sidebar Tab") { if let t = store?.adjacentSidebarTab(1) { store?.showSidebarTab(t) } }
+                .keyboardShortcut(.rightArrow, modifiers: [.control, .command])
+                .disabled(store?.adjacentSidebarTab(1) == nil)
+            Divider()
+            Button("Jump to Workspace or Project…") { store?.showPalette.toggle() }
+                .keyboardShortcut("k", modifiers: .command)
+                .disabled(store == nil)
+            Button("Book Time with an Agent…") { store?.showBooking = true }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
+                .disabled(store == nil)
+            Button("Playbook…") { store?.showPlaybook = true }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .disabled(store == nil)
+        }
+        // ⌘-arrows navigate when the composer is empty or no text field has focus; with text in the composer they
+        // keep their text meaning (start/end of line or text) and ⌥⌘-arrows navigate instead. An item at the end
+        // of its list is disabled, so the key falls through to the text field.
+        CommandMenu("Navigate") {
+            Button("Previous Workspace") { store?.navigate(.up) }
+                .keyboardShortcut(.upArrow, modifiers: .command)
+                .disabled(store?.adjacentWorkspace(-1) == nil)
+            Button("Next Workspace") { store?.navigate(.down) }
+                .keyboardShortcut(.downArrow, modifiers: .command)
+                .disabled(store?.adjacentWorkspace(1) == nil)
+            Button("Previous Tab") { store?.navigate(.left) }
+                .keyboardShortcut(.leftArrow, modifiers: .command)
+                .disabled(store?.adjacentTab(-1) == nil)
+            Button("Next Tab") { store?.navigate(.right) }
+                .keyboardShortcut(.rightArrow, modifiers: .command)
+                .disabled(store?.adjacentTab(1) == nil)
+            Divider()
+            Section("While Typing in the Composer") {
+                Button("Previous Workspace") { store?.navigate(.up, force: true) }
+                    .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                    .disabled(store?.adjacentWorkspace(-1) == nil)
+                Button("Next Workspace") { store?.navigate(.down, force: true) }
+                    .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                    .disabled(store?.adjacentWorkspace(1) == nil)
+                Button("Previous Tab") { store?.navigate(.left, force: true) }
+                    .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                    .disabled(store?.adjacentTab(-1) == nil)
+                Button("Next Tab") { store?.navigate(.right, force: true) }
+                    .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                    .disabled(store?.adjacentTab(1) == nil)
+            }
+        }
     }
 }
 

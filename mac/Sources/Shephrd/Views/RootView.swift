@@ -172,7 +172,7 @@ struct OfflineBanner: View {
     var body: some View {
         HStack(spacing: 10) {
             Circle().fill(Theme.warning).frame(width: 7, height: 7)
-            if store.isRemote && store.connections.active.needsRepair {
+            if store.isRemote && store.server.needsRepair {
                 Text("\(store.serverName) refused this Mac").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                 Text("Pair it again from the server switcher.").font(Theme.font(13)).foregroundStyle(Theme.text)
             } else if store.isRemote {

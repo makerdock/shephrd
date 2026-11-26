@@ -13,20 +13,25 @@ final class RemoteUITests: XCTestCase {
         return d
     }
 
+    /// Each store is on its own server (one per window's server, `StoreRegistry`): `isRemote` follows the store's
+    /// `serverId`, not the connection used last, so a This Mac window stays This Mac while another window is on a box.
     @MainActor
-    func testIsRemoteFollowsTheActiveConnection() {
+    func testIsRemoteFollowsTheStoresServer() {
         let connections = ConnectionStore(defaults: defaults(), vault: MemoryVault())
-        let store = AppStore(demo: true, connections: connections)
-        XCTAssertFalse(store.isRemote)
-        XCTAssertNil(store.remoteAPI)
-        XCTAssertEqual(store.serverName, "This Mac")
+        let local = AppStore(demo: false, connections: connections)
+        XCTAssertFalse(local.isRemote)
+        XCTAssertNil(local.remoteAPI)
+        XCTAssertEqual(local.serverName, "This Mac")
 
         let box = ServerConnection(id: "uuid-1", name: "vps", baseURL: remoteAPI.baseURL, fingerprint: "ab", deviceId: "d", expiresAt: nil)
         XCTAssertTrue(connections.add(box, token: "t"))
         connections.activate("uuid-1")
-        XCTAssertTrue(store.isRemote)
-        XCTAssertNotNil(store.remoteAPI)
-        XCTAssertEqual(store.serverName, "vps")
+        XCTAssertFalse(local.isRemote, "another window using the box doesn't move this store")
+        let remote = AppStore(demo: false, connections: connections, serverId: "uuid-1")
+        XCTAssertTrue(remote.isRemote)
+        XCTAssertNotNil(remote.remoteAPI)
+        XCTAssertEqual(remote.serverName, "vps")
+        XCTAssertEqual(remote.api.baseURL, remoteAPI.baseURL)
     }
 
     func testRemoteURLForPathsAndMediaRoutes() {

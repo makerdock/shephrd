@@ -16,11 +16,12 @@ final class MacNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     static var muted: Bool { UserDefaults.standard.bool(forKey: mutedKey) }
 
-    /// Clicks are routed through the store; a click that launched the app waits here until the store starts.
-    weak var store: AppStore? {
-        didSet { if let store, let url = pendingClick { pendingClick = nil; store.open(url) } }
+    /// Clicks are routed by the `StoreRegistry` to a window on the server that posted them (focused, or opened when no
+    /// window shows that server); a click that launched the app waits here until the registry exists.
+    var router: ((URL, String) -> Void)? {
+        didSet { if let router, let (url, server) = pendingClick { pendingClick = nil; router(url, server) } }
     }
-    private var pendingClick: URL?
+    private var pendingClick: (URL, String)?
     private var installed = false
 
     var available: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app" }
@@ -36,16 +37,23 @@ final class MacNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    func post(_ n: AttentionNotification) {
+    /// The notification's id: the card id on This Mac (as before), `<server>|<card>` for a remote server, so the same
+    /// card id on two servers doesn't replace the other's banner.
+    static func requestId(cardId: String, serverId: String) -> String {
+        serverId == ServerConnection.localId ? cardId : "\(serverId)|\(cardId)"
+    }
+
+    /// Posts `n`, which `serverId`'s event stream delivered; the click goes back to a window on that server.
+    func post(_ n: AttentionNotification, serverId: String = ServerConnection.localId) {
         guard available, !Self.muted else { return }
         let content = UNMutableNotificationContent()
         content.title = n.title
         content.body = n.body
         content.sound = ShephrdSound.notification
-        content.threadIdentifier = n.workspaceId
-        content.userInfo = ["cardId": n.cardId, "workspaceId": n.workspaceId]
+        content.threadIdentifier = serverId == ServerConnection.localId ? n.workspaceId : "\(serverId)|\(n.workspaceId)"
+        content.userInfo = ["cardId": n.cardId, "workspaceId": n.workspaceId, "serverId": serverId]
         // The card id as the request id: the same card posted twice replaces itself rather than stacking.
-        let request = UNNotificationRequest(identifier: n.cardId, content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: Self.requestId(cardId: n.cardId, serverId: serverId), content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             if let error { NSLog("[shephrd] notification not posted: %@", error.localizedDescription) }
         }
@@ -73,10 +81,12 @@ final class MacNotifications: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         guard let cardId = info["cardId"] as? String, let ws = info["workspaceId"] as? String else { return }
+        // Older banners (posted before windows had their own servers) carry no server: they were This Mac's.
+        let server = info["serverId"] as? String ?? ServerConnection.localId
         await MainActor.run {
             let url = Links.attention(cardId: cardId, workspaceId: ws)
             NSApp.activate(ignoringOtherApps: true)
-            if let store { store.open(url) } else { pendingClick = url }
+            if let router { router(url, server) } else { pendingClick = (url, server) }
         }
     }
 }

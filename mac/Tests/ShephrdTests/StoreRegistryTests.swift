@@ -1,0 +1,142 @@
+import XCTest
+@testable import Shephrd
+
+/// Per-window servers (`StoreRegistry`): one store per server shared by the windows on it, a switch moves only its
+/// window, a store nobody shows is let go after the grace period, and app-wide events (notification clicks, links from
+/// outside, removing a server) reach the right server. Nothing connects (`connects: false`).
+@MainActor
+final class StoreRegistryTests: XCTestCase {
+    private let box = ServerConnection(id: "box-1", name: "shephrd-core", baseURL: URL(string: "https://100.64.1.2:4849/api")!,
+                                       fingerprint: "ab", deviceId: "d", expiresAt: nil)
+
+    private func registry(grace: Duration = .milliseconds(30)) -> StoreRegistry {
+        let name = "shephrd.tests.\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        d.removePersistentDomain(forName: name)
+        let connections = ConnectionStore(defaults: d, vault: MemoryVault())
+        XCTAssertTrue(connections.add(box, token: "t"))
+        return StoreRegistry(demo: false, connections: connections, prefs: d, grace: grace, connects: false)
+    }
+
+    func testTwoWindowsOnOneServerShareOneStore() {
+        let r = registry()
+        let a = UUID(), b = UUID()
+        r.register(a, server: ServerConnection.localId)
+        r.register(b, server: ServerConnection.localId)
+        XCTAssertTrue(r.store(for: ServerConnection.localId) === r.store(for: ServerConnection.localId))
+        XCTAssertEqual(r.liveServers, [ServerConnection.localId], "one store, so one event stream")
+        XCTAssertEqual(r.startedServers, [ServerConnection.localId])
+    }
+
+    func testSwitchingMovesOnlyThatWindow() {
+        let r = registry()
+        let a = UUID(), b = UUID()
+        r.register(a, server: ServerConnection.localId)
+        r.register(b, server: ServerConnection.localId)
+        r.move(b, to: box.id)
+        XCTAssertEqual(r.windowServers[a], ServerConnection.localId)
+        XCTAssertEqual(r.windowServers[b], box.id)
+        XCTAssertFalse(r.store(for: ServerConnection.localId) === r.store(for: box.id))
+        XCTAssertTrue(r.store(for: box.id).isRemote)
+        XCTAssertFalse(r.store(for: ServerConnection.localId).isRemote)
+        XCTAssertEqual(Set(r.startedServers), [ServerConnection.localId, box.id], "both live at once")
+    }
+
+    func testAStoreNobodyShowsStopsAfterTheGrace() async {
+        let r = registry()
+        let a = UUID()
+        r.register(a, server: ServerConnection.localId)
+        r.move(a, to: box.id)
+        XCTAssertEqual(Set(r.startedServers), [ServerConnection.localId, box.id], "kept through the switch")
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(r.startedServers, [box.id], "This Mac's store let go once no window showed it")
+        XCTAssertEqual(r.liveServers, [box.id])
+    }
+
+    func testComingBackWithinTheGraceKeepsTheStore() async {
+        let r = registry(grace: .milliseconds(200))
+        let a = UUID()
+        r.register(a, server: ServerConnection.localId)
+        let first = r.store(for: ServerConnection.localId)
+        r.move(a, to: box.id)
+        r.move(a, to: ServerConnection.localId)
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(r.store(for: ServerConnection.localId) === first, "no reconnect for a quick round trip")
+    }
+
+    func testAnUnknownSavedServerOpensOnThisMac() {
+        let r = registry()
+        let a = UUID()
+        r.register(a, server: "gone")
+        XCTAssertEqual(r.windowServers[a], ServerConnection.localId)
+        XCTAssertEqual(r.store(for: "gone").serverId, ServerConnection.localId)
+    }
+
+    func testTheKeyWindowSetsWhereNewWindowsAndSettingsGo() {
+        let r = registry()
+        let a = UUID(), b = UUID()
+        r.register(a, server: ServerConnection.localId)
+        r.register(b, server: box.id)
+        r.becameKey(b)
+        XCTAssertEqual(r.lastServer, box.id)
+        XCTAssertEqual(r.connections.activeId, box.id, "remembered for the next launch")
+        r.becameKey(a)
+        XCTAssertEqual(r.lastServer, ServerConnection.localId)
+    }
+
+    func testANotificationFromAServerWithNoWindowOpensOne() {
+        let r = registry()
+        var opened: [WindowRequest] = []
+        r.requestWindow = { opened.append($0) }
+        r.register(UUID(), server: ServerConnection.localId)
+        r.route(Links.attention(cardId: "c1", workspaceId: "w1"), server: box.id)
+        XCTAssertEqual(opened.map(\.serverId), [box.id], "a window on the box opens")
+        XCTAssertTrue(r.startedServers.contains(box.id))
+        XCTAssertEqual(r.store(for: box.id).pendingURL, Links.attention(cardId: "c1", workspaceId: "w1"),
+                       "the box's store holds the click until its first state")
+        XCTAssertNil(r.store(for: ServerConnection.localId).pendingURL, "nothing lands on This Mac")
+    }
+
+    func testAnOutsideLinkNamingAServerGoesThere() {
+        let r = registry()
+        var opened: [WindowRequest] = []
+        r.requestWindow = { opened.append($0) }
+        let a = UUID()
+        r.register(a, server: ServerConnection.localId)
+        let url = URL(string: "shephrd://workspace/w1?server=box-1")!
+        r.openExternal(url, arrivedAt: a)
+        XCTAssertEqual(opened.map(\.serverId), [box.id])
+        XCTAssertEqual(r.store(for: box.id).pendingURL, url)
+        // Without `server=` it stays with the window it arrived at.
+        let plain = URL(string: "shephrd://workspace/w2")!
+        r.openExternal(plain, arrivedAt: a)
+        XCTAssertEqual(r.store(for: ServerConnection.localId).pendingURL, plain)
+        XCTAssertEqual(opened.count, 1)
+    }
+
+    func testRemovingAServerMovesItsWindowsToThisMac() {
+        let r = registry()
+        let a = UUID(), b = UUID()
+        r.register(a, server: box.id)
+        r.register(b, server: ServerConnection.localId)
+        r.becameKey(a)
+        r.removeServer(box.id)
+        XCTAssertEqual(r.windowServers[a], ServerConnection.localId)
+        XCTAssertEqual(r.windowServers[b], ServerConnection.localId)
+        XCTAssertNil(r.connections.connection(box.id))
+        XCTAssertEqual(r.startedServers, [ServerConnection.localId])
+        XCTAssertEqual(r.lastServer, ServerConnection.localId)
+    }
+
+    func testNotificationIdsKeepServersApart() {
+        XCTAssertEqual(MacNotifications.requestId(cardId: "pr:1", serverId: ServerConnection.localId), "pr:1", "This Mac as before")
+        XCTAssertEqual(MacNotifications.requestId(cardId: "pr:1", serverId: "box-1"), "box-1|pr:1")
+    }
+
+    func testDemoHasOneStore() {
+        let r = StoreRegistry(demo: true, connects: false)
+        r.register(UUID(), server: "box-1")
+        XCTAssertEqual(r.liveServers, [ServerConnection.localId])
+        XCTAssertTrue(r.store(for: "anything") === r.store(for: ServerConnection.localId))
+    }
+}
