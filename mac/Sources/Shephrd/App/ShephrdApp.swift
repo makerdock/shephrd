@@ -43,8 +43,8 @@ import SwiftUI
 /// Overview, expanded, collapsed to its pill, and beside the side chat (demo fixtures), then exits.
 /// `--render-shell-side-chat <dir>` renders the shell with the real side chat in four states (both open on the Workspace
 /// agent's chat, left collapsed, hover-peek, a Worker's chat) for #172, then exits.
-/// `--render-server-windows <dir> --remote <api url> [--remote-name <name>]` renders three real windows off screen on one
-/// registry, This Mac (`SHEPHRD_URL`) and a remote server live at once, then one window switched (`ServerWindowsSnapshot`).
+/// `--render-server-windows <dir> --remote <api url> [--remote-name <name>] [--read-only]` renders real windows off screen
+/// on one registry: This Mac and a remote server live at once, ⌘N on the remote, one window switched (`ServerWindowsSnapshot`).
 /// `--render-replies <dir>` renders the reply flow (Reply, the quote above the composer, the sent reply, a Needs-you reply) off screen, then exits.
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--render-call <dir>` renders the call screen (`CallView`) off screen along the scripted demo call, muted, ended and no-key, then exits.
@@ -115,7 +115,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-server-windows"), i + 1 < args.count {
             let value = { (flag: String) in args.firstIndex(of: flag).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
             ServerWindowsSnapshot.renderAndExit(to: args[i + 1], remote: value("--remote") ?? "http://127.0.0.1:4872/api",
-                                                remoteName: value("--remote-name") ?? "Remote server")
+                                                remoteName: value("--remote-name") ?? "Remote server", readOnly: args.contains("--read-only"))
         }
         if let i = args.firstIndex(of: "--render-sidebar-tabs"), i + 1 < args.count { SidebarTabsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-floating-shell"), i + 1 < args.count { FloatingShellSnapshot.renderAndExit(to: args[i + 1]) }
@@ -167,10 +167,15 @@ struct ShephrdCommands: Commands {
     @FocusedValue(\.windowServer) private var windowServer
     @Environment(\.openWindow) private var openWindow
 
+    /// ⌘N: a new window on the key window's server, else on the server used last.
+    static func newWindowRequest(from keyWindowServer: String?, registry: StoreRegistry) -> WindowRequest {
+        WindowRequest(serverId: registry.resolve(keyWindowServer ?? registry.lastServer))
+    }
+
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             // ⌘N opens on the server of the window it came from.
-            Button("New Window") { openWindow(value: WindowRequest(serverId: windowServer?.serverId ?? registry.lastServer)) }
+            Button("New Window") { openWindow(value: Self.newWindowRequest(from: windowServer?.serverId, registry: registry)) }
                 .keyboardShortcut("n", modifiers: .command)
             if !registry.demo && registry.connections.connections.count > 1 {
                 Menu("Open Server in New Window") {

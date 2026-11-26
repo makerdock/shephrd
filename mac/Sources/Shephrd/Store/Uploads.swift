@@ -11,6 +11,7 @@ extension APIClient {
     func upload(workspaceId: String, data: Data, contentType: String) async throws -> UploadedImage {
         var req = request("POST", "workspaces/\(workspaceId)/uploads", timeout: APIClient.slowTimeout)
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        if APIClient.readOnly { throw URLError(.cancelled) }
         let (body, response) = try await session.upload(for: req, from: data)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             let message = (try? JSONDecoder().decode([String: String].self, from: body))?["error"] ?? String(decoding: body, as: UTF8.self)

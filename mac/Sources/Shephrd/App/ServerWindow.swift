@@ -34,12 +34,15 @@ struct ServerWindow: View {
                 .modifier(PlaybookSheetPresenter())
                 // A chat image's full-size viewer (ChatMediaViews.swift), over the whole window.
                 .overlay { ChatMediaViewerOverlay() }
+                // The store goes in *inside* the page's identity: a page on its way out after a switch keeps the store it
+                // was drawn for, instead of reading the new server's store with the old server's Workspaces (it asked the
+                // new server for the old one's logos).
+                .environment(store)
+                .environment(\.windowServer, actions)
                 // A new server is a new page: no scroll position, popover or sheet carries over from the old one.
                 .id(id)
         }
-            .environment(store)
             .environment(layout)
-            .environment(\.windowServer, actions)
             .focusedSceneValue(\.appStore, store)
             .focusedSceneValue(\.windowLayout, layout)
             .focusedSceneValue(\.windowServer, actions)

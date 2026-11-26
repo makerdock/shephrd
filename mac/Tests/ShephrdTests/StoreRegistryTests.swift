@@ -128,6 +128,20 @@ final class StoreRegistryTests: XCTestCase {
         XCTAssertEqual(r.lastServer, ServerConnection.localId)
     }
 
+    func testNewWindowOpensOnTheKeyWindowsServer() {
+        let r = registry()
+        let a = UUID(), b = UUID()
+        r.register(a, server: ServerConnection.localId)
+        r.register(b, server: box.id)
+        r.becameKey(a)
+        XCTAssertEqual(ShephrdCommands.newWindowRequest(from: r.windowServers[b], registry: r).serverId, box.id,
+                       "⌘N in the box's window opens on the box, though This Mac's window was used last")
+        XCTAssertEqual(ShephrdCommands.newWindowRequest(from: nil, registry: r).serverId, ServerConnection.localId,
+                       "no key window: the server used last")
+        XCTAssertNotEqual(ShephrdCommands.newWindowRequest(from: box.id, registry: r),
+                          ShephrdCommands.newWindowRequest(from: box.id, registry: r), "a new window each time, not the same one refocused")
+    }
+
     func testNotificationIdsKeepServersApart() {
         XCTAssertEqual(MacNotifications.requestId(cardId: "pr:1", serverId: ServerConnection.localId), "pr:1", "This Mac as before")
         XCTAssertEqual(MacNotifications.requestId(cardId: "pr:1", serverId: "box-1"), "box-1|pr:1")

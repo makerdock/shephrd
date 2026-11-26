@@ -78,8 +78,29 @@ struct APIClient: Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .http(let status, let body): return "HTTP \(status): \(body.prefix(200))"
+            case .http(let status, let body): return Self.plainMessage(status: status, body: body)
             case .decoding(let message): return "Couldn't read the server's reply: \(message)"
+            }
+        }
+
+        /// What a failed request says to a person: the server's own `{error}` text when it sent one (written to be
+        /// read), else a plain sentence for the status. Never the raw status and JSON: with a window per server, a
+        /// call an older or unreachable server can't answer is more likely, and "HTTP 404: {…}" helps nobody.
+        static func plainMessage(status: Int, body: String) -> String {
+            if let data = body.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let message = (obj["error"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty {
+                return message.prefix(1).uppercased() + message.dropFirst()
+            }
+            switch status {
+            case 401, 403: return "The server refused this request."
+            case 404: return "The server doesn't have that. It may be on an older version than this app."
+            case 408, 504: return "The server took too long to answer. Try again."
+            case 409: return "That changed on the server in the meantime. Try again."
+            case 413: return "That's too large for the server."
+            case 429: return "The server is busy. Try again in a moment."
+            case 500...599: return "The server ran into a problem. Try again in a moment."
+            default: return "The request didn't go through (error \(status))."
             }
         }
     }
@@ -123,9 +144,17 @@ struct APIClient: Sendable {
         }
     }
 
+    /// Off-screen renders against a live server (`--render-server-windows --read-only`): every request but a GET is
+    /// dropped before it is sent (as a cancelled request, which no toast reports), so the run can't change the server.
+    nonisolated(unsafe) static var readOnly = false
+
     @discardableResult
     func raw(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil,
              timeout: TimeInterval = APIClient.timeout) async throws -> Data {
+        if Self.readOnly && method.uppercased() != "GET" {
+            NSLog("[shephrd] read-only: dropped %@ %@", method, path)
+            throw URLError(.cancelled)
+        }
         let (data, response) = try await session.data(for: request(method, path, query: query, body: body, timeout: timeout))
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             if http.statusCode == 401 && isRemote { onUnauthorized?() }
