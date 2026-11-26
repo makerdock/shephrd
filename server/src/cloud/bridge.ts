@@ -11,22 +11,51 @@
  * Delivery is `deliver(route, paneId, body)`: the same local routes the plugin calls outside the cloud, named by the
  * entry's kind (never by the box), with the mirror pane as the caller, so `scope.ts` and `guard.ts` apply unchanged.
  * Hook events also set the pane's herdr agent state (`pane.report_agent`).
+ *
+ * Calls (the return channel): a `call` entry is an MCP tool call. `calls.ts` maps its tool name to one fixed route,
+ * the route runs on loopback as the mirror pane, and the reply (`CloudReply`) is written into the box at
+ * `~/.shephrd/inbox/<id>.json` (`writeInbox`), where the plugin is waiting. Per pass, calls run before hook and report
+ * events, so a backlog of hook lines can't hold a reply up, and every reply of a pass goes back in one exec. A box with
+ * a call open (a reply not yet written, a handler still running) or one seen in the last `hotMs` (10 s), or with more
+ * outbox left to read, is polled every `fastPollMs` (1 s) instead of every `pollMs` (3 s).
+ *
+ * At most once per id: the offset is saved past a chunk **before** anything in it runs, and the in-memory dedupe stops
+ * a re-written line, so a restart never re-runs a call (its plugin gets `pending` instead).
  */
-import { OUTBOX_ROUTES, OutboxDedupe, type OutboxEntry, isStale, parseOutboxChunk, stateForHook } from './outbox.ts';
-import { outboxReadScript, parseOutboxRead } from './prework.ts';
+import { type CloudReply, OUTBOX_PROTOCOL_VERSION } from '@shephrd/shared';
+import { type CallContext, type Loopback, CLOUD_CALLS, runCall } from './calls.ts';
+import { type CallEntry, type EventEntry, OUTBOX_ROUTES, OutboxDedupe, type OutboxEntry, isStale, parseOutboxChunk, stateForHook } from './outbox.ts';
+import { inboxWriteScript, outboxReadScript, parseOutboxRead } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
 import { redact } from './secrets.ts';
 
 export type PaneAgentState = 'working' | 'blocked' | 'idle' | 'unknown';
 
 export interface BridgeDeps {
-  deliver(route: string, paneId: string, body: Record<string, unknown>): Promise<void>;
+  /** A request to this server's own API as the mirror pane (`session.ts` `loopback`). Hooks and calls both use it. */
+  loopback: Loopback;
   reportState(paneId: string, state: PaneAgentState): Promise<void>;
   offsets?: { load(boxId: string): number; save(boxId: string, offset: number): void };
   now?: () => number;
   pollMs?: number;
+  /** The poll interval while a call is open or was just made (1 s). Also the timer's tick. */
+  fastPollMs?: number;
+  /** How long after a call the box stays on the fast poll (10 s): agents tend to chain tool calls. */
+  hotMs?: number;
   idleCheckMs?: number;
   leaseTtlSec?: number;
+}
+
+/** Write one reply into a box's inbox. Reusable for anything that answers a box (hooks' prompts later). */
+export async function writeInbox(provider: BoxProvider, boxId: string, id: string, reply: CloudReply | Record<string, unknown>): Promise<boolean> {
+  return writeReplies(provider, boxId, [{ id, json: JSON.stringify(reply) }]);
+}
+
+/** Write several replies in one exec. False when the box didn't confirm (the caller retries). */
+export async function writeReplies(provider: BoxProvider, boxId: string, replies: { id: string; json: string }[]): Promise<boolean> {
+  if (!replies.length) return true;
+  const out = await provider.exec(boxId, inboxWriteScript(replies), { timeoutMs: 30_000 });
+  return out.code === 0 && out.stdout.includes('SHEPHRD_INBOX_OK');
 }
 
 interface Tracked {
@@ -38,9 +67,21 @@ interface Tracked {
   lastIdleCheckAt: number;
   leasedUntil: number;
   busy: boolean;
+  /** Replies whose write failed, retried first next pass. */
+  unsent: CloudReply[];
+  /** Passes in a row a write failed; past `MAX_REPLY_RETRIES` the unsent replies are dropped (the plugin got `pending`). */
+  unsentTries: number;
+  /** Handler calls still running (detached from the pass). */
+  running: number;
+  /** Fast-poll until this time (a call was just seen, or the outbox has more to read). */
+  hotUntil: number;
+  /** Set once a version-mismatch line has been logged for this box. */
+  warnedVersion: boolean;
 }
 
 export const LEASE_TASK = 'shephrd-turn';
+/** Passes a failed reply write is retried on (about 10 s on the fast poll). */
+const MAX_REPLY_RETRIES = 10;
 
 export class CloudBridge {
   private readonly provider: BoxProvider;
@@ -61,7 +102,7 @@ export class CloudBridge {
   /** Start watching a box. A new Session starts `working`: its first turn is the brief. */
   track(boxId: string, paneId: string, state: PaneAgentState = 'working') {
     if (this.boxes.has(boxId)) return;
-    this.boxes.set(boxId, { boxId, paneId, offset: this.deps.offsets?.load(boxId) ?? 0, state, lastReadAt: 0, lastIdleCheckAt: 0, leasedUntil: 0, busy: false });
+    this.boxes.set(boxId, { boxId, paneId, offset: this.deps.offsets?.load(boxId) ?? 0, state, lastReadAt: 0, lastIdleCheckAt: 0, leasedUntil: 0, busy: false, unsent: [], unsentTries: 0, running: 0, hotUntil: 0, warnedVersion: false });
   }
 
   untrack(boxId: string) {
@@ -85,8 +126,26 @@ export class CloudBridge {
 
   start() {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.tick(), this.deps.pollMs ?? 3000);
+    this.timer = setInterval(() => void this.pulse(), this.deps.fastPollMs ?? 1000);
     this.timer.unref?.();
+  }
+
+  /** True while the box has a call open or just made one: it is read every `fastPollMs`. */
+  hot(boxId: string): boolean {
+    const t = this.boxes.get(boxId);
+    return !!t && (t.unsent.length > 0 || t.running > 0 || this.now() < t.hotUntil);
+  }
+
+  /** How often this box's outbox is read right now (ms). */
+  pollIntervalFor(boxId: string): number {
+    return this.hot(boxId) ? (this.deps.fastPollMs ?? 1000) : (this.deps.pollMs ?? 3000);
+  }
+
+  /** The timer's tick: read the boxes that are due (idle ones rate-limit themselves). Exposed for tests. */
+  async pulse(): Promise<void> {
+    const now = this.now();
+    const due = [...this.boxes.values()].filter((t) => t.state === 'idle' || t.state === 'unknown' || now - t.lastReadAt >= this.pollIntervalFor(t.boxId));
+    await Promise.all(due.map((t) => this.tickOne(t)));
   }
 
   stop() {
@@ -142,23 +201,79 @@ export class CloudBridge {
     }
     const parsed = parseOutboxChunk(r.chunk);
     if (parsed.rejected) console.error(`[cloud] ${t.boxId}: ignored ${parsed.rejected} outbox line(s) that weren't valid entries`);
-    for (const e of parsed.entries) {
-      if (!this.dedupe.admit(t.boxId, e.id)) continue;
-      await this.deliverEntry(t, e);
-    }
+    // Saved before anything runs: a crash mid-chunk loses these entries rather than running a call twice.
     if (parsed.consumed) {
       t.offset += parsed.consumed;
       this.deps.offsets?.save(t.boxId, t.offset);
     }
+    // More left than one read takes: come back on the fast poll.
+    if (r.size > t.offset) t.hotUntil = Math.max(t.hotUntil, this.now() + (this.deps.fastPollMs ?? 1000));
+    const fresh = parsed.entries.filter((e) => this.dedupe.admit(t.boxId, e.id));
+    const calls = fresh.filter((e): e is CallEntry => e.kind === 'call');
+    const events = fresh.filter((e): e is EventEntry => e.kind !== 'call');
+    // Calls first, so their replies don't wait behind a backlog of hook lines.
+    const replies = [...t.unsent];
+    t.unsent = [];
+    for (const e of calls) {
+      t.hotUntil = this.now() + (this.deps.hotMs ?? 10_000);
+      if (e.refused && e.v !== OUTBOX_PROTOCOL_VERSION) this.warnVersion(t, e.v);
+      const spec = Object.hasOwn(CLOUD_CALLS, e.tool) && !e.refused ? CLOUD_CALLS[e.tool] : undefined;
+      if (spec?.handler) {
+        // A handler may wait on the user for minutes: it runs beside the passes and writes its own reply.
+        t.running++;
+        void runCall(this.stale(e), this.ctx(t))
+          .then(async (reply) => {
+            if (!(await writeInbox(this.provider, t.boxId, reply.id, reply).catch(() => false))) t.unsent.push(reply);
+          })
+          .finally(() => t.running--);
+        continue;
+      }
+      replies.push(await runCall(this.stale(e), this.ctx(t)));
+    }
+    if (replies.length) {
+      const sent = await writeReplies(this.provider, t.boxId, replies.map((x) => ({ id: x.id, json: JSON.stringify(x) }))).catch((err) => {
+        console.error(`[cloud] ${t.boxId}: writing ${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}:`, redact((err as Error).message));
+        return false;
+      });
+      if (sent) t.unsentTries = 0;
+      else if (++t.unsentTries > MAX_REPLY_RETRIES) {
+        console.error(`[cloud] ${t.boxId}: dropping ${replies.length} repl${replies.length === 1 ? 'y' : 'ies'} the box never took`);
+        t.unsentTries = 0;
+      } else t.unsent.push(...replies);
+    }
+    for (const e of events) await this.deliverEntry(t, e);
   }
 
-  private async deliverEntry(t: Tracked, e: OutboxEntry) {
-    let body = e.body;
-    if (isStale(e, this.now()) && typeof body.summary === 'string') {
-      body = { ...body, summary: `(written ${new Date(e.ts).toISOString()}, delivered late) ${body.summary}` };
+  private ctx(t: Tracked): CallContext {
+    return { paneId: t.paneId, boxId: t.boxId, provider: this.provider, loopback: this.deps.loopback };
+  }
+
+  /** A report the Mac slept through says so, so the Workspace agent doesn't take it for news. */
+  private stale<E extends OutboxEntry>(e: E): E {
+    if (!isStale(e, this.now())) return e;
+    const late = (b: Record<string, unknown>) => (typeof b.summary === 'string' ? { ...b, summary: `(written ${new Date(e.ts).toISOString()}, delivered late) ${b.summary}` } : b);
+    return e.kind === 'call' ? { ...e, args: late(e.args) } : { ...e, body: late(e.body) };
+  }
+
+  private warnVersion(t: Tracked, v: number | null) {
+    if (t.warnedVersion) return;
+    t.warnedVersion = true;
+    console.error(`[cloud] ${t.boxId}: outbox protocol v${v ?? '?'} (Shephrd speaks v${OUTBOX_PROTOCOL_VERSION}); the box's shephrd plugin is out of date`);
+  }
+
+  private async deliverEntry(t: Tracked, e: EventEntry) {
+    if (e.v !== null && e.v !== OUTBOX_PROTOCOL_VERSION) this.warnVersion(t, e.v);
+    if (e.kind === 'report' || e.kind === 'plan') {
+      // A plugin from before the `call` kind: run it as the same tool call, with no reply (nothing waits for one).
+      const call: CallEntry = { id: e.id, ts: e.ts, kind: 'call', v: OUTBOX_PROTOCOL_VERSION, tool: e.kind === 'report' ? 'report_to_workspace' : 'report_plan', args: e.body, refused: null };
+      const reply = await runCall(this.stale(call), this.ctx(t));
+      if (!reply.ok) console.error(`[cloud] ${t.boxId}: delivering a ${e.kind} failed: HTTP ${reply.status}`);
+      return;
     }
+    const body = e.body;
     try {
-      await this.deps.deliver(OUTBOX_ROUTES[e.kind], t.paneId, body);
+      const res = await this.deps.loopback({ method: 'POST', route: OUTBOX_ROUTES[e.kind], paneId: t.paneId, body, timeoutMs: 15_000 });
+      if (res.status < 200 || res.status >= 300) throw new Error(`${OUTBOX_ROUTES[e.kind]} → HTTP ${res.status}`);
     } catch (err) {
       console.error(`[cloud] ${t.boxId}: delivering a ${e.kind} failed:`, redact((err as Error).message));
     }

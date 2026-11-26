@@ -7,30 +7,51 @@
  *
  * Everything in the file is written by an agent that runs with bypassed permissions, so it is data, never instructions:
  * only three kinds are accepted, each mapped to one fixed local route, and every string is length-capped.
+ * A fourth kind, `call` (`CloudCall` in `@shephrd/shared`), carries an MCP tool call: the **tool name** alone picks the
+ * route, from the server-side allowlist in `calls.ts`; a call line that names anything else (a route, a method, a
+ * header) is refused with an error reply, and so is one from another protocol version.
  */
+import { OUTBOX_PROTOCOL_VERSION } from '@shephrd/shared';
 
 /** Where the plugin writes, relative to the box user's home. Mirrored in `plugins/claude-code` (`OUTBOX`). */
 export const OUTBOX_PATH = '.shephrd/outbox.jsonl';
 
 /** What the bridge accepts. `report` / `plan` are the MCP tools; `hook` is a Claude Code hook event. */
-export type OutboxKind = 'report' | 'plan' | 'hook';
+export type OutboxKind = 'report' | 'plan' | 'hook' | 'call';
+/** The kinds with a body and no reply. `report` / `plan` are what plugins before the `call` kind wrote; they run as calls. */
+export type EventKind = Exclude<OutboxKind, 'call'>;
 
-export interface OutboxEntry {
+export interface EventEntry {
   /** Unique per entry (the plugin writes `<ms>-<random>`); the dedupe key. */
   id: string;
   ts: number;
-  kind: OutboxKind;
+  kind: EventKind;
   body: Record<string, unknown>;
+  /** The line's protocol version; null when it has none (plugins before `v`). */
+  v: number | null;
 }
 
-/** The fixed local route per kind. The box can't name a route. */
-export const OUTBOX_ROUTES: Record<OutboxKind, string> = {
+/** A tool call (`CloudCall`). `refused` is set when the line is well-formed enough to answer but must not run. */
+export interface CallEntry {
+  id: string;
+  ts: number;
+  kind: 'call';
+  v: number;
+  tool: string;
+  args: Record<string, unknown>;
+  refused: string | null;
+}
+
+export type OutboxEntry = EventEntry | CallEntry;
+
+/** The fixed local route per kind. The box can't name a route. `report` / `plan` run through `calls.ts`, which reads these. */
+export const OUTBOX_ROUTES: Record<EventKind, string> = {
   report: '/api/mcp/report',
   plan: '/api/mcp/plan',
   hook: '/api/hooks/claude',
 };
 
-const KINDS = new Set<OutboxKind>(['report', 'plan', 'hook']);
+const KINDS = new Set<OutboxKind>(['report', 'plan', 'hook', 'call']);
 /** A line longer than this is dropped whole: nothing the plugin writes comes close (a plan is the biggest). */
 export const MAX_LINE_BYTES = 64 * 1024;
 
@@ -73,9 +94,66 @@ export function readEntry(line: string): OutboxEntry | null {
   const r = raw as Record<string, unknown>;
   if (typeof r.id !== 'string' || !/^[\w.:-]{1,80}$/.test(r.id)) return null;
   if (typeof r.kind !== 'string' || !KINDS.has(r.kind as OutboxKind)) return null;
-  if (!r.body || typeof r.body !== 'object' || Array.isArray(r.body)) return null;
   const ts = typeof r.ts === 'number' && Number.isFinite(r.ts) ? r.ts : 0;
-  return { id: r.id, ts, kind: r.kind as OutboxKind, body: r.body as Record<string, unknown> };
+  if (r.kind === 'call') return readCall(r, ts);
+  if (!r.body || typeof r.body !== 'object' || Array.isArray(r.body)) return null;
+  const v = typeof r.v === 'number' && Number.isFinite(r.v) ? r.v : null;
+  return { id: r.id, ts, kind: r.kind as EventKind, body: r.body as Record<string, unknown>, v };
+}
+
+/** A call's id is also its inbox file name: letters, digits, `_` and `-` only. */
+export const CALL_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+const TOOL_RE = /^[a-z][a-z0-9_]{0,63}$/;
+/** Everything a call line may hold. Anything else (`route`, `method`, `headers`, `url`…) refuses the call. */
+const CALL_KEYS = new Set(['id', 'v', 'ts', 'kind', 'tool', 'args']);
+
+/** Caps on what a call's args may hold, applied before anything looks at them. */
+export const MAX_ARG_STRING = 32 * 1024;
+const MAX_ARG_DEPTH = 6;
+const MAX_ARG_ITEMS = 200;
+const BANNED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function readCall(r: Record<string, unknown>, ts: number): CallEntry | null {
+  const id = r.id as string;
+  // No safe file name, no reply: dropped like any other bad line.
+  if (!CALL_ID_RE.test(id)) return null;
+  const v = typeof r.v === 'number' && Number.isFinite(r.v) ? r.v : -1;
+  const tool = typeof r.tool === 'string' && TOOL_RE.test(r.tool) ? r.tool : '';
+  const refuse = (why: string): CallEntry => ({ id, ts, kind: 'call', v, tool, args: {}, refused: why });
+  const extra = Object.keys(r).filter((k) => !CALL_KEYS.has(k));
+  if (extra.length) return refuse(`a call line holds only id, v, ts, kind, tool and args; this one also had ${extra.slice(0, 3).map((k) => JSON.stringify(k.slice(0, 40))).join(', ')}`);
+  if (v !== OUTBOX_PROTOCOL_VERSION) return refuse(`protocol version mismatch: the box wrote v${v < 0 ? '?' : v}, Shephrd speaks v${OUTBOX_PROTOCOL_VERSION}; update the shephrd plugin in the box image`);
+  if (!tool) return refuse('bad tool name');
+  if (r.args !== undefined && (!r.args || typeof r.args !== 'object' || Array.isArray(r.args))) return refuse('args must be an object');
+  const args = capArgs(r.args ?? {}, 0);
+  if (args === TOO_DEEP) return refuse(`args nest deeper than ${MAX_ARG_DEPTH} levels`);
+  return { id, ts, kind: 'call', v, tool, args: args as Record<string, unknown>, refused: null };
+}
+
+const TOO_DEEP = Symbol('too deep');
+
+/** A copy of untrusted JSON with every string capped, long arrays and objects cut, and prototype keys dropped. */
+function capArgs(x: unknown, depth: number): unknown {
+  if (typeof x === 'string') return x.length > MAX_ARG_STRING ? x.slice(0, MAX_ARG_STRING) : x;
+  if (x === null || typeof x !== 'object') return x;
+  if (depth >= MAX_ARG_DEPTH) return TOO_DEEP;
+  if (Array.isArray(x)) {
+    const out: unknown[] = [];
+    for (const item of x.slice(0, MAX_ARG_ITEMS)) {
+      const c = capArgs(item, depth + 1);
+      if (c === TOO_DEEP) return TOO_DEEP;
+      out.push(c);
+    }
+    return out;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, val] of Object.entries(x).slice(0, MAX_ARG_ITEMS)) {
+    if (BANNED_KEYS.has(k) || k.length > 64) continue;
+    const c = capArgs(val, depth + 1);
+    if (c === TOO_DEEP) return TOO_DEEP;
+    out[k] = c;
+  }
+  return out;
 }
 
 /**
@@ -133,5 +211,6 @@ export function stateForHook(event: unknown): 'working' | 'blocked' | 'idle' | n
 export const STALE_REPORT_MS = 6 * 3600_000;
 
 export function isStale(e: OutboxEntry, now: number): boolean {
-  return e.kind === 'report' && e.ts > 0 && now - e.ts > STALE_REPORT_MS;
+  const report = e.kind === 'report' || (e.kind === 'call' && e.tool === 'report_to_workspace');
+  return report && e.ts > 0 && now - e.ts > STALE_REPORT_MS;
 }

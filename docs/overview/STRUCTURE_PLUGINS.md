@@ -12,6 +12,7 @@ plugins/
                           `X-Shephrd-Pane: ${HERDR_PANE_ID:-}`). It has tools only in a Session of a Workspace with
                           Composio turned on; everywhere else it is an empty server (docs/API.md "Composio")
     mcp/shephrd-mcp.mjs   stdio MCP server, no deps; also used by OpenCode
+    mcp/cloud-call.mjs    the box side of the cloud return channel (`cloudCall`, `appendOutbox`), no deps, nothing on import
     hooks/hooks.json      SessionStart → hooks/session-start.mjs; UserPromptSubmit, PostToolUse, Notification, Stop,
                           SubagentStop → hooks/activity.mjs (POST /api/hooks/claude: live activity, 1.5 s cap, silent);
                           PreToolUse[AskUserQuestion], PermissionRequest → hooks/prompt.mjs (the prompt on the app,
@@ -73,6 +74,17 @@ Inside a cloud Session's box there is no herdr pane and no Shephrd to call. `she
 other tool with an `isError` saying it isn't available in a box; `activity.mjs` appends each hook event the same way
 (`kind: 'hook'`). The server's bridge (`server/src/cloud/bridge.ts`) reads the file over exec. The format is mirrored in
 `server/src/cloud/outbox.ts`; change both together.
+
+**Return channel (`mcp/cloud-call.mjs`).** That was before the `call` kind. Now every tool in a box goes through
+`cloudCall(tool, args, {timeoutMs, pollMs, home, pendingNote})`: it appends `{id, v, ts, kind: 'call', tool, args}` to
+the outbox and waits (every 250 ms) for `~/.shephrd/inbox/<id>.json`, which the bridge writes atomically after running
+the tool's one fixed route (`server/src/cloud/calls.ts`); it deletes the file after reading and returns the reply
+`{id, v, ok, status, result | error}`. With no reply by `timeoutMs` (default 60 s; 15 s for `report_to_workspace` and
+`report_plan`, whose note says they are queued) it returns `{pending: true, id, note}` instead of throwing.
+`shephrd-mcp.mjs` hands the model `result`, throws `error` as an `isError` result, and never reaches `api()` in a box.
+`request_secret`, `publish_artifact` and `start_project` come back "not yet available in a cloud Session" (from the server).
+`cloud-call.mjs` has no dependencies and runs nothing on import, so hooks can import it (`appendOutbox` lives there too).
+`OUTBOX_PROTOCOL_VERSION` there mirrors `@shephrd/shared`; `server/src/cloud/calls.test.ts` checks they match.
 
 `report_to_workspace` takes `status: 'delivered'` for a plan/ops/answer Session's outcome, with `outcome`, `artifactId`,
 `path`, `content`, `link`, `details` and `command` (docs/API.md "Session outcomes"); locally it also sends `cwd` so a

@@ -17,6 +17,7 @@ import { config } from '../config.ts';
 import { closeTab, createTab, getSnapshot, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
 import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
 import { CloudBridge } from './bridge.ts';
+import { type Loopback, httpLoopback } from './calls.ts';
 import { InstaboxProvider } from './instabox.ts';
 import { type CloseBoxOutcome, CloudBoxes, CloudError } from './lifecycle.ts';
 import { ATTACH_COMMAND } from './prework.ts';
@@ -30,7 +31,7 @@ export const CLOUD_FOOTER = [
   '---',
   'You are a cloud Session started by the Workspace agent in Shephrd, in your own sandbox box on your own branch (already checked out). Work only on this branch; never push to main.',
   'Deliver through GitHub: commit, `git push -u origin HEAD`, and open the PR with `gh pr create`. Nothing on this box is copied back, so unpushed work is lost when the Session closes.',
-  'Report back with the shephrd MCP tool `report_to_workspace` when you start, when you are blocked on a decision, when you open a PR, and when you are done. Only `report_to_workspace` and `report_plan` work from a box; they are queued and Shephrd picks them up.',
+  'Report back with the shephrd MCP tool `report_to_workspace` when you start, when you are blocked on a decision, when you open a PR, and when you are done. The shephrd tools work from a box (hierarchy, recall, list_open_cards, ask_decision and the rest): each call is queued and answered by Shephrd, usually within a few seconds. If one returns `pending: true`, Shephrd has not answered yet; carry on and do not repeat it. request_secret, publish_artifact and start_project are not available from a box yet.',
   'When the work is delivered, end with a short summary of what changed and where (branch, PR).',
 ].join('\n');
 
@@ -49,22 +50,18 @@ function loadOffsets(): Record<string, number> {
 }
 
 /** The loopback delivery: this server's own route, as the mirror pane. */
-async function deliver(route: string, paneId: string, body: Record<string, unknown>) {
-  const res = await fetch(`http://127.0.0.1:${config.port}${route}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Shephrd': '1', 'X-Shephrd-Pane': paneId },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) throw new Error(`${route} → HTTP ${res.status}`);
-}
+/**
+ * One request to this server's own API as the mirror pane, GET or POST, with the status and JSON body back (a non-2xx
+ * is an answer, not an exception). `route` comes from `calls.ts` / `OUTBOX_ROUTES`, never from a box.
+ */
+export const loopback: Loopback = httpLoopback(() => config.port);
 
 /** The process-wide cloud runner (Instabox), made on first use. Tests build their own `CloudBoxes` / `CloudBridge`. */
 export function cloud(provider: BoxProvider = new InstaboxProvider()) {
   if (instance) return instance;
   const offsets = loadOffsets();
   const bridge = new CloudBridge(provider, {
-    deliver,
+    loopback,
     reportState: (pane, state) => reportAgent(pane, 'claude', state),
     offsets: {
       load: (b) => offsets[b] ?? 0,

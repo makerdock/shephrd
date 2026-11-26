@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-import { appendFileSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import readline from 'node:readline';
+import { appendOutbox, cloudCall } from './cloud-call.mjs';
 
 /**
  * The `shephrd` MCP server: supervisor tools for agents running in herdr panes (Claude Code, OpenCode, any MCP host).
@@ -22,23 +21,30 @@ const PROTOCOL = '2025-06-18';
  * Cloud mode (`SHEPHRD_CLOUD=1`, set in a cloud Session's box): there is no Shephrd to call. `report_to_workspace` and
  * `report_plan` append to the outbox, which the Mac's bridge reads over exec (server/src/cloud/bridge.ts); every other
  * tool says it isn't available in a box. Each line is `{id, ts, kind, body}`; the kind alone decides the route.
+ *
+ * Since the return channel (`cloud-call.mjs`), every tool goes through `cloudCall`: one `{id, v, ts, kind: 'call', tool,
+ * args}` line, answered by the Mac into `~/.shephrd/inbox/<id>.json`. The **tool name** alone picks the route, from
+ * the server's allowlist (server/src/cloud/calls.ts); tools that need more (request_secret, publish_artifact,
+ * start_project) are answered with a "not yet available" error by the server. `api()` is never reached in a box.
  */
 const CLOUD = process.env.SHEPHRD_CLOUD === '1';
-const OUTBOX_ROUTES = { '/report': 'report', '/plan': 'plan' };
+export { appendOutbox };
 
-export function appendOutbox(kind, body) {
-  const dir = `${homedir()}/.shephrd`;
-  mkdirSync(dir, { recursive: true });
-  const entry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`, ts: Date.now(), kind, body };
-  appendFileSync(`${dir}/outbox.jsonl`, `${JSON.stringify(entry)}\n`);
+/** Per-tool wait for a reply in a box, when not the default 60 s. Reports return fast: they matter even unanswered. */
+const CLOUD_TIMEOUTS = { report_to_workspace: 15_000, report_plan: 15_000 };
+const QUEUED_NOTE = "Queued in the box outbox; Shephrd hasn't answered yet (the Mac may be asleep) and delivers it when it next reads this box. Don't send it again.";
+
+/** A tool call from a box: the reply's result, a `{pending}` note on timeout, or the reply's error thrown for the model. */
+async function callFromBox(name, args) {
+  const reply = await cloudCall(name, args, { timeoutMs: CLOUD_TIMEOUTS[name], pendingNote: CLOUD_TIMEOUTS[name] ? QUEUED_NOTE : undefined });
+  if (reply.pending) return reply;
+  if (!reply.ok) throw new Error(reply.error ?? `Shephrd answered HTTP ${reply.status}`);
+  return reply.result ?? {};
 }
 
 async function api(method, path, body) {
   if (CLOUD) {
-    const kind = method === 'POST' ? OUTBOX_ROUTES[path] : undefined;
-    if (!kind) throw new Error('Not available in a cloud Session: only report_to_workspace and report_plan work from a box. Ask through report_to_workspace (needs) instead.');
-    appendOutbox(kind, body ?? {});
-    return { ok: true, queued: true, note: 'Queued in the box outbox; Shephrd picks it up while you work.' };
+    throw new Error('Internal: in a cloud Session every tool goes through cloudCall.');
   }
   if (!PANE) throw new Error('Not running inside a herdr pane ($HERDR_PANE_ID is unset), so Shephrd cannot tell who you are.');
   let res;
@@ -554,7 +560,7 @@ async function handle(req) {
       const tool = TOOLS.find((t) => t.name === req.params?.name);
       if (!tool) throw Object.assign(new Error(`Unknown tool ${req.params?.name}`), { code: -32602 });
       try {
-        const out = await tool.call(req.params?.arguments ?? {});
+        const out = CLOUD ? await callFromBox(tool.name, req.params?.arguments ?? {}) : await tool.call(req.params?.arguments ?? {});
         // An agent's conversation reads best as itself; everything else as compact JSON.
         const text = typeof out.text === 'string' && out.paneId ? `${out.paneId} (${out.mode}):\n${out.text}` : JSON.stringify(out);
         return { content: [{ type: 'text', text }] };
