@@ -39,9 +39,10 @@ These are the decisions from the plan (issue #31):
    - `GH_TOKEN`: a fine-grained PAT, used for `gh auth` and for cloning the repo and `REPOS`
    - `TS_AUTHKEY`: a one-off Tailscale key
 
-   The run installs Node 24, herdr, Claude Code with the plugins, and the repo with `npm ci`. It also sets up the
-   `herdr.service` and `shephrd.service` user units, ufw and Tailscale, runs a smoke check, and on the first full
-   install prints the Mac's pairing link.
+   The run installs Node 24, herdr, Claude Code with the plugins, the NoMac CLI (cloud Macs for Xcode and the iOS
+   Simulator), and the repo with `npm ci`. It also sets up the `herdr.service` and `shephrd.service` user units, ufw and
+   Tailscale, runs a smoke check, and on the first full install prints the Mac's pairing link. NoMac signs in with a
+   browser approval, so you do that once yourself: `sudo -iu shephrd nomac login`.
 2. **Upgrade.** Run the script again. It pulls, runs `npm ci` only when the lockfile changed, and restarts
    `shephrd.service` only when the code changed. It never restarts `herdr.service`, because that ends every pane. A
    run with nothing to do ends with "Nothing to change". `--secrets` rotates any secret.
