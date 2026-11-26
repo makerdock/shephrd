@@ -1,72 +1,19 @@
 import SwiftUI
 
-// Replies on the phone (docs/API.md "Replies"): swipe a message right, or long-press → Reply, to quote it above the
+// Replies on the phone (docs/API.md "Replies"): long-press a message → Reply to quote it above the
 // composer; the sent message carries a `[reply to <id>] "<quote>"` header (`ReplyDraft` / `ReplyRef` in the Mac's
 // Wire.swift, compiled in), and its bubble shows the quote, which scrolls to the original when tapped.
 
-/// Swipe a message to the right to reply, as in Messages: it follows your finger, an arrow fades in behind it, and
-/// letting go past `trigger` replies (with a tick of haptics when it arms). Drags that start vertical stay with the
-/// chat's scroll view, and the project pager holds still while you swipe (`MobileStore.swipingMessage`).
-struct SwipeToReply: ViewModifier {
-    @Environment(MobileStore.self) private var store
-    var enabled: Bool
-    var action: () -> Void
-    @State private var dx: CGFloat = 0
-    /// Decided on the drag's first move: true when it is a swipe to the right, false for anything else.
-    @State private var horizontal: Bool?
-    private let trigger: CGFloat = 52
-    private let travel: CGFloat = 72
-
-    func body(content: Content) -> some View {
-        let progress = min(dx / trigger, 1)
-        content
-            .offset(x: dx)
-            .background(alignment: .leading) {
-                Image(systemName: "arrowshape.turn.up.left.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(dx >= trigger ? Theme.onAccent : Theme.text2)
-                    .frame(width: 32, height: 32)
-                    .background(dx >= trigger ? Theme.accent : Theme.surface2, in: Circle())
-                    .scaleEffect(0.6 + 0.4 * progress)
-                    .opacity(Double(progress))
-                    .accessibilityHidden(true)
-            }
-            .sensoryFeedback(.impact(weight: .light), trigger: dx >= trigger) { _, armed in armed }
-            // A right-only pan (DirectionalPan.swift): a SwiftUI drag here kept the chat from scrolling at all when
-            // the drag started on a message.
-            .directionalPan(.right, enabled: enabled, DirectionalDrag(changed: changed, ended: { _, _ in ended() }))
-    }
-
-    private func changed(_ t: CGSize) {
-        // The SwiftUI drag (iOS 17) reports every direction: decide on its first move.
-        if horizontal == nil {
-            horizontal = DragDirection.right.matches(t)
-            if horizontal == true { store.swipingMessage = true }
-        }
-        guard horizontal == true else { return }
-        let w = max(0, t.width)
-        // Past `travel` it rubber-bands.
-        dx = w > travel ? travel + (w - travel) * 0.15 : w
-    }
-
-    private func ended() {
-        if horizontal == true && dx >= trigger { action() }
-        withAnimation(.spring(duration: 0.28)) { dx = 0 }
-        horizontal = nil
-        store.swipingMessage = false
-    }
-}
-
 extension View {
-    /// Swipe right and long-press → Reply (and Copy) on a chat message.
+    /// Long-press → Reply (and Copy) on a chat message. No swipe to reply (removed): a sideways drag on a message
+    /// belongs to the project pager, like anywhere else on the page.
     func replyable(_ enabled: Bool, text: String, reply: @escaping () -> Void) -> some View {
-        modifier(SwipeToReply(enabled: enabled, action: reply))
-            .contextMenu {
-                if enabled {
-                    Button { reply() } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                    Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") }
-                }
+        contextMenu {
+            if enabled {
+                Button { reply() } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") }
             }
+        }
     }
 }
 

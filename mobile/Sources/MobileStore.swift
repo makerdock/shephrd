@@ -40,8 +40,6 @@ final class MobileStore {
     private(set) var sendFailures: [String: String] = [:]
     /// Per chat (`ChatTarget.key`; a Workspace agent's is its Workspace id): the message or Needs-you card the composer is replying to (swipe or long-press → Reply).
     var replyDrafts: [String: ReplyDraft] = [:]
-    /// A message is being swiped to reply: the project pager holds still so the swipe doesn't change project.
-    var swipingMessage = false
     /// HTML artifacts by Workspace id, newest first (`GET /api/artifacts`, then `artifact` events).
     private(set) var artifacts: [String: [Artifact]] = [:]
     /// Agent tools (AgentTools.swift): each agent's MCP servers and skills by pane id (a Session's lead pane, or
@@ -124,6 +122,14 @@ final class MobileStore {
     func isCurrent(_ client: LanClient) -> Bool { client === self.client }
 
     var workspaces: [Workspace] { state?.workspaces ?? [] }
+
+    #if DEBUG
+    /// `-homeFixture` (HomeFixtures.swift): fixed projects and chats, no server, for recordings of the home pager.
+    func seedFixture(_ state: FleetState, chats: [String: [ChatMessage]]) {
+        self.state = state
+        self.chats = chats
+    }
+    #endif
 
     func workspace(_ id: String) -> Workspace? { workspaces.first { $0.id == id } }
 

@@ -42,6 +42,8 @@ struct ChatView: View {
     /// beside the current one built, so swiping back to one didn't run `.task(id:)` again and its chat showed wherever it
     /// had been left: coming back to the page now lands on the newest message, like opening it.
     @Environment(\.chatPageIsCurrent) private var pageIsCurrent
+    /// Bumped when the project's bar tile is tapped while its page is on screen (`ProjectsHome`): go to the newest message.
+    @Environment(\.chatRetap) private var retap
 
     private var chat: ChatTarget { target ?? .workspaceAgent(workspaceId) }
     private var key: String { chat.key }
@@ -211,6 +213,11 @@ struct ChatView: View {
             // change, never while you're scrolling within the chat.
             .onChange(of: pageIsCurrent) { _, now in
                 if now { jumpToBottom(proxy, last: entries.last?.id) }
+            }
+            // The project's tile tapped again in the bar: to the newest message, animated (the ↓ button's route).
+            // Already following the end, there's nowhere to go, so a second tap does nothing.
+            .onChange(of: retap) {
+                if !atBottom { jumpToBottom(proxy, last: entries.last?.id) }
             }
             .task(id: key) {
                 bottom.follow()
