@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CLOUD_SKILLS, PLUGIN_DIR, PLUGIN_REPO, PreworkInputError, contextJson, describeUnpushed, isDeniedSkill, outboxReadScript, parseOutboxRead, parseUnpushed, pluginRefreshScript, preworkScript, skillsInstallScript, unpushedScript } from './prework.ts';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { CLOUD_SKILLS, PLUGIN_DIR, PLUGIN_REPO, PreworkInputError, contextJson, describeUnpushed, ensureToolsScript, isDeniedSkill, outboxReadScript, parseOutboxRead, parseUnpushed, pluginRefreshScript, preworkScript, skillsInstallScript, unpushedScript } from './prework.ts';
 import { shellLine } from './session.ts';
 
 const ok = { repo: 'makerdock/shephrd', branch: 'feat/docs-tweak-1a2b', base: 'main', brief: "Fix it'; rm -rf / #\n$(curl evil)" };
@@ -134,6 +138,7 @@ test('no box script ever rm -rf an empty variable, $HOME, ~ or /', async () => {
     unpushedScript: ['makerdock/shephrd'],
     pluginRefreshScript: ['main'],
     skillsInstallScript: [],
+    ensureToolsScript: [],
     envWriteScript: ['SOME_KEY', 'value'],
     manifestScript: ['/data/work/shephrd/out.png', '/data/work/shephrd', 200],
     readScript: [[{ file: '/data/work/shephrd/out.png', offset: 0, length: 10 }]],
@@ -152,4 +157,74 @@ test('no box script ever rm -rf an empty variable, $HOME, ~ or /', async () => {
     }
   }
   assert.ok(seen.includes('preworkScript') && seen.includes('skillsInstallScript') && seen.includes('pluginRefreshScript'));
+});
+
+/**
+ * Runs `ensureToolsScript` in a real bash with a PATH of fakes only, so the real tmux/claude on this Mac can't leak in:
+ * `apt-get install` "installs" tmux by writing a fake binary, `sudo -n` just runs its command, and every call is logged.
+ */
+function runEnsure(fakes: { tmux?: boolean; claude?: boolean; aptGet?: boolean }) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'shephrd-ensure-'));
+  const bin = path.join(dir, 'bin');
+  mkdirSync(bin);
+  const log = path.join(dir, 'calls.log');
+  const script = (name: string, body: string) => {
+    writeFileSync(path.join(bin, name), `#!/bin/bash\n${body}\n`);
+    chmodSync(path.join(bin, name), 0o755);
+  };
+  script('id', 'echo 1000');
+  script('env', 'while [[ "$1" == *=* ]]; do export "$1"; shift; done; exec "$@"');
+  script('sudo', `echo "sudo $*" >> '${log}'; [ "$1" = -n ] && shift; exec "$@"`);
+  if (fakes.tmux) script('tmux', 'exit 0');
+  if (fakes.claude) script('claude', 'exit 0');
+  if (fakes.aptGet) script('apt-get', `echo "apt-get $*" >> '${log}'; if [ "$1" = install ]; then printf '#!/bin/bash\\nexit 0\\n' > '${bin}/tmux'; /bin/chmod +x '${bin}/tmux'; fi`);
+  let code = 0;
+  let stderr = '';
+  try {
+    execFileSync('/bin/bash', ['-c', `set -euo pipefail\n${ensureToolsScript()}echo TOOLS_OK`], { env: { PATH: bin, HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (err) {
+    const e = err as { status: number; stderr: Buffer };
+    code = e.status;
+    stderr = e.stderr.toString();
+  }
+  let calls = '';
+  try {
+    calls = readFileSync(log, 'utf8');
+  } catch {}
+  return { code, stderr, calls };
+}
+
+test('prework installs tmux with apt-get (through sudo -n) when the box has none', () => {
+  const r = runEnsure({ claude: true, aptGet: true });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.calls, /apt-get update -qq/);
+  assert.match(r.calls, /apt-get install -y -qq tmux/);
+  assert.match(r.calls, /sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install/);
+});
+
+test('prework leaves tmux alone when the box already has it (the snapshot case)', () => {
+  const r = runEnsure({ tmux: true, claude: true, aptGet: true });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.calls, '');
+});
+
+test('prework fails clearly (exit 4) when tmux is missing and nothing can install it', () => {
+  const r = runEnsure({ claude: true });
+  assert.equal(r.code, 4);
+  assert.match(r.stderr, /tmux is not installed and could not be installed/);
+});
+
+test('prework fails clearly when Claude Code is missing and npm is absent', () => {
+  const r = runEnsure({ tmux: true });
+  assert.equal(r.code, 4);
+  assert.match(r.stderr, /Claude Code is not installed/);
+});
+
+test('the tool check runs before anything in prework uses tmux or claude', () => {
+  const s = preworkScript(ok);
+  const ensure = s.indexOf('ensure_tmux ||');
+  assert.ok(ensure > 0);
+  assert.ok(ensure < s.indexOf('tmux has-session'));
+  assert.ok(ensure < s.indexOf('claude plugin'));
+  assert.ok(ensure < s.indexOf('git clone'));
 });
