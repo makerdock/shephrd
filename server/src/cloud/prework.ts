@@ -172,7 +172,43 @@ export function skillsInstallScript(skills: readonly PinnedSkill[] = CLOUD_SKILL
 }
 
 /**
- * Prepare the box for a Session and start Claude Code: clone the repo if the snapshot didn't, fetch, create the branch
+ * Bash that makes sure the tools prework and the mirror pane need are on the box, installing what's missing: tmux
+ * (apt-get, dnf, apk or brew, with sudo when not root) and Claude Code (npm). A box made from the snapshot has both and
+ * this is two `command -v` checks; a box made from a bare template (no `SHEPHRD_CLOUD_SNAPSHOT`) gets them here instead
+ * of failing later with "tmux: command not found". Still missing after that → a clear error and exit 4.
+ */
+export function ensureToolsScript(): string {
+  return `ensure_tmux() {
+  command -v tmux >/dev/null 2>&1 && return 0
+  echo 'prework: tmux is missing; installing it' >&2
+  local sudo=''
+  if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then sudo='sudo -n'; fi
+  if command -v apt-get >/dev/null 2>&1; then
+    $sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null && $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tmux >/dev/null
+  elif command -v dnf >/dev/null 2>&1; then
+    $sudo dnf install -y -q tmux >/dev/null
+  elif command -v apk >/dev/null 2>&1; then
+    $sudo apk add --quiet tmux >/dev/null
+  elif command -v brew >/dev/null 2>&1; then
+    brew install --quiet tmux >/dev/null
+  fi
+  command -v tmux >/dev/null 2>&1
+}
+ensure_claude() {
+  command -v claude >/dev/null 2>&1 && return 0
+  echo 'prework: Claude Code is missing; installing it' >&2
+  if command -v npm >/dev/null 2>&1; then npm install -g --silent @anthropic-ai/claude-code >/dev/null 2>&1 || true; fi
+  hash -r
+  command -v claude >/dev/null 2>&1
+}
+ensure_tmux || { echo 'prework: tmux is not installed and could not be installed (no apt-get, dnf, apk or brew that worked); build the box from the Shephrd snapshot (npm run cloud:snapshot)' >&2; exit 4; }
+ensure_claude || { echo 'prework: Claude Code is not installed and npm could not install it; build the box from the Shephrd snapshot (npm run cloud:snapshot)' >&2; exit 4; }
+`;
+}
+
+/**
+ * Prepare the box for a Session and start Claude Code: make sure tmux and Claude Code are there (`ensureToolsScript`),
+ * clone the repo if the snapshot didn't, fetch, create the branch
  * from `origin/<base>`, write the brief and `context.json`, reinstall the shephrd plugin from the base branch and check
  * the pinned skills (`pluginRefreshScript`, `skillsInstallScript`), trust the folder for Claude Code, and start Claude
  * Code in tmux with the brief as its first message. Idempotent enough to re-run after a failed step: an existing branch is checked out, an existing
@@ -184,7 +220,7 @@ export function preworkScript(input: PreworkInput): string {
   if (!REF_RE.test(input.base) || input.base.startsWith('-')) throw new PreworkInputError(`bad base ${JSON.stringify(input.base)}`);
   return `set -euo pipefail
 export GIT_TERMINAL_PROMPT=0
-mkdir -p "$HOME/.shephrd" ${WORK_ROOT}
+${ensureToolsScript()}mkdir -p "$HOME/.shephrd" ${WORK_ROOT}
 if [ ! -d '${dir}/.git' ]; then
   gh auth setup-git >/dev/null 2>&1 || true
   git clone --quiet 'https://github.com/${input.repo}.git' '${dir}'
