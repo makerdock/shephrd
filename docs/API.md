@@ -314,6 +314,8 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | GET | `/mcp/hierarchy` | The caller's scope: Workspace → Projects → Workers, with status and plan summary. |
 | GET | `/mcp/agents/:paneId?lines=` | Transcript (or terminal) of any agent in scope. |
 | POST | `/mcp/message` `{orchestrator, text}` | Message to a Project agent (Workspace agent only). |
+| POST | `/mcp/projects` `{prompt, label?, kind?}` | `start_project` (Workspace agent only; 403 otherwise, a Project agent is pointed at `spawn_worker`). A new Project tab, queued while the Mac is overloaded (`{queued: true, …}`). When the caller's own Orchestrator is a cloud Session, the new Project is a cloud Session too (`spawn_session` with `runner: 'cloud'`, Claude Code only, cloud caps → 429), and the reply is that `Spawned`. |
+| POST | `/mcp/workers` `{title, brief, branch?, base?}` | `spawn_worker` (Project agent only; 403 for a Worker or the Workspace agent). Starts a Worker under the caller: stamped `fleet_parent=<caller pane>`, `fleet_role=task`, so `/mcp/hierarchy` lists it in the Project's `workers`. From a cloud Project: a **sibling** box under the cloud caps (429 with the reason past them, never queued), labelled `shephrd_role=worker`, `shephrd_parent_pane=<caller pane>`, with its own ☁︎ mirror tab tracked by the bridge; `base` defaults to the Project's branch when it is on origin, else the default branch. Locally: a herdr worktree workspace (`worktree.create`, trusted) with Claude Code and the brief, admitted by the load guard like a Session; `base` defaults to the Project's branch. `brief` ≤ 20,000 chars; `branch` / `base` are checked branch names, never `main`. → `SpawnWorkerResult {workerId, paneId, tabId, parentPaneId, branch, base, runner, box?, warning?}`. |
 | POST | `/mcp/plan` `ProjectPlan` (minus ids) | The caller reports its Project's plan. |
 | POST | `/mcp/alignment/question` `{alignmentId, text, options[], expected?}` | The caller asks its next alignment question. |
 | POST | `/mcp/alignment/finish` `{alignmentId, outcome}` | The caller closes the interview. |
@@ -1128,10 +1130,10 @@ SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane sta
   `read_playbook`, `list_artifacts`, `list_reminders`, `answer_question`, `ask_decision`, `update_playbook`,
   `message_project`, `add_routine`, `add_reminder`, `cancel_reminder`, `snooze_reminder`, `book_meeting`,
   `ask_alignment_question`, `finish_alignment`, `start_idea_from_description`, `graduate_idea`, `report_to_workspace`,
-  `report_plan`), and writes `CloudReply {id, v, ok, status, result | error}` into the box at
+  `report_plan`, and as detached handlers that may take minutes `start_project` and `spawn_worker`), and writes `CloudReply {id, v, ok, status, result | error}` into the box at
   `~/.shephrd/inbox/<id>.json` (tmp then rename, over exec stdin). Path and query params are built from validated args;
   a line with any other key (a route, method, header), an unknown tool, bad args or another `v` gets an `ok: false`
-  reply (400/404) and runs nothing; `start_project` answers 501 for now. `request_secret` runs a
+  reply (400/404) and runs nothing (a tool in `NOT_YET` would answer 501; none is left). `request_secret` runs a
   handler (open → poll → close; the value goes into the box only: "Secret requests" above). Args
   strings are capped at 32 KB, lines at 64 KB, replies at 256 KB (413). At most once per id. The box is read every 1 s
   while a call is open or was made in the last 10 s, else 3 s. The plugin waits up to 60 s (15 s for reports) and then
@@ -1150,13 +1152,18 @@ SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane sta
   core-side paths, so cards and chat show it. A media path that can't be pulled (wrong type, oversize, outside, missing)
   is dropped, never forwarded, and named in the reply's `mediaSkipped`; the rest goes through. A report without media
   paths is the same single POST as before (the box `cwd` is dropped). The plugin waits up to 180 s for a publish.
+- **Workers and Projects from a box.** `spawn_worker` and `start_project` from a box go to `/mcp/workers` /
+  `/mcp/projects` as the mirror pane, so scope decides exactly as for a local pane. A box never makes a box and never
+  holds Instabox credentials: the core makes the new (sibling) box. Their body is only the tool's own fields, and the
+  plugin waits up to 12 min for the reply. A Worker's mirror pane is re-tracked at boot from the herdr snapshot (it is not
+  an Orchestrator), and its box is never reaped while that pane exists.
 - **Prompts.** `POST /agents/:paneId/prompt` types into the tab's pane, which is attached to the box's tmux, and marks
   the box working so the bridge polls it.
 - **Close.** `POST /sessions/:id/close` and `close_session` check the box for uncommitted or unpushed work over exec and
   refuse (`closed: false` with the reason) unless `discard: true`; then the box is deleted and the tab closed. A box that
   can't be read is never treated as safe. Reopening a closed cloud Session is not supported.
 - **Caps.** `SHEPHRD_CLOUD_MAX` (4 boxes alive at once) and `SHEPHRD_CLOUD_DAILY_USD` (5) refuse `spawn_session` with a
-  reason (the agent then runs it locally); at 80% of the daily cap the spawn result carries a `warning`.
+  reason (the agent then runs it locally), and `spawn_worker` / `start_project` from a box the same way; at 80% of the daily cap the spawn result carries a `warning`.
 - **Config.** `SHEPHRD_CLOUD_SNAPSHOT` (from `npm run cloud:snapshot -w @shephrd/server -- <owner/repo>`),
   `SHEPHRD_CLOUD_TEMPLATE` (`agent-browser` when no snapshot), `SHEPHRD_CLOUD_VCPUS` / `_MEM_MIB` (2 / 4096),
   `SHEPHRD_CLOUD_AUTO_SUSPEND_MIN` (10), `SHEPHRD_CLOUD_CLAUDE_SECRET` / `SHEPHRD_CLOUD_GH_SECRET` (Instabox Secret names,
