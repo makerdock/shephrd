@@ -240,6 +240,13 @@ async function readPr(url: string): Promise<AttentionPr | null> {
  */
 export const prMerged: { fn: ((pr: AttentionPr) => void) | null } = { fn: null };
 
+/**
+ * The background fetch of a card's GitHub images (`cacheGithubImages`, github-media.ts), run by `mediaFor` so an image
+ * a Session attached by `url` — a user-attachments or blob link in a report's `media` — is fetched like the PR body's
+ * images are (readPr). Replaced by tests.
+ */
+export const cardGithubCache: { fn: (list: readonly AttentionMedia[]) => unknown } = { fn: (l) => void cacheGithubImages(l) };
+
 export async function mergePr(ref: string, cwd?: string): Promise<{ merged: boolean; url?: string; reason?: string; output?: string }> {
   let url = ref.trim();
   if (!cwd) return { merged: false, reason: 'No Workspace repo to check this PR against; refusing to merge.' };
@@ -1030,6 +1037,9 @@ export class Attention {
     const worktree = o?.session?.path ?? null;
     const fromPr = item.pr ? prMedia(item.pr.url).map((m) => githubCardImage(cardPrMedia(m, worktree))) : [];
     const found = mergeMedia([req?.media, item.delivery?.media ?? req?.delivery?.media, a ? artifactMedia(a, artifactDir(a)) : null, fromPr]);
+    // A GitHub `url` on reported media gets the same fetch-into-the-store pass the PR body's images get in readPr;
+    // the cards rebuild when one lands (`githubMediaEvents` → `soon`), then `githubCardImage` serves the copy.
+    void cardGithubCache.fn(found);
     // A kept card (✓ Merged, its Session gone) may have nothing to read again: what it carried is stored the same way.
     return mergeMedia([persistCardMedia(found.length ? found : (item.media ?? [])).map(githubCardImage)]);
   }

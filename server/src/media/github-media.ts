@@ -1,12 +1,14 @@
 import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import type { AttentionMedia } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { db } from '../store/db.ts';
 import { CHAT_IMAGE_MAX_BYTES, chatImageUrl, looksLikeImage } from './chat-media.ts';
-import { storeMediaFile } from './media.ts';
+import { githubRawUrl, storeMediaFile } from './media.ts';
 
 /**
  * PR body images from GitHub, fetched with the user's GitHub login and kept in the media store.
@@ -69,11 +71,11 @@ const ATTACHMENT = /^https:\/\/github\.com\/user-attachments\/assets\/[\w-]+$/i;
 const RAW = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/.+/i;
 
 /** A GitHub image that may need the user's login to load: a raw repo file or an uploaded attachment. */
-export const isGithubImage = (m: Pick<AttentionMedia, 'kind' | 'url'>) => m.kind === 'image' && (RAW.test(m.url) || ATTACHMENT.test(m.url));
+export const isGithubImage = (m: Pick<AttentionMedia, 'kind' | 'url'>) => m.kind === 'image' && (RAW.test(githubRawUrl(m.url)) || ATTACHMENT.test(m.url));
 
 /** The stored copy of a GitHub image URL, when one was stored and is still on disk. */
 export function storedGithubImage(url: string): string | null {
-  const row = findStored.get(url) as { stored: string } | undefined;
+  const row = findStored.get(githubRawUrl(url)) as { stored: string } | undefined;
   return row && fs.existsSync(row.stored) ? row.stored : null;
 }
 
@@ -161,6 +163,36 @@ function imageExt(b: Buffer): string {
   return '.heic';
 }
 
+/** The bytes are SVG markup: an image `looksLikeImage` doesn't know, and the apps can't draw it either (ImageIO has no SVG). */
+function looksLikeSvg(b: Buffer): boolean {
+  const s = b.subarray(0, 4096).toString('latin1').trimStart();
+  return s.startsWith('<svg') || ((s.startsWith('<?xml') || s.startsWith('<!DOCTYPE')) && /<svg[\s>]/.test(s));
+}
+
+/**
+ * SVG → PNG bytes with macOS `sips` (the same ImageIO route uploads.ts uses for HEIC/WebP): attachments can be vector
+ * diagrams, so the stored copy is a render the apps can draw. Null where sips can't.
+ */
+async function rasterizeSvg(b: Buffer): Promise<Buffer | null> {
+  if (!fs.existsSync('/usr/bin/sips')) return null;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-gh-svg-'));
+  try {
+    const src = path.join(dir, 'in.svg');
+    const out = path.join(dir, 'out.png');
+    fs.writeFileSync(src, b);
+    try {
+      await run('/usr/bin/sips', ['-s', 'format', 'png', src, '--out', out], { timeout: 30_000 });
+    } catch {
+      return null;
+    }
+    if (!fs.existsSync(out)) return null;
+    const png = fs.readFileSync(out);
+    return looksLikeImage(png.subarray(0, 16)) ? png : null;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** When each URL last failed and how, so it rests before the next try. */
 const attempts = new Map<string, { at: number; outcome: 'missing' | 'failed' }>();
 /** The download running for each URL, so two PR reads share one. */
@@ -177,6 +209,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Download and store one GitHub image (see the top of this file). */
 export async function cacheGithubImage(url: string, opts: GithubMediaOpts = {}): Promise<GithubImageOutcome> {
+  // A github.com blob/raw link is fetched and indexed under the raw file it names — the key prBodyMedia produces.
+  url = githubRawUrl(url);
   if (!isGithubImage({ kind: 'image', url })) return 'skipped';
   if (storedGithubImage(url)) return 'stored';
   const now = opts.now ?? Date.now();
@@ -202,11 +236,26 @@ export async function cacheGithubImage(url: string, opts: GithubMediaOpts = {}):
       attempts.set(url, { at: now, outcome: 'failed' });
       return 'failed';
     }
-    if (!bytes || !bytes.length || bytes.length > CHAT_IMAGE_MAX_BYTES || !looksLikeImage(bytes.subarray(0, 16))) {
+    if (!bytes || !bytes.length || bytes.length > CHAT_IMAGE_MAX_BYTES) {
       attempts.set(url, { at: now, outcome: 'missing' });
       return 'missing';
     }
-    const stored = storeMediaFile(`github${imageExt(bytes)}`, opts.dataDir ?? config.dataDir, bytes);
+    let out = bytes;
+    let ext: string | null = null;
+    if (looksLikeImage(bytes.subarray(0, 16))) {
+      ext = imageExt(bytes);
+    } else if (looksLikeSvg(bytes)) {
+      const png = await rasterizeSvg(bytes);
+      if (png) {
+        out = png;
+        ext = '.png';
+      }
+    }
+    if (!ext) {
+      attempts.set(url, { at: now, outcome: 'missing' });
+      return 'missing';
+    }
+    const stored = storeMediaFile(`github${ext}`, opts.dataDir ?? config.dataDir, out);
     putStored.run(url, stored, now);
     attempts.delete(url);
     githubMediaEvents.emit('stored', url);

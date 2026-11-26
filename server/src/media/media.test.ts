@@ -122,6 +122,30 @@ test('readMedia copies a checkout path into the data dir and skips what it canno
   assert.equal(out.skipped.length, 3);
 });
 
+test('readMedia copies media under the screenshot roots and the temp dir too (CleanShot cases)', (t) => {
+  // Not inside the checkout, not servable in place: a CleanShot recording (video under a screenshot root), a file on
+  // some other folder under home, and a capture in the per-user temp dir where CleanShot's unsaved shots land.
+  const base = fs.mkdtempSync(path.join(os.homedir(), '.shephrd-media-import-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const shots = path.join(base, 'CleanShot media');
+  fs.mkdirSync(shots);
+  fs.writeFileSync(path.join(shots, 'rec.mov'), Buffer.alloc(32, 7));
+  fs.writeFileSync(path.join(base, 'desktop-ish.png'), png);
+  const tmpf = path.join(fs.realpathSync(os.tmpdir()), `shephrd-import-${process.pid}.png`);
+  fs.writeFileSync(tmpf, png);
+  t.after(() => fs.rmSync(tmpf, { force: true }));
+  fs.writeFileSync(path.join(base, 'leak.txt'), 'secret');
+
+  const out = m.readMedia(
+    [{ path: path.join(shots, 'rec.mov') }, { path: path.join(base, 'desktop-ish.png') }, { path: tmpf }, { path: path.join(base, 'leak.txt') }],
+    undefined,
+    [],
+  );
+  assert.equal(out.media.length, 3, 'a video under a screenshot root and images under home/$TMPDIR are copied');
+  for (const x of out.media) assert.match(x.url, /^\/api\/media\?path=/);
+  assert.equal(out.skipped.length, 1, 'a non-media file is still skipped');
+});
+
 test('prBodyMedia finds GitHub-hosted images and videos, and repo paths on the head branch', () => {
   const body = [
     '## Screens',
