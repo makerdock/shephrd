@@ -1131,11 +1131,25 @@ SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane sta
   `report_plan`), and writes `CloudReply {id, v, ok, status, result | error}` into the box at
   `~/.shephrd/inbox/<id>.json` (tmp then rename, over exec stdin). Path and query params are built from validated args;
   a line with any other key (a route, method, header), an unknown tool, bad args or another `v` gets an `ok: false`
-  reply (400/404) and runs nothing; `publish_artifact`, `start_project` answer 501 for now. `request_secret` runs a
+  reply (400/404) and runs nothing; `start_project` answers 501 for now. `request_secret` runs a
   handler (open → poll → close; the value goes into the box only: "Secret requests" above). Args
   strings are capped at 32 KB, lines at 64 KB, replies at 256 KB (413). At most once per id. The box is read every 1 s
   while a call is open or was made in the last 10 s, else 3 s. The plugin waits up to 60 s (15 s for reports) and then
   returns `{pending: true, id, note}`. Old `report` / `plan` lines still work (run as those tools, no reply).
+- **File pull (#189).** `publish_artifact` and `report_to_workspace` `media` paths from a box are the box's paths: the
+  plugin adds the box's `cwd` and the server pulls the files over `instabox exec` (`server/src/cloud/pull.ts`), never
+  resolving a box path on the Mac. In the box, the path is `realpath`'d and must be inside the box user's `$HOME` or
+  `/data/work` (no `..`, no symlink escape); sizes come from `stat` before any bytes are sent, then the bytes travel
+  base64 on stdout in reads of at most 4 MB per exec, each file re-checked (same realpath, no symlink) and its size
+  verified on arrival. `publish_artifact`: a file or folder, **16 MB** total and 200 files at most (folders skip
+  dotfiles, `node_modules`, symlinks), staged in `<dataDir>/cloud/pull/` (a publish root only for a cloud Session's
+  mirror pane), then `POST /api/mcp/artifacts` as the mirror pane; same `art-…` reply as locally, `id` republishes,
+  `content` goes straight through. A refused pull is `ok: false`, status 422, with the reason. `report_to_workspace`:
+  each media `path` (an image or video by `MEDIA_TYPES`: png jpg jpeg gif webp heic mp4 m4v mov webm) is pulled, at
+  most **50 MB** per file, into the media store (`<dataDir>/media/<hash>.<ext>`) and the report is posted with those
+  core-side paths, so cards and chat show it. A media path that can't be pulled (wrong type, oversize, outside, missing)
+  is dropped, never forwarded, and named in the reply's `mediaSkipped`; the rest goes through. A report without media
+  paths is the same single POST as before (the box `cwd` is dropped). The plugin waits up to 180 s for a publish.
 - **Prompts.** `POST /agents/:paneId/prompt` types into the tab's pane, which is attached to the box's tmux, and marks
   the box working so the bridge polls it.
 - **Close.** `POST /sessions/:id/close` and `close_session` check the box for uncommitted or unpushed work over exec and
