@@ -177,12 +177,15 @@ describe('cloud return channel end to end (plugin → outbox → bridge → loop
       assert.match(refused.text, /Workspace agent only/);
       // Tools that need more than one route are refused clearly, without reaching any route.
       const n = echo.seen.length;
-      for (const tool of ['publish_artifact', 'start_project']) {
+      for (const tool of ['start_project']) {
         const out = await mcp.call(tool, { name: 'X', why: 'y', title: 't', prompt: 'p' });
         assert.equal(out.isError, true, tool);
         assert.match(out.text, /not yet available in a cloud Session/, tool);
       }
       assert.equal(echo.seen.length, n);
+      // publish_artifact (#189): inline content goes straight to the artifacts route as the mirror pane.
+      const pub = JSON.parse((await mcp.call('publish_artifact', { title: 'T', content: '<p>x</p>' })).text);
+      assert.deepEqual([pub.echo.method, pub.echo.url, pub.echo.pane], ['POST', '/api/mcp/artifacts', 'w1:p7']);
       // The plugin deleted every reply it read.
       assert.deepEqual(readdirSync(path.join(box.home, '.shephrd/inbox')), []);
       // Replies travel base64'd inside the script (stdin), never as plain JSON.

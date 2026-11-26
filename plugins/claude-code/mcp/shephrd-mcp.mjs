@@ -24,9 +24,10 @@ const PROTOCOL = '2025-06-18';
  *
  * Since the return channel (`cloud-call.mjs`), every tool goes through `cloudCall`: one `{id, v, ts, kind: 'call', tool,
  * args}` line, answered by the Mac into `~/.shephrd/inbox/<id>.json`. The **tool name** alone picks the route, from
- * the server's allowlist (server/src/cloud/calls.ts); tools that need more (publish_artifact, start_project) are
- * answered with a "not yet available" error by the server. request_secret runs as a server-side handler (#188): the
- * value goes into the box's `~/.config/shephrd/env`, and this waits for it as long as the local tool does.
+ * the server's allowlist (server/src/cloud/calls.ts); tools that need more (start_project) are answered with a
+ * "not yet available" error by the server. request_secret runs as a server-side handler (#188): the value goes into the
+ * box's `~/.config/shephrd/env`, and this waits for it as long as the local tool does. `publish_artifact` paths and
+ * `report_to_workspace` media paths are pulled out of the box by the Mac (`cloudArgs`, #189).
  * `api()` is never reached in a box.
  */
 const CLOUD = process.env.SHEPHRD_CLOUD === '1';
@@ -41,12 +42,25 @@ const SECRET_PENDING_NOTE = "Shephrd hasn't answered request_secret yet (the Mac
 
 /** Per-tool wait for a reply in a box, when not the default 60 s. Reports return fast: they matter even unanswered. */
 const CLOUD_TIMEOUTS = { report_to_workspace: 15_000, report_plan: 15_000, request_secret: REQUEST_SECRET_TIMEOUT_MS };
+/** A publish pulls the page out of the box first (up to 16 MB), so it may take longer than the default. */
+const CLOUD_LONG_TIMEOUTS = { publish_artifact: 180_000 };
+
+/**
+ * The box's own working directory, for the tools whose paths are the box's (`publish_artifact` `path`,
+ * `report_to_workspace` `media`): the Mac pulls those files out of the box (server/src/cloud/pull.ts) and resolves a
+ * relative path against this cwd **in the box**, never on the Mac. A report without media paths is sent unchanged.
+ */
+function cloudArgs(name, args) {
+  if (name === 'publish_artifact' && args.path) return { ...args, cwd: process.cwd() };
+  if (name === 'report_to_workspace' && Array.isArray(args.media) && args.media.length) return { ...args, cwd: process.cwd() };
+  return args;
+}
 const QUEUED_NOTE = "Queued in the box outbox; Shephrd hasn't answered yet (the Mac may be asleep) and delivers it when it next reads this box. Don't send it again.";
 
 /** A tool call from a box: the reply's result, a `{pending}` note on timeout, or the reply's error thrown for the model. */
 async function callFromBox(name, args) {
   const pendingNote = name === 'request_secret' ? SECRET_PENDING_NOTE : CLOUD_TIMEOUTS[name] ? QUEUED_NOTE : undefined;
-  const reply = await cloudCall(name, args, { timeoutMs: CLOUD_TIMEOUTS[name], pendingNote });
+  const reply = await cloudCall(name, cloudArgs(name, args), { timeoutMs: CLOUD_TIMEOUTS[name] ?? CLOUD_LONG_TIMEOUTS[name], pendingNote });
   if (reply.pending) return reply;
   if (!reply.ok) throw new Error(reply.error ?? `Shephrd answered HTTP ${reply.status}`);
   return reply.result ?? {};

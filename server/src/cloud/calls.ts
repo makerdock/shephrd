@@ -14,10 +14,17 @@
  *   It gets the same `CallContext` (loopback as the mirror pane, the provider and the box id) and returns a reply body.
  * Tools named in `NOT_YET` answer 501 "not yet available in a cloud Session" until their ticket lands.
  */
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { type CloudReply, OUTBOX_PROTOCOL_VERSION } from '@shephrd/shared';
+import { LIMITS as ARTIFACT_LIMITS } from '../artifacts/store.ts';
+import { config } from '../config.ts';
+import { MEDIA_TYPES, storeMediaFile } from '../media/media.ts';
 import { type CallEntry, OUTBOX_ROUTES } from './outbox.ts';
 import type { BoxProvider } from './provider.ts';
 import { requestSecretCall } from '../secrets/cloud.ts';
+import { PULL_ARTIFACT_MAX_BYTES, PULL_MEDIA_MAX_BYTES, PullError, checkCwd, cloudPullDir, pullPath, safeRel } from './pull.ts';
 
 export type CallMethod = 'GET' | 'POST';
 
@@ -90,6 +97,104 @@ function int(args: Record<string, unknown>, key: string, min: number, max: numbe
   return Math.min(Math.max(Math.round(n), min), max);
 }
 
+/** A loopback answer as a reply body: the result when 2xx, else the route's `error` (capped). */
+function answer(res: { status: number; body: unknown }): ReplyBody {
+  const ok = res.status >= 200 && res.status < 300;
+  if (ok) return { ok, status: res.status, result: res.body };
+  const msg = res.body && typeof res.body === 'object' && typeof (res.body as { error?: unknown }).error === 'string' ? (res.body as { error: string }).error : `Shephrd answered HTTP ${res.status}`;
+  return { ok: false, status: res.status, error: capError(msg) };
+}
+
+/**
+ * `publish_artifact` from a box (#189). `content` goes straight to the route. A `path` is the box's: it is pulled
+ * (`pull.ts`: realpath'd inside the box home or checkout, `PULL_ARTIFACT_MAX_BYTES` total) into a fresh staging folder
+ * under `cloudPullDir`, and the route publishes that folder or file as the mirror pane, so the box path is never
+ * resolved on the Mac. The staging folder is removed whatever happens. `id` (republish) passes through.
+ */
+async function publishFromBox(args: Record<string, unknown>, ctx: CallContext): Promise<ReplyBody> {
+  const route = `${MCP}/artifacts`;
+  const { cwd: boxCwd, path: boxPath, ...rest } = args;
+  const timeoutMs = 60_000;
+  if (boxPath === undefined || boxPath === null || boxPath === '') return answer(await ctx.loopback({ method: 'POST', route, paneId: ctx.paneId, body: rest, timeoutMs }));
+  if (rest.content !== undefined) throw new CallArgError('give exactly one of path and content');
+  let pulled: Awaited<ReturnType<typeof pullPath>>;
+  try {
+    pulled = await pullPath(ctx.provider, ctx.boxId, boxPath as string, { cwd: checkCwd(boxCwd), maxBytes: PULL_ARTIFACT_MAX_BYTES, maxFiles: ARTIFACT_LIMITS.files });
+  } catch (err) {
+    if (err instanceof PullError) return { ok: false, status: 422, error: capError(err.message) };
+    throw err;
+  }
+  const stage = path.join(cloudPullDir(config.dataDir), `${Date.now()}-${randomBytes(6).toString('hex')}`);
+  try {
+    let local: string;
+    if (pulled.kind === 'file') {
+      const name = safeRel(pulled.name) ?? 'page.html';
+      fs.mkdirSync(stage, { recursive: true });
+      local = path.join(stage, name);
+      fs.writeFileSync(local, pulled.bytes);
+    } else {
+      local = path.join(stage, safeRel(pulled.name) ?? 'site');
+      for (const f of pulled.files) {
+        const to = path.join(local, f.rel);
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.writeFileSync(to, f.bytes);
+      }
+      fs.mkdirSync(local, { recursive: true });
+    }
+    return answer(await ctx.loopback({ method: 'POST', route, paneId: ctx.paneId, body: { ...rest, path: local }, timeoutMs }));
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+const MEDIA_EXTS = Object.keys(MEDIA_TYPES);
+const extOf = (p: string) => path.extname(p).toLowerCase();
+
+/**
+ * `report_to_workspace` from a box. With no `media` path entries it is the same single POST as before (any `cwd` the
+ * plugin sent is dropped). Each media `path` is the box's: it is pulled (one file, an image or video by `MEDIA_TYPES`,
+ * `PULL_MEDIA_MAX_BYTES` at most) into the core's content-addressed media store (`storeMediaFile`) and the entry is
+ * rewritten to that core-side path, which the report route then accepts as already servable. An entry that can't be
+ * pulled is dropped (never forwarded: a box path must not be read on the Mac) and named in `mediaSkipped`.
+ */
+async function reportFromBox(args: Record<string, unknown>, ctx: CallContext): Promise<ReplyBody> {
+  const { cwd: boxCwd, ...body } = args;
+  const post = async (b: Record<string, unknown>) => answer(await ctx.loopback({ method: 'POST', route: OUTBOX_ROUTES.report, paneId: ctx.paneId, body: b, timeoutMs: DEFAULT_CALL_TIMEOUT_MS }));
+  const list = Array.isArray(body.media) ? body.media.slice(0, 20) : null;
+  const hasPath = (x: unknown) => typeof x === 'string' || (!!x && typeof x === 'object' && typeof (x as { path?: unknown }).path === 'string' && !(x as { url?: unknown }).url);
+  if (!list || !list.some(hasPath)) return post(body);
+  const cwd = checkCwd(boxCwd);
+  const media: unknown[] = [];
+  const skipped: string[] = [];
+  for (const x of list) {
+    if (!hasPath(x)) {
+      media.push(x);
+      continue;
+    }
+    const entry = (typeof x === 'string' ? { path: x } : { ...(x as Record<string, unknown>) }) as Record<string, unknown>;
+    const raw = String(entry.path).slice(0, 1000);
+    try {
+      if (!MEDIA_TYPES[extOf(raw)]) throw new PullError(`${raw}: not an image or video (${MEDIA_EXTS.join(' ')})`);
+      const pulled = await pullPath(ctx.provider, ctx.boxId, raw, {
+        cwd,
+        maxBytes: PULL_MEDIA_MAX_BYTES,
+        maxFiles: 0,
+        checkFile: (real) => (MEDIA_TYPES[extOf(real)] ? null : `not an image or video (${MEDIA_EXTS.join(' ')})`),
+      });
+      if (pulled.kind !== 'file') throw new PullError(`${raw}: a folder; give a file`);
+      media.push({ ...entry, path: storeMediaFile(pulled.name, config.dataDir, pulled.bytes) });
+    } catch (err) {
+      if (!(err instanceof PullError)) throw err;
+      skipped.push(capError(err.message));
+    }
+  }
+  const out = await post({ ...body, media });
+  if (!skipped.length || !out.ok) return skipped.length && !out.ok ? { ...out, error: capError(`${out.error} (media skipped: ${skipped.join('; ')})`) } : out;
+  const r = out.result && typeof out.result === 'object' ? (out.result as Record<string, unknown>) : {};
+  const earlier = Array.isArray(r.mediaSkipped) ? r.mediaSkipped : [];
+  return { ...out, result: { ...r, mediaSkipped: [...skipped, ...earlier] } };
+}
+
 const withQuery = (route: string, q: URLSearchParams) => (q.size ? `${route}?${q}` : route);
 const post = (route: string, extra: Partial<CallSpec> = {}): CallSpec => ({ method: 'POST', route: () => route, ...extra });
 const get = (route: string): CallSpec => ({ method: 'GET', route: () => route, body: () => undefined });
@@ -99,8 +204,8 @@ const get = (route: string): CallSpec => ({ method: 'GET', route: () => route, b
  * Session gets exactly what a local one gets.
  */
 export const CLOUD_CALLS: Record<string, CallSpec> = {
-  // Reporting. The box's cwd means nothing here, so no `cwd` is added (the local plugin adds one).
-  report_to_workspace: post(OUTBOX_ROUTES.report),
+  // Reporting. The box's cwd means nothing on the Mac: `reportFromBox` drops it and uses it only to pull `media` paths.
+  report_to_workspace: post(OUTBOX_ROUTES.report, { handler: reportFromBox }),
   report_plan: post(OUTBOX_ROUTES.plan),
 
   // Request / response.
@@ -140,6 +245,7 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
     },
     body: () => undefined,
   },
+  publish_artifact: { method: 'POST', route: () => `${MCP}/artifacts`, handler: publishFromBox },
   list_artifacts: get(`${MCP}/artifacts`),
   list_reminders: get(`${MCP}/reminders`),
 
@@ -163,7 +269,7 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
 };
 
 /** Tools the box lists but that need more than a plain JSON route; each gets a `handler` in its own ticket. */
-export const NOT_YET: ReadonlySet<string> = new Set(['publish_artifact', 'start_project']);
+export const NOT_YET: ReadonlySet<string> = new Set(['start_project']);
 
 const capError = (s: string) => (s.length > MAX_ERROR_CHARS ? `${s.slice(0, MAX_ERROR_CHARS)}…` : s);
 
