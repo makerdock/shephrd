@@ -230,7 +230,7 @@ else
 fi
 if ! as_user nomac whoami >/dev/null 2>&1; then
   skip "NoMac isn't signed in: runuser -u $SH_USER -- nomac login"
-
+fi
 # acpx drives the orchestrator when its harness is switched away from the embedded SDK
 # (docs/plans/orchestrator-harness.md): the server expects the binary on PATH and never bundles it.
 if [ ! -x "$SH_HOME/.local/bin/acpx" ]; then
@@ -238,7 +238,6 @@ if [ ! -x "$SH_HOME/.local/bin/acpx" ]; then
   did "installed acpx $(as_user acpx --version 2>/dev/null)"
 else
   ok "acpx $(as_user acpx --version 2>/dev/null) (upgrade: npm install -g --prefix ~/.local acpx@latest)"
-fi
 fi
 
 # ---- 5. Tailscale ------------------------------------------------------------------------------------------------------
