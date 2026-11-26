@@ -81,8 +81,10 @@ back through the hook. Code: `server/src/prompts/pending.ts`, `routes.ts`; hook 
   (`interrupt: true`).
 - **Waiting and falling back.** The hook waits `SHEPHRD_PROMPT_WAIT_S` (default 300, at most 540; its hooks.json `timeout`
   is 600). If nobody answers in that time, the hook closes the prompt and prints nothing, and Claude Code shows its normal
-  terminal prompt. It does the same outside herdr, in a cloud box, with Shephrd down, and for a pane that no Orchestrator
-  owns.
+  terminal prompt. It does the same outside herdr, with Shephrd down, and for a pane that no Orchestrator owns. In a
+  cloud Session's box the hook reaches these same three routes through the return channel (calls `hook_prompt`,
+  `hook_prompt_poll`, `hook_prompt_close`; "Cloud Sessions" below), so a box's AskUserQuestion and permission prompts get
+  the same card.
 - **Behaviour checked on Claude Code 2.1.331.** A permission dialog shows in the terminal while the hook waits, so you can
   still answer there. The hook isn't stopped then, so the server drops the prompt when that tool's `PostToolUse` arrives, or
   on `Stop` / `UserPromptSubmit`. While an AskUserQuestion hook waits, the terminal shows no menu until the hook returns.
@@ -1157,6 +1159,14 @@ SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane sta
   holds Instabox credentials: the core makes the new (sibling) box. Their body is only the tool's own fields, and the
   plugin waits up to 12 min for the reply. A Worker's mirror pane is re-tracked at boot from the herdr snapshot (it is not
   an Orchestrator), and its box is never reaped while that pane exists.
+- **Hooks (#191).** A box sends every Claude Code hook event (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,
+  Notification, PreCompact, Stop, SubagentStop) as a `hook` line to `/api/hooks/claude`; PreToolUse and PreCompact set
+  the pane working. The prompt hook's calls run the "Pending prompts" routes as the mirror pane:
+  `hook_prompt {inputJson, waitSeconds}` → `POST /api/hooks/claude/prompt` (`inputJson` is the hook input as a JSON
+  string, parsed here; `waitSeconds` clamped to 5–540), `hook_prompt_poll {id}` → `POST /api/hooks/claude/prompt/:id/poll`
+  (run beside the box's reads), `hook_prompt_close {id}` → `…/close`; `id` must be a UUID. Replies that land after the
+  plugin returned `pending` reach the model from the box's own UserPromptSubmit (`additionalContext`) and Stop
+  (`decision: "block"`) hooks, framed as data from Shephrd and capped; nothing is typed into the pane.
 - **Prompts.** `POST /agents/:paneId/prompt` types into the tab's pane, which is attached to the box's tmux, and marks
   the box working so the bridge polls it.
 - **Close.** `POST /sessions/:id/close` and `close_session` check the box for uncommitted or unpushed work over exec and

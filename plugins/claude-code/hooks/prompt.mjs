@@ -10,12 +10,18 @@
  * - PermissionRequest → `decision: {behavior: "allow"}` (plus `updatedPermissions`, from Claude Code's own
  *   `permission_suggestions`, for "Yes, and don't ask again") or `{behavior: "deny", message, interrupt}`.
  *
- * Falls back to the normal terminal prompt by printing nothing: outside herdr, with Shephrd down, in a cloud box, or
- * when nobody answers within SHEPHRD_PROMPT_WAIT_S (default 300 s, at most 540; the hook's own `timeout` in hooks.json is 600).
+ * Falls back to the normal terminal prompt by printing nothing: outside herdr, with Shephrd down, or when nobody
+ * answers within SHEPHRD_PROMPT_WAIT_S (default 300 s, at most 540; the hook's own `timeout` in hooks.json is 600).
  * Server side: server/src/prompts/pending.ts.
+ *
+ * In a cloud Session's box (`SHEPHRD_CLOUD=1`, no herdr pane, no Shephrd to call) the same open / poll / close go
+ * through the return channel (`cloudCall`, mcp/cloud-call.mjs) as the calls `hook_prompt`, `hook_prompt_poll` and
+ * `hook_prompt_close` (server/src/cloud/calls.ts), and the answer becomes the identical hook output. The waits fit
+ * inside the 600 s hook timeout: open ≤ 10 s, the wait ≤ 540 s, the last poll ≤ 40 s.
  */
 
 import { pathToFileURL } from 'node:url';
+import { cloudCall } from '../mcp/cloud-call.mjs';
 
 const pane = process.env.HERDR_PANE_ID;
 const port = Number(process.env.SHEPHRD_PORT ?? 4848);
@@ -66,13 +72,60 @@ async function post(path, body, ms) {
   return res.json();
 }
 
+/** Cloud timings (ms): opening the card, and one long-poll (the server holds it 20 s, plus the bridge's reads). */
+export const CLOUD_OPEN_MS = 10_000;
+export const CLOUD_POLL_MS = 40_000;
+
+/**
+ * The box's version of `main`: the hook output for `h` once the user answers in Shephrd, or null to fall back to the
+ * terminal prompt (no card, nobody answered in time, the Mac unreachable). `opts` is for tests.
+ */
+export async function cloudPrompt(h, { home, wait = waitSeconds, openMs = CLOUD_OPEN_MS, pollMs = CLOUD_POLL_MS, inboxPollMs } = {}) {
+  const call = (tool, args, timeoutMs) => cloudCall(tool, args, { home, timeoutMs, pollMs: inboxPollMs, late: false });
+  const open = await call('hook_prompt', { inputJson: JSON.stringify(h), waitSeconds: wait }, openMs);
+  const id = open.ok && typeof open.result?.id === 'string' ? open.result.id : null;
+  if (!id) return null;
+  const deadline = Date.now() + wait * 1000;
+  let closed = false;
+  // Fire and forget: the line is written before the call's first await, so it survives the process exiting next.
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    void call('hook_prompt_close', { id }, 0);
+  };
+  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => (close(), process.exit(0)));
+  try {
+    while (Date.now() < deadline) {
+      const out = await call('hook_prompt_poll', { id }, pollMs);
+      // No reply in time (the Mac is asleep or busy): ask again until the deadline.
+      if (out.pending) continue;
+      if (!out.ok || out.result?.gone) return null;
+      if (out.result?.resolution) {
+        closed = true;
+        return hookOutput(h, out.result.resolution);
+      }
+    }
+    return null;
+  } finally {
+    close();
+  }
+}
+
+/** Whether this hook input is one the prompt hook answers. */
+const handles = (h) => !((h.hook_event_name === 'PreToolUse' && h.tool_name !== 'AskUserQuestion') || (h.hook_event_name === 'PermissionRequest' && h.tool_name === 'AskUserQuestion'));
+
 async function main() {
-  if (!pane || process.env.SHEPHRD_CLOUD === '1') return;
+  const cloud = process.env.SHEPHRD_CLOUD === '1';
+  if (!pane && !cloud) return;
   let raw = '';
   for await (const chunk of process.stdin) raw += chunk;
   const h = JSON.parse(raw || '{}');
-  if (h.hook_event_name === 'PreToolUse' && h.tool_name !== 'AskUserQuestion') return;
-  if (h.hook_event_name === 'PermissionRequest' && h.tool_name === 'AskUserQuestion') return;
+  if (!handles(h)) return;
+  if (cloud) {
+    const out = await cloudPrompt(h);
+    if (out) process.stdout.write(JSON.stringify(out));
+    return;
+  }
 
   const { id, pollMs } = await post('/hooks/claude/prompt', { input: h, waitSeconds }, 3000);
   if (!id) return;

@@ -97,6 +97,9 @@ test('spawn_worker from a box: a second, sibling box labelled with its parent, i
   // Prework cut the Worker's branch from the Project's.
   const prework = s.p.calls.filter((c) => c.op === 'exec' && c.args[0] === out.box).map((c) => c.args[1] as string)[0]!;
   assert.match(prework, /git switch --quiet -c 'feat\/worker-1' 'origin\/feat\/cloud-parent-ab12'/);
+  // Its context.json says Worker (#191: session-start.mjs prints the Worker line in the box).
+  const ctx = [...prework.matchAll(/echo '([A-Za-z0-9+/=]+)' \| base64 -d > "\$HOME\/\.shephrd\/context\.json"/g)].map((m) => JSON.parse(Buffer.from(m[1]!, 'base64').toString('utf8')));
+  assert.deepEqual(ctx.map((c) => [c.level, c.parent]), [['worker', parent.paneId]]);
 
   // Its own ☁︎ mirror tab, stamped as the Project's Worker (fleet_parent), attached to its own box.
   const tab = s.herdr.tabs.find((t) => t.paneId === out.paneId)!;
