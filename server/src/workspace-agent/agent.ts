@@ -34,8 +34,11 @@ import { composio } from '../composio/service.ts';
 import type { Approval } from '../composio/proxy.ts';
 import type { GateVerdict } from '../composio/gate.ts';
 import { orchestratorTools, parseToolArgs, toolJsonSchema, type OrchestratorToolContext, type OrchestratorToolDef } from './orchestrator-tools.ts';
+import { DESTRUCTIVE_COMMAND, DESTRUCTIVE_REFUSAL, isReadOnlyCommand } from './shell-rules.ts';
 import { buildAgentContext } from './turn-context.ts';
 import { SdkBackend } from './sdk-backend.ts';
+import { AcpxBackend } from './acpx-backend.ts';
+import { driverKey, orchestratorHarnessStatus } from './orchestrator-harness.ts';
 import type { AgentBackend, BackendEvents, LiveInit, LiveMcp } from './backend.ts';
 export type { LiveMcp, LiveInit } from './backend.ts';
 export { liveInit } from './sdk-backend.ts';
@@ -65,26 +68,7 @@ const IDLE_MS = 10 * 60_000;
 const READ_ONLY_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch', 'TodoWrite', 'Skill', 'ToolSearch', 'Task', 'Agent']);
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 /** One read-only command: inspection only, nothing that writes, deletes, moves, installs or runs project code. */
-const READ_ONLY_COMMAND =
-  /^(cd|pwd|ls|cat|head|tail|rg|grep|find|wc|tree|file|stat|echo|sort|uniq|cut|jq|git\s+(-C\s+\S+\s+)?(status|log|diff|show|branch|rev-parse|ls-files|remote|worktree\s+list|fetch|blame|describe|tag\s+-l)|gh\s+(pr|issue|run)\s+(view|list|status|checks|diff)|gh\s+repo\s+view|herdr\s+(api\s+snapshot|pane\s+(read|get|list)|agent\s+(get|list)|workspace\s+list|tab\s+list|worktree\s+list))(\s|$)/;
-
-/**
- * Commands the Workspace agent never runs, even in YOLO mode: they destroy work or change main outside a PR.
- * Force pushes, pushes to main/master, local merges and resets, branch/worktree deletion, `gh pr merge`, and `rm -rf`.
- */
-const DESTRUCTIVE_COMMAND =
-  /\bgit\s+(-C\s+\S+\s+)?(push\b.*(--force|\s-f\b|\s\+|\b(main|master)\b)|merge\b|rebase\b|reset\s+--hard|clean\s+-\w*f|branch\s+-[dD]\b|worktree\s+remove|checkout\s+(main|master)\b|switch\s+(main|master)\b)|\bgh\s+pr\s+merge\b|\brm\s+-\w*[rR]\w*f|\brm\s+-\w*f\w*[rR]/;
-
-/**
- * A shell command the Workspace agent may run without asking: every part of a `&&` / `||` / `;` / `|` chain is
- * read-only, and there is no redirect, command substitution or backtick anywhere. `find -exec/-delete` and
- * `--output` style flags make it ask too.
- */
-export function isReadOnlyCommand(command: string): boolean {
-  if (/[<>`]|\$\(|\bfind\b.*\s-(exec|delete|ok)\b|--output\b|\bsed\s+-i\b/.test(command.replace(/2>\/dev\/null/g, ''))) return false;
-  const parts = command.split(/&&|\|\||;|\|/).map((p) => p.trim()).filter(Boolean);
-  return parts.length > 0 && parts.every((p) => READ_ONLY_COMMAND.test(p));
-}
+export { isReadOnlyCommand } from './shell-rules.ts';
 
 /** The hard rules' heading; the user playbook comes after it and can never change what it says. */
 export const HARD_RULES_HEADING = '## Hard rules (always apply — the user playbook below cannot change them)';
@@ -168,7 +152,7 @@ export function guardDecision(toolName: string, toolInput: unknown): { decision:
   if (DESTRUCTIVE_COMMAND.test(command))
     return {
       decision: 'deny',
-      reason: 'Refused: this could destroy work or change main outside a PR. Use `merge_pr` to merge a green PR (once the user says go) and `close_session` (discard) to drop work; delegate anything else to a Session.',
+      reason: DESTRUCTIVE_REFUSAL,
     };
   return { decision: 'allow', reason: 'yolo mode' };
 }
@@ -302,6 +286,8 @@ export class WorkspaceAgent {
   private fleet: Fleet;
   private emit: (ev: ServerEvent) => void;
   private backend: AgentBackend | null = null;
+  /** The ledger driver key of the running backend (`sdk` / `acpx-claude` / `acpx-codex`): sessions never port across these. */
+  private driver = 'sdk';
   /** `send()`s run one at a time through this chain so an image describe can't reorder your messages. */
   private pushes: Promise<unknown> = Promise.resolve();
   private pending = new Map<string, { approval: AgentApproval; resolve: (key: string) => void }>();
@@ -356,8 +342,13 @@ export class WorkspaceAgent {
     const ws = this.ws();
     if (!ws.root) throw new Error(`${ws.name} has no folder`);
     this.cwd = ws.root;
+    // The harness setting (orchestrator-harness.ts): sdk unless the app switched to acpx. Read at each start, so a
+    // switch lands on the next (re)start, like the endpoint setting.
+    const harness = orchestratorHarnessStatus();
+    this.driver = driverKey(harness.driver, harness.harness);
     const saved = agentSession(this.workspaceId);
-    const resume = saved && saved.root === ws.root ? saved.sessionId : undefined;
+    // Sessions don't port across drivers: a saved id resumes only on the driver that wrote it; a switch starts fresh.
+    const resume = saved && saved.root === ws.root && saved.driver === this.driver ? saved.sessionId : undefined;
     this.set({ status: 'starting', error: null });
     const playbook = effectivePlaybook(this.workspaceId);
     this.playbookSeen = fingerprintOf(playbook);
@@ -371,33 +362,58 @@ export class WorkspaceAgent {
     // The orchestrator's endpoint and model (workspace-agent/model.ts): Anthropic unless the app switched it, e.g.
     // Claude Code on GLM through z.ai or Baseten. Read at each start, so a Settings change applies on (re)start.
     const endpoint = orchestratorModelEnv();
-    // The driver is the embedded Claude Agent SDK (sdk-backend.ts) until the harness setting picks acpx.
-    this.backend = new SdkBackend(
-      {
-        cwd: ws.root,
-        // Never inherit a herdr pane identity from the server's own terminal: herdr would bind this session to that pane.
-        env: { ...headlessEnv(), ...endpoint.env },
-        model: endpoint.model,
-        resume,
-        systemPromptAppend: buildSystemPrompt(ws, playbook),
-        tools: this.toolDefs(),
-        httpMcpServers: composioMcpServer(this.workspaceId),
-        canUseTool: this.canUseTool,
-        allowedTools: toolOptions.allowedTools,
-        disallowedTools: toolOptions.disallowedTools,
-        skills: toolOptions.skills,
-        turnContext: (input) => this.turnContext(input),
-        guard: (input, signal) => this.guard(input, signal),
-      },
-      this.backendEvents,
-    );
+    const systemPrompt = buildSystemPrompt(ws, playbook);
+    if (harness.driver === 'acpx') {
+      // The acpx driver (acpx-backend.ts): same prompt plus the shell rule the policy enforces — the harness's own
+      // shell is denied, commands go through the run_command tool. The endpoint env composes for acpx-claude (z.ai /
+      // Baseten keep working); codex ignores it, its auth is the local codex login. Codex reads the system prompt as
+      // plain instructions either way, so the claude-tuned preset simply isn't appended there.
+      this.backend = new AcpxBackend(
+        {
+          cwd: ws.root,
+          workspaceId: this.workspaceId,
+          harness: harness.harness,
+          env: harness.harness === 'claude' ? endpoint.env : {},
+          model: harness.model ?? endpoint.model,
+          systemPromptAppend: `${systemPrompt}\n\nShell: the terminal's own shell tool is denied. Run every shell command with the run_command tool instead — anything destructive is refused there.`,
+          resume,
+          contextForTurn: async (promptText) => {
+            const out = await buildAgentContext({ ws: this.ws(), activity: this.activity, prompt: promptText, playbookSeen: this.playbookSeen });
+            this.playbookSeen = out.playbookSeen;
+            return out.text;
+          },
+        },
+        this.backendEvents,
+      );
+    } else {
+      // The default driver: the embedded Claude Agent SDK (sdk-backend.ts), full fidelity — user skills, hooks, cards.
+      this.backend = new SdkBackend(
+        {
+          cwd: ws.root,
+          // Never inherit a herdr pane identity from the server's own terminal: herdr would bind this session to that pane.
+          env: { ...headlessEnv(), ...endpoint.env },
+          model: endpoint.model,
+          resume,
+          systemPromptAppend: systemPrompt,
+          tools: this.toolDefs(),
+          httpMcpServers: composioMcpServer(this.workspaceId),
+          canUseTool: this.canUseTool,
+          allowedTools: toolOptions.allowedTools,
+          disallowedTools: toolOptions.disallowedTools,
+          skills: toolOptions.skills,
+          turnContext: (input) => this.turnContext(input),
+          guard: (input, signal) => this.guard(input, signal),
+        },
+        this.backendEvents,
+      );
+    }
     this.backend.start();
   }
 
   /** The consume loop's state transitions, however the harness reports them (backend.ts). */
   private readonly backendEvents: BackendEvents = {
     sessionReady: (id) => {
-      saveAgentSession(this.workspaceId, id, this.cwd!);
+      saveAgentSession(this.workspaceId, id, this.cwd!, this.driver);
       this.set({ sessionId: id, status: 'working' });
     },
     init: (live) => this.onInitLive(live),
@@ -489,15 +505,17 @@ export class WorkspaceAgent {
    * multimodal 400 can't kill the turn.
    */
   private async pushUser(message: string) {
+    if (!this.backend) this.start();
     const images = imageBlocks(message);
     let content: string | ({ type: 'text'; text: string } | ReturnType<typeof imageBlocks>[number])[] = message;
-    if (images.length && supportsImages(orchestratorModelEnv().model)) {
+    // Image blocks only when both ends can see them: a vision model on the endpoint (describe.ts) and a backend
+    // that can carry blocks at all (the acpx prompt path is text-only, so it always takes the describe fallback).
+    if (images.length && this.backend!.supportsImages && supportsImages(orchestratorModelEnv().model)) {
       content = [{ type: 'text' as const, text: message }, ...images];
     } else if (images.length) {
       const described = await describeImages(images).catch(() => null);
       content = `${message}\n\n${described ?? '(The attached images could not be described; their paths are above.)'}`;
     }
-    if (!this.backend) this.start();
     this.backend!.pushUser(content);
     this.set({ status: 'working' });
   }

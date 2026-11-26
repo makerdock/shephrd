@@ -16,6 +16,7 @@ export type * from './workspaces.ts';
 export type * from './artifacts.ts';
 export type * from './composio.ts';
 export type * from './orchestrator-model.ts';
+export type * from './orchestrator-harness.ts';
 export type * from './capabilities.ts';
 export type * from './ideas.ts';
 export type * from './slack.ts';

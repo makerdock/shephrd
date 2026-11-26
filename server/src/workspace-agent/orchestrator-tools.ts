@@ -26,6 +26,7 @@ import { listReminders } from './reminders.ts';
 import { WHEN_HELP, addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
 import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
 import { redact } from '../redact.ts';
+import { runShellCommand } from './shell-rules.ts';
 import type { Activity } from './activity.ts';
 
 /**
@@ -105,6 +106,20 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
         // Composio (composio/agent-tools.ts): a sign-in link for any app, and what is connected.
         def('connect_app', connectAppTool.description, connectAppTool.schema, async (a) => text(await connectAppTool.run(composio, a))),
         def('list_apps', listAppsTool.description, listAppsTool.schema, async (a) => text(await listAppsTool.run(composio, a))),
+        def(
+          'run_command',
+          'Run a shell command in the Workspace root: inspection and checks — `gh` (PR checks, views, api), `git fetch`/`status`/`log`/`diff`, scripts, test runs, `ls`/`cat`/`rg`. Anything that edits files, destroys work or bypasses the PR flow (force push, push to main, merge, reset --hard, branch/worktree deletion, `gh pr merge`, `rm -rf`) is refused before it starts — changes go to a Session. Never edit files with it either. Output is the command\'s stdout+stderr (long output tail-kept), with the exit code when it fails.',
+          {
+            command: z.string().describe('The shell command, run with /bin/sh -c in the Workspace root.'),
+            timeoutSeconds: z.number().optional().describe('Kill the command after this many seconds (default 120, cap 600).'),
+          },
+          async (a) => {
+            const ws = ctx.ws();
+            if (!ws.root) return text('This Workspace has no folder.');
+            const r = await runShellCommand(ws.root, a.command, a.timeoutSeconds);
+            return text(r.output);
+          },
+        ),
         def('list_sessions', 'List every Session and Project in this Workspace with status, branch, kind, plan progress, Workers, whether it is still running, its live activity (newest last) and the request each serves.', {}, async () => {
           const ws = ctx.ws();
           const repos = await workspaceRepos(ws.root);

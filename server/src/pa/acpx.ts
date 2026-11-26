@@ -84,6 +84,14 @@ export interface AcpxTarget {
    * instead of no tools at all. The Workspace profiler (`workspaces/profile.ts`) explores a repo this way.
    */
   readOnly?: boolean;
+  /**
+   * An acpx `--permission-policy` file, replacing the approve/deny flags entirely: exact-token rules plus a
+   * `defaultAction` (workspace-agent/acpx-policy.ts for the orchestrator). Matching is exact-token, never a
+   * pattern, so destructive shell commands cannot be policy-denied — deny `execute` wholesale instead.
+   */
+  permissionPolicy?: string;
+  /** Extra environment merged over `acpxEnv()` — the orchestrator's endpoint env (`ANTHROPIC_BASE_URL`…) for acpx-claude. */
+  env?: Record<string, string | undefined>;
 }
 
 /** Tools a `readOnly` target may use. Anything that writes or runs a command is denied. */
@@ -92,16 +100,19 @@ const READ_ONLY_TOOLS = 'Read,Glob,Grep';
 /**
  * Global flags. Every tool call is approved: the PA's raw shell and herdr CLI are its fallback, trusted and logged
  * in the Group chat rather than gated (docs/adr/0003). Before #11 this was `--deny-all`. A target without an
- * `mcpConfig` only reads text it is given, so it gets no tools at all.
+ * `mcpConfig` only reads text it is given, so it gets no tools at all. A `permissionPolicy` target decides every
+ * call by its own rules file instead of these flags.
  */
 function globalArgs(t: Omit<AcpxTarget, 'session'>): string[] {
   return [
     '--cwd', t.cwd,
-    ...(t.mcpConfig
-      ? ['--approve-all', '--mcp-config', t.mcpConfig]
-      : t.readOnly
-        ? ['--approve-reads', '--non-interactive-permissions', 'deny', '--allowed-tools', READ_ONLY_TOOLS]
-        : ['--deny-all', '--allowed-tools', '']),
+    ...(t.permissionPolicy
+      ? ['--permission-policy', t.permissionPolicy, ...(t.mcpConfig ? ['--mcp-config', t.mcpConfig] : [])]
+      : t.mcpConfig
+        ? ['--approve-all', '--mcp-config', t.mcpConfig]
+        : t.readOnly
+          ? ['--approve-reads', '--non-interactive-permissions', 'deny', '--allowed-tools', READ_ONLY_TOOLS]
+          : ['--deny-all', '--allowed-tools', '']),
     '--format', 'json',
     '--ttl', String(t.ttlSeconds),
     '--timeout', String(t.timeoutSeconds),
@@ -120,13 +131,13 @@ interface RunResult {
   stderr: string;
 }
 
-function run(args: string[], opts: { stdin?: string; onLine?: (line: string) => void; killAfterMs: number }): Promise<RunResult> {
+function run(args: string[], opts: { stdin?: string; onLine?: (line: string) => void; killAfterMs: number; env?: Record<string, string | undefined> }): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     // Without the herdr pane identity (`headlessEnv`): these are the server's own Claude runs (Workspace profiles and
     // logo runs in each repo, the prompt parser, the PA). A server started inside a herdr pane passed `HERDR_PANE_ID`
     // on, and herdr's Claude hook then bound each run's headless session to that pane: the primary checkout's tab
     // showed capacitr-app's profile run, its transcript was refused as headless, and the pane fell back to screen reads.
-    const child = spawn('acpx', args, { stdio: ['pipe', 'pipe', 'pipe'], env: acpxEnv() });
+    const child = spawn('acpx', args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...acpxEnv(), ...opts.env } as NodeJS.ProcessEnv });
     let stderr = '';
     let buf = '';
     const timer = setTimeout(() => child.kill('SIGTERM'), opts.killAfterMs);
@@ -176,13 +187,13 @@ function stderrTail(stderr: string): string {
  * update spends minutes in `npx` fetching it before `initialize` answers, hence the long wait.
  */
 export async function ensureSession(t: AcpxTarget): Promise<void> {
-  const res = await run([...globalArgs(t), t.agent, 'sessions', 'ensure', '--name', t.session], { killAfterMs: 360_000 });
+  const res = await run([...globalArgs(t), t.agent, 'sessions', 'ensure', '--name', t.session], { killAfterMs: 360_000, env: t.env });
   if (res.code !== 0) throw new AcpxError(failureText(t.agent, res), 'failed');
 }
 
 /** Replace the named session with a fresh one, dropping its history. */
 export async function newSession(t: AcpxTarget): Promise<void> {
-  const res = await run([...globalArgs(t), t.agent, 'sessions', 'new', '--name', t.session], { killAfterMs: 360_000 });
+  const res = await run([...globalArgs(t), t.agent, 'sessions', 'new', '--name', t.session], { killAfterMs: 360_000, env: t.env });
   if (res.code !== 0) throw new AcpxError(failureText(t.agent, res), 'failed');
 }
 
@@ -276,6 +287,7 @@ async function drive(
   let rpcError: string | null = null;
   const res = await run([...globalArgs(t), t.agent, ...command], {
     stdin: text,
+    env: t.env,
     killAfterMs: (t.timeoutSeconds + 30) * 1000,
     onLine(line) {
       let msg: JsonRpcLine;
@@ -306,5 +318,5 @@ async function drive(
 
 /** Cooperatively cancel the in-flight prompt, if any. */
 export async function cancelPrompt(t: AcpxTarget): Promise<void> {
-  await run([...globalArgs(t), t.agent, 'cancel', '-s', t.session], { killAfterMs: 30_000 });
+  await run([...globalArgs(t), t.agent, 'cancel', '-s', t.session], { killAfterMs: 30_000, env: t.env });
 }

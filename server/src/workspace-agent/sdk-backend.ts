@@ -145,7 +145,9 @@ export class SdkBackend implements AgentBackend {
   private sdkTools() {
     return createSdkMcpServer({
       name: 'shephrd',
-      tools: this.opts.tools.map((d) =>
+      // `run_command` is the acpx backend's shell (the harness's own is policy-denied there); the SDK agent keeps
+      // its Bash with the guard hook instead, and one shell per agent keeps the prompt unambiguous.
+      tools: this.opts.tools.filter((d) => d.name !== 'run_command').map((d) =>
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         tool(d.name, d.description, d.schema as any, (args: any) => d.run(args)),
       ),

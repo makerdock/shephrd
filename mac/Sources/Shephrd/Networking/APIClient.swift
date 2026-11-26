@@ -338,6 +338,14 @@ struct APIClient: Sendable {
         try await send(OrchestratorModelStatus.self, "PUT", "orchestrator/model", body: update, timeout: APIClient.slowTimeout)
     }
 
+    func orchestratorHarness() async throws -> OrchestratorHarnessStatus { try await send(OrchestratorHarnessStatus.self, "GET", "orchestrator/harness") }
+
+    /// `PUT /orchestrator/harness`: a PATCH; the server restarts every running Workspace agent on save, and the
+    /// switch starts a fresh session (conversations don't port across harnesses).
+    func setOrchestratorHarness(_ update: OrchestratorHarnessUpdate) async throws -> OrchestratorHarnessStatus {
+        try await send(OrchestratorHarnessStatus.self, "PUT", "orchestrator/harness", body: update, timeout: APIClient.slowTimeout)
+    }
+
     // MARK: Composio (outside apps, docs/API.md "Composio"). The key goes to the server once and never comes back.
 
     func composioStatus() async throws -> ComposioStatus { try await send(ComposioStatus.self, "GET", "composio") }

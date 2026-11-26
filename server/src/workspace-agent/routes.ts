@@ -9,6 +9,7 @@ import { withAcks } from '../transcripts/ack.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { OrchestratorModelError, orchestratorModelStatus, parseOrchestratorModel, updateOrchestratorModel } from './model.ts';
+import { orchestratorHarnessStatus, parseOrchestratorHarness, updateOrchestratorHarness } from './orchestrator-harness.ts';
 import { setAgentApprover } from '../composio/routes.ts';
 import { composio } from '../composio/service.ts';
 import { Attention, MergeError, prInfo } from './attention.ts';
@@ -94,6 +95,27 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       res.status(err instanceof OrchestratorModelError ? 409 : 500).json({ error: (err as Error).message });
     }
   });
+  /** Which driver and harness the Workspace agents run on (workspace-agent/orchestrator-harness.ts). */
+  r.get('/orchestrator/harness', (_req, res) => {
+    res.json(orchestratorHarnessStatus());
+  });
+
+  /**
+   * `OrchestratorHarnessUpdate` PATCH → the new `OrchestratorHarnessStatus`. A saved change stops every running agent
+   * (the model setting's precedent): each starts fresh on the new driver with its next message — sessions don't port.
+   */
+  r.put('/orchestrator/harness', (req, res) => {
+    const patch = parseOrchestratorHarness(req.body);
+    if (!patch) return void res.status(400).json({ error: 'expected {driver?: "sdk"|"acpx"|null, harness?: "claude"|"codex"|null, model?: string|null}' });
+    try {
+      const status = updateOrchestratorHarness(patch);
+      if (patch.driver !== undefined || patch.harness !== undefined || patch.model !== undefined) for (const a of agents.all()) a.stop();
+      res.json(status);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
   const note = wireReports(fleet, agents);
   const activity = new Activity(fleet, note);
   agents.activity = activity;

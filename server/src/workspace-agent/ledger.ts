@@ -29,15 +29,20 @@ db.exec(`
   );
 `);
 
+// The driver the session id belongs to (`sdk` or `acpx-claude`/`acpx-codex`): sessions don't port across harnesses,
+// so a start on another driver must not resume it (docs/plans/orchestrator-harness.md).
+const agentCols = db.prepare(`PRAGMA table_info(workspace_agents)`).all() as { name: string }[];
+if (!agentCols.some((c) => c.name === 'driver')) db.exec(`ALTER TABLE workspace_agents ADD COLUMN driver TEXT NOT NULL DEFAULT 'sdk'`);
+
 // ---- Workspace agent sessions -------------------------------------------------------
 
-export function agentSession(workspaceId: string): { sessionId: string; root: string } | null {
-  const row = db.prepare(`SELECT session_id, root FROM workspace_agents WHERE workspace_id = ?`).get(workspaceId) as { session_id: string; root: string } | undefined;
-  return row ? { sessionId: row.session_id, root: row.root } : null;
+export function agentSession(workspaceId: string): { sessionId: string; root: string; driver: string } | null {
+  const row = db.prepare(`SELECT session_id, root, driver FROM workspace_agents WHERE workspace_id = ?`).get(workspaceId) as { session_id: string; root: string; driver: string } | undefined;
+  return row ? { sessionId: row.session_id, root: row.root, driver: row.driver } : null;
 }
 
-export function saveAgentSession(workspaceId: string, sessionId: string, root: string) {
-  db.prepare(`INSERT OR REPLACE INTO workspace_agents (workspace_id, session_id, root, updated_at) VALUES (?, ?, ?, ?)`).run(workspaceId, sessionId, root, Date.now());
+export function saveAgentSession(workspaceId: string, sessionId: string, root: string, driver = 'sdk') {
+  db.prepare(`INSERT OR REPLACE INTO workspace_agents (workspace_id, session_id, root, driver, updated_at) VALUES (?, ?, ?, ?, ?)`).run(workspaceId, sessionId, root, driver, Date.now());
 }
 
 // ---- Requests -------------------------------------------------------------------------

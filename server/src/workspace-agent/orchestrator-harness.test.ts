@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { driverKey, orchestratorHarnessStatus, parseOrchestratorHarness, updateOrchestratorHarness } from './orchestrator-harness.ts';
+
+/**
+ * The harness setting (orchestrator-harness.ts): validation of the PATCH bodies, the file round-trip, and the
+ * defaults. The test suite runs with a throwaway SHEPHRD_DATA_DIR, so the writes land nowhere real.
+ */
+
+describe('orchestrator harness settings', () => {
+  it('defaults to the sdk driver on claude with no file', () => {
+    assert.deepEqual(orchestratorHarnessStatus(), { driver: 'sdk', harness: 'claude', model: null });
+  });
+
+  it('parses PATCH bodies: absent untouched, null clears, values validate', () => {
+    assert.deepEqual(parseOrchestratorHarness({}), {});
+    assert.deepEqual(parseOrchestratorHarness({ driver: 'acpx', harness: 'codex', model: 'gpt-5.2' }), { driver: 'acpx', harness: 'codex', model: 'gpt-5.2' });
+    assert.deepEqual(parseOrchestratorHarness({ driver: null, harness: null, model: null }), { driver: null, harness: null, model: null });
+    assert.equal(parseOrchestratorHarness({ driver: 'emacs' }), null);
+    assert.equal(parseOrchestratorHarness({ harness: 'opencode' }), null);
+    assert.equal(parseOrchestratorHarness({ model: 'has spaces' }), null);
+    assert.equal(parseOrchestratorHarness(null), null);
+    assert.equal(parseOrchestratorHarness('acpx'), null);
+  });
+
+  it('a PATCH writes only its own fields and reads back', () => {
+    const after = updateOrchestratorHarness({ driver: 'acpx', harness: 'codex' });
+    assert.deepEqual(after, { driver: 'acpx', harness: 'codex', model: null });
+    const model = updateOrchestratorHarness({ model: 'gpt-5.2-codex' });
+    assert.deepEqual(model, { driver: 'acpx', harness: 'codex', model: 'gpt-5.2-codex' }, 'driver and harness survive a model patch');
+    const cleared = updateOrchestratorHarness({ driver: null, harness: null, model: null });
+    assert.deepEqual(cleared, { driver: 'sdk', harness: 'claude', model: null }, 'null clears back to the defaults');
+  });
+
+  it('driverKey keys the ledger sessions per driver', () => {
+    assert.equal(driverKey('sdk', 'claude'), 'sdk');
+    assert.equal(driverKey('acpx', 'claude'), 'acpx-claude');
+    assert.equal(driverKey('acpx', 'codex'), 'acpx-codex');
+    assert.notEqual(driverKey('acpx', 'claude'), driverKey('acpx', 'codex'), 'a harness switch must not resume');
+  });
+});
