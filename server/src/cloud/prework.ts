@@ -248,6 +248,14 @@ j.hasCompletedOnboarding = true;
 j.projects = j.projects || {};
 j.projects[process.argv[1]] = Object.assign({}, j.projects[process.argv[1]], { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true });
 fs.writeFileSync(p, JSON.stringify(j, null, 2));
+// The one-time "Bypass Permissions mode" confirmation: the snapshot accepts it (cloud-snapshot.ts); a box from a bare
+// template would otherwise sit on that screen and never read its brief.
+const sd = require("os").homedir() + "/.claude", s = sd + "/settings.json";
+fs.mkdirSync(sd, { recursive: true });
+let t = {}; try { t = JSON.parse(fs.readFileSync(s, "utf8")); } catch {}
+t.skipDangerousModePermissionPrompt = true;
+t.env = Object.assign({}, t.env, { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1" });
+fs.writeFileSync(s, JSON.stringify(t, null, 2));
 ' '${dir}'
 if ! tmux has-session -t ${TMUX_SESSION} 2>/dev/null; then
   tmux new-session -d -s ${TMUX_SESSION} -x 200 -y 50 -c '${dir}' \\

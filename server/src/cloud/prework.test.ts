@@ -220,6 +220,12 @@ test('prework fails clearly when Claude Code is missing and npm is absent', () =
   assert.match(r.stderr, /Claude Code is not installed/);
 });
 
+test('prework accepts the bypass-permissions screen before Claude Code starts (a bare template has no snapshot settings)', () => {
+  const s = preworkScript(ok);
+  assert.ok(s.includes('t.skipDangerousModePermissionPrompt = true'));
+  assert.ok(s.indexOf('skipDangerousModePermissionPrompt') < s.indexOf('tmux new-session'));
+});
+
 test('the tool check runs before anything in prework uses tmux or claude', () => {
   const s = preworkScript(ok);
   const ensure = s.indexOf('ensure_tmux ||');
