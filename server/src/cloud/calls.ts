@@ -17,6 +17,7 @@
 import { type CloudReply, OUTBOX_PROTOCOL_VERSION } from '@shephrd/shared';
 import { type CallEntry, OUTBOX_ROUTES } from './outbox.ts';
 import type { BoxProvider } from './provider.ts';
+import { requestSecretCall } from '../secrets/cloud.ts';
 
 export type CallMethod = 'GET' | 'POST';
 
@@ -156,10 +157,13 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   finish_alignment: post(`${MCP}/alignment/finish`),
   start_idea_from_description: post(`${MCP}/ideas`, { body: (a) => ({ description: a.description, ...(a.name ? { name: a.name } : {}) }) }),
   graduate_idea: { method: 'POST', route: (a) => `${MCP}/ideas/${encodeURIComponent(str(a, 'id', IDEA_RE, 'idea id'))}/graduate`, body: () => ({}) },
+
+  // Handlers. request_secret (#188): open → poll → close as the mirror pane; the value goes into the box only.
+  request_secret: requestSecretCall(),
 };
 
 /** Tools the box lists but that need more than a plain JSON route; each gets a `handler` in its own ticket. */
-export const NOT_YET: ReadonlySet<string> = new Set(['request_secret', 'publish_artifact', 'start_project']);
+export const NOT_YET: ReadonlySet<string> = new Set(['publish_artifact', 'start_project']);
 
 const capError = (s: string) => (s.length > MAX_ERROR_CHARS ? `${s.slice(0, MAX_ERROR_CHARS)}…` : s);
 

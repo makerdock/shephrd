@@ -24,19 +24,29 @@ const PROTOCOL = '2025-06-18';
  *
  * Since the return channel (`cloud-call.mjs`), every tool goes through `cloudCall`: one `{id, v, ts, kind: 'call', tool,
  * args}` line, answered by the Mac into `~/.shephrd/inbox/<id>.json`. The **tool name** alone picks the route, from
- * the server's allowlist (server/src/cloud/calls.ts); tools that need more (request_secret, publish_artifact,
- * start_project) are answered with a "not yet available" error by the server. `api()` is never reached in a box.
+ * the server's allowlist (server/src/cloud/calls.ts); tools that need more (publish_artifact, start_project) are
+ * answered with a "not yet available" error by the server. request_secret runs as a server-side handler (#188): the
+ * value goes into the box's `~/.config/shephrd/env`, and this waits for it as long as the local tool does.
+ * `api()` is never reached in a box.
  */
 const CLOUD = process.env.SHEPHRD_CLOUD === '1';
 export { appendOutbox };
 
+/**
+ * request_secret waits for the user to paste the key: the server's own wait (15 min, secrets/requests.ts `WAIT_MS`)
+ * plus its handler's grace, so the box hears the real outcome rather than `pending`.
+ */
+const REQUEST_SECRET_TIMEOUT_MS = 18 * 60_000;
+const SECRET_PENDING_NOTE = "Shephrd hasn't answered request_secret yet (the Mac may be asleep). Don't ask again; check ~/.config/shephrd/env later.";
+
 /** Per-tool wait for a reply in a box, when not the default 60 s. Reports return fast: they matter even unanswered. */
-const CLOUD_TIMEOUTS = { report_to_workspace: 15_000, report_plan: 15_000 };
+const CLOUD_TIMEOUTS = { report_to_workspace: 15_000, report_plan: 15_000, request_secret: REQUEST_SECRET_TIMEOUT_MS };
 const QUEUED_NOTE = "Queued in the box outbox; Shephrd hasn't answered yet (the Mac may be asleep) and delivers it when it next reads this box. Don't send it again.";
 
 /** A tool call from a box: the reply's result, a `{pending}` note on timeout, or the reply's error thrown for the model. */
 async function callFromBox(name, args) {
-  const reply = await cloudCall(name, args, { timeoutMs: CLOUD_TIMEOUTS[name], pendingNote: CLOUD_TIMEOUTS[name] ? QUEUED_NOTE : undefined });
+  const pendingNote = name === 'request_secret' ? SECRET_PENDING_NOTE : CLOUD_TIMEOUTS[name] ? QUEUED_NOTE : undefined;
+  const reply = await cloudCall(name, args, { timeoutMs: CLOUD_TIMEOUTS[name], pendingNote });
   if (reply.pending) return reply;
   if (!reply.ok) throw new Error(reply.error ?? `Shephrd answered HTTP ${reply.status}`);
   return reply.result ?? {};
@@ -354,7 +364,7 @@ const TOOLS = [
   {
     name: 'request_secret',
     description:
-      'Ask the user for an API key or other secret without it passing through you or the chat. Call this instead of asking the user to paste a key in chat. A "Needs you" card on their Mac and iPhone (with a push) shows the key name, why you need it and the file, with a secure paste field. When they save, Shephrd writes `NAME=value` into the env file (created if missing, other lines kept, mode 600) and you get only `{saved: true, name, path}`, or `{cancelled: true}` if they cancel or it times out (15 minutes). The call waits until then. The target defaults to `.env` at the root of your worktree; it must be an env file (.env, .env.local, name.env) inside your worktree, this Workspace\'s repo or Shephrd\'s data dir, and gitignored. Load the key from that file; never print, echo or log it.',
+      'Ask the user for an API key or other secret without it passing through you or the chat. Call this instead of asking the user to paste a key in chat. A "Needs you" card on their Mac and iPhone (with a push) shows the key name, why you need it and the file, with a secure paste field. When they save, Shephrd writes `NAME=value` into the env file (created if missing, other lines kept, mode 600) and you get only `{saved: true, name, path}`, or `{cancelled: true}` if they cancel or it times out (15 minutes). The call waits until then. The target defaults to `.env` at the root of your worktree; it must be an env file (.env, .env.local, name.env) inside your worktree, this Workspace\'s repo or Shephrd\'s data dir, and gitignored. Load the key from that file; never print, echo or log it. In a cloud Session the key always goes into `~/.config/shephrd/env` in your box (leave target out): `set -a; . ~/.config/shephrd/env; set +a` before the command that needs it.',
     inputSchema: {
       type: 'object',
       properties: {

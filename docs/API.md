@@ -134,6 +134,19 @@ The card: `kind: 'blocked'`, id `vault:<id>`, `secret: SecretRequest {id, name, 
 orchestratorId, workspaceId, createdAt, expiresAt}`, no options or actions. The notification title is `Secret · <who>
 needs <name>`.
 
+**From a cloud Session's box** (#188): the same tool, the same routes, the same card, but nothing is written on this
+Mac. The box's call (`kind: 'call'`, `tool: 'request_secret'`) runs a server-side handler (`server/src/secrets/cloud.ts`)
+that drives `POST /mcp/secret` → `/poll` (repeated) → `/close` on loopback as the mirror pane, so `guard.ts` and
+`scope.ts` judge it as a local Session. For a cloud caller the target is always the box's `~/.config/shephrd/env`
+(`target` must be absent or exactly that; anything else is 400), `replaces` is always false, and the card summary says
+"in its cloud box". When the user saves, the value goes into the box over `instabox exec` **stdin**, base64'd inside a
+script (`server/src/cloud/envwrite.ts`: `umask 077`, folder 0700, file 0600, a symlinked file refused, every `NAME=` /
+`export NAME=` line dropped and the new one appended through a temp file and `mv`), never in argv, the outbox, the
+inbox or a log. A failed box write answers the app 502 (redacted, the value cut out) and the request stays open; a
+request whose handler is gone answers 409. The box gets `{saved: true, name, path: "~/.config/shephrd/env"}` or
+`{cancelled: true, name, reason?}`. The plugin waits up to 18 minutes for this tool (the server's 15 plus grace), and the
+bridge keeps the box on the 1 s poll and holds its lease while the handler runs.
+
 ## Harnesses
 
 A tab or Session runs one of four harnesses (`TabAgentKind`: `claude`, `codex`, `opencode`, `devin`), chosen by the app's
@@ -1118,7 +1131,8 @@ SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane sta
   `report_plan`), and writes `CloudReply {id, v, ok, status, result | error}` into the box at
   `~/.shephrd/inbox/<id>.json` (tmp then rename, over exec stdin). Path and query params are built from validated args;
   a line with any other key (a route, method, header), an unknown tool, bad args or another `v` gets an `ok: false`
-  reply (400/404) and runs nothing; `request_secret`, `publish_artifact`, `start_project` answer 501 for now. Args
+  reply (400/404) and runs nothing; `publish_artifact`, `start_project` answer 501 for now. `request_secret` runs a
+  handler (open → poll → close; the value goes into the box only: "Secret requests" above). Args
   strings are capped at 32 KB, lines at 64 KB, replies at 256 KB (413). At most once per id. The box is read every 1 s
   while a call is open or was made in the last 10 s, else 3 s. The plugin waits up to 60 s (15 s for reports) and then
   returns `{pending: true, id, note}`. Old `report` / `plan` lines still work (run as those tools, no reply).
