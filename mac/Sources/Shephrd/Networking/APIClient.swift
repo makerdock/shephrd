@@ -329,6 +329,15 @@ struct APIClient: Sendable {
 
     func revokeLanDevice(_ id: String) async throws -> LanStatus { try await send(LanStatus.self, "POST", "lan/devices/\(id)/revoke") }
 
+    // MARK: Orchestrator model (docs/API.md "Orchestrator model"). The token goes to the server once and never comes back.
+
+    func orchestratorModel() async throws -> OrchestratorModelStatus { try await send(OrchestratorModelStatus.self, "GET", "orchestrator/model") }
+
+    /// `PUT /orchestrator/model`: a PATCH; the server restarts every running Workspace agent on save.
+    func setOrchestratorModel(_ update: OrchestratorModelUpdate) async throws -> OrchestratorModelStatus {
+        try await send(OrchestratorModelStatus.self, "PUT", "orchestrator/model", body: update, timeout: APIClient.slowTimeout)
+    }
+
     // MARK: Composio (outside apps, docs/API.md "Composio"). The key goes to the server once and never comes back.
 
     func composioStatus() async throws -> ComposioStatus { try await send(ComposioStatus.self, "GET", "composio") }

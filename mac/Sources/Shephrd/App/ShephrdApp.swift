@@ -265,8 +265,8 @@ struct ShephrdCommands: Commands {
 }
 
 /// Settings (⌘,): the editor file links open in, the primary harness new agents start on, this Mac's Needs-you
-/// notifications, phone access over the same Wi-Fi, outside apps through Composio (Apps), and the MCP servers and
-/// skills orchestrators get (Agent tools).
+/// notifications, phone access over the same Wi-Fi, outside apps through Composio (Apps), the MCP servers and
+/// skills orchestrators get (Agent tools), and the endpoint and model the Workspace agents run on (Orchestrator).
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("editor") private var editor = Links.Editor.auto.rawValue
@@ -319,6 +319,9 @@ struct SettingsView: View {
 
             AgentToolsSettingsView()
                 .tabItem { Label("Agent tools", systemImage: "puzzlepiece.extension") }
+
+            OrchestratorSettingsView()
+                .tabItem { Label("Orchestrator", systemImage: "cpu") }
         }
     }
 

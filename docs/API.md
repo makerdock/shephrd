@@ -234,6 +234,8 @@ apps edit it in the Mac's Settings → General and the phone's "All projects" (b
 | POST | `/workspaces/:id/uploads` | An image for a message (see "Chat attachments"). Raw body, `Content-Type` `image/png`, `image/jpeg`, `image/heic` or `image/webp` → `UploadedImage` `{id, path, url, contentType, bytes, width, height}`. Also on the LAN. |
 | POST | `/workspaces/:id/agent/approval` `{approvalId, key}` | Answers `agent.approval`. 409 when no longer open. |
 | POST | `/workspaces/:id/agent/interrupt` | Stops the current turn. |
+| GET | `/orchestrator/model` | `OrchestratorModelStatus`: which Anthropic Messages-compatible endpoint and model every Workspace agent runs on (see "Orchestrator model" below), plus `tokenSource` and `envOverrides` — never the token itself. |
+| PUT | `/orchestrator/model` `OrchestratorModelUpdate` `{baseUrl?, model?, token?}` | A PATCH: each field absent keeps it, `null` clears it, a string sets it → the new `OrchestratorModelStatus`. 400 for a bad body; 409 when a patched field comes from `SHEPHRD_ORCHESTRATOR_*` in the server env or `~/.shephrd/.env`. On save, every running Workspace agent is stopped; each resumes its session on the new settings with its next message. |
 | GET | `/workspaces/:id/requests?limit=` | Ledger: `RequestRecord[]` (request ↔ sessions ↔ PRs), newest first. |
 | GET | `/recall?q=&workspaceId=&limit=` | Local long-term memory search (hybrid keyword + vector, recency and importance weighted; server `memory/`): `MemoryHit[]` (`kind` includes the distilled `preference` / `decision` / `fact` / `outcome`; optional `importance`). Without `workspaceId`, every Workspace. |
 | GET | `/workspaces/:id/attention` | "Needs you": `AttentionItem[]` for that one Workspace (404 for an unknown id). Live: SSE `attention` `{workspaceId, items}`. Also on the LAN (read-only). Every card's `orchestratorId` / `paneId` is checked against the live fleet when it is served and pushed: never a closed tab or a pane that is gone; see "Keeping Needs you current" below. |
@@ -258,6 +260,24 @@ apps edit it in the Mac's Settings → General and the phone's "All projects" (b
 | GET | `/workspaces/:id/routines` | `Routine[]`, newest first (active and finished). |
 | POST | `/hooks/claude` `{event, tool?, input?, output?, prompt?, message?}` | The shephrd Claude Code plugin's activity hook (`X-Shephrd-Pane`). `{ok, known}`. |
 | GET | `/mcp/recall?q=` | Session-side: recall within the caller's Workspace. |
+
+## Orchestrator model
+
+Which Anthropic Messages-compatible endpoint the headless Workspace agents run on, set from the Mac's Settings →
+Orchestrator (`GET`/`PUT /api/orchestrator/model`, above). All fields null means Anthropic with the local Claude
+login. Setting `baseUrl` (e.g. `https://api.z.ai/api/anthropic`, `https://inference.baseten.co`,
+`https://api.deepseek.com/anthropic`, `https://api.minimaxi.com/anthropic`) keeps the Claude Code harness — hooks,
+Needs-you cards, the plugin's SessionStart role — while running the agent on the endpoint's model (`model` is passed
+as the SDK `model` option and to `ANTHROPIC_DEFAULT_{HAIKU,SONNET,OPUS}_MODEL`, so Claude Code's haiku-tier calls
+don't hit the endpoint with a `claude-*` slug; `token` is sent to the agent as `ANTHROPIC_AUTH_TOKEN` and a set token
+also drops a stray `ANTHROPIC_API_KEY`, which would belong to the wrong endpoint).
+
+Settings live in `<dataDir>/orchestrator-model.json` (mode 0600), and each field can instead come from the server's
+env or the env file (`SHEPHRD_ORCHESTRATOR_BASE_URL`, `SHEPHRD_ORCHESTRATOR_MODEL`, `SHEPHRD_ORCHESTRATOR_AUTH_TOKEN`);
+env wins over the file (the Composio precedence), and an env-pinned field can't be changed by `PUT` (409).
+`tokenSource`/`envOverrides` in the status say where each value came from; the token is never returned. Read on each
+agent start (`server/src/workspace-agent/model.ts`), applied to running agents by restarting them on save. Wire
+types: `packages/shared/src/orchestrator-model.ts`. Mac: Settings → Orchestrator.
 
 ## Workspace agent playbook
 

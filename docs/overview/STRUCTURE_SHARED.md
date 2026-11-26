@@ -80,6 +80,16 @@ also read-only on the LAN listener: `configured`, `keySource`, `userId`, `apps: 
 `ComposioWorkspaceRequest`. `ComposioStatus` also has `envFile` and `keySource: 'env-file'`; connections carry `name`/`logo`. None carries the API key.
 The Swift mirror is `mac/…/Models/Composio.swift`, compiled into both the Mac app and the iOS app.
 
+## orchestrator-model.ts
+
+The Anthropic-compatible endpoint and model the headless Workspace agents run on (docs/API.md "Orchestrator model"),
+re-exported from `index.ts`: `OrchestratorModelUpdate` (`PUT /api/orchestrator/model`, a PATCH: absent keeps, `null`
+clears, a string sets `baseUrl`/`model`/`token`) and `OrchestratorModelStatus` (`GET`: `baseUrl`, `model`,
+`tokenSource` `'file'|'env'|'env-file'|null`, `envOverrides {baseUrl, model, token}` — fields the server's env or env
+file pins, so a PUT can't change them). The token is never returned. The Swift mirror is
+`mac/…/Models/OrchestratorModel.swift`; `OrchestratorModelUpdate` there encodes each field as keep/clear/set with a
+custom `encode(to:)`, so `.clear` writes an explicit JSON `null`.
+
 ## capabilities.ts
 
 Agent tools: the MCP servers and skills each harness gives an orchestrator (docs/API.md "Agent tools"), re-exported from
