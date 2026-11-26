@@ -21,7 +21,8 @@ import { recordClosed, setWorktreeKept } from './archive.ts';
 import { readHarnessSettings } from '../settings.ts';
 import type { Activity } from './activity.ts';
 import { askHaiku } from './cheap-model.ts';
-import { launchArgs, rolePreamble, setupWarning } from '../hierarchy/harness.ts';
+import { firstMessageArgs, launchArgs, rolePreamble, setupWarning, trustWorktreeFolder, unattendedArgs, writePromptFile } from '../hierarchy/harness.ts';
+import { armSession } from './liveness.ts';
 import { CLOUD_FOOTER, closeCloud, cloudActed, spawnCloud } from '../cloud/session.ts';
 import { originDefault, originRepo } from '../cloud/repo.ts';
 import { systemTurn } from '../transcripts/notice.ts';
@@ -309,11 +310,27 @@ export async function spawnSession(
   const kind = opts.harness ?? readHarnessSettings().orchestrator;
   let req: RequestRecord | null = null;
   let tab: { tabId: string; paneId: string } | null = null;
+  // Codex, OpenCode and Devin have no SessionStart hook telling them they are a Shephrd Project agent: the brief does.
+  // Composed before launch so it can ride the harness's own prompt mechanism (`firstMessageArgs`) — a file for Devin,
+  // a one-line pointer for Claude Code and Codex — instead of being typed into a TUI that may still be loading.
+  let first = '';
+  let launch: string[] | null = null;
   try {
     req = existing ?? newRequest(ws.id, opts.request, opts.prompt);
     tab = await createTab(ws.id, cwd, opts.title.slice(0, 48));
     await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, ...(branch ? { [BRANCH_TOKEN]: branch } : {}) });
-    await startWhenShellReady(tab.paneId, kind, freeAgentName(kind, await getSnapshot()), launchArgs(kind, ws.id, { cwd, paneId: tab.paneId }));
+    // Related earlier work from long-term memory (memory/inject.ts), never the request itself; '' when nothing clears the bar.
+    const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
+    first = `${rolePreamble(kind, ws.name)}${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${memory}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`;
+    try {
+      launch = firstMessageArgs(kind, writePromptFile(req.id, first));
+    } catch {
+      launch = null; // no prompt file: the brief is typed once the agent can take it
+    }
+    // Pre-trust the folder (Claude Code, Codex) and launch in the harness's non-interactive permission mode, so the
+    // folder-trust and allow/deny prompts never appear; the liveness check below relays whatever still slips through.
+    trustWorktreeFolder(kind, cwd);
+    await startWhenShellReady(tab.paneId, kind, freeAgentName(kind, await getSnapshot()), [...launchArgs(kind, ws.id, { cwd, paneId: tab.paneId }), ...unattendedArgs(kind), ...(launch ?? [])]);
   } catch (err) {
     // Leave nothing half-made behind: the tab and the new (empty) worktree and branch go, and a new request is cancelled.
     if (tab) await closeTab(tab.tabId).catch(() => {});
@@ -328,10 +345,12 @@ export async function spawnSession(
     throw err;
   }
   if (branch) acceptOwnWorktreeTrust(tab.paneId, cwd);
-  // Codex, OpenCode and Devin have no SessionStart hook telling them they are a Shephrd Project agent: the brief does.
-  // Related earlier work from long-term memory (memory/inject.ts), never the request itself; '' when nothing clears the bar.
-  const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req!.id]).catch(() => '');
-  deliverWhenReady(tab.paneId, `${rolePreamble(kind, ws.name)}${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${memory}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`);
+  // Harnesses without a launch-time prompt (OpenCode — a pointer file would trip its external-directory permission —
+  // or the prompt file couldn't be written) get the brief typed once the agent can take it, as before.
+  if (!launch) deliverWhenReady(tab.paneId, first);
+  // Arm the five-minute liveness check and the mid-run prompt scan: nothing is answered automatically, a stall is
+  // relayed to the Workspace agent.
+  armSession({ paneId: tab.paneId, workspaceId: ws.id, orchestratorId: tab.tabId, harness: kind, branch });
   req.prompt ??= opts.prompt;
   req.kind = opts.kind;
   req.outcome = outcome;
@@ -387,6 +406,7 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: s
     workspaceId: ws.id,
     text: `${opts.kind === 'bug' ? 'Bug' : 'Feature'} cloud Session "${opts.title}" (${branch}, box ${out.box}, ${out.tabId}) started for request ${req.id}: ${opts.request}`,
   });
+  armSession({ paneId: out.paneId, workspaceId: ws.id, orchestratorId: out.tabId, harness: 'claude', branch });
   return { orchestratorId: out.tabId, paneId: out.paneId, herdrWorkspaceId: ws.id, branch, path: '', requestId: req.id, kind: opts.kind, outcome, worktree: false, runner: 'cloud', box: out.box, warning: out.warning };
 }
 

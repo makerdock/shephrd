@@ -1,7 +1,7 @@
 import type { NewTabResult, TabAgentKind, Workspace } from '@shephrd/shared';
 import { closeTab, createTab, deliverWhenReady, getSnapshot, startAgent } from '../herdr/client.ts';
 import { freeAgentName, tabLabelFrom, withImagePaths } from '../tabs/new-tab.ts';
-import { launchArgs, rolePreamble } from './harness.ts';
+import { firstMessageArgs, launchArgs, rolePreamble, trustWorktreeFolder, unattendedArgs, writePromptFile } from './harness.ts';
 import { readHarnessSettings } from '../settings.ts';
 
 /**
@@ -13,9 +13,19 @@ export async function startProject(ws: Workspace, kind: TabAgentKind, prompt: st
   const name = freeAgentName(kind, await getSnapshot());
   const tab = await createTab(ws.id, ws.root, label?.trim() || tabLabelFrom(prompt));
   try {
-    await startAgent(tab.paneId, kind, name, 60_000, launchArgs(kind, ws.id, { cwd: ws.root, paneId: tab.paneId }));
-    // Sent once the agent is ready: it may first block on a prompt you answer (folder trust).
-    deliverWhenReady(tab.paneId, `${rolePreamble(kind, ws.name)}${withImagePaths(prompt, imagePaths)}`);
+    // Same launch path as a Session: pre-trust the folder, non-interactive permission mode, and the first message
+    // through the harness's own prompt mechanism where it has one (`firstMessageArgs`; OpenCode falls back to typed).
+    const first = `${rolePreamble(kind, ws.name)}${withImagePaths(prompt, imagePaths)}`;
+    let launch: string[] | null = null;
+    try {
+      launch = firstMessageArgs(kind, writePromptFile(`project-${tab.tabId}`, first));
+    } catch {
+      launch = null;
+    }
+    if (ws.root) trustWorktreeFolder(kind, ws.root);
+    await startAgent(tab.paneId, kind, name, 60_000, [...launchArgs(kind, ws.id, { cwd: ws.root, paneId: tab.paneId }), ...unattendedArgs(kind), ...(launch ?? [])]);
+    // A harness with no launch-time prompt gets it typed once the agent can take it.
+    if (!launch) deliverWhenReady(tab.paneId, first);
     return { tabId: tab.tabId, paneId: tab.paneId };
   } catch (err) {
     await closeTab(tab.tabId).catch(() => {});

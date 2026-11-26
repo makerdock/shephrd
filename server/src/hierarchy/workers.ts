@@ -7,7 +7,7 @@ import { type CloudSpawned, type CloudWorkerInput, FLEET_PARENT_TOKEN, FLEET_ROL
 import { originDefault, originRepo } from '../cloud/repo.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { startWhenShellReady } from '../workspace-agent/sessions.ts';
-import { launchArgs } from './harness.ts';
+import { firstMessageArgs, launchArgs, trustWorktreeFolder, unattendedArgs, writePromptFile } from './harness.ts';
 import { type Caller, ScopeError } from './scope.ts';
 import { readHarnessSettings } from '../settings.ts';
 
@@ -124,16 +124,29 @@ export const localWorkerFooter = (parent: string, base: string) =>
 /** A local Worker: a trusted herdr worktree workspace, stamped, with the configured `worker` harness started and the brief delivered. */
 async function spawnLocalWorker(input: Parameters<WorkerDeps['local']>[0]): Promise<{ workerId: string; paneId: string; tabId: string }> {
   const wt = await createWorktree({ workspaceId: input.ws.id, branch: input.branch, base: input.base, label: input.title.slice(0, 48) });
+  // Same launch path as a Session: pre-trust the worktree, non-interactive permission mode, and the brief through the
+  // harness's own prompt mechanism where it has one (`firstMessageArgs`; OpenCode falls back to a typed brief).
+  let launch: string[] | null = null;
+  const kind = readHarnessSettings().worker;
   try {
     await stampPane(wt.paneId, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task' });
-    const kind = readHarnessSettings().worker;
-    await startWhenShellReady(wt.paneId, kind, freeAgentName(kind, await getSnapshot()), launchArgs(kind, input.ws.id, { cwd: wt.path, paneId: wt.paneId }));
+    try {
+      launch = firstMessageArgs(kind, writePromptFile(`worker-${wt.workspaceId}`, input.brief));
+    } catch {
+      launch = null;
+    }
+    trustWorktreeFolder(kind, wt.path);
+    await startWhenShellReady(wt.paneId, kind, freeAgentName(kind, await getSnapshot()), [
+      ...launchArgs(kind, input.ws.id, { cwd: wt.path, paneId: wt.paneId }),
+      ...unattendedArgs(kind),
+      ...(launch ?? []),
+    ]);
   } catch (err) {
     // Leave nothing half-made: the new worktree (and its workspace) goes.
     await removeWorktree(wt.workspaceId, true).catch(() => {});
     throw err;
   }
-  deliverWhenReady(wt.paneId, input.brief);
+  if (!launch) deliverWhenReady(wt.paneId, input.brief);
   return { workerId: wt.workspaceId, paneId: wt.paneId, tabId: wt.tabId };
 }
 
