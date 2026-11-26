@@ -66,9 +66,10 @@ enum CardFixtures {
     // MARK: Stuck on a terminal prompt (`screenPrompt`), as the server built them from real recorded screens
 
     /// The stuck-prompt cards: an idea's planning agent on Claude Code's folder-trust screen (not its own folder, so not
-    /// auto-accepted), a Session on a destructive Bash permission menu, and a screen nothing recognises.
+    /// auto-accepted), a Session on a destructive Bash permission menu, a Devin Session on its scope permission menu
+    /// (a pane herdr never reports `blocked`, found by watching the screen), and a screen nothing recognises.
     static func stuck(now: Double = Date().timeIntervalSince1970 * 1000) -> [AttentionItem] {
-        [stuckTrust(now - 40_000), stuckPermission(now - 90_000), stuckUnknown(now - 3 * 60_000)]
+        [stuckTrust(now - 40_000), stuckPermission(now - 90_000), stuckDevin(now - 2 * 60_000), stuckUnknown(now - 3 * 60_000)]
     }
 
     static func stuckTrust(_ at: Double) -> AttentionItem {
@@ -100,6 +101,27 @@ enum CardFixtures {
             agent: "Release cleanup · Shephrd", at: at)
         return AttentionItem(id: "blocked:w1:p1:\(sp.id)", workspaceId: "wA", kind: .blocked,
                              title: "Release cleanup: \(sp.question!)", summary: sp.detail ?? "", at: at,
+                             orchestratorId: nil, paneId: sp.paneId, requestId: nil, pr: nil, options: sp.options, actions: ["answer", "open"],
+                             screenPrompt: sp)
+    }
+
+    /// Devin's permission menu: the scope row `Allow ← ▓ → Once Exec(gh issue)` parsed as grid options, on a pane
+    /// herdr reports "working" — the card the server's screen watch (`menuOnly`) raises for it.
+    static func stuckDevin(_ at: Double) -> AttentionItem {
+        let sp = ScreenPrompt(
+            id: "sp_9f2b1c8a04d7", paneId: "w1FR:p6", kind: .menu,
+            question: "Run this command?",
+            detail: "gh issue list --state open --limit 30; gh repo view --json nameWithOwner",
+            options: [PromptOption(key: "1", label: "Allow", description: nil),
+                      PromptOption(key: "2", label: "Once", description: nil),
+                      PromptOption(key: "3", label: "Exec(gh issue)", description: nil),
+                      PromptOption(key: "4", label: "Bypass mode", description: nil),
+                      PromptOption(key: "5", label: "Deny", description: nil)],
+            freeText: false, destructive: true, reason: "Lets the agent run a command",
+            screen: "● Running command\n│ $ gh issue list --state open --limit 30; gh repo view --json nameWithOwner\n\n❭ Allow    ← ▓ → Once    Exec(gh issue)\n  Bypass mode\n  Deny\n\n↑↓ select · ←→ 1-4 scope · e edit · ↵ confirm · esc cancel",
+            agent: "Fix iPhone issue · shephrd", at: at)
+        return AttentionItem(id: "blocked:w1FR:p6:\(sp.id)", workspaceId: "wA", kind: .blocked,
+                             title: "Fix iPhone issue: \(sp.question!)", summary: sp.detail ?? "", at: at,
                              orchestratorId: nil, paneId: sp.paneId, requestId: nil, pr: nil, options: sp.options, actions: ["answer", "open"],
                              screenPrompt: sp)
     }
