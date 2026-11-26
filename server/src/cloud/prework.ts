@@ -67,6 +67,7 @@ else
 fi
 echo '${b64(input.brief)}' | base64 -d > "$HOME/.shephrd/brief.md"
 : > "$HOME/.shephrd/outbox.jsonl"
+rm -rf "$HOME/${INBOX_DIR}" && mkdir -p "$HOME/${INBOX_DIR}"
 node -e '
 const fs = require("fs"), p = require("os").homedir() + "/.claude.json";
 let j = {}; try { j = JSON.parse(fs.readFileSync(p, "utf8")); } catch {}
@@ -94,6 +95,25 @@ size=$(stat -c %s "$f")
 echo "$size"
 if [ "$size" -gt ${o} ]; then tail -c +${o + 1} "$f" | head -c ${m}; fi
 `;
+}
+
+/** Where replies land in the box, relative to its home; the plugin waits on `<INBOX_DIR>/<id>.json`. */
+export const INBOX_DIR = '.shephrd/inbox';
+const INBOX_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+
+/**
+ * Write replies into the box's inbox, each atomically (a dot-tmp file, then `mv` over the final name, so the plugin
+ * never reads half a reply). The JSON goes in base64 inside the script, which travels on stdin, never in argv. Ids
+ * must be safe file names (`CALL_ID_RE`); anything else throws before a script is built.
+ */
+export function inboxWriteScript(replies: { id: string; json: string }[]): string {
+  const lines = ['set -eu', `d="$HOME/${INBOX_DIR}"`, 'mkdir -p "$d"'];
+  for (const r of replies) {
+    if (!INBOX_ID_RE.test(r.id)) throw new PreworkInputError(`bad inbox id ${JSON.stringify(r.id.slice(0, 100))}`);
+    lines.push(`printf %s '${b64(r.json)}' | base64 -d > "$d/.${r.id}.tmp" && mv -f "$d/.${r.id}.tmp" "$d/${r.id}.json"`);
+  }
+  lines.push('echo SHEPHRD_INBOX_OK');
+  return `${lines.join('\n')}\n`;
 }
 
 export interface OutboxRead {

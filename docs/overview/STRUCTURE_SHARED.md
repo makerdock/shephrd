@@ -178,6 +178,11 @@ Cloud Sessions: `SessionInfo.cloud?: CloudSessionInfo` (`{box, provider: 'instab
 `shephrd_box` pane stamps) and `SessionRunner` (`local` | `cloud`, the Workspace agent's `spawn_session` `runner`).
 Swift mirror: `CloudSessionInfo` in `mac/Sources/Shephrd/Models/Wire.swift`.
 
+The cloud return channel (`cloud.ts`): `CloudCall` (`{id, v, ts, kind: 'call', tool, args}`, one outbox line) and
+`CloudReply` (`{id, v, ok, status, result?, error?}`, the box's `~/.shephrd/inbox/<id>.json`), plus the value
+`OUTBOX_PROTOCOL_VERSION` (exported as a value from `index.ts`; the plugin's `cloud-call.mjs` mirrors it). Only the
+server and the box read them: no Swift mirror.
+
 Session outcomes (docs/API.md "Session outcomes"), types in `shephrd.ts`: `SessionOutcome` (`pr` | `plan` | `ops` |
 `answer`; on `SessionInfo.outcome` from the `shephrd_outcome` stamp and on `RequestRecord.outcome`), `OutcomeDelivery`
 (a plan/ops/answer result: `summary` plus `artifactId` / `path` / `link` / `details` / `command`, on

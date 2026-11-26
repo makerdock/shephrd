@@ -21,7 +21,10 @@ function harness() {
   let now = 1_000_000;
   const offsets = new Map<string, number>();
   const bridge = new CloudBridge(p, {
-    deliver: async (route, pane, body) => void delivered.push({ route, pane, body }),
+    loopback: async ({ route, paneId, body }) => {
+      delivered.push({ route, pane: paneId, body: body ?? {} });
+      return { status: 200, body: { ok: true } };
+    },
     reportState: async (pane, state) => void states.push({ pane, state }),
     offsets: { load: (b) => offsets.get(b) ?? 0, save: (b, o) => void offsets.set(b, o) },
     now: () => now,
@@ -91,7 +94,7 @@ test('the persisted offset prevents re-delivery after a restart', async () => {
   await h.bridge.tick();
   assert.equal(h.delivered.length, 1);
   // "Restart": a new bridge over the same offset store.
-  const again = new CloudBridge(h.p, { deliver: async (route, pane, body) => void h.delivered.push({ route, pane, body }), reportState: async () => {}, offsets: { load: (b) => h.offsets.get(b) ?? 0, save: (b, o) => void h.offsets.set(b, o) } });
+  const again = new CloudBridge(h.p, { loopback: async ({ route, paneId, body }) => (h.delivered.push({ route, pane: paneId, body: body ?? {} }), { status: 200, body: {} }), reportState: async () => {}, offsets: { load: (b) => h.offsets.get(b) ?? 0, save: (b, o) => void h.offsets.set(b, o) } });
   again.track(box, 'p1');
   await again.tick();
   assert.equal(h.delivered.length, 1);

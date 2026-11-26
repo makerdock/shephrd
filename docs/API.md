@@ -1108,6 +1108,20 @@ SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane sta
   `instabox exec` and posts each one, once, to its own `/api/mcp/report`, `/api/mcp/plan` or `/api/hooks/claude` on
   127.0.0.1 with `X-Shephrd: 1` and the tab's pane as `X-Shephrd-Pane`. The kind alone picks the route, so a box can
   reach no other route, and `guard.ts` is unchanged. Hook events also set the pane's herdr state (`pane.report_agent`).
+- **Calls (return channel).** Every other shephrd tool works from a box too. The plugin appends
+  `CloudCall {id, v, ts, kind: 'call', tool, args}` (`v` = `OUTBOX_PROTOCOL_VERSION`, 1); the server maps the **tool name**
+  to one fixed route (`server/src/cloud/calls.ts`), runs it on loopback as the mirror pane (GET or POST, the same route
+  the local plugin calls: `hierarchy`, `read_agent` (`/mcp/agents/:paneId`), `list_open_cards`, `recall`,
+  `read_playbook`, `list_artifacts`, `list_reminders`, `answer_question`, `ask_decision`, `update_playbook`,
+  `message_project`, `add_routine`, `add_reminder`, `cancel_reminder`, `snooze_reminder`, `book_meeting`,
+  `ask_alignment_question`, `finish_alignment`, `start_idea_from_description`, `graduate_idea`, `report_to_workspace`,
+  `report_plan`), and writes `CloudReply {id, v, ok, status, result | error}` into the box at
+  `~/.shephrd/inbox/<id>.json` (tmp then rename, over exec stdin). Path and query params are built from validated args;
+  a line with any other key (a route, method, header), an unknown tool, bad args or another `v` gets an `ok: false`
+  reply (400/404) and runs nothing; `request_secret`, `publish_artifact`, `start_project` answer 501 for now. Args
+  strings are capped at 32 KB, lines at 64 KB, replies at 256 KB (413). At most once per id. The box is read every 1 s
+  while a call is open or was made in the last 10 s, else 3 s. The plugin waits up to 60 s (15 s for reports) and then
+  returns `{pending: true, id, note}`. Old `report` / `plan` lines still work (run as those tools, no reply).
 - **Prompts.** `POST /agents/:paneId/prompt` types into the tab's pane, which is attached to the box's tmux, and marks
   the box working so the bridge polls it.
 - **Close.** `POST /sessions/:id/close` and `close_session` check the box for uncommitted or unpushed work over exec and

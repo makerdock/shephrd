@@ -1,0 +1,193 @@
+/**
+ * The cloud call allowlist: which MCP tools a cloud Session's box may call, and the one fixed local route each runs.
+ *
+ * A box writes `{id, v, ts, kind: 'call', tool, args}` (`CloudCall`) to its outbox; the bridge (`bridge.ts`) hands it
+ * here. The **tool name** picks a `CallSpec`; the spec builds the method, the route and the body from args that pass
+ * strict patterns. The box never supplies a route, a method or a header, and a tool that isn't in `CLOUD_CALLS` gets an
+ * error reply. The route then runs on loopback as the mirror pane (`X-Shephrd-Pane`), so `guard.ts` and `scope.ts`
+ * judge it exactly as they judge the same tool from a local pane.
+ *
+ * Extension points for later tickets:
+ * - `timeoutMs` on a spec: how long the loopback request may take (default `DEFAULT_CALL_TIMEOUT_MS`).
+ * - `handler` on a spec: a tool that needs more than one loopback request (request_secret's open-then-poll, a file
+ *   pull from the box for publish_artifact or media, spawning a Worker) replaces the single request with its own code.
+ *   It gets the same `CallContext` (loopback as the mirror pane, the provider and the box id) and returns a reply body.
+ * Tools named in `NOT_YET` answer 501 "not yet available in a cloud Session" until their ticket lands.
+ */
+import { type CloudReply, OUTBOX_PROTOCOL_VERSION } from '@shephrd/shared';
+import { type CallEntry, OUTBOX_ROUTES } from './outbox.ts';
+import type { BoxProvider } from './provider.ts';
+
+export type CallMethod = 'GET' | 'POST';
+
+/** One loopback request to this server's own API, as `paneId`. Never throws for an HTTP status; only for no answer. */
+export type Loopback = (req: { method: CallMethod; route: string; paneId: string; body?: Record<string, unknown>; timeoutMs?: number }) => Promise<{ status: number; body: unknown }>;
+
+/**
+ * The real loopback: `fetch` to 127.0.0.1:`port` with `X-Shephrd: 1` and the pane as `X-Shephrd-Pane`, so the route sees
+ * exactly what a local plugin call carries. A non-2xx is an answer, not an exception.
+ */
+export function httpLoopback(port: () => number): Loopback {
+  return async ({ method, route, paneId, body, timeoutMs }) => {
+    const res = await fetch(`http://127.0.0.1:${port()}${route}`, {
+      method,
+      headers: { ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}), 'X-Shephrd': '1', 'X-Shephrd-Pane': paneId },
+      body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+      signal: AbortSignal.timeout(timeoutMs ?? 15_000),
+    });
+    const json: unknown = await res.json().catch(() => null);
+    return { status: res.status, body: json };
+  };
+}
+
+export interface CallContext {
+  paneId: string;
+  boxId: string;
+  provider: BoxProvider;
+  loopback: Loopback;
+}
+
+/** What a call produces before it gets its id and version: the reply minus `id` / `v`. */
+export type ReplyBody = Omit<CloudReply, 'id' | 'v'>;
+
+export interface CallSpec {
+  method: CallMethod;
+  /** The full local route (`/api/mcp/...`), built from validated args. Throws `CallArgError` on bad args. */
+  route(args: Record<string, unknown>): string;
+  /** The POST body; default the args themselves (what the local plugin sends). */
+  body?(args: Record<string, unknown>): Record<string, unknown> | undefined;
+  timeoutMs?: number;
+  /** Replaces the single loopback request (see the header). */
+  handler?(args: Record<string, unknown>, ctx: CallContext): Promise<ReplyBody>;
+}
+
+/** A refused argument: answered 400 with the message, the route never runs. */
+export class CallArgError extends Error {}
+
+export const DEFAULT_CALL_TIMEOUT_MS = 30_000;
+/** A reply bigger than this (serialized) is replaced by a 413 error reply. */
+export const MAX_REPLY_BYTES = 256 * 1024;
+const MAX_ERROR_CHARS = 2000;
+
+const MCP = '/api/mcp';
+const PANE_RE = /^[A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{1,32}$/;
+const REMINDER_RE = /^rm-[A-Za-z0-9-]{1,40}$/;
+const IDEA_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+function str(args: Record<string, unknown>, key: string, re: RegExp, what: string): string {
+  const v = args[key];
+  if (typeof v !== 'string' || !re.test(v) || /^\.+$/.test(v)) throw new CallArgError(`${key}: not a valid ${what}`);
+  return v;
+}
+
+/** An optional integer arg, clamped; absent or not a number → undefined. */
+function int(args: Record<string, unknown>, key: string, min: number, max: number): number | undefined {
+  const v = args[key];
+  if (v === undefined || v === null) return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n)) throw new CallArgError(`${key}: not a number`);
+  return Math.min(Math.max(Math.round(n), min), max);
+}
+
+const withQuery = (route: string, q: URLSearchParams) => (q.size ? `${route}?${q}` : route);
+const post = (route: string, extra: Partial<CallSpec> = {}): CallSpec => ({ method: 'POST', route: () => route, ...extra });
+const get = (route: string): CallSpec => ({ method: 'GET', route: () => route, body: () => undefined });
+
+/**
+ * The allowlist. Each route is the one the local plugin (`shephrd-mcp.mjs`) calls for the same tool, so a cloud
+ * Session gets exactly what a local one gets.
+ */
+export const CLOUD_CALLS: Record<string, CallSpec> = {
+  // Reporting. The box's cwd means nothing here, so no `cwd` is added (the local plugin adds one).
+  report_to_workspace: post(OUTBOX_ROUTES.report),
+  report_plan: post(OUTBOX_ROUTES.plan),
+
+  // Request / response.
+  hierarchy: get(`${MCP}/hierarchy`),
+  read_agent: {
+    method: 'GET',
+    route: (a) => {
+      const pane = str(a, 'paneId', PANE_RE, 'herdr pane id (e.g. wH:p12)');
+      const q = new URLSearchParams();
+      const lines = int(a, 'lines', 10, 400);
+      if (lines !== undefined) q.set('lines', String(lines));
+      return withQuery(`${MCP}/agents/${encodeURIComponent(pane)}`, q);
+    },
+    body: () => undefined,
+  },
+  list_open_cards: get(`${MCP}/cards`),
+  recall: {
+    method: 'GET',
+    route: (a) => {
+      if (typeof a.query !== 'string' || !a.query.trim()) throw new CallArgError('query: required');
+      const q = new URLSearchParams({ q: a.query.slice(0, 500) });
+      const limit = int(a, 'limit', 1, 50);
+      if (limit !== undefined) q.set('limit', String(limit));
+      return withQuery(`${MCP}/recall`, q);
+    },
+    body: () => undefined,
+  },
+  read_playbook: {
+    method: 'GET',
+    route: (a) => {
+      const q = new URLSearchParams();
+      if (a.scope !== undefined) {
+        if (a.scope !== 'global' && a.scope !== 'workspace') throw new CallArgError('scope: global or workspace');
+        q.set('scope', a.scope);
+      }
+      return withQuery(`${MCP}/playbook`, q);
+    },
+    body: () => undefined,
+  },
+  list_artifacts: get(`${MCP}/artifacts`),
+  list_reminders: get(`${MCP}/reminders`),
+
+  // One-way: the route's real response comes back.
+  answer_question: post(`${MCP}/answer`),
+  ask_decision: post(`${MCP}/decision`),
+  update_playbook: post(`${MCP}/playbook`),
+  message_project: post(`${MCP}/message`, { body: (a) => ({ orchestrator: a.orchestrator, text: a.text }) }),
+  add_routine: post(`${MCP}/routines`),
+  add_reminder: post(`${MCP}/reminders`),
+  cancel_reminder: { method: 'POST', route: (a) => `${MCP}/reminders/${encodeURIComponent(str(a, 'id', REMINDER_RE, 'reminder id (rm-…)'))}/cancel`, body: () => undefined },
+  snooze_reminder: { method: 'POST', route: (a) => `${MCP}/reminders/${encodeURIComponent(str(a, 'id', REMINDER_RE, 'reminder id (rm-…)'))}/snooze`, body: (a) => ({ for: a.for }) },
+  book_meeting: post(`${MCP}/meetings`),
+  ask_alignment_question: post(`${MCP}/alignment/question`),
+  finish_alignment: post(`${MCP}/alignment/finish`),
+  start_idea_from_description: post(`${MCP}/ideas`, { body: (a) => ({ description: a.description, ...(a.name ? { name: a.name } : {}) }) }),
+  graduate_idea: { method: 'POST', route: (a) => `${MCP}/ideas/${encodeURIComponent(str(a, 'id', IDEA_RE, 'idea id'))}/graduate`, body: () => ({}) },
+};
+
+/** Tools the box lists but that need more than a plain JSON route; each gets a `handler` in its own ticket. */
+export const NOT_YET: ReadonlySet<string> = new Set(['request_secret', 'publish_artifact', 'start_project']);
+
+const capError = (s: string) => (s.length > MAX_ERROR_CHARS ? `${s.slice(0, MAX_ERROR_CHARS)}…` : s);
+
+/** Run one call entry to its reply. Never throws: every failure is an `ok: false` reply the plugin hands the model. */
+export async function runCall(e: CallEntry, ctx: CallContext): Promise<CloudReply> {
+  const reply = (b: ReplyBody): CloudReply => capReply({ id: e.id, v: OUTBOX_PROTOCOL_VERSION, ...b });
+  if (e.refused) return reply({ ok: false, status: 400, error: capError(e.refused) });
+  if (NOT_YET.has(e.tool)) return reply({ ok: false, status: 501, error: `${e.tool} is not yet available in a cloud Session. Ask through report_to_workspace (needs) instead.` });
+  const spec = Object.hasOwn(CLOUD_CALLS, e.tool) ? CLOUD_CALLS[e.tool] : undefined;
+  if (!spec) return reply({ ok: false, status: 404, error: `Unknown tool ${JSON.stringify(e.tool)}: not one a cloud Session can call` });
+  try {
+    if (spec.handler) return reply(await spec.handler(e.args, ctx));
+    const route = spec.route(e.args);
+    const body = spec.body ? spec.body(e.args) : e.args;
+    const res = await ctx.loopback({ method: spec.method, route, paneId: ctx.paneId, body: spec.method === 'POST' ? (body ?? {}) : undefined, timeoutMs: spec.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS });
+    const ok = res.status >= 200 && res.status < 300;
+    if (ok) return reply({ ok, status: res.status, result: res.body });
+    const msg = res.body && typeof res.body === 'object' && typeof (res.body as { error?: unknown }).error === 'string' ? (res.body as { error: string }).error : `Shephrd answered HTTP ${res.status}`;
+    return reply({ ok: false, status: res.status, error: capError(msg) });
+  } catch (err) {
+    if (err instanceof CallArgError) return reply({ ok: false, status: 400, error: capError(err.message) });
+    return reply({ ok: false, status: 502, error: capError(`Shephrd couldn't run ${e.tool}: ${(err as Error).message}`) });
+  }
+}
+
+/** An oversize reply becomes a short 413 error, so what is written into the box is always bounded. */
+export function capReply(r: CloudReply): CloudReply {
+  const size = Buffer.byteLength(JSON.stringify(r));
+  if (size <= MAX_REPLY_BYTES) return r;
+  return { id: r.id, v: r.v, ok: false, status: 413, error: `The reply was ${Math.round(size / 1024)} KB, over the ${MAX_REPLY_BYTES / 1024} KB a cloud Session can receive; ask for less (fewer lines, a narrower query).` };
+}
