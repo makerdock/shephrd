@@ -42,7 +42,19 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     </dict>
   </array>
   <key>NSAppTransportSecurity</key>
-  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <dict>
+    <key>NSAllowsLocalNetworking</key><true/>
+    <!-- A box reached over Tailscale (MagicDNS *.ts.net) is not "local" to ATS, which would refuse its self-signed
+         certificate before PinningDelegate runs. This lets the pin decide, as on the LAN (same as mobile/project.yml). -->
+    <key>NSExceptionDomains</key>
+    <dict>
+      <key>ts.net</key>
+      <dict>
+        <key>NSIncludesSubdomains</key><true/>
+        <key>NSExceptionAllowsInsecureHTTPLoads</key><true/>
+      </dict>
+    </dict>
+  </dict>
 </dict>
 </plist>
 PLIST

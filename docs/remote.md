@@ -114,7 +114,7 @@ GitHub tokens). A box exposed with a public :4849 is outside the design (D2).
 
 ## Known gaps
 
-- **The iPhone needs the MagicDNS name.** iOS App Transport Security refuses the self-signed certificate on a bare Tailscale IP, so list the box's `*.ts.net` name in `SHEPHRD_REMOTE_HOSTNAMES`: phone pairing links then use it (the iPhone app has an ATS exception for `ts.net`). The Mac app still pairs by IP; it has no such exception yet, untested against real Tailscale.
+- **Both apps need the MagicDNS name.** App Transport Security refuses the self-signed certificate on a bare Tailscale IP (the Mac app shows "A TLS error caused the secure connection to fail"), so list the box's `*.ts.net` name in `SHEPHRD_REMOTE_HOSTNAMES` (install.sh does): pairing links of both scopes then use it, and both apps have an ATS exception for `ts.net` (mobile/project.yml, mac/scripts/bundle.sh) that lets the pin decide.
 
 - **Mac preferences are shared across servers.** Archived Workspaces and last-viewed times are keyed by repo path, so
   two servers with the same path share them (#55).

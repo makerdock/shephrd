@@ -75,12 +75,12 @@ export function remoteHostnames(env = process.env): string[] {
 }
 
 /**
- * The host a `phone` pairing link names. On the LAN it is the bound IP. On Tailscale it is the first `*.ts.net` name in
- * `SHEPHRD_REMOTE_HOSTNAMES` (MagicDNS), if one is listed: iOS App Transport Security only lets the iPhone app pin a
- * self-signed certificate on a local address or on a domain it lists (`ts.net`, mobile/project.yml), never on a bare
- * 100.x IP. `full` links (the Mac app) keep the IP.
+ * The host a pairing link names, for both scopes. On the LAN it is the bound IP. On Tailscale it is the first `*.ts.net`
+ * name in `SHEPHRD_REMOTE_HOSTNAMES` (MagicDNS), if one is listed: App Transport Security only lets the apps pin a
+ * self-signed certificate on a local address or on a domain they list (`ts.net`: mobile/project.yml for the iPhone,
+ * mac/scripts/bundle.sh for the Mac), never on a bare 100.x IP. The Mac app refused a 100.x link with a TLS error.
  */
-export function phoneLinkHost(host: string, via: BindVia | null, hostnames: readonly string[]): string {
+export function linkHost(host: string, via: BindVia | null, hostnames: readonly string[]): string {
   if (via === 'lan' || via === null) return host;
   return hostnames.find((n) => n.endsWith('.ts.net')) ?? host;
 }
@@ -222,7 +222,7 @@ export class LanListener {
     // The scheme follows the code's scope (the Mac app for `full`, the iPhone app for `phone`); `name` is this server's.
     const link = pairLink({
       scope: p.scope,
-      url: p.scope === 'phone' ? this.url(phoneLinkHost(this.host!, this.via, this.hostnames)) : this.url(),
+      url: this.url(linkHost(this.host!, this.via, this.hostnames)),
       code: p.code,
       fingerprint: this.tls?.fingerprint,
       name: serverIdentity().name,
