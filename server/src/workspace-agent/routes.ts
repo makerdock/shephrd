@@ -23,6 +23,7 @@ import { ArtifactSuggestions, SUGGEST_MODEL, artifactActionRouter } from '../art
 import { promptAgent } from '../herdr/client.ts';
 import { askHaiku } from './cheap-model.ts';
 import { wireReports } from './reports.ts';
+import { FeedbackError, feedbackReportText, readFeedbackBody, submitFeedback } from './feedback.ts';
 import { mediaWarning } from './visual-proof.ts';
 import { applySupersedes, openCardFacts, openCardSummaries, readExplicit, recordAnswer, recordDecision, replyToDecision } from './chat-ask.ts';
 import { dedupeResult, planCard, prKeys } from './card-dedupe.ts';
@@ -858,6 +859,34 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     } catch (err) {
       const code = err instanceof ScopeError || err instanceof OutcomeError ? err.status : (err as { status?: number }).status ?? 500;
       res.status(code).json({ error: (err as Error).message });
+    }
+  });
+
+  /**
+   * `submit_feedback` (shephrd MCP): a Project or Worker flags a problem to the Workspace agent — stuck, repeated
+   * failures, something weird (workspace-agent/feedback.ts). Stored, delivered for triage at once, and shown to the
+   * user as an informational `report` "Needs you" card. The Workspace agent triages; feedback is not its own tool.
+   */
+  r.post('/mcp/feedback', (req, res) => {
+    try {
+      const pane = req.headers['x-shephrd-pane'];
+      const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
+      if (caller.level === 'workspace') throw new ScopeError(403, 'the Workspace agent triages feedback (triage_feedback) rather than submitting it');
+      const body = readFeedbackBody(req.body);
+      const o = caller.orchestrator;
+      const report = submitFeedback({
+        workspaceId: caller.workspace.id,
+        orchestratorId: o.id,
+        paneId: caller.paneId,
+        reporter: caller.level === 'worker' ? `${o.name} (a Worker)` : o.name,
+        ...body,
+      });
+      remember({ kind: 'report', ref: o.id, workspaceId: caller.workspace.id, text: `Feedback ${report.id} (${report.category}) from "${o.name}": ${report.title}` });
+      agents.get(caller.workspace.id).report(feedbackReportText(report, o.id));
+      attention.soon();
+      res.json({ ok: true, id: report.id, delivered: 'workspace agent', note: 'The Workspace agent triages it and the user sees it as an informational card. Keep working on your own task meanwhile; do not wait for the triage.' });
+    } catch (err) {
+      res.status(err instanceof ScopeError || err instanceof FeedbackError ? err.status : 500).json({ error: (err as Error).message });
     }
   });
 

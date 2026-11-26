@@ -280,6 +280,7 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   // Reporting. The box's cwd means nothing on the Mac: `reportFromBox` drops it and uses it only to pull `media` paths.
   report_to_workspace: post(OUTBOX_ROUTES.report, { handler: reportFromBox }),
   report_plan: post(OUTBOX_ROUTES.plan),
+  submit_feedback: post(`${MCP}/feedback`),
 
   // Request / response.
   hierarchy: get(`${MCP}/hierarchy`),

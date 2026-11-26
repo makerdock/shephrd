@@ -54,10 +54,12 @@ Each tool is one HTTP call to `http://127.0.0.1:$SHEPHRD_PORT/api/mcp/*` with `X
 | `message_project` | POST `/mcp/message` | Workspace agent |
 | `start_project` | POST `/mcp/projects` (queued while the Mac is overloaded: `{queued: true, …}`, docs/API.md "Load guard"; from a cloud box, a cloud Session) | Workspace agent |
 | `spawn_worker` | POST `/mcp/workers` `{title, brief, branch?, base?}`: a Worker stamped under the caller (from a box, a sibling cloud box; locally a herdr worktree) | Project agent |
+| `submit_feedback` | POST `/mcp/feedback` | Project agent or Worker: flag a problem to the Workspace agent (stuck, repeated failures, something weird) — triaged by it, an informational card for the user |
 | `report_plan` | POST `/mcp/plan` | Project agent (own), Workspace agent (any, with `orchestrator`) |
 | `ask_alignment_question` / `finish_alignment` | POST `/mcp/alignment/*` | the interviewed agent only |
 | `book_meeting` | POST `/mcp/meetings` | anyone; Workspace agent may book for a Project |
 | `add_routine` | POST `/mcp/routines` | anyone; a Project agent's routine watches its own Project |
+| `submit_feedback` | POST `/mcp/feedback` | Project agent or Worker: flag a problem it can't fix itself (stuck in a loop, repeated failures, something weird) to the Workspace agent, which triages it — a valid one gets a fix Session — while the user sees an informational `report` card (server `workspace-agent/feedback.ts`). Works from a box (`CLOUD_CALLS`). |
 | `read_playbook` | GET `/mcp/playbook` | anyone (the caller's Workspace's playbook) |
 | `update_playbook` | POST `/mcp/playbook` | Workspace agent (no `replace`/`reset`: those are the user's) |
 | `add_reminder` | POST `/mcp/reminders` | Workspace agent; a time-triggered check-in, delivered back to it as `[reminder] <title>: <task>` |

@@ -15,6 +15,25 @@ when you start, when you're blocked on a decision only the user can make, when y
 when you deliver a plan, ops result or answer (`delivered`, see below), and when you're done (`done`, with a summary of what changed and where). Shephrd also reports your idle/blocked
 transitions on its own, but only you can say *why*. Use `recall` before re-deriving history someone already recorded.
 
+## Flag problems with `submit_feedback`
+
+When something is wrong beyond your own task — you are stuck in a loop you cannot get out of, the same thing keeps
+failing after retries, or something weird happens that does not work as you expect (the tooling, the environment,
+Shephrd itself, your setup) — call `submit_feedback` once with the exact errors:
+
+```
+submit_feedback {
+  category: "failing",
+  title: "spawn_worker times out 3 times in a row",
+  details: "Each spawn_worker call since 14:30 timed out after 12 min; the worker panes never appear in hierarchy. Expected: a pane within a minute. Tried: retrying, a smaller brief."
+}
+```
+
+The Workspace agent triages it and starts a fix Session when it is real; the user sees it as an informational card.
+Submit it and **carry on with your own task** — do not wait for the triage, do not report it again, and do not use it
+for progress, blockers the user must decide (that is `report_to_workspace` with `choices`), or ordinary bugs in your
+own code, which you just fix.
+
 ## Ask with choices, not open questions
 
 Before you ask the user to decide anything, do the homework: look at the code, the options and their trade-offs, then

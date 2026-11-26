@@ -10,6 +10,7 @@ import { secretCard, secretRequests } from '../secrets/requests.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
+import { listFeedback } from './feedback.ts';
 import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
 import { fixPrompt, friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
@@ -1262,6 +1263,29 @@ export class Attention {
         });
       }
 
+      // Feedback reports (`submit_feedback`, feedback.ts): informational cards — a Session or Worker stuck, failing
+      // repeatedly or hitting something weird. They stay until you dismiss them; the Workspace agent's triage verdict
+      // joins the summary when it is in (which re-shows a card you dismissed before the verdict).
+      for (const f of listFeedback(ws.id)) {
+        const verdict = f.status === 'new' ? null : `Triage: ${f.status.replace('triaged-', '')}${f.triageNote ? ` — ${f.triageNote}` : ''}${f.sessionId ? ` (fix: ${f.sessionId})` : ''}`;
+        items.push({
+          id: `feedback:${f.id}`,
+          workspaceId: ws.id,
+          kind: 'report',
+          title: f.title,
+          summary: `${f.details.slice(0, 500)}${verdict ? `
+
+${verdict}` : ''}`,
+          at: f.at,
+          orchestratorId: f.orchestratorId,
+          paneId: f.paneId,
+          requestId: null,
+          pr: null,
+          options: [],
+          actions: ['open', 'dismiss'],
+        });
+      }
+
       const chat = await this.chatCards(ws.id, ws.orchestrators);
       // A decision or answer that names a PR in this Workspace's repo carries it, so the card can offer Merge.
       for (const item of chat) {
@@ -1359,7 +1383,7 @@ export class Attention {
         this.cardText.apply(item, { generate: item.kind !== 'blocked' && item.kind !== 'pr' && item.kind !== 'done' });
       }
 
-      const order = { approval: 0, blocked: 1, plan: 2, ops: 2, pr: 3, answer: 4, done: 5, system: 6 } as const;
+      const order = { approval: 0, blocked: 1, plan: 2, ops: 2, pr: 3, answer: 4, report: 4, done: 5, system: 6 } as const;
       const listed = items
         .filter((i) => !this.dismissed(i))
         .map((i) => retarget(i, targets))

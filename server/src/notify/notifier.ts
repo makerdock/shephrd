@@ -71,6 +71,7 @@ const LABEL: Record<AttentionItem['kind'], string> = {
   ops: 'Ops done',
   answer: 'Answer',
   system: 'This Mac',
+  report: 'Feedback',
 };
 
 /** The kind as the notification's title starts with it. A chat `ask_decision` card is a decision, not a tool approval. */

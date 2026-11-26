@@ -785,12 +785,15 @@ export interface ClosedSession {
  * `system` cards come from the load guard (server/src/system/), scope `"system"` (`workspaceId` is `"system"`, id
  * `system:disk` / `system:simulators` / `system:orphan:<pgid>`): they go away when the condition clears or you dismiss
  * them. An orphan card also offers `stop` (`POST /system/orphans/stop`), the only thing that ever signals the process.
+ * `report` cards are informational: a Session or Worker called `submit_feedback` because it was stuck, saw repeated
+ * failures or hit something weird (server/src/workspace-agent/feedback.ts), keyed `feedback:<id>`; they stay until you
+ * dismiss them, and their summary picks up the Workspace agent's triage verdict once it is in.
  */
 export interface AttentionItem {
   /** Stable while the underlying thing is the same (dismissals key on it). */
   id: string;
   workspaceId: string;
-  kind: 'approval' | 'blocked' | 'pr' | 'done' | 'plan' | 'ops' | 'answer' | 'system';
+  kind: 'approval' | 'blocked' | 'pr' | 'done' | 'plan' | 'ops' | 'answer' | 'system' | 'report';
   title: string;
   summary: string;
   at: number;
@@ -886,6 +889,35 @@ export interface AttentionItem {
  * never for a re-render, a card that was already there when the server started, or one that comes back soon after it
  * went away. A grouped answer card notifies once per answer in it (`cardId` is the answer's own `outcome:<requestId>`).
  */
+/**
+ * A problem a Session, Project or Worker reported through `submit_feedback` (server/src/workspace-agent/feedback.ts):
+ * stuck in a loop, repeated failures, or something weird that does not work as expected. The Workspace agent triages it
+ * (`triage_feedback`): `valid` reports get a fix Session (or more context sent to the Session that owns the problem),
+ * `invalid` and `duplicate` ones are closed with the reason in `triageNote`.
+ */
+export type FeedbackCategory = 'stuck' | 'failing' | 'weird' | 'other';
+export type FeedbackVerdict = 'valid' | 'invalid' | 'duplicate';
+
+export interface FeedbackReport {
+  id: string;
+  workspaceId: string;
+  /** The reporting Session/Project tab (null when it could not be told apart) and the exact pane that called. */
+  orchestratorId: string | null;
+  paneId: string;
+  /** The reporting agent's display name, captured at submit time so the card survives the tab closing. */
+  reporter: string;
+  category: FeedbackCategory;
+  title: string;
+  details: string;
+  /** `new` until the Workspace agent triages it, then `triaged-<verdict>`. */
+  status: 'new' | 'triaged-valid' | 'triaged-invalid' | 'triaged-duplicate';
+  triageNote: string | null;
+  triagedAt: number | null;
+  /** The fix Session the Workspace agent started or pointed at it, when the verdict was valid. */
+  sessionId: string | null;
+  at: number;
+}
+
 export interface AttentionNotification {
   /** The card's id (`AttentionItem.id`, or a group entry's id): the deep link target. */
   cardId: string;

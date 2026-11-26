@@ -177,6 +177,9 @@ struct NeedsYouCard: View {
         case .ops: return item.delivery?.command != nil ? "Needs you to act" : "Ops result"
         case .answer: return "Answer"
         case .system: return "This Mac"
+        case .report:
+            let name = item.orchestratorId.flatMap(store.orchestrator).map(\.displayName)
+            return name.map { "Report from \($0)" } ?? "Agent feedback"
         case .unknown: return "Needs you"
         }
     }
@@ -256,6 +259,7 @@ struct NeedsYouCard: View {
         case .ops: return item.delivery?.command != nil ? Theme.warning : Theme.ok
         case .answer: return Theme.ok
         case .system: return Theme.warning
+        case .report: return Theme.accent
         case .unknown: return Theme.text
         }
     }

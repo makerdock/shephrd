@@ -236,6 +236,13 @@ const FIXTURES: Record<string, Fixture> = {
     check: (r) => assert.equal(r.media, 1, 'the box screenshot was pulled into the media store'),
     note: 'In the box with a media path (pulled from the box); locally without (`media` / `warning` differ by design).',
   },
+  submit_feedback: {
+    caller: 'project',
+    args: () => ({ category: 'failing', title: 'Parity failure loop', details: 'The same step failed three times with the same error.' }),
+    expect: 'ok',
+    check: (r) => assert.match(r.id, /^fb-/),
+    note: 'Stored and handed to the Workspace agent (which never starts here: no folder), the same both ways.',
+  },
   answer_question: { caller: 'workspace', args: () => ({ question: 'Is parity checked?', answer: 'Yes, by this suite.' }), expect: 'ok', note: 'Workspace-level caller (Workspace-only tool).' },
   ask_decision: {
     caller: 'workspace',

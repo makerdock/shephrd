@@ -1064,7 +1064,7 @@ enum AttentionKind: String, LenientEnum {
     /// `plan` / `ops` / `answer`: a Session's delivered non-PR outcome (`AttentionItem.delivery`).
     /// `system`: the load guard's cards (disk almost full, simulator hygiene, orphaned heavy work with Stop), scope "system"
     /// (`SystemLoad.swift`).
-    case approval, blocked, pr, done, plan, ops, answer, system, unknown
+    case approval, blocked, pr, done, plan, ops, answer, system, report, unknown
     static let unknownCase = AttentionKind.unknown
 }
 

@@ -63,6 +63,12 @@ The right column of the Workspace agent tab: approvals, blocked agents, PRs to r
 steps to do or results to check, answers to read, and Projects that ended a turn asking you something, one card at a
 time, kept current by the server. A delivered Outcome stays until you decide on it.
 
+**Feedback**:
+A problem a Session or Worker flags to the Workspace agent with `submit_feedback` — stuck in a loop, repeated failures,
+or something weird in the tooling, environment or setup that doesn't work as it expects. Stored (`feedback_reports`),
+triaged by the Workspace agent (`triage_feedback`: valid ones get a fix Session or more context sent to the Session
+that owns the problem), and shown to the user as an informational `report` "Needs you" card until dismissed.
+
 **Overview**:
 The home screen (the iPhone's first page, the Mac sidebar's first entry): "Needs you" across every Workspace, then one
 **Standup** per project (Workspace folder).

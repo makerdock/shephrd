@@ -354,6 +354,21 @@ const TOOLS = [
     call: (a) => api('POST', '/report', CLOUD ? a : { ...a, cwd: process.cwd() }),
   },
   {
+    name: 'submit_feedback',
+    description:
+      'Flag a problem to your Workspace agent (the shephrd orchestrator): you are stuck in a loop you cannot get out of, something keeps failing after retries, or something weird happens that does not work as you expect — the tooling, the environment, Shephrd itself, your own setup. Not for progress or decisions: those are report_to_workspace. The Workspace agent triages it and starts a fix Session when it is real; the user sees it as an informational "Needs you" card. Submit it and carry on with your task: do not wait for the triage.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        category: { type: 'string', enum: ['stuck', 'failing', 'weird', 'other'], description: '`stuck`: going in circles. `failing`: the same thing fails again after retries. `weird`: behaviour that makes no sense. Default `other`.' },
+        title: { type: 'string', description: 'One line on what is wrong ("tests hang after the third retry", "spawned workers lose their env").' },
+        details: { type: 'string', description: 'What you tried, what happened, what you expected — with the exact errors when you have them.' },
+      },
+      required: ['title', 'details'],
+    },
+    call: (a) => api('POST', '/feedback', { title: a.title, details: a.details, ...(a.category ? { category: a.category } : {}) }),
+  },
+  {
     name: 'answer_question',
     description:
       'Workspace agent only: track a question the user asked you that you answered with facts (status, an explanation, a comparison: "#18 and #20 are the same?"), so the answer shows on a "Needs you" card instead of scrolling away. Call it once per answered question, in the same turn as your reply; not for small talk or acknowledgments. Records a delivered `answer` request with no Session; PRs (#24, URLs), Session names and artifact ids in the text become chips on the card.',

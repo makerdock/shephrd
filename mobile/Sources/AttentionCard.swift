@@ -235,6 +235,7 @@ struct AttentionCard: View {
         case .ops: return item.delivery?.command != nil ? "Needs you to act" : "Ops result"
         case .answer: return "Answer"
         case .system: return "This Mac"
+        case .report: return "Agent feedback"
         case .unknown: return "Needs you"
         }
     }

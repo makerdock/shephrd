@@ -213,6 +213,7 @@ struct InboxRow: View {
         case .ops: return "terminal.fill"
         case .answer: return "text.bubble.fill"
         case .system: return "desktopcomputer"
+        case .report: return "exclamationmark.megaphone.fill"
         case .unknown: return "circle.fill"
         }
     }

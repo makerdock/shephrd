@@ -26,10 +26,12 @@ import { agentSession, getRequest, listRequests, recallAsync, remember, saveAgen
 import { agentMemoryBlock } from '../memory/inject.ts';
 import { learnFromMessage } from '../memory/learn.ts';
 import { closeSession, readAgentText, sendToSession, spawnSession } from './sessions.ts';
+import { FeedbackError, triageFeedback } from './feedback.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { mergePr } from './attention.ts';
 import { findSession, headlessEnv, planPrInScope, workspaceRepos } from './scope.ts';
 import { orchestratorModelEnv } from './model.ts';
+import { describeImages, supportsImages } from './describe.ts';
 import type { Activity } from './activity.ts';
 import { addRoutine, cancelRoutine, describeCheck, listRoutines } from './routines.ts';
 import { listReminders } from './reminders.ts';
@@ -123,6 +125,7 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     '## How you work',
     '- Each message comes with a `<shephrd-context>` block from Shephrd: the live Sessions and Projects with their live activity, recently closed ones, open requests, active routines and long-term memory (standing preferences and memories related to the message).',
     '- Messages that start with `[report]` are Shephrd telling you what happened in this Workspace since the last one: every Session you spawned, every other tab, and their Workers. `[reminder]` is a reminder that came due, including the 2-hourly `[reminder] Session health check`.',
+    '- A `[report]` starting with `Feedback` is a problem a Session or Worker hit and flagged with `submit_feedback` — stuck in a loop, repeated failures, or something weird in the tooling, the environment or its setup. Triage each one, the instructions come with it: real problem → fix it (spawn a Session, or `send_to_session` to the one that owns the area) and record `triage_feedback` `valid` with the Session; noise or already covered → `triage_feedback` `invalid`/`duplicate` with the reason. Act on it yourself, quietly: the user already sees it as an informational card, so mention it only when it changes something for them.',
     '- Tools: `list_sessions`, `read_session` and `recall` for evidence; `spawn_session` (a new feature or bug, with its `kind` and `outcome`) and `send_to_session` (anything for an existing Session) with your refined prompt, passing `request` / `requestId` so the ledger links request ↔ session ↔ PR; `close_session` (reversible with `reopen_session`; `discard: true` drops unsaved work); `merge_pr`; `update_request`; `add_routine` / `list_routines` / `cancel_routine` to wait for something without polling; `book_meeting` for the user\'s calendar; `publish_artifact` / `list_artifacts` for self-contained HTML pages (a rich report, a visual plan, a comparison, a mockup) the user opens in the app\'s viewer: write the id (`art-…`) in your reply and it shows as a chip.',
     '- Every Session declares its outcome at `spawn_session`: `pr` (code change, done = PR merged), `plan` (a plan for the user to approve, no PR), `ops` (an action done and verified: TestFlight, deploy, cloud test, cleanup; the result link recorded), `answer` (research or a question, done = answer delivered). Pick it from what the user wants back, not from whether code is involved: "get me a TestFlight link" is `ops` even if a small fix is needed on the way, and a supporting PR merging does not finish it. A plan/ops/answer Session delivers with `report_to_workspace` status `delivered`; the user decides on its card (approve / request changes, done / retry, got it), you hear the decision as a `[report]`, and Shephrd closes it on its own delivery, never because a PR merged.',
     '- Questions don\'t scroll away: when you answer a question of the user\'s with facts (status, an explanation, a comparison), also call `answer_question {question, answer}` in that turn; skip it for small talk and acknowledgments. Every reply that asks the user to decide something ("Say merge and I\'ll…", "Want me to close it?", "Which approach?") goes out with `ask_decision {question, headline, context, choices}` (the headline is the card headline: one or two short sentences a busy person can act on; no IDs, hashes or tool names unless needed to decide): look into it first, offer 2–4 concrete choices, and put the one you recommend first with `recommended: true` and a one-line reason as its `description` ("Merge" / "Not now"). Both show on the user\'s "Needs you" card, and the choices also show as buttons under your message in chat. A quick reply reaches you as `Re: <question> (approval ask:<id>) — <choice>`. When a Session\'s report says it asked the user to decide (a card), don\'t ask again: the pick goes straight to the Session. One card per piece of work: Shephrd compares each new card with the open ones (same request, Session or branch, overlapping PRs, a near-identical question) and updates the same question in place or supersedes the cards a new one covers; read `result` in the tool reply. When a card may already be up, call `list_open_cards` and pass `updates` / `supersedes` yourself; when `answered` lists a related pick, act on it instead of asking again.',
@@ -243,11 +246,12 @@ export function deniedMcpNames(resolved: ResolvedCapabilities): string[] {
  *   aliases. `init.skills` lists every discovered skill even when filtered, so only the first start after a server
  *   restart can miss them; every later start has the full list.
  */
-export function workspaceAgentToolOptions(resolved: ResolvedCapabilities, knownSkills: Iterable<string>): { disallowedTools: string[]; skills?: string[] } {
+export function workspaceAgentToolOptions(resolved: ResolvedCapabilities, knownSkills: Iterable<string>): { allowedTools: string[]; disallowedTools: string[]; skills?: string[] } {
+  const allowedTools = ['mcp__shephrd__*'];
   const disallowedTools = [...WRITE_TOOLS, ...deniedMcpNames(resolved).map(mcpToolPrefix)];
-  if (!resolved.deniedSkills.length) return { disallowedTools };
+  if (!resolved.deniedSkills.length) return { allowedTools, disallowedTools };
   const denied = new Set(resolved.deniedSkills);
-  return { disallowedTools, skills: [...new Set(knownSkills)].filter((s) => !denied.has(s)).sort() };
+  return { allowedTools, disallowedTools, skills: [...new Set(knownSkills)].filter((s) => !denied.has(s)).sort() };
 }
 
 /** The inventory's skill names for Claude. */
@@ -377,6 +381,8 @@ export class WorkspaceAgent {
   private emit: (ev: ServerEvent) => void;
   private inbox: Inbox | null = null;
   private q: Query | null = null;
+  /** `send()`s run one at a time through this chain so an image describe can't reorder your messages. */
+  private pushes: Promise<unknown> = Promise.resolve();
   private pending = new Map<string, { approval: AgentApproval; resolve: (key: string) => void }>();
   private cwd: string | null = null;
   /** Live activity from the Sessions' Claude Code hooks (set by WorkspaceAgents). */
@@ -459,6 +465,7 @@ export class WorkspaceAgent {
         // for `approveOutward`. Only when a key is set; a key added later reaches the agent on its next start.
         mcpServers: { shephrd: this.tools(), ...composioMcpServer(this.workspaceId) },
         canUseTool: this.canUseTool,
+        allowedTools: toolOptions.allowedTools,
         // The edit tools, plus `mcp__<name>` for each MCP server the policy denies (and the shephrd plugin's stdio server).
         disallowedTools: toolOptions.disallowedTools,
         // Only when the policy denies a skill: every known skill but those. Omitted, the CLI loads every skill.
@@ -556,10 +563,31 @@ export class WorkspaceAgent {
    */
   send(message: string) {
     if (this.idleTimer) clearTimeout(this.idleTimer);
-    this.start();
+    if (!this.q && !this.ws().root) throw new Error(`${this.ws().name} has no folder`);
     this.state.queued++;
+    this.set({ status: 'working' });
+    this.pushes = this.pushes.then(() => this.pushUser(message)).catch((err) => {
+      // A message that never reached the inbox also never gets a result: count it down here.
+      this.state.queued = Math.max(0, this.state.queued - 1);
+      this.set({ error: (err as Error).message });
+    });
+  }
+
+  /**
+   * One user message into the inbox. Images go along as image blocks when the orchestrator's model can see
+   * them; on a text-only model they're described first (describe.ts) and the descriptions go instead, so a
+   * multimodal 400 can't kill the turn.
+   */
+  private async pushUser(message: string) {
     const images = imageBlocks(message);
-    const content = images.length ? [{ type: 'text' as const, text: message }, ...images] : message;
+    let content: string | ({ type: 'text'; text: string } | ReturnType<typeof imageBlocks>[number])[] = message;
+    if (images.length && supportsImages(orchestratorModelEnv().model)) {
+      content = [{ type: 'text' as const, text: message }, ...images];
+    } else if (images.length) {
+      const described = await describeImages(images).catch(() => null);
+      content = `${message}\n\n${described ?? '(The attached images could not be described; their paths are above.)'}`;
+    }
+    if (!this.inbox) this.start();
     this.inbox!.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, priority: 'next' });
     this.set({ status: 'working' });
   }
@@ -995,6 +1023,26 @@ export class WorkspaceAgent {
               return text(JSON.stringify({ id: r.id, check: describeCheck(r), everyMin: r.everyMs / 60_000, expiresAt: new Date(r.expiresAt).toISOString() }));
             } catch (err) {
               return text((err as Error).message);
+            }
+          },
+        ),
+        tool(
+          'triage_feedback',
+          'Record your triage of a feedback report (`fb-…`) a Session or Worker submitted. For a real problem you acted on — a fix Session you spawned, or context you sent to the Session that owns it — verdict `valid` with `sessionId` the Session you started or pointed at it. For noise, a non-problem or one already covered: `invalid` or `duplicate`. `note` is one line the user can read on the card. Once per report.',
+          {
+            id: z.string().describe('The feedback report id (fb-…), from the [report] line.'),
+            verdict: z.enum(['valid', 'invalid', 'duplicate']),
+            note: z.string().describe('One line on why, readable by the user ("Real bug — fix Session started", "Noise: the test cache, retried fine").'),
+            sessionId: z.string().optional().describe('`valid` only: the fix Session you spawned (or the existing one you pointed at it).'),
+          },
+          async (a) => {
+            try {
+              const report = triageFeedback(a.id, this.workspaceId, a.verdict, a.note, a.sessionId ?? null);
+              remember({ kind: 'report', ref: report.orchestratorId ?? report.id, workspaceId: this.workspaceId, text: `Feedback ${report.id} triaged ${a.verdict}: ${a.note}${a.sessionId ? ` (session ${a.sessionId})` : ''}` });
+              return text(JSON.stringify({ ok: true, id: report.id, verdict: a.verdict }));
+            } catch (err) {
+              if (err instanceof FeedbackError) return text(err.message);
+              throw err;
             }
           },
         ),
