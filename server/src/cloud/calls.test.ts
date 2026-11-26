@@ -177,7 +177,7 @@ describe('cloud return channel end to end (plugin → outbox → bridge → loop
       assert.match(refused.text, /Workspace agent only/);
       // Tools that need more than one route are refused clearly, without reaching any route.
       const n = echo.seen.length;
-      for (const tool of ['request_secret', 'publish_artifact', 'start_project']) {
+      for (const tool of ['publish_artifact', 'start_project']) {
         const out = await mcp.call(tool, { name: 'X', why: 'y', title: 't', prompt: 'p' });
         assert.equal(out.isError, true, tool);
         assert.match(out.text, /not yet available in a cloud Session/, tool);

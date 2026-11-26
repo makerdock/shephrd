@@ -82,7 +82,9 @@ the tool's one fixed route (`server/src/cloud/calls.ts`); it deletes the file af
 `{id, v, ok, status, result | error}`. With no reply by `timeoutMs` (default 60 s; 15 s for `report_to_workspace` and
 `report_plan`, whose note says they are queued) it returns `{pending: true, id, note}` instead of throwing.
 `shephrd-mcp.mjs` hands the model `result`, throws `error` as an `isError` result, and never reaches `api()` in a box.
-`request_secret`, `publish_artifact` and `start_project` come back "not yet available in a cloud Session" (from the server).
+`publish_artifact` and `start_project` come back "not yet available in a cloud Session" (from the server).
+`request_secret` works from a box (#188): `CLOUD_TIMEOUTS.request_secret` is 18 minutes (the server's 15-minute wait plus
+grace) with its own pending note; the server writes the value into the box's `~/.config/shephrd/env`, never on the Mac.
 `cloud-call.mjs` has no dependencies and runs nothing on import, so hooks can import it (`appendOutbox` lives there too).
 `OUTBOX_PROTOCOL_VERSION` there mirrors `@shephrd/shared`; `server/src/cloud/calls.test.ts` checks they match.
 
