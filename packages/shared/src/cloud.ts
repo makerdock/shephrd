@@ -37,3 +37,23 @@ export interface CloudReply {
   /** Why not, when not `ok`. */
   error?: string;
 }
+
+/**
+ * What `spawn_worker` (`POST /api/mcp/workers`) answers: the new Worker, stamped under the caller's Project. A cloud
+ * Project's Worker runs in its own sibling box (`box`); a local one in a herdr worktree workspace. MCP only: the Mac
+ * never decodes it, so no Swift mirror.
+ */
+export interface SpawnWorkerResult {
+  /** Short id: the box's `shephrd_session` label for a cloud Worker, the worktree workspace id for a local one. */
+  workerId: string;
+  paneId: string;
+  tabId: string;
+  /** The Project pane it is stamped under (`fleet_parent`). */
+  parentPaneId: string;
+  branch: string;
+  base: string;
+  runner: 'local' | 'cloud';
+  box?: string;
+  /** A cost note from the cloud caps (spend near the daily cap). */
+  warning?: string | null;
+}

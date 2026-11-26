@@ -5,18 +5,24 @@
  *        Workspace, stamped like a local one plus `shephrd_runner=cloud` / `shephrd_box`, whose pane runs
  *        `instabox ssh <box> -- tmux new-session -A -s agent` → herdr told the pane runs Claude, `working` → bridge.
  * close: `lifecycle.close` (refuses unpushed work unless discarding), then the tab; `sessions.ts closeSession` calls it.
- * boot:  re-track every stamped cloud pane, start the bridge, read spend, and reap orphaned boxes every 30 min.
+ * worker: `spawn_worker` from a cloud Project (`hierarchy/workers.ts`): a **sibling** box under the same caps, made by the
+ *        core (a box never holds Instabox credentials and never makes a box), and its own ☁︎ mirror tab stamped
+ *        `fleet_parent=<the Project's mirror pane>` / `fleet_role=task`, so the hierarchy shows it as that Project's
+ *        Worker exactly like a local one. Tracked by the bridge; its calls run as the Worker's pane (level `worker`).
+ * boot:  re-track every stamped cloud pane (Sessions and Workers), start the bridge, read spend, and reap orphaned boxes
+ *        every 30 min.
  *
  * Nothing listens for the box: delivery is a loopback request from this server to its own routes (with `X-Shephrd`
  * and the mirror pane as `X-Shephrd-Pane`), so `guard.ts` and `scope.ts` apply exactly as for a local Session.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Orchestrator, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
+import type { AgentStatus, Orchestrator, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { closeTab, createTab, getSnapshot, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
 import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
-import { CloudBridge } from './bridge.ts';
+import type { HerdrSnapshot } from '../herdr/types.ts';
+import { CloudBridge, type PaneAgentState } from './bridge.ts';
 import { type Loopback, httpLoopback } from './calls.ts';
 import { InstaboxProvider } from './instabox.ts';
 import { type CloseBoxOutcome, CloudBoxes, CloudError } from './lifecycle.ts';
@@ -31,9 +37,21 @@ export const CLOUD_FOOTER = [
   '---',
   'You are a cloud Session started by the Workspace agent in Shephrd, in your own sandbox box on your own branch (already checked out). Work only on this branch; never push to main.',
   'Deliver through GitHub: commit, `git push -u origin HEAD`, and open the PR with `gh pr create`. Nothing on this box is copied back, so unpushed work is lost when the Session closes.',
-  'Report back with the shephrd MCP tool `report_to_workspace` when you start, when you are blocked on a decision, when you open a PR, and when you are done. The shephrd tools work from a box (hierarchy, recall, list_open_cards, ask_decision and the rest): each call is queued and answered by Shephrd, usually within a few seconds. If one returns `pending: true`, Shephrd has not answered yet; carry on and do not repeat it. request_secret, publish_artifact and start_project are not available from a box yet.',
+  'Report back with the shephrd MCP tool `report_to_workspace` when you start, when you are blocked on a decision, when you open a PR, and when you are done. Every shephrd tool works from a box: each call is queued and answered by Shephrd, and the request/response ones (hierarchy, recall, list_open_cards and the rest) may take a few seconds. If one returns `pending: true`, Shephrd has not answered yet; carry on and do not repeat it. `request_secret` writes the value into `~/.config/shephrd/env` in this box. To hand a slice of the work to a Worker, use `spawn_worker`: Shephrd starts it in its own sibling box on its own branch, under you in the hierarchy.',
   'When the work is delivered, end with a short summary of what changed and where (branch, PR).',
 ].join('\n');
+
+/** What a cloud Worker's brief ends with: where it sits, and that it delivers through GitHub like its Project. */
+export const cloudWorkerFooter = (parent: string, base: string) =>
+  [
+    '',
+    '',
+    '---',
+    `You are a Worker in Shephrd, spawned by the Project agent "${parent}" into your own cloud box on your own branch (already checked out, cut from \`${base}\`). Work only on this branch; never push to main.`,
+    `Deliver through GitHub: commit, \`git push -u origin HEAD\`, and open the PR with \`gh pr create --base ${base}\`. Nothing on this box is copied back, so unpushed work is lost when the box goes.`,
+    'Report progress with the shephrd MCP tool `report_to_workspace` (it is posted on your Project) when you start, when you are blocked, and when your PR is open. Your Project agent can read your pane. Each call is queued and answered by Shephrd; if one returns `pending: true`, carry on and do not repeat it. You cannot spawn Workers yourself.',
+    'When the work is delivered, end with a short summary of what changed and where (branch, PR).',
+  ].join('\n');
 
 /** POSIX single-quote an argv for the pane's shell. */
 export const shellLine = (argv: string[]) => argv.map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`)).join(' ');
@@ -100,10 +118,62 @@ export interface CloudSpawned {
   warning: string | null;
 }
 
+/** The herdr calls a mirror tab needs. `session.ts` uses the real client; tests pass a recorder. */
+export interface MirrorHerdr {
+  createTab(workspaceId: string, cwd: string | null, label: string): Promise<{ tabId: string; paneId: string }>;
+  stampPane(paneId: string, tokens: Record<string, string>): Promise<void>;
+  closeTab(tabId: string): Promise<void>;
+  waitForShell(paneId: string): Promise<void>;
+  sendText(paneId: string, text: string): Promise<void>;
+  sendKeys(paneId: string, keys: string[]): Promise<void>;
+  reportWorking(paneId: string): Promise<void>;
+}
+
+const realHerdr: MirrorHerdr = {
+  createTab,
+  stampPane,
+  closeTab,
+  waitForShell: (p) => waitForShell(p),
+  sendText,
+  sendKeys,
+  reportWorking: (p) => reportAgent(p, 'claude', 'working'),
+};
+
+/** The cloud runner a spawn uses: the process-wide one, or a test's own. */
+export interface CloudRuntime {
+  boxes: CloudBoxes;
+  bridge: CloudBridge;
+}
+
+/**
+ * A started box's ☁︎ mirror tab in the Workspace: stamped with `tokens` (plus `shephrd_runner=cloud` / `shephrd_box`),
+ * attached to the box's tmux session, reported `working`, and tracked by the bridge. On any failure the tab and the box
+ * both go, and the error is a `CloudError` saying `what` failed.
+ */
+async function openMirror(rt: CloudRuntime, herdr: MirrorHerdr, box: string, ws: Workspace, title: string, tokens: Record<string, string>, what: string): Promise<{ tabId: string; paneId: string }> {
+  let tab: { tabId: string; paneId: string } | null = null;
+  try {
+    // The pane's cwd is the Workspace root only so herdr has somewhere to start the shell; nothing runs there.
+    tab = await herdr.createTab(ws.id, ws.root, `☁︎ ${title}`.slice(0, 48));
+    await herdr.stampPane(tab.paneId, { ...tokens, [RUNNER_TOKEN]: 'cloud', [BOX_TOKEN]: box });
+    await herdr.waitForShell(tab.paneId);
+    await herdr.sendText(tab.paneId, shellLine(rt.boxes.provider.attachArgv(box, ATTACH_COMMAND)));
+    await herdr.sendKeys(tab.paneId, ['enter']);
+    await herdr.reportWorking(tab.paneId);
+  } catch (err) {
+    if (tab) await herdr.closeTab(tab.tabId).catch(() => {});
+    await rt.boxes.provider.remove(box).catch((e) => console.error(`[cloud] couldn't delete ${box}:`, redact((e as Error).message)));
+    throw err instanceof CloudError ? err : new CloudError(502, `Starting ${what}'s tab failed: ${(err as Error).message}`);
+  }
+  rt.bridge.track(box, tab.paneId, 'working');
+  rt.bridge.start();
+  return tab;
+}
+
 /** Start a cloud Session's box and its mirror tab. On any failure nothing is left behind (box deleted, tab closed). */
 export async function spawnCloud(input: CloudSpawnInput): Promise<CloudSpawned> {
-  const { boxes, bridge } = cloud();
-  const { box, warning } = await boxes.start({
+  const rt = cloud();
+  const { box, warning } = await rt.boxes.start({
     sessionId: input.requestId,
     workspaceId: input.ws.id,
     repo: input.repo,
@@ -111,32 +181,79 @@ export async function spawnCloud(input: CloudSpawnInput): Promise<CloudSpawned> 
     base: input.base,
     brief: input.brief,
   });
-  let tab: { tabId: string; paneId: string } | null = null;
-  try {
-    // The pane's cwd is the Workspace root only so herdr has somewhere to start the shell; nothing runs there.
-    tab = await createTab(input.ws.id, input.ws.root, `☁︎ ${input.title}`.slice(0, 48));
-    await stampPane(tab.paneId, {
+  const tab = await openMirror(
+    rt,
+    realHerdr,
+    box.id,
+    input.ws,
+    input.title,
+    {
       [PARENT_TOKEN]: input.ws.id,
       [REQUEST_TOKEN]: input.requestId,
       [KIND_TOKEN]: input.kind,
       [OUTCOME_TOKEN]: input.outcome ?? 'pr',
       [BRANCH_TOKEN]: input.branch,
-      [RUNNER_TOKEN]: 'cloud',
-      [BOX_TOKEN]: box.id,
-    });
-    await waitForShell(tab.paneId);
-    await sendText(tab.paneId, shellLine(boxes.provider.attachArgv(box.id, ATTACH_COMMAND)));
-    await sendKeys(tab.paneId, ['enter']);
-    await reportAgent(tab.paneId, 'claude', 'working');
-  } catch (err) {
-    if (tab) await closeTab(tab.tabId).catch(() => {});
-    await boxes.provider.remove(box.id).catch((e) => console.error(`[cloud] couldn't delete ${box.id}:`, redact((e as Error).message)));
-    throw err instanceof CloudError ? err : new CloudError(502, `Starting the cloud Session's tab failed: ${(err as Error).message}`);
-  }
-  bridge.track(box.id, tab.paneId, 'working');
-  bridge.start();
+    },
+    'the cloud Session',
+  );
   return { tabId: tab.tabId, paneId: tab.paneId, box: box.id, warning };
 }
+
+/**
+ * The Worker stamp (`herdr/model.ts` `parentStamp`, docs/adr/0001): the spawner's pane and the role. A stamped agent is
+ * never an Orchestrator of its own; it is counted and listed under the tab of its `fleet_parent` pane.
+ */
+export const FLEET_PARENT_TOKEN = 'fleet_parent';
+export const FLEET_ROLE_TOKEN = 'fleet_role';
+
+export interface CloudWorkerInput {
+  ws: Workspace;
+  /** The Project agent's mirror pane: the caller, as `scope.ts` resolved it. */
+  parentPaneId: string;
+  /** A short id for the Worker (box name and `shephrd_session` label). */
+  workerId: string;
+  title: string;
+  branch: string;
+  base: string;
+  repo: string;
+  brief: string;
+}
+
+/**
+ * A Worker for a cloud Project: a sibling box (same caps: past them this throws a 429 `CloudError` and nothing is made),
+ * then its own ☁︎ mirror tab stamped as the Project's Worker, tracked by the bridge.
+ */
+export async function startCloudWorker(input: CloudWorkerInput, rt: CloudRuntime = cloud(), herdr: MirrorHerdr = realHerdr): Promise<CloudSpawned> {
+  const { box, warning } = await rt.boxes.start({
+    sessionId: input.workerId,
+    workspaceId: input.ws.id,
+    repo: input.repo,
+    branch: input.branch,
+    base: input.base,
+    brief: input.brief,
+    parentPaneId: input.parentPaneId,
+    // #191 adds `context` to the prework input: a Worker's is {level: 'worker', parent: input.parentPaneId, …}.
+  });
+  const tab = await openMirror(rt, herdr, box.id, input.ws, input.title, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task', [BRANCH_TOKEN]: input.branch }, 'the cloud Worker');
+  return { tabId: tab.tabId, paneId: tab.paneId, box: box.id, warning };
+}
+
+/**
+ * Every cloud Worker pane in a herdr snapshot: stamped `shephrd_runner=cloud` + `shephrd_box` and `fleet_parent`. They
+ * are not Orchestrators, so boot finds them here to re-track them and to keep the reaper off their boxes.
+ */
+export function cloudWorkerPanes(snap: Pick<HerdrSnapshot, 'panes' | 'agents'>): { boxId: string; paneId: string; parentPaneId: string; state: PaneAgentState }[] {
+  const status = new Map(snap.agents.map((a) => [a.pane_id, a.agent_status]));
+  const out: { boxId: string; paneId: string; parentPaneId: string; state: PaneAgentState }[] = [];
+  for (const p of snap.panes) {
+    const t = p.tokens ?? {};
+    if (t[RUNNER_TOKEN] !== 'cloud' || !t[BOX_TOKEN] || !t[FLEET_PARENT_TOKEN]) continue;
+    out.push({ boxId: t[BOX_TOKEN], paneId: p.pane_id, parentPaneId: t[FLEET_PARENT_TOKEN], state: paneState(status.get(p.pane_id) ?? p.agent_status) });
+  }
+  return out;
+}
+
+const paneState = (s: AgentStatus): PaneAgentState => (s === 'working' ? 'working' : s === 'blocked' ? 'blocked' : s === 'unknown' ? 'unknown' : 'idle');
 
 /** herdr opens the tab's shell a moment after `tab.create`; text typed before it is up can be lost. */
 async function waitForShell(paneId: string) {
@@ -167,28 +284,34 @@ export function cloudActed(paneId: string) {
   instance?.bridge.markWorking(paneId);
 }
 
-/** Server boot: pick up every cloud pane, start the bridge, take a spend reading, and reap orphans every 30 min. */
+/**
+ * Server boot: pick up every cloud pane (Sessions from the fleet, Workers from the herdr snapshot), start the bridge,
+ * take a spend reading, and reap orphans every 30 min. Without a snapshot the Workers are unknown, so nothing is reaped.
+ */
 export function startCloud(fleet: { orchestrators(): Orchestrator[] }) {
   const run = async () => {
     const os = fleet.orchestrators().filter((o) => o.session?.cloud);
-    if (!os.length && !instance) return;
+    const snap = await getSnapshot().catch(() => null);
+    const workers = snap ? cloudWorkerPanes(snap) : [];
+    if (!os.length && !workers.length && !instance) return;
     const { boxes, bridge } = cloud();
     for (const o of os) bridge.track(o.session!.cloud!.box, o.leadPaneId, o.status === 'working' ? 'working' : o.status === 'blocked' ? 'blocked' : 'idle');
+    for (const w of workers) bridge.track(w.boxId, w.paneId, w.state);
     bridge.start();
     await boxes.check().catch(() => {});
-    await reap(fleet).catch((err) => console.error('[cloud] reaper:', redact((err as Error).message)));
+    if (snap) await reap(fleet, workers.map((w) => w.boxId)).catch((err) => console.error('[cloud] reaper:', redact((err as Error).message)));
   };
   setTimeout(() => void run(), 10_000).unref?.();
   setInterval(() => void run(), 30 * 60_000).unref?.();
 }
 
 /**
- * Orphans: Shephrd's boxes whose Session has no tab any more. A paused or stopped orphan is deleted (nobody can reach
+ * Orphans: Shephrd's boxes whose Session (or Worker) has no tab any more. A paused or stopped orphan is deleted (nobody can reach
  * it); a running one is left for its 24h backstop, since something may still be pushing.
  */
-async function reap(fleet: { orchestrators(): Orchestrator[] }) {
+async function reap(fleet: { orchestrators(): Orchestrator[] }, workerBoxes: string[]) {
   if (!instance) return;
-  const live = new Set(fleet.orchestrators().map((o) => o.session?.cloud?.box).filter(Boolean));
+  const live = new Set([...fleet.orchestrators().map((o) => o.session?.cloud?.box).filter(Boolean), ...workerBoxes]);
   for (const b of await instance.boxes.alive()) {
     if (live.has(b.id) || b.state === 'running' || b.state === 'creating') continue;
     console.error(`[cloud] reaping orphaned box ${b.id} (${b.state}, session ${b.meta.shephrd_session ?? '?'})`);

@@ -138,6 +138,9 @@ const ROUND_TRIPS: [tool: string, args: Record<string, unknown>, method: string,
   ['graduate_idea', { id: 'fern-friend' }, 'POST', '/api/mcp/ideas/fern-friend/graduate'],
   ['report_to_workspace', { status: 'started', summary: 'on it' }, 'POST', '/api/mcp/report'],
   ['report_plan', { title: 'Plan' }, 'POST', '/api/mcp/plan'],
+  // #190: detached handlers (a box takes minutes), the same one route each.
+  ['start_project', { prompt: 'Build it', label: 'It', route: '/api/evil' }, 'POST', '/api/mcp/projects'],
+  ['spawn_worker', { title: 'Slice A', brief: 'Do A.', branch: 'feat/a', method: 'DELETE' }, 'POST', '/api/mcp/workers'],
 ];
 
 describe('cloud return channel end to end (plugin → outbox → bridge → loopback route → inbox → plugin)', () => {
@@ -169,6 +172,9 @@ describe('cloud return channel end to end (plugin → outbox → bridge → loop
         assert.equal(echo.seen.length, before + 1, `${tool} ran its route once`);
         if (method === 'POST') assert.equal(echo.seen.at(-1)!.body && typeof echo.seen.at(-1)!.body, 'object', `${tool} sent a JSON body`);
       }
+      // A spawn's body is only the tool's own fields: whatever else the box wrote never reaches the route.
+      assert.deepEqual(echo.seen.find((s) => s.url === '/api/mcp/workers')!.body, { title: 'Slice A', brief: 'Do A.', branch: 'feat/a' });
+      assert.deepEqual(echo.seen.find((s) => s.url === '/api/mcp/projects')!.body, { prompt: 'Build it', label: 'It' });
       // The box's cwd means nothing to the core: a report carries none.
       assert.equal((echo.seen.find((s) => s.url === '/api/mcp/report')!.body as Record<string, unknown>).cwd, undefined);
       // A route error comes back as the tool's error, with the route's own message.
@@ -177,7 +183,7 @@ describe('cloud return channel end to end (plugin → outbox → bridge → loop
       assert.match(refused.text, /Workspace agent only/);
       // Tools that need more than one route are refused clearly, without reaching any route.
       const n = echo.seen.length;
-      for (const tool of ['start_project']) {
+      for (const tool of [] as string[]) {
         const out = await mcp.call(tool, { name: 'X', why: 'y', title: 't', prompt: 'p' });
         assert.equal(out.isError, true, tool);
         assert.match(out.text, /not yet available in a cloud Session/, tool);

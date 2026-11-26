@@ -6,7 +6,7 @@
 export { REVIVE_REQUEST } from './revive.ts';
 export { OUTCOME_DECISIONS, SESSION_OUTCOMES, sessionOutcome } from './outcomes.ts';
 export { OUTBOX_PROTOCOL_VERSION } from './cloud.ts';
-export type { CloudCall, CloudReply } from './cloud.ts';
+export type { CloudCall, CloudReply, SpawnWorkerResult } from './cloud.ts';
 export type * from './shephrd.ts';
 export type * from './playbook.ts';
 export type * from './rich-ui.ts';

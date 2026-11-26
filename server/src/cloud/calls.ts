@@ -195,6 +195,30 @@ async function reportFromBox(args: Record<string, unknown>, ctx: CallContext): P
   return { ...out, result: { ...r, mediaSkipped: [...skipped, ...earlier] } };
 }
 
+/**
+ * A POST that starts something slow (a box: create + prework takes minutes), run as a `handler` so it is detached from
+ * the bridge's pass and writes its own reply when done. Same mapping as a plain call: 2xx → result, else the route's error.
+ */
+const SPAWN_TIMEOUT_MS = 15 * 60_000;
+function detachedPost(route: string, body: (a: Record<string, unknown>) => Record<string, unknown>): CallSpec {
+  return {
+    method: 'POST',
+    route: () => route,
+    body,
+    timeoutMs: SPAWN_TIMEOUT_MS,
+    handler: async (a, ctx) => {
+      return answer(await ctx.loopback({ method: 'POST', route, paneId: ctx.paneId, body: body(a), timeoutMs: SPAWN_TIMEOUT_MS }));
+    },
+  };
+}
+
+/** Only the fields a tool takes, each a string capped at `max`: a box's args never pass through whole. */
+const pick = (a: Record<string, unknown>, fields: Record<string, number>) => {
+  const out: Record<string, unknown> = {};
+  for (const [k, max] of Object.entries(fields)) if (typeof a[k] === 'string') out[k] = (a[k] as string).slice(0, max);
+  return out;
+};
+
 const withQuery = (route: string, q: URLSearchParams) => (q.size ? `${route}?${q}` : route);
 const post = (route: string, extra: Partial<CallSpec> = {}): CallSpec => ({ method: 'POST', route: () => route, ...extra });
 const get = (route: string): CallSpec => ({ method: 'GET', route: () => route, body: () => undefined });
@@ -266,10 +290,15 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
 
   // Handlers. request_secret (#188): open → poll → close as the mirror pane; the value goes into the box only.
   request_secret: requestSecretCall(),
+
+  // Spawning (#190). The route decides: scope (Workspace agent for start_project, Project agent for spawn_worker), and a
+  // caller in a box gets a cloud Session / a sibling Worker box. Over the brief cap the route refuses (400).
+  start_project: detachedPost(`${MCP}/projects`, (a) => pick(a, { prompt: 20_001, label: 200, kind: 20 })),
+  spawn_worker: detachedPost(`${MCP}/workers`, (a) => pick(a, { title: 200, brief: 20_001, branch: 120, base: 120 })),
 };
 
 /** Tools the box lists but that need more than a plain JSON route; each gets a `handler` in its own ticket. */
-export const NOT_YET: ReadonlySet<string> = new Set(['start_project']);
+export const NOT_YET: ReadonlySet<string> = new Set<string>([]);
 
 const capError = (s: string) => (s.length > MAX_ERROR_CHARS ? `${s.slice(0, MAX_ERROR_CHARS)}…` : s);
 
