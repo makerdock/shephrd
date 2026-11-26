@@ -18,6 +18,7 @@ import { getRequest, newRequest, remember, saveRequest } from './ledger.ts';
 import { sessionMemoryBlock } from '../memory/inject.ts';
 import { markActed, stillRunning } from './phase.ts';
 import { recordClosed, setWorktreeKept } from './archive.ts';
+import { readHarnessSettings } from '../settings.ts';
 import type { Activity } from './activity.ts';
 import { askHaiku } from './cheap-model.ts';
 import { launchArgs, rolePreamble, setupWarning } from '../hierarchy/harness.ts';
@@ -305,7 +306,7 @@ export async function spawnSession(
     await mkdir(path.dirname(cwd), { recursive: true });
     await run('git', ['-C', root, 'worktree', 'add', '-b', branch, cwd, await baseRef(root)], { timeout: 60_000 });
   }
-  const kind = opts.harness ?? 'claude';
+  const kind = opts.harness ?? readHarnessSettings().orchestrator;
   let req: RequestRecord | null = null;
   let tab: { tabId: string; paneId: string } | null = null;
   try {

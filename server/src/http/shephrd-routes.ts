@@ -10,6 +10,7 @@ import { getPlan } from '../store/plans.ts';
 import { audit } from '../audit.ts';
 import { AlignmentError, getAlignment, latestAlignment } from '../store/alignments.ts';
 import { MeetingError, createMeeting, dayRange, deleteMeeting, listMeetings, readMeeting, updateMeeting } from '../store/meetings.ts';
+import { parseHarnessSettings, readHarnessSettings, writeHarnessSettings } from '../settings.ts';
 
 /**
  * The Mac app's routes for what Shephrd adds on top of the fleet: the Workspace agent, Project plans and Workers,
@@ -27,13 +28,31 @@ const AGENT_KINDS = TAB_AGENT_KINDS;
 export function shephrdRouter(fleet: Fleet, interviews: Interviews, scheduler: Scheduler) {
   const r = express.Router();
 
+  // ---- Settings ---------------------------------------------------------------------
+
+  /**
+   * `HarnessSettings`: the primary harness per level, edited in the apps (Settings → General on the Mac, the phone's
+   * All-projects list). `PUT` takes either or both fields and answers with the whole stored object.
+   */
+  r.get('/settings', (_req, res) => {
+    res.json(readHarnessSettings());
+  });
+
+  r.put('/settings', (req, res) => {
+    const parsed = parseHarnessSettings(req.body);
+    if (!parsed) return void res.status(400).json({ error: `expected {orchestrator, worker} with values in ${TAB_AGENT_KINDS.join(', ')}` });
+    const settings = { ...readHarnessSettings(), ...parsed };
+    writeHarnessSettings(settings);
+    res.json(settings);
+  });
+
   // ---- Hierarchy ------------------------------------------------------------------
 
   r.post('/workspaces/:id/workspace-agent', async (req, res) => {
     const ws = fleet.state.workspaces.find((w) => w.id === req.params.id);
     if (!ws) return void res.status(404).json({ error: 'Workspace not found' });
     if (ws.workspaceAgentId) return void res.status(409).json({ error: 'this Workspace already has a Workspace agent', tabId: ws.workspaceAgentId });
-    const kind = (req.body?.kind ?? 'claude') as TabAgentKind;
+    const kind = (req.body?.kind ?? readHarnessSettings().orchestrator) as TabAgentKind;
     if (!AGENT_KINDS.includes(kind)) return void res.status(400).json({ error: `kind must be one of ${AGENT_KINDS.join(', ')}` });
     try {
       res.json(await startWorkspaceAgent(ws, kind));
@@ -84,7 +103,7 @@ export function shephrdRouter(fleet: Fleet, interviews: Interviews, scheduler: S
     const id = req.body?.workspaceId;
     if (typeof id !== 'string' || !id) return void res.status(400).json({ error: 'workspaceId is required' });
     try {
-      res.json(await autoStartWorkspaceAgent(fleet, id, AGENT_KINDS.includes(req.body?.kind) ? req.body.kind : 'claude'));
+      res.json(await autoStartWorkspaceAgent(fleet, id, AGENT_KINDS.includes(req.body?.kind) ? req.body.kind : readHarnessSettings().orchestrator));
     } catch (err) {
       fail(res, err);
     }

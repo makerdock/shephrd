@@ -9,6 +9,7 @@ import { freeAgentName } from '../tabs/new-tab.ts';
 import { startWhenShellReady } from '../workspace-agent/sessions.ts';
 import { launchArgs } from './harness.ts';
 import { type Caller, ScopeError } from './scope.ts';
+import { readHarnessSettings } from '../settings.ts';
 
 /**
  * `spawn_worker` (`POST /api/mcp/workers`): a Project agent hands one slice of its work to a Worker, and the core makes
@@ -120,12 +121,13 @@ export const localWorkerFooter = (parent: string, base: string) =>
     'Report progress with the shephrd MCP tool `report_to_workspace` (it is posted on your Project) when you start, when you are blocked, and when your PR is open. You cannot spawn Workers yourself.',
   ].join('\n');
 
-/** A local Worker: a trusted herdr worktree workspace, stamped, with Claude Code started and the brief delivered. */
+/** A local Worker: a trusted herdr worktree workspace, stamped, with the configured `worker` harness started and the brief delivered. */
 async function spawnLocalWorker(input: Parameters<WorkerDeps['local']>[0]): Promise<{ workerId: string; paneId: string; tabId: string }> {
   const wt = await createWorktree({ workspaceId: input.ws.id, branch: input.branch, base: input.base, label: input.title.slice(0, 48) });
   try {
     await stampPane(wt.paneId, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task' });
-    await startWhenShellReady(wt.paneId, 'claude', freeAgentName('claude', await getSnapshot()), launchArgs('claude', input.ws.id, { cwd: wt.path, paneId: wt.paneId }));
+    const kind = readHarnessSettings().worker;
+    await startWhenShellReady(wt.paneId, kind, freeAgentName(kind, await getSnapshot()), launchArgs(kind, input.ws.id, { cwd: wt.path, paneId: wt.paneId }));
   } catch (err) {
     // Leave nothing half-made: the new worktree (and its workspace) goes.
     await removeWorktree(wt.workspaceId, true).catch(() => {});

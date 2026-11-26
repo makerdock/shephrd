@@ -7,6 +7,7 @@ import type { TabAgentKind, Workspace } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { startWorkspaceAgent } from './workspace-agent.ts';
 import { ideasHome } from '../ideas/home.ts';
+import { readHarnessSettings } from '../settings.ts';
 
 /**
  * Auto-start: every new herdr workspace on a primary checkout gets its Workspace agent the moment it is added. The herdr
@@ -44,7 +45,7 @@ export async function isLinkedWorktree(root: string): Promise<boolean> {
   }
 }
 
-export async function autoStartWorkspaceAgent(fleet: Fleet, workspaceId: string, kind: TabAgentKind = 'claude'): Promise<AutoStartResult> {
+export async function autoStartWorkspaceAgent(fleet: Fleet, workspaceId: string, kind: TabAgentKind = readHarnessSettings().orchestrator): Promise<AutoStartResult> {
   if (!autoStartEnabled()) return { started: false, reason: 'auto-start is off (SHEPHRD_AUTO_WORKSPACE_AGENT=0)' };
   if (inflight.has(workspaceId)) return { started: false, reason: 'already starting' };
   inflight.add(workspaceId);

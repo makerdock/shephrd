@@ -2,6 +2,7 @@ import type { NewTabResult, TabAgentKind, Workspace } from '@shephrd/shared';
 import { closeTab, createTab, deliverWhenReady, getSnapshot, startAgent } from '../herdr/client.ts';
 import { freeAgentName, tabLabelFrom, withImagePaths } from '../tabs/new-tab.ts';
 import { launchArgs, rolePreamble } from './harness.ts';
+import { readHarnessSettings } from '../settings.ts';
 
 /**
  * Starting a Project: a herdr tab in the Workspace's root with an agent in it, `prompt` as its first Message.
@@ -33,9 +34,10 @@ export interface ProjectStarters {
  * is a cloud Session), the new Project is a cloud Session too, so work started from a box stays off this Mac. Otherwise
  * the usual local tab. A cloud Session runs Claude Code only.
  */
-export function startProjectAs(caller: { workspace: Workspace; orchestrator: { session?: { cloud?: unknown } | null } }, kind: TabAgentKind, prompt: string, label: string | undefined, starters: ProjectStarters): Promise<unknown> {
-  if (!caller.orchestrator.session?.cloud) return starters.local(caller.workspace, kind, prompt, label);
-  if (kind !== 'claude') throw new Error('A Project started from a cloud box is a cloud Session, which runs Claude Code only; drop `kind`.');
+export function startProjectAs(caller: { workspace: Workspace; orchestrator: { session?: { cloud?: unknown } | null } }, kind: TabAgentKind | undefined, prompt: string, label: string | undefined, starters: ProjectStarters): Promise<unknown> {
+  if (!caller.orchestrator.session?.cloud) return starters.local(caller.workspace, kind ?? readHarnessSettings().orchestrator, prompt, label);
+  // A cloud Session runs Claude Code only; an omitted `kind` is not a choice, the configured default never reaches here.
+  if (kind !== undefined && kind !== 'claude') throw new Error('A Project started from a cloud box is a cloud Session, which runs Claude Code only; drop `kind`.');
   const title = label?.trim() || tabLabelFrom(prompt);
   return starters.cloud(caller.workspace, { title, prompt, request: (prompt.split('\n')[0] ?? prompt).slice(0, 200) });
 }

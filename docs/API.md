@@ -181,14 +181,25 @@ to draw it (`promptLayout`): `buttons` (compact buttons that wrap onto the next 
 option is a bare label of at most 32 characters, else `boxes` (a full-width box per option with label and description;
 checkboxes plus Submit when `multiSelect`). A permission's question is always `boxes`.
 
+### The primary harness (`GET`/`PUT /api/settings`)
+
+When the caller doesn't pick a harness the server's primary harness decides (`server/src/settings.ts`, kept in
+`<dataDir>/settings.json`, global to Shephrd — nothing in a repo is ever read for it). `GET /api/settings` →
+`HarnessSettings` `{orchestrator, worker}`; `PUT /api/settings` takes either field alone (each must be a `TabAgentKind`,
+400 otherwise) and answers the whole stored object. `orchestrator` covers the Workspace agent tab
+(`/workspaces/:id/workspace-agent`, `/hooks/workspace-created`), a Project (`/workspaces/:id/tabs` or `start_project`
+without `kind`), a Session (`spawn_session` without `harness`) and an idea's planning agent; `worker` covers a local
+`spawn_worker`. Both default to `claude`. Cloud Sessions and the headless Workspace agent always run Claude Code. The
+apps edit it in the Mac's Settings → General and the phone's "All projects" (both routes are on the LAN allowlist).
+
 ## Workspaces and Projects
 
 | Method | Path | Does |
 |---|---|---|
-| POST | `/workspaces/:id/workspace-agent` `{kind?}` | Starts the Workspace agent: a tab labelled `Workspace agent` with `claude` (default) or `opencode`, stamped `shephrd_level=workspace`. Returns `NewTabResult`. 409 when one exists. |
+| POST | `/workspaces/:id/workspace-agent` `{kind?}` | Starts the Workspace agent: a tab labelled `Workspace agent` stamped `shephrd_level=workspace`, on `kind` (any `TabAgentKind`) or the configured `orchestrator` primary harness. Returns `NewTabResult`. 409 when one exists. |
 | POST | `/hooks/workspace-created` `{workspaceId, kind?}` | Called by the herdr plugin on `workspace.created`: starts the new Workspace's Workspace agent unless it's a linked worktree, has no folder, is home or `/`, already has one, or `SHEPHRD_AUTO_WORKSPACE_AGENT=0`. Returns `{started: true, tabId, paneId}` or `{started: false, reason}`. |
 | POST | `/hooks/herdr` | Called by the herdr plugin on an agent status change or a rename: re-reads herdr now instead of on the 5 s poll. `{ok}`. |
-| POST | `/workspaces/:id/tabs` `{kind, prompt, images?}` | Starts a Project: a new tab with an agent (`kind`: `TabAgentKind`, `claude` \| `codex` \| `opencode` \| `devin`), `prompt` as its first Message. Returns `NewTabResult`. 400 for another kind. |
+| POST | `/workspaces/:id/tabs` `{kind?, prompt, images?}` | Starts a Project: a new tab with an agent (`kind`: `TabAgentKind`, `claude` \| `codex` \| `opencode` \| `devin`; omitted: the configured `orchestrator` primary harness), `prompt` as its first Message. Returns `NewTabResult`. 400 for another kind. |
 | GET | `/workspaces/:id/feed?before=` | The Workspace's Group chat (`FeedPost[]`). |
 | GET | `/workspaces/:id/logo` | The Workspace's logo (`Workspace.logo.url`): a 256 px PNG, or `?original=1` the file as found in the repo. Sandboxing CSP, `nosniff`, immutable (the URL carries `?v=<foundAt>`). 404 without one. Also on the LAN allowlist. |
 | POST | `/workspaces/:id/logo/refetch` | "Refetch logo": run the Workspace's logo run again now (a headless read-only Claude Code run over its repo, plus a scan of the usual places). 202 `{ok}`; the result arrives in `Workspace.logo` with the next `state`. 404 for an unknown Workspace, 400 when it has no repo folder. |
@@ -316,8 +327,8 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | GET | `/mcp/hierarchy` | The caller's scope: Workspace → Projects → Workers, with status and plan summary. |
 | GET | `/mcp/agents/:paneId?lines=` | Transcript (or terminal) of any agent in scope. |
 | POST | `/mcp/message` `{orchestrator, text}` | Message to a Project agent (Workspace agent only). |
-| POST | `/mcp/projects` `{prompt, label?, kind?}` | `start_project` (Workspace agent only; 403 otherwise, a Project agent is pointed at `spawn_worker`). A new Project tab, queued while the Mac is overloaded (`{queued: true, …}`). When the caller's own Orchestrator is a cloud Session, the new Project is a cloud Session too (`spawn_session` with `runner: 'cloud'`, Claude Code only, cloud caps → 429), and the reply is that `Spawned`. |
-| POST | `/mcp/workers` `{title, brief, branch?, base?}` | `spawn_worker` (Project agent only; 403 for a Worker or the Workspace agent). Starts a Worker under the caller: stamped `fleet_parent=<caller pane>`, `fleet_role=task`, so `/mcp/hierarchy` lists it in the Project's `workers`. From a cloud Project: a **sibling** box under the cloud caps (429 with the reason past them, never queued), labelled `shephrd_role=worker`, `shephrd_parent_pane=<caller pane>`, with its own ☁︎ mirror tab tracked by the bridge; `base` defaults to the Project's branch when it is on origin, else the default branch. Locally: a herdr worktree workspace (`worktree.create`, trusted) with Claude Code and the brief, admitted by the load guard like a Session; `base` defaults to the Project's branch. `brief` ≤ 20,000 chars; `branch` / `base` are checked branch names, never `main`. → `SpawnWorkerResult {workerId, paneId, tabId, parentPaneId, branch, base, runner, box?, warning?}`. |
+| POST | `/mcp/projects` `{prompt, label?, kind?}` | `start_project` (Workspace agent only; 403 otherwise, a Project agent is pointed at `spawn_worker`). A new Project tab (`kind` omitted: the configured `orchestrator` primary harness), queued while the Mac is overloaded (`{queued: true, …}`). When the caller's own Orchestrator is a cloud Session, the new Project is a cloud Session too (`spawn_session` with `runner: 'cloud'`, Claude Code only — an explicit non-`claude` `kind` is refused, cloud caps → 429), and the reply is that `Spawned`. |
+| POST | `/mcp/workers` `{title, brief, branch?, base?}` | `spawn_worker` (Project agent only; 403 for a Worker or the Workspace agent). Starts a Worker under the caller: stamped `fleet_parent=<caller pane>`, `fleet_role=task`, so `/mcp/hierarchy` lists it in the Project's `workers`. From a cloud Project: a **sibling** box under the cloud caps (429 with the reason past them, never queued), labelled `shephrd_role=worker`, `shephrd_parent_pane=<caller pane>`, with its own ☁︎ mirror tab tracked by the bridge; `base` defaults to the Project's branch when it is on origin, else the default branch. Locally: a herdr worktree workspace (`worktree.create`, trusted) with the configured `worker` primary harness (Claude Code until changed) and the brief, admitted by the load guard like a Session; `base` defaults to the Project's branch. `brief` ≤ 20,000 chars; `branch` / `base` are checked branch names, never `main`. → `SpawnWorkerResult {workerId, paneId, tabId, parentPaneId, branch, base, runner, box?, warning?}`. |
 | POST | `/mcp/plan` `ProjectPlan` (minus ids) | The caller reports its Project's plan. |
 | POST | `/mcp/alignment/question` `{alignmentId, text, options[], expected?}` | The caller asks its next alignment question. |
 | POST | `/mcp/alignment/finish` `{alignmentId, outcome}` | The caller closes the interview. |
@@ -1489,6 +1500,7 @@ and reports `tls: false`.
 | POST | `/api/slack-summary/items/:id/work` | The card's "Work on it" (long-press): a ledger request and a message to that Workspace's agent, as `/api/workspaces/:id/agent/messages` would. Nothing touches Slack. |
 | POST | `/api/slack-summary/items/:id/dismiss` | The card's Dismiss: hides an item for good. Nothing touches Slack. |
 | GET | `/api/server` | `ServerInfo`: which server this is (`id` stable across restarts and IP changes). Read-only. |
+| GET/PUT | `/api/settings` | `HarnessSettings`: the primary harness — what a new agent starts on when the caller doesn't pick one ("The primary harness" above). PUT takes either field alone. Picking one changes what a later start launches; it starts nothing itself. |
 | GET | `/api/composio` | Composio's connected apps (`ComposioStatus`), read-only: no key. |
 | GET | `/api/composio/toolkits` | Composio's catalog, searched (`ComposioToolkitPage`). Read-only. |
 | POST | `/api/composio/connect` | A sign-in link for one app (`{redirectUrl}`), which the phone opens in Safari. It changes nothing until the user signs in on Composio's page. Disconnecting, the key and the switches stay on the Mac. |

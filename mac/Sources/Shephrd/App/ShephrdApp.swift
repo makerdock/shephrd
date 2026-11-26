@@ -264,12 +264,15 @@ struct ShephrdCommands: Commands {
     }
 }
 
-/// Settings (⌘,): the editor file links open in, this Mac's Needs-you notifications, phone access over the same Wi-Fi,
-/// outside apps through Composio (Apps), and the MCP servers and skills orchestrators get (Agent tools).
+/// Settings (⌘,): the editor file links open in, the primary harness new agents start on, this Mac's Needs-you
+/// notifications, phone access over the same Wi-Fi, outside apps through Composio (Apps), and the MCP servers and
+/// skills orchestrators get (Agent tools).
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("editor") private var editor = Links.Editor.auto.rawValue
     @AppStorage(MacNotifications.mutedKey) private var notificationsMuted = false
+    /// `GET /api/settings`: nil until it loads (or on a server without the route — then the pickers stay hidden).
+    @State private var harness: HarnessSettings?
 
     var body: some View {
         TabView {
@@ -284,9 +287,28 @@ struct SettingsView: View {
                 // This Mac only: the phone has its own switch (and the server stops pushing to it while it is off).
                 Toggle("Notify me when something needs me", isOn: Binding(get: { !notificationsMuted }, set: { notificationsMuted = !$0 }))
                     .help("A notification for each new Needs-you card: a decision, an answer, a PR or plan ready, a blocked Session.")
+
+                if let harness {
+                    Picker("New agents run on", selection: Binding(
+                        get: { harness.orchestrator },
+                        set: { kind in saveHarness { $0.orchestrator = kind } }
+                    )) {
+                        ForEach(TabAgentKind.allCases, id: \.self) { k in Text(k.displayName).tag(k) }
+                    }
+                    Picker("New Workers run on", selection: Binding(
+                        get: { harness.worker },
+                        set: { kind in saveHarness { $0.worker = kind } }
+                    )) {
+                        ForEach(TabAgentKind.allCases, id: \.self) { k in Text(k.displayName).tag(k) }
+                    }
+                    Text("The harness a new agent starts on when nobody picks one — Workspace agent tabs, Projects, Sessions and idea agents on the first, Workers on the second. Cloud Sessions and the Workspace agent's own chat always run Claude Code.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             .padding(20)
             .frame(width: 420)
+            // In --demo `api` is still the live localhost client: leave the pickers out rather than touch a real server.
+            .task(id: store.serverId) { harness = store.demo ? nil : try? await store.api.harnessSettings() }
             .tabItem { Label("General", systemImage: "gearshape") }
 
             PhoneAccessView()
@@ -298,6 +320,14 @@ struct SettingsView: View {
             AgentToolsSettingsView()
                 .tabItem { Label("Agent tools", systemImage: "puzzlepiece.extension") }
         }
+    }
+
+    /// A picker moved: optimistic, then `PUT /api/settings` answers the stored object (the phone may have moved the other level).
+    private func saveHarness(_ edit: (inout HarnessSettings) -> Void) {
+        guard var next = harness else { return }
+        edit(&next)
+        harness = next
+        Task { if let saved = try? await store.api.setHarnessSettings(next) { harness = saved } }
     }
 }
 

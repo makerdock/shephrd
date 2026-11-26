@@ -59,7 +59,7 @@ import { loadGuard } from '../system/live.ts';
  * footer, report through the shephrd MCP tools and show a real transcript in the chat; the differences are below.
  */
 export const HARNESS_HELP =
-  'Which agent runs the Session. Default `claude` (Claude Code): the most complete — its AskUserQuestion and permission prompts come to the app as cards, and its activity is live. Pick another only when the user asks for it or the task suits it: `codex` (OpenAI Codex CLI) for a second opinion or a task the user wants on GPT; `devin` (Devin CLI) when the user asks for Devin; `opencode` for OpenCode. On codex, devin and opencode the questions and permission prompts are not hook-held: they show as the terminal\'s own prompt, answered from the Needs-you card by keys.'
+  'Which agent runs the Session. Leave unset for the primary harness the user configured (the `orchestrator` setting; `claude` until changed). Pick another only when the user asks for it or the task suits it: `codex` (OpenAI Codex CLI) for a second opinion or a task the user wants on GPT; `devin` (Devin CLI) when the user asks for Devin; `opencode` for OpenCode. On codex, devin and opencode the questions and permission prompts are not hook-held: they show as the terminal\'s own prompt, answered from the Needs-you card by keys.'
 
 /**
  * The Workspace agent: one headless Claude Code session per Workspace, run by the Shephrd server through the Claude

@@ -79,6 +79,14 @@ final class LanClient: @unchecked Sendable {
     /// `GET /api/server`: which server this is (on the phone's allowlist), for a pairing made before servers had an id.
     func server() async throws -> ServerInfo { try await send(ServerInfo.self, "GET", "api/server") }
 
+    /// `GET /api/settings`: the primary harness per level (`HarnessSettings`), edited in "All projects". Allowlisted.
+    func harnessSettings() async throws -> HarnessSettings { try await send(HarnessSettings.self, "GET", "api/settings") }
+
+    /// `PUT /api/settings`: set the primary harness (the server takes either field alone); answers the whole stored object.
+    func setHarnessSettings(_ body: HarnessSettings) async throws -> HarnessSettings {
+        try await send(HarnessSettings.self, "PUT", "api/settings", body: body)
+    }
+
     /// Cancels every request in flight, the event stream included, and retires the sessions: switching servers or
     /// unpairing leaves nothing of the old connection running. The client can't be used afterwards.
     func invalidate() {
