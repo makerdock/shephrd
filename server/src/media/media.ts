@@ -66,6 +66,16 @@ export const imageRoots = (home = os.homedir()): string[] => [
   path.join(home, 'Library', 'Application Support', 'CleanShot', 'media'),
 ];
 
+/**
+ * Folders a media file may be *copied* from into the store (`importMedia`): the same places a chat image may come
+ * from — the home folder, /tmp and the per-user temp dir (CleanShot's unsaved captures land there) — plus the
+ * screenshot roots. Serving in place (`servablePath`) stays stricter; these files each get their own stored copy.
+ */
+export const mediaCopyRoots = (home = os.homedir()): string[] => {
+  const tmp = realOrNull(os.tmpdir());
+  return [home, '/tmp', '/private/tmp', ...(tmp ? [tmp] : []), ...imageRoots(home)];
+};
+
 const realOrNull = (p: string) => {
   try {
     return fs.realpathSync(p);
@@ -112,7 +122,8 @@ export class MediaError extends Error {}
 
 /**
  * A `report_to_workspace` `media` path, copied into `<dataDir>/media/` when it is inside one of `roots` (the agent's
- * checkout) or already servable. Returns its URL.
+ * checkout), already servable, or under `mediaCopyRoots` (home, /tmp, the screenshot folders — where a CleanShot
+ * capture the agent attached can live). Returns its URL.
  */
 export function importMedia(raw: string, cwd: string | undefined, roots: string[], dataDir = config.dataDir): string {
   const expanded = expandPath(raw) ?? (cwd && path.isAbsolute(cwd) ? path.resolve(cwd, raw) : null);
@@ -134,7 +145,8 @@ export function importMedia(raw: string, cwd: string | undefined, roots: string[
       return [];
     }
   });
-  if (!realRoots.some((r) => isInside(real, r)) && !servablePath(real, dataDir)) throw new MediaError(`${raw}: outside your checkout`);
+  const copyRoots = mediaCopyRoots().flatMap((r) => realOrNull(r) ?? []);
+  if (!realRoots.some((r) => isInside(real, r)) && !servablePath(real, dataDir) && !copyRoots.some((r) => isInside(real, r))) throw new MediaError(`${raw}: outside your checkout`);
   return mediaUrl(storeMediaFile(real, dataDir));
 }
 
@@ -211,6 +223,10 @@ const ATTACHMENT = /^https:\/\/github\.com\/user-attachments\/assets\/[\w-]+$/i;
 export const rawUrl = (repo: string, ref: string, repoPath: string) =>
   `https://raw.githubusercontent.com/${repo}/${ref}/${repoPath.split('/').map(encodeURIComponent).join('/')}`;
 
+/** A `github.com/<repo>/blob|raw/<ref>/<path>` link is a page; this is its raw file. Any other URL as it is. */
+export const githubRawUrl = (url: string): string =>
+  url.replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:blob|raw)\/([^?#]+)(?:\?raw=true)?$/i, 'https://raw.githubusercontent.com/$1/$2');
+
 /** A media item in a PR body, with its repo path when it was a relative link (to prefer a local copy). */
 export type PrMedia = AttentionMedia & { repoPath?: string };
 
@@ -236,7 +252,7 @@ export function prBodyMedia(body: string, repo: string | null, head: string | nu
     }
     if (!GITHUB_HOSTS.test(url)) return;
     // A `github.com/<repo>/blob/<ref>/<path>` link is a page; its raw file is on raw.githubusercontent.com.
-    url = url.replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:blob|raw)\/([^?#]+)(?:\?raw=true)?$/i, 'https://raw.githubusercontent.com/$1/$2');
+    url = githubRawUrl(url);
     // An absolute link to a file on this PR's own head branch is a repo path too, so the card can show the Session's
     // worktree copy: a private repo's raw URL is a 404 without a token.
     // It is read at `ref` too, so the link survives the branch being deleted on merge.

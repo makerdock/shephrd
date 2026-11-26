@@ -113,8 +113,15 @@ test('limits: image types only, real image bytes, 20 MB at most, inside the root
   assert.ok(storedOf(cm.persistChatImages(`![x](${path.join(dir, 'ok.png')})`, opts)));
   assert.ok(!fs.readdirSync(path.join(dataDir, 'media')).some((f) => f.endsWith('.mp4') || f.endsWith('.txt')));
 
-  // Default roots: home, /tmp and /private/tmp only.
-  assert.deepEqual(cm.chatImageRoots('/Users/me'), ['/Users/me', '/tmp', '/private/tmp']);
+  // Default roots: home, /tmp and /private/tmp, plus the per-user temp dir (CleanShot's unsaved captures land there).
+  assert.deepEqual(cm.chatImageRoots('/Users/me'), ['/Users/me', '/tmp', '/private/tmp', fs.realpathSync(os.tmpdir())]);
+  const tmpf = path.join(fs.realpathSync(os.tmpdir()), `shephrd-chat-${process.pid}.png`);
+  fs.writeFileSync(tmpf, png);
+  try {
+    assert.ok(cm.storeChatImage(tmpf, { dataDir }), 'a $TMPDIR image (a CleanShot temp file) can be stored');
+  } finally {
+    fs.rmSync(tmpf, { force: true });
+  }
   assert.equal(cm.chatImageSource(path.join(dir, 'ok.png'), { dataDir, roots: [dir] })?.real, path.join(dir, 'ok.png'));
   assert.equal(cm.chatImageSource(path.join(dir, 'ok.png'), { dataDir, roots: [outside] }), null);
   assert.equal(cm.chatImageSource('relative/ok.png', { dataDir, roots: [dir] }), null);
@@ -214,7 +221,7 @@ test('card media: a PR image in the Session worktree is stored like a chat image
   assert.equal(cm.cardPrMedia(pr, null, opts).url, raw);
 });
 
-test('card media: local images are stored once; videos, remote, artifact and stored ones pass through', () => {
+test('card media: local images and videos are stored once; remote, artifact, stored and gone ones pass through', () => {
   const { dir, dataDir, opts } = scratch();
   const file = path.join(dir, 'shot.png');
   fs.writeFileSync(file, png);
@@ -230,8 +237,20 @@ test('card media: local images are stored once; videos, remote, artifact and sto
   const inStore = { ...local, url: `/api/media?path=${encodeURIComponent(q.get('path')!)}` };
   assert.deepEqual(cm.persistCardMedia([inStore], opts), [inStore]);
 
+  // A served-in-place video (a worktree recording) is copied into the store too, so it outlives the Session.
+  const clip = path.join(dir, 'rec.mp4');
+  fs.writeFileSync(clip, Buffer.concat([Buffer.from('\0\0\0\x18ftypisom', 'latin1'), Buffer.alloc(64)]));
+  const vid = { kind: 'video' as const, url: `/api/media?path=${encodeURIComponent(clip)}`, source: 'report' as const };
+  const [vstored] = cm.persistCardMedia([vid], opts);
+  const vq = new URLSearchParams(vstored!.url.split('?')[1]);
+  assert.ok(vq.get('path')!.startsWith(path.join(dataDir, 'media') + path.sep), vstored!.url);
+  assert.ok(vq.get('path')!.endsWith('.mp4'));
+  assert.equal(vq.get('from'), clip);
+  fs.rmSync(clip);
+  assert.ok(fs.existsSync(decodeURIComponent(vq.get('path')!)), 'the stored copy after the file is gone');
+
   const pass = [
-    { kind: 'video' as const, url: `/api/media?path=${encodeURIComponent(path.join(dir, 'rec.mp4'))}` },
+    { kind: 'video' as const, url: `/api/media?path=${encodeURIComponent(path.join(dir, 'gone.mp4'))}` },
     { kind: 'image' as const, url: 'https://github.com/user-attachments/assets/x.png' },
     { kind: 'image' as const, url: '/api/artifacts/art-1/shot.png' },
     { kind: 'image' as const, url: `/api/media?path=${encodeURIComponent(path.join(dir, 'gone.png'))}` },

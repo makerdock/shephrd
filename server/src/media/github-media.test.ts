@@ -176,6 +176,35 @@ test('only raw.githubusercontent and user-attachments images are fetched', async
   assert.equal(gh.calls.length, 0);
 });
 
+test('an SVG user-attachment is rasterized to PNG and stored (the broken-card bug)', { skip: !fs.existsSync('/usr/bin/sips') && 'needs sips' }, async () => {
+  gm.resetGithubMedia();
+  // PR #2578's diagram: an attachment that redirects to an SVG. Apps can't draw SVG (ImageIO doesn't decode it), so the
+  // stored copy is a PNG rendered by sips.
+  const url = 'https://github.com/user-attachments/assets/9ec34f48-3776-426d-8066-7c8796f1a80c';
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><title>Change overview</title><rect width="20" height="10" fill="red"/></svg>');
+  const gh = fakeGithub({ '/9ec34f48-3776-426d-8066-7c8796f1a80c': svg });
+  assert.equal(await gm.cacheGithubImage(url, { fetcher: gh.fetcher, token: TOKEN }), 'stored');
+  const stored = gm.storedGithubImage(url)!;
+  assert.ok(stored.endsWith('.png'), stored);
+  assert.equal(fs.readFileSync(stored).readUInt32BE(0), 0x89504e47, 'the stored copy is a PNG, not the SVG');
+  const card = gm.githubCardImage({ kind: 'image', url });
+  assert.equal(query(card.url).path, stored);
+  assert.equal(query(card.url).from, url);
+});
+
+test('a github.com blob/raw URL in reported media is normalized to the raw file and fetched', async () => {
+  gm.resetGithubMedia();
+  const blob = `https://github.com/${REPO}/blob/${MERGE}/docs/screens/shot.png?raw=true`;
+  const raw = `https://raw.githubusercontent.com/${REPO}/${MERGE}/docs/screens/shot.png`;
+  const gh = fakeGithub({ [`/${REPO}/${MERGE}/docs/screens/shot.png`]: png });
+  assert.equal(await gm.cacheGithubImage(blob, { fetcher: gh.fetcher, token: TOKEN }), 'stored');
+  assert.ok(gh.calls.some((c) => c.url === raw), 'the blob URL was fetched as its raw file');
+  // The blob URL and the raw URL share one stored copy.
+  assert.equal(gm.storedGithubImage(blob), gm.storedGithubImage(raw));
+  const card = gm.githubCardImage({ kind: 'image', url: blob });
+  assert.equal(query(card.url).from, blob, 'the written link rides along as the caption path');
+});
+
 test('the token is never sent to a redirect off GitHub, even one back to a lookalike host', async () => {
   gm.resetGithubMedia();
   const url = 'https://github.com/user-attachments/assets/aaaa-1111';

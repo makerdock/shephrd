@@ -6,7 +6,7 @@ import readline from 'node:readline';
 import type { AttentionMedia, ChatMessage } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { db } from '../store/db.ts';
-import { expandPath, mediaUrl, servablePath, storeMediaFile, type PrMedia } from './media.ts';
+import { expandPath, MAX_MEDIA_BYTES, mediaKind, mediaUrl, servablePath, storeMediaFile, type PrMedia } from './media.ts';
 
 /**
  * Chat images that outlive their files.
@@ -43,8 +43,14 @@ export const CHAT_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 
 export const CHAT_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic']);
 
-/** Where a chat image may be copied from: the home folder, /tmp and /private/tmp (real paths). */
-export const chatImageRoots = (home = os.homedir()): string[] => [home, '/tmp', '/private/tmp'];
+/**
+ * Where a chat image may be copied from: the home folder, /tmp and /private/tmp, and the per-user temp dir
+ * (`os.tmpdir()`, where a CleanShot unsaved capture or a quick drag lands), as real paths.
+ */
+export const chatImageRoots = (home = os.homedir()): string[] => {
+  const tmp = realOrNull(os.tmpdir());
+  return [home, '/tmp', '/private/tmp', ...(tmp ? [tmp] : [])];
+};
 
 const isInside = (p: string, root: string) => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 const realOrNull = (p: string) => {
@@ -253,15 +259,51 @@ function servedFile(url: string): string | null {
 }
 
 /**
+ * The stored copy of a video file a card serves in place (`/api/media?path=<file>` — a worktree recording that dies
+ * with the Session), stored under the same roots a chat image may be copied from, indexed in `chat_media` like one.
+ * Null when it can't be stored.
+ */
+function storeCardVideo(raw: string, opts: Parameters<typeof storeChatImage>[1] = {}): string | null {
+  const dataDir = opts.dataDir ?? config.dataDir;
+  const abs = expandPath(raw, opts.home);
+  const real = abs ? realOrNull(abs) : null;
+  if (!real || mediaKind(real) !== 'video') return null;
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(real);
+  } catch {
+    return null;
+  }
+  if (!st.isFile() || st.size === 0 || st.size > MAX_MEDIA_BYTES) return null;
+  const data = realOrNull(dataDir);
+  if (data && isInside(real, path.join(data, 'media'))) return real;
+  const roots = (opts.roots ?? chatImageRoots(opts.home)).flatMap((r) => realOrNull(r) ?? []);
+  if (!roots.some((r) => isInside(real, r))) return null;
+  const now = Date.now();
+  const mtime = Math.floor(st.mtimeMs);
+  const known = findVersion.get(abs, st.size, mtime) as { stored: string } | undefined;
+  if (known && fs.existsSync(known.stored)) return known.stored;
+  let stored: string;
+  try {
+    stored = storeMediaFile(real, dataDir);
+  } catch {
+    return null;
+  }
+  upsert.run(abs, st.size, mtime, stored, now);
+  return stored;
+}
+
+/**
  * A card image as a chat image: a local file stored in the media store on first sight, with its original path as
- * `from`. Videos, remote URLs, artifact files and copies already in the store are returned as they are; so is a file that
- * can't be stored and was never stored (the apps draw "Image no longer available" when it is gone).
+ * `from`. A local video is stored the same way, so it too outlives the Session. Remote URLs, artifact files and copies
+ * already in the store are returned as they are; so is a file that can't be stored and was never stored (the apps draw
+ * "Image no longer available" when it is gone).
  */
 export function persistCardImage(m: AttentionMedia, opts: Parameters<typeof storeChatImage>[1] = {}): AttentionMedia {
-  if (m.kind !== 'image') return m;
+  if (m.kind !== 'image' && m.kind !== 'video') return m;
   const file = servedFile(m.url);
   if (!file) return m;
-  const stored = storeChatImage(file, opts);
+  const stored = m.kind === 'image' ? storeChatImage(file, opts) : storeCardVideo(file, opts);
   return stored && stored !== expandPath(file, opts.home) ? { ...m, url: chatImageUrl(stored, file) } : m;
 }
 
