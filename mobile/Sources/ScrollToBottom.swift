@@ -34,4 +34,7 @@ extension EnvironmentValues {
     /// The chat's page is the one on screen (`ProjectsView`'s pager sets it per page; true everywhere else). A chat whose
     /// page becomes current again goes to its newest message (ChatView.swift).
     @Entry var chatPageIsCurrent = true
+    /// Counts taps on the bar tile of the project already on screen (`ProjectsHome`); 0 everywhere else. Each change
+    /// sends the chat to its newest message, like re-tapping the current tab in an iOS app (ChatView.swift).
+    @Entry var chatRetap = 0
 }

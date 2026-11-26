@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 /// A one-finger drag that only begins in one direction (`DragDirection`), for gestures that live on content inside a
-/// scroll view or pager: swipe a chat message right to reply (`SwipeToReply`), swipe a full-screen viewer down to close
-/// it (`FullScreenViewer`).
+/// scroll view or pager: swipe a full-screen viewer down to close it (`FullScreenViewer`). (Swipe a chat message right
+/// to reply used it too, until that gesture was removed.)
 ///
 /// On iOS 18 and later it is a UIKit pan (`UIGestureRecognizerRepresentable`) whose `gestureRecognizerShouldBegin`
 /// refuses any other direction, so those drags stay with the scroll view. A SwiftUI `DragGesture` there, even as a

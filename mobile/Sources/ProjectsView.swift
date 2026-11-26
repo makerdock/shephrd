@@ -29,6 +29,9 @@ struct ProjectsHome: View {
     @State private var overviewPath: [OverviewRoute] = []
     /// A tapped notification's card, for the Overview's deck (`showCard`).
     @State private var overviewFocus: CardFocus?
+    /// How many times each project's bar tile was tapped while its page was already the one on screen. Its chat goes to
+    /// the newest message on each one (`chatRetap`, ChatView.swift), the iOS re-tap-the-current-tab convention.
+    @State private var retaps: [String: Int] = [:]
 
     var body: some View {
         // The pager follows the bar's order, so a swipe lands on the tile next to this one.
@@ -69,7 +72,8 @@ struct ProjectsHome: View {
                 if !keyboard {
                     ProjectBar(workspaces: list, selection: $selection, reordering: $reordering,
                                onMove: { order = ProjectOrder.encode($0) },
-                               onStandup: { standup = StandupScope(workspaceId: $0) }) { showAdd = true }
+                               onStandup: { standup = StandupScope(workspaceId: $0) },
+                               onRetap: { retaps[$0, default: 0] += 1 }) { showAdd = true }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -234,6 +238,8 @@ struct ProjectsHome: View {
                         }
                         // Swiping back to this page lands its chat on the newest message (ChatView.swift).
                         .environment(\.chatPageIsCurrent, selection == ws.id)
+                        // Its tile tapped again while on screen: the chat goes to the newest message too.
+                        .environment(\.chatRetap, retaps[ws.id] ?? 0)
                         .containerRelativeFrame(.horizontal)
                         .frame(height: height)
                         .id(ws.id)
@@ -244,7 +250,7 @@ struct ProjectsHome: View {
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $selection)
             .scrollIndicators(.hidden)
-            .scrollDisabled(pushed || keyboard || store.swipingMessage)
+            .scrollDisabled(pushed || keyboard)
             // `scrollPosition` isn't applied before the lazy stack has laid out: jump to the remembered page once it has.
             .onAppear { if let s = selection { proxy.scrollTo(s) } }
         }
@@ -498,6 +504,8 @@ struct ProjectBar: View {
     var onMove: ([String]) -> Void = { _ in }
     /// A tile's long-press "Standup": that project's Standup sheet.
     var onStandup: (String) -> Void = { _ in }
+    /// The selected project's tile tapped again (`ProjectsHome` scrolls its chat to the newest message).
+    var onRetap: (String) -> Void = { _ in }
     var onAdd: () -> Void = {}
     @Environment(MobileStore.self) private var store
     /// Reorder mode: the tile under the finger, and the finger's x in the scroll content.
@@ -631,7 +639,7 @@ struct ProjectBar: View {
     private func tile(_ ws: Workspace) -> some View {
         let selected = ws.id == selection
         return Button {
-            withAnimation(.snappy) { selection = ws.id }
+            if selected { onRetap(ws.id) } else { withAnimation(.snappy) { selection = ws.id } }
         } label: {
             ProjectTileLabel(workspace: ws, selected: selected)
         }
