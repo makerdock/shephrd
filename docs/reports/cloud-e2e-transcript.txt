@@ -1,0 +1,68 @@
+[00:00] creating one box from the bare template (agent-browser), prework from feat/cloud-sessions-full-shephrd-plugin-parit-a13a
+[00:16] PASS setup · box created and prework finished (tmux and Claude Code installed on a bare template) — box m_agrblxhrn5nzyk76ciuavap3wq
+[00:16] isolated core on 127.0.0.1:58067 (data /var/folders/yr/h157bsds7j76blt317bmrxhr0000gp/T/shephrd-e2e-core-miWY3M/data); live server and herdr untouched
+[00:18] PASS box · tmux installed — tmux=/usr/bin/tmux · tmux_by=prework-apt · claude_npm=1
+[00:18] PASS box · Claude Code installed — claude=/usr/local/bin/claude
+[00:18] PASS box · Claude Code running in the tmux session the mirror pane attaches to
+[00:18] PASS box · shephrd plugin installed from feat/cloud-sessions-full-shephrd-plugin-parit-a13a — plugin=  ❯ shephrd@shephrd
+[00:18] PASS box · pinned skills installed (fleet-dispatch, fleet-task, to-issues) — fleet-dispatch, fleet-task, to-issues
+[00:18] PASS box · no denied skill (composio, swift-lsp, simfleet, asc-*, gui-automation)
+[00:18] PASS box · context.json written (Project agent) — context={"v":1,"level":"project","workspace":"parity","parent":"wP","skill":"shephrd-project"}
+[00:18] phase agent: Claude Code in the box follows its brief; hooks stream up
+[00:38] hook events seen from the box: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop
+[00:38] PASS agent · hook SessionStart reached the core
+[00:38] PASS agent · hook UserPromptSubmit reached the core
+[00:38] PASS agent · hook PreToolUse reached the core
+[00:38] PASS agent · hook PostToolUse reached the core
+[00:38] PASS agent · hook Stop reached the core
+[00:38] agent's calls: POST /api/mcp/report 200 · GET /api/mcp/hierarchy 200 · POST /api/hooks/claude/prompt 200 · POST /api/hooks/claude/prompt/435bb08b-f991-4be3-8439-0297bfa62176/poll 200 · POST /api/mcp/artifacts 200 · POST /api/mcp/report 200
+[00:38] PASS agent · report_to_workspace (started) delivered
+[00:38] PASS agent · hierarchy answered through the inbox
+[00:38] PASS agent · AskUserQuestion card raised from the box and answered back through the inbox — 1 answered
+[00:38] PASS agent · publish_artifact from the box (file pulled, art- id back)
+[00:38] phase project: every tool from the plugin, once, as the Project agent
+[00:39] PASS project · the plugin in the box lists its tools — 26 tools
+[00:39] PASS project · every listed tool has a live check
+[01:30] PASS project · hierarchy — 1.0 s · {"you":{"paneId":"wP:p2","level":"project","orchestrator":"wP:t2","workspace":"parity"},"workspace":{"id":"wP","name":"parity","root":null,"…
+[01:30] PASS project · read_agent — 1.8 s · wP:p2 (terminal): ❯ 
+[01:30] PASS project · message_project — 2.3 s · Workspace-only, refused for a Project exactly as locally: only the Workspace agent can message other Projects
+[01:30] PASS project · start_project — 2.0 s · Workspace-only, refused for a Project exactly as locally: only the Workspace agent can start Projects; to hand off part of your work, use spawn_worker
+[01:30] PASS project · start_idea_from_description — 1.0 s · {"id":"e2e-idea-1126031829d6","name":"e2e-idea-1126031829d6","root":"/private/var/folders/yr/h157bsds7j76blt317bmrxhr0000gp/T/shephrd-e2e-co…
+[01:30] PASS project · graduate_idea — 1.8 s · pre-existing 404, same as local: Shephrd answered HTTP 404
+[01:30] PASS project · report_plan — 2.0 s · {"ok":true,"todos":1}
+[01:30] PASS project · report_to_workspace — 3.0 s · {"ok":true,"delivered":"workspace agent","media":1}
+[01:30] PASS project · answer_question — 1.0 s · Workspace-only, refused for a Project exactly as locally: answer_question and ask_decision are for the Workspace agent; a Project agent reports with report_to_workspace
+[01:30] PASS project · ask_decision — 2.0 s · Workspace-only, refused for a Project exactly as locally: answer_question and ask_decision are for the Workspace agent; a Project agent reports with report_to_workspace
+[01:30] PASS project · list_open_cards — 2.0 s · {"cards":[],"answered":[]}
+[01:30] PASS project · request_secret — 2.8 s · {"saved":true,"name":"E2E_API_KEY","path":"~/.config/shephrd/env"}
+[01:30] PASS project · publish_artifact — 2.3 s · {"id":"art-62de4313d0f5","title":"E2E page from the driver","kind":"report","format":"html","owner":"☁︎ Parity Project","version":1,"files":…
+[01:30] PASS project · list_artifacts — 1.0 s · [{"id":"art-62de4313d0f5","title":"E2E page from the driver","kind":"report","format":"html","owner":"☁︎ Parity Project","version":1,"files"…
+[01:30] PASS project · add_routine — 2.0 s · {"id":"rt-f06d21af","everyMin":60,"expiresAt":"2026-11-27T03:19:57.127Z"}
+[01:30] PASS project · add_reminder — 2.0 s · Workspace-only, refused for a Project exactly as locally: reminders are for the Workspace agent; a Project agent waits with add_routine
+[01:30] PASS project · list_reminders — 2.0 s · Workspace-only, refused for a Project exactly as locally: reminders are for the Workspace agent; a Project agent waits with add_routine
+[01:30] PASS project · cancel_reminder — 2.0 s · Workspace-only, refused for a Project exactly as locally: reminders are for the Workspace agent; a Project agent waits with add_routine
+[01:30] PASS project · snooze_reminder — 2.0 s · Workspace-only, refused for a Project exactly as locally: reminders are for the Workspace agent; a Project agent waits with add_routine
+[01:30] PASS project · recall — 2.0 s · [{"kind":"request","ref":"req_54b40097","workspaceId":"wP","text":"☁︎ Parity Project","ts":1795663184203,"score":1.03,"importance":0.55},{"k…
+[01:30] PASS project · ask_alignment_question — 2.0 s · {"ok":true,"question":1,"status":"live","note":"Now stop and wait for the answer message."}
+[01:30] PASS project · finish_alignment — 2.0 s · {"ok":true}
+[01:30] PASS project · book_meeting — 2.0 s · {"ok":true,"id":"3dbcff96-3fbd-4ae4-a956-2fe721152117","startsAt":"2030-01-07T10:00:00.000Z"}
+[01:30] PASS project · read_playbook — 2.0 s · {"scope":"global","effective":"# Workspace agent playbook\n\nHow the Workspace agent manages this workspace. Edit freely: changes apply on t…
+[01:30] PASS project · update_playbook — 2.0 s · Workspace-only, refused for a Project exactly as locally: only the Workspace agent can edit the playbook
+[01:30] PASS project · spawn_worker — 1.8 s · reaches the core spawn and is refused by the one-box cap (a second box is outside this run): 1 cloud box is already running (SHEPHRD_CLOUD_MAX=1). Close a cloud Session or run this one locally.
+[01:30] cancelled the e2e routine rt-f06d21af: HTTP 200
+[01:31] PASS project · request_secret wrote the value into the box env file only (hash match, 0600) — answered 1, mode 600
+[01:31] PASS project · the secret value appears nowhere in the run output
+[01:31] phase workspace: the same box re-tracked as the Workspace agent pane
+[01:49] PASS workspace · ask_decision — 0.8 s · {"ok":true,"requestId":"req_9442ed92","card":"ask:req_9442ed92","refs":0,"outcome":"created","superseded":[],"related":[],"answered":[],"not…
+[01:49] PASS workspace · message_project — 2.0 s · {"ok":true,"delivered":"wP:p2"}
+[01:49] PASS workspace · answer_question — 2.0 s · {"ok":true,"requestId":"req_058f96d9","card":"outcome:req_058f96d9","refs":0}
+[01:49] PASS workspace · add_reminder — 2.0 s · {"id":"rm-6eb87dc6","title":"E2E reminder","task":"check the e2e","when":"3d","schedule":"once","timezone":"America/New_York","about":null,"…
+[01:49] PASS workspace · list_reminders — 2.0 s · [{"id":"rm-963d7203","title":"Session health check","task":"Check every active Session: moving, stuck, waiting on the user, or done.","when"…
+[01:49] PASS workspace · cancel_reminder — 2.0 s · {"id":"rm-ccc86288","title":"E2E reminder 1","task":"check e2e step 1","when":"3d","schedule":"once","timezone":"America/New_York","about":n…
+[01:49] PASS workspace · snooze_reminder — 2.0 s · {"id":"rm-a73e8b7a","title":"E2E reminder 2","task":"check e2e step 2","when":"4d","schedule":"once","timezone":"America/New_York","about":n…
+[01:49] PASS workspace · update_playbook — 2.0 s · {"changeId":"pbc_540bf9e4","op":"append-rule","scope":"global","section":"E2E","rule":"Cloud boxes report through the outbox","removed":[],"…
+[01:49] PASS workspace · start_project — 1.5 s · {"tabId":"wP:t11","paneId":"wP:p11"}
+[01:49] saved 2 card(s) and 2 artifact page(s) to /private/tmp/claude-502/-Users-utkarsh--shephrd-worktrees-shephrd-feat-cloud-sessions-full-shephrd-plugin-parit-a13a/ade1ce04-864c-4fed-8b07-cc82b92bb52c/scratchpad/e2e-run3
+[01:51] deleted box m_agrblxhrn5nzyk76ciuavap3wq
+[01:55] PASS cleanup · box deleted — no box labelled e2e-1126031829d6 remains
+[01:55] 57 of 57 checks passed in 01:55 (box m_agrblxhrn5nzyk76ciuavap3wq)
