@@ -223,6 +223,55 @@ const withQuery = (route: string, q: URLSearchParams) => (q.size ? `${route}?${q
 const post = (route: string, extra: Partial<CallSpec> = {}): CallSpec => ({ method: 'POST', route: () => route, ...extra });
 const get = (route: string): CallSpec => ({ method: 'GET', route: () => route, body: () => undefined });
 
+const PROMPT = '/api/hooks/claude/prompt';
+/** A prompt id is the server's `randomUUID()`. */
+const PROMPT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The hook's own wait, as locally (prompt.mjs `waitSeconds`: 5..540; hooks.json gives the hook 600 s). */
+const MAX_PROMPT_WAIT_S = 540;
+/** The poll route long-polls for `POLL_MS` (20 s); this leaves room for it. */
+const PROMPT_POLL_TIMEOUT_MS = 30_000;
+
+/**
+ * - `hook_prompt` {inputJson, waitSeconds}: the hook's stdin goes as a JSON **string**, because an AskUserQuestion's
+ *   options nest deeper than call args may (`capArgs`); it is parsed here and must be an object.
+ * - `hook_prompt_poll` {id}: a handler, so the 20 s long-poll runs beside the box's passes instead of holding up its
+ *   hook events and other calls.
+ * - `hook_prompt_close` {id}.
+ */
+function promptCalls(): Record<string, CallSpec> {
+  const promptId = (a: Record<string, unknown>) => encodeURIComponent(str(a, 'id', PROMPT_ID_RE, 'prompt id'));
+  return {
+    hook_prompt: {
+      method: 'POST',
+      route: () => PROMPT,
+      body: (a) => {
+        if (typeof a.inputJson !== 'string') throw new CallArgError('inputJson: the hook input as a JSON string');
+        let input: unknown;
+        try {
+          input = JSON.parse(a.inputJson);
+        } catch {
+          throw new CallArgError('inputJson: not JSON');
+        }
+        if (!input || typeof input !== 'object' || Array.isArray(input)) throw new CallArgError('inputJson: not an object');
+        const wait = int(a, 'waitSeconds', 5, MAX_PROMPT_WAIT_S) ?? 300;
+        return { input, waitSeconds: wait };
+      },
+    },
+    hook_prompt_poll: {
+      method: 'POST',
+      route: (a) => `${PROMPT}/${promptId(a)}/poll`,
+      body: () => ({}),
+      timeoutMs: PROMPT_POLL_TIMEOUT_MS,
+      async handler(a, ctx) {
+        const res = await ctx.loopback({ method: 'POST', route: `${PROMPT}/${promptId(a)}/poll`, paneId: ctx.paneId, body: {}, timeoutMs: PROMPT_POLL_TIMEOUT_MS });
+        if (res.status >= 200 && res.status < 300) return { ok: true, status: res.status, result: res.body };
+        return { ok: false, status: res.status, error: `Shephrd answered HTTP ${res.status}` };
+      },
+    },
+    hook_prompt_close: { method: 'POST', route: (a) => `${PROMPT}/${promptId(a)}/close`, body: () => ({}) },
+  };
+}
+
 /**
  * The allowlist. Each route is the one the local plugin (`shephrd-mcp.mjs`) calls for the same tool, so a cloud
  * Session gets exactly what a local one gets.
@@ -295,6 +344,10 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   // caller in a box gets a cloud Session / a sibling Worker box. Over the brief cap the route refuses (400).
   start_project: detachedPost(`${MCP}/projects`, (a) => pick(a, { prompt: 20_001, label: 200, kind: 20 })),
   spawn_worker: detachedPost(`${MCP}/workers`, (a) => pick(a, { title: 200, brief: 20_001, branch: 120, base: 120 })),
+
+  // The prompt hook (plugins/claude-code/hooks/prompt.mjs in a box): AskUserQuestion / PermissionRequest cards, the
+  // same three routes the local hook calls (server/src/prompts/routes.ts). Not MCP tools; only the hook calls them.
+  ...promptCalls(),
 };
 
 /** Tools the box lists but that need more than a plain JSON route; each gets a `handler` in its own ticket. */

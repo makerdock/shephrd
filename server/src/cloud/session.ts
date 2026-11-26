@@ -180,6 +180,8 @@ export async function spawnCloud(input: CloudSpawnInput): Promise<CloudSpawned> 
     branch: input.branch,
     base: input.base,
     brief: input.brief,
+    // ~/.shephrd/context.json in the box: the SessionStart hook's level line (prework.ts contextJson).
+    context: { level: 'project', workspace: input.ws.name, parent: input.ws.id, skill: 'shephrd-project' },
   });
   const tab = await openMirror(
     rt,
@@ -233,6 +235,7 @@ export async function startCloudWorker(input: CloudWorkerInput, rt: CloudRuntime
     brief: input.brief,
     parentPaneId: input.parentPaneId,
     // #191 adds `context` to the prework input: a Worker's is {level: 'worker', parent: input.parentPaneId, …}.
+    context: { level: 'worker', workspace: input.ws.name, parent: input.parentPaneId, skill: 'shephrd-project' },
   });
   const tab = await openMirror(rt, herdr, box.id, input.ws, input.title, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task', [BRANCH_TOKEN]: input.branch }, 'the cloud Worker');
   return { tabId: tab.tabId, paneId: tab.paneId, box: box.id, warning };

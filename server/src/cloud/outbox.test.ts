@@ -62,6 +62,9 @@ test('hook events map to herdr states', () => {
   assert.equal(stateForHook('Notification'), 'blocked');
   assert.equal(stateForHook('Stop'), 'idle');
   assert.equal(stateForHook('SubagentStop'), null);
+  assert.equal(stateForHook('PreToolUse'), 'working');
+  assert.equal(stateForHook('PreCompact'), 'working');
+  assert.equal(stateForHook('SessionStart'), null);
   assert.equal(stateForHook(undefined), null);
 });
 

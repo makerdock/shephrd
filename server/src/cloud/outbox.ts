@@ -192,11 +192,17 @@ export class OutboxDedupe {
   }
 }
 
-/** The herdr agent state an outbox hook event implies, or null when it doesn't change it. */
+/**
+ * The herdr agent state an outbox hook event implies, or null when it doesn't change it. A box sends every hook event
+ * (plugins/claude-code/hooks/hooks.json): a tool starting (`PreToolUse`) or a compaction (`PreCompact`) means the turn is
+ * running; `SessionStart` and `SubagentStop` say nothing about the lead agent's turn.
+ */
 export function stateForHook(event: unknown): 'working' | 'blocked' | 'idle' | null {
   switch (event) {
     case 'UserPromptSubmit':
+    case 'PreToolUse':
     case 'PostToolUse':
+    case 'PreCompact':
       return 'working';
     case 'Notification':
       return 'blocked';
