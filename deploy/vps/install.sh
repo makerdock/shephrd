@@ -239,6 +239,17 @@ if [ ! -x "$SH_HOME/.local/bin/acpx" ]; then
 else
   ok "acpx $(as_user acpx --version 2>/dev/null) (upgrade: npm install -g --prefix ~/.local acpx@latest)"
 fi
+# Codex, the orchestrator's other acpx harness. Sign-in is yours: `runuser -u shephrd -- codex login` prints a
+# browser link, or copy ~/.codex/auth.json over from a signed-in machine.
+if [ ! -x "$SH_HOME/.local/bin/codex" ]; then
+  as_user npm install -g --prefix "$SH_HOME/.local" @openai/codex >/dev/null 2>&1 || die "npm couldn't install @openai/codex"
+  did "installed Codex CLI $(as_user codex --version 2>/dev/null | head -1)"
+else
+  ok "Codex CLI $(as_user codex --version 2>/dev/null | head -1) (upgrade: npm install -g --prefix ~/.local @openai/codex@latest)"
+fi
+if [ ! -f "$SH_HOME/.codex/auth.json" ]; then
+  skip "Codex isn't signed in: runuser -u $SH_USER -- codex login, or copy ~/.codex/auth.json over"
+fi
 
 # ---- 5. Tailscale ------------------------------------------------------------------------------------------------------
 step "Tailscale"
@@ -463,6 +474,16 @@ fi
 if [ -x "$REPO/scripts/shephrd" ] && [ "$(readlink "$SH_HOME/.local/bin/shephrd" 2>/dev/null)" != "$REPO/scripts/shephrd" ]; then
   as_user ln -sfn "$REPO/scripts/shephrd" "$SH_HOME/.local/bin/shephrd"
   did "linked the shephrd CLI into ~/.local/bin"
+fi
+# The codex plugin wiring (MCP server, skills, AGENTS.md section) is what lets spawned Sessions report and ask:
+# without it a codex Session on this box has no supervisor tools. Idempotent, backs up what it touches.
+if [ -x "$SH_HOME/.local/bin/codex" ] && [ -f "$REPO/plugins/codex/install.sh" ]; then
+  if [ -f "$SH_HOME/.codex/config.toml" ] && grep -q 'mcp_servers.shephrd' "$SH_HOME/.codex/config.toml" 2>/dev/null; then
+    ok "Codex shephrd MCP wired"
+  else
+    as_user bash "$REPO/plugins/codex/install.sh" >/dev/null
+    did "Codex shephrd MCP wired (skills, AGENTS.md, config.toml)"
+  fi
 fi
 
 # ---- 10. firewall ------------------------------------------------------------------------------------------------------

@@ -85,7 +85,9 @@ nothing. It installs:
 - git, curl, build-essential, openssl, `gh`, `unattended-upgrades` (on), ufw, and Node 24 from NodeSource;
 - herdr from `https://herdr.dev/install.sh`, running headless as the `herdr.service` user unit (`herdr server`);
 - Claude Code (native installer), the `shephrd` Claude Code plugin, `herdr plugin link plugins/herdr`, and acpx
-  (the npm CLI the orchestrator's acpx harness drives — docs/plans/orchestrator-harness.md);
+  (the npm CLI the orchestrator's acpx harness drives — docs/plans/orchestrator-harness.md); plus the Codex CLI and
+  the `plugins/codex` wiring (shephrd MCP, skills, AGENTS.md), so spawned codex Sessions have their supervisor tools
+  (sign-in is yours: `codex login` or copy `~/.codex/auth.json` over);
 - this repo at `~shephrd/shephrd` (`npm ci` only when `package-lock.json` changed), run by `shephrd.service` through
   `scripts/install-systemd.sh` (the Linux twin of `install-launchd.sh`) with `SHEPHRD_LAN=1` and the phone/Mac listener
   bound to the box's Tailscale address (`SHEPHRD_REMOTE_HOST`, `SHEPHRD_REMOTE=1`, `SHEPHRD_REMOTE_HOSTNAMES`);
