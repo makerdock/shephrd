@@ -7,6 +7,8 @@ struct WorkspacesView: View {
     @Environment(\.dismiss) private var dismiss
     let onSelect: (String) -> Void
     @State private var composio: ComposioStatus?
+    /// `GET /api/settings`: the primary harness; nil until it loads or on a server without the route.
+    @State private var harness: HarnessSettings?
     /// A row's long-press "Standup": that project's Standup sheet, over this list.
     @State private var standup: StandupScope?
 
@@ -29,6 +31,7 @@ struct WorkspacesView: View {
                 }
             }
             ConnectedAppsSection(status: composio) { await loadComposio() }
+            if let harness { HarnessSection(settings: harness, save: saveHarness) }
         }
         .scrollContentBackground(.hidden)
         .background(Theme.sheet)
@@ -41,8 +44,9 @@ struct WorkspacesView: View {
         .refreshable {
             await store.refresh()
             await loadComposio()
+            await loadHarness()
         }
-        .task { await loadComposio() }
+        .task { await loadComposio(); await loadHarness() }
         .sheet(item: $standup) { scope in
             NavigationStack { StandupSheet(workspaceId: scope.workspaceId) }
                 .presentationBackground(Theme.sheet)
@@ -56,6 +60,19 @@ struct WorkspacesView: View {
         composio = try? await client.composio()
     }
 
+    /// The primary harness. An older server without `/api/settings`, or no network, just leaves the section out.
+    private func loadHarness() async {
+        guard let client = store.client else { return }
+        harness = try? await client.harnessSettings()
+    }
+
+    /// A picker moved: optimistic, then `PUT /api/settings` answers the stored object (the Mac may have moved the other level).
+    private func saveHarness(_ next: HarnessSettings) async {
+        harness = next
+        guard let client = store.client else { return }
+        if let saved = try? await client.setHarnessSettings(next) { harness = saved }
+    }
+
     /// Busy Workspaces first, then by name.
     private var sorted: [Workspace] {
         store.workspaces.sorted { a, b in
@@ -66,6 +83,36 @@ struct WorkspacesView: View {
 
     static func active(_ ws: Workspace) -> [Orchestrator] {
         ws.orchestrators.filter { !$0.isWorkspaceAgent && $0.archivedAt == nil && $0.completedAt == nil }
+    }
+}
+
+/// The primary harness ("All projects" → Agents): what a new Workspace agent tab, Project, Session, idea agent or
+/// Worker starts on when nobody picks one (`GET`/`PUT /api/settings`, on the phone's allowlist). The Mac's
+/// Settings → General edits the same two. Cloud Sessions and the Workspace agent's own chat always run Claude Code.
+struct HarnessSection: View {
+    let settings: HarnessSettings
+    let save: (HarnessSettings) async -> Void
+
+    var body: some View {
+        Section {
+            harnessPicker("New agents", keyPath: \.orchestrator)
+            harnessPicker("New Workers", keyPath: \.worker)
+        } header: {
+            Text("Agents")
+        } footer: {
+            Text("The harness a new agent starts on when nobody picks one. Cloud Sessions and the Workspace agent's own chat always run Claude Code.")
+        }
+        .listRowBackground(Theme.surface1)
+    }
+
+    private func harnessPicker(_ title: String, keyPath: WritableKeyPath<HarnessSettings, TabAgentKind>) -> some View {
+        Picker(title, selection: Binding(
+            get: { settings[keyPath: keyPath] },
+            set: { kind in var next = settings; next[keyPath: keyPath] = kind; Task { await save(next) } }
+        )) {
+            ForEach(TabAgentKind.allCases, id: \.self) { Text($0.displayName).tag($0) }
+        }
+        .foregroundStyle(Theme.text)
     }
 }
 

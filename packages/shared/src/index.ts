@@ -508,6 +508,21 @@ export type TabAgentKind = 'claude' | 'codex' | 'opencode' | 'devin';
 /** Every `TabAgentKind`, for validating a request body. */
 export const TAB_AGENT_KINDS: readonly TabAgentKind[] = ['claude', 'codex', 'opencode', 'devin'];
 
+/**
+ * `GET /api/settings` (also on the LAN) / `PUT /api/settings` `{orchestrator?, worker?}`: the "primary harness" —
+ * the `TabAgentKind` Shephrd starts an agent on when the caller didn't pick one (`server/src/settings.ts`,
+ * `<dataDir>/settings.json`).
+ * - `orchestrator`: orchestrator-level agents — the tab Workspace agent, a Project (`start_project`,
+ *   `POST /workspaces/:id/tabs` when `kind` is omitted), a Session (`spawn_session` without `harness`), an idea's
+ *   planning agent.
+ * - `worker`: a local Worker `spawn_worker` starts.
+ * Cloud Sessions and the headless Workspace agent always run Claude Code either way. Both default to `claude`.
+ */
+export interface HarnessSettings {
+  orchestrator: TabAgentKind;
+  worker: TabAgentKind;
+}
+
 /** An image attached to a new tab's first Message, base64 in the JSON body. */
 export interface NewTabImage {
   /** `image/png`, `image/jpeg`, `image/gif` or `image/webp`. */
@@ -521,7 +536,8 @@ export interface NewTabImage {
  * labelled from `prompt`, so herdr and the app show the same name.
  */
 export interface NewTabRequest {
-  kind: TabAgentKind;
+  /** Omitted: the `orchestrator` primary harness (`HarnessSettings`). */
+  kind?: TabAgentKind;
   /** What needs to be done: sent to the agent as its first Message once it is ready. */
   prompt: string;
   /** Saved on the server; their paths are appended to `prompt` for the agent to read. */

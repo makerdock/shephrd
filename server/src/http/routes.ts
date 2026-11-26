@@ -20,6 +20,7 @@ import { slackSummaryRouter } from '../slack/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
 import { RootError } from '../workspaces/open.ts';
 import { startProject } from '../hierarchy/projects.ts';
+import { readHarnessSettings } from '../settings.ts';
 import { Interviews } from '../alignment/interview.ts';
 import { Scheduler } from '../calendar/scheduler.ts';
 import { shephrdRouter } from './shephrd-routes.ts';
@@ -293,7 +294,7 @@ export function apiRouter(fleet: Fleet) {
   r.post('/workspaces/:id/tabs', async (req, res) => {
     const ws = fleet.state.workspaces.find((w) => w.id === req.params.id);
     if (!ws) return void res.status(404).json({ error: 'Workspace not found' });
-    const kind = req.body?.kind as TabAgentKind;
+    const kind = (req.body?.kind ?? readHarnessSettings().orchestrator) as TabAgentKind;
     if (!TAB_KINDS.includes(kind)) return void res.status(400).json({ error: `kind must be one of ${TAB_KINDS.join(', ')}` });
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
     if (!prompt) return void res.status(400).json({ error: 'prompt is required' });

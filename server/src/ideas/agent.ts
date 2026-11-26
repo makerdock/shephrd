@@ -14,6 +14,7 @@ import { aiNamer, type IdeaNamer } from './naming.ts';
 import { IDEA_ITEMS } from './idea-md.ts';
 import { IdeaError, ideaRoot, ideasDirSetting, ideasHome, isInside } from './home.ts';
 import { updateStoredIdea } from './store.ts';
+import { readHarnessSettings } from '../settings.ts';
 
 /**
  * An idea's planning agent. Ideas get no Workspace (and no Workspace agent): Shephrd keeps one herdr workspace labelled
@@ -199,7 +200,8 @@ async function startOnce(fleet: Pick<Fleet, 'sync'>, id: string, opts: { descrip
   const tab = await createTab(workspaceId, root, idea.name.slice(0, 48));
   try {
     await stampPane(tab.paneId, { [ROLE_TOKEN]: IDEAS_ROLE, [IDEA_TOKEN]: id });
-    await startWhenShellReady(tab.paneId, 'claude', freeAgentName('claude', await getSnapshot()), launchArgs('claude', workspaceId, { cwd: root, paneId: tab.paneId }));
+    const kind = readHarnessSettings().orchestrator;
+    await startWhenShellReady(tab.paneId, kind, freeAgentName(kind, await getSnapshot()), launchArgs(kind, workspaceId, { cwd: root, paneId: tab.paneId }));
   } catch (err) {
     await closeTab(tab.tabId).catch(() => {});
     throw err;

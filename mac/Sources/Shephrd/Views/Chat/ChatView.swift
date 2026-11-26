@@ -545,7 +545,7 @@ struct ChatCardView: View {
                     Spacer()
                     Button("Read PRD") { if let url, let u = URL(string: url) { NSWorkspace.shared.open(u) } }
                         .buttonStyle(QuietButtonStyle(fill: Theme.ink3, foreground: Theme.text))
-                    // Click starts it on Claude Code; the arrow picks another harness.
+                    // Click starts it on the configured primary harness; the arrow picks another.
                     Menu {
                         ForEach(TabAgentKind.allCases, id: \.self) { kind in
                             Button("Start on \(kind.displayName)") {

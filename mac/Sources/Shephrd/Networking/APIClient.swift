@@ -167,6 +167,17 @@ struct APIClient: Sendable {
 
     func state() async throws -> FleetState { try await send(FleetState.self, "GET", "state") }
 
+    // MARK: Settings (docs/API.md "The primary harness"; Settings → General)
+
+    /// `GET /api/settings`: the primary harness — the `TabAgentKind` a new agent starts on per level when the caller
+    /// didn't pick one (`HarnessSettings`).
+    func harnessSettings() async throws -> HarnessSettings { try await send(HarnessSettings.self, "GET", "settings") }
+
+    /// `PUT /api/settings`: set the primary harness (the server takes either field alone); answers the whole stored object.
+    func setHarnessSettings(_ settings: HarnessSettings) async throws -> HarnessSettings {
+        try await send(HarnessSettings.self, "PUT", "settings", body: settings)
+    }
+
     // MARK: Agents
 
     func content(paneId: String) async throws -> ChannelContent {
@@ -233,8 +244,9 @@ struct APIClient: Sendable {
 
     // MARK: Workspaces and Projects
 
-    func newProject(workspaceId: String, kind: String = "claude", prompt: String) async throws -> NewTabResult {
-        try await send(NewTabResult.self, "POST", "workspaces/\(workspaceId)/tabs", body: NewTabRequest(kind: kind, prompt: prompt),
+    /// `kind` nil: the server's configured `orchestrator` primary harness runs the Project.
+    func newProject(workspaceId: String, kind: TabAgentKind? = nil, prompt: String) async throws -> NewTabResult {
+        try await send(NewTabResult.self, "POST", "workspaces/\(workspaceId)/tabs", body: NewTabRequest(kind: kind?.rawValue, prompt: prompt),
                  timeout: APIClient.slowTimeout)
     }
 

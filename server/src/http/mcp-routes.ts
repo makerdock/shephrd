@@ -95,12 +95,12 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
     try {
       const c = caller(fleet, req);
       if (c.level !== 'workspace') throw new ScopeError(403, `only the Workspace agent can start Projects${c.level === 'project' ? '; to hand off part of your work, use spawn_worker' : ''}`);
-      const { prompt, kind = 'claude', label } = req.body ?? {};
+      const { prompt, kind, label } = req.body ?? {};
       if (typeof prompt !== 'string' || !prompt.trim()) throw new PlanError('prompt is required');
-      if (!TAB_AGENT_KINDS.includes(kind)) throw new PlanError(`kind must be one of ${TAB_AGENT_KINDS.join(', ')}`);
+      if (kind !== undefined && !TAB_AGENT_KINDS.includes(kind)) throw new PlanError(`kind must be one of ${TAB_AGENT_KINDS.join(', ')}`);
       const name = typeof label === 'string' ? label : undefined;
       // A caller in a cloud box starts a cloud Session (startProjectAs): no Mac load to admit, the cloud caps refuse instead.
-      const out = await startProjectAs(c, kind as TabAgentKind, prompt.trim(), name, {
+      const out = await startProjectAs(c, kind as TabAgentKind | undefined, prompt.trim(), name, {
         cloud: (ws, p) => spawnSession(ws, { ...p, kind: 'feature', runner: 'cloud' }),
         // Queued while the Mac is overloaded (system/load-guard.ts): `{queued: true, …}`, and a note in your pane once it starts.
         local: (ws, k, p, l) =>

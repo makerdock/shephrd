@@ -23,7 +23,7 @@ import { RateLimiter, type Pairing } from './pairing.ts';
  *    body, the query or a token); if that write fails the request is refused.
  */
 
-export type AllowedRoute = { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; pattern: RegExp };
+export type AllowedRoute = { method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; pattern: RegExp };
 
 const seg = '[^/]+';
 const route = (method: AllowedRoute['method'], path: string): AllowedRoute => ({
@@ -158,6 +158,10 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/media'),
   // Which server this is (`ServerInfo`, read-only): the phone tells its connections apart by `id`.
   route('GET', '/api/server'),
+  // The primary harness settings (settings.ts): which kind a new agent starts on by default. Picking one changes what a
+  // later start launches; it starts nothing itself.
+  route('GET', '/api/settings'),
+  route('PUT', '/api/settings'),
   // Voice calls with a Workspace's agent (calls/): start one (the reply carries a short-lived OpenAI client secret for
   // that call only, never the API key), read it, run one of its tools, end it. The tools do only what this list already
   // allows (a message to a Session or the Workspace agent, a hook-held prompt's answer, an outcome decision); every write
