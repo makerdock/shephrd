@@ -48,7 +48,8 @@ Each tool is one HTTP call to `http://127.0.0.1:$SHEPHRD_PORT/api/mcp/*` with `X
 | `hierarchy` | GET `/mcp/hierarchy` | anyone |
 | `read_agent` | GET `/mcp/agents/:paneId` | anyone, within scope |
 | `message_project` | POST `/mcp/message` | Workspace agent |
-| `start_project` | POST `/mcp/projects` (queued while the Mac is overloaded: `{queued: true, …}`, docs/API.md "Load guard") | Workspace agent |
+| `start_project` | POST `/mcp/projects` (queued while the Mac is overloaded: `{queued: true, …}`, docs/API.md "Load guard"; from a cloud box, a cloud Session) | Workspace agent |
+| `spawn_worker` | POST `/mcp/workers` `{title, brief, branch?, base?}`: a Worker stamped under the caller (from a box, a sibling cloud box; locally a herdr worktree) | Project agent |
 | `report_plan` | POST `/mcp/plan` | Project agent (own), Workspace agent (any, with `orchestrator`) |
 | `ask_alignment_question` / `finish_alignment` | POST `/mcp/alignment/*` | the interviewed agent only |
 | `book_meeting` | POST `/mcp/meetings` | anyone; Workspace agent may book for a Project |
@@ -82,7 +83,9 @@ the tool's one fixed route (`server/src/cloud/calls.ts`); it deletes the file af
 `{id, v, ok, status, result | error}`. With no reply by `timeoutMs` (default 60 s; 15 s for `report_to_workspace` and
 `report_plan`, whose note says they are queued) it returns `{pending: true, id, note}` instead of throwing.
 `shephrd-mcp.mjs` hands the model `result`, throws `error` as an `isError` result, and never reaches `api()` in a box.
-`start_project` comes back "not yet available in a cloud Session" (from the server).
+`start_project` and `spawn_worker` work from a box (#190): the core makes the new box (a box never makes one); they wait
+up to 12 minutes (`CLOUD_TIMEOUTS`) and their pending note (`CLOUD_NOTES`) says to check `hierarchy` rather than call
+again.
 `request_secret` works from a box (#188): `CLOUD_TIMEOUTS.request_secret` is 18 minutes (the server's 15-minute wait plus
 grace) with its own pending note; the server writes the value into the box's `~/.config/shephrd/env`, never on the Mac.
 `publish_artifact` (with a `path`) and `report_to_workspace` (with `media`) get the box's `cwd` added (`cloudArgs`), so
