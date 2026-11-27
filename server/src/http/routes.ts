@@ -18,7 +18,7 @@ import { composioRouter } from '../composio/routes.ts';
 import { capabilitiesRouter, forwardCapabilities } from '../capabilities/routes.ts';
 import { slackSummaryRouter } from '../slack/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
-import { RootError } from '../workspaces/open.ts';
+import { RootError, openWorkspaceRequest } from '../workspaces/open.ts';
 import { startProject } from '../hierarchy/projects.ts';
 import { readHarnessSettings } from '../settings.ts';
 import { Interviews } from '../alignment/interview.ts';
@@ -117,7 +117,7 @@ export function apiRouter(fleet: Fleet) {
    */
   r.post('/workspaces', async (req, res) => {
     try {
-      res.json(await fleet.openWorkspace(req.body?.root));
+      res.json(await openWorkspaceRequest(req.body, (root) => fleet.openWorkspace(root)));
     } catch (err) {
       if (err instanceof RootError) return void res.status(err.status).json({ error: err.message, workspaceId: err.workspaceId });
       fail(res, err);

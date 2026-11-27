@@ -420,6 +420,11 @@ struct APIClient: Sendable {
         try await send(OpenWorkspaceResult.self, "POST", "workspaces", body: OpenWorkspaceRequest(root: root), timeout: APIClient.slowTimeout)
     }
 
+    func cloneWorkspace(repoUrl: String, parentDir: String) async throws -> OpenWorkspaceResult {
+        try await send(OpenWorkspaceResult.self, "POST", "workspaces",
+                       body: OpenWorkspaceRequest(repoUrl: repoUrl, parentDir: parentDir), timeout: 360)
+    }
+
     // MARK: Calls (a voice call with a Workspace's agent, docs/API.md "Calls"). Errors are `APIError.http` whose body is
     // a `CallError` (`no-key` 503, `provider-error` 502, `not-found` 404); `CallController.startErrorMessage` reads it.
 

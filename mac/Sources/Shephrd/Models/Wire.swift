@@ -413,9 +413,14 @@ struct KnownWorkspaces: Codable, Hashable, Sendable {
     var home: String
 }
 
-/// `POST /workspaces`: opens a Workspace on an existing git repo under home (`~/…` or absolute). Nothing is cloned.
+/// `POST /workspaces`: an existing root, or an HTTPS/SSH URL cloned into an absolute parent folder under home.
 struct OpenWorkspaceRequest: Codable, Hashable, Sendable {
-    var root: String
+    var root: String?
+    var repoUrl: String?
+    var parentDir: String?
+
+    init(root: String) { self.root = root }
+    init(repoUrl: String, parentDir: String) { self.repoUrl = repoUrl; self.parentDir = parentDir }
 }
 
 struct OpenWorkspaceResult: Codable, Hashable, Sendable {

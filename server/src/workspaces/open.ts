@@ -1,14 +1,16 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFile, type ExecFileOptions } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
-import type { KnownWorkspace } from '@shephrd/shared';
+import type { KnownWorkspace, OpenWorkspaceResult } from '@shephrd/shared';
 
 /**
  * Opening a Workspace for a repo on this Mac (`POST /api/workspaces`) and the repos it could reopen
  * (`GET /api/workspaces/known`). Both are reachable from a paired phone (server/src/lan/app.ts), so the path a client
  * sends is checked strictly before herdr sees it: no `..`, resolved through symlinks, strictly inside the home
- * directory, an existing git repo's main checkout, and not already open. Nothing is cloned or created.
+ * directory, an existing git repo's main checkout, and not already open. URL requests first clone into a new folder.
  */
 
 export class RootError extends Error {
@@ -19,6 +21,101 @@ export class RootError extends Error {
     this.status = status;
     this.workspaceId = workspaceId;
   }
+}
+
+/** Deliberately narrow network-only URLs: never local paths, remote helpers, options or URL credentials. */
+export function checkRepoUrl(input: unknown): { url: string; name: string } {
+  const invalid = () => new RootError(400, 'repoUrl must be an HTTPS or SSH git URL with a repository name.');
+  if (typeof input !== 'string') throw invalid();
+  const raw = input.trim();
+  if (!raw || raw.length > 2048 || /[\s\x00-\x1f\x7f\\%?#]/.test(raw) || /^(file|ext|git|http|ftp):/i.test(raw)) throw invalid();
+  const scp = raw.includes('://') ? null : /^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?([a-zA-Z0-9][a-zA-Z0-9.-]*):([a-zA-Z0-9_./-]+)$/.exec(raw);
+  let url: URL;
+  try {
+    url = new URL(scp ? `ssh://${scp[1] ?? ''}${scp[2]}/${scp[3]}` : raw);
+  } catch { throw invalid(); }
+  if (!['https:', 'ssh:'].includes(url.protocol) || !/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(url.hostname) || url.password ||
+      (url.protocol === 'https:' && url.username) ||
+      (url.username && !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(url.username))) throw invalid();
+  // Check before URL's dot-segment normalisation. The restricted alphabet also excludes shell syntax in SSH paths.
+  const repoPath = scp ? scp[3]! : raw.replace(/^[a-z]+:\/\/[^/]+\//i, '');
+  const segments = repoPath.replace(/\/$/, '').split('/');
+  if (!segments.length || segments.some((s) => !/^[a-zA-Z0-9_.-]+$/.test(s) || s === '.' || s === '..' || s.startsWith('-'))) throw invalid();
+  const name = segments.at(-1)!.replace(/\.git$/, '');
+  if (!name || name === '.' || name === '..' || name.startsWith('.')) throw invalid();
+  return { url: scp ? raw.replace(/\/$/, '') : url.href.replace(/\/$/, ''), name };
+}
+
+export function checkCloneParent(input: unknown, home = os.homedir()): string {
+  if (typeof input !== 'string' || !input.trim() || input.length > 1024 || input.includes('\0')) {
+    throw new RootError(400, 'parentDir must be an absolute folder path.');
+  }
+  const raw = input.trim();
+  if (!path.isAbsolute(raw) || raw.split(/[\\/]+/).includes('..')) {
+    throw new RootError(400, 'parentDir must be an absolute path without ..');
+  }
+  const parent = real(raw);
+  if (!parent) throw new RootError(404, 'The parent folder does not exist. Choose an existing folder.');
+  const realHome = real(home) ?? path.resolve(home);
+  if (parent !== realHome && !parent.startsWith(realHome + path.sep)) {
+    throw new RootError(403, 'Choose a parent folder inside your home folder.');
+  }
+  if (!fs.statSync(parent).isDirectory()) throw new RootError(400, 'parentDir is not a folder.');
+  return parent;
+}
+
+const runGit = promisify(execFile);
+
+/** Clone untrusted data without templates, hooks, submodules, config-provided filters or remote helpers. */
+export async function cloneRepo(repoUrl: unknown, parentDir: unknown, home = os.homedir(),
+  run: (args: string[], options: ExecFileOptions) => Promise<unknown> = (args, options) => runGit('git', args, options),
+): Promise<string> {
+  const { url, name } = checkRepoUrl(repoUrl);
+  const parent = checkCloneParent(parentDir, home);
+  const root = path.join(parent, name);
+  try {
+    // Atomic reservation: even an empty directory or dangling symlink is a conflict; concurrent clones cannot share it.
+    fs.mkdirSync(root);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new RootError(409, `A folder already exists at ${root}. Open it by path or choose another parent folder.`);
+    throw new RootError(400, 'Cannot create a folder in parentDir. Check its permissions.');
+  }
+  const created = fs.lstatSync(root);
+  try {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+    await run([
+      '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.allow=never',
+      '-c', 'protocol.https.allow=always', '-c', 'protocol.ssh.allow=always',
+      '-c', 'http.followRedirects=false',
+      'clone', '--template=', '--no-recurse-submodules', '--', url, root,
+    ], {
+      cwd: parent, timeout: 300_000, maxBuffer: 1024 * 1024,
+      env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0',
+        GIT_SSH_COMMAND: 'ssh -oBatchMode=yes -oStrictHostKeyChecking=yes' },
+    });
+    return checkRoot(root, { home, open: [] });
+  } catch {
+    // Remove only the directory we reserved. Never delete a pre-existing or replaced destination.
+    const current = fs.lstatSync(root, { throwIfNoEntry: false });
+    if (current?.dev === created.dev && current?.ino === created.ino) fs.rmSync(root, { recursive: true, force: true });
+    throw new RootError(502, 'Could not clone the repository. Check the URL, network and SSH access, then try again.');
+  }
+}
+
+/** Both HTTP request forms finish in Fleet.openWorkspace, preserving discovery and the workspace.created hook. */
+export async function openWorkspaceRequest(
+  body: unknown,
+  open: (root: unknown) => Promise<OpenWorkspaceResult>,
+  clone: typeof cloneRepo = cloneRepo,
+): Promise<OpenWorkspaceResult> {
+  const request = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null;
+  if (request && ('repoUrl' in request || 'parentDir' in request)) {
+    if ('root' in request) throw new RootError(400, 'Send root or repoUrl and parentDir, not both.');
+    const root = await clone(request.repoUrl, request.parentDir);
+    try { return await open(root); }
+    catch { throw new RootError(502, `Cloned to ${root}, but could not open the Workspace. Open that folder by path to retry.`); }
+  }
+  return open(request?.root);
 }
 
 export interface RootCheckOptions {

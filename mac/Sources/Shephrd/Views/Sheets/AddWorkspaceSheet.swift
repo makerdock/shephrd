@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Sidebar → "Reopen or add a Workspace…": reopen a repo that had a Workspace (`GET /workspaces/known`), or open one on
-/// any existing git repo inside home (`POST /workspaces`). Nothing is cloned or created; the server checks the path
+/// an existing git repo or an HTTPS/SSH URL (`POST /workspaces`). The server checks the path
 /// (server/src/workspaces/open.ts) and says why when it refuses. The phone's "+" tile uses the same two routes.
 /// On a remote server the repos are on that box, so there is no file panel: type a path there (`~` is its home), or
 /// reopen one from its known list.
@@ -10,20 +10,20 @@ struct AddWorkspaceSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var known: KnownWorkspaces?
-    @State private var path = ""
-    @State private var busy: String?
-    @State private var error: String?
+    @State private var flow: WorkspaceOpenFlow
     /// The active server's client (the sheet works on whichever server the switcher has selected).
     private var api: APIClient { store.api }
     /// Off-screen renders pass the list in (`--render-add-workspace`), since `.task` doesn't run there.
     private let snapshot: Bool
 
-    init(initial: KnownWorkspaces? = nil) {
+    init(initial: KnownWorkspaces? = nil, flow: WorkspaceOpenFlow? = nil) {
         _known = State(initialValue: initial)
+        _flow = State(initialValue: flow ?? WorkspaceOpenFlow())
         snapshot = initial != nil
     }
 
     var body: some View {
+        @Bindable var flow = flow
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Reopen or add a Workspace").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
@@ -45,7 +45,7 @@ struct AddWorkspaceSheet: View {
                                 Text(Self.tilde(k.root, home: known.home)).font(Theme.mono(11)).foregroundStyle(Theme.textFaint).lineLimit(1)
                             }
                             Spacer()
-                            Button(busy == k.root ? "Opening…" : "Reopen") { open(k.root) }.disabled(busy != nil)
+                            Button(flow.busy == k.root ? "Opening…" : "Reopen") { open(k.root) }.disabled(flow.busy != nil)
                         }
                         .padding(.vertical, 4)
                     }
@@ -59,63 +59,79 @@ struct AddWorkspaceSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Add a repo").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                 HStack {
-                    TextField("~/code/my-repo", text: $path).textFieldStyle(.roundedBorder).onSubmit { open(path) }
+                    TextField("Folder path or git URL", text: $flow.input).textFieldStyle(.roundedBorder).onSubmit { open(flow.input) }
+                        .disabled(flow.busy != nil)
                     // A file panel only browses this Mac's disk.
-                    if !store.isRemote { Button("Choose…") { choose() } }
-                    Button(busy == path && !path.isEmpty ? "Opening…" : "Open") { open(path) }
-                        .disabled(path.trimmingCharacters(in: .whitespaces).isEmpty || busy != nil)
+                    if !store.isRemote && !WorkspaceOpenFlow.isRepoURL(flow.input) {
+                        Button("Choose…") { choose(parent: false) }.disabled(flow.busy != nil)
+                    }
+                    Button(WorkspaceOpenFlow.isRepoURL(flow.input) ? "Clone & Open" : "Open") { open(flow.input) }
+                        .disabled(flow.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || flow.busy != nil ||
+                                  (WorkspaceOpenFlow.isRepoURL(flow.input) && flow.parentDir.isEmpty))
+                }
+                if WorkspaceOpenFlow.isRepoURL(flow.input) {
+                    Text("Clone into").font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong)
+                    HStack {
+                        TextField("Absolute parent folder", text: $flow.parentDir).textFieldStyle(.roundedBorder)
+                            .disabled(flow.busy != nil)
+                        if !store.isRemote { Button("Choose…") { choose(parent: true) }.disabled(flow.busy != nil) }
+                    }
                 }
                 Text(store.isRemote
-                     ? "A path on \(store.serverName): an existing git repo inside its home folder (~ is the server's home). Shephrd doesn't clone or create repos."
-                     : "An existing git repo inside your home folder. Shephrd doesn't clone or create repos.")
+                     ? "Open a repo on \(store.serverName), or clone an HTTPS or SSH URL into a new folder inside its home."
+                     : "Open a local repo, or clone an HTTPS or SSH URL into a new folder inside your home.")
                     .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if let error {
+            if let phase = flow.phase {
+                HStack(spacing: 8) {
+                    Spinner(size: 14)
+                    Text(phase).font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong)
+                    Text("The Workspace agent starts automatically.").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+                }
+            }
+
+            if let error = flow.error {
                 Label(error, systemImage: "exclamationmark.triangle").font(Theme.font(12)).foregroundStyle(Theme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             HStack {
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(flow.busy != nil)
             }
         }
         .padding(24)
         .frame(width: 520)
         .background(Theme.canvas)
+        .interactiveDismissDisabled(flow.busy != nil)
         .task {
             guard !snapshot else { return }
-            do { known = try await api.knownWorkspaces() } catch { self.error = Self.message(error) }
+            do {
+                known = try await api.knownWorkspaces()
+                if let known { flow.setDefaultParent(home: known.home, remote: store.isRemote) }
+            } catch { flow.error = Self.message(error) }
         }
     }
 
     private func open(_ root: String) {
-        let root = root.trimmingCharacters(in: .whitespaces)
-        guard !root.isEmpty, busy == nil else { return }
-        busy = root
-        error = nil
         Task {
-            do {
-                let result = try await api.openWorkspace(root: root)
-                store.select(workspace: result.workspaceId)
-                dismiss()
-            } catch {
-                self.error = Self.message(error)
-            }
-            busy = nil
+            if await flow.open(root, store: store) != nil { dismiss() }
         }
     }
 
-    private func choose() {
+    private func choose(parent: Bool) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+        panel.directoryURL = flow.parentDir.isEmpty ? FileManager.default.homeDirectoryForCurrentUser : URL(fileURLWithPath: flow.parentDir)
         panel.prompt = "Choose"
-        if panel.runModal() == .OK, let url = panel.url { path = url.path }
+        if panel.runModal() == .OK, let url = panel.url {
+            flow.parentDir = url.path
+            if !parent { flow.input = url.path }
+        }
     }
 
     static func tilde(_ path: String, home: String) -> String {
