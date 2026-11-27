@@ -396,9 +396,24 @@ and Settings use the key / last-used window's store. Proof: `--render-server-win
 
 With a remote server in a window (`AppStore.isRemote`, from the store's `ServerConnection`), the Mac hides what only works next to the server and keeps everything else on `store.api`:
 
-- **Add Workspace** (`Views/Sheets/AddWorkspaceSheet.swift`): no `NSOpenPanel` ("Choose…"); a path on that box (`~` is its home) plus its `GET /api/workspaces/known` list.
+- **Add Workspace** (`Views/Sheets/AddWorkspaceSheet.swift`): no `NSOpenPanel` ("Choose…"); a path on that box (`~` is its home) or a git URL with an absolute parent on that box, plus its `GET /api/workspaces/known` list.
 - **Files**: `shephrd://file` links toast "That file is on <server>" instead of opening the editor; `applyLinks` doesn't make paths into links and `FileLink` draws plain text; Settings notes that file links are This Mac only.
 - **Phone access** (`Views/Sheets/PhoneAccessView.swift`): status, devices, revoke and "Pair a phone" (a phone-scope code, `shephrd-mobile://pair`) against the active server, reloaded on a switch. No on/off toggle (the server refuses `PUT /api/lan` over the listener): it names the server the phone pairs with, and marks this Mac's own full-scope device (`ServerConnection.deviceId`) without a Revoke button. An open full-scope (Mac) code isn't shown as a phone QR.
 - **Artifacts**: no "Open in Safari". **Media**: through `/api/media` (see `ChatMediaViews.swift`). **Offline banner** (`RootView.swift`): "<server> is unreachable, check Tailscale" (or "refused this Mac, pair it again") instead of `npm run dev`.
 - The coverage log stays local. Archive / last-viewed preferences are still keyed by root path and shared across servers.
 - **Off-screen check**: `--render-server-switcher <dir> --pair <link>` pairs a scratch store with a real remote and renders the switcher, its menu rows, Phone access and Add Workspace on it (`ServerSwitcherSnapshot.swift`; PNGs in `docs/screens/remote-servers/`). Setup, pairing and the threat model: `docs/remote.md`.
+
+## Clone a repository into a Workspace
+
+`Views/Sheets/AddWorkspaceSheet.swift` accepts a folder path or HTTPS/SSH git URL. A URL reveals an absolute parent-folder
+field and, on This Mac, a folder picker. Its default is `~/Documents/code` when present, then Documents, then home; a
+remote defaults to the server's home from `GET /workspaces/known`. A selected folder is retained when switching to a URL.
+`Store/WorkspaceOpenFlow.swift` owns the shared request and navigation: Cloning while the clone-and-open request runs,
+Opening while fresh state loads, then the Workspace agent tab. Inputs and dismissal are disabled while busy; errors stay
+on the sheet. `APIClient.cloneWorkspace` allows six minutes for the server's bounded clone and open; `Wire.swift` mirrors
+both exclusive request constructors. The original folder request is unchanged. Demo mode exercises the state transitions.
+
+`--render-clone-workspace <output-dir> <repoUrl> <parentDir>` (`CloneWorkspaceSnapshot.swift`) is an **opt-in mutating QA**
+runner: it uses the same flow as the sheet, creates a real checkout/Workspace, waits for the existing hook to start its
+agent, and captures URL entry, Cloning, Opening and the selected Workspace agent tab in never-shown hosting windows.
+Set `SHEPHRD_URL` to the server under test; its preferences and connection vault are isolated from the user's app.

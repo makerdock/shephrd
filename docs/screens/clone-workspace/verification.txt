@@ -1,0 +1,5 @@
+repo=https://github.com/octocat/Hello-World.git
+root=/Users/utkarsh/.shephrd/worktrees/shephrd/feat-clone-to-workspace-a866/.qa/clones/Hello-World
+workspace=w1G1
+agent=working
+session=e353de92-f8d4-4daa-b5e5-a141cb688fb7

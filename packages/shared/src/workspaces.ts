@@ -1,7 +1,6 @@
 /**
  * Adding and reopening Workspaces (`GET /api/workspaces/known`, `POST /api/workspaces`). A Workspace is a herdr
- * workspace on a git repo's main checkout; these open one for a repo under the user's home. Nothing is cloned or
- * created: the folder must already be a git repo.
+ * workspace on a git repo's main checkout under the user's home. Open an existing repo or clone a network URL first.
  */
 
 /** A repo Shephrd has had open before (it ran a Workspace agent there) with no herdr workspace open on it now. */
@@ -20,10 +19,10 @@ export interface KnownWorkspaces {
   home: string;
 }
 
-/** `POST /api/workspaces`. `root` is absolute or `~/…`. */
-export interface OpenWorkspaceRequest {
-  root: string;
-}
+/** `POST /api/workspaces`. Exactly one source: existing root (absolute or ~/…), or a network clone. */
+export type OpenWorkspaceRequest =
+  | { root: string; repoUrl?: never; parentDir?: never }
+  | { root?: never; repoUrl: string; parentDir: string };
 
 export interface OpenWorkspaceResult {
   workspaceId: string;

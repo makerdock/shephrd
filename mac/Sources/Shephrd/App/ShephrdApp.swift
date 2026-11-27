@@ -102,6 +102,9 @@ struct ShephrdApp: App {
         }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-clone-workspace"), i + 3 < args.count {
+            CloneWorkspaceSnapshot.renderAndExit(to: args[i + 1], repoUrl: args[i + 2], parentDir: args[i + 3])
+        }
         if let i = args.firstIndex(of: "--render-ideas"), i + 1 < args.count { IdeaSnapshot.renderIdeasAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-new-idea"), i + 1 < args.count { IdeaSnapshot.renderNewIdeaAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-idea-rename"), i + 1 < args.count { IdeaSnapshot.renderIdeaRenameAndExit(to: args[i + 1]) }

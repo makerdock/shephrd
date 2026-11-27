@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { RootError, checkRoot, knownRoots } from './open.ts';
+import { RootError, checkRoot, knownRoots, checkRepoUrl, checkCloneParent, cloneRepo, openWorkspaceRequest } from './open.ts';
 
 /** A fake home with: repo/ (git), plain/ (no .git), wt/ (a worktree: .git is a file), link → repo, and a repo outside. */
 describe('opening a Workspace: checkRoot / knownRoots', () => {
@@ -100,5 +100,116 @@ describe('opening a Workspace: checkRoot / knownRoots', () => {
     ]);
     const withOpen = knownRoots(db, { home, open: [{ id: 'w9', root: path.join(home, 'repo') }] });
     assert.deepEqual(withOpen.map((k) => k.name), ['other']);
+  });
+});
+
+describe('cloning a Workspace', () => {
+  let base: string;
+  let home: string;
+  before(() => {
+    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-clone-')));
+    home = path.join(base, 'home');
+    fs.mkdirSync(path.join(home, 'code'), { recursive: true });
+    fs.mkdirSync(path.join(base, 'outside'));
+    fs.symlinkSync(path.join(base, 'outside'), path.join(home, 'escape'));
+    fs.symlinkSync(path.join(home, 'code'), path.join(home, 'alias'));
+  });
+  after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const status = (code: number) => (error: unknown) => error instanceof RootError && error.status === code;
+
+  it('normalizes HTTPS and SSH URLs while preserving scp relative paths', () => {
+    assert.deepEqual(checkRepoUrl(' https://GitHub.com/octocat/Hello-World.git/ '), {
+      url: 'https://github.com/octocat/Hello-World.git', name: 'Hello-World',
+    });
+    assert.deepEqual(checkRepoUrl('git@github.com:org/repo.git'), { url: 'git@github.com:org/repo.git', name: 'repo' });
+    assert.deepEqual(checkRepoUrl('ssh://git@example.com:2222/org/repo'), { url: 'ssh://git@example.com:2222/org/repo', name: 'repo' });
+  });
+
+  it('rejects options, shell syntax, helper protocols, credentials and traversal before git runs', () => {
+    for (const bad of [null, 12, {}, '', '--upload-pack=evil', '/tmp/repo', 'file:///tmp/repo',
+      'ext::sh -c evil', 'git://host/repo', 'http://host/repo', 'https://host',
+      'https://host/org/../repo', 'https://host/org/%2e%2e/repo', 'https://host/org/./repo',
+      'https://host/org/.git', 'https://host/org/-repo', 'https://host/org/repo?x=1',
+      'https://host/org/repo#main', 'https://user:secret@host/repo', 'https://token@host/repo',
+      'ssh://-option/repo', 'ssh://git@host/org/repo;touch', 'git@host:org/$(id)', 'git@host:../repo',
+      'https://host/org/repo\0', 'https://host/org/repo\nnext', 'https://host/org\\repo']) {
+      assert.throws(() => checkRepoUrl(bad), status(400), JSON.stringify(bad));
+    }
+  });
+
+  it('requires an existing absolute parent resolved inside home', () => {
+    assert.equal(checkCloneParent(home, home), home);
+    assert.equal(checkCloneParent(path.join(home, 'alias'), home), path.join(home, 'code'));
+    for (const bad of ['~/code', 'code', `${home}/code/../code`, null]) {
+      assert.throws(() => checkCloneParent(bad, home), status(400));
+    }
+    assert.throws(() => checkCloneParent(path.join(home, 'escape'), home), status(403));
+    assert.throws(() => checkCloneParent(path.join(home, 'missing'), home), status(404));
+    fs.writeFileSync(path.join(home, 'file'), '');
+    assert.throws(() => checkCloneParent(path.join(home, 'file'), home), status(400));
+  });
+
+  it('clones with argv, isolated config and no hooks/templates/submodules, then opens the checked root', async () => {
+    let called = false;
+    const clone: typeof cloneRepo = (url, parent) => cloneRepo(url, parent, home, async (args, opts) => {
+      called = true;
+      const destination = path.join(home, 'code', 'repo');
+      assert.deepEqual(args.slice(-6), ['clone', '--template=', '--no-recurse-submodules', '--', 'https://example.com/org/repo.git', destination]);
+      assert.ok(args.includes('core.hooksPath=/dev/null'));
+      assert.ok(args.includes('protocol.allow=never'));
+      assert.ok(args.includes('http.followRedirects=false'));
+      assert.equal(opts.cwd, path.join(home, 'code'));
+      assert.equal(opts.shell, undefined);
+      assert.equal(opts.env?.GIT_CONFIG_NOSYSTEM, '1');
+      assert.equal(opts.env?.GIT_CONFIG_GLOBAL, '/dev/null');
+      assert.equal(opts.env?.GIT_TERMINAL_PROMPT, '0');
+      assert.match(opts.env?.GIT_SSH_COMMAND ?? '', /BatchMode=yes/);
+      assert.ok(fs.existsSync(destination));
+      fs.mkdirSync(path.join(destination, '.git'));
+    });
+    const result = await openWorkspaceRequest({ repoUrl: 'https://example.com/org/repo.git', parentDir: path.join(home, 'alias') }, async (root) => {
+      assert.ok(called);
+      assert.equal(checkRoot(root, { home, open: [] }), path.join(home, 'code', 'repo'));
+      return { workspaceId: 'w-cloned', root: root as string };
+    }, clone);
+    assert.equal(result.workspaceId, 'w-cloned');
+  });
+
+  it('refuses existing folders and dangling symlinks without invoking git or deleting anything', async () => {
+    const run = async () => { assert.fail('git must not run'); };
+    fs.mkdirSync(path.join(home, 'existing'));
+    fs.symlinkSync(path.join(home, 'absent'), path.join(home, 'dangling'));
+    for (const name of ['existing', 'dangling']) {
+      await assert.rejects(cloneRepo(`https://host/${name}`, home, home, run), status(409));
+      assert.ok(fs.lstatSync(path.join(home, name)));
+    }
+  });
+
+  it('reserves the destination against concurrent clones and removes failed partial clones for retry', async () => {
+    const url = 'https://host/concurrent';
+    await assert.rejects(cloneRepo(url, home, home, async () => {
+      await assert.rejects(cloneRepo(url, home, home), status(409));
+      fs.writeFileSync(path.join(home, 'concurrent', 'partial'), 'data');
+      throw new Error('private transport diagnostic');
+    }), (error: unknown) => status(502)(error) && !(error as Error).message.includes('private transport diagnostic'));
+    assert.equal(fs.existsSync(path.join(home, 'concurrent')), false);
+    await cloneRepo(url, home, home, async () => { fs.mkdirSync(path.join(home, 'concurrent', '.git')); });
+  });
+
+  it('keeps a successful clone when opening fails, with a recovery path', async () => {
+    await assert.rejects(openWorkspaceRequest({ repoUrl: 'https://host/recovery', parentDir: home }, async () => {
+      throw new Error('herdr unavailable');
+    }, (url, parent) => cloneRepo(url, parent, home, async () => {
+      fs.mkdirSync(path.join(home, 'recovery', '.git'));
+    })), (error: unknown) => status(502)(error) && (error as Error).message.includes(path.join(home, 'recovery')));
+    assert.ok(fs.existsSync(path.join(home, 'recovery', '.git')));
+  });
+
+  it('preserves the existing root request and rejects mixed request forms', async () => {
+    const open = async (root: unknown) => ({ workspaceId: 'w1', root: checkRoot(root, { home, open: [] }) });
+    const root = path.join(home, 'code', 'repo');
+    assert.equal((await openWorkspaceRequest({ root }, open)).root, root);
+    await assert.rejects(openWorkspaceRequest({ root, repoUrl: 'https://host/repo', parentDir: home }, open), status(400));
+    for (const bad of [null, [], 'text', 23, {}]) await assert.rejects(openWorkspaceRequest(bad, open), status(400));
   });
 });
