@@ -19,19 +19,22 @@ import { redact } from './secrets.ts';
 const BIN = process.env.SHEPHRD_INSTABOX_BIN || 'instabox';
 const API = process.env.INSTABOX_API_URL || 'https://api.instabox.sh';
 
-interface CliResult {
+export interface CliResult {
   code: number;
   stdout: string;
   stderr: string;
 }
 
+/** The CLI's environment: launchd's PATH lacks where npm and brew put it. */
+const cliEnv = () => ({ ...process.env, INSTABOX_NO_UPDATE_CHECK: '1', PATH: `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin:${path.join(os.homedir(), '.local/bin')}` });
+
+/** A CLI process the caller reads as it runs (`login` prints a code, then waits for the user). */
+export const spawnCli = (args: string[]) => spawn(BIN, args, { stdio: ['ignore', 'pipe', 'pipe'], env: cliEnv() });
+
 /** Run the CLI with argv (no shell) and optional stdin. Times out by killing it. */
 export function runCli(args: string[], opts: { stdin?: string; timeoutMs?: number } = {}): Promise<CliResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(BIN, args, {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, PATH: `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin:${path.join(os.homedir(), '.local/bin')}` },
-    });
+    const child = spawn(BIN, args, { stdio: ['pipe', 'pipe', 'pipe'], env: cliEnv() });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
@@ -168,11 +171,14 @@ export class InstaboxProvider implements BoxProvider {
     await cliJson(['rm', checkId(boxId), '--yes'], { timeoutMs: 120_000 });
   }
 
-  /** Today's spend isn't reported per day; `usage` gives the billing period's `cost.costUSD`. See `SpendTracker`. */
+  /**
+   * Today's spend isn't reported per day; `usage` gives the billing period's `cost.costUSD`. See `SpendTracker`.
+   * Leased Macs (`macosUSD`) are left out: Shephrd never makes one, and a single one ($12 a day) would hold the cap shut.
+   */
   async spentToday(): Promise<number | null> {
     return spend.today(async () => {
-      const u = await cliJson<{ cost?: { costUSD?: unknown } }>(['usage'], { timeoutMs: 30_000 });
-      return typeof u.cost?.costUSD === 'number' ? u.cost.costUSD : null;
+      const u = await cliJson<{ cost?: { costUSD?: unknown; macosUSD?: unknown } }>(['usage'], { timeoutMs: 30_000 });
+      return linuxCost(u.cost);
     });
   }
 
@@ -200,6 +206,12 @@ export class InstaboxProvider implements BoxProvider {
     // The gateway pins host keys by certificate authority and refuses agent/remote forwarding; say no to them anyway.
     return [BIN, 'ssh', checkId(boxId), '--', '-t', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', ...command];
   }
+}
+
+/** The billing period's cost without leased Macs, or null when the CLI gave none. */
+export function linuxCost(cost: { costUSD?: unknown; macosUSD?: unknown } | undefined): number | null {
+  if (typeof cost?.costUSD !== 'number') return null;
+  return Math.max(0, cost.costUSD - (typeof cost.macosUSD === 'number' ? cost.macosUSD : 0));
 }
 
 /**

@@ -36,7 +36,7 @@ export const CLOUD_FOOTER = [
   '',
   '---',
   'You are a cloud Session started by the Workspace agent in Shephrd, in your own sandbox box on your own branch (already checked out). Work only on this branch; never push to main.',
-  'Deliver through GitHub: commit, `git push -u origin HEAD`, and open the PR with `gh pr create`. Nothing on this box is copied back, so unpushed work is lost when the Session closes.',
+  'Deliver through GitHub: commit, `git push -u origin HEAD`, and open the PR with `gh pr create`. Nothing on this box is copied back, so unpushed work is lost when the Session closes. The box is deleted 24 hours after it started whatever its state, so push your branch at every milestone and always before you stop to wait for the user.',
   'Report back with the shephrd MCP tool `report_to_workspace` when you start, when you are blocked on a decision, when you open a PR, and when you are done. Every shephrd tool works from a box: each call is queued and answered by Shephrd, and the request/response ones (hierarchy, recall, list_open_cards and the rest) may take a few seconds. If one returns `pending: true`, Shephrd has not answered yet; carry on and do not repeat it. `request_secret` writes the value into `~/.config/shephrd/env` in this box. To hand a slice of the work to a Worker, use `spawn_worker`: Shephrd starts it in its own sibling box on its own branch, under you in the hierarchy.',
   'When the work is delivered, end with a short summary of what changed and where (branch, PR).',
 ].join('\n');

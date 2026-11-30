@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import { beforeEach, test } from 'node:test';
+import { config } from '../config.ts';
+import { readCaps } from './caps.ts';
+import { chooseRunner } from './default-runner.ts';
+import { type CliResult, linuxCost, type spawnCli } from './instabox.ts';
+import { readSettings } from './lifecycle.ts';
+import { readInstaboxPrefs, writeInstaboxPrefs } from './prefs.ts';
+import { Instabox, parseLogin, planOf } from './service.ts';
+
+const PAT = `github_pat_${'a'.repeat(40)}`;
+const CLAUDE = `sk-ant-oat01-${'b'.repeat(40)}`;
+const prefsFile = path.join(config.dataDir, 'instabox.json');
+beforeEach(() => fs.rmSync(prefsFile, { force: true }));
+
+const ok = (v: unknown): CliResult => ({ code: 0, stdout: JSON.stringify(v), stderr: '' });
+const SIGNED_OUT: CliResult = { code: 3, stdout: '{"error":{"code":"not_logged_in","message":"not logged in"}}', stderr: '' };
+const SECRETS = [
+  { name: 'GH_TOKEN', hosts: ['api.github.com', 'github.com'] },
+  { name: 'CLAUDE_CODE_OAUTH_TOKEN', hosts: ['api.anthropic.com'] },
+];
+
+/** A fake CLI: the argv and stdin of every call, and an answer per subcommand. */
+function cli(answers: { whoami?: CliResult; secrets?: typeof SECRETS; set?: CliResult; fetch?: typeof fetch } = {}) {
+  const calls: { args: string[]; stdin?: string }[] = [];
+  const secrets = [...(answers.secrets ?? SECRETS)];
+  const svc = new Instabox({
+    run: async (args, opts) => {
+      calls.push({ args, stdin: opts?.stdin });
+      if (args[0] === 'whoami') return answers.whoami ?? ok({ login: 'me@example.com', allowedSpecs: [{ vcpus: 2, memMiB: 4096 }], org: { tier: 'pro' } });
+      if (args[0] === 'ls') return ok([{ id: 'm_1', name: 'a', state: 'running' }, { id: 'm_2', name: 'b', state: 'deleted' }]);
+      if (args[1] === 'ls') return ok({ items: secrets });
+      if (args[1] === 'set') return answers.set ?? ok({});
+      throw new Error(`unexpected ${args.join(' ')}`);
+    },
+    fetch: answers.fetch ?? (async () => new Response('{}')),
+  });
+  return { svc, calls };
+}
+
+test('status: signed in with both Secrets is ready; a missing one, or one on the wrong host, is not', async () => {
+  const s = await cli().svc.status();
+  assert.deepEqual([s.cli, s.account, s.ready, s.enabled, s.boxes, s.error], ['ok', { login: 'me@example.com', plan: 'pro' }, true, false, 1, null]);
+  assert.equal((await cli({ secrets: SECRETS.slice(0, 1) }).svc.status()).ready, false);
+  const wrong = await cli({ secrets: [{ name: 'GH_TOKEN', hosts: ['api.github.com'] }, SECRETS[1]!] }).svc.status();
+  assert.deepEqual([wrong.github.set, wrong.claude.set, wrong.ready], [false, true, false]);
+});
+
+test('status: signed out is a state, an outage an error, a missing CLI its own answer', async () => {
+  const out = await cli({ whoami: SIGNED_OUT }).svc.status();
+  assert.deepEqual([out.account, out.ready, out.error], [null, false, null]);
+  assert.match((await cli({ whoami: { code: 75, stdout: '', stderr: 'no route' } }).svc.status()).error!, /exit 75.*no route/);
+  const gone = new Instabox({ run: () => Promise.reject(new Error("couldn't run instabox: spawn instabox ENOENT")) });
+  assert.deepEqual([(await gone.status()).cli, (await gone.status()).error], ['missing', null]);
+});
+
+test('GitHub PAT: checked, piped on stdin only, hosts scoped, and the repos it cannot see are named', async () => {
+  const seen: string[] = [];
+  const { svc, calls } = cli({
+    fetch: (async (url: string | URL | Request) => {
+      seen.push(String(url));
+      return new Response('{}', { status: String(url).endsWith('/o/private') ? 404 : 200 });
+    }) as typeof fetch,
+  });
+  const out = await svc.setGithub(` ${PAT}\n`, ['o/ok', 'o/private', 'o/ok']);
+  assert.deepEqual(out.unreachable, ['o/private']);
+  assert.equal(seen.length, 4); // the user, the orgs, two distinct repos
+  const set = calls.find((c) => c.args[1] === 'set')!;
+  assert.deepEqual(set.args, ['secrets', 'set', 'GH_TOKEN', '--host', 'github.com', '--host', 'api.github.com', '--json']);
+  assert.equal(set.stdin, PAT);
+  assert.ok(!calls.some((c) => c.args.join(' ').includes(PAT)), 'never in argv');
+  assert.ok(!JSON.stringify(out).includes(PAT), 'never in the answer');
+  assert.ok(!fs.existsSync(prefsFile) || !fs.readFileSync(prefsFile, 'utf8').includes(PAT), 'never on disk');
+});
+
+test('GitHub PAT: a malformed, refused or unchecked one is never saved', async () => {
+  for (const [token, status, want] of [['hello', 200, 400], [PAT, 401, 400], [PAT, 503, 502]] as const) {
+    const { svc, calls } = cli({ fetch: async () => new Response('{}', { status }) });
+    await assert.rejects(svc.setGithub(token, []), (e: Error & { status?: number }) => e.status === want && !e.message.includes(PAT));
+    assert.ok(!calls.some((c) => c.args[1] === 'set'));
+  }
+});
+
+test('gh sign-in: saved like a PAT with the owners it reaches; signed out is a clear 409 that quotes nothing', async () => {
+  const { svc, calls } = cli({ fetch: (async (u: string) => new Response(u.includes('/user/orgs') ? '[{"login":"acme"},{"login":"beta"}]' : '{"login":"me"}')) as unknown as typeof fetch });
+  const token = `gho_${'d'.repeat(36)}`;
+  Object.assign((svc as unknown as { deps: object }).deps, { ghToken: async () => token });
+  const out = await svc.setGithubFromCli([]);
+  assert.deepEqual(out.owners, ['me', 'acme', 'beta']);
+  assert.equal(calls.find((c) => c.args[1] === 'set')!.stdin, token);
+  assert.ok(!JSON.stringify(out).includes(token));
+  Object.assign((svc as unknown as { deps: object }).deps, { ghToken: () => Promise.reject(new Error(`boom ${token}`)) });
+  await assert.rejects(svc.setGithubFromCli([]), (e: Error & { status?: number }) => e.status === 409 && !e.message.includes(token) && !e.message.includes('boom'));
+});
+
+test('Claude token: setup-token shape only (an API key is refused); a CLI failure carries no token', async () => {
+  const { svc, calls } = cli();
+  await svc.setClaude(CLAUDE);
+  assert.deepEqual(calls.find((c) => c.args[1] === 'set')!.args.slice(2, 5), ['CLAUDE_CODE_OAUTH_TOKEN', '--host', 'api.anthropic.com']);
+  await assert.rejects(svc.setClaude(`sk-ant-api03-${'c'.repeat(40)}`), /setup-token/);
+  const bad = cli({ set: { code: 1, stdout: '', stderr: `nope ${CLAUDE}` } });
+  await assert.rejects(bad.svc.setClaude(CLAUDE), (e: Error) => /didn't save/.test(e.message) && !e.message.includes(CLAUDE));
+});
+
+test('the switch: needs ready to go on, always goes off, and the caps are checked', async () => {
+  await assert.rejects(cli({ secrets: [] }).svc.setSettings({ enabled: true }), (e: Error & { status?: number }) => e.status === 409);
+  assert.equal(readInstaboxPrefs().enabled, false);
+  const on = await cli().svc.setSettings({ enabled: true, maxBoxes: 8, dailyUsd: 12.5 });
+  assert.deepEqual([on.enabled, on.maxBoxes, on.dailyUsd], [true, 8, 12.5]);
+  assert.equal(fs.statSync(prefsFile).mode & 0o777, 0o600);
+  assert.equal((await cli({ whoami: SIGNED_OUT }).svc.setSettings({ enabled: false })).enabled, false);
+  for (const bad of [{ maxBoxes: 0 }, { maxBoxes: 1.5 }, { maxBoxes: 51 }, { dailyUsd: -1 }, { dailyUsd: 9999 }, { enabled: 'yes' as never }]) {
+    await assert.rejects(cli().svc.setSettings(bad), (e: Error & { status?: number }) => e.status === 400);
+  }
+  assert.equal(readInstaboxPrefs().maxBoxes, 8, 'a refused write changes nothing');
+});
+
+test('prefs: a torn or junk file is off; saved caps win over the env', () => {
+  fs.mkdirSync(config.dataDir, { recursive: true });
+  for (const junk of ['{', 'null', '{"enabled":"true","maxBoxes":-1,"plan":{"vcpus":"x"}}']) {
+    fs.writeFileSync(prefsFile, junk);
+    assert.deepEqual(readInstaboxPrefs(), { enabled: false, maxBoxes: null, dailyUsd: null, plan: null });
+  }
+  assert.deepEqual(readCaps({ SHEPHRD_CLOUD_MAX: '2' }, { maxBoxes: 9 }), { maxBoxes: 9, dailyUsd: 5 });
+  writeInstaboxPrefs({ maxBoxes: 3 });
+  writeInstaboxPrefs({ enabled: true });
+  assert.equal(readInstaboxPrefs().maxBoxes, 3);
+});
+
+test('plan: a paid plan keeps the small box; a free one gets its only size and the fixed 30 min pause', () => {
+  assert.equal(planOf({ allowedSpecs: [{ vcpus: 4, memMiB: 8192 }, { vcpus: 2, memMiB: 4096 }], org: { tier: 'pro' } }), null);
+  const free = planOf({ allowedSpecs: [{ vcpus: 4, memMiB: 8192 }], org: { tier: 'free' } });
+  assert.deepEqual(free, { vcpus: 4, memMib: 8192, autoSuspendMin: 30 });
+  const s = readSettings({}, free);
+  assert.deepEqual([s.vcpus, s.memMib, s.autoSuspendMin], [4, 8192, 30]);
+  assert.equal(readSettings({ SHEPHRD_CLOUD_VCPUS: '8' }, free).vcpus, 8);
+});
+
+test('spend: leased Macs do not count against the cap', () => {
+  assert.equal(linuxCost({ costUSD: 81.63, macosUSD: 81.5 })!.toFixed(2), '0.13');
+  assert.equal(linuxCost({ costUSD: 2 }), 2);
+  assert.equal(linuxCost({}), null);
+});
+
+test('default runner: a box when on and possible; an explicit choice wins; otherwise local, with the reason', () => {
+  const on = { enabled: true, repo: 'o/r', committed: true };
+  assert.deepEqual(chooseRunner(on), { runner: 'cloud', note: null });
+  assert.deepEqual(chooseRunner({ ...on, harness: 'claude' }), { runner: 'cloud', note: null });
+  assert.deepEqual(chooseRunner({ ...on, runner: 'local' }), { runner: 'local', note: null });
+  assert.deepEqual(chooseRunner({ ...on, enabled: false }), { runner: 'local', note: null });
+  assert.deepEqual(chooseRunner({ ...on, enabled: false, runner: 'cloud' }), { runner: 'cloud', note: null });
+  assert.match(chooseRunner({ ...on, harness: 'codex' }).note!, /codex/);
+  assert.match(chooseRunner({ ...on, repo: null }).note!, /GitHub origin/);
+  assert.match(chooseRunner({ ...on, committed: false }).note!, /no commits/);
+});
+
+// ---- Sign-in -----------------------------------------------------------------------------------------------------
+
+const PROMPT = 'To sign in, open https://auth.instabox.sh/device\nand enter the code: ABCD-1234\nWaiting for you to sign in…\n';
+
+function loginCli() {
+  let signedIn = false;
+  const children: (EventEmitter & { stdout: PassThrough; stderr: PassThrough; kill: () => boolean; killed: boolean })[] = [];
+  const svc = new Instabox({
+    run: async (args) => (args[0] === 'whoami' ? (signedIn ? ok({ login: 'me', org: { tier: 'pro' } }) : SIGNED_OUT) : ok(args[0] === 'ls' ? [] : { items: [] })),
+    spawn: (() => {
+      const c = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), killed: false, kill: () => ((c.killed = true), true) });
+      children.push(c);
+      return c;
+    }) as unknown as typeof spawnCli,
+  });
+  return { svc, children, signIn: () => (signedIn = true) };
+}
+
+test('sign-in: the page and code come back, two clicks share one, and it clears once the user is in', async () => {
+  const l = loginCli();
+  const both = Promise.all([l.svc.login(), l.svc.login()]);
+  await new Promise((r) => setImmediate(r));
+  l.children[0]!.stderr.write(PROMPT.slice(0, 60));
+  l.children[0]!.stderr.write(PROMPT.slice(60));
+  const [a, b] = await both;
+  assert.equal(l.children.length, 1);
+  assert.deepEqual([a.login, b.login], [{ url: 'https://auth.instabox.sh/device', code: 'ABCD-1234' }, { url: 'https://auth.instabox.sh/device', code: 'ABCD-1234' }]);
+  l.signIn();
+  l.children[0]!.emit('close', 0);
+  const s = await l.svc.status();
+  assert.deepEqual([s.login, s.account?.login, s.error], [null, 'me', null]);
+});
+
+test('sign-in: cancel kills it quietly; one that ends without signing in says so', async () => {
+  const l = loginCli();
+  const p = l.svc.login();
+  await new Promise((r) => setImmediate(r));
+  l.children[0]!.stderr.write(PROMPT);
+  await p;
+  l.svc.cancelLogin();
+  l.children[0]!.emit('close', 1);
+  assert.equal(l.children[0]!.killed, true);
+  assert.deepEqual([(await l.svc.status()).login, (await l.svc.status()).error], [null, null]);
+  const again = l.svc.login();
+  await new Promise((r) => setImmediate(r));
+  l.children[1]!.emit('close', 1);
+  assert.match((await again).error!, /did not finish/);
+});
+
+test('parseLogin: only an instabox.sh page counts', () => {
+  assert.equal(parseLogin('open https://evil.example/instabox.sh and enter the code: ABCD-1234'), null);
+  assert.equal(parseLogin('open https://auth.instabox.sh.evil.example/x code: ABCD-1234'), null);
+  assert.equal(parseLogin('open https://auth.instabox.sh/device'), null);
+});

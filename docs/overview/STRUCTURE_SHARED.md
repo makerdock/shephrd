@@ -81,6 +81,12 @@ also read-only on the LAN listener: `configured`, `keySource`, `userId`, `apps: 
 `ComposioWorkspaceRequest`. `ComposioStatus` also has `envFile` and `keySource: 'env-file'`; connections carry `name`/`logo`. None carries the API key.
 The Swift mirror is `mac/…/Models/Composio.swift`, compiled into both the Mac app and the iOS app.
 
+## instabox.ts
+
+Settings → Instabox (docs/API.md "Instabox"), re-exported from `index.ts`: `InstaboxStatus` (with `InstaboxLogin`,
+`InstaboxSecretStatus`), `InstaboxSettingsRequest`, `InstaboxTokenRequest`, `InstaboxTokenResponse`. No token is ever
+returned. The Swift mirror is `mac/…/Models/Instabox.swift` (Mac only).
+
 ## orchestrator-model.ts
 
 The Anthropic-compatible endpoint and model the headless Workspace agents run on (docs/API.md "Orchestrator model"),

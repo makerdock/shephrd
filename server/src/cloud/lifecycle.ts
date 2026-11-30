@@ -11,6 +11,7 @@
  *        be read). Then delete the box.
  */
 import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from './caps.ts';
+import { type BoxPlan, readInstaboxPrefs } from './prefs.ts';
 import { type PreworkInput, describeUnpushed, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
 import type { Box, BoxProvider } from './provider.ts';
 import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.ts';
@@ -31,14 +32,15 @@ export interface CloudSettings {
   deleteAfterHours: number;
 }
 
-export function readSettings(env: NodeJS.ProcessEnv = process.env): CloudSettings {
+/** `plan`: what the account's plan allows, when it isn't Shephrd's usual small box (a free account has one fixed size). */
+export function readSettings(env: NodeJS.ProcessEnv = process.env, plan: BoxPlan | null = null): CloudSettings {
   const int = (v: string | undefined, d: number) => (v && /^\d+$/.test(v) ? Number(v) : d);
   return {
     snapshot: env.SHEPHRD_CLOUD_SNAPSHOT || null,
     template: env.SHEPHRD_CLOUD_TEMPLATE || 'agent-browser',
-    vcpus: int(env.SHEPHRD_CLOUD_VCPUS, 2),
-    memMib: int(env.SHEPHRD_CLOUD_MEM_MIB, 4096),
-    autoSuspendMin: int(env.SHEPHRD_CLOUD_AUTO_SUSPEND_MIN, 10),
+    vcpus: int(env.SHEPHRD_CLOUD_VCPUS, plan?.vcpus ?? 2),
+    memMib: int(env.SHEPHRD_CLOUD_MEM_MIB, plan?.memMib ?? 4096),
+    autoSuspendMin: int(env.SHEPHRD_CLOUD_AUTO_SUSPEND_MIN, plan?.autoSuspendMin ?? 10),
     deleteAfterHours: int(env.SHEPHRD_CLOUD_DELETE_AFTER_H, 48),
   };
 }
@@ -79,8 +81,8 @@ export class CloudBoxes {
 
   constructor(provider: BoxProvider, opts: { caps?: () => CloudCaps; settings?: () => CloudSettings; secrets?: () => CloudSecretNames } = {}) {
     this.provider = provider;
-    this.caps = opts.caps ?? (() => readCaps());
-    this.settings = opts.settings ?? (() => readSettings());
+    this.caps = opts.caps ?? (() => readCaps(process.env, readInstaboxPrefs()));
+    this.settings = opts.settings ?? (() => readSettings(process.env, readInstaboxPrefs().plan));
     this.secrets = opts.secrets ?? (() => secretNames());
   }
 
