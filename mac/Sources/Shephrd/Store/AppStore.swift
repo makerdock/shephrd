@@ -109,6 +109,12 @@ final class AppStore {
     @ObservationIgnored private var auditPoll: Task<Void, Never>?
     @ObservationIgnored private var launchArgsApplied = false
 
+    // MARK: Server setup (`SetupStore.swift`)
+    /// What the server's machine has (`GET /setup`); nil until the first answer.
+    var setup: SetupStatus?
+    /// Whether the app may show, or the setup screen covers it. Demo mode has no server to set up.
+    var setupGate: SetupGate = .checking
+
     // MARK: Headless Workspace agent, Needs you, ledger
     /// Per Workspace: the headless agent's state (from `state`, then `workspace-agent` events).
     var workspaceAgents: [String: WorkspaceAgentState] = [:]
@@ -252,6 +258,7 @@ final class AppStore {
     init(demo: Bool, connections: ConnectionStore? = nil, prefs: UserDefaults = .standard, serverId: String? = nil) {
         self.demo = demo
         self.prefs = prefs
+        if demo { setupGate = .open }
         archivedWorkspaceKeys = Set(prefs.stringArray(forKey: "archivedWorkspaces") ?? [])
         lastViewedAt = (prefs.dictionary(forKey: "workspaceLastViewedAt") as? [String: Double]) ?? [:]
         keptAt = (prefs.dictionary(forKey: "workspaceKeptAt") as? [String: Double]) ?? [:]
@@ -334,6 +341,8 @@ final class AppStore {
             connection = .connecting
         case .open:
             connection = .online
+            // First: it decides whether the app shows at all (`SetupStore.swift`).
+            Task { await loadSetup() }
             Task { await reloadMeetings() }
             // The `ideas` event only fires on a change: read the list on every (re)connect.
             Task { await loadIdeas() }
@@ -1130,6 +1139,8 @@ extension AppStore {
     private func resetServerState() {
         state = nil
         connection = .connecting
+        setup = nil
+        setupGate = .checking
         transcripts = [:]
         transcriptPages = [:]
         transcriptSessions = [:]

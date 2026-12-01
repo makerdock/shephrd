@@ -16,6 +16,7 @@ import { secretRequests } from '../secrets/requests.ts';
 import { secretRouter } from '../secrets/routes.ts';
 import { composioRouter } from '../composio/routes.ts';
 import { instaboxRouter } from '../cloud/routes.ts';
+import { setupRouter } from '../setup/routes.ts';
 import { capabilitiesRouter, forwardCapabilities } from '../capabilities/routes.ts';
 import { slackSummaryRouter } from '../slack/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
@@ -399,6 +400,8 @@ export function apiRouter(fleet: Fleet) {
   r.use(composioRouter(fleet, pendingPrompts));
   // Settings → Instabox: sign-in, the Secrets boxes use, and whether the orchestrator's Sessions run in one (cloud/).
   r.use(instaboxRouter(fleet));
+  // Server setup: is gh and a harness installed and signed in here, and the buttons that make it so (setup/).
+  r.use(setupRouter());
   // Agent tools: the MCP/skill inventory, each Workspace's policy, what each agent has, the skills link (capabilities/).
   // Mounted here at `/api`, never under `/mcp`: an agent's supervisor tools must not reach the policy write.
   r.use(capabilitiesRouter(fleet));

@@ -10,8 +10,20 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @Environment(LayoutPrefs.self) private var layout
+    /// Off-screen renders of the setup screen only (`SetupSnapshot`).
+    var setupInstabox: InstaboxStatus?
+    var setupEntered = false
 
+    /// Nothing of the app shows until the server has GitHub and a harness (`SetupStore.swift`).
     var body: some View {
+        switch store.setupScreen {
+        case .open: shell.transition(.opacity)
+        case .blocked: SetupView(instabox: setupInstabox, entered: setupEntered).ignoresSafeArea().transition(.opacity)
+        case .checking: SetupCheckingView().ignoresSafeArea()
+        }
+    }
+
+    @ViewBuilder private var shell: some View {
         let _ = RenderProbe.hit("root")
         @Bindable var store = store
         HStack(spacing: 0) {

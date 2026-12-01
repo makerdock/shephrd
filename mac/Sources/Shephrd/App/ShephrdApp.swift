@@ -21,6 +21,7 @@ import SwiftUI
 /// `--demo --card-media <media.json>` puts that media list on the demo PR card, to try the card's media live.
 /// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
 /// `--render-instabox <dir> [--live]` renders Settings → Instabox in each state (fixtures, or the live server's), then exits.
+/// `--render-setup <dir> [--live]` renders the server setup screen in each state (fixtures, or the live server's), then exits.
 /// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
 /// `--render-server-switcher <dir> [--pair <shephrd://pair link>]` pairs a scratch connection store with a remote server (or
 /// uses fixtures without `--pair`) and renders the switcher, its menu rows, Phone access and Add Workspace on it, then exits.
@@ -102,6 +103,7 @@ struct ShephrdApp: App {
             ComposioSnapshot.renderAndExit(to: args[i + 1], demo: args.contains("--demo"), search: search)
         }
         if let i = args.firstIndex(of: "--render-instabox"), i + 1 < args.count { InstaboxSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
+        if let i = args.firstIndex(of: "--render-setup"), i + 1 < args.count { SetupSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-clone-workspace"), i + 3 < args.count {
@@ -336,6 +338,9 @@ struct SettingsView: View {
                 }
             }
             .tabItem { Label("General", systemImage: "gearshape") }
+
+            SetupSettingsView()
+                .tabItem { Label("Setup", systemImage: "checklist") }
 
             PhoneAccessView()
                 .tabItem { Label("Phone", systemImage: "iphone") }

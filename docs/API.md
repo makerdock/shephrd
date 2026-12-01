@@ -1227,6 +1227,27 @@ SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane sta
   `SHEPHRD_CLOUD_AUTO_SUSPEND_MIN` (10), `SHEPHRD_CLOUD_CLAUDE_SECRET` / `SHEPHRD_CLOUD_GH_SECRET` (Instabox Secret names,
   `CLAUDE_CODE_OAUTH_TOKEN` / `GH_TOKEN`). Token values are never passed by Shephrd.
 
+## Server setup
+
+Whether the machine this server runs on has what Shephrd needs: GitHub's CLI and at least one harness, installed and signed
+in. The Mac app shows nothing else until it does (`mac/…/Views/Setup/`). Wire types: `packages/shared/src/setup.ts`. Code:
+`server/src/setup/`. Localhost and full-scope devices; not on the phone's allowlist. No route returns a token.
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/setup` | `SetupStatus`: `ready` and, per tool (`gh`, `codex`, `claude`, `devin`, `opencode`, `nomac`), installed, signed in, what `start` is doing, a pending sign-in's page and code, the last error. Checks are cached for 10 s |
+| POST | `/setup/:tool/start` | Installs the tool when it is missing, then signs it in. Answers at once; a running job is left alone. Poll `GET` every 2 s. 400 for `devin` and `opencode` (detected only), 404 for an unknown tool |
+| DELETE | `/setup/:tool/start` | Cancels it |
+| POST | `/setup/:tool/code` `{code}` | Claude Code: the code its page showed, written to the waiting CLI's stdin. 409 when no sign-in is waiting for one |
+
+- **Ready** = `gh` and any one harness. NoMac and Instabox are optional. A sign-in that couldn't be checked (offline, a
+  timeout) is `signedIn: null` and counts: only a known sign-out blocks. `gh`'s token is checked with GitHub (a 401 is a
+  sign-out); Codex must be on a ChatGPT sign-in, the one Shephrd starts it with.
+- **Installs** go into `~/.local`, without sudo: `gh` from its latest release (SHA-256 checked), Codex, NoMac and acpx from
+  npm, Claude Code from its own installer. Codex and Claude Code also get the Shephrd plugin.
+- **Sign-ins** are run by the CLI itself; the page must be on that tool's own host. After one, `gh` becomes git's credential
+  helper, and a harness becomes primary for each level whose current primary can't run here.
+
 ## Instabox
 
 Settings → Instabox: connect the account cloud Sessions run on, and send the orchestrator's Sessions there by default.
