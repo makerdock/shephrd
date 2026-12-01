@@ -27,6 +27,12 @@ export const STEPS: MigrationStep[] = ['preflight', 'transfer', 'clone', 'restor
 const PROBLEM_STATE: Record<MigrationProblem['code'], MigrationJob['state']> = { disk: 'paused', auth: 'blocked', conflict: 'blocked', network: 'failed', verify: 'failed', internal: 'failed', incompatible: 'failed', checksum: 'waiting' };
 const MAX_ASSISTS = 2;
 
+/** A folder a job is cloning into. `made` says which folder it is, so one the user put there since is never taken for it. */
+export interface Claim {
+  dir: string;
+  made: { dev: number; ino: number; birthtimeMs: number } | null;
+}
+
 /** What a clone came to. `fresh` when this job made it. */
 export interface Checkout {
   root: string;
@@ -43,10 +49,10 @@ export interface JobHost {
   /** Adds the Workspace's playbook override when it has none. */
   addPlaybook: (workspaceId: string, text: string) => boolean;
   /**
-   * The repo's checkout here, found or cloned with this machine's login. `claim` is called with the folder before it is
-   * made; `claimed` is the folder an earlier try recorded. Throws `MoveProblem`.
+   * The repo's checkout here, found or cloned with this machine's login. `claim` is called before the folder is made and
+   * again with which folder it is once it is there; `claimed` is what an earlier try recorded. Throws `MoveProblem`.
    */
-  checkout: (repo: RepoIdentity, o: { claimed: string | null; claim: (dir: string | null) => void; signal: AbortSignal; progress: (fraction: number) => void }) => Promise<Checkout>;
+  checkout: (repo: RepoIdentity, o: { claimed: Claim | null; claim: (c: Claim | null) => void; signal: AbortSignal; progress: (fraction: number) => void }) => Promise<Checkout>;
   /** Opens a Workspace on `root`, or finds the one open there. */
   openWorkspace: (root: string) => Promise<string>;
   /** Starts an agent in the checkout with this brief → its pane. Null when this machine has none that can be held to the rules. */
@@ -63,7 +69,7 @@ interface Stored {
   request: MigrationJobRequest;
   manifestStored: boolean;
   /** Recorded before it is made. */
-  clone: string | null;
+  clone: Claim | null;
   fresh: { branch: string | null; head: string | null } | null;
   restore: RestoreJournal;
   /** Files this job placed (or was placing), for a cancel before the import. */
@@ -491,8 +497,8 @@ export class Jobs {
   private async clone(s: Stored, signal: AbortSignal): Promise<void> {
     const out = await this.host.checkout(s.wire.repo, {
       claimed: s.clone,
-      claim: (dir) => {
-        s.clone = dir;
+      claim: (c) => {
+        s.clone = c;
         this.save(s);
       },
       signal,
