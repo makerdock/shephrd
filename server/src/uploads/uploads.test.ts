@@ -12,7 +12,8 @@ import express from 'express';
 /**
  * Chat image uploads (uploads.ts): what is accepted (png/jpeg/heic/webp by header and magic number, 15 MB), that
  * location metadata never reaches the disk (JPEG APP1/APP13, PNG text/eXIf) while a JPEG's orientation survives, that
- * HEIC becomes JPEG, that a message may only name this Workspace's own uploads, and the route's limits.
+ * HEIC becomes JPEG, that a message may only name this Workspace's own uploads, and the route's limits. A Workspace
+ * upload may also be UTF-8 text (a large paste): stored as it is, never served, and not an idea upload.
  */
 
 const { config } = await import('../config.ts');
@@ -203,6 +204,33 @@ test('storeUpload writes under <dataDir>/uploads/<workspace>, servable by /api/m
   await assert.rejects(u.storeUpload('wsA', Buffer.alloc(u.MAX_UPLOAD_BYTES + 1), 'image/png'), (e: any) => e.status === 413);
 });
 
+test('storeUpload: text/plain is stored byte for byte as .txt, and never served', async () => {
+  const text = Buffer.from('\ufeffa paste with ünicode 🐑\r\nand lines\n', 'utf8');
+  const up = await u.storeUpload('wsA', text, 'text/plain');
+  assert.equal(path.dirname(up.path), path.join(fs.realpathSync(config.dataDir), 'uploads', 'wsA'));
+  assert.match(path.basename(up.path), /^[0-9a-f]{16}\.txt$/);
+  assert.deepEqual({ ...up, id: '', path: '' }, { id: '', path: '', url: '', contentType: 'text/plain', bytes: text.length, width: null, height: null });
+  assert.deepEqual(fs.readFileSync(up.path), text);
+  assert.equal(fs.statSync(up.path).mode & 0o777, 0o600);
+  assert.equal(servablePath(up.path), null);
+  // `attachments` names images: the Mac puts a paste's path straight in the text.
+  assert.throws(() => u.attachmentPaths('wsA', [up.path]), /no such upload/);
+  await assert.rejects(u.storeUpload('wsA', Buffer.from([0xff, 0xfe, 0x41]), 'text/plain'), (e: any) => e.status === 415);
+  await assert.rejects(u.storeUpload('wsA', png, 'text/plain'), (e: any) => e.status === 415, 'an image named text');
+  await assert.rejects(u.storeUpload('wsA', Buffer.alloc(0), 'text/plain'), (e: any) => e.status === 400);
+  await assert.rejects(u.storeUpload('wsA', Buffer.alloc(u.MAX_UPLOAD_BYTES + 1, 0x61), 'text/plain'), (e: any) => e.status === 413);
+});
+
+test('declaredWorkspaceType adds text/plain; declaredType (idea uploads) stays images only', () => {
+  assert.equal(u.declaredType('text/plain'), null);
+  assert.equal(u.declaredWorkspaceType('text/plain'), 'text/plain');
+  assert.equal(u.declaredWorkspaceType('Text/Plain; charset="UTF-8"'), 'text/plain');
+  assert.equal(u.declaredWorkspaceType('text/plain; charset=utf-16'), null);
+  assert.equal(u.declaredWorkspaceType('text/html'), null);
+  assert.equal(u.declaredWorkspaceType('image/jpg'), 'image/jpeg');
+  assert.equal(u.declaredWorkspaceType(undefined), null);
+});
+
 test('attachmentPaths: only this Workspace’s own uploads', async (t) => {
   const a = await u.storeUpload('wsA', png, 'image/png');
   const b = await u.storeUpload('wsB', png, 'image/png');
@@ -287,10 +315,23 @@ test('POST /workspaces/:id/uploads', async (t) => {
   const big = await post(port, '/api/workspaces/w1/uploads', Buffer.alloc(16), 'image/png', { 'content-length': String(u.MAX_UPLOAD_BYTES + 1) }).catch(() => ({ status: 413 }));
   assert.equal(big.status, 413);
 
+  const paste = 'line\n'.repeat(60_000); // over express.json's 256kb: the JSON parser must leave it alone
+  const txt = await post(port, '/api/workspaces/w1/uploads', Buffer.from(paste), 'text/plain');
+  assert.equal(txt.status, 200, JSON.stringify(txt.body));
+  assert.equal(txt.body.contentType, 'text/plain');
+  assert.equal(fs.readFileSync(txt.body.path, 'utf8'), paste);
+  assert.equal((await post(port, '/api/workspaces/nope/uploads', Buffer.from('x'), 'text/plain')).status, 404);
+  assert.equal((await post(port, '/api/workspaces/w1/uploads', Buffer.from('<p>'), 'text/html')).status, 415);
+  assert.equal((await post(port, '/api/workspaces/w1/uploads', Buffer.from([0xff, 0xfe]), 'text/plain')).status, 415, 'not UTF-8');
+  assert.equal((await post(port, '/api/workspaces/w1/uploads', Buffer.alloc(0), 'text/plain')).status, 400);
+  const bigText = await post(port, '/api/workspaces/w1/uploads', Buffer.alloc(16), 'text/plain', { 'content-length': String(u.MAX_UPLOAD_BYTES + 1) }).catch(() => ({ status: 413 }));
+  assert.equal(bigText.status, 413);
+
   // Rate limit, per caller: this phone is cut off, another phone and the Mac are not.
   for (let i = 0; i < u.UPLOADS_PER_MINUTE; i++) await post(port, '/api/workspaces/w1/uploads', png, 'image/png', { 'x-device': 'phone1' });
   const limited = await post(port, '/api/workspaces/w1/uploads', png, 'image/png', { 'x-device': 'phone1' });
   assert.equal(limited.status, 429);
+  assert.equal((await post(port, '/api/workspaces/w1/uploads', Buffer.from('x'), 'text/plain', { 'x-device': 'phone1' })).status, 429, 'text shares the limit');
   assert.equal((await post(port, '/api/workspaces/w1/uploads', png, 'image/png', { 'x-device': 'phone2' })).status, 200);
   clock += 60_000;
   assert.equal((await post(port, '/api/workspaces/w1/uploads', png, 'image/png', { 'x-device': 'phone1' })).status, 200, 'a minute later');

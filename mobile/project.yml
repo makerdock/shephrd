@@ -85,6 +85,10 @@ targets:
       # Where a tapped notification lands (Foundation only; tested in the Mac's test target).
       - path: ../mac/Sources/Shephrd/Models/CardFocus.swift
         group: Shared
+      # The pairing screen's "enter by hand" rules and what Pair still needs (Foundation only; tested in the Mac's test
+      # target as ManualPairEntryTests).
+      - path: ../mac/Sources/Shephrd/Models/ManualPairEntry.swift
+        group: Shared
       # The wordy Needs-you fixture cards, for `-cardFixtures` screenshots (Foundation only; the Mac renders them too).
       - path: ../mac/Sources/Shephrd/Models/CardFixtures.swift
         group: Shared

@@ -3,6 +3,10 @@ import UIKit
 
 /// Pair with the Mac: scan its QR code with the iPhone camera (opens this app with the link), paste the link, or type
 /// the address and code by hand. The code is single use and expires after 5 minutes.
+/// The server is the Mac or a box (`shephrd pair` there), so the copy says "server" unless it means the Mac app. At
+/// accessibility text sizes the header goes compact (no mark, capped at `accessibility1`) and the pinned bar is capped
+/// too, so at the largest text the pairing link field still starts on the first screen and the scroll indicator flashes
+/// to say there is more. The fingerprint (only for an https address typed by hand) sits under Advanced.
 struct PairView: View {
     @Environment(MobileStore.self) private var store
     @State private var linkText = ""
@@ -12,6 +16,9 @@ struct PairView: View {
     @State private var deviceName = UIDevice.current.name
     @State private var busy = false
     @State private var failure: String?
+    /// The manual entry's fingerprint field, closed by default: it's in the link, and nobody types 64 hex digits.
+    @State private var showAdvanced = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focus: Field?
 
     /// The form's text fields, in order: return moves to the next one, the last one pairs.
@@ -21,19 +28,26 @@ struct PairView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 Form {
-                    // The mark leads: the app icon, one title, one line on what pairing means.
+                    // The mark leads: the app icon, one title, then numbered steps to get a pairing code.
                     Section {
                         VStack(spacing: 8) {
-                            AppMarkTile(size: 84).padding(.bottom, 12)
-                            Text(store.connection == nil ? "Pair with your Mac" : "Pair another server").font(.title.weight(.bold)).foregroundStyle(Theme.text)
-                            Text(store.pendingLink == nil
-                                 ? "On the Mac: Shephrd → Settings → Phone → turn it on → Pair a phone. Then scan the QR code with the Camera app, or paste the link below."
-                                 : "Your phone follows this Mac's Workspaces and talks to their Workspace agents.")
-                                .font(.callout).foregroundStyle(Theme.text2)
+                            if !typeSize.isAccessibilitySize {
+                                AppMarkTile(size: 84).padding(.bottom, 12)
+                            }
+                            Text(store.connection == nil ? "Pair with Shephrd" : "Pair another server").font(.title.weight(.bold)).foregroundStyle(Theme.text)
                                 .multilineTextAlignment(.center)
+                            if store.pendingLink == nil {
+                                PairSteps().padding(.top, 4)
+                            } else {
+                                Text("Your phone follows this server's Workspaces and talks to their Workspace agents.")
+                                    .font(.callout).foregroundStyle(Theme.text2)
+                                    .multilineTextAlignment(.center)
+                            }
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.top, 20)
+                        .padding(.top, typeSize.isAccessibilitySize ? 0 : 20)
+                        // At the largest sizes an uncapped header filled the whole first screen and hid every field.
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                         .listRowBackground(Color.clear)
                     }
 
@@ -42,7 +56,7 @@ struct PairView: View {
                             if let name = link.name {
                                 LabeledContent("Server") { Text(name).font(.subheadline).foregroundStyle(Theme.text) }
                             }
-                            LabeledContent("Mac") { Text(link.url.absoluteString).font(.subheadline.monospaced()).foregroundStyle(Theme.text2) }
+                            LabeledContent("Address") { Text(link.url.absoluteString).font(.subheadline.monospaced()).foregroundStyle(Theme.text2) }
                             LabeledContent("Code") { Text(link.code).font(.subheadline.monospaced()).tracking(0.6).foregroundStyle(Theme.text) }
                             LabeledContent("Certificate") {
                                 if let fp = link.fingerprint {
@@ -62,31 +76,43 @@ struct PairView: View {
                         Section("Pairing link") {
                             TextField("shephrd-mobile://pair?…", text: $linkText, axis: .vertical)
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-                                .font(.footnote.monospaced())
+                                .font(Self.entryFont)
                                 // Multi-line, so return is a newline here: the keyboard's "Done" puts it away.
                                 .focused($focus, equals: .link).id(Field.link)
                             Button("Paste from clipboard") { linkText = UIPasteboard.general.string ?? "" }
                         }
                         Section {
-                            TextField("Mac address (https://192.168.1.5:4849)", text: $address)
+                            TextField("Server address (https://192.168.1.5:4849)", text: $address)
                                 .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                                .font(Self.entryFont)
                                 .focused($focus, equals: .address).id(Field.address)
                                 .submitLabel(.next).onSubmit { focus = .code }
                             TextField("Code (ABCDE-FGHJK)", text: $code)
                                 .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                                .font(Self.entryFont)
                                 .focused($focus, equals: .code).id(Field.code)
-                                .submitLabel(.next).onSubmit { focus = .fingerprint }
-                            TextField("Certificate fingerprint (from the link)", text: $fingerprint)
-                                .textInputAutocapitalization(.never).autocorrectionDisabled().font(.footnote.monospaced())
-                                .focused($focus, equals: .fingerprint).id(Field.fingerprint)
-                                .submitLabel(.next).onSubmit { focus = .name }
+                                .submitLabel(.next)
+                                .onSubmit {
+                                    // An https address still needs the fingerprint: return goes there, open or not.
+                                    if manualEntry == .needsFingerprint { showFingerprint() } else { focus = showAdvanced ? .fingerprint : .name }
+                                }
+                            DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+                                TextField("Certificate fingerprint", text: $fingerprint)
+                                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                    .font(Self.entryFont)
+                                    .focused($focus, equals: .fingerprint).id(Field.fingerprint)
+                                    .submitLabel(.next).onSubmit { focus = .name }
+                                Text("Needed for an https address: the 64 characters after fp= in the pairing link.")
+                                    .font(.footnote).foregroundStyle(Theme.text2)
+                            }
+                            .tint(Theme.text2)
                         } header: {
                             Text("Or enter by hand")
                         }
                     }
 
                     Section {
-                        TextField("Name shown on the Mac", text: $deviceName)
+                        TextField("Name shown in Paired devices", text: $deviceName)
                             .focused($focus, equals: .name).id(Field.name)
                             .submitLabel(.go)
                             .onSubmit {
@@ -102,7 +128,7 @@ struct PairView: View {
                             if let failure { Text(failure).foregroundStyle(Theme.destructive) }
                             // A Mac (full-access) link pasted here: say why Pair stays off.
                             if failure == nil, let refusal = pastedRefusal { Text(refusal).foregroundStyle(Theme.destructive) }
-                            Text("The connection is pinned to your Mac's certificate. The phone reads your Workspaces and messages the Workspace agent; closing and spawning stay on the Mac, and merging a PR always asks you to confirm.")
+                            Text("The connection is pinned to the server's certificate. The phone reads your Workspaces and messages the Workspace agent; closing and spawning stay in the Mac app, and merging a PR always asks you to confirm.")
                         }
                     }
                 }
@@ -111,6 +137,8 @@ struct PairView: View {
                 // Drag the form down to put the keyboard away; the focused field is kept above the keyboard and the Pair
                 // button (which rides on the keyboard, in the bottom inset).
                 .scrollDismissesKeyboard(.interactively)
+                // The form runs past the first screen at large text: show that it scrolls.
+                .scrollIndicatorsFlash(onAppear: true)
                 .keepsVisible(focus, in: proxy)
                 .toolbar(.hidden, for: .navigationBar)
                 .toolbar {
@@ -122,6 +150,22 @@ struct PairView: View {
                 // One primary action, pinned to the bottom within thumb reach.
                 .safeAreaInset(edge: .bottom) {
                     VStack(spacing: 4) {
+                        // What Pair still needs, so a disabled button reads as "not yet", not as broken.
+                        if let pairHint {
+                            if needsFingerprint {
+                                // The field it names may be folded away under Advanced: the hint goes there.
+                                Button { showFingerprint() } label: {
+                                    Text(pairHint).font(.footnote).multilineTextAlignment(.center)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                }
+                                .tint(Theme.accent)
+                            } else {
+                                Text(pairHint).font(.footnote).foregroundStyle(Theme.text2)
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.bottom, 4)
+                            }
+                        }
                         Button {
                             Task { await pair() }
                         } label: {
@@ -144,6 +188,8 @@ struct PairView: View {
                         }
                     }
                     .padding(.horizontal, Theme.Space.margin).padding(.top, 8).padding(.bottom, 4)
+                    // The pinned bar stays a bar at the largest text, so the form above keeps room to scroll.
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .background(Theme.bg)
                 }
             }
@@ -154,10 +200,42 @@ struct PairView: View {
         if let link = store.pendingLink { return link }
         let trimmed = linkText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty, let url = URL(string: trimmed), let link = PairLink(url) { return link }
-        guard let url = URL(string: address.trimmingCharacters(in: .whitespaces)), url.host != nil, !code.isEmpty else { return nil }
-        let fp = fingerprint.lowercased().filter(\.isHexDigit)
-        if url.scheme == "https" && fp.count != 64 { return nil }
-        return PairLink(url: url, code: code, fingerprint: fp.isEmpty ? nil : fp)
+        guard case let .ready(url, code, fp) = manualEntry else { return nil }
+        return PairLink(url: url, code: code, fingerprint: fp)
+    }
+
+    private var manualEntry: ManualPairEntry { ManualPairEntry.read(address: address, code: code, fingerprint: fingerprint) }
+
+    /// Address, code, fingerprint and link: the strings a person copies from the server, in one font.
+    private static let entryFont = Font.callout.monospaced()
+
+    /// One line over Pair on what it still needs; nil when it's ready, busy, or confirming a scanned link.
+    private var pairHint: String? {
+        guard store.pendingLink == nil, !busy, resolvedLink == nil else { return nil }
+        if !linkText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // The footer already says why a Mac (full-access) link is refused.
+            return pastedRefusal == nil ? "That isn't a whole pairing link (shephrd-mobile://pair?…). Copy it again." : nil
+        }
+        if ManualPairEntry.isEmpty(address: address, code: code, fingerprint: fingerprint) {
+            return "Paste the pairing link, or enter the address and code."
+        }
+        return manualEntry.hint
+    }
+
+    /// The manual entry's fingerprint is the one thing missing (a link in progress has its own hint).
+    private var needsFingerprint: Bool {
+        manualEntry == .needsFingerprint && linkText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Opens Advanced and moves to the fingerprint field.
+    private func showFingerprint() {
+        guard !showAdvanced else { focus = .fingerprint; return }
+        withAnimation { showAdvanced = true }
+        // The field only exists once the group has opened.
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            focus = .fingerprint
+        }
     }
 
     private var pastedRefusal: String? {
@@ -186,5 +264,30 @@ private struct PinnedLabelStyle: LabelStyle {
             configuration.icon.font(.system(size: 12)).foregroundStyle(Theme.done)
             configuration.title
         }
+    }
+}
+
+/// How to get a pairing code, as short numbered steps (it used to be one centered arrow chain).
+private struct PairSteps: View {
+    private let steps = [
+        "On your Mac, open Shephrd Settings and choose Phone.",
+        "Turn on phone access, then click Pair a phone.",
+        "Scan the QR code with the Camera app, or paste the link below.",
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("\(index + 1).").monospacedDigit().foregroundStyle(Theme.text3)
+                    Text(step).foregroundStyle(Theme.text2)
+                }
+            }
+            Text("Pairing with a server instead? Run `shephrd pair` on it.")
+                .font(.footnote).foregroundStyle(Theme.text3)
+                .padding(.top, 2)
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

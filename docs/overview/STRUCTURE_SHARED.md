@@ -222,7 +222,8 @@ button order) and `sessionOutcome(v)` (anything unknown or absent is `pr`). Swif
 `OutcomeDelivery`, `OutcomeDecisionKind`, `OutcomeDecision` and the new fields in `Wire.swift` (shared with `mobile/`).
 
 Chat attachments (docs/API.md "Chat attachments"): `UploadedImage` (`POST /api/workspaces/:id/uploads`: `id`, `path`,
-`url`, `contentType`, `bytes`, `width`, `height`) and `WorkspaceAgentMessageRequest` (`{text, attachments?}`). Swift
+`url`, `contentType`, `bytes`, `width`, `height`; also a `text/plain` paste, with an empty `url` and no size) and
+`WorkspaceAgentMessageRequest` (`{text, attachments?}`). Swift
 mirrors in `Wire.swift`.
 
 Media (docs/API.md "Media on cards"): `AttentionMedia` (`kind` image | video, `url` remote or same-origin, `caption`,
@@ -251,6 +252,12 @@ The Merge quick action (docs/API.md `/attention/merge`): `AttentionItem.pr` is a
 blocked/done card's, or the first in-repo PR among a chat decision's or answer's `refs`), and `AttentionItem.mergeBlocker`
 (set with a `pr`: null when `actions` has `merge`, else "draft" | "conflicts" | "checks failing" | "merged" | "closed",
 shown as a muted chip). Swift mirror: `AttentionItem.mergeBlocker`, plus `canMerge` and `prLabel` ("#12").
+
+## github.ts
+
+Add a Workspace from GitHub (`/api/github/*`, docs/API.md "GitHub"): `GithubOwnerAccess`, `GithubOwner`, `GithubOwners`
+(`status` signed-in | signed-out | no-gh), `GithubRepoWorkspace`, `GithubRepo`, `GithubRepoPage`, `GithubCloneRequest`,
+`GithubCloneJob` (cloning | opening | done | failed). Swift mirrors in `mac/Sources/Shephrd/Models/Wire.swift`.
 
 ## artifacts.ts
 

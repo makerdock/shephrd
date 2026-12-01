@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 // returned path goes into the message text on its own line: Claude Code reads it, and the chat draws it inline.
 
 extension APIClient {
-    /// `POST /api/workspaces/:id/uploads`: one image as raw bytes (`image/png`, `image/jpeg`, `image/heic`, `image/webp`).
+    /// `POST /api/workspaces/:id/uploads`: one image as raw bytes (`image/png`, `image/jpeg`, `image/heic`, `image/webp`),
+    /// or a large paste as UTF-8 `text/plain` (PasteOffload.swift).
     func upload(workspaceId: String, data: Data, contentType: String) async throws -> UploadedImage {
         var req = request("POST", "workspaces/\(workspaceId)/uploads", timeout: APIClient.slowTimeout)
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")

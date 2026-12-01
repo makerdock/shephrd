@@ -220,6 +220,20 @@ apps edit it in the Mac's Settings → General and the phone's "All projects" (b
 | GET | `/orchestrators/:id/close-check` | The Close check alone (`CloseCheck`), closing nothing. 404 for an unknown Orchestrator. |
 | POST | `/orchestrators/:id/verdict/correction` `{checkId, verdict}` | The Verdict chip's "wrong" control: logs the correction and returns the updated Verdict. 400 for a bad body, 409 when the check can't be corrected. |
 
+### GitHub (add a Workspace from a GitHub repo)
+
+The Add a Workspace sheet's GitHub tab. Owners and repos come from the server's own `gh` login (`gh api …`); Shephrd keeps
+no GitHub token, and signing in is not here. Types in `packages/shared/src/github.ts`, code in `server/src/github/`.
+Not on the phone's allowlist; full-scope devices (a paired Mac) can use them, with the server's `gh` login. Errors are
+`{error}` in plain English. Owner and repo names are checked before they reach argv, a URL or a path, both from the client and from `gh`.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/github/owners` | `GithubOwners` `{status, viewer, owners, codeDir}`. `status`: `signed-in`, `signed-out` or `no-gh` (the GitHub CLI isn't installed). `owners`: the user (`kind: user`) first, then every org from `user/memberships/orgs` (falls back to `user/orgs`) by name. Each org is probed with one `orgs/:org/repos?per_page=1`, so one the login can't list stays in the list with `access` `sso` (SAML; `accessUrl` from `X-GitHub-SSO`, github.com only), `restricted` (third-party app restrictions), `pending` (an invite to accept) or `error`, and a one-line `accessHint`. `codeDir` is where clones go (`SHEPHRD_PROJECTS_DIR`, default `~/Documents/code`). 503 offline. |
+| GET | `/github/owners/:owner/repos?q=&page=&perPage=` | `GithubRepoPage`: most recently pushed first, filtered by `q` (every word in the name or description). The owner's list is read whole (at most 1000; `truncated` past that) and cached 60 s. A repo that is already a Workspace here has `workspace` `{state: open \| known, workspaceId, root}` (matched by the root's `origin`). 400 bad owner, 401 signed out, 403 no access, 404 no such owner. |
+| POST | `/github/clone` `{fullName}` | 202 `GithubCloneJob`. Clones into `<codeDir>/<repo>` with `POST /workspaces`' `cloneRepo`, over the protocol `gh` is set to. A folder there whose `origin` is the same repo is **reused** (`reused: true`); one holding anything else moves the clone to `<repo>-2`, `-3`… For HTTPS, git asks `gh auth git-credential` for github.com only, over a pipe: no token in argv, the URL, a log or the checkout. Then the Workspace opens as `POST /workspaces` opens one (an already-open one is the answer). One job per repo at a time: a second POST returns the running one. 400 for a name that isn't `owner/repo`, or whose repo starts with a dot or dash. |
+| GET | `/github/clone/:id` | The `GithubCloneJob`: `cloning` (`phase` Preparing / Downloading / Unpacking / Checking out files, `percent` 0–100 over the whole clone, 15 min limit) → `opening` → `done` (`workspaceId`) or `failed` (`error`; git's own text only goes to the server log, redacted). A failed clone leaves no folder; one whose Workspace didn't open is kept and named. Jobs live in memory for 30 minutes. 404 for an unknown id. |
+
 ## PA (one global chat, reachable from any Workspace)
 
 | Method | Path | Does |
@@ -236,7 +250,7 @@ apps edit it in the Mac's Settings → General and the phone's "All projects" (b
 |---|---|---|
 | GET | `/workspaces/:id/agent` | `{agent: WorkspaceAgentState, paneId: "agent:<id>", content: ChannelContent}`. `content` pages like `/agents/:paneId/content` (`?limit=&before=`, `content.page`); acks are worked out on the whole thread, then paged. |
 | POST | `/workspaces/:id/agent/messages` `{text, attachments?}` | Sends your message (starts the agent on first use). `attachments` (`WorkspaceAgentMessageRequest`, at most 5) are `UploadedImage.path`s from this Workspace's uploads (below); the agent gets the text, a blank line, then each absolute path on its own line, which Claude Code reads and the chats draw inline. Any other path → 400. `text` may be empty when there are attachments. Live: SSE `workspace-agent` and `messages` for pane `agent:<id>`. A message that answers one of the agent's decision cards (a quick reply `Re: … (approval ask:<id>) — <choice>`, or exactly one choice typed out) also resolves that card (see "Chat cards"). |
-| POST | `/workspaces/:id/uploads` | An image for a message (see "Chat attachments"). Raw body, `Content-Type` `image/png`, `image/jpeg`, `image/heic` or `image/webp` → `UploadedImage` `{id, path, url, contentType, bytes, width, height}`. Also on the LAN. |
+| POST | `/workspaces/:id/uploads` | An image, or a large text paste, for a message (see "Chat attachments"). Raw body, `Content-Type` `image/png`, `image/jpeg`, `image/heic`, `image/webp` or `text/plain` → `UploadedImage` `{id, path, url, contentType, bytes, width, height}`. Also on the LAN. |
 | POST | `/workspaces/:id/agent/approval` `{approvalId, key}` | Answers `agent.approval`. 409 when no longer open. |
 | POST | `/workspaces/:id/agent/interrupt` | Stops the current turn. |
 | GET | `/orchestrator/model` | `OrchestratorModelStatus`: which Anthropic Messages-compatible endpoint and model every Workspace agent runs on (see "Orchestrator model" below), plus `tokenSource` and `envOverrides` — never the token itself. |
@@ -910,11 +924,12 @@ expected) and decides what done means (`server/src/workspace-agent/outcomes.ts`)
 
 ### Chat attachments
 
-`POST /workspaces/:id/uploads` (`server/src/uploads/uploads.ts`) takes one image as the raw request body. The iPhone
+`POST /workspaces/:id/uploads` (`server/src/uploads/uploads.ts`) takes one image, or one text paste, as the raw request body. The iPhone
 composer uses it, and so does a drop on the Mac composer. It is on the LAN allowlist as a write, so it is narrow:
 
 - **Type:** the `Content-Type` must be `image/png`, `image/jpeg` (`image/jpg`), `image/heic` (`image/heif`) or
-  `image/webp`, and the bytes must have that type's magic number. Anything else → 415.
+  `image/webp`, and the bytes must have that type's magic number; or `text/plain`, whose bytes must be valid UTF-8 (a `charset` other than UTF-8 or ASCII is refused).
+  Anything else → 415. `POST /ideas/uploads` takes the image types only.
 - **Size:** at most 15 MB (413, checked on `Content-Length` before reading). An empty body → 400.
 - **Rate:** 30 per minute per caller (a paired phone's device id, or the Mac) → 429 with `Retry-After: 60`.
 - **Unknown Workspace** → 404, before the body is read.
@@ -923,11 +938,21 @@ composer uses it, and so does a drop on the Mac composer. It is on the LAN allow
   orientation is written back as a one-tag Exif block.
 - **Storage:** `<dataDir>/uploads/<workspaceId>/<16 hex>.<png|jpg>`, mode 0600. `url` is its `/api/media?path=` URL
   (the file is under the data dir, so `/api/media` serves it).
+- **Text:** stored byte for byte as `<16 hex>.txt` in the same folder, mode 0600. Nothing in it is redacted: a secret you
+  paste is in that file until you delete it. `/api/media` serves no `.txt`, so `url` is empty, and `width`/`height` are
+  null. The agent reads it by `path`; `attachments` below names images only.
 
 A message names uploads through `attachments` on `/workspaces/:id/agent/messages` or `/sessions/:id/messages`. Only
 files in that Workspace's (the Session's Workspace's) uploads folder are accepted, so a phone can't point the agent at any other file. The phone shrinks each photo to
 2048 px on its longest side and re-encodes it (no metadata) before uploading. The Mac composer puts a dropped image's
 path straight into the text, for the Workspace agent and Sessions alike.
+
+**Paste offloading (the Mac composer).** A ⌘V, ⇧⌘V or ⌥⇧⌘V of 1,500+ characters or 30+ lines never enters the text box,
+because laying it out there hangs the app. The composer uploads it as `text/plain` and puts the stored path in the
+message on its own line (`PasteOffload.swift`). A failed upload keeps the paste above the box with Retry and Discard, and
+sending waits until each paste is uploaded or discarded. A paste belongs to the chat it was pasted in: it waits there
+while you are in another chat. Smaller pastes go into the box as they are, and so does any paste to an agent in a cloud
+box, which can't read a file on the server's machine. Idea chats don't offload.
 
 ### Media on cards
 
@@ -1568,7 +1593,7 @@ and reports `tls: false`.
 | GET | `/api/events` | SSE (all event types, read-only) |
 | GET | `/api/workspaces/:id/agent` | Workspace agent state + chat |
 | POST | `/api/workspaces/:id/agent/messages` `{text, attachments?}` | Message to the Workspace agent, with images uploaded first |
-| POST | `/api/workspaces/:id/uploads` | An image for that message: raw bytes, png/jpeg/heic/webp, 15 MB, 30 a minute per device, stored cleaned under the data dir ("Chat attachments"). Write-only: uploads are read back through `/api/media`. |
+| POST | `/api/workspaces/:id/uploads` | An image for that message: raw bytes, png/jpeg/heic/webp, 15 MB, 30 a minute per device, stored cleaned under the data dir ("Chat attachments"); or UTF-8 `text/plain` under the same limits, stored as it is. Write-only: images are read back through `/api/media`, text is not served at all. |
 | GET | `/api/orchestrators/:id/plan` | `ProjectPlan` |
 | GET | `/api/sessions/:id/chat` | A live Session's Lead chat (`SessionChat`), the iPhone's Session page |
 | POST | `/api/sessions/:id/messages` `{text, attachments?}` | Message to that Session's Lead agent (a Session or Project tab only, never the Workspace agent's tab, a Worker or a raw pane) |
