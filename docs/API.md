@@ -224,8 +224,8 @@ apps edit it in the Mac's Settings → General and the phone's "All projects" (b
 
 The Add a Workspace sheet's GitHub tab. Owners and repos come from the server's own `gh` login (`gh api …`); Shephrd keeps
 no GitHub token, and signing in is not here. Types in `packages/shared/src/github.ts`, code in `server/src/github/`.
-Localhost only: none of these are on the phone's LAN allowlist. Errors are `{error}` in plain English. Owner and repo names
-are checked before they reach argv, a URL or a path, both from the client and from `gh`.
+Not on the phone's allowlist; full-scope devices (a paired Mac) can use them, with the server's `gh` login. Errors are
+`{error}` in plain English. Owner and repo names are checked before they reach argv, a URL or a path, both from the client and from `gh`.
 
 | Method | Path | Does |
 |---|---|---|

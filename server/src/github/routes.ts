@@ -9,7 +9,8 @@ import { Gh, GithubError, matches } from './gh.ts';
 
 /**
  * `/api/github/*` (docs/API.md "GitHub"): owners, repos and "add from GitHub". Mounted by `http/routes.ts`, so it sits
- * behind `guard.ts` like every other route; it is not on the LAN allowlist (lan/app.ts). Signing in is not here.
+ * behind `guard.ts` on localhost like every other route. Not on the phone's allowlist; full-scope devices can use them
+ * (lan/app.ts). Signing in is not here.
  */
 
 /** What the routes need from the Fleet: the Workspaces open now, the reopenable ones, and opening one. */

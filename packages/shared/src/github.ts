@@ -1,7 +1,8 @@
 /**
  * Adding a Workspace from GitHub (`/api/github/*`, server/src/github/). The server lists the accounts its `gh` login can
  * reach (the user and their orgs), their repos, and clones one into the code folder (`~/Documents/code/<repo>` by
- * default) with `POST /api/workspaces`'s own clone code before opening it as a Workspace. Localhost only: not on the LAN allowlist.
+ * default) with `POST /api/workspaces`'s own clone code before opening it as a Workspace. Not on the
+ * phone's allowlist; full-scope devices can use them.
  */
 
 /**

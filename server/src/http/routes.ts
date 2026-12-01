@@ -128,7 +128,8 @@ export function apiRouter(fleet: Fleet) {
 
   // A Workspace's logo and "Refetch logo" (`workspaces/logo-routes.ts`).
   r.use(logoRouter(fleet));
-  // "Add a Workspace from GitHub": owners, repos, clone + open (`github/routes.ts`). Localhost only.
+  // "Add a Workspace from GitHub": owners, repos, clone + open (`github/routes.ts`). Not on the phone's
+  // allowlist; full-scope devices can use them.
   r.use(githubRouter(fleetHost(fleet)));
   // QA media on cards and in chat: image/video files under the data dir or a /tmp/claude-* scratch dir, and images under
   // the Session worktree and screenshot roots, only (media.ts).
