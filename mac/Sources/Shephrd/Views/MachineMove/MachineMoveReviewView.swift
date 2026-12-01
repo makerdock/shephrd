@@ -67,7 +67,7 @@ private struct MoveReviewCard: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Stays on \(store.sourceName)").font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong)
                     ForEach(Array(project.exclusions.enumerated()), id: \.offset) { _, x in
-                        Text("\(x.count) \(x.what): \(x.reason)").font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                        Text("\(x.what) (\(x.count)): \(x.reason)").font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }

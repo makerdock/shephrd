@@ -40,7 +40,7 @@ enum MachineMoveSnapshot {
         let host = NSHostingView(rootView: MachineMoveView(store: store).environment(StoreRegistry(demo: true, connects: false)).environment(\.renderingSnapshot, true)
             .background(Theme.surface).environment(\.colorScheme, .dark))
         host.appearance = NSAppearance(named: .darkAqua)
-        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        host.frame = NSRect(x: 0, y: 0, width: host.fittingSize.width.rounded(.down), height: host.fittingSize.height.rounded(.down))
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host

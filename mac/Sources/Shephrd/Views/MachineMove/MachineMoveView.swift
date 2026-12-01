@@ -105,7 +105,7 @@ private struct MoveMachinesStage: View {
                         .padding(.horizontal, 12).padding(.vertical, 9)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RowButtonStyle(radius: 0))
                     .disabled(why != nil)
                     .accessibilityAddTraits(c.id == picked ? .isSelected : [])
                 }
@@ -171,7 +171,8 @@ extension View {
     func moveCard(padding: CGFloat = 14) -> some View {
         self.padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.chrome))
+            .background(Theme.chrome)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radiusWindow))
             .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.line))
     }
 

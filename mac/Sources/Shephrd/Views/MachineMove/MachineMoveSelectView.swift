@@ -3,6 +3,7 @@ import SwiftUI
 /// Select: the source's projects, searched, filtered and grouped by repo, with both Select all scopes spelled out.
 struct MoveSelectStage: View {
     @Bindable var store: MachineMoveStore
+    @Environment(\.renderingSnapshot) private var rendering
 
     private var selection: MoveSelection { store.selection }
 
@@ -32,13 +33,9 @@ struct MoveSelectStage: View {
                 Text(selection.rows.isEmpty ? "\(store.sourceName) has no projects." : "No project matches.")
                     .font(Theme.font(13)).foregroundStyle(Theme.text).moveCard()
             } else {
-                LazyVStack(spacing: 0) {
-                    ForEach(selection.groups) { group in
-                        if group.isShared { header(group) }
-                        ForEach(group.rows) { row in MoveSelectRow(row: row, selected: selection.selected.contains(row.id), indented: group.isShared) { store.selection.toggle(row.id) } }
-                    }
-                }
-                .moveCard(padding: 0)
+                // A lazy stack has no height of its own off screen.
+                Group { if rendering { VStack(spacing: 0) { list } } else { LazyVStack(spacing: 0) { list } } }
+                    .moveCard(padding: 0)
             }
             MoveDiskMeter(disk: MoveDisk(storage: store.storage, exports: []), name: store.destinationName)
             HStack(spacing: 10) {
@@ -47,6 +44,13 @@ struct MoveSelectStage: View {
                 Text(summary).font(Theme.font(12)).foregroundStyle(Theme.text)
                 Button("Review") { Task { await store.reviewSelection() } }.buttonStyle(PrimaryButtonStyle()).moveEnabled(!selection.selected.isEmpty)
             }
+        }
+    }
+
+    @ViewBuilder private var list: some View {
+        ForEach(selection.groups) { group in
+            if group.isShared { header(group) }
+            ForEach(group.rows) { row in MoveSelectRow(row: row, selected: selection.selected.contains(row.id), indented: group.isShared) { store.selection.toggle(row.id) } }
         }
     }
 
@@ -69,7 +73,7 @@ struct MoveSelectStage: View {
             .background(Theme.ink1)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowButtonStyle(radius: 0))
         .disabled(ids.isEmpty)
     }
 }
@@ -101,7 +105,8 @@ private struct MoveSelectRow: View {
             .padding(.leading, indented ? 32 : 12).padding(.trailing, 12).padding(.vertical, 8)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        // Not `.plain`: that one dims a disabled row, and why it is disabled has to stay readable.
+        .buttonStyle(RowButtonStyle(radius: 0))
         .disabled(!row.selectable)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.lineFaint).frame(height: 1) }
         .accessibilityAddTraits(selected ? .isSelected : [])

@@ -41,7 +41,7 @@ struct MoveProgressStage: View {
         return VStack(alignment: .leading, spacing: 5) {
             Text("On \(store.destinationName) now").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
             Text("Open Sessions arrived closed with a handoff. Open one there to carry on.").font(Theme.font(12)).foregroundStyle(Theme.text)
-            Text("Reminders and routines arrived paused.").font(Theme.font(12)).foregroundStyle(Theme.text)
+            Text("Reminders arrived paused.").font(Theme.font(12)).foregroundStyle(Theme.text)
             ForEach(Array(renamed.enumerated()), id: \.offset) { _, r in
                 (Text("\(r.0): ").font(Theme.font(12)) + Text(r.1.from).font(Theme.mono(11.5)) + Text(" already existed there, so it was kept as ").font(Theme.font(12))
                     + Text(r.1.to).font(Theme.mono(11.5))).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)

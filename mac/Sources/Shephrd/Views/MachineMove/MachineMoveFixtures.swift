@@ -41,8 +41,8 @@ enum MachineMoveFixtures {
     }
 
     static let exclusions = [
-        MigrationExclusion(what: "chat transcripts", count: 4, reason: "they resume a harness on this machine only"),
-        MigrationExclusion(what: "ignored files", count: 2, reason: "node_modules and .env.local are not copied"),
+        MigrationExclusion(what: "Chat transcripts", count: 4, reason: "they resume a harness on this machine only"),
+        MigrationExclusion(what: "Ignored files", count: 2, reason: "node_modules and .env.local are not copied"),
     ]
 
     static let inventory = MigrationInventory(at: 0, projects: [
@@ -98,11 +98,11 @@ enum MachineMoveFixtures {
 
     static func progress() -> [MoveProject] {
         func p(_ id: String, _ name: String, _ phase: MovePhase, job j: MigrationJob?, sent: Int64 = 0, total: Int64 = 0) -> MoveProject {
-            MoveProject(workspaceId: id, name: name, export: export(id, name, repo), job: j, phase: phase, sent: sent, total: total)
+            MoveProject(workspaceId: id, name: name, export: export(id, name, github("acme", name)), job: j, phase: phase, sent: sent, total: total)
         }
         let disk = MigrationProblem(code: "disk", message: "Core box has 9 GB free and this project needs about 12 GB.", command: nil)
         let auth = MigrationProblem(code: "auth", message: "GitHub isn't signed in on Core box, so acme/billing-api can't be cloned.", command: "gh auth login --hostname github.com")
-        let conflict = MigrationProblem(code: "conflict", message: "A stash doesn't apply cleanly on the checkout that was already there.", command: nil)
+        let conflict = MigrationProblem(code: "internal", message: "A stash couldn't be restored in the checkout.", command: nil)
         var paused = job("w3", "landing-2025", repo, state: "paused", step: "clone", problem: disk)
         paused.estimate = needing(12)
         return [
@@ -111,7 +111,7 @@ enum MachineMoveFixtures {
             p("w4", "billing-api", .stopped(auth), job: job("w4", "billing-api", repo, state: "blocked", step: "clone", problem: auth)),
             p("w5", "mobile", .stopped(conflict), job: job("w5", "mobile", repo, state: "failed", step: "restore", problem: conflict,
                 assist: MigrationAssist(state: "working", step: "restore", paneId: "w9:p2", attempts: 1, maxAttempts: 2, note: "Reading the stash's conflicts."))),
-            p("w8", "docs-site", .unarchived("This Mac couldn't reach the source."), job: job("w8", "docs-site", repo, state: "done", step: "receipt")),
+            p("w8", "docs-site", .unarchived("This receipt can't be accepted: this project changed since it was scanned."), job: job("w8", "docs-site", repo, state: "done", step: "receipt")),
             p("w9", "infra", .moved, job: job("w9", "infra", repo, state: "done", step: "receipt", renamed: [.init(from: "feature/vpc", to: "migrated/feature/vpc")])),
         ]
     }

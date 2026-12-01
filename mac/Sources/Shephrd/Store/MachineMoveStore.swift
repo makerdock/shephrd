@@ -392,7 +392,7 @@ final class MachineMoveStore {
     var isScanning: Bool { reviewing.contains(where: \.isScanning) }
     /// The meter: what is about to move in the review, what is left to move otherwise.
     var disk: MoveDisk {
-        let counted = stage == .progress ? projects.filter { $0.phase != .moved && $0.phase != .cancelled } : projects.filter { $0.isReady || $0.phase.isActive }
+        let counted = stage == .progress ? projects.filter { $0.phase != .moved && $0.phase != .cancelled && $0.job?.state != "done" } : projects.filter { $0.isReady || $0.phase.isActive }
         return MoveDisk(storage: storage, exports: counted.compactMap(\.export))
     }
     var canStart: Bool { !ready.isEmpty && !isScanning && disk.fits }
