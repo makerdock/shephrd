@@ -1201,6 +1201,8 @@ struct AttentionPr: Codable, Hashable, Sendable {
     var checkCounts: CheckCounts? = nil
     /// Last update on GitHub, ms epoch.
     var updatedAt: Double? = nil
+    /// The head commit when the server read it.
+    var headSha: String? = nil
 
     struct CheckCounts: Codable, Hashable, Sendable {
         var passing: Int
@@ -1518,6 +1520,10 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var screenPrompt: ScreenPrompt? = nil
     /// A `system:orphan:<pgid>` card's process group: its `stop` action (`POST /api/system/orphans/stop`) signals it.
     var orphan: OrphanProcess? = nil
+    /// A failed action its Session is fixing, or that came back to you (server recovery.ts).
+    var recovery: AttentionRecovery? = nil
+    /// The Workspace its Session is in, when the card is listed in another: the one that owns the PR's repo.
+    var originWorkspaceId: String? = nil
 
     /// The card's two short lines: `headline`, else the summary's first sentence (≤ 140 chars).
     var cardHeadline: String {
@@ -1593,10 +1599,42 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     /// "#12" for the merge confirm ("Squash-merge #12?"), else "this PR".
     var prLabel: String { pr?.number.map { "#\($0)" } ?? "this PR" }
 
+    /// An agent is on it, or it waits on checks: nothing for you to press.
+    var isRecovering: Bool { recovery?.status == .fixing || recovery?.status == .waiting }
+
     /// The outcome decisions this card offers, in button order.
     var decisions: [OutcomeDecisionKind] {
         actions.compactMap { OutcomeDecisionKind(rawValue: $0) }.filter { $0 != .unknown }
     }
+}
+
+/// A card's recovery (`AttentionRecovery` in packages/shared): a failed action goes to its Session once before it comes
+/// to you. `fixing` / `waiting` cards arrive in the `attention` event's `recovering`; `needsYou` says what to do.
+struct AttentionRecovery: Codable, Hashable, Sendable {
+    enum Status: String, Codable, Sendable {
+        case fixing, waiting, fixed, unknown
+        case needsYou = "needs-you"
+
+        init(from decoder: Decoder) throws {
+            self = Status(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+    var id: String
+    var status: Status
+    /// `conflicts`, `checks-failing`, `foreign-repo`…: a string so a code this build doesn't know still decodes.
+    var code: String
+    var headline: String
+    var reason: String?
+    var tried: String?
+    var userAction: String?
+    var orchestratorId: String?
+    var sessionName: String?
+    var requestId: String?
+    var repo: String?
+    var attempts: Int
+    var startedAt: Double
+    var updatedAt: Double
+    var deadline: Double?
 }
 
 /// `GET /attention/pr-status?id=`: the card again with its PR read fresh (`AttentionPrStatus` in packages/shared).
@@ -1610,6 +1648,8 @@ struct AttentionMergeError: Codable, Sendable {
     var error: String
     var detail: String?
     var item: AttentionItem?
+    /// The recovery this failure is in: the card says it, so there is no error line and no Retry.
+    var recoveryId: String? = nil
 }
 
 /// A snoozed card (`AttentionSnooze` in packages/shared): hidden from Needs you, badges and pushes until `until`
@@ -2375,8 +2415,9 @@ enum ServerEvent: Decodable, Sendable {
     case alignment(Alignment)
     case workspaceAgent(WorkspaceAgentState)
     /// `items` is the visible list; `snoozed` the Workspace's snoozed cards (nil from a server without snooze);
-    /// `cleared` the cards the server took off by itself, newest first (nil from a server without it).
-    case attention(workspaceId: String, items: [AttentionItem], snoozed: [AttentionItem]?, cleared: [AttentionCleared]?)
+    /// `cleared` the cards the server took off by itself, newest first (nil from a server without it); `recovering` the
+    /// cards an agent is fixing (nil from a server without it).
+    case attention(workspaceId: String, items: [AttentionItem], snoozed: [AttentionItem]?, cleared: [AttentionCleared]?, recovering: [AttentionItem]?)
     case request(RequestRecord)
     /// A playbook change was recorded (`workspaceId` nil for the global playbook): the open Playbook sheet re-reads it.
     case playbook(workspaceId: String?)
@@ -2397,7 +2438,7 @@ enum ServerEvent: Decodable, Sendable {
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, cleared, request, artifact, standups, notification, ideas, summary, load }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, cleared, recovering, request, artifact, standups, notification, ideas, summary, load }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -2421,7 +2462,8 @@ enum ServerEvent: Decodable, Sendable {
         case "attention":
             self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items),
                               snoozed: c.contains(.snoozed) ? DecodeIssues.list(c, .snoozed) : nil,
-                              cleared: c.contains(.cleared) ? DecodeIssues.list(c, .cleared) : nil)
+                              cleared: c.contains(.cleared) ? DecodeIssues.list(c, .cleared) : nil,
+                              recovering: c.contains(.recovering) ? DecodeIssues.list(c, .recovering) : nil)
         case "request": self = .request(try c.decode(RequestRecord.self, forKey: .request))
         case "playbook": self = .playbook(workspaceId: try c.decodeIfPresent(String.self, forKey: .workspaceId))
         case "artifact": self = .artifact(try c.decode(Artifact.self, forKey: .artifact))

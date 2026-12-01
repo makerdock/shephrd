@@ -37,7 +37,7 @@ function panesOf(o: Orchestrator): Set<string> {
 }
 
 /** Follow a tab through closes and reopens to a live tab, or the closed record it ended at. */
-function follow(tabId: string, src: TargetSources): { live: Orchestrator | null; closedId: string | null } {
+export function follow(tabId: string, src: TargetSources): { live: Orchestrator | null; closedId: string | null } {
   const seen = new Set<string>();
   let id: string | null = tabId;
   let closedId: string | null = null;

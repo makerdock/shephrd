@@ -81,6 +81,8 @@ struct AttentionCard: View {
                 }
                 if let pr = item.pr {
                     PRSummary(pr: pr)
+                    // What an agent did about a failed action, and what is left for you (RecoveryViews.swift).
+                    if let r = item.recovery { RecoveryBlock(recovery: r) }
                     CardMergeRow(item: item, armed: mergeArmed)
                 }
                 if let media = item.media, !media.isEmpty { CardMediaView(media: media) }

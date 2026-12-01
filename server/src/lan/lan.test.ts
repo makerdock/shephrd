@@ -357,6 +357,8 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('POST', '/api/workspaces/w1'));
     assert.ok(!isAllowed('POST', '/api/Workspaces'));
     assert.ok(isAllowed('GET', '/api/workspaces/w1/attention'));
+    assert.ok(isAllowed('GET', '/api/workspaces/w1/attention/recovering'), 'what agents are fixing, read-only');
+    assert.ok(!isAllowed('POST', '/api/workspaces/w1/attention/recovering'));
     assert.ok(isAllowed('POST', '/api/attention/merge'), "a card's Merge, after the phone's confirm");
     assert.ok(!isAllowed('POST', '/api/attention/merge/x'));
     assert.ok(!isAllowed('POST', '/api/Attention/merge'));
