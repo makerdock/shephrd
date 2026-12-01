@@ -20,8 +20,7 @@ enum MovePhase: Equatable, Sendable {
     case archiving
     case moved
     /// Verified on the destination, but the source's records are not archived: both copies are live.
-    /// `refused`: the source answered no, rather than not at all, so asking again may not help.
-    case unarchived(String, refused: Bool = false)
+    case unarchived(String, MoveHold)
     /// Stopped without a fault: the network, the user, an expired pairing.
     case paused(String)
     /// Stopped by a problem the user or an agent has to settle.
@@ -37,6 +36,24 @@ enum MovePhase: Equatable, Sendable {
         case .queued, .preparing, .sending, .rechecking, .working, .archiving, .cancelling: return true
         default: return false
         }
+    }
+}
+
+/// Why the source isn't archived, which decides whether asking it again can help.
+enum MoveHold: Equatable, Sendable {
+    /// It wasn't asked yet, as far as this Mac knows.
+    case notAsked
+    case unreachable
+    case pairAgain
+    /// It said no because an agent is mid-turn there.
+    case agentWorking
+    /// It said no for good: its commits, stashes or files are no longer what was sent. A new scan can't help either, the
+    /// destination takes a project once.
+    case changed
+
+    /// Reads the source's refusal (`Exports.receive`). It lists an agent alone, or first what changed for good.
+    static func refusal(_ message: String) -> MoveHold {
+        message.contains("changed since it was scanned (an agent is working") ? .agentWorking : .changed
     }
 }
 
@@ -153,12 +170,12 @@ struct MachineMoveRelay: Sendable {
             let jobs = try await again { try await destination.migrationJobs() }
             if let done = jobs.first(where: { $0.exportId == export.exportId && $0.state == "done" }) {
                 await report(.job(done))
-                return MoveOutcome(phase: .unarchived(export.error ?? "The source won't archive this scan.", refused: true))
+                return MoveOutcome(phase: .unarchived(export.error ?? "The source won't archive this scan.", .changed))
             }
             throw stop(.changed(export.error ?? export.blockers.first?.message ?? "The scan isn't ready. Scan it again."))
         }
         guard let repo = export.repo, let estimate = export.estimate, let sha = export.manifestSha256, MoveIds.isSha256(sha) else {
-            throw problem("incompatible", "The source's scan is missing its repo, its size or its checksum.")
+            throw problem("incompatible", "The source's scan is incomplete. Scan it again.")
         }
         // What the user said yes to is what moves.
         if let agreed = agreedTo.manifestSha256, agreed != sha { throw stop(.changed("The project was scanned again since you reviewed it.")) }
@@ -290,7 +307,7 @@ struct MachineMoveRelay: Sendable {
             }
         }
         guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == sha else {
-            throw problem("checksum", "The project's records don't match the source's checksum. Nothing was sent.")
+            throw problem("checksum", "The project's records arrived damaged from the source. Nothing was sent.")
         }
         guard let head = try? JSONDecoder().decode(MigrationManifestHead.self, from: Data(contentsOf: file, options: .mappedIfSafe)) else {
             throw problem("incompatible", "The source's records are in a format this app doesn't know. Nothing was sent.")
@@ -325,7 +342,7 @@ struct MachineMoveRelay: Sendable {
             } catch APIClient.APIError.http(422, let body) {
                 // The destination dropped what didn't match its hash: once from the start, then it is the user's call.
                 restarts += 1
-                guard restarts < 2 else { throw problem("checksum", Self.message(body) ?? "A file doesn't match its checksum on the destination.") }
+                guard restarts < 2 else { throw problem("checksum", Self.message(body) ?? "A file arrived damaged on the destination.") }
                 offset = 0
                 continue
             } catch let error as APIClient.APIError {
@@ -410,23 +427,26 @@ struct MachineMoveRelay: Sendable {
         let data = try await again { try await destination.migrationJobData(job.id) }
         guard let now = try? JSONDecoder().decode(MigrationJob.self, from: data), now.state == "done", now.exportId == export.exportId,
               let raw = MoveJSON.member("receipt", of: data), let receipt = try? JSONDecoder().decode(MigrationReceipt.self, from: raw) else {
-            throw problem("verify", "The destination says it is done but sent no receipt, so the source was left as it is.")
+            throw problem("verify", "The destination says it is done but didn't say what it checked, so the source was left as it is.")
         }
         guard receipt.exportId == export.exportId, receipt.manifestSha256 == sha,
               receipt.destination.serverId == identities.destination, identities.destination != identities.source else {
-            throw problem("verify", "The destination's receipt doesn't match this move, so the source was left as it is.")
+            throw problem("verify", "What the destination checked isn't what was sent, so the source was left as it is.")
         }
         do {
             let moved = try await source.postMigrationReceipt(export.exportId, receipt: raw)
             await report(.export(moved))
             if moved.state == "moved" { return MoveOutcome(phase: .moved) }
-            return MoveOutcome(phase: .unarchived(moved.error ?? "The source hasn't archived it yet."))
+            return MoveOutcome(phase: .unarchived(moved.error ?? "The source hasn't archived it yet.", .notAsked))
         } catch let error as CancellationError { throw error
         } catch MoveError.unauthorized {
-            return MoveOutcome(phase: .unarchived(MoveError.unauthorized.localizedDescription), stopsAll: true)
-        } catch APIClient.APIError.http(409, let body) {
-            return MoveOutcome(phase: .unarchived(APIClient.APIError.http(status: 409, body: body).localizedDescription, refused: true))
-        } catch { return MoveOutcome(phase: .unarchived(error.localizedDescription)) }
+            return MoveOutcome(phase: .unarchived(MoveError.unauthorized.localizedDescription, .pairAgain), stopsAll: true)
+        } catch let error as APIClient.APIError {
+            guard case .http(let status, _) = error, (400..<500).contains(status), !Self.isTransient(error) else {
+                return MoveOutcome(phase: .unarchived(error.localizedDescription, .unreachable))
+            }
+            return MoveOutcome(phase: .unarchived(error.localizedDescription, .refusal(error.localizedDescription)))
+        } catch { return MoveOutcome(phase: .unarchived(error.localizedDescription, .unreachable)) }
     }
 
     // MARK: - Cancel
@@ -444,7 +464,7 @@ struct MachineMoveRelay: Sendable {
                     }
                 }
                 await report(.job(job))
-                if job.state == "done" { return MoveOutcome(phase: .unarchived("It finished before it could be cancelled.")) }
+                if job.state == "done" { return MoveOutcome(phase: .unarchived("It finished before it could be cancelled.", .notAsked)) }
                 guard job.state == "cancelled" else {
                     return MoveOutcome(phase: job.state == "running" ? .paused("It is too late to cancel: the destination is already importing it.") : Self.settled(job).phase)
                 }

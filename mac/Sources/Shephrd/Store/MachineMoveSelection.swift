@@ -157,7 +157,7 @@ struct MoveDisk: Equatable, Sendable {
 
     /// What one project, or all of them, takes on the source. Never exact, and said so.
     static func usageWords(_ bytes: Int64, on source: String) -> String {
-        "Uses \(text(max(0, bytes))) on \(source) (estimate, without dependencies and build output)"
+        "Uses about \(text(max(0, bytes))) on \(source) (estimate, without dependencies and build output)"
     }
 
     func totalUsageWords(on source: String) -> String? {

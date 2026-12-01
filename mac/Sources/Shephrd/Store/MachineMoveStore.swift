@@ -32,7 +32,7 @@ struct MoveProject: Identifiable, Equatable, Sendable {
     var scanProblem: String? {
         switch export?.state {
         case "scanning", nil: return nil
-        case "ready": return isReady || phase != .review ? nil : "The source's scan is missing its repo, its size or its checksum."
+        case "ready": return isReady || phase != .review ? nil : "The source's scan is incomplete. Scan it again."
         case "blocked": return "It can't move yet."
         default: return export?.error ?? "The scan didn't finish."
         }
@@ -60,13 +60,13 @@ enum MoveAction: String, Hashable, Sendable {
     static func available(for p: MoveProject) -> [MoveAction] {
         if p.job?.state == "done" {
             switch p.phase {
-            case .moved, .archiving, .queued, .cancelling: return []
+            case .moved, .archiving, .queued, .cancelling, .unarchived(_, .changed): return []
             default: return [.finish]
             }
         }
         switch p.phase {
         case .moved, .archiving, .cancelling, .cancelled: return []
-        case .unarchived: return [.finish]
+        case .unarchived(_, let hold): return hold == .changed ? [] : [.finish]
         case .review: return [.review, .cancel]
         case .queued, .preparing, .sending, .rechecking, .working: return [.pause, .cancel]
         case .paused: return [.resume, .cancel]
@@ -83,6 +83,13 @@ enum MoveAction: String, Hashable, Sendable {
             default: return [.retry, .cancel]
             }
         }
+    }
+
+    /// Finish for the first time, Try again after that. Both ask the source with the same bytes.
+    func label(for p: MoveProject) -> String {
+        guard self == .finish else { return label }
+        if case .unarchived(_, .notAsked) = p.phase { return label }
+        return "Try again"
     }
 
     /// A project short of disk resumes once there is room for it.
@@ -116,6 +123,8 @@ final class MachineMoveStore {
     var sourceId: String?
     var destinationId: String?
     var selection = MoveSelection()
+    /// Two connections that turned out to be one machine: Continue stays off until a side changes.
+    private(set) var sameMachine: Set<String>?
     private(set) var storage: MigrationStorage?
     private(set) var projects: [MoveProject] = []
     /// Reading the two machines, or asking for scans.
@@ -174,9 +183,12 @@ final class MachineMoveStore {
         return nil
     }
 
+    func pick(source id: String) { sourceId = id; error = nil }
+    func pick(destination id: String) { destinationId = id; error = nil }
+
     var canContinue: Bool {
         guard let source, let destination, source.id != destination.id else { return false }
-        return Self.unavailable(source) == nil && Self.unavailable(destination) == nil && !busy
+        return sameMachine != Set([source.id, destination.id]) && Self.unavailable(source) == nil && Self.unavailable(destination) == nil && !busy
     }
 
     /// The running projects, and those waiting their turn.
@@ -229,6 +241,7 @@ final class MachineMoveStore {
             let pair = try makePair()
             let servers = try await MoveIdentities.read(source: pair.source, destination: pair.destination)
             guard servers.source.id != servers.destination.id else {
+                sameMachine = Set([sourceId!, destinationId!])
                 throw MoveProblem("\(sourceName) and \(destinationName) are the same machine (\(servers.source.name)). Pick another one.")
             }
             let found = try await pair.source.migrationInventory()
@@ -276,7 +289,7 @@ final class MachineMoveStore {
         if p.export?.state == "moved" { return .moved }
         if let job = p.job {
             switch job.state {
-            case "done": return .unarchived(p.export?.error ?? "Finish archives it there.", refused: p.export?.state == "failed")
+            case "done": return .unarchived(p.export?.error ?? "", p.export?.state == "failed" ? .changed : .notAsked)
             case "cancelled": return .cancelled
             case "waiting", "running": return .paused("It was left here. Nothing is lost; resume to go on.")
             default: return MachineMoveRelay.settled(job).phase
@@ -452,7 +465,15 @@ final class MachineMoveStore {
 
     private func settle(_ id: String, _ outcome: MoveOutcome) {
         // A cancel asked for meanwhile decides where it ends up.
-        if project(id)?.phase != .cancelling { update(id) { $0.phase = outcome.phase } }
+        if project(id)?.phase != .cancelling {
+            update(id) {
+                $0.phase = outcome.phase
+                // A finished job that couldn't be followed to its end is two live copies, whatever got in the way.
+                if case .paused(let why) = outcome.phase, $0.job?.state == "done" {
+                    $0.phase = .unarchived(why == "Paused." ? "" : why, why == "Paused." ? .notAsked : why == MoveError.unauthorized.localizedDescription ? .pairAgain : .unreachable)
+                }
+            }
+        }
         if outcome.stopsAll, case .paused(let why) = outcome.phase {
             for p in projects where p.phase == .queued { update(p.id) { $0.phase = .paused(why) } }
         } else if outcome.stopsAll {
@@ -634,7 +655,7 @@ final class MachineMoveStore {
 
     /// Demo mode and the off-screen render: shows this and sends nothing.
     func show(stage: Stage, connections: ConnectionStore, source: String?, destination: String?, selection: MoveSelection = MoveSelection(),
-              projects: [MoveProject] = [], storage: MigrationStorage? = nil, error: String? = nil) {
+              projects: [MoveProject] = [], storage: MigrationStorage? = nil, error: String? = nil, sameMachine: Set<String>? = nil) {
         demo = true
         self.connections = connections
         self.stage = stage
@@ -644,5 +665,6 @@ final class MachineMoveStore {
         self.projects = projects
         self.storage = storage
         self.error = error
+        self.sameMachine = sameMachine
     }
 }

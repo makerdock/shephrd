@@ -37,7 +37,8 @@ struct MoveSelectStage: View {
                 Group { if rendering { VStack(spacing: 0) { list } } else { LazyVStack(spacing: 0) { list } } }
                     .moveCard(padding: 0)
             }
-            MoveDiskMeter(disk: MoveDisk(storage: store.storage, exports: []), name: store.destinationName)
+            MoveSpaceCard(disk: MoveDisk(storage: store.storage, exports: []), destination: store.destinationName)
+            Text("Size is measured after you pick projects.").font(Theme.font(12)).foregroundStyle(Theme.text)
             HStack(spacing: 10) {
                 Button("Back") { store.stage = store.projects.allSatisfy { $0.phase == .review } ? .machines : .progress }.buttonStyle(QuietButtonStyle())
                 Spacer()
@@ -95,7 +96,7 @@ private struct MoveSelectRow: View {
                         if row.movedTo != nil { RepoBadge(text: "Moved", icon: "checkmark", tint: Theme.ok) }
                     }
                     if !indented, let repo = row.project.repo { Text("\(repo.owner)/\(repo.repo)").font(Theme.mono(11.5)).foregroundStyle(Theme.text).lineLimit(1) }
-                    Text(counts).font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(1)
+                    if !counts.isEmpty { Text(counts).font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(1) }
                     if let reason = row.reason {
                         Text(reason).font(Theme.font(11.5)).foregroundStyle(row.movedTo == nil ? Theme.warning : Theme.text).fixedSize(horizontal: false, vertical: true)
                     }
@@ -114,8 +115,8 @@ private struct MoveSelectRow: View {
 
     private var counts: String {
         let p = row.project
-        return [MoveWords.count(p.openOrchestrators, "open Session"), MoveWords.count(p.archivedItems, "archived item"),
-                MoveWords.count(p.pendingDecisions, "pending decision")].joined(separator: " · ")
+        return [(p.openOrchestrators, "open Session"), (p.archivedItems, "archived item"), (p.pendingDecisions, "pending decision")]
+            .filter { $0.0 > 0 }.map { MoveWords.count($0.0, $0.1) }.joined(separator: " · ")
     }
 }
 

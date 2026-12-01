@@ -68,8 +68,8 @@ private struct MoveMachinesStage: View {
             Text("Move projects with their Sessions, plans, memory and unpushed work to another machine. Everything goes through this Mac. The source is archived only once the other machine has verified it, and its files stay where they are.")
                 .font(Theme.font(13)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .top, spacing: 14) {
-                column("From", picked: store.sourceId, taken: store.destinationId) { store.sourceId = $0 }
-                column("To", picked: store.destinationId, taken: store.sourceId) { store.destinationId = $0 }
+                column("From", picked: store.sourceId, taken: store.destinationId) { store.pick(source: $0) }
+                column("To", picked: store.destinationId, taken: store.sourceId) { store.pick(destination: $0) }
             }
             if connections.count < 2 {
                 Text("This Mac isn't paired with another server yet. Pair one from the server menu in the sidebar, then come back.")
@@ -126,6 +126,25 @@ struct MoveNote: View {
     var body: some View {
         Label(text, systemImage: "exclamationmark.triangle").font(Theme.font(12)).foregroundStyle(tint)
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+    }
+}
+
+/// The meter under its title, the same on Select, Review and Progress. `source` adds what the projects take there.
+struct MoveSpaceCard: View {
+    var disk: MoveDisk
+    var destination: String
+    var source: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let source, let usage = disk.totalUsageWords(on: source) {
+                Text("Used on \(source)").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text(usage).font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Space on \(destination)").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+            MoveDiskMeter(disk: disk, name: destination)
+        }
+        .moveCard()
     }
 }
 

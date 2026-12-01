@@ -58,10 +58,15 @@ enum MachineMoveFixtures {
 
     static func export(_ id: String, _ name: String, _ repo: RepoIdentity, state: String = "ready", need: Int64 = 6, blockers: [MigrationBlocker] = [],
                        error: String? = nil) -> MigrationExport {
-        let at = Date().timeIntervalSince1970 * 1000 - 240_000
+        // Different figures per project, as real ones have.
+        let n = Int64(id.dropFirst()) ?? 1
+        let at = Date().timeIntervalSince1970 * 1000 - Double(60_000 + n * 70_000)
+        var size = needing(need)
+        size.blobBytes = 38_000_000 + n * n * 41_300_000
+        size.sourceUsageBytes = need * gb + n * 730_000_000
         return MigrationExport(exportId: "exp-\(id)", workspaceId: id, name: name, repo: repo, state: state, blockers: blockers, error: error,
-                               manifestSha256: state == "ready" ? String(repeating: "a", count: 64) : nil, manifestBytes: 2_400_000, blobCount: 37,
-                               estimate: state == "ready" ? needing(need) : nil, receipt: nil, createdAt: at, updatedAt: at)
+                               manifestSha256: state == "ready" ? String(repeating: "a", count: 64) : nil, manifestBytes: 900_000 + n * 1_370_000, blobCount: Int(7 + n * 12),
+                               estimate: state == "ready" ? size : nil, receipt: nil, createdAt: at, updatedAt: at)
     }
 
     static var movedExport: MigrationExport {
@@ -112,7 +117,8 @@ enum MachineMoveFixtures {
             p("w4", "billing-api", .stopped(auth), job: job("w4", "billing-api", repo, state: "blocked", step: "clone", problem: auth)),
             p("w5", "mobile", .stopped(conflict), job: job("w5", "mobile", repo, state: "failed", step: "restore", problem: conflict,
                 assist: MigrationAssist(state: "working", step: "restore", paneId: "w9:p2", attempts: 1, maxAttempts: 2, note: "Reading the stash's conflicts."))),
-            p("w8", "docs-site", .unarchived("This receipt can’t be accepted: this project changed since it was scanned (main has new commits). Nothing was archived here.", refused: true), job: job("w8", "docs-site", repo, state: "done", step: "receipt")),
+            p("w8", "docs-site", .unarchived("This receipt can’t be accepted: this project changed since it was scanned (the branch main has new commits). Nothing was archived here.", .changed), job: job("w8", "docs-site", repo, state: "done", step: "receipt")),
+            p("w10", "search", .unarchived("This receipt can’t be accepted: this project changed since it was scanned (an agent is working (fix-ranking)). Nothing was archived here.", .agentWorking), job: job("w10", "search", repo, state: "done", step: "receipt")),
             p("w9", "infra", .moved, job: job("w9", "infra", repo, state: "done", step: "receipt", renamed: [.init(from: "feature/vpc", to: "migrated/feature/vpc")])),
         ]
     }

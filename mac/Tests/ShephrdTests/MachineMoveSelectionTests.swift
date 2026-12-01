@@ -92,7 +92,7 @@ final class MachineMoveSelectionTests: XCTestCase {
         let d = MoveDisk(storage: F.storage, exports: exports)
         XCTAssertEqual(d.sourceUsage, 10 * F.gb)
         XCTAssertEqual(d.totalUsageWords(on: "This Mac"), "On This Mac they use about 10 GB (estimate, without dependencies and build output).")
-        XCTAssertEqual(MoveDisk.usageWords(9_400_000_000, on: "This Mac"), "Uses 9.4 GB on This Mac (estimate, without dependencies and build output)")
+        XCTAssertEqual(MoveDisk.usageWords(9_400_000_000, on: "This Mac"), "Uses about 9.4 GB on This Mac (estimate, without dependencies and build output)")
         exports[1].repo = F.repo
         XCTAssertEqual(MoveDisk(storage: F.storage, exports: exports).totalUsageWords(on: "This Mac"),
                        "On This Mac they use about 10 GB (estimate, without dependencies and build output; upper bound: some share one repo).")
@@ -101,15 +101,20 @@ final class MachineMoveSelectionTests: XCTestCase {
         XCTAssertEqual(MoveDisk(storage: nil, exports: exports).sourceUsage, .max)
     }
 
-    func testGuidanceOnlyWhenTheSourceSaidNo() {
-        var p = MoveProject(workspaceId: "w", name: "a", export: F.export("w", "a", F.repo), phase: .unarchived("x"))
-        XCTAssertNil(MoveProgressText.guidance(p, source: "S", destination: "D"), "an expired pairing or a lost connection: Finish is enough")
-        p.phase = .unarchived("x", refused: true)
-        XCTAssertNotNil(MoveProgressText.guidance(p, source: "S", destination: "D"), "the landed server refuses with 409 and leaves the export ready")
-        p.phase = .unarchived("x")
-        p.export!.state = "failed"
-        XCTAssertNotNil(MoveProgressText.guidance(p, source: "S", destination: "D"))
-        XCTAssertEqual(MoveAction.available(for: p), [.finish])
+    func testWhatToDoWithTwoLiveCopies() {
+        func p(_ hold: MoveHold) -> MoveProject {
+            MoveProject(workspaceId: "w", name: "a", export: F.export("w", "a", F.repo), job: F.job("w", "a", F.repo, state: "done", step: "receipt"), phase: .unarchived("x", hold))
+        }
+        func does(_ hold: MoveHold) -> [String] { MoveAction.available(for: p(hold)).map { $0.label(for: p(hold)) } }
+        func says(_ hold: MoveHold) -> String? { MoveProgressText.guidance(p(hold), source: "S", destination: "D") }
+        XCTAssertEqual(does(.notAsked), ["Finish"])
+        XCTAssertEqual(does(.unreachable), ["Try again"])
+        XCTAssertEqual(does(.pairAgain), ["Try again"])
+        XCTAssertEqual(does(.agentWorking), ["Try again"])
+        XCTAssertEqual(says(.agentWorking), "Try again once the agent on S is done.")
+        XCTAssertEqual(does(.changed), [], "it would be refused again, and the destination takes a project once")
+        XCTAssertEqual(says(.changed), "Bring the later work from S to D with git, keep using one copy, and archive the one on S by hand.")
+        XCTAssertEqual(MoveProgressText.detail(p(.changed), source: "S", destination: "D"), "This project is now live on both machines, S and D. x")
     }
 
     // MARK: Decoding

@@ -7,18 +7,11 @@ struct MoveReviewStage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("From \(store.sourceName) to \(store.destinationName). \(store.sourceName) stays as it is until \(store.destinationName) has verified a project.")
+            Text("From \(store.sourceName) to \(store.destinationName). \(store.sourceName) stays as it is until \(store.destinationName) has verified a project. Uncommitted work arrives unstaged. Sessions and reminders still on \(store.sourceName) keep running there after the move.")
                 .font(Theme.font(13)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             ForEach(store.reviewing) { p in MoveReviewCard(store: store, project: p) }
             if store.reviewing.isEmpty { Text("Nothing to review.").font(Theme.font(13)).foregroundStyle(Theme.text) }
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Space").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-                if let usage = store.disk.totalUsageWords(on: store.sourceName) {
-                    Text(usage).font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-                }
-                MoveDiskMeter(disk: store.disk, name: store.destinationName)
-            }
-            .moveCard()
+            MoveSpaceCard(disk: store.disk, destination: store.destinationName, source: store.sourceName)
             HStack(spacing: 10) {
                 Button("Back") { store.stage = store.projects.contains { $0.phase != .review } ? .progress : .select }.buttonStyle(QuietButtonStyle())
                 Spacer()
@@ -93,6 +86,6 @@ private struct MoveReviewCard: View {
 
     private func moves(_ e: MigrationExport) -> String {
         let size = e.estimate.map { ", about \(MoveDisk.text(max(0, $0.requiredBytes))) on the other side (estimate)" } ?? ""
-        return "records, \(MoveWords.count(e.blobCount, "file")) and unpushed git work: \(MoveDisk.text(max(0, e.manifestBytes + (e.estimate?.blobBytes ?? 0)))) to send\(size)"
+        return "plans, memory and other records, \(MoveWords.count(e.blobCount, "file")), and the commits, stashes and uncommitted work GitHub doesn't have: \(MoveDisk.text(max(0, e.manifestBytes + (e.estimate?.blobBytes ?? 0)))) to send\(size)"
     }
 }

@@ -75,6 +75,12 @@ final class MachineMoveStoreTests: XCTestCase {
         XCTAssertEqual(s.stage, .machines)
         XCTAssertNotNil(s.error)
         XCTAssertEqual(f.lines, ["src GET server", "dst GET server"])
+        XCTAssertFalse(s.canContinue, "off until a side changes")
+        s.pick(source: ServerConnection.localId)
+        XCTAssertTrue(s.canContinue)
+        XCTAssertNil(s.error)
+        s.pick(source: "a")
+        XCTAssertFalse(s.canContinue)
     }
 
     func testAnExpiredOrUnpairedServerCannotBePicked() {
@@ -196,6 +202,59 @@ final class MachineMoveStoreTests: XCTestCase {
         XCTAssertNotNil(s.error)
         XCTAssertEqual(f.writes, [])
         guard case .paused = s.projects.first?.phase else { return XCTFail("\(s.projects)") }
+    }
+
+    private func refuse(_ f: FakeMove, _ why: String) {
+        f.intercept = { q, _ in
+            q.line.hasSuffix("/receipt") ? FakeMove.Answer(status: 409, body: try! JSONSerialization.data(withJSONObject: ["error": "This receipt can’t be accepted: \(why). Nothing was archived here."])) : nil
+        }
+    }
+
+    private func held(_ s: MachineMoveStore) -> MoveHold? { if case .unarchived(_, let h) = s.projects.first?.phase { return h } else { return nil } }
+
+    func testTryAgainOnceTheAgentIsDonePostsTheSameBytes() async {
+        let f = FakeMove()
+        var bodies: [Data] = []
+        refuse(f, "this project changed since it was scanned (an agent is working (fix-login))")
+        let no = f.intercept!
+        f.intercept = { q, b in if q.line.hasSuffix("/receipt") { bodies.append(b) }; return no(q, b) }
+        let s = store(f)
+        await review(s)
+        s.start()
+        await until("held") { self.held(s) == .agentWorking }
+        f.intercept = nil
+        await s.perform(.finish, on: "w1")
+        await until("moved") { s.projects.first?.phase == .moved }
+        XCTAssertEqual(f.posted, bodies)
+    }
+
+    func testAChangedSourceOffersNoButtonAndSendsNothing() async {
+        let f = FakeMove()
+        refuse(f, "this project changed since it was scanned (the branch main has new commits)")
+        let s = store(f)
+        await review(s)
+        s.start()
+        await until("held") { self.held(s) == .changed }
+        f.seen = []
+        await s.perform(.finish, on: "w1")
+        await s.perform(.scanAgain, on: "w1")
+        XCTAssertEqual(f.writes, [])
+        XCTAssertEqual(held(s), .changed)
+    }
+
+    func testAnUnreachableSourceKeepsSayingBothAreLive() async {
+        let f = FakeMove()
+        f.intercept = { q, _ in q.line.hasSuffix("/receipt") ? FakeMove.Answer(error: URLError(.cannotConnectToHost)) : nil }
+        let s = store(f)
+        await review(s)
+        s.start()
+        await until("held") { self.held(s) == .unreachable }
+        f.intercept = { q, _ in q.host == FakeMove.source ? FakeMove.Answer(error: URLError(.cannotConnectToHost)) : nil }
+        await s.perform(.finish, on: "w1")
+        await until("tried") { s.projects.first?.phase.isActive == false && self.held(s) == .unreachable }
+        f.intercept = nil
+        await s.perform(.finish, on: "w1")
+        await until("moved") { s.projects.first?.phase == .moved }
     }
 
     func testADoneJobComesBackAsNotArchivedWithFinish() async {

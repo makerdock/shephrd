@@ -16,7 +16,7 @@ struct MoveProgressStage: View {
                 Text("This move was started earlier. Nothing is sent until you resume it.").font(Theme.font(12)).foregroundStyle(Theme.text)
             }
             ForEach(store.projects) { p in MoveProgressCard(store: store, project: p) }
-            if store.isUnfinished { MoveDiskMeter(disk: store.disk, name: store.destinationName).moveCard() }
+            if store.isUnfinished { MoveSpaceCard(disk: store.disk, destination: store.destinationName) }
             if store.projects.contains(where: { $0.phase == .moved }) { summary }
             HStack(spacing: 10) {
                 Button("Move more projects") { Task { await store.openSource(adding: true) } }.buttonStyle(QuietButtonStyle()).moveEnabled(!store.busy)
@@ -46,7 +46,7 @@ struct MoveProgressStage: View {
                 (Text("\(r.0): ").font(Theme.font(12)) + Text(r.1.from).font(Theme.mono(11.5)) + Text(" already existed there, so it was kept as ").font(Theme.font(12))
                     + Text(r.1.to).font(Theme.mono(11.5))).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             }
-            Text("The files on \(store.sourceName) are still where they were.").font(Theme.font(12)).foregroundStyle(Theme.text)
+            Text("Files, Sessions and reminders on \(store.sourceName) are still there, and what was running still runs.").font(Theme.font(12)).foregroundStyle(Theme.text)
         }
         .moveCard()
     }
@@ -98,7 +98,7 @@ private struct MoveProgressCard: View {
             if !actions.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(actions, id: \.self) { a in
-                        Button(a.label) { Task { await store.perform(a, on: project.id) } }
+                        Button(a.label(for: project)) { Task { await store.perform(a, on: project.id) } }
                             .buttonStyle(QuietButtonStyle(fill: a == .cancel ? .clear : Theme.ink2, foreground: a == .cancel ? Theme.text : Theme.textStrong,
                                                           size: 12, horizontal: 10, vertical: 5))
                             .moveEnabled(MoveAction.isEnabled(a, for: project, storage: store.storage))
@@ -166,7 +166,7 @@ enum MoveProgressText {
         case "restore": return "Restoring unpushed work"
         case "import": return "Importing records"
         case "verify": return "Verifying"
-        case "receipt": return "Writing the receipt"
+        case "receipt": return "Confirming"
         default: return step.isEmpty ? "Working" : step.prefix(1).uppercased() + step.dropFirst()
         }
     }
@@ -190,7 +190,8 @@ enum MoveProgressText {
             guard let i = steps.firstIndex(of: p.job?.step ?? "") else { return nil }
             return "Step \(i + 1) of \(steps.count) on \(destination)"
         case .moved: return "Verified on \(destination). \(source)'s records are archived and its files are untouched."
-        case .unarchived(let why, _): return "\(destination) has verified this project, but it is still live on \(source) too. \(why)"
+        case .unarchived(let why, _):
+            return "This project is now live on both machines, \(source) and \(destination)." + (why.isEmpty ? "" : " \(why)")
         case .paused(let why): return why == "Paused." ? nil : why
         case .stopped(let problem): return problem.message
         case .changed(let why): return why
@@ -199,10 +200,16 @@ enum MoveProgressText {
         }
     }
 
-    /// What to do when the source won't take the receipt: asking again may never work, and two copies are live.
+    /// What to do while both copies are live.
     static func guidance(_ p: MoveProject, source: String, destination: String) -> String? {
-        guard case .unarchived(_, let refused) = p.phase, refused || p.export?.state == "failed" else { return nil }
-        return "If Finish keeps being refused: the copy on \(destination) is complete as of the scan. Bring anything done on \(source) since then over with git. \(source) stays live, so use only one of the two."
+        guard case .unarchived(_, let hold) = p.phase else { return nil }
+        switch hold {
+        case .notAsked: return "Finish archives the copy on \(source)."
+        case .unreachable: return "Try again once this Mac can reach \(source)."
+        case .pairAgain: return "Pair \(source) with this Mac again, then try again."
+        case .agentWorking: return "Try again once the agent on \(source) is done."
+        case .changed: return "Bring the later work from \(source) to \(destination) with git, keep using one copy, and archive the one on \(source) by hand."
+        }
     }
 
     static func assist(_ a: MigrationAssist) -> String {

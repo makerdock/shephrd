@@ -337,7 +337,7 @@ final class MachineMoveRelayTests: XCTestCase {
         let f = FakeMove()
         f.receiptState = "refused"
         let o = await relay(f).run(export: f.export)
-        XCTAssertEqual(o.phase, .unarchived("Records changed here", refused: true))
+        XCTAssertEqual(o.phase, .unarchived("Records changed here", .changed))
         f.receiptState = "moved"
         let again = await relay(f).run(export: f.export)
         XCTAssertEqual(again.phase, .moved)
@@ -350,8 +350,18 @@ final class MachineMoveRelayTests: XCTestCase {
         let f = FakeMove()
         f.intercept = { s, _ in s.line.hasSuffix("/receipt") ? FakeMove.Answer(error: URLError(.cannotConnectToHost)) : nil }
         let o = await relay(f).run(export: f.export)
-        guard case .unarchived(_, let refused) = o.phase else { return XCTFail("\(o)") }
-        XCTAssertFalse(refused)
+        guard case .unarchived(_, .unreachable) = o.phase else { return XCTFail("\(o)") }
+    }
+
+    /// The landed server's own texts (`Exports.receive`, `changes`).
+    func testARefusalIsReadFromTheServersText() {
+        func no(_ why: String) -> MoveHold { .refusal("This receipt can’t be accepted: \(why). Nothing was archived here.") }
+        XCTAssertEqual(no("this project changed since it was scanned (an agent is working (fix-login, docs))"), .agentWorking)
+        XCTAssertEqual(no("this project changed since it was scanned (an agent is working)"), .agentWorking)
+        XCTAssertEqual(no("this project changed since it was scanned (an artifact or upload file changed; an agent is working)"), .changed)
+        XCTAssertEqual(no("this project changed since it was scanned (its folder is gone)"), .changed)
+        XCTAssertEqual(no("The project changed since it was scanned. Scan it again."), .changed)
+        XCTAssertEqual(no("the records there are not what was sent"), .changed)
     }
 
     func testAServerThatChangedBeforeTheReceiptStopsIt() async {
