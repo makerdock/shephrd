@@ -218,6 +218,18 @@ Moving Workspaces to another machine (docs/plans/workspace-migration.md). Nothin
 | `machine-move/manifest.ts` | `readManifest` (strict: version, table and column allowlists, sizes, safe relative paths), `canonical`, `manifestHash`. |
 | `machine-move/records.ts` | `exportRecords` (full tables in one read snapshot, redacted, machine paths as `{{shephrd:root}}`, no resume ids) and `importRecords` (one transaction with `migration_imports`; a replay writes nothing; reminders arrive paused). |
 | `machine-move/inventory.ts` | `inventory`: every Workspace with records, open or archived, with its repo, counts, exclusions and blockers. |
+| `machine-move/git.ts` | How a move runs git (no user config, hooks, prompts or optional locks), `MoveProblem` (a job's problem as an error), and what a repository holds: `worktreesOf`, `branchesOf`, `stashesOf`. |
+| `machine-move/git-capture.ts` | `captureGit`: blockers, exclusions, snapshots and one bundle of what GitHub lacks, built in a scratch repository that borrows the source's objects (the source's index, refs and objects are never written). `snapshotTree`, `sourceState` / `changedSince` (is it still what was scanned). |
+| `machine-move/git-restore.ts` | `restoreGit`: bundle, branches, stashes, worktrees, never overwriting; a `RestoreJournal` says which are the job's own. `verifyGit`, `worktreePath` (where a source's worktree may land). |
+| `machine-move/disk.ts` | `readStorage`, `estimateOf`, `neededFor(step)`. |
+| `machine-move/exports.ts` | `Exports`, the source's half: scan, stage once, serve chunks, `recheck`, `receive` a receipt, archive. Table `migration_exports`, staging under `<dataDir>/migration/exports/`. |
+| `machine-move/jobs.ts` | `Jobs`, the destination's half: durable jobs (`migration_jobs`, staging under `<dataDir>/migration/jobs/`), uploads, the steps, pause/cancel/retry, the agent fallback. |
+| `machine-move/verify.ts` | `verify`: the one check that a project has arrived; `blobPath` (where a file goes). |
+| `machine-move/checkout.ts` | `checkoutOf`: the repo's checkout here, reused and fetched, or cloned with this machine's `gh`. |
+| `machine-move/handoff.ts` | `handoffText` on export; `startWithHandoff`, called by `workspace-agent/archive.ts` `reopenSession`, sends a stored handoff once. Table `migration_handoffs`, written in the import's transaction. |
+| `machine-move/assist.ts` | The agent fallback's launch: Claude Code `--restricted`, `dontAsk`, a list of local git commands, no MCP. |
+| `machine-move/host.ts` | The running server as `ExportHost` and `JobHost`; tests build their own (`test-fixtures.ts`). |
+| `machine-move/routes.ts` | `migrationRoutes` (pure over its services) and `migrationRouter(fleet)`, mounted in `http/routes.ts` after the JSON parser and redaction. |
 
 ## Load guard (system/)
 
