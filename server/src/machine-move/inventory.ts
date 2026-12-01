@@ -31,6 +31,9 @@ function storedWorkspaces(): Map<string, string | null> {
   return out;
 }
 
+/** The folder of a Workspace that isn't open: where its agent last ran. Undefined when nothing here knows the Workspace. */
+export const storedRoot = (workspaceId: string): string | null | undefined => storedWorkspaces().get(workspaceId);
+
 export async function repoOf(root: string | null): Promise<RepoIdentity | null> {
   if (!root || !fs.existsSync(root)) return null;
   const remote = await git(root, ['remote', 'get-url', 'origin']);

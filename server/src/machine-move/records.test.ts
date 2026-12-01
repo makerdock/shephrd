@@ -45,7 +45,7 @@ function fixture(ws: string) {
 
 function manifest(ws: string, over: Partial<MigrationManifest> = {}): MigrationManifest {
   const out = exportRecords(ws, here, [{ orchestratorId: `${ws}:tLive`, name: 'Live', agentKind: 'claude', cwd: here.root!, branch: 'main', isWorktree: false, requestId: null, kind: null }]);
-  return { format: 'shephrd-migration', version: 1, exportId: randomBytes(16).toString('hex'), createdAt: 1, source: { serverId: 's', name: 'Old Mac' }, repo: { key: 'github.com/a/app', owner: 'a', repo: 'app' }, workspace: { id: ws, name: 'app', archived: false }, playbookOverride: '## Rules\n- one', blobs: [], ...out, ...over };
+  return { format: 'shephrd-migration', version: 1, exportId: randomBytes(16).toString('hex'), createdAt: 1, source: { serverId: 's', name: 'Old Mac' }, repo: { key: 'github.com/a/app', owner: 'a', repo: 'app' }, workspace: { id: ws, name: 'app', archived: false }, playbookOverride: '## Rules\n- one', blobs: [], git: { branches: [{ name: 'main', head: 'a'.repeat(40), pushed: true }], worktrees: [{ path: '{{shephrd:root}}', branch: 'main', head: 'a'.repeat(40), snapshot: null, tree: null }], stashes: [], bundleSha256: null }, handoffs: [], ...out, ...over };
 }
 
 const count = (t: string, ws: string) => Number((db.prepare(`SELECT count(*) AS n FROM ${t} WHERE workspace_id = ?`).get(ws) as { n: number }).n);
@@ -100,6 +100,20 @@ test('importing twice writes nothing the second time; other contents under the s
   assert.equal(importRecords(m, manifestHash(m), target).replayed, true);
   assert.equal(count('requests', 'wdst3'), 70);
   assert.throws(() => importRecords(m, 'other', target), /different contents/);
+  // Opened again under another Workspace id: the stored result stands.
+  assert.equal(importRecords(m, manifestHash(m), { ...target, workspaceId: 'wdst3b' }).workspaceId, 'wdst3');
+  assert.throws(() => importRecords({ ...m, exportId: 'e'.repeat(32) }, 'h', target), /already moved here/);
+});
+
+test('secrets are redacted again on import, whatever the manifest says', () => {
+  fixture('wsrc6');
+  const token = `ghp_${'a1B2'.repeat(9)}`;
+  const m = manifest('wsrc6', { playbookOverride: `Use ${token}` });
+  m.records.find((r) => r.table === 'requests')!.rows[0]!.json = JSON.stringify({ id: 'req_x', text: `with ${token}`, sessions: [] });
+  let playbook = '';
+  importRecords(m, manifestHash(m), { workspaceId: 'wdst6', places: there, addPlaybook: (t) => { playbook = t; return true; } });
+  assert.ok(!playbook.includes(token) && playbook.includes('[redacted]'));
+  for (const r of db.prepare(`SELECT json FROM requests WHERE workspace_id = 'wdst6'`).all() as { json: string }[]) assert.ok(!r.json.includes(token));
 });
 
 test('a failure part way leaves no half import', () => {
@@ -129,6 +143,12 @@ test('a manifest this server cannot read is refused before anything is written',
   for (const p of ['../x', '/etc/passwd', 'a/../b', 'a//b', 'a\\b', '', 'a/.git/hooks/x', 'a/\0']) {
     refuse({ blobs: [{ sha256: 'a'.repeat(64), bytes: 1, kind: 'upload', path: p }] }, /file entry/);
   }
+  refuse({ extra: 1 }, /unknown or missing parts/);
+  refuse({ git: undefined }, /git state/);
+  refuse({ git: { ...ok.git, branches: [{ name: '--upload-pack=x', head: 'a'.repeat(40), pushed: true }] } }, /branch/);
+  refuse({ git: { ...ok.git, worktrees: [...ok.git.worktrees, { ...ok.git.worktrees[0]!, path: '{{shephrd:home}}/../x' }] } }, /bad path/);
+  refuse({ git: { ...ok.git, bundleSha256: 'b'.repeat(64) } }, /bundle/);
+  refuse({ handoffs: [{ closedSessionId: 'cs_unknown', text: 'x' }] }, /handoff/);
   const blob = (p: string) => ({ sha256: 'a'.repeat(64), bytes: 1, kind: 'upload', path: p });
   refuse({ blobs: [blob('a/B.png'), blob('a/b.png')] }, /share a path/);
 });

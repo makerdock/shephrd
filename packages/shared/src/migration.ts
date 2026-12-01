@@ -78,6 +78,32 @@ export interface MigrationManifest {
   playbookOverride: string | null;
   blobs: MigrationBlob[];
   exclusions: MigrationExclusion[];
+  git: MigrationGit;
+  handoffs: MigrationHandoff[];
+}
+
+/**
+ * The source's git state. The bundle carries objects only: this is the list of what must exist on the destination. A
+ * place-templated path starts with `{{shephrd:root}}`, `{{shephrd:worktrees}}` or `{{shephrd:home}}`.
+ */
+export interface MigrationGit {
+  /** Every local branch. `pushed`: GitHub had that commit at the scan. */
+  branches: { name: string; head: string; pushed: boolean }[];
+  /**
+   * The checkout first, then its worktrees. `path` is null when it is under no known place; `branch` is null when
+   * detached. `snapshot` (a commit on `head`) and `tree` hold its uncommitted work, both null when it has none.
+   */
+  worktrees: { path: string | null; branch: string | null; head: string; snapshot: string | null; tree: string | null }[];
+  /** Newest first, as `git stash list`. */
+  stashes: { position: number; commit: string; message: string }[];
+  /** The `git-bundle` blob, or null when GitHub has everything. */
+  bundleSha256: string | null;
+}
+
+/** What a Session that was open is told when it is reopened on the destination. Keyed by its export-local closed id. */
+export interface MigrationHandoff {
+  closedSessionId: string;
+  text: string;
 }
 
 export interface MigrationInventoryProject {
@@ -124,16 +150,19 @@ export interface MigrationImportResult {
 //   GET    /migration/exports            /exports/:id     → MigrationExport[] / MigrationExport
 //   GET    /migration/exports/:id/manifest?offset=       → raw chunk
 //   GET    /migration/exports/:id/blobs/:sha256?offset=  → raw chunk
+//                                                          416 past the end; 409 when the file changed since the scan
+//   POST   /migration/exports/:id/recheck                → MigrationExport: `failed` when the project changed since the scan
 //   POST   /migration/exports/:id/receipt                → MigrationReceipt in, MigrationExport (state `moved`) out
 //   DELETE /migration/exports/:id                        → drops its staging files only; 409 once `moved`
 // Destination:
 //   POST   /migration/jobs  MigrationJobRequest          → 202 MigrationJob; the same export is the same job
 //   GET    /migration/jobs               /jobs/:id        → MigrationJob[] / MigrationJob
-//   PUT    /migration/jobs/:id/manifest?offset=          → MigrationUpload; 409 with the stored length on a wrong offset
+//   PUT    /migration/jobs/:id/manifest?offset=          → MigrationUpload; 409 MigrationUploadRefused on a wrong offset,
+//                                                          422 with problem `checksum` (dropped; send it from 0)
 //   PUT    /migration/jobs/:id/blobs/:sha256?offset=     → MigrationUpload
-//   POST   /migration/jobs/:id/{start,retry,pause,cancel} → MigrationJob
+//   POST   /migration/jobs/:id/{start,retry,pause,cancel} → MigrationJob; cancel is 409 once imported
 //   POST   /migration/jobs/:id/assist                    → MigrationJob; 409 unless a step failed
-// Both push SSE `migration` {jobs, exports} when something changes.
+// Nothing is pushed: a client polls the two lists. A chunk's content type is anything but JSON.
 
 export interface MigrationStorage {
   path: string;
@@ -197,6 +226,12 @@ export interface MigrationUpload {
   complete: boolean;
 }
 
+/** The 409 of either upload route (and the 422 of a bad checksum): what is stored, so the sender resumes there. */
+export interface MigrationUploadRefused extends MigrationUpload {
+  error: string;
+  problem?: MigrationProblem;
+}
+
 export type MigrationStep = 'preflight' | 'transfer' | 'clone' | 'restore' | 'import' | 'verify' | 'receipt';
 
 /** `waiting`: for the Mac to send bytes. `paused`: by the user, or short of disk. `blocked`: needs the user. */
@@ -255,7 +290,10 @@ export interface MigrationReceipt {
   /** Rows in place per table, kept memories included. */
   counts: Partial<Record<MigrationTable, number>>;
   blobs: number;
-  /** Branch → commit, as found in the destination checkout. */
+  /**
+   * The source's branch → commit, as found in the destination checkout (under its name or its rename). Also
+   * `stash@{n}` → the stash commit, and `wip@{n}` → the snapshot tree of the manifest's nth worktree.
+   */
   heads: Record<string, string>;
   verifiedAt: number;
 }

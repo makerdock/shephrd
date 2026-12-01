@@ -15,6 +15,14 @@ import { COLUMNS, readManifest } from './manifest.ts';
 db.exec(`CREATE TABLE IF NOT EXISTS migration_imports (
   export_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, source TEXT NOT NULL, manifest TEXT NOT NULL, result TEXT NOT NULL, at INTEGER NOT NULL
 )`);
+try {
+  db.exec(`ALTER TABLE migration_imports ADD COLUMN source_workspace TEXT`);
+} catch {
+  // Already there.
+}
+db.exec(`CREATE TABLE IF NOT EXISTS migration_handoffs (
+  closed_id TEXT PRIMARY KEY, export_id TEXT NOT NULL, text TEXT NOT NULL, delivered_at INTEGER
+)`);
 
 type Row = Record<string, unknown>;
 const has = (table: string) => !!db.prepare(`SELECT 1 FROM sqlite_master WHERE name = ?`).get(table);
@@ -29,12 +37,12 @@ export interface Places {
 const PLACE = /\{\{shephrd:(root|worktrees|home)\}\}/g;
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-function placesOut(places: Places): (s: string) => string {
+export function placesOut(places: Places): (s: string) => string {
   const known = (['root', 'worktrees', 'home'] as const).filter((k) => places[k]).sort((a, b) => places[b]!.length - places[a]!.length);
   const rules = known.map((k) => [new RegExp(`${escapeRe(places[k]!)}(?![\\w.-])`, 'g'), `{{shephrd:${k}}}`] as const);
   return (s) => rules.reduce((t, [re, to]) => t.replace(re, () => to), s);
 }
-const placesIn = (places: Places) => (s: string) => s.replace(PLACE, (_m, k: keyof Places) => places[k] ?? places.home);
+export const placesIn = (places: Places) => (s: string) => s.replace(PLACE, (_m, k: keyof Places) => places[k] ?? places.home);
 
 function deepText<T>(v: T, fn: (s: string) => string): T {
   if (typeof v === 'string') return fn(v) as T;
@@ -169,22 +177,71 @@ export interface ImportTarget {
   places: Places;
   /** Writes the Workspace's playbook override when it has none; false when one was already there. */
   addPlaybook: (text: string) => boolean;
+  /** Edits a closed Session as it lands (its branch may have another name here). Its ids and paths are this machine's. */
+  closed?: (doc: Row) => void;
+  /** Added to a handoff's end, by its closed Session as it lands: where its uncommitted work was kept. */
+  handoffNote?: (doc: Row) => string;
 }
+
+/** Another export of the same source Workspace was imported here: a second one would bring every record twice. */
+export function importedEarlier(source: string, sourceWorkspace: string, exportId: string): boolean {
+  return !!db.prepare(`SELECT 1 FROM migration_imports WHERE source = ? AND source_workspace = ? AND export_id != ?`).get(source, sourceWorkspace, exportId);
+}
+
+/** What an import of this export wrote, and the manifest it came from; null when it hasn't landed. */
+export function importOf(exportId: string): { workspaceId: string; manifest: string; result: MigrationImportResult } | null {
+  const row = db.prepare(`SELECT workspace_id, manifest, result FROM migration_imports WHERE export_id = ?`).get(exportId) as { workspace_id: string; manifest: string; result: string } | undefined;
+  return row ? { workspaceId: row.workspace_id, manifest: row.manifest, result: JSON.parse(row.result) as MigrationImportResult } : null;
+}
+
+/** The ids and places of `m` on this machine, over any value. */
+export function mover(m: MigrationManifest, target: Pick<ImportTarget, 'workspaceId' | 'places'>): <T>(v: T) => T {
+  const map = idLookup(m.exportId, m.workspace.id, target.workspaceId, Object.values(m.ids).flat());
+  const back = placesIn(target.places);
+  // A short Workspace id is left alone in prose (ids.ts), but in the path of a file that moved it is never just a word.
+  const dirs = (['uploads', 'artifacts'] as const).map((d) => [`/${d}/${m.workspace.id}/`, `/${d}/${target.workspaceId.replace(/[^A-Za-z0-9_-]/g, '_')}/`] as const);
+  const text = (s: string) => dirs.reduce((t, [from, to]) => t.replaceAll(from, to), back(s));
+  // Redacted again here: the manifest is another machine's word for it.
+  return (v) => deepText(mapDeep(redactDeep(v), map), text);
+}
+
+/** Every row of `m` with an id of its own, as table, column and the id it has here. */
+export function* mappedIds(m: MigrationManifest, target: Pick<ImportTarget, 'workspaceId' | 'places'>): Generator<{ table: MigrationTable; where: Record<string, string | number> }> {
+  const move = mover(m, target);
+  for (const { table, rows } of m.records) {
+    const keys = table === 'plans' || table === 'list_items' ? ['orchestrator_id'] : table === 'artifact_actions' ? ['id', 'version'] : table === 'memory' || table === 'feed' ? [] : ['id'];
+    if (!keys.length) continue;
+    for (const raw of rows) {
+      const row = throughRow(raw, move);
+      yield { table, where: Object.fromEntries(keys.map((k) => [k, row[k] as string | number])) };
+    }
+  }
+}
+
+export function rowExists(table: MigrationTable, where: Record<string, string | number>): boolean {
+  const cols = Object.keys(where);
+  if (!has(table)) return false;
+  return !!db.prepare(`SELECT 1 FROM ${table} WHERE ${cols.map((c) => `${c} = ?`).join(' AND ')}`).get(...Object.values(where));
+}
+
+export const handoffStored = (closedId: string) => !!db.prepare(`SELECT 1 FROM migration_handoffs WHERE closed_id = ?`).get(closedId);
 
 export function importRecords(input: unknown, hash: string, target: ImportTarget, now = Date.now()): MigrationImportResult {
   const m = readManifest(input);
   db.exec('BEGIN IMMEDIATE');
   try {
-    const prior = db.prepare(`SELECT workspace_id, manifest, result FROM migration_imports WHERE export_id = ?`).get(m.exportId) as { workspace_id: string; manifest: string; result: string } | undefined;
+    const prior = importOf(m.exportId);
     if (prior) {
-      if (prior.manifest !== hash || prior.workspace_id !== target.workspaceId) throw new Error('This export was already imported with different contents.');
+      // The Workspace it landed in stands, even when the checkout is open under another id now.
+      if (prior.manifest !== hash) throw new Error('This export was already imported with different contents.');
       db.exec('COMMIT');
-      return { ...(JSON.parse(prior.result) as MigrationImportResult), replayed: true };
+      return { ...prior.result, replayed: true };
     }
+    if (importedEarlier(m.source.serverId, m.workspace.id, m.exportId)) throw new Error('This project was already moved here in another export.');
     const result = write(m, target);
     // After every row: a file write can't be rolled back, and a retry after a failed commit finds the override already there.
-    if (m.playbookOverride) result.playbookKept = !target.addPlaybook(m.playbookOverride);
-    db.prepare(`INSERT INTO migration_imports (export_id, workspace_id, source, manifest, result, at) VALUES (?, ?, ?, ?, ?, ?)`).run(m.exportId, target.workspaceId, m.source.serverId, hash, JSON.stringify(result), now);
+    if (m.playbookOverride) result.playbookKept = !target.addPlaybook(redactDeep(m.playbookOverride));
+    db.prepare(`INSERT INTO migration_imports (export_id, workspace_id, source, source_workspace, manifest, result, at) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(m.exportId, target.workspaceId, m.source.serverId, m.workspace.id, hash, JSON.stringify(result), now);
     db.exec('COMMIT');
     return result;
   } catch (err) {
@@ -194,10 +251,8 @@ export function importRecords(input: unknown, hash: string, target: ImportTarget
 }
 
 function write(m: MigrationManifest, target: ImportTarget): MigrationImportResult {
-  const ids = Object.values(m.ids).flat();
-  const map = idLookup(m.exportId, m.workspace.id, target.workspaceId, ids);
-  const back = placesIn(target.places);
-  const move = <T>(v: T): T => deepText(mapDeep(v, map), back);
+  const move = mover(m, target);
+  const closed = new Map<string, Row>();
   const result: MigrationImportResult = { exportId: m.exportId, workspaceId: target.workspaceId, replayed: false, inserted: {}, memoriesKept: 0, playbookKept: false };
   for (const { table, rows } of m.records) {
     if (table === 'memory') {
@@ -210,10 +265,22 @@ function write(m: MigrationManifest, target: ImportTarget): MigrationImportResul
     const cols = COLUMNS[table].filter((c) => rows.some((r) => r[c] !== undefined));
     const insert = db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`);
     for (const raw of rows) {
-      const row = settle(table, throughRow(raw, move), target.workspaceId);
+      let row = settle(table, throughRow(raw, move), target.workspaceId);
+      if (table === 'closed_sessions') {
+        row = editJson(row, (d) => {
+          target.closed?.(d);
+          closed.set(String(row.id), d);
+        });
+      }
       insert.run(...cols.map((c) => (row[c] ?? null) as string | number | null));
     }
     result.inserted[table] = rows.length;
+  }
+  // With the rows or not at all: a replay writes nothing, so a handoff left for later would never come.
+  for (const h of m.handoffs) {
+    const id = move(h.closedSessionId);
+    const doc = closed.get(id);
+    db.prepare(`INSERT INTO migration_handoffs (closed_id, export_id, text) VALUES (?, ?, ?)`).run(id, m.exportId, move(h.text) + (doc ? (target.handoffNote?.(doc) ?? '') : ''));
   }
   return result;
 }
