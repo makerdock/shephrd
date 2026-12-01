@@ -22,6 +22,7 @@ struct TabStripView: View {
                             }
                             .contextMenu {
                                 OpenInSideChatMenuItem(paneId: o.leadPaneId)
+                                SessionMigrationMenu(orchestrator: o)
                                 Divider()
                                 Button("Close Tab") { store.requestClose(o.id) }
                             }

@@ -278,6 +278,9 @@ struct SettingsView: View {
     @AppStorage(MacNotifications.mutedKey) private var notificationsMuted = false
     /// `GET /api/settings`: nil until it loads (or on a server without the route — then the pickers stay hidden).
     @State private var harness: HarnessSettings?
+    @State private var savingHarness = false
+    @State private var harnessError: String?
+    @State private var migrationJobs: [SessionMigrationJob] = []
 
     var body: some View {
         TabView {
@@ -294,7 +297,7 @@ struct SettingsView: View {
                     .help("A notification for each new Needs-you card: a decision, an answer, a PR or plan ready, a blocked Session.")
 
                 if let harness {
-                    Picker("New agents run on", selection: Binding(
+                    Picker("Primary agent", selection: Binding(
                         get: { harness.orchestrator },
                         set: { kind in saveHarness { $0.orchestrator = kind } }
                     )) {
@@ -306,14 +309,32 @@ struct SettingsView: View {
                     )) {
                         ForEach(TabAgentKind.allCases, id: \.self) { k in Text(k.displayName).tag(k) }
                     }
-                    Text("The harness a new agent starts on when nobody picks one — Workspace agent tabs, Projects, Sessions and idea agents on the first, Workers on the second. Cloud Sessions and the Workspace agent's own chat always run Claude Code.")
+                    Text("The primary agent runs new sessions and Workspace chats. Changing it migrates open local Claude, Codex and Devin sessions when idle, preserving context and worktrees. Workers keep their own setting. Cloud sessions currently use Claude.")
                         .font(.caption).foregroundStyle(.secondary)
+                    if let harnessError { Text(harnessError).font(.caption).foregroundStyle(.red) }
+                    let pending = migrationJobs.filter { $0.state == "queued" || $0.state == "migrating" }.count
+                    if pending > 0 {
+                        Text("\(pending) session migration(s) pending. Active turns, approvals and high Mac load finish first.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(migrationJobs.filter { $0.state == "failed" }, id: \.orchestratorId) { job in
+                        Text("\(store.orchestrator(job.orchestratorId)?.displayName ?? job.orchestratorId): \(job.error ?? "Migration failed") — retry from the session's Migrate menu.")
+                            .font(.caption).foregroundStyle(.red)
+                    }
                 }
             }
+            .disabled(savingHarness)
             .padding(20)
             .frame(width: 420)
             // In --demo `api` is still the live localhost client: leave the pickers out rather than touch a real server.
-            .task(id: store.serverId) { harness = store.demo ? nil : try? await store.api.harnessSettings() }
+            .task(id: store.serverId) {
+                harness = store.demo ? nil : try? await store.api.harnessSettings()
+                guard !store.demo else { return }
+                while !Task.isCancelled {
+                    migrationJobs = (try? await store.api.send([SessionMigrationJob].self, "GET", "session-migrations")) ?? []
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                }
+            }
             .tabItem { Label("General", systemImage: "gearshape") }
 
             PhoneAccessView()
@@ -337,8 +358,13 @@ struct SettingsView: View {
     private func saveHarness(_ edit: (inout HarnessSettings) -> Void) {
         guard var next = harness else { return }
         edit(&next)
-        harness = next
-        Task { if let saved = try? await store.api.setHarnessSettings(next) { harness = saved } }
+        savingHarness = true
+        harnessError = nil
+        Task {
+            defer { savingHarness = false }
+            do { harness = try await store.api.setHarnessSettings(next) }
+            catch { harnessError = error.localizedDescription }
+        }
     }
 }
 

@@ -10,6 +10,9 @@ import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { OrchestratorModelError, orchestratorModelStatus, parseOrchestratorModel, updateOrchestratorModel } from './model.ts';
 import { orchestratorHarnessStatus, parseOrchestratorHarness, updateOrchestratorHarness } from './orchestrator-harness.ts';
+import { onHarnessSettingsChange, readHarnessSettings, writeHarnessSettings } from '../settings.ts';
+import { MigrationQueue } from './migration-queue.ts';
+import { migrationHarness, migrationsFor } from './migration.ts';
 import { setAgentApprover } from '../composio/routes.ts';
 import { composio } from '../composio/service.ts';
 import { Attention, MergeError, prInfo } from './attention.ts';
@@ -63,6 +66,23 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const r = express.Router();
   const emit = (ev: ServerEvent) => fleet.emit('event', ev);
   const agents = new WorkspaceAgents(fleet, emit);
+  const migrations = new MigrationQueue(fleet);
+  onHarnessSettingsChange((next, previous, source) => {
+    if (next.orchestrator === previous.orchestrator) return;
+    if (source === 'primary' && next.orchestrator !== 'opencode') updateOrchestratorHarness({ driver: 'acpx', harness: next.orchestrator, model: null });
+    for (const a of agents.all()) a.reconfigure();
+    if (migrationHarness(next.orchestrator)) migrations.applyPrimary(next.orchestrator);
+  });
+  r.get('/session-migrations', (_req, res) => res.json(migrations.list()));
+  r.get('/sessions/:id/migrations', (req, res) => res.json(migrationsFor(String(req.params.id))));
+  r.post('/sessions/:id/migrate', (req, res) => {
+    const o = fleet.orchestrators().find((o) => o.id === req.params.id);
+    if (!o) return void res.status(404).json({ error: 'Session not found' });
+    if (!migrationHarness(req.body?.harness)) return void res.status(400).json({ error: 'harness must be claude, codex, or devin' });
+    if (o.session?.cloud || !migrationHarness(o.agents[0]?.kind)) return void res.status(409).json({ error: 'Migration currently supports local Claude, Codex, and Devin sessions.' });
+    try { res.status(202).json(migrations.enqueue(o.id, req.body.harness)); }
+    catch (err) { res.status(409).json({ error: (err as Error).message }); }
+  });
   fleet.workspaceAgentState = (id) => agents.state(id);
   fleet.startWorkspaceAgent = (id) => agents.get(id).send(KICKOFF);
   fleet.sendToWorkspaceAgent = (id, text) => agents.get(id).send(text);
@@ -89,7 +109,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     try {
       const status = updateOrchestratorModel(patch);
       // An empty patch writes nothing; don't restart the agents for it.
-      if (patch.baseUrl !== undefined || patch.model !== undefined || patch.token !== undefined) for (const a of agents.all()) a.stop();
+      if (patch.baseUrl !== undefined || patch.model !== undefined || patch.token !== undefined) for (const a of agents.all()) a.reconfigure();
       res.json(status);
     } catch (err) {
       res.status(err instanceof OrchestratorModelError ? 409 : 500).json({ error: (err as Error).message });
@@ -106,10 +126,13 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
    */
   r.put('/orchestrator/harness', (req, res) => {
     const patch = parseOrchestratorHarness(req.body);
-    if (!patch) return void res.status(400).json({ error: 'expected {driver?: "sdk"|"acpx"|null, harness?: "claude"|"codex"|null, model?: string|null}' });
+    if (!patch) return void res.status(400).json({ error: 'expected {driver?: "sdk"|"acpx"|null, harness?: "claude"|"codex"|"devin"|null, model?: string|null}' });
     try {
       const status = updateOrchestratorHarness(patch);
-      if (patch.driver !== undefined || patch.harness !== undefined || patch.model !== undefined) for (const a of agents.all()) a.stop();
+      if (patch.driver !== undefined || patch.harness !== undefined) {
+        writeHarnessSettings({ ...readHarnessSettings(), orchestrator: status.driver === 'sdk' ? 'claude' : status.harness }, 'orchestrator');
+      }
+      if (patch.driver !== undefined || patch.harness !== undefined || patch.model !== undefined) for (const a of agents.all()) a.reconfigure();
       res.json(status);
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
