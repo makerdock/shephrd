@@ -69,7 +69,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const migrations = new MigrationQueue(fleet);
   onHarnessSettingsChange((next, previous, source) => {
     if (next.orchestrator === previous.orchestrator) return;
-    if (source === 'primary' && next.orchestrator !== 'opencode') updateOrchestratorHarness({ driver: 'acpx', harness: next.orchestrator, model: null });
+    if (source === 'primary' && next.orchestrator !== 'opencode') updateOrchestratorHarness({ driver: next.orchestrator === 'claude' ? 'sdk' : 'acpx', harness: next.orchestrator, model: null });
     for (const a of agents.all()) a.reconfigure();
     if (migrationHarness(next.orchestrator)) migrations.applyPrimary(next.orchestrator);
   });
@@ -130,7 +130,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     try {
       const status = updateOrchestratorHarness(patch);
       if (patch.driver !== undefined || patch.harness !== undefined) {
-        writeHarnessSettings({ ...readHarnessSettings(), orchestrator: status.driver === 'sdk' ? 'claude' : status.harness }, 'orchestrator');
+        writeHarnessSettings({ ...readHarnessSettings(), orchestrator: status.harness }, 'orchestrator');
       }
       if (patch.driver !== undefined || patch.harness !== undefined || patch.model !== undefined) for (const a of agents.all()) a.reconfigure();
       res.json(status);

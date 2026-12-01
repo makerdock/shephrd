@@ -8,18 +8,18 @@ import { onHarnessSettingsChange, parseHarnessSettings, readHarnessSettings, wri
 import { targetEnv } from './pa/acpx.ts';
 import { launchArgs } from './hierarchy/harness.ts';
 
-test('primary defaults to Codex and notifies running consumers after persisting', () => {
+test('primary defaults to Claude and notifies running consumers after persisting', () => {
   const previousDir = config.dataDir;
   config.dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-primary-'));
   let observed = false;
   const unsubscribe = onHarnessSettingsChange((next, previous) => {
-    assert.equal(previous.orchestrator, 'codex');
+    assert.equal(previous.orchestrator, 'claude');
     assert.deepEqual(next, readHarnessSettings());
     assert.equal(next.orchestrator, 'devin');
     observed = true;
   });
   try {
-    assert.deepEqual(readHarnessSettings(), { orchestrator: 'codex', worker: 'codex' });
+    assert.deepEqual(readHarnessSettings(), { orchestrator: 'claude', worker: 'claude' });
     writeHarnessSettings({ orchestrator: 'devin', worker: 'codex' });
     assert.equal(observed, true);
   } finally { unsubscribe(); config.dataDir = previousDir; }

@@ -16,7 +16,7 @@ struct OrchestratorSettingsView: View {
     /// Set when the token field was touched this load: distinguishes "keep" from "unchanged because empty".
     @State private var tokenEdited = false
     @State private var harnessStatus: OrchestratorHarnessStatus?
-    @State private var driver = DriverChoice.acpxCodex
+    @State private var driver = DriverChoice.sdk
     @State private var harnessModel = ""
     @State private var error: String?
     @State private var busy = false
@@ -78,17 +78,16 @@ struct OrchestratorSettingsView: View {
         }
     }
 
-    /// The three driver combinations the server supports (`GET`/`PUT /api/orchestrator/harness`,
-    /// docs/plans/orchestrator-harness.md): the embedded Claude Agent SDK at full fidelity, or acpx driving the
-    /// Claude Code or Codex CLI — for a third-party endpoint the SDK's Anthropic-shaped pipe degrades, or GPT.
+    /// The harnesses the server supports, each on its one driver (`GET`/`PUT /api/orchestrator/harness`,
+    /// docs/plans/orchestrator-harness.md): Claude on the embedded Agent SDK at full fidelity, or acpx
+    /// driving the Codex or Devin CLI. Claude never runs through acpx.
     enum DriverChoice: String, CaseIterable, Identifiable {
-        case sdk, acpxClaude, acpxCodex, acpxDevin
+        case sdk, acpxCodex, acpxDevin
         var id: String { rawValue }
 
         var label: String {
             switch self {
-            case .sdk: return "Claude Code (embedded)"
-            case .acpxClaude: return "Claude Code via acpx"
+            case .sdk: return "Claude Code (Agent SDK)"
             case .acpxCodex: return "Codex via acpx"
             case .acpxDevin: return "Devin via acpx"
             }
@@ -97,7 +96,6 @@ struct OrchestratorSettingsView: View {
         var note: String {
             switch self {
             case .sdk: return "Full fidelity: your skills, hooks and the Needs-you approval cards."
-            case .acpxClaude: return "Same Claude login, driven through acpx. Shell runs through Shephrd's own enforced tool; no approval cards — commands show in chat instead."
             case .acpxCodex: return "OpenAI on your ChatGPT subscription login. Inherited API keys are excluded."
             case .acpxDevin: return "Devin on your local Devin login, driven through acpx."
             }
@@ -108,14 +106,13 @@ struct OrchestratorSettingsView: View {
             switch s.harness {
             case .codex: return .acpxCodex
             case .devin: return .acpxDevin
-            case .claude: return .acpxClaude
+            case .claude: return .sdk // an older server's acpx + claude
             }
         }
 
         var values: (OrchestratorHarnessStatus.Driver, OrchestratorHarnessStatus.Harness) {
             switch self {
             case .sdk: return (.sdk, .claude)
-            case .acpxClaude: return (.acpx, .claude)
             case .acpxCodex: return (.acpx, .codex)
             case .acpxDevin: return (.acpx, .devin)
             }
@@ -137,7 +134,7 @@ struct OrchestratorSettingsView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 18) {
-            if driver == .sdk || driver == .acpxClaude { section("Claude endpoint") {
+            if driver == .sdk { section("Claude endpoint") {
                 Picker("Provider", selection: $provider) {
                     ForEach(Provider.allCases) { p in Text(p.label).tag(p) }
                 }
