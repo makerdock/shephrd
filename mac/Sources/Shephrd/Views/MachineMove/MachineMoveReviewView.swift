@@ -76,7 +76,7 @@ private struct MoveReviewCard: View {
         .moveCard()
     }
 
-    private var scanning: Bool { project.export == nil && store.error == nil || project.export?.state == "scanning" }
+    private var scanning: Bool { project.isScanning }
 
     private func line(_ title: String, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {

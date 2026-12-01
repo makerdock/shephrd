@@ -54,9 +54,9 @@ private final class MoveTaskDelegate: NSObject, URLSessionTaskDelegate, @uncheck
 
 extension APIClient {
     /// The contract's chunk size, in both directions.
-    nonisolated static let migrationChunkBytes: Int64 = 4 * 1024 * 1024
+    static let migrationChunkBytes: Int64 = 4 * 1024 * 1024
     /// 4 MB over a slow tailnet.
-    nonisolated static let migrationChunkTimeout: TimeInterval = 180
+    static let migrationChunkTimeout: TimeInterval = 180
 
     // MARK: Identity
 
@@ -91,14 +91,14 @@ extension APIClient {
 
     /// Posts the destination's receipt as the bytes it sent. The only request that changes the source's records.
     func postMigrationReceipt(_ exportId: String, receipt: Data) async throws -> MigrationExport {
-        var req = request("POST", "migration/exports/\(try Self.moveId(exportId))/receipt", timeout: APIClient.slowTimeout)
+        var req = try request("POST", "migration/exports/\(Self.moveId(exportId))/receipt", timeout: APIClient.slowTimeout)
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         return try Self.moveDecode(try await moveRaw(req, body: receipt).ok(), "POST migration receipt")
     }
 
     /// Drops the export's staging files, nothing else.
     func dropMigrationExport(_ id: String) async throws {
-        _ = try await moveRaw(request("DELETE", "migration/exports/\(try Self.moveId(id))", timeout: APIClient.slowTimeout)).ok()
+        _ = try await moveRaw(request("DELETE", "migration/exports/\(Self.moveId(id))", timeout: APIClient.slowTimeout)).ok()
     }
 
     // MARK: Destination
@@ -109,7 +109,7 @@ extension APIClient {
 
     /// The job with the bytes it came as: the receipt is relayed from them, so a field this app doesn't know survives.
     func migrationJobData(_ id: String) async throws -> Data {
-        try await moveRaw(request("GET", "migration/jobs/\(try Self.moveId(id))")).ok()
+        try await moveRaw(request("GET", "migration/jobs/\(Self.moveId(id))")).ok()
     }
 
     func createMigrationJob(_ body: MigrationJobRequest) async throws -> MigrationJob {
@@ -142,7 +142,7 @@ extension APIClient {
     /// One raw chunk of an export, read no further than it may be long: `expected` is what is still missing.
     func migrationChunk(get item: MigrationItem, export: String, offset: Int64, expected: Int64) async throws -> Data {
         let limit = min(Self.migrationChunkBytes, expected)
-        let req = request("GET", "migration/exports/\(try Self.moveId(export))/\(try item.path())",
+        let req = try request("GET", "migration/exports/\(Self.moveId(export))/\(item.path())",
                           query: [URLQueryItem(name: "offset", value: String(offset))], timeout: Self.migrationChunkTimeout)
         do {
             let (bytes, response) = try await session.bytes(for: req, delegate: MoveTaskDelegate(self))
@@ -172,7 +172,7 @@ extension APIClient {
 
     /// Writes one raw chunk into a job. A wrong offset (409 with `stored`) is an answer too: where to go on from.
     func migrationChunk(put data: Data, _ item: MigrationItem, job: String, offset: Int64) async throws -> MigrationUpload {
-        var req = request("PUT", "migration/jobs/\(try Self.moveId(job))/\(try item.path())",
+        var req = try request("PUT", "migration/jobs/\(Self.moveId(job))/\(item.path())",
                           query: [URLQueryItem(name: "offset", value: String(offset))], timeout: Self.migrationChunkTimeout)
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         let answer = try await moveRaw(req, body: data)
@@ -196,9 +196,9 @@ extension APIClient {
         if Self.readOnly && req.httpMethod != "GET" { throw MoveError.readOnly }
         do {
             let delegate = MoveTaskDelegate(self)
-            let (data, response) = body == nil
-                ? try await session.data(for: req, delegate: delegate)
-                : try await session.upload(for: req, from: body!, delegate: delegate)
+            let data: Data, response: URLResponse
+            if let body { (data, response) = try await session.upload(for: req, from: body, delegate: delegate) }
+            else { (data, response) = try await session.data(for: req, delegate: delegate) }
             return MoveAnswer(status: try moveStatus(response), data: data)
         } catch let error as URLError { throw moveFailure(error) }
     }

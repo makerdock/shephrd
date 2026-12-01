@@ -25,6 +25,9 @@ struct MoveProject: Identifiable, Equatable, Sendable {
     var id: String { workspaceId }
     var isReady: Bool { phase == .review && export?.state == "ready" && export?.repo != nil && export?.estimate != nil && export?.manifestSha256 != nil }
 
+    /// The source is at it, or is about to be (a scan that couldn't be asked for left its reason in `notice`).
+    var isScanning: Bool { phase == .review && (export == nil ? notice == nil : export?.state == "scanning") }
+
     /// What is wrong with a scan that can't proceed, in one line; nil while scanning or when it is ready.
     var scanProblem: String? {
         switch export?.state {
@@ -125,6 +128,7 @@ final class MachineMoveStore {
     @ObservationIgnored private let client: (@MainActor (ServerConnection) -> APIClient)?
     @ObservationIgnored private let timing: MoveTiming
     @ObservationIgnored private let scratch: URL
+    @ObservationIgnored private var clients: [String: (connection: ServerConnection, api: APIClient)] = [:]
     @ObservationIgnored private var record: MoveRecord?
     @ObservationIgnored private var runner: Task<Void, Never>?
     /// The project being moved now, and its run.
@@ -178,17 +182,29 @@ final class MachineMoveStore {
     /// Anything left to do, so another pair of machines has to wait.
     var isUnfinished: Bool { projects.contains { $0.phase != .moved && $0.phase != .cancelled } }
 
+    /// One client per connection, made again when the connection changes (paired again). Its session keeps no cache and
+    /// no cookies: a manifest is the project's records, and they never land in the Mac's URL cache.
     private func api(_ c: ServerConnection) -> APIClient {
-        var api = client?(c) ?? connections!.api(for: c)
+        if let made = clients[c.id], made.connection == c { return made.api }
+        var api: APIClient
+        if let client { api = client(c) } else {
+            api = connections!.api(for: c)
+            api.session.finishTasksAndInvalidate()
+            let config = URLSessionConfiguration.ephemeral
+            config.urlCache = nil
+            config.httpCookieStorage = nil
+            api.session = APIClient.makeSession(fingerprint: c.fingerprint, pinned: c.isRemote, configuration: config)
+        }
         let id = c.id
         api.onUnauthorized = { [weak self] in Task { @MainActor in self?.connections?.setNeedsRepair(id) } }
+        clients[c.id] = (c, api)
         return api
     }
 
     private struct Pair { var source: APIClient; var destination: APIClient }
 
     /// Both clients, or a plain reason there aren't any.
-    private func pair() throws -> Pair {
+    private func makePair() throws -> Pair {
         guard let source, let destination else { throw MoveProblem("One of the two machines isn't paired with this Mac any more.") }
         for c in [source, destination] { if let why = Self.unavailable(c) { throw MoveProblem("\(c.name): \(why).") } }
         return Pair(source: api(source), destination: api(destination))
@@ -208,7 +224,7 @@ final class MachineMoveStore {
         error = nil
         defer { busy = false }
         do {
-            let pair = try pair()
+            let pair = try makePair()
             let servers = try await MoveIdentities.read(source: pair.source, destination: pair.destination)
             guard servers.source.id != servers.destination.id else {
                 throw MoveProblem("\(sourceName) and \(destinationName) are the same machine (\(servers.source.name)). Pick another one.")
@@ -294,6 +310,18 @@ final class MachineMoveStore {
         stage = .machines
     }
 
+    /// Nothing is running: lets go of this move on this Mac only (its machines may be gone). Both servers keep what they
+    /// have, and picking the same two machines again puts it back.
+    func putAside() {
+        guard !isMoving, isUnfinished else { return }
+        defaults.removeObject(forKey: MoveRecord.key)
+        record = nil
+        projects = []
+        restored = false
+        error = nil
+        stage = .machines
+    }
+
     // MARK: - Review
 
     /// Asks the source to scan every selected project. Nothing is written to the destination.
@@ -331,6 +359,7 @@ final class MachineMoveStore {
     private func scan(_ ids: [String]) async {
         guard !ids.isEmpty else { return }
         error = nil
+        for id in ids { update(id) { $0.notice = nil } }
         saveRecord()
         do {
             let pair = try await checkedPair()
@@ -338,12 +367,16 @@ final class MachineMoveStore {
             for e in started { update(e.workspaceId) { if ids.contains($0.id) { $0.export = e; $0.checkedAt = nil; $0.notice = nil } } }
             saveRecord()
             storage = try? await pair.destination.migrationStorage()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            self.error = error.localizedDescription
+            // The next poll clears the line above; this one stays with what wasn't scanned.
+            for id in ids { update(id) { $0.notice = error.localizedDescription } }
+        }
     }
 
     /// Both clients, with the servers behind them being the ones this move started with.
     private func checkedPair() async throws -> Pair {
-        let pair = try pair()
+        let pair = try makePair()
         guard let servers = record?.servers else { throw MoveProblem("Pick the two machines again.") }
         let now = try await MoveIdentities.read(source: pair.source, destination: pair.destination)
         guard now.source.id == servers.source, now.destination.id == servers.destination else {
@@ -354,7 +387,7 @@ final class MachineMoveStore {
 
     var reviewing: [MoveProject] { projects.filter { $0.phase == .review } }
     var ready: [MoveProject] { projects.filter(\.isReady) }
-    var isScanning: Bool { reviewing.contains { $0.export == nil || $0.export?.state == "scanning" } }
+    var isScanning: Bool { reviewing.contains(where: \.isScanning) }
     /// The meter: what is about to move in the review, what is left to move otherwise.
     var disk: MoveDisk {
         let counted = stage == .progress ? projects.filter { $0.phase != .moved && $0.phase != .cancelled } : projects.filter { $0.isReady || $0.phase.isActive }
@@ -401,7 +434,7 @@ final class MachineMoveStore {
             return settle(p.id, MoveOutcome(phase: .paused(error.localizedDescription), stopsAll: true))
         }
         guard let export = p.export else { return settle(p.id, MoveOutcome(phase: .changed("Its scan is gone from the source. Scan it again."))) }
-        update(p.id) { $0.retryFirst = false; $0.notice = nil; $0.phase = .preparing }
+        update(p.id) { $0.retryFirst = false; $0.phase = .preparing }
         let task = Task.detached { await relay.run(export: export, retry: p.retryFirst) }
         active = (p.id, task)
         let outcome = await task.value
@@ -410,7 +443,7 @@ final class MachineMoveStore {
     }
 
     private func makeRelay(_ id: String) throws -> MachineMoveRelay {
-        let pair = try pair()
+        let pair = try makePair()
         guard let servers = record?.servers else { throw MoveProblem("Pick the two machines again.") }
         return MachineMoveRelay(source: pair.source, destination: pair.destination, identities: servers, timing: timing, scratch: scratch) { [weak self] in self?.apply($0, to: id) }
     }
@@ -467,6 +500,7 @@ final class MachineMoveStore {
         default: return
         }
         update(id) {
+            $0.notice = nil
             $0.retryFirst = ["failed", "blocked", "paused"].contains($0.job?.state ?? "")
             $0.phase = .queued
         }
@@ -500,12 +534,16 @@ final class MachineMoveStore {
         let exportId = project(id)?.export?.exportId ?? exportId(of: id)
         do {
             let relay = try makeRelay(id)
-            let outcome = exportId == nil ? MoveOutcome(phase: .cancelled) : await relay.cancel(exportId: exportId!)
+            var outcome = MoveOutcome(phase: .cancelled)
+            if let exportId { outcome = await relay.cancel(exportId: exportId) }
+            // Too late: it goes on, as it would have.
+            let goesOn = before.isActive && project(id)?.job?.state == "running" && outcome.phase != .cancelled && !outcome.stopsAll
             update(id) {
                 if outcome.phase != .cancelled, case .paused(let why) = outcome.phase { $0.notice = why }
                 // A scan that couldn't be cancelled is still a scan.
-                $0.phase = before == .review && outcome.phase != .cancelled ? .review : outcome.phase
+                $0.phase = before == .review && outcome.phase != .cancelled ? .review : goesOn ? .queued : outcome.phase
             }
+            if goesOn { runQueue() }
         } catch {
             update(id) { $0.phase = before.isActive ? .paused("Paused.") : before; $0.notice = "It wasn't cancelled: \(error.localizedDescription)" }
         }

@@ -42,7 +42,7 @@ struct MoveSelectStage: View {
             }
             MoveDiskMeter(disk: MoveDisk(storage: store.storage, exports: []), name: store.destinationName)
             HStack(spacing: 10) {
-                Button("Back") { store.stage = store.projects.isEmpty ? .machines : .progress }.buttonStyle(QuietButtonStyle())
+                Button("Back") { store.stage = store.projects.allSatisfy { $0.phase == .review } ? .machines : .progress }.buttonStyle(QuietButtonStyle())
                 Spacer()
                 Text(summary).font(Theme.font(12)).foregroundStyle(Theme.text)
                 Button("Review") { Task { await store.reviewSelection() } }.buttonStyle(PrimaryButtonStyle()).moveEnabled(!selection.selected.isEmpty)

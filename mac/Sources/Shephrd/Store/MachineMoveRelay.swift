@@ -312,7 +312,9 @@ struct MachineMoveRelay: Sendable {
             try Task.checkCancellation()
             let at = offset, length = min(APIClient.migrationChunkBytes, bytes - offset)
             let chunk: Data
-            do { chunk = length == 0 ? Data() : try await again { try await read(at, length) } } catch APIClient.APIError.http(409, let body) {
+            do {
+                if length == 0 { chunk = Data() } else { chunk = try await again { try await read(at, length) } }
+            } catch APIClient.APIError.http(409, let body) {
                 throw await changed(job, Self.message(body))
             }
             guard Int64(chunk.count) <= length, length == 0 || !chunk.isEmpty else { throw MoveError.badChunk("A chunk has the wrong length.") }
@@ -358,7 +360,9 @@ struct MachineMoveRelay: Sendable {
         guard checked.state == "ready", checked.manifestSha256 == export.manifestSha256 else {
             throw await changed(job, checked.error ?? checked.blockers.first?.message)
         }
-        for pause in timing.backoff.map(Optional.some) + [nil] {
+        var pauses: [Duration?] = timing.backoff
+        pauses.append(nil)
+        for pause in pauses {
             do {
                 job = try await destination.migrationJob(job.id, .start)
                 break

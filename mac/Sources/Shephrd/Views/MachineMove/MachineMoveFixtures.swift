@@ -5,9 +5,9 @@ import Foundation
 enum MachineMoveFixtures {
     static let gb: Int64 = 1_000_000_000
     static let repo = RepoIdentity(key: "github.com/acme/storefront", owner: "acme", repo: "storefront")
-    static let estimate = estimate(6)
+    static let estimate = needing(6)
 
-    static func estimate(_ required: Int64) -> MigrationEstimate {
+    static func needing(_ required: Int64) -> MigrationEstimate {
         MigrationEstimate(sourceUsageBytes: required * gb / 2, blobBytes: 420_000_000, stagingBytes: 500_000_000, cloneBytes: required * gb / 3,
                           worktreeBytes: required * gb / 3, headroomBytes: gb, requiredBytes: required * gb)
     }
@@ -60,7 +60,7 @@ enum MachineMoveFixtures {
         let at = Date().timeIntervalSince1970 * 1000 - 240_000
         return MigrationExport(exportId: "exp-\(id)", workspaceId: id, name: name, repo: repo, state: state, blockers: blockers, error: error,
                                manifestSha256: state == "ready" ? String(repeating: "a", count: 64) : nil, manifestBytes: 2_400_000, blobCount: 37,
-                               estimate: state == "ready" ? estimate(need) : nil, receipt: nil, createdAt: at, updatedAt: at)
+                               estimate: state == "ready" ? needing(need) : nil, receipt: nil, createdAt: at, updatedAt: at)
     }
 
     static var movedExport: MigrationExport {
@@ -104,7 +104,7 @@ enum MachineMoveFixtures {
         let auth = MigrationProblem(code: "auth", message: "GitHub isn't signed in on Core box, so acme/billing-api can't be cloned.", command: "gh auth login --hostname github.com")
         let conflict = MigrationProblem(code: "conflict", message: "A stash doesn't apply cleanly on the checkout that was already there.", command: nil)
         var paused = job("w3", "landing-2025", repo, state: "paused", step: "clone", problem: disk)
-        paused.estimate = estimate(12)
+        paused.estimate = needing(12)
         return [
             p("w1", "storefront", .sending, job: job("w1", "storefront", repo, state: "waiting", step: "transfer"), sent: 268_000_000, total: 422_400_000),
             p("w3", "landing-2025", .stopped(disk), job: paused),

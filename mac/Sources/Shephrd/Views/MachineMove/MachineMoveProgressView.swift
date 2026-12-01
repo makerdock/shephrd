@@ -21,6 +21,10 @@ struct MoveProgressStage: View {
             HStack(spacing: 10) {
                 Button("Move more projects") { Task { await store.openSource(adding: true) } }.buttonStyle(QuietButtonStyle()).moveEnabled(!store.busy)
                 Spacer()
+                if store.isUnfinished && !store.isMoving {
+                    Button("Put aside") { store.putAside() }.buttonStyle(QuietButtonStyle(fill: .clear, foreground: Theme.text))
+                        .help("Both machines keep what they have. Pick them again to get this move back.")
+                }
                 if !store.isUnfinished { Button("Done") { store.finishMove() }.buttonStyle(PrimaryButtonStyle()) }
             }
         }
