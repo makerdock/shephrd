@@ -497,7 +497,7 @@ test('an agent can only help a failed restore or verify, and only the check deci
   assert.equal(defaultMode, 'dontAsk');
   // Nothing that reaches a remote, edits config, takes diff options (`--output=`), or moves or deletes a ref.
   assert.ok(!allow.some((r) => /^Bash\((?!git )|^Bash\(git (?:push|fetch|pull|remote|config|clone|submodule|log|show|diff|rev-list|checkout|switch|update-ref|worktree add|stash push)[ )]|^Bash\(git -/.test(r)), allow.join());
-  for (const d of ['Edit(**/.git/**)', 'Write(**/.git/**)', 'Bash(*>*)', 'Bash(git branch -D *)', 'Bash(git stash drop *)', 'Bash(git worktree remove *)']) assert.ok(deny.includes(d), d);
+  for (const d of ['Read(.git/config)', 'Read(**/.git/config)', 'Read(**/.git-credentials)', 'Edit(**/.git/**)', 'Write(**/.git/**)', 'Bash(*>*)', 'Bash(git branch -D *)', 'Bash(git stash drop *)', 'Bash(git worktree remove *)']) assert.ok(deny.includes(d), d);
   assert.deepEqual([env.GIT_ALLOW_PROTOCOL, env.GIT_SSH_COMMAND, env.GIT_TERMINAL_PROMPT, env.GIT_CONFIG_COUNT], ['none', '/usr/bin/false', '0', '3']);
   // Its settings are not in a folder it may write to.
   const dir = path.join(p.b.home, 'assist');

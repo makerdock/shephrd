@@ -23,6 +23,8 @@ const SHELL = ['>', '<', '|', '&', ';', '$', '`', '\\', '"', "'", '{', '(', '\n'
 const NEVER = ['push', 'fetch', 'pull', 'clone', 'remote', 'config', 'submodule', 'update-ref', 'ls-remote', 'send-pack', 'credential', 'filter-branch', 'branch -D', 'branch -d', 'branch -M', 'branch -m', 'branch -f', 'stash drop', 'stash clear', 'stash pop', 'worktree remove', 'worktree add', 'worktree prune', 'reset', 'clean', 'gc', 'reflog expire', 'reflog delete'];
 /** Wherever a `.git` is: the checkout's own folder, and a worktree's `.git` file. */
 const GIT_FILES = ['.git', '.git/**', '**/.git', '**/.git/**', '//**/.git', '//**/.git/**'];
+/** Where a token can be: a remote's URL, a stored login. */
+const TOKEN_FILES = ['.git/config', '**/.git/config', '//**/.git/config', '.git-credentials', '**/.git-credentials', '//**/.git-credentials'];
 
 export const assistSettings = () => ({
   // For every command it runs. Even one that slipped through could reach no remote, run no hook and open no editor.
@@ -35,7 +37,7 @@ export const assistSettings = () => ({
     defaultMode: 'dontAsk',
     allow: ['Read', 'Edit', 'Write', 'Glob', 'Grep', ...GIT_ANY.map((c) => `Bash(git ${c} *)`), 'Bash(git status)', ...GIT_BARE.map((c) => `Bash(git ${c})`)],
     deny: [
-      'WebFetch', 'WebSearch', ...GIT_FILES.flatMap((f) => [`Edit(${f})`, `Write(${f})`]), ...SHELL.map((c) => `Bash(*${c}*)`),
+      'WebFetch', 'WebSearch', ...TOKEN_FILES.map((f) => `Read(${f})`), ...GIT_FILES.flatMap((f) => [`Edit(${f})`, `Write(${f})`]), ...SHELL.map((c) => `Bash(*${c}*)`),
       ...['--ou', '--no-index', '--ext-diff', '--textconv', '--filters', '--edit'].map((o) => `Bash(*${o}*)`),
       ...NEVER.flatMap((c) => [`Bash(git ${c})`, `Bash(git ${c} *)`]), 'Bash(git -*)', 'Bash(gh *)', 'Bash(ssh *)', 'Bash(curl *)',
     ],
