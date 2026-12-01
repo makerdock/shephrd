@@ -44,6 +44,7 @@ import { cloudActed } from '../cloud/session.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { stats } from '../transcripts/stats.ts';
 import { serverIdentity, serverRoute } from '../server-info.ts';
+import { migrationRouter } from '../machine-move/routes.ts';
 import { loadGuard } from '../system/live.ts';
 import { systemRouter } from '../system/routes.ts';
 
@@ -140,6 +141,8 @@ export function apiRouter(fleet: Fleet) {
   r.use(sessionChatRouter(fleet));
   // Images attached to a chat message (raw bytes, cleaned and stored under <dataDir>/uploads; uploads.ts).
   r.use(uploadsRouter(fleet));
+  // Moving Workspaces between machines. Not on the phone's allowlist; full-scope devices can use it (machine-move/).
+  r.use(migrationRouter(fleet));
 
   r.get('/agents/:paneId/content', async (req, res) => {
     try {
