@@ -30,7 +30,7 @@ async function pair(n: string, o: Partial<DestOptions> = {}) {
   const [src, dst] = [`w${n}S`, `w${n}D`];
   rows(src);
   write(path.join(a.uploadsDir(src), 'aaaaaaaaaaaaaaaa.png'), '\0one');
-  const from = new Exports(sourceHost(a, { ws: src, serverId: `src-${n}` }));
+  const from = new Exports(sourceHost(a, { ws: src, serverId: `src-${n}`, live: [{ orchestratorId: `${src}:tLive`, name: 'Live', agentKind: 'claude', cwd: a.root, branch: null, isWorktree: false, requestId: null, kind: null }] }));
   const host = destHost(b, { ws: dst, ...o });
   return { remote, a, b, src, dst, from, host };
 }
@@ -351,6 +351,8 @@ test('tampering with anything that moved fails verification', async () => {
   const row = db.prepare(`SELECT * FROM requests WHERE workspace_id = ? AND id != 'req_own'`).get(p.dst) as Record<string, string>;
   db.prepare(`DELETE FROM requests WHERE id = ?`).run(row.id!);
   await check(/1 of requests/);
+  db.prepare(`DELETE FROM migration_handoffs WHERE export_id = ?`).run(job.exportId);
+  await check(/1 of the handoffs/);
 });
 
 test('an agent can only help a failed restore or verify, and only the check decides', async () => {
