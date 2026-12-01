@@ -504,6 +504,8 @@ describe('cloud parity: every hook event in hooks.json', () => {
       const child = spawn('sh', ['-c', command], { env: { PATH: process.env.PATH, CLAUDE_PLUGIN_ROOT: pluginRoot, SHEPHRD_PROMPT_WAIT_S: '20', ...env }, cwd: home, stdio: ['pipe', 'pipe', 'pipe'] });
       let stdout = '';
       child.stdout.on('data', (d) => (stdout += d));
+      // A hook that doesn't read its input (`[ "$SHEPHRD_CLOUD" = 1 ] || exit 0`) can exit before the write lands: EPIPE, not a failure.
+      child.stdin.on('error', () => {});
       child.stdin.end(JSON.stringify(input));
       child.on('exit', (code) => resolve({ code, stdout, script: /hooks\/([\w-]+\.mjs)/.exec(command)?.[1] ?? command }));
     });
