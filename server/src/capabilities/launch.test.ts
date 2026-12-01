@@ -168,7 +168,7 @@ describe('Codex', () => {
 
 describe('launchArgs', () => {
   it("no Workspace → today's args, unchanged", () => {
-    assert.deepEqual(launchArgs('codex'), ['--no-daemon', '-c', 'check_for_update_on_startup=false']);
+    assert.deepEqual(launchArgs('codex'), ['--no-daemon', '-c', 'check_for_update_on_startup=false', '-c', 'forced_login_method="chatgpt"', '-c', 'model_provider="openai"']);
     assert.deepEqual(launchArgs('claude'), []);
     assert.deepEqual(launchArgs('devin'), []);
     assert.deepEqual(launchArgs('opencode'), []);

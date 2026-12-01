@@ -223,6 +223,14 @@ describe('capability inventory', () => {
     assert.equal(mcp(inv, 'clean').harnesses.codex?.command, 'npx');
   });
 
+  it('keeps routing-only forwarded variables available without exempting credentials or headers', () => {
+    const parse = (extra: string) => codexServers('[mcp_servers.shephrd]\ncommand = "node"\n' + extra)[0]?.holdsSecrets;
+    assert.equal(parse('env_vars = ["HERDR_PANE_ID", "SHEPHRD_PORT", "SHEPHRD_CLOUD"]'), false);
+    assert.equal(parse('env_vars = ["HERDR_PANE_ID", "API_TOKEN"]'), true);
+    assert.equal(parse('env_vars = ["HERDR_PANE_ID"]\nhttp_headers = { Authorization = "secret" }'), true);
+    assert.equal(parse('env_vars = [\n"HERDR_PANE_ID",\n"API_TOKEN"\n]'), true);
+  });
+
   it('reads Devin servers', () => {
     assert.deepEqual(mcp(inv, 'cua').harnesses.devin, { present: true, enabled: true, scope: 'user', transport: 'stdio', command: 'cua-mcp' });
     assert.equal(mcp(inv, 'wonder').harnesses.devin?.transport, 'http');

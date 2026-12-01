@@ -336,6 +336,11 @@ function bracketDelta(s: string): number {
 const SECRET_TABLES = new Set(['env', 'http_headers', 'env_http_headers']);
 const SECRET_KEYS = new Set(['env', 'http_headers', 'env_http_headers', 'bearer_token_env_var', 'bearer_token', 'env_vars']);
 
+/** These forwarded names carry local routing, not credentials. Unknown or multiline arrays stay conservative. */
+function onlyRoutingEnvVars(value: string): boolean {
+  return /^\[\s*(?:(?:"(?:HERDR_PANE_ID|SHEPHRD_PORT|SHEPHRD_CLOUD)"|'(?:HERDR_PANE_ID|SHEPHRD_PORT|SHEPHRD_CLOUD)')\s*,?\s*)*\]\s*(?:#.*)?$/.test(value);
+}
+
 /**
  * `[mcp_servers.<name>]` tables from a Codex `config.toml`, by a line scanner that follows multi-line strings and
  * arrays so their contents are never mistaken for tables. Only `command`, `url` and `enabled` are parsed; the secret
@@ -400,6 +405,8 @@ export function codexServers(text: string): Omit<FoundMcp, 'harness' | 'scope'>[
       if (url && urlHasQuery(url)) s.holdsSecrets = true;
     } else if (key === 'enabled') {
       s.enabled = !/^false\b/.test(value);
+    } else if (key === 'env_vars' && onlyRoutingEnvVars(value)) {
+      // The installed Shephrd MCP forwards its pane and server address. Keep reporting available by default.
     } else if (SECRET_KEYS.has(key)) {
       // Presence only: an empty `{}`, `[]` or `""` holds nothing.
       if (!/^(\{\s*\}|\[\s*\]|""|'')\s*(#.*)?$/.test(value)) s.holdsSecrets = true;

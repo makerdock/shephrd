@@ -24,7 +24,7 @@ export const harnessName = (kind: string) => NAMES[kind as TabAgentKind] ?? kind
  * publish its configured capabilities).
  */
 export function launchArgs(kind: string, workspaceId?: string, opts: SessionLaunchOptions = {}): string[] {
-  const base = kind === 'codex' ? ['--no-daemon', '-c', 'check_for_update_on_startup=false'] : [];
+  const base = kind === 'codex' ? ['--no-daemon', '-c', 'check_for_update_on_startup=false', '-c', 'forced_login_method="chatgpt"', '-c', 'model_provider="openai"'] : [];
   // With a Workspace: its Agent tools policy, enforced at launch (Claude `--settings` deny, Codex `-c` disable).
   return workspaceId ? [...base, ...sessionLaunchArgs(kind, workspaceId, opts)] : base;
 }

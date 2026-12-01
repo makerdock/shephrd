@@ -2,6 +2,7 @@ import type { NewTabResult, TabAgentKind, Workspace } from '@shephrd/shared';
 import { closeTab, createTab, getSnapshot, deliverWhenReady, stampPane, startAgent } from '../herdr/client.ts';
 import { LEVEL_TOKEN, WORKSPACE_AGENT_LABEL } from '../herdr/model.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
+import { launchArgs } from './harness.ts';
 
 /**
  * Starting a Workspace's Workspace agent: the namespace-level supervisor for one repo folder. It is an ordinary
@@ -27,7 +28,7 @@ export async function startWorkspaceAgent(ws: Workspace, kind: TabAgentKind): Pr
   const tab = await createTab(ws.id, ws.root, WORKSPACE_AGENT_LABEL);
   try {
     await stampPane(tab.paneId, { [LEVEL_TOKEN]: 'workspace' });
-    await startAgent(tab.paneId, kind, freeAgentName(`${kind}-ws`, snap));
+    await startAgent(tab.paneId, kind, freeAgentName(`${kind}-ws`, snap), 60_000, launchArgs(kind, ws.id, { cwd: ws.root ?? undefined, paneId: tab.paneId }));
     // Sent once the agent is ready: it may first block on a prompt you answer (folder trust).
     deliverWhenReady(tab.paneId, workspaceAgentBrief(ws));
     return { tabId: tab.tabId, paneId: tab.paneId };

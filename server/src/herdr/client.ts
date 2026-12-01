@@ -149,9 +149,9 @@ export async function closePane(paneId: string): Promise<void> {
 
 /**
  * `agent.start` in a pane sitting at its shell prompt, then poll `agent.get` until herdr has detected that agent and
- * reports it ready for input. Over the socket `agent.start` returns as soon as it launches the agent (the CLI does the
- * waiting itself), and a prompt sent before the agent is detected fails with `agent_not_ready`. `agent.wait` alone
- * doesn't do: the bare shell already counts as idle.
+ * reports it ready for input or already working on its launch prompt. Over the socket `agent.start` returns as soon
+ * as it launches the agent (the CLI does the waiting itself), and a prompt sent before the agent is detected fails
+ * with `agent_not_ready`. `agent.wait` alone doesn't do: the bare shell already counts as idle.
  */
 export async function startAgent(paneId: string, kind: string, name: string, timeoutMs = 60_000, args: string[] = []): Promise<void> {
   await request('agent.start', { pane_id: paneId, kind, name, timeout_ms: timeoutMs, ...(args.length ? { args } : {}) }, timeoutMs + 5_000);
@@ -159,6 +159,9 @@ export async function startAgent(paneId: string, kind: string, name: string, tim
   while (Date.now() < deadline) {
     const res = await request<{ agent: { agent?: string | null; interactive_ready?: boolean; agent_status?: string } }>('agent.get', { target: paneId }).catch(() => null);
     if (res?.agent.agent === kind && res.agent.interactive_ready) return;
+    // A prompt passed on argv can start the first turn before the first poll. Working agents need not be ready for
+    // more input: waiting for that made healthy Codex/Devin launches time out and spawnSession delete their tabs.
+    if (res?.agent.agent === kind && res.agent.agent_status === 'working') return;
     // Started but waiting on you (Claude Code's folder-trust prompt, a login): it's up. The first Message waits for it
     // (deliverWhenReady) and the app shows the prompt as a card, so don't hold the request for the full timeout.
     if (res?.agent.agent === kind && res.agent.agent_status === 'blocked') return;
