@@ -41,15 +41,15 @@ export function which(bin: string): string | null {
   return null;
 }
 
-/** Every harness acpx can drive for the PA, in preference order: Claude Code first. */
-export const PA_AGENTS: readonly PaAgent[] = ['claude', 'codex'];
+/** Every harness acpx can drive for the PA, in preference order: Codex first. */
+export const PA_AGENTS: readonly PaAgent[] = ['codex', 'claude', 'devin'];
 
-/** The harnesses installed where the server can run them, Claude Code first. */
+/** The harnesses installed where the server can run them, Codex first. */
 export function detectAgents(): PaAgent[] {
   return PA_AGENTS.filter((agent) => which(agent));
 }
 
-/** Claude Code when it is installed, otherwise Codex, otherwise null. */
+/** The first installed harness in `PA_AGENTS` order, or null. */
 export function detectAgent(): PaAgent | null {
   return detectAgents()[0] ?? null;
 }
@@ -126,6 +126,21 @@ export function acpxEnv(env: NodeJS.ProcessEnv = process.env): Record<string, st
   return { ...headlessEnv(env), PATH: SEARCH_PATH };
 }
 
+/** Codex uses the local ChatGPT login; inherited API keys must not silently change billing. */
+export function targetEnv(t: Pick<AcpxTarget, 'agent' | 'env'>, inherited: NodeJS.ProcessEnv = process.env): Record<string, string | undefined> {
+  if (t.agent !== 'codex') return { ...t.env };
+  // codex-acp accepts CODEX_CONFIG as JSON config overrides. Keep unrelated overrides, but pin provider and auth.
+  const raw = t.env?.CODEX_CONFIG ?? inherited.CODEX_CONFIG;
+  const overrides = raw ? JSON.parse(raw) : {};
+  return {
+    ...t.env,
+    CODEX_PATH: which('codex') ?? inherited.CODEX_PATH,
+    OPENAI_API_KEY: undefined, CODEX_API_KEY: undefined, OPENAI_BASE_URL: undefined,
+    MODEL_PROVIDER: undefined, DEFAULT_AUTH_REQUEST: undefined,
+    CODEX_CONFIG: JSON.stringify({ ...overrides, model_provider: 'openai', forced_login_method: 'chatgpt' }),
+  };
+}
+
 interface RunResult {
   code: number | null;
   stderr: string;
@@ -187,13 +202,13 @@ function stderrTail(stderr: string): string {
  * update spends minutes in `npx` fetching it before `initialize` answers, hence the long wait.
  */
 export async function ensureSession(t: AcpxTarget): Promise<void> {
-  const res = await run([...globalArgs(t), t.agent, 'sessions', 'ensure', '--name', t.session], { killAfterMs: 360_000, env: t.env });
+  const res = await run([...globalArgs(t), t.agent, 'sessions', 'ensure', '--name', t.session], { killAfterMs: 360_000, env: targetEnv(t) });
   if (res.code !== 0) throw new AcpxError(failureText(t.agent, res), 'failed');
 }
 
 /** Replace the named session with a fresh one, dropping its history. */
 export async function newSession(t: AcpxTarget): Promise<void> {
-  const res = await run([...globalArgs(t), t.agent, 'sessions', 'new', '--name', t.session], { killAfterMs: 360_000, env: t.env });
+  const res = await run([...globalArgs(t), t.agent, 'sessions', 'new', '--name', t.session], { killAfterMs: 360_000, env: targetEnv(t) });
   if (res.code !== 0) throw new AcpxError(failureText(t.agent, res), 'failed');
 }
 
@@ -287,7 +302,7 @@ async function drive(
   let rpcError: string | null = null;
   const res = await run([...globalArgs(t), t.agent, ...command], {
     stdin: text,
-    env: t.env,
+    env: targetEnv(t),
     killAfterMs: (t.timeoutSeconds + 30) * 1000,
     onLine(line) {
       let msg: JsonRpcLine;
@@ -318,5 +333,5 @@ async function drive(
 
 /** Cooperatively cancel the in-flight prompt, if any. */
 export async function cancelPrompt(t: AcpxTarget): Promise<void> {
-  await run([...globalArgs(t), t.agent, 'cancel', '-s', t.session], { killAfterMs: 30_000, env: t.env });
+  await run([...globalArgs(t), t.agent, 'cancel', '-s', t.session], { killAfterMs: 30_000, env: targetEnv(t) });
 }

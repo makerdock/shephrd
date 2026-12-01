@@ -24,8 +24,8 @@ const KEY_LINES = 30;
 const PARSES_PER_SESSION = 20;
 const TTL_SECONDS = 1800;
 const TIMEOUT_SECONDS = 90;
-/** The cheapest model that parses reliably; Codex runs on its default. */
-const MODEL: Record<PaAgent, string | null> = { claude: 'haiku', codex: null };
+/** The cheapest model that parses reliably; Codex and Devin run on their default. */
+const MODEL: Record<PaAgent, string | null> = { claude: 'haiku', codex: null, devin: null };
 
 const SYSTEM_PROMPT =
   'You read terminal screens and reply with one JSON object only: no prose, no code fence. You never use tools.';

@@ -34,8 +34,8 @@ const NORMALIZED_PX = 256;
  * (SVG, ICNS, ICO, WebP, or a bigger file) gets no logo, and clients draw a monogram.
  */
 export const ORIGINAL_FALLBACK_BYTES = 1024 * 1024;
-/** The cheapest model that explores well; Codex runs on its default. */
-const MODEL: Record<PaAgent, string | null> = { claude: 'haiku', codex: null };
+/** The cheapest model that explores well; Codex and Devin run on their default. */
+const MODEL: Record<PaAgent, string | null> = { claude: 'haiku', codex: null, devin: null };
 
 const SYSTEM_PROMPT =
   "You find a code repository's existing logo for a dashboard. You only read files inside your working directory, you never create or edit anything, and you finish with one JSON object: no prose, no code fence.";

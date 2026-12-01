@@ -519,7 +519,8 @@ export const TAB_AGENT_KINDS: readonly TabAgentKind[] = ['claude', 'codex', 'ope
  *   `POST /workspaces/:id/tabs` when `kind` is omitted), a Session (`spawn_session` without `harness`), an idea's
  *   planning agent.
  * - `worker`: a local Worker `spawn_worker` starts.
- * Cloud Sessions and the headless Workspace agent always run Claude Code either way. Both default to `claude`.
+ * Both default to `codex`. Primary changes update headless Workspace chats and migrate open local Claude/Codex/Devin
+ * sessions when idle. Cloud Sessions still require Claude.
  */
 export interface HarnessSettings {
   orchestrator: TabAgentKind;
@@ -751,7 +752,7 @@ export type ServerEvent =
 // ---- PA -----------------------------------------------------------------------
 
 /** The harness the PA runs on, driven through acpx. */
-export type PaAgent = 'claude' | 'codex';
+export type PaAgent = 'claude' | 'codex' | 'devin';
 
 /**
  * Why a PA turn runs: `prompted` when you asked it something, `unprompted` when Shephrd woke it (a Verdict, #13).
@@ -801,7 +802,7 @@ export interface PaMessage {
 }
 
 export interface PaStatus {
-  /** The harness in use, or null when neither Claude Code nor Codex was found. */
+  /** The harness in use, or null when no PA harness was found. */
   agent: PaAgent | null;
   /** True while a turn is in flight or queued. */
   busy: boolean;
@@ -824,7 +825,7 @@ export interface PaStatus {
  * A repo's `.fleet` recipe never changes these.
  */
 export interface PaSettings {
-  /** The chosen harness; null means automatic: Claude Code when it is installed, otherwise Codex. */
+  /** The chosen harness; null means automatic: the first installed in `PA_AGENTS` order. */
   agent: PaAgent | null;
   /** Model passed to acpx as `--model`; null means the harness's own default. */
   model: string | null;

@@ -3,6 +3,12 @@ import path from 'node:path';
 import type { PaAgent, PaSettings } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { AcpxError, PA_AGENTS, detectAgents, which } from './acpx.ts';
+import { readHarnessSettings } from '../settings.ts';
+
+export function primaryPaHarness(): PaAgent {
+  const primary = readHarnessSettings().orchestrator;
+  return primary === 'opencode' ? 'codex' : primary;
+}
 
 /**
  * The PA settings file, `<dataDir>/pa/settings.json`. It is global to Shephrd: nothing in a
@@ -54,9 +60,9 @@ export function parseSettings(raw: unknown): PaSettings | null {
  */
 export function backgroundHarness(): PaAgent {
   if (!which('acpx')) throw new AcpxError("acpx isn't installed, or isn't on the shephrd server's PATH.", 'missing');
-  const chosen = readSettings(path.join(config.dataDir, 'pa', 'settings.json')).agent;
+  const chosen = readSettings(path.join(config.dataDir, 'pa', 'settings.json')).agent ?? primaryPaHarness();
   const installed = detectAgents();
-  const agent = chosen && installed.includes(chosen) ? chosen : installed[0];
-  if (!agent) throw new AcpxError('Neither Claude Code nor Codex is installed where the shephrd server can find it.', 'missing');
+  const agent = installed.includes(chosen) ? chosen : null;
+  if (!agent) throw new AcpxError('None of the PA harnesses (Claude Code, Codex, Devin) is installed where the shephrd server can find it.', 'missing');
   return agent;
 }

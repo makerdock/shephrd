@@ -138,7 +138,7 @@ enum TabAgentKind: String, CaseIterable, Codable, Sendable {
 /// The "primary harness" (`HarnessSettings` in index.ts): the kind a new agent starts on when the caller didn't pick
 /// one — `orchestrator` for orchestrator-level agents (Workspace agent tab, Projects, Sessions, idea agents),
 /// `worker` for local Workers. `GET /api/settings`; `PUT /api/settings` accepts either field alone. Cloud Sessions and
-/// the headless Workspace agent always run Claude Code.
+/// Workspace chats follow the primary; open local sessions migrate when idle. Cloud Sessions still use Claude.
 struct HarnessSettings: Codable, Sendable {
     var orchestrator: TabAgentKind
     var worker: TabAgentKind

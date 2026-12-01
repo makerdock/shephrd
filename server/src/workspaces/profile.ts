@@ -26,8 +26,8 @@ import { headOf, syncRepo } from './sync.ts';
 const TIMEOUT_SECONDS = 180;
 /** `refreshAll` syncs a root at most this often: the server's own start and the app opening right after are one refresh. */
 const REFRESH_MS = 10 * 60_000;
-/** The cheapest model that explores well; Codex runs on its default. */
-const MODEL: Record<PaAgent, string | null> = { claude: 'haiku', codex: null };
+/** The cheapest model that explores well; Codex and Devin run on their default. */
+const MODEL: Record<PaAgent, string | null> = { claude: 'haiku', codex: null, devin: null };
 
 const SYSTEM_PROMPT =
   'You profile a code repository for a dashboard. You only read files, and you finish with one JSON object: no prose, no code fence.';

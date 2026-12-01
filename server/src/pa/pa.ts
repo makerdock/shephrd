@@ -5,10 +5,10 @@ import type { PaAgent, PaChat, PaMessage, PaOrigin, PaSettings, PaStatus, PaTool
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
 import { AcpxError, cancelPrompt, detectAgents, ensureSession, runPrompt, which, type AcpToolEvent, type AcpxTarget } from './acpx.ts';
-import { readSettings, writeSettings } from './settings.ts';
+import { primaryPaHarness, readSettings, writeSettings } from './settings.ts';
 
 /**
- * The PA: the user's own Claude Code (or Codex) driven through acpx in one persistent named
+ * The PA: the user's own agent (Claude Code, Codex or Devin) driven through acpx in one persistent named
  * session. Its memory is that acpx session, which lives in a Shephrd-owned home
  * (`<dataDir>/pa/home`), never a repo, so it survives server restarts and is shared by every
  * Workspace. The chat as shown in the UI is kept separately in `<dataDir>/pa/chat.jsonl`.
@@ -42,7 +42,7 @@ const SYSTEM_PROMPT = [
   'Keep replies short; they are shown in a chat.',
 ].join('\n\n');
 
-const AGENT_LABEL: Record<PaAgent, string> = { claude: 'Claude Code', codex: 'Codex' };
+const AGENT_LABEL: Record<PaAgent, string> = { claude: 'Claude Code', codex: 'Codex', devin: 'Devin' };
 
 const MAX_KEPT = 500;
 /** Idle seconds before acpx shuts the live harness down; the session itself persists regardless. */
@@ -141,7 +141,7 @@ export class Pa {
   /**
    * Change the harness or model. Refused while a turn is running or queued, so a reply never
    * straddles two harnesses. When the acpx session changes, the PA's memory starts fresh: acpx
-   * keeps sessions per agent and per cwd, and a Claude Code session can't be resumed by Codex.
+   * keeps sessions per agent and per cwd, and one harness's session can't be resumed by another.
    * The chat log is kept; a system message marks the switch.
    */
   setSettings(next: PaSettings): PaStatus {
@@ -158,7 +158,7 @@ export class Pa {
       this.add({
         id: randomUUID(),
         role: 'system',
-        text: `The PA now runs on ${AGENT_LABEL[after.agent]} with ${model}. Its memory starts fresh from here; the messages above stay visible, but the PA won't remember them.`,
+        text: `The PA now runs on ${AGENT_LABEL[after.agent]} with ${model}. Recent conversation carries into the new session; the full chat stays visible.`,
         ts: Date.now(),
         workspaceId: null,
       });
@@ -193,14 +193,15 @@ export class Pa {
   private detect() {
     const before = JSON.stringify(this.status);
     this.installed = detectAgents();
-    const chosen = this.settings.agent;
+    const chosen = this.settings.agent ?? primaryPaHarness();
+    if (chosen !== this.agent) this.sessionReady = false;
     this.agent = chosen ? (this.installed.includes(chosen) ? chosen : null) : (this.installed[0] ?? null);
     if (!which('acpx')) {
       this.problem = "acpx isn't installed, or isn't on the shephrd server's PATH. Install it with `npm i -g acpx`.";
     } else if (chosen && !this.agent) {
       this.problem = `The PA settings choose ${AGENT_LABEL[chosen]}, but \`${chosen}\` isn't installed where the shephrd server can find it. Install it, or pick another harness in the PA settings.`;
     } else if (!this.agent) {
-      this.problem = "Neither Claude Code (`claude`) nor Codex (`codex`) is installed where the shephrd server can find it, so there's no agent to run the PA on.";
+      this.problem = "None of the PA harnesses (`claude`, `codex`, `devin`) is installed where the shephrd server can find it, so there's no agent to run the PA on.";
     } else {
       this.problem = null;
     }
@@ -260,6 +261,7 @@ export class Pa {
     const tools = new ToolLog(reply, ws, origin, this.fleet, () => this.emit({ type: 'pa-message', message: { ...reply, tools: reply.tools?.map((t) => ({ ...t })) } }));
 
     try {
+      const handoff = !this.sessionReady ? this.messages.filter((m) => m.id !== reply.id && !m.streaming).slice(-30).map((m) => `${m.role}: ${m.text}`).join('\n\n').slice(-24_000) : '';
       if (!this.sessionReady) {
         this.starting = true;
         this.emitStatus();
@@ -273,7 +275,7 @@ export class Pa {
       }
       const out = await runPrompt(
         target,
-        withContext(text, ws, origin, via),
+        withContext(`${handoff ? `Recent conversation from the preserved chat (historical context):\n${handoff}\n\nCurrent message:\n` : ''}${text}`, ws, origin, via),
         (chunk) => {
           // Text resuming after a tool call starts a new paragraph, not the end of the last sentence.
           if (tools.sinceText && reply.text) chunk = `\n\n${chunk.replace(/^\n+/, '')}`;
