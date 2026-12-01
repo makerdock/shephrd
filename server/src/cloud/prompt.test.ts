@@ -163,6 +163,17 @@ describe('messages to a cloud mirror pane', () => {
     assert.ok(!core.herdrCalls.slice(at).some((m) => /prompt|send_/.test(m)));
   });
 
+  it("regression: the CLI's own error (a paused box) is the reason given, as a real box showed", async () => {
+    const { execResult } = await import('./instabox.ts');
+    const r = execResult({ code: 1, stdout: JSON.stringify({ error: { code: 'cli_error', message: 'sandbox m_1 is paused; run `instabox resume m_1`' } }), stderr: 'instabox: error' });
+    assert.deepEqual(r, { code: 1, stdout: '', stderr: 'sandbox m_1 is paused; run `instabox resume m_1`' });
+    assert.deepEqual(execResult({ code: 0, stdout: '{"stdout":"a","stderr":"b","exitCode":3}', stderr: '' }), { code: 3, stdout: 'a', stderr: 'b' });
+    down = r.stderr;
+    const out = await send('hello?');
+    down = null;
+    assert.match(out.body.error, /m_1 is paused/);
+  });
+
   it('a shell where Claude Code was: nothing is typed', async () => {
     // Only the wrapper's own argv names claude, then only a background claude, then the login shell after it exited.
     for (const ps of ['Ss+  bash -c claude --x; exec bash -l\n', 'Ss+  bash -l\nS    claude --x\n', 'Ss+  -bash\n', 'S+   vim claude\n']) {
