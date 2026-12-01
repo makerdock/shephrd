@@ -1,7 +1,8 @@
 import express, { type Request, type Response } from 'express';
 import { TAB_AGENT_KINDS, type TabAgentKind } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
-import { promptAgent, readPane } from '../herdr/client.ts';
+import { readPane } from '../herdr/client.ts';
+import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import type { Interviews } from '../alignment/interview.ts';
 import type { Scheduler } from '../calendar/scheduler.ts';
 import { ScopeError, canRead, describeScope, findInScope, resolveCaller, type Caller } from '../hierarchy/scope.ts';
@@ -82,7 +83,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       const o = findInScope(c, orchestrator);
       if (!o) throw new ScopeError(404, `no Project “${orchestrator}” in ${c.workspace.name}`);
       if (o.id === c.orchestrator.id) throw new PlanError('that is you');
-      await promptAgent(o.leadPaneId, systemTurn('from the Workspace agent', text.trim()));
+      await promptPane(o.leadPaneId, systemTurn('from the Workspace agent', text.trim()), { launchWaitMs: TOOL_LAUNCH_WAIT_MS });
       fleet.post(o, 'message', `Workspace agent → ${o.name}: ${truncate(text.trim(), 300)}`, null, c.paneId);
       res.json({ ok: true, delivered: o.leadPaneId });
     } catch (err) {
@@ -108,7 +109,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
         local: (ws, k, p, l) =>
           loadGuard
             .admit({ kind: 'project', label: l ?? p.slice(0, 48), workspaceId: ws.id }, () => startProject(ws, k, p, [], l), (r, err) =>
-              void promptAgent(c.paneId, systemTurn('shephrd', err ? `The queued Project could not start once load dropped: ${err.message}` : `The queued Project started now that load dropped: ${JSON.stringify(r)}`)).catch(() => {}),
+              void promptPane(c.paneId, systemTurn('shephrd', err ? `The queued Project could not start once load dropped: ${err.message}` : `The queued Project started now that load dropped: ${JSON.stringify(r)}`)).catch(() => {}),
             )
             .then((o) => (o.queued ? o : o.result)),
       }, preferCloud);
@@ -130,7 +131,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       const args = readWorkerArgs(req.body);
       if (c.orchestrator.session?.cloud) return void res.json(await spawnWorker(c, args));
       const out = await loadGuard.admit({ kind: 'session', label: `Worker: ${args.title}`.slice(0, 48), workspaceId: c.workspace.id }, () => spawnWorker(c, args), (r, err) =>
-        void promptAgent(c.paneId, systemTurn('shephrd', err ? `The queued Worker could not start once load dropped: ${err.message}` : `The queued Worker started now that load dropped: ${JSON.stringify(r)}`)).catch(() => {}),
+        void promptPane(c.paneId, systemTurn('shephrd', err ? `The queued Worker could not start once load dropped: ${err.message}` : `The queued Worker started now that load dropped: ${JSON.stringify(r)}`)).catch(() => {}),
       );
       res.json(out.queued ? out : out.result);
     } catch (err) {

@@ -44,6 +44,8 @@ export function fakeBoxes(): FakeBoxes {
 
   // A box the core makes (a Worker's): prework succeeds. First: the prework script names the outbox too.
   provider.handlers.push({ match: 'SHEPHRD_PREWORK_OK', reply: () => ok('SHEPHRD_PREWORK_OK\n') });
+  // A Message into the box's Claude Code (prompt.ts boxPromptScript): taken and confirmed.
+  provider.handlers.push({ match: 'SHEPHRD_PROMPT', reply: () => ok('SHEPHRD_PROMPT {"ok":true,"how":"transcript"}\n') });
   // The bridge's outbox read (prework.ts outboxReadScript): size, newline, the bytes from the offset.
   provider.handlers.push({
     match: 'outbox.jsonl',

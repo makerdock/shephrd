@@ -7,7 +7,8 @@ import path from 'node:path';
 import type { ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
-import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, promptAgent, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
+import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
+import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import { locateOptions } from '../prompts/answer.ts';
 import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
 import { DECISION_LINE, OUTCOME_BRIEF, deliverNote, outcomeFooter } from './outcomes.ts';
@@ -442,7 +443,7 @@ const CLOUD_DOC_NOTE = '\nIn a cloud box `publish_artifact` is not available: de
 
 /** Route a refined prompt to an existing Session (or any Project of the Workspace) and log it on the request. */
 export async function sendToSession(o: Orchestrator, prompt: string, request: { text: string; requestId?: string } | null): Promise<string | null> {
-  await promptAgent(o.leadPaneId, systemTurn('from the Workspace agent', prompt));
+  await promptPane(o.leadPaneId, systemTurn('from the Workspace agent', prompt), { launchWaitMs: TOOL_LAUNCH_WAIT_MS });
   markActed(o.id);
   cloudActed(o.leadPaneId);
   if (!request) return null;

@@ -22,7 +22,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | GET | `/stats/transcripts` | `TranscriptStats`, read-only: since the server started, transcript polls (`unchanged` = a `stat` only), bytes parsed and trackers made; screen reads (`pane.read`) sent, served from the cache and joined; and every fallback to a screen read, by `FallbackReason` and per pane (reason, the session herdr bound, cwd, count). The same summary is logged every 5 minutes. Code: `server/src/transcripts/stats.ts`. |
 | GET | `/agents/:paneId/screen?lines=` | Raw terminal text. |
 | GET | `/agents/:paneId/prompt` | `PanePrompt` for a blocked agent (poll while `parsing`). |
-| POST | `/agents/:paneId/prompt` `{text}` | Types `text` into the agent and presses Enter. |
+| POST | `/agents/:paneId/prompt` `{text}` | Types `text` into the agent and presses Enter. A local agent still launching (its first turn, up to 60 s; herdr refuses it) is retried for 10 s (`send_to_session`, `message_project`: 65 s), then `agent_starting`. A cloud Session's mirror pane: into its box, confirmed ("Cloud Sessions" → Prompts; errors carry `code` `box_unreachable`, `box_no_agent`, `box_unconfirmed` or `agent_blocked`). |
 | POST | `/agents/:paneId/prompt/answer` `{optionIndex, expect}` or `{text, expect}` | Answers a blocked agent's prompt the ovis way: finds the options on screen, presses ↑/↓ to the chosen one, Enter (never types the option's number; many menus aren't numbered). `text` only when `prompt.freeText`. 409 when the prompt on screen is no longer `expect`. |
 | POST | `/agents/:paneId/keys` `{keys[]}` | Raw keys (`pane.send_keys`, which works while blocked): Esc, interrupts. Use `/prompt/answer` for options. |
 | POST | `/agents/:paneId/focus` | Focuses the pane in the herdr TUI ("Open in herdr"). |
@@ -1279,8 +1279,14 @@ SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane sta
   (run beside the box's reads), `hook_prompt_close {id}` → `…/close`; `id` must be a UUID. Replies that land after the
   plugin returned `pending` reach the model from the box's own UserPromptSubmit (`additionalContext`) and Stop
   (`decision: "block"`) hooks, framed as data from Shephrd and capped; nothing is typed into the pane.
-- **Prompts.** `POST /agents/:paneId/prompt` types into the tab's pane, which is attached to the box's tmux, and marks
-  the box working so the bridge polls it.
+- **Prompts.** `POST /agents/:paneId/prompt`, `send_to_session` and every other Message to a mirror pane go into the box
+  over `instabox exec`, not through the pane (`server/src/cloud/prompt.ts` `promptPane`): herdr's `agent.prompt` refuses a
+  mirror pane, whose foreground process is `ssh`. In the box the script checks that Claude Code is in the foreground of
+  the tmux pane and no dialog is open, pastes (bracketed, control characters dropped), presses Enter, and waits up to
+  8 s for Claude Code's transcript to show the Message as a user turn, or queued when it is mid-turn. Nothing is ever
+  typed into the Mac's pane. Errors: `box_unreachable` (exec failed; not confirmed), `box_no_agent`, `agent_blocked`,
+  `box_unconfirmed` (typed, never taken), `box_error`. A slash command is confirmed by leaving the composer. One Message
+  at a time per box; a delivered one marks the box working so the bridge polls it.
 - **Close.** `POST /sessions/:id/close` and `close_session` check the box for uncommitted or unpushed work over exec and
   refuse (`closed: false` with the reason) unless `discard: true`; then the box is deleted and the tab closed. A box that
   can't be read is never treated as safe. Reopening a closed cloud Session is not supported.

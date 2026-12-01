@@ -192,6 +192,20 @@ const checkId = (id: string) => {
   return id;
 };
 
+/**
+ * What `instabox exec --json` said. When the script never ran (paused, deleted, unreachable) the CLI exits non-zero and
+ * its JSON is `{error: {code, message}}`: that message is the stderr, so callers can say why.
+ */
+export function execResult(r: CliResult): ExecResult {
+  try {
+    const j = JSON.parse(r.stdout) as { stdout?: string; stderr?: string; exitCode?: number; error?: { message?: unknown } };
+    const why = typeof j.error?.message === 'string' ? j.error.message : '';
+    return { code: typeof j.exitCode === 'number' ? j.exitCode : r.code || (why ? 1 : 0), stdout: j.stdout ?? '', stderr: redact(j.stderr ?? why) };
+  } catch {
+    return { code: r.code || 1, stdout: '', stderr: redact(r.stderr.trim().slice(0, 2000)) };
+  }
+}
+
 export class InstaboxProvider implements BoxProvider {
   readonly name = 'instabox';
 
@@ -211,12 +225,7 @@ export class InstaboxProvider implements BoxProvider {
   async exec(boxId: string, script: string, opts: { timeoutMs?: number } = {}): Promise<ExecResult> {
     const secs = Math.min(600, Math.max(5, Math.ceil((opts.timeoutMs ?? 60_000) / 1000)));
     const r = await runCli(['exec', checkId(boxId), '--stdin', '--json', '--timeout', String(secs), '--', 'bash', '-s'], { stdin: script, timeoutMs: secs * 1000 + 30_000 });
-    try {
-      const j = JSON.parse(r.stdout) as { stdout?: string; stderr?: string; exitCode?: number };
-      return { code: typeof j.exitCode === 'number' ? j.exitCode : r.code, stdout: j.stdout ?? '', stderr: redact(j.stderr ?? '') };
-    } catch {
-      return { code: r.code || 1, stdout: '', stderr: redact(r.stderr.trim().slice(0, 2000)) };
-    }
+    return execResult(r);
   }
 
   async remove(boxId: string): Promise<void> {

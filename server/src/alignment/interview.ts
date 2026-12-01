@@ -1,5 +1,5 @@
 import type { Alignment, Orchestrator, ServerEvent } from '@shephrd/shared';
-import { promptAgent } from '../herdr/client.ts';
+import { promptPane } from '../cloud/prompt.ts';
 import { AlignmentError, addQuestion, answerQuestion, getAlignment, newAlignment, saveAlignment } from '../store/alignments.ts';
 import { systemTurn } from '../transcripts/notice.ts';
 
@@ -40,7 +40,7 @@ export class Interviews {
 
   async start(o: Orchestrator, topic: string, meetingId: string | null): Promise<Alignment> {
     const a = newAlignment({ workspaceId: o.workspaceId, orchestratorId: o.id, paneId: o.leadPaneId, topic, meetingId });
-    await promptAgent(a.paneId, protocolPrompt(a));
+    await promptPane(a.paneId, protocolPrompt(a));
     return this.publish(a);
   }
 
@@ -58,7 +58,7 @@ export class Interviews {
     if (a.status !== 'live') throw new AlignmentError(`the interview is ${a.status}`);
     const q = answerQuestion(a, questionId, answer.trim());
     const n = a.questions.indexOf(q) + 1;
-    await promptAgent(a.paneId, systemTurn('shephrd', `Answer ${n} (alignment ${a.id}) to “${q.text}”: ${q.answer}`));
+    await promptPane(a.paneId, systemTurn('shephrd', `Answer ${n} (alignment ${a.id}) to “${q.text}”: ${q.answer}`));
     return this.publish(a);
   }
 
@@ -82,7 +82,7 @@ export class Interviews {
     a.endedAt = Date.now();
     saveAlignment(a);
     const answered = a.questions.filter((q) => q.answer).length;
-    await promptAgent(
+    await promptPane(
       a.paneId,
       systemTurn(
         'shephrd',

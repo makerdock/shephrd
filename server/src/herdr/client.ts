@@ -109,6 +109,21 @@ export async function readPane(paneId: string, lines = 200, socketPath = config.
   return read('visible');
 }
 
+/** `pane.get`: one pane's stamps and agent state. */
+export async function getPane(paneId: string): Promise<{ tokens?: Record<string, string>; agent_status?: string }> {
+  return (await request<{ pane: { tokens?: Record<string, string>; agent_status?: string } }>('pane.get', { pane_id: paneId })).pane;
+}
+
+/** Whether herdr still counts this agent as launching (`agent.start`, until it is first ready or the start times out). */
+export async function launchPending(paneId: string): Promise<boolean> {
+  const res = await request<{ agent: { launch_pending?: boolean } }>('agent.get', { target: paneId }).catch(() => null);
+  return res?.agent.launch_pending === true;
+}
+
+/**
+ * Local panes only, and only through herdr's own checks (the agent is in the foreground and not blocked). Send a Message
+ * with `promptPane` (cloud/prompt.ts), which also handles cloud mirror panes.
+ */
 export async function promptAgent(paneId: string, text: string): Promise<void> {
   await request('agent.prompt', { target: paneId, text });
 }
