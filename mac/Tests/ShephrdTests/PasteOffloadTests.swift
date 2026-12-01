@@ -9,11 +9,13 @@ import XCTest
 @MainActor
 final class PasteOffloadTests: XCTestCase {
     private var pasteboards: [NSPasteboard] = []
+    private var sends: [String] = []
 
     override func setUp() {
         super.setUp()
         URLProtocol.registerClass(UploadStub.self)
         UploadStub.reset()
+        sends = []
     }
 
     override func tearDown() {
@@ -115,7 +117,7 @@ final class PasteOffloadTests: XCTestCase {
             host.addSubview(editor)
             let w = TestWindow.make(host: host, size: frame.size, key: true)
             catcher.pasteboard = pb
-            catcher.onPaste = { _ in taken.append(i) }
+            catcher.onPaste = { _ in taken.append(i); return true }
             XCTAssertTrue(w.makeFirstResponder(editor))
             return (w, catcher)
         }
@@ -159,7 +161,7 @@ final class PasteOffloadTests: XCTestCase {
     /// The catcher skips renders that change nothing, so a change that matters must still reach it.
     func testDisablingAndEnablingReachesTheCatcher() throws {
         let store = AppStore(demo: true), driver = Driver()
-        let w = TestWindow.make(Driven(driver: driver, make: { self.composer(store, disabled: $0) }).environment(store), size: NSSize(width: 600, height: 200), key: true)
+        let w = TestWindow.make(Driven(driver: driver, make: { self.composer(store, disabled: $0.disabled) }).environment(store), size: NSSize(width: 600, height: 200), key: true)
         wait { !self.all(PasteCatcherView.self, in: w).isEmpty }
         let catcher = all(PasteCatcherView.self, in: w)[0]
         XCTAssertNotNil(catcher.onPaste)
@@ -212,7 +214,180 @@ final class PasteOffloadTests: XCTestCase {
         shot(c, "upload-failed")
     }
 
+    /// The path goes into the text on retry, and the failure is gone.
+    func testRetryUploadsTheSamePasteAgain() throws {
+        UploadStub.status = 500
+        let c = try compose()
+        c.type("look")
+        XCTAssertNil(c.catcher.handle(key("v", .command, in: c.window)))
+        wait { self.failures(c.store) == 1 }
+        UploadStub.status = 200
+        let item = try XCTUnwrap(PasteUploads.of(c.store).items.first)
+        XCTAssertEqual(item.text, lines(50), "kept whole")
+        PasteUploads.of(c.store).retry(owner: try XCTUnwrap(item.owner), chat: "agent:wA", api: c.store.api)
+        wait { c.string.contains("stub-2.txt") }
+        XCTAssertEqual(c.string, "look\n/uploads/wA/stub-2.txt\n")
+        XCTAssertEqual(failures(c.store), 0)
+    }
+
+    /// The second is uploaded first, then the first fails: the second must not be left behind.
+    func testAPasteBehindAFailedOneStillLands() throws {
+        UploadStub.held = true
+        let c = try compose()
+        XCTAssertNil(c.catcher.handle(key("v", .command, in: c.window)))
+        wait { UploadStub.contentTypes.count == 1 }
+        XCTAssertNil(c.catcher.handle(key("v", .command, in: c.window)))
+        wait { UploadStub.contentTypes.count == 2 }
+        UploadStub.release(2)
+        wait { PasteUploads.of(c.store).items.last?.state == .ready("/uploads/wA/stub-2.txt") }
+        wait(0.1)
+        XCTAssertEqual(c.string, "", "never out of order")
+        UploadStub.status = 500
+        UploadStub.release()
+        wait { c.string == "/uploads/wA/stub-2.txt\n" }
+        XCTAssertEqual(failures(c.store), 1)
+    }
+
+    func testSendWaitsForAPasteToUpload() throws {
+        UploadStub.held = true
+        let c = try compose()
+        c.type("look at this log")
+        XCTAssertNil(c.catcher.handle(key("v", .command, in: c.window)))
+        wait { UploadStub.contentTypes.count == 1 }
+        c.pressReturn()
+        wait(0.2)
+        XCTAssertEqual(sends, [])
+        UploadStub.release()
+        wait { c.string.contains("stub-1.txt") }
+        c.pressReturn()
+        wait { !self.sends.isEmpty }
+        XCTAssertEqual(sends, ["look at this log\n/uploads/wA/stub-1.txt"])
+        XCTAssertTrue(PasteUploads.of(c.store).items.isEmpty, "sent")
+    }
+
+    func testSendWaitsForAFailedPasteToBeRetriedOrDiscarded() throws {
+        UploadStub.status = 500
+        let c = try compose()
+        c.type("look at this log")
+        XCTAssertNil(c.catcher.handle(key("v", .command, in: c.window)))
+        wait { self.failures(c.store) == 1 }
+        wait(0.1)
+        c.pressReturn()
+        wait(0.2)
+        XCTAssertEqual(sends, [])
+        XCTAssertEqual(c.string, "look at this log")
+        PasteUploads.of(c.store).discardFailed(owner: try XCTUnwrap(PasteUploads.of(c.store).items.first?.owner), chat: "agent:wA")
+        wait(0.1)
+        c.pressReturn()
+        wait { !self.sends.isEmpty }
+        XCTAssertEqual(sends, ["look at this log"])
+    }
+
+    // MARK: The chat it was pasted in
+
+    /// The composer is the same view in the next Session, and its draft goes along; the paste doesn't.
+    func testAPasteBegunInOneChatWaitsForThatChat() throws {
+        UploadStub.held = true
+        let c = try compose(chat: "A")
+        c.type("draft")
+        XCTAssertNil(c.catcher.handle(key("v", .command, in: c.window)))
+        wait { UploadStub.contentTypes.count == 1 }
+        c.driver.chat = "B"
+        wait(0.2)
+        UploadStub.release()
+        wait { PasteUploads.of(c.store).items.first?.state == .ready("/uploads/wA/stub-1.txt") }
+        wait(0.2)
+        XCTAssertEqual(c.string, "draft", "B has the draft, not A's paste")
+        c.pressReturn()
+        wait { self.sends == ["draft"] }
+        c.driver.chat = "A"
+        wait { c.string == "/uploads/wA/stub-1.txt\n" }
+    }
+
+    /// One already in the text goes back out of it, so it can't be sent to another chat.
+    func testAPathInTheTextStaysWithItsChat() throws {
+        let c = try compose(chat: "A")
+        c.type("draft")
+        XCTAssertNil(c.catcher.handle(key("v", .command, in: c.window)))
+        wait { c.string.contains("stub-1.txt") }
+        c.driver.chat = "B"
+        wait { c.string == "draft" }
+        c.driver.chat = "A"
+        wait { c.string == "draft\n/uploads/wA/stub-1.txt\n" }
+    }
+
+    /// The Workspace agent tab to a Session and back: the composer unmounts with a paste in flight, failed, or in its text.
+    func testAPasteOutlivesItsComposer() throws {
+        for outcome in ["in flight", "in the text", "failed"] {
+            UploadStub.reset()
+            UploadStub.held = outcome == "in flight"
+            UploadStub.status = outcome == "failed" ? 500 : 200
+            let c = try compose()
+            XCTAssertNil(c.catcher.handle(key("v", .command, in: c.window)), outcome)
+            if outcome == "in the text" { wait { c.string.contains("stub-1.txt") } }
+            if outcome == "failed" { wait { self.failures(c.store) == 1 } } else { wait { UploadStub.contentTypes.count == 1 } }
+            c.driver.shown = false
+            wait { self.fields(in: c.window).isEmpty && PasteUploads.of(c.store).items.first?.owner == nil }
+            XCTAssertEqual(PasteUploads.of(c.store).items.count, 1, outcome)
+            UploadStub.release()
+            wait(0.2)
+            c.driver.shown = true
+            wait { !self.fields(in: c.window).isEmpty && PasteUploads.of(c.store).items.first?.owner != nil }
+            wait(0.2)
+            let shown = fields(in: c.window).first?.stringValue ?? ""
+            if outcome == "failed" {
+                XCTAssertEqual(failures(c.store), 1, "still there to retry")
+            } else {
+                XCTAssertEqual(shown, "/uploads/wA/stub-1.txt\n", outcome)
+            }
+        }
+    }
+
+    func testRemovingAPath() {
+        XCTAssertEqual(PasteOffload.removing(path: "/u/a.txt", from: "/u/a.txt\n"), "")
+        XCTAssertEqual(PasteOffload.removing(path: "/u/a.txt", from: "x\n/u/a.txt\n"), "x")
+        XCTAssertEqual(PasteOffload.removing(path: "/u/a.txt", from: "x\n/u/a.txt\ny"), "x\ny")
+        XCTAssertNil(PasteOffload.removing(path: "/u/a.txt", from: "see /u/a.txt here"))
+    }
+
+    // MARK: Cloud
+
+    func testACloudSessionsPasteStaysText() throws {
+        let store = AppStore(demo: true)
+        DemoData.load(into: store)
+        let o = try XCTUnwrap(store.orchestrator("wA:share")), worker = try XCTUnwrap(o.spawned.first)
+        XCTAssertFalse(PasteOffload.isCloud(paneId: o.leadPaneId, in: store))
+        markCloud("wA:share", in: store)
+        XCTAssertTrue(PasteOffload.isCloud(paneId: o.leadPaneId, in: store))
+        XCTAssertTrue(PasteOffload.isCloud(paneId: worker.paneId, in: store), "an @-mentioned Worker of a cloud Project")
+        XCTAssertFalse(PasteOffload.isCloud(paneId: "agent:wA", in: store), "the Workspace agent runs on the server")
+
+        let c = try compose(chat: o.leadPaneId, cloud: true)
+        XCTAssertNotNil(c.catcher.handle(key("v", .command, in: c.window)), "pasted as before")
+        XCTAssertNotNil(c.catcher.handle(key("v", .command, in: c.window, isRepeat: true)))
+        wait(0.2)
+        XCTAssertEqual(UploadStub.contentTypes, [])
+    }
+
     // MARK: Helpers
+
+    private func failures(_ store: AppStore) -> Int {
+        PasteUploads.of(store).items.filter { if case .failed = $0.state { return true } else { return false } }.count
+    }
+
+    /// Puts the demo Session in a cloud box.
+    private func markCloud(_ id: String, in store: AppStore) {
+        if store.state == nil { DemoData.load(into: store) }
+        guard var state = store.state else { return XCTFail("no demo state") }
+        for w in state.workspaces.indices {
+            for o in state.workspaces[w].orchestrators.indices where state.workspaces[w].orchestrators[o].id == id {
+                var s = state.workspaces[w].orchestrators[o].session ?? SessionInfo()
+                s.cloud = CloudSessionInfo(box: "box-1", provider: nil)
+                state.workspaces[w].orchestrators[o].session = s
+            }
+        }
+        store.state = state
+    }
 
     private func lines(_ n: Int) -> String { (1...n).map { "line \($0)" }.joined(separator: "\n") }
 
@@ -229,9 +404,9 @@ final class PasteOffloadTests: XCTestCase {
                          context: nil, characters: characters, charactersIgnoringModifiers: ignoring ?? characters, isARepeat: isRepeat, keyCode: 9)!
     }
 
-    private func composer(_ store: AppStore, workspace: String? = "wA", disabled: Bool = false) -> some View {
+    private func composer(_ store: AppStore, workspace: String? = "wA", disabled: Bool = false, chat: String = "agent:wA") -> some View {
         Composer(placeholder: "Ask for anything…", hint: "@ a session to point the agent at it", mentionables: [], disabled: disabled,
-                 onSend: { _, _ in }, onMic: nil, uploadWorkspaceId: workspace)
+                 onSend: { text, _ in self.sends.append(text) }, onMic: nil, uploadWorkspaceId: workspace, pasteChat: chat)
     }
 
     @MainActor
@@ -239,17 +414,23 @@ final class PasteOffloadTests: XCTestCase {
         let store: AppStore
         let window: TestWindow
         let catcher: PasteCatcherView
+        let driver: Driver
         /// What the box holds, read from its editor.
         var string: String { (window.firstResponder as? NSTextView)?.string ?? "<no editor>" }
         func type(_ s: String) {
             (window.firstResponder as? NSTextView)?.insertText(s, replacementRange: NSRange(location: NSNotFound, length: 0))
         }
+        func pressReturn() { (window.firstResponder as? NSTextView)?.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
     }
 
     /// One composer in its own window, focused, with `clipboard` on a private pasteboard (50 lines by default).
-    private func compose(clipboard: String? = nil) throws -> Composed {
+    private func compose(clipboard: String? = nil, chat: String = "agent:wA", cloud: Bool = false) throws -> Composed {
         let store = AppStore(demo: true)
-        let view = composer(store).padding(20).frame(width: 640, height: 220, alignment: .bottom).background(Theme.page)
+        let driver = Driver()
+        driver.chat = chat
+        if cloud { markCloud("wA:share", in: store) }
+        let view = Driven(driver: driver) { self.composer(store, chat: $0.chat) }
+            .padding(20).frame(width: 640, height: 220, alignment: .bottom).background(Theme.page)
             .environment(store).environment(\.colorScheme, .dark)
         let w = TestWindow.make(view, size: NSSize(width: 640, height: 220), key: true)
         wait { !self.all(PasteCatcherView.self, in: w).isEmpty && !self.fields(in: w).isEmpty }
@@ -259,7 +440,7 @@ final class PasteOffloadTests: XCTestCase {
         wait(0.3)
         if !(w.firstResponder is NSTextView) { XCTAssertTrue(w.makeFirstResponder(try XCTUnwrap(fields(in: w).first))) }
         wait { w.firstResponder is NSTextView }
-        return Composed(store: store, window: w, catcher: catcher)
+        return Composed(store: store, window: w, catcher: catcher, driver: driver)
     }
 
     private func all<T: NSView>(_ type: T.Type, in window: NSWindow) -> [T] {
@@ -290,12 +471,19 @@ final class PasteOffloadTests: XCTestCase {
 }
 
 @Observable
-private final class Driver { var disabled = false }
+private final class Driver {
+    var disabled = false
+    var chat = "agent:wA"
+    /// The composer is on screen.
+    var shown = true
+}
 
 private struct Driven<V: View>: View {
     var driver: Driver
-    var make: (Bool) -> V
-    var body: some View { make(driver.disabled) }
+    var make: (Driver) -> V
+    var body: some View {
+        if driver.shown { make(driver) } else { Text("another page") }
+    }
 }
 
 /// Answers `POST …/uploads` in place of a server; `held` keeps the answers back until `release()`.
@@ -314,8 +502,13 @@ private final class UploadStub: URLProtocol {
         status = 200
     }
 
-    static func release() {
-        let stubs = lock.withLock { let w = waiting; waiting = []; return w }
+    /// Answers the held uploads, or only the `n`th.
+    static func release(_ n: Int? = nil) {
+        let stubs = lock.withLock {
+            let w = waiting.filter { n == nil || $0.n == n }
+            waiting.removeAll { n == nil || $0.n == n }
+            return w
+        }
         stubs.forEach { $0.answer() }
     }
 

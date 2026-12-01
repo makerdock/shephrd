@@ -174,6 +174,7 @@ struct ChatView: View {
                 },
                 onMic: onMic,
                 uploadWorkspaceId: agentWorkspaceId ?? orchestrator?.workspaceId,
+                pasteChat: paneId,
                 compact: style == .compact,
                 focusRequest: composerFocusRequest
             )

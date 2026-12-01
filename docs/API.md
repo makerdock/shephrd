@@ -935,8 +935,10 @@ path straight into the text, for the Workspace agent and Sessions alike.
 
 **Paste offloading (the Mac composer).** A ⌘V, ⇧⌘V or ⌥⇧⌘V of 1,500+ characters or 30+ lines never enters the text box,
 because laying it out there hangs the app. The composer uploads it as `text/plain` and puts the stored path in the
-message on its own line (`PasteOffload.swift`). Sending waits for the upload. A failed upload keeps the paste above the
-box with Retry and Discard. Smaller pastes go into the box as they are.
+message on its own line (`PasteOffload.swift`). A failed upload keeps the paste above the box with Retry and Discard, and
+sending waits until each paste is uploaded or discarded. A paste belongs to the chat it was pasted in: it waits there
+while you are in another chat. Smaller pastes go into the box as they are, and so does any paste to an agent in a cloud
+box, which can't read a file on the server's machine. Idea chats don't offload.
 
 ### Media on cards
 

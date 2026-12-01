@@ -22,6 +22,9 @@ struct Composer: View {
     /// the text on its own line, which is how the agent reads it and how the chat draws it inline. A large paste goes the
     /// same way, as a text file (PasteOffload.swift).
     var uploadWorkspaceId: String? = nil
+    /// The chat's pane id. Set with `uploadWorkspaceId` to take large pastes: one only ever goes into the chat it was
+    /// pasted in, and waits for it (`PasteUploads`) while this composer is gone or shows another chat.
+    var pasteChat: String? = nil
     /// The side panel's composer (`ChatStyle.compact`): a smaller box and send button, the hint line only while uploading,
     /// and the mention list as wide as the box.
     var compact = false
@@ -40,13 +43,8 @@ struct Composer: View {
     @State private var dropTargeted = false
     /// Dropped images still uploading.
     @State private var uploading = 0
-    /// Large pastes still uploading. Sending waits for them, so a message never leaves without its paste.
-    @State private var pasting = 0
-    /// The last paste's upload: the next one waits for it, so the paths land in the order pasted.
-    @State private var lastPaste: Task<Void, Never>?
-    /// Pastes whose upload failed, kept until you retry or discard them (the pasteboard may have moved on), and why.
-    @State private var failedPastes: [String] = []
-    @State private var pasteError = ""
+    /// This composer, as the holder of the pastes in it (`PasteUploads`).
+    @State private var composerId = UUID()
 
     /// The `@word` being typed at the end of the text, if any.
     private var mentionQuery: String? {
@@ -62,10 +60,10 @@ struct Composer: View {
         return Array(list.prefix(8))
     }
 
-    var body: some View {
+    private var stack: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let accessory { accessory }
-            if !failedPastes.isEmpty { failedPasteBar }
+            if !pasteErrors.isEmpty { failedPasteBar }
             ZStack(alignment: .bottomLeading) {
                 box
                 if !matches.isEmpty {
@@ -77,6 +75,27 @@ struct Composer: View {
                     .font(Theme.font(compact ? 11.5 : 12)).foregroundStyle(Theme.textFaint).padding(.leading, compact ? 12 : 16)
             }
         }
+    }
+
+    /// The box and what follows its large pastes (apart from `body`, which is too long a chain to type-check with it).
+    private var pasteAware: some View {
+        stack
+        .onAppear { takePastes() }
+        .onChange(of: pasteChat) { old, _ in
+            leavePastes(of: old)
+            takePastes()
+        }
+        .onChange(of: readyPastes) { takePastes() }
+        .onChange(of: pasteChat.map { pastes.orphans(of: $0) } ?? []) { takePastes() }
+        // A toast per failure; the bar above the box stays until Retry or Discard.
+        .onChange(of: pasteErrors) { old, new in
+            if new.count > old.count, let why = new.last { store.toast = "Couldn't attach the paste: \(why)" }
+        }
+        .onDisappear { leavePastes(of: pasteChat) }
+    }
+
+    var body: some View {
+        pasteAware
         .onAppear {
             usePrefill()
             if focusRequest == nil { takeFocus() } else { takeRequestedFocus() }
@@ -88,11 +107,47 @@ struct Composer: View {
         .onDisappear { if focused && focusRequest == nil { store.composerFocused = false } }
     }
 
+    // MARK: - Large pastes (PasteOffload.swift)
+
+    private var pastes: PasteUploads { PasteUploads.of(store) }
+
+    /// The pastes this composer holds for the chat it shows.
+    private var heldPastes: [PasteUploads.Item] { pasteChat.map { pastes.held(by: composerId, in: $0) } ?? [] }
+    /// Not in the text yet (and not failed).
+    private var pasting: Int {
+        heldPastes.filter { if case .ready = $0.state { return true } else { return $0.state == .uploading } }.count
+    }
+    private var pasteErrors: [String] { heldPastes.compactMap { if case .failed(let why) = $0.state { return why } else { return nil } } }
+    /// Changes whenever a paste may be ready for the text: what `takeReady` would take.
+    private var readyPastes: [UUID] {
+        heldPastes.prefix { $0.state != .uploading }.compactMap { if case .ready = $0.state { return $0.id } else { return nil } }
+    }
+
     private var pasteCatcher: PasteCatcher {
-        let ws = disabled || renderingSnapshot ? nil : uploadWorkspaceId
-        return PasteCatcher(workspaceId: ws, store: ObjectIdentifier(store)) { pasted in
-            if let ws { offload(pasted, workspaceId: ws) }
+        let ws = disabled || renderingSnapshot || pasteChat == nil ? nil : uploadWorkspaceId
+        return PasteCatcher(workspaceId: ws, store: ObjectIdentifier(store), chat: pasteChat) { pasted in
+            guard let ws, let pasteChat else { return false }
+            // An agent in a cloud box can't read a file on the server's Mac: its paste goes into the box as text.
+            guard !PasteOffload.isCloud(paneId: target?.paneId ?? pasteChat, in: store) else { return false }
+            pastes.add(pasted, chat: pasteChat, workspaceId: ws, owner: composerId, api: store.api)
+            return true
         }
+    }
+
+    /// Takes over the chat's pastes that no composer holds, and puts finished ones into the text.
+    private func takePastes() {
+        guard let pasteChat, !renderingSnapshot else { return }
+        pastes.adopt(pasteChat, by: composerId)
+        for path in pastes.takeReady(owner: composerId, chat: pasteChat) {
+            text = PasteOffload.adding(path: path, to: text)
+        }
+    }
+
+    /// The pastes stay with the chat they were pasted in: their paths come out of the text, which is kept as it is.
+    private func leavePastes(of chat: String?) {
+        guard let chat, !renderingSnapshot, !pastes.held(by: composerId, in: chat).isEmpty else { return }
+        let left = pastes.leave(chat, owner: composerId, text: text)
+        if left != text { text = left }
     }
 
     private var uploadingLabel: String? {
@@ -101,41 +156,21 @@ struct Composer: View {
         return nil
     }
 
-    /// A large paste (PasteOffload.swift): uploads it as a file and adds its stored path to the text on its own line.
-    /// The field keeps its text and focus meanwhile; a failure keeps the paste in `failedPastes`.
-    private func offload(_ pasted: String, workspaceId: String) {
-        pasting += 1
-        let previous = lastPaste
-        lastPaste = Task {
-            await previous?.value
-            defer { pasting -= 1 }
-            do {
-                let file = try await store.api.upload(workspaceId: workspaceId, data: Data(pasted.utf8), contentType: "text/plain")
-                text = PasteOffload.adding(path: file.path, to: text)
-            } catch {
-                failedPastes.append(pasted)
-                pasteError = error.localizedDescription
-                store.toast = "Couldn't attach the paste: \(error.localizedDescription)"
-            }
-        }
-    }
-
     private var failedPasteBar: some View {
-        HStack(spacing: 10) {
+        let failed = pasteErrors
+        return HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle").font(.system(size: 11)).foregroundStyle(Theme.text)
-            Text("Couldn't attach \(failedPastes.count == 1 ? "the paste" : "\(failedPastes.count) pastes"): \(pasteError)")
+            Text("Couldn't attach \(failed.count == 1 ? "the paste" : "\(failed.count) pastes"): \(failed.last ?? "")")
                 .font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(2)
             Spacer(minLength: 8)
-            if let ws = uploadWorkspaceId {
-                Button("Retry") {
-                    let again = failedPastes
-                    failedPastes = []
-                    for p in again { offload(p, workspaceId: ws) }
-                }
-                .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
+            Button("Retry") {
+                if let pasteChat { pastes.retry(owner: composerId, chat: pasteChat, api: store.api) }
             }
-            Button("Discard") { failedPastes = [] }
-                .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.textFaint)
+            .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
+            Button("Discard") {
+                if let pasteChat { pastes.discardFailed(owner: composerId, chat: pasteChat) }
+            }
+            .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.textFaint)
         }
         .padding(.horizontal, compact ? 12 : 16)
     }
@@ -334,8 +369,13 @@ struct Composer: View {
             store.toast = "Your paste is still uploading. Send again in a moment."
             return
         }
+        guard pasteErrors.isEmpty else {
+            store.toast = "A paste didn't upload. Retry or discard it, then send."
+            return
+        }
         guard !t.isEmpty else { return }
         onSend(t, target)
+        if let pasteChat { pastes.sent(owner: composerId, chat: pasteChat) }
         text = ""
         target = nil
         // Keep typing after a send (the send button can take focus away).
