@@ -48,6 +48,7 @@ import { WorkspaceProfiler, profilable } from './workspaces/profile.ts';
 import { LogoFetcher } from './workspaces/logos.ts';
 import { RootError, checkRoot, knownRoots } from './workspaces/open.ts';
 import { db } from './store/db.ts';
+import { typedByUser } from './transcripts/notice.ts';
 
 /**
  * The live model of every herdr agent, plus the Group chat rules: Status check Verdicts (and opened PRs)
@@ -420,6 +421,21 @@ export class Fleet extends EventEmitter implements CheckSource {
     if (tracker) return tracker.lastAssistantText();
     const screen = await this.screenOf(paneId, 60, { kind: ch.kind, sessionId: ch.sessionId, cwd: ch.cwd }).catch(() => '');
     return screen.trimEnd().split('\n').slice(-15).join('\n') || null;
+  }
+
+  /**
+   * When the user last typed into a pane's conversation (ms epoch), or null: Shephrd's own turns (`[shephrd] …`,
+   * `[from the Workspace agent] …`) don't count. As the transcript poll last read it.
+   */
+  lastUserPromptAt(paneId: string): number | null {
+    const ch = this.channel(paneId);
+    if (!ch) return null;
+    const tracker = this.trackerFor({ agent: ch.kind, sessionId: ch.sessionId, cwd: ch.cwd, paneId: ch.paneId });
+    for (let i = (tracker?.messages.length ?? 0) - 1; i >= 0; i--) {
+      const m = tracker!.messages[i]!;
+      if (m.role === 'user' && typedByUser(m.text)) return m.ts;
+    }
+    return null;
   }
 
   /**

@@ -521,6 +521,31 @@ export async function closeSession(
   o: Orchestrator,
   opts: { reason: string; auto?: boolean; prs?: ClosedSession['prs']; discard?: boolean; stop?: boolean },
 ): Promise<CloseOutcome> {
+  // One close per tab: a second caller (the auto-close sweep and the Workspace agent, or two sweeps) while it runs, or
+  // moments after, gets a refusal instead of writing a second record and report.
+  const busy = closing.get(o.id);
+  if (busy && Date.now() - busy < CLOSE_SETTLE_MS) return { closed: false, reason: `"${o.name}" is already being closed.` };
+  closing.set(o.id, Infinity);
+  try {
+    const out = await closeNow(fleet, o, opts);
+    if (!out.closed) closing.delete(o.id);
+    else closing.set(o.id, Date.now());
+    return out;
+  } catch (err) {
+    closing.delete(o.id);
+    throw err;
+  }
+}
+
+/** Tabs `closeSession` is closing or just closed, by when; a stale herdr snapshot may list one a moment longer. */
+const closing = new Map<string, number>();
+const CLOSE_SETTLE_MS = 60_000;
+
+async function closeNow(
+  fleet: Fleet,
+  o: Orchestrator,
+  opts: { reason: string; auto?: boolean; prs?: ClosedSession['prs']; discard?: boolean; stop?: boolean },
+): Promise<CloseOutcome> {
   const { lead, cwd, isWorktree, main, branch, shared } = await closeTarget(fleet, o);
   if (lead?.status === 'working' && !opts.stop) return { closed: false, reason: `"${o.name}" is working right now; closing would cut it off.` };
   // A worktree another tab is in stays, so closing this tab loses nothing in it.

@@ -144,3 +144,11 @@ export function withNotice<T extends ChatMessage>(msg: T, compacted = false): T 
   const notice = noticeOf(msg.text, compacted);
   return notice ? { ...msg, notice } : msg;
 }
+
+/**
+ * Whether a user turn is the user talking: not a notice Shephrd wrote (`[report]`, `[reminder]`, `[shephrd]`), not the
+ * Workspace agent's `[from the Workspace agent]` relay, not a compaction summary. Auto-close reads this.
+ */
+export function typedByUser(text: string): boolean {
+  return !noticeOf(text) && !/^\[from the Workspace agent\]/.test(text);
+}
