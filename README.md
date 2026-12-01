@@ -60,7 +60,8 @@ herdr plugin link plugins/herdr
 
 The live server (LaunchAgent `dev.shephrd.server`) and `/Applications/Shephrd.app` run from a dedicated detached
 worktree, `~/.shephrd/live-server`, that no Session owns. Closing a Session never takes the server down. Don't deploy from
-a Session worktree or from the primary checkout. To redeploy the latest `main`:
+a Session worktree or from the primary checkout. Settings → Updates in the Mac app does this from then on; by hand, to
+redeploy the latest `main`:
 
 ```bash
 cd ~/.shephrd/live-server && git fetch && git checkout --detach origin/main && npm ci && launchctl kickstart -k gui/$UID/dev.shephrd.server

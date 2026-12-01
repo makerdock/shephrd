@@ -1,12 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AttentionItem, ShephrdEvent, SystemLoad } from '@shephrd/shared';
-import { LoadGuard, type GuardAgent, type GuardDeps } from './load-guard.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { LoadGuard, RESUME_HOLD_MS, SAMPLE_MS, type GuardAgent, type GuardDeps } from './load-guard.ts';
+import { toldStore } from './told-store.ts';
 import { classify, DEFAULT_THRESHOLDS, initialPolicy, pickPause, readSettings, step, type LoadSample } from './policy.ts';
 import { groupByPane, heavyLabel, parseEnvPs, parseEtime, parsePs, parseTherm, pressureLevel, type RawSample } from './sample.ts';
 import { duration, findOrphans, heavyGroups, parseDescribe, type OrphanProcs } from './orphans.ts';
 import { parseDu } from './disk.ts';
 
+/** Ticks of calm before a resume goes out. */
+const HOLD = RESUME_HOLD_MS / SAMPLE_MS;
 const GB = 1024 ** 3;
 const T = DEFAULT_THRESHOLDS;
 const at = (load1: number, extra: Partial<LoadSample> = {}): LoadSample => ({ load1, cores: 10, memory: 'normal', thermal: 'nominal', diskFreeBytes: 100 * GB, ...extra });
@@ -144,7 +150,7 @@ test('memory pressure and pmset thermal parsing', () => {
 
 // ---- the guard, with a stub herdr ---------------------------------------------------------
 
-function harness(opts: { agents?: GuardAgent[]; enabled?: boolean; procs?: OrphanProcs } = {}) {
+function harness(opts: { agents?: GuardAgent[]; enabled?: boolean; procs?: OrphanProcs; store?: GuardDeps['store']; prompt?: GuardDeps['prompt'] } = {}) {
   let now = 1000;
   let sample: RawSample = raw(2);
   const sent: { paneId: string; text: string }[] = [];
@@ -157,10 +163,11 @@ function harness(opts: { agents?: GuardAgent[]; enabled?: boolean; procs?: Orpha
   const deps: GuardDeps = {
     sample: async () => ({ ...sample, at: now }),
     thermal: async () => ({ state: 'nominal', speedLimit: null }),
-    prompt: async (paneId, text) => {
+    store: opts.store,
+    prompt: opts.prompt ?? (async (paneId, text) => {
       if (paneId === 'gone') throw new Error('no such pane');
       sent.push({ paneId, text });
-    },
+    }),
     agents: () => agents,
     regenerable: async () => [{ path: '/u/Library/Developer/Xcode/DerivedData', bytes: 40 * GB, what: 'Xcode DerivedData' }],
     emit: (ev) => events.push(ev),
@@ -226,12 +233,12 @@ test('overloaded: the heaviest agent is paused, other working agents redirected,
   await h.tick(3);
   assert.equal(h.sent.length, 2);
 
-  // Recovering takes calmSamples (3) under the exit line, then both are told to resume.
+  // Recovering takes calmSamples (3) under the exit line, and RESUME_HOLD_MS of calm before both are told to resume.
   h.set(raw(2));
-  await h.tick(2);
-  assert.equal(h.sent.length, 2);
-  await h.tick(1);
+  await h.tick(3);
   assert.equal(h.guard.level, 'ok');
+  assert.equal(h.sent.length, 2);
+  await h.tick(HOLD);
   assert.deepEqual(
     h.sent.slice(2).map((s) => [s.paneId, s.text]),
     [
@@ -240,6 +247,55 @@ test('overloaded: the heaviest agent is paused, other working agents redirected,
     ],
   );
   assert.deepEqual(h.loads().at(-1)!.load.paused, []);
+});
+
+test('flapping: a dip under overloaded and back says nothing, in either direction', async () => {
+  const h = harness();
+  h.set(raw(20));
+  await h.tick(2);
+  assert.equal(h.sent.length, 2);
+  for (let i = 0; i < 4; i++) {
+    h.set(raw(7)); // busy
+    await h.tick(4);
+    assert.equal(h.guard.level, 'busy');
+    h.set(raw(20));
+    await h.tick(3);
+    assert.equal(h.guard.level, 'overloaded');
+  }
+  assert.equal(h.sent.length, 2, 'the status never really changed');
+  h.set(raw(2));
+  await h.tick(3 + HOLD);
+  assert.equal(h.sent.length, 4);
+  // A new episode is a change again.
+  h.set(raw(20));
+  await h.tick(2);
+  assert.equal(h.sent.length, 6);
+});
+
+test('a restart neither repeats the pause nor forgets the resume', async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-told-')), 'told.json');
+  const a = harness({ store: toldStore(file) });
+  a.set(raw(20));
+  await a.tick(2);
+  assert.equal(a.sent.length, 2);
+  const b = harness({ store: toldStore(file) });
+  b.set(raw(20));
+  await b.tick(4);
+  assert.equal(b.sent.length, 0);
+  b.set(raw(2));
+  await b.tick(3 + HOLD);
+  assert.deepEqual(b.sent.map((s) => s.paneId), ['w1:p1', 'w1:p2']);
+  assert.deepEqual(toldStore(file).read(), { paused: [], redirected: [], manual: false });
+  fs.writeFileSync(file, '{torn');
+  assert.equal(toldStore(file).read(), null);
+});
+
+test('a send that timed out may have landed: it is not said again', async () => {
+  let tries = 0;
+  const h = harness({ prompt: async () => { tries++; throw new Error('herdr agent.prompt timed out'); } });
+  h.set(raw(20));
+  await h.tick(6);
+  assert.equal(tries, 2, 'one try per agent');
 });
 
 test('a pane that turns heavy while still overloaded is paused too (after its redirect)', async () => {

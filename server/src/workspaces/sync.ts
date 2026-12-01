@@ -12,7 +12,7 @@ import { SEARCH_PATH } from '../pa/acpx.ts';
 
 const FETCH_TIMEOUT_MS = 60_000;
 
-function git(root: string, args: string[], timeout = 10_000): Promise<{ ok: boolean; out: string; err: string }> {
+export function git(root: string, args: string[], timeout = 10_000): Promise<{ ok: boolean; out: string; err: string }> {
   return new Promise((resolve) => {
     execFile(
       'git',
@@ -28,7 +28,7 @@ function git(root: string, args: string[], timeout = 10_000): Promise<{ ok: bool
 }
 
 /** The last line of git's complaint, for a note. */
-const lastLine = (s: string) => s.split('\n').filter(Boolean).pop()?.replace(/^(fatal|error): /, '') ?? 'unknown error';
+export const lastLine = (s: string) => s.split('\n').filter(Boolean).pop()?.replace(/^(fatal|error): /, '') ?? 'unknown error';
 
 /** `root`'s HEAD, or null when it isn't a git checkout. */
 export async function headOf(root: string): Promise<string | null> {

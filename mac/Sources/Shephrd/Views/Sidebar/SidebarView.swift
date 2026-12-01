@@ -332,6 +332,7 @@ struct FleetSummary: View {
             CoverageIndicator()
             // This Mac's load (the server's load guard): CPU, thermal, disk; opens Pause all / Resume all.
             LoadIndicator()
+            UpdateIndicator()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)

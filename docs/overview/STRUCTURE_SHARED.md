@@ -81,10 +81,15 @@ also read-only on the LAN listener: `configured`, `keySource`, `userId`, `apps: 
 `ComposioWorkspaceRequest`. `ComposioStatus` also has `envFile` and `keySource: 'env-file'`; connections carry `name`/`logo`. None carries the API key.
 The Swift mirror is `mac/…/Models/Composio.swift`, compiled into both the Mac app and the iOS app.
 
-## `setup.ts`
+## setup.ts
 
 Server setup (docs/API.md "Server setup"), re-exported from `index.ts`: `SetupStatus`, `SetupTool` (`SetupToolId`,
 `SetupToolKind`), `SetupLogin`, `SetupCodeRequest`. Swift mirror: `mac/…/Models/Setup.swift` (Mac only).
+
+## update.ts
+
+Updates (docs/API.md "Updates"), re-exported from `index.ts`: `UpdateStatus`, `UpdateTarget`, `UpdateState`, `UpdateChange`.
+Swift mirror: `mac/…/Models/Updates.swift` (Mac only).
 
 ## instabox.ts
 

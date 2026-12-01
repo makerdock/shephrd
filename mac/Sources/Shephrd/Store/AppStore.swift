@@ -114,6 +114,8 @@ final class AppStore {
     var setup: SetupStatus?
     /// Whether the app may show, or the setup screen covers it. Demo mode has no server to set up.
     var setupGate: SetupGate = .checking
+    /// How far the server is behind main (`GET /update`, `UpdateStore.swift`); nil while it can't say.
+    var serverUpdate: UpdateStatus?
 
     // MARK: Headless Workspace agent, Needs you, ledger
     /// Per Workspace: the headless agent's state (from `state`, then `workspace-agent` events).
@@ -282,6 +284,11 @@ final class AppStore {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 60_000_000_000)
                 self?.minuteTick &+= 1
+                // Hourly: is there an update? (The server fetches main on its own, at most every 30 minutes.)
+                if let self, self.minuteTick % 60 == 0 {
+                    await self.loadServerUpdate()
+                    await AppUpdate.shared.load()
+                }
             }
         }
         if demo {
@@ -343,6 +350,10 @@ final class AppStore {
             connection = .online
             // First: it decides whether the app shows at all (`SetupStore.swift`).
             Task { await loadSetup() }
+            Task {
+                await loadServerUpdate()
+                await AppUpdate.shared.load()
+            }
             Task { await reloadMeetings() }
             // The `ideas` event only fires on a change: read the list on every (re)connect.
             Task { await loadIdeas() }
@@ -1141,6 +1152,7 @@ extension AppStore {
         connection = .connecting
         setup = nil
         setupGate = .checking
+        serverUpdate = nil
         transcripts = [:]
         transcriptPages = [:]
         transcriptSessions = [:]

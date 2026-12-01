@@ -1248,6 +1248,25 @@ in. The Mac app shows nothing else until it does (`mac/…/Views/Setup/`). Wire 
 - **Sign-ins** are run by the CLI itself; the page must be on that tool's own host. After one, `gh` becomes git's credential
   helper, and a harness becomes primary for each level whose current primary can't run here.
 
+## Updates
+
+How far the running server, and the Mac app, are behind `origin/main`, and applying it. Wire types:
+`packages/shared/src/update.ts`. Code: `server/src/update/`. Localhost and full-scope devices; not on the phone's allowlist.
+Nothing in a request chooses what is installed: it is always this checkout's `origin/main`. `?app=<commit>` on any of them
+(the app's `ShephrdCommit`, stamped by `mac/scripts/bundle.sh`) compares the app too.
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/update` | `UpdateStatus` from what is known; fetches main in the background when the last fetch is over 30 min old |
+| POST | `/update/check` | Fetches main, then the same |
+| POST | `/update/server` | Fast-forwards the server's checkout, runs `npm ci` when the lockfile changed, and exits for launchd / systemd to restart it. Answers once it is under way. 409 with the reason when it can't |
+| POST | `/update/app` | Loopback only, on a Mac: builds main's app in `<dataDir>/update/app` (a worktree of its own). `build` is set when it is done; the app checks it, swaps itself and relaunches |
+
+- **Available** only when main has changes for that part and everything in the running commit is already in main (as an
+  ancestor or squashed). A branch build is `custom` and is never replaced.
+- **The server is only updated** when launchd or systemd started it, its checkout is detached or on `main`, and nothing in it
+  is uncommitted. A failed `npm ci` puts the old commit back. A checkout pulled by hand just gets the restart.
+
 ## Instabox
 
 Settings → Instabox: connect the account cloud Sessions run on, and send the orchestrator's Sessions there by default.

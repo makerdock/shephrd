@@ -3,6 +3,7 @@ import { config } from '../config.ts';
 import { promptAgent } from '../herdr/client.ts';
 import { biggestRegenerable } from './disk.ts';
 import { LoadGuard } from './load-guard.ts';
+import { toldStore } from './told-store.ts';
 import { liveProcs } from './orphans.ts';
 import { settingsReader } from './policy.ts';
 import { readThermal, sampleSystem } from './sample.ts';
@@ -23,6 +24,7 @@ export const loadGuard = new LoadGuard({
   settings: settingsReader(),
   now: Date.now,
   procs: liveProcs,
+  store: toldStore(),
 });
 
 export function startLoadGuard(fleet: Fleet) {

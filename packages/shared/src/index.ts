@@ -17,6 +17,7 @@ export type * from './artifacts.ts';
 export type * from './composio.ts';
 export type * from './instabox.ts';
 export type * from './setup.ts';
+export type * from './update.ts';
 export type * from './orchestrator-model.ts';
 export type * from './orchestrator-harness.ts';
 export type * from './capabilities.ts';
