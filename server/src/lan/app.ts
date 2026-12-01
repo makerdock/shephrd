@@ -46,7 +46,7 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
 
 /**
  * The routes a paired phone can use: read Workspaces, Sessions and plans, read and write the Workspace agent chat, and
- * attach images to that chat (`/uploads`: an image file into the data dir, nothing else), open a Workspace on an existing repo under home (list the reopenable ones, open one; workspaces/open.ts checks the
+ * attach images to that chat (`/uploads`: an image or text file into the data dir, nothing else), open a Workspace on an existing repo under home (list the reopenable ones, open one; workspaces/open.ts checks the
  * path), read one Workspace's "Needs you" feed (the Mac's card; scoped to that Workspace's id, 404 for an unknown one),
  * list and view HTML artifacts (read-only) and run one of an artifact's quick actions (by index), and read the projects' standups (the Overview page; read-only, each
  * Workspace's card built from its own facts).
@@ -77,7 +77,7 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/workspaces/:id/agent'),
   route('POST', '/api/workspaces/:id/agent/messages'),
   // An image for the next message: raw bytes, png/jpeg/heic/webp only, 15 MB, rate-limited, stored under the data dir
-  // with its metadata removed (uploads/uploads.ts). It writes one new file there and nothing else.
+  // with its metadata removed (uploads/uploads.ts); or UTF-8 text/plain under the same limits, stored as a .txt. It writes one new file there and nothing else.
   route('POST', '/api/workspaces/:id/uploads'),
   route('GET', '/api/orchestrators/:id/plan'),
   // A Session's own chat (tapping a todo): its Lead's transcript and a message to it, scoped to a Session/Project tab's

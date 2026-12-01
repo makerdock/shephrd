@@ -1000,12 +1000,13 @@ struct AttentionMedia: Codable, Hashable, Sendable {
 }
 
 /// `POST /api/workspaces/:id/uploads` (`UploadedImage` in packages/shared): an image stored, cleaned (HEIC as JPEG, WebP
-/// as PNG, no Exif/XMP/IPTC or PNG text), under `<dataDir>/uploads/<workspaceId>/`. `path` is absolute on the Mac.
+/// as PNG, no Exif/XMP/IPTC or PNG text), or a text paste stored as it is, under `<dataDir>/uploads/<workspaceId>/`.
+/// `path` is absolute on the Mac; `url` is empty for text, and `width`/`height` are nil.
 struct UploadedImage: Codable, Hashable, Sendable {
     var id: String
     var path: String
     var url: String
-    /// `image/png` or `image/jpeg`.
+    /// `image/png`, `image/jpeg`, or `text/plain` (the Mac composer's paste offloading).
     var contentType: String
     var bytes: Int
     var width: Double?

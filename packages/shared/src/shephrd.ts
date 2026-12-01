@@ -469,12 +469,14 @@ export interface MediaInput {
  * `POST /api/workspaces/:id/uploads` (raw bytes, `Content-Type` image/png, jpeg, heic or webp, at most 15 MB): the
  * stored, cleaned copy. HEIC arrives as JPEG and WebP as PNG, with no Exif/XMP/IPTC or PNG text (so no location).
  * `path` is absolute on the Mac, under `<dataDir>/uploads/<workspaceId>/`; `url` is its `/api/media?path=` URL.
+ * Also `text/plain` (valid UTF-8, the same 15 MB): the Mac composer's large pastes, stored as they are in a `.txt` the
+ * agent reads by `path`. `/api/media` never serves one, so its `url` is empty, and `width`/`height` are null.
  */
 export interface UploadedImage {
   id: string;
   path: string;
   url: string;
-  contentType: 'image/png' | 'image/jpeg';
+  contentType: 'image/png' | 'image/jpeg' | 'text/plain';
   bytes: number;
   width: number | null;
   height: number | null;

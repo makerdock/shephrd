@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -24,7 +25,12 @@ import { mediaUrl } from '../media/media.ts';
  * and APP13 (IPTC) segments, and PNG text, time and eXIf chunks. Location lives there, so it never reaches the disk. A
  * JPEG's Exif orientation survives as a one-tag Exif block, so a phone photo isn't drawn sideways.
  *
- * It is on the phone's LAN allowlist (lan/app.ts) as a write, so it stays narrow: images only, size- and type-checked,
+ * A Workspace upload may also be `text/plain` (the Mac composer's large pastes, PasteOffload.swift): valid UTF-8, stored
+ * byte for byte as `<id>.txt` (0600), for the agent to read by its path. Nothing in it is redacted, as nothing in the
+ * typed text an agent gets is; `/api/media` serves no `.txt`, and `attachments` still names images only. Idea uploads
+ * (ideas/routes.ts) take images only: they use `declaredType`.
+ *
+ * It is on the phone's LAN allowlist (lan/app.ts) as a write, so it stays narrow: images and text only, size- and type-checked,
  * `UPLOADS_PER_MINUTE` per caller, into a folder the server picks. Nothing here touches `http/guard.ts`.
  */
 
@@ -36,6 +42,8 @@ export const UPLOADS_PER_MINUTE = 30;
 
 export const UPLOAD_TYPES = ['image/png', 'image/jpeg', 'image/heic', 'image/webp'] as const;
 type UploadType = (typeof UPLOAD_TYPES)[number];
+/** What a Workspace upload takes: an image, or a text paste. */
+export const WORKSPACE_UPLOAD_TYPES = [...UPLOAD_TYPES, 'text/plain'] as const;
 
 export class UploadError extends Error {
   status: number;
@@ -53,6 +61,14 @@ export function declaredType(header: string | undefined): UploadType | null {
   if (t === 'image/jpg') return 'image/jpeg';
   if (t === 'image/heif') return 'image/heic';
   return (UPLOAD_TYPES as readonly string[]).includes(t) ? (t as UploadType) : null;
+}
+
+/** The type a Workspace upload's header names: an image type, or `text/plain` (UTF-8 when it says a charset), or null. */
+export function declaredWorkspaceType(header: string | undefined): UploadType | 'text/plain' | null {
+  const [type, ...params] = (header ?? '').split(';').map((s) => s.trim().toLowerCase());
+  if (type !== 'text/plain') return declaredType(header);
+  const charset = params.find((p) => p.startsWith('charset='))?.slice('charset='.length).replace(/"/g, '');
+  return !charset || charset === 'utf-8' || charset === 'utf8' || charset === 'us-ascii' ? 'text/plain' : null;
 }
 
 /** What the bytes are, by their magic number. */
@@ -242,18 +258,28 @@ export function uploadDir(workspaceId: string, dataDir = config.dataDir): string
   return path.join(dataDir, 'uploads', safe);
 }
 
-/** Cleans and stores one upload. */
-export async function storeUpload(workspaceId: string, raw: Buffer, declared: UploadType, dataDir = config.dataDir): Promise<UploadedImage> {
+/** Cleans and stores one upload. Text is stored as it is, once it is known to be UTF-8. */
+export async function storeUpload(workspaceId: string, raw: Buffer, declared: UploadType | 'text/plain', dataDir = config.dataDir): Promise<UploadedImage> {
   if (raw.length === 0) throw new UploadError(400, 'an empty body');
   if (raw.length > MAX_UPLOAD_BYTES) throw new UploadError(413, `over ${MAX_UPLOAD_BYTES / 1048576} MB`);
+  if (declared === 'text/plain') {
+    if (!isUtf8(raw)) throw new UploadError(415, 'not UTF-8 text');
+    const stored = writeUpload(workspaceId, raw, 'txt', dataDir);
+    return { ...stored, url: '', contentType: 'text/plain', bytes: raw.length, width: null, height: null };
+  }
   const img = await cleanImage(raw, declared);
+  const stored = writeUpload(workspaceId, img.bytes, img.ext, dataDir);
+  return { ...stored, url: mediaUrl(stored.path), contentType: img.type, bytes: img.bytes.length, width: img.width, height: img.height };
+}
+
+/** Writes one upload under a new id, readable by this user only. `path` is its real path. */
+function writeUpload(workspaceId: string, bytes: Buffer, ext: 'png' | 'jpg' | 'txt', dataDir: string): { id: string; path: string } {
   const dir = uploadDir(workspaceId, dataDir);
   fs.mkdirSync(dir, { recursive: true });
   const id = crypto.randomBytes(8).toString('hex');
-  const file = path.join(dir, `${id}.${img.ext}`);
-  fs.writeFileSync(file, img.bytes, { mode: 0o600 });
-  const real = fs.realpathSync(file);
-  return { id, path: real, url: mediaUrl(real), contentType: img.type, bytes: img.bytes.length, width: img.width, height: img.height };
+  const file = path.join(dir, `${id}.${ext}`);
+  fs.writeFileSync(file, bytes, { mode: 0o600 });
+  return { id, path: fs.realpathSync(file) };
 }
 
 /**
@@ -305,7 +331,7 @@ export function uploadsRouter(fleet: Pick<Fleet, 'state'>, opts: { now?: () => n
       // Answered without reading the body, so don't keep the socket for the rest of it.
       res.setHeader('Connection', 'close');
       if (!fleet.state.workspaces.some((w) => w.id === req.params.id)) return void res.status(404).json({ error: 'Workspace not found' });
-      if (!declaredType(req.headers['content-type'])) return void res.status(415).json({ error: `Content-Type must be one of ${UPLOAD_TYPES.join(', ')}` });
+      if (!declaredWorkspaceType(req.headers['content-type'])) return void res.status(415).json({ error: `Content-Type must be one of ${WORKSPACE_UPLOAD_TYPES.join(', ')}` });
       const declaredLength = Number(req.headers['content-length']);
       if (Number.isFinite(declaredLength) && declaredLength > MAX_UPLOAD_BYTES) return void res.status(413).json({ error: `over ${MAX_UPLOAD_BYTES / 1048576} MB` });
       const device = res.locals.device as LanDevice | undefined;
@@ -320,7 +346,7 @@ export function uploadsRouter(fleet: Pick<Fleet, 'state'>, opts: { now?: () => n
     async (req: Request, res: Response) => {
       try {
         const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-        res.json(await storeUpload(String(req.params.id), body, declaredType(req.headers['content-type'])!, opts.dataDir));
+        res.json(await storeUpload(String(req.params.id), body, declaredWorkspaceType(req.headers['content-type'])!, opts.dataDir));
       } catch (err) {
         res.status(err instanceof UploadError ? err.status : 500).json({ error: (err as Error).message });
       }

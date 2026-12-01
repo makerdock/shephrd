@@ -212,7 +212,8 @@ button order) and `sessionOutcome(v)` (anything unknown or absent is `pr`). Swif
 `OutcomeDelivery`, `OutcomeDecisionKind`, `OutcomeDecision` and the new fields in `Wire.swift` (shared with `mobile/`).
 
 Chat attachments (docs/API.md "Chat attachments"): `UploadedImage` (`POST /api/workspaces/:id/uploads`: `id`, `path`,
-`url`, `contentType`, `bytes`, `width`, `height`) and `WorkspaceAgentMessageRequest` (`{text, attachments?}`). Swift
+`url`, `contentType`, `bytes`, `width`, `height`; also a `text/plain` paste, with an empty `url` and no size) and
+`WorkspaceAgentMessageRequest` (`{text, attachments?}`). Swift
 mirrors in `Wire.swift`.
 
 Media (docs/API.md "Media on cards"): `AttentionMedia` (`kind` image | video, `url` remote or same-origin, `caption`,
