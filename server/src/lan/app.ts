@@ -131,6 +131,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/workspaces/:id/attention/snoozed'),
   // The cards that cleared themselves (merged PRs, ended requests): read-only history.
   route('GET', '/api/workspaces/:id/attention/cleared'),
+  // The cards an agent is fixing ("Agents fixing (n)"): read-only.
+  route('GET', '/api/workspaces/:id/attention/recovering'),
   route('GET', '/api/standups'),
   // The Overview's Slack summary (slack/): read-only on Slack's side either way. Refresh reads Slack again (at most once a
   // minute, Composio's read tools only); it never posts, reacts or marks anything read.

@@ -14,7 +14,8 @@ export function wireNotifications(fleet: Fleet, devices: LanDevices, apns = new 
   const notifier = new Notifier();
   fleet.on('event', (ev: ServerEvent) => {
     if (ev.type !== 'attention') return;
-    for (const n of notifier.observe(ev.workspaceId, ev.items, { snoozed: ev.snoozed, quiet: ev.quiet })) {
+    // A card being recovered is forgotten like a snoozed one: no push while an agent is on it, one when it is yours again.
+    for (const n of notifier.observe(ev.workspaceId, ev.items, { snoozed: [...(ev.snoozed ?? []), ...(ev.recovering ?? [])], quiet: ev.quiet })) {
       fleet.emit('event', { type: 'notify', notification: n } satisfies ServerEvent);
       void pushAll(n, devices, apns);
     }

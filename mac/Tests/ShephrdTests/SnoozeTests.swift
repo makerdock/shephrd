@@ -29,11 +29,11 @@ final class SnoozeTests: XCTestCase {
         let item = #"{"id":"pr:x","workspaceId":"w1","kind":"pr","title":"T","summary":"","at":1,"orchestratorId":null,"paneId":null,"requestId":null,"pr":null,"options":[],"actions":[]}"#
         let snoozedItem = item.replacingOccurrences(of: #""actions":[]"#, with: #""actions":[],"snooze":{"until":5000,"at":1000}"#)
         let with = #"{"type":"attention","workspaceId":"w1","items":[],"snoozed":[\#(snoozedItem)],"quiet":["pr:x"]}"#
-        guard case .attention(_, let items, let snoozed, _) = try JSONDecoder().decode(ServerEvent.self, from: Data(with.utf8)) else { return XCTFail() }
+        guard case .attention(_, let items, let snoozed, _, _) = try JSONDecoder().decode(ServerEvent.self, from: Data(with.utf8)) else { return XCTFail() }
         XCTAssertEqual(items.count, 0)
         XCTAssertEqual(snoozed?.first?.snooze?.until, 5000)
         let without = #"{"type":"attention","workspaceId":"w1","items":[\#(item)]}"#
-        guard case .attention(_, _, let none, _) = try JSONDecoder().decode(ServerEvent.self, from: Data(without.utf8)) else { return XCTFail() }
+        guard case .attention(_, _, let none, _, _) = try JSONDecoder().decode(ServerEvent.self, from: Data(without.utf8)) else { return XCTFail() }
         XCTAssertNil(none, "an older server sends no snoozed list: keep what we have")
     }
 }

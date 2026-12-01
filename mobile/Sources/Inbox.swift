@@ -82,6 +82,8 @@ struct InboxView: View {
                         NeedsYouDeck(items: g.items, onGo: onGo)
                     }
                 }
+                // Cards an agent is fixing (RecoveryViews.swift).
+                RecoveringSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
                 // Snoozed cards, folded (SnoozeViews.swift).
                 SnoozedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
                 ClearedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)

@@ -43,6 +43,11 @@ export function markDone(orchestratorId: string, at = Date.now()) {
   upsertDone.run(orchestratorId, at);
 }
 
+/** When its lead last finished a turn (0: never seen). */
+export function lastTurnEnd(orchestratorId: string): number {
+  return (read.get(orchestratorId) as { done_at: number } | undefined)?.done_at ?? 0;
+}
+
 export function phaseOf(o: Orchestrator, hasOpenPr: boolean, now = Date.now()): SessionPhase {
   if (o.needsYou) return 'needs-you';
   if (o.agents[0]?.status === 'working' || o.spawned.some((w) => w.status === 'working')) return 'working';

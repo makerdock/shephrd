@@ -176,6 +176,11 @@ plain line, `gh`'s words for Details only, the card read again), `AttentionFixPr
 `AttentionFixResult` (`POST /attention/fix`). A card whose `mergeBlocker` is `merged` / `closed` always has `dismiss`. All
 mirrored in `Wire.swift`.
 
+Recovery: `AttentionRecovery` (`{id, status: fixing | waiting | needs-you | fixed, code: AttentionFailureCode, headline, reason,
+tried, userAction, orchestratorId, sessionName, requestId, repo, attempts, startedAt, updatedAt, deadline}`, set as
+`AttentionItem.recovery`), `AttentionItem.originWorkspaceId` (a cross-repo PR's card), `AttentionPr.headSha`, and the `attention`
+event's `recovering` (docs/API.md "Agent recovery").
+
 Snooze: `AttentionSnooze` (`{until, at}`, set as `AttentionItem.snooze` only on a card in the snoozed list),
 `AttentionSnoozeRequest` (`POST /attention/snooze {id, until}`), `AttentionSnoozeResult` (`{ok, snooze}`), and the
 `attention` event's optional `snoozed` (the snoozed cards) and `quiet` (ids you unsnoozed yourself: no notification).

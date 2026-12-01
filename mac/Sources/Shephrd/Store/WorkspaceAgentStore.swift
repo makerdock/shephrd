@@ -208,6 +208,7 @@ extension AppStore {
         }
         await loadSnoozed(workspaceId: workspaceId)
         await loadCleared(workspaceId: workspaceId)
+        await loadRecovering(workspaceId: workspaceId)
     }
 
     func currentAttentionIndex(_ workspaceId: String) -> Int {
@@ -286,7 +287,8 @@ extension AppStore {
     /// merge (a conflicting or merged PR shows Fix conflicts or ✓ Merged instead).
     func failMerge(_ key: String, _ e: AttentionMergeError) {
         if let fresh = e.item { replaceAttentionItem(fresh) }
-        if e.item?.prSettled == true {
+        // An agent has it, or the card itself now says what to do (RecoveryViews.swift): no error line, no Retry.
+        if e.item?.prSettled == true || e.recoveryId != nil {
             mergeFailures[key] = nil
             mergeProgress[key] = nil
             return
