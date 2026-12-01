@@ -72,3 +72,117 @@ struct MigrationImportResult: Codable, Hashable, Sendable {
     var memoriesKept: Int
     var playbookKept: Bool
 }
+
+// MARK: - Transfer and jobs (the routes are listed in migration.ts)
+
+struct MigrationStorage: Codable, Hashable, Sendable {
+    var path: String
+    var freeBytes: Int64
+    var totalBytes: Int64
+}
+
+/// Estimates, except `blobBytes`, which is measured.
+struct MigrationEstimate: Codable, Hashable, Sendable {
+    var sourceUsageBytes: Int64
+    var blobBytes: Int64
+    var stagingBytes: Int64
+    var cloneBytes: Int64
+    var worktreeBytes: Int64
+    var headroomBytes: Int64
+    var requiredBytes: Int64
+}
+
+struct MigrationBlocker: Codable, Hashable, Sendable {
+    /// `MigrationBlocker.kind` as sent; a newer server may send one this app doesn't know.
+    var kind: String
+    var message: String
+    var paths: [String]
+}
+
+struct MigrationReceipt: Codable, Hashable, Sendable {
+    struct Destination: Codable, Hashable, Sendable { var serverId: String; var name: String }
+    var exportId: String
+    var manifestSha256: String
+    var destination: Destination
+    var workspaceId: String
+    var counts: [String: Int]
+    var blobs: Int
+    var heads: [String: String]
+    var verifiedAt: Double
+}
+
+struct MigrationExport: Codable, Hashable, Identifiable, Sendable {
+    var exportId: String
+    var workspaceId: String
+    var name: String
+    var repo: RepoIdentity?
+    /// `scanning`, `blocked`, `ready`, `failed`, `moved`.
+    var state: String
+    var blockers: [MigrationBlocker]
+    var error: String?
+    var manifestSha256: String?
+    var manifestBytes: Int64
+    var blobCount: Int
+    var estimate: MigrationEstimate?
+    var receipt: MigrationReceipt?
+    var createdAt: Double
+    var updatedAt: Double
+
+    var id: String { exportId }
+}
+
+struct MigrationJobRequest: Codable, Hashable, Sendable {
+    var exportId: String
+    var manifestSha256: String
+    var manifestBytes: Int64
+    var repo: RepoIdentity
+    var name: String
+    var estimate: MigrationEstimate
+}
+
+struct MigrationUpload: Codable, Hashable, Sendable {
+    var stored: Int64
+    var complete: Bool
+}
+
+struct MigrationProblem: Codable, Hashable, Sendable {
+    /// `disk`, `auth`, `network`, `conflict`, `incompatible`, `checksum`, `verify`, `internal`.
+    var code: String
+    var message: String
+    var command: String?
+}
+
+struct MigrationAssist: Codable, Hashable, Sendable {
+    /// `starting`, `working`, `checking`, `solved`, `gave-up`.
+    var state: String
+    var step: String
+    var paneId: String?
+    var attempts: Int
+    var maxAttempts: Int
+    var note: String?
+}
+
+struct MigrationJob: Codable, Hashable, Identifiable, Sendable {
+    struct RenamedBranch: Codable, Hashable, Sendable { var from: String; var to: String }
+    var id: String
+    var exportId: String
+    var name: String
+    var repo: RepoIdentity
+    /// `waiting`, `running`, `paused`, `blocked`, `failed`, `cancelled`, `done`.
+    var state: String
+    /// `preflight`, `transfer`, `clone`, `restore`, `import`, `verify`, `receipt`.
+    var step: String
+    var done: [String]
+    var progress: Double?
+    var problem: MigrationProblem?
+    var assist: MigrationAssist?
+    var estimate: MigrationEstimate
+    var storage: MigrationStorage?
+    var blobsStored: [String]
+    var workspaceId: String?
+    var root: String?
+    var renamedBranches: [RenamedBranch]
+    var receipt: MigrationReceipt?
+    var createdAt: Double
+    var updatedAt: Double
+}

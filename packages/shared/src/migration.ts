@@ -112,3 +112,150 @@ export interface MigrationImportResult {
   /** An existing Workspace override was left as it was. */
   playbookKept: boolean;
 }
+
+// ---- Transfer and jobs: the HTTP contract ------------------------------------------------------------------------------
+//
+// Full-scope devices and loopback only. Never on the phone's allowlist. A chunk is at most 4 MB of raw bytes.
+//
+// Source:
+//   GET    /migration/inventory                          → MigrationInventory
+//   GET    /migration/storage                            → MigrationStorage (either side)
+//   POST   /migration/exports {workspaceIds}             → 202 MigrationExport[]; same Workspace, same unfinished export
+//   GET    /migration/exports            /exports/:id     → MigrationExport[] / MigrationExport
+//   GET    /migration/exports/:id/manifest?offset=       → raw chunk
+//   GET    /migration/exports/:id/blobs/:sha256?offset=  → raw chunk
+//   POST   /migration/exports/:id/receipt                → MigrationReceipt in, MigrationExport (state `moved`) out
+//   DELETE /migration/exports/:id                        → drops its staging files only; 409 once `moved`
+// Destination:
+//   POST   /migration/jobs  MigrationJobRequest          → 202 MigrationJob; the same export is the same job
+//   GET    /migration/jobs               /jobs/:id        → MigrationJob[] / MigrationJob
+//   PUT    /migration/jobs/:id/manifest?offset=          → MigrationUpload; 409 with the stored length on a wrong offset
+//   PUT    /migration/jobs/:id/blobs/:sha256?offset=     → MigrationUpload
+//   POST   /migration/jobs/:id/{start,retry,pause,cancel} → MigrationJob
+//   POST   /migration/jobs/:id/assist                    → MigrationJob; 409 unless a step failed
+// Both push SSE `migration` {jobs, exports} when something changes.
+
+export interface MigrationStorage {
+  path: string;
+  freeBytes: number;
+  totalBytes: number;
+}
+
+/** Bytes a project needs on the destination. Every figure is an estimate except `blobs`, which is measured. */
+export interface MigrationEstimate {
+  /** The project's checkout and worktrees on the source, regenerable folders (node_modules, build output) left out. */
+  sourceUsageBytes: number;
+  blobBytes: number;
+  stagingBytes: number;
+  cloneBytes: number;
+  worktreeBytes: number;
+  headroomBytes: number;
+  /** What must be free before it starts: the sum of the parts. */
+  requiredBytes: number;
+}
+
+/** Something about the source's files the user must settle before a project can move. */
+export interface MigrationBlocker {
+  kind: 'no-remote' | 'missing-folder' | 'agent-working' | 'git-operation' | 'credential-file' | 'submodule' | 'lfs' | 'unreadable' | 'too-large';
+  message: string;
+  /** Relative paths it is about, at most 20. Never file contents. */
+  paths: string[];
+}
+
+export type MigrationExportState = 'scanning' | 'blocked' | 'ready' | 'failed' | 'moved';
+
+export interface MigrationExport {
+  exportId: string;
+  workspaceId: string;
+  name: string;
+  repo: RepoIdentity | null;
+  state: MigrationExportState;
+  blockers: MigrationBlocker[];
+  error: string | null;
+  /** Set when `ready`. The hash is of the manifest's bytes as served (canonical JSON). */
+  manifestSha256: string | null;
+  manifestBytes: number;
+  blobCount: number;
+  estimate: MigrationEstimate | null;
+  receipt: MigrationReceipt | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MigrationJobRequest {
+  exportId: string;
+  manifestSha256: string;
+  manifestBytes: number;
+  repo: RepoIdentity;
+  name: string;
+  estimate: MigrationEstimate;
+}
+
+export interface MigrationUpload {
+  /** Bytes stored so far: where the next chunk goes. */
+  stored: number;
+  complete: boolean;
+}
+
+export type MigrationStep = 'preflight' | 'transfer' | 'clone' | 'restore' | 'import' | 'verify' | 'receipt';
+
+/** `waiting`: for the Mac to send bytes. `paused`: by the user, or short of disk. `blocked`: needs the user. */
+export type MigrationJobState = 'waiting' | 'running' | 'paused' | 'blocked' | 'failed' | 'cancelled' | 'done';
+
+export interface MigrationProblem {
+  code: 'disk' | 'auth' | 'network' | 'conflict' | 'incompatible' | 'checksum' | 'verify' | 'internal';
+  /** One plain sentence. Redacted. */
+  message: string;
+  /** The exact thing the user must do, when only they can (sign in to GitHub). */
+  command: string | null;
+}
+
+export interface MigrationAssist {
+  state: 'starting' | 'working' | 'checking' | 'solved' | 'gave-up';
+  step: MigrationStep;
+  paneId: string | null;
+  attempts: number;
+  maxAttempts: number;
+  note: string | null;
+}
+
+export interface MigrationJob {
+  id: string;
+  exportId: string;
+  name: string;
+  repo: RepoIdentity;
+  state: MigrationJobState;
+  step: MigrationStep;
+  /** Steps finished, in order. A retry starts at the first one that isn't here. */
+  done: MigrationStep[];
+  /** 0–1 within `step`, or null. */
+  progress: number | null;
+  problem: MigrationProblem | null;
+  assist: MigrationAssist | null;
+  estimate: MigrationEstimate;
+  /** Read again before each step. */
+  storage: MigrationStorage | null;
+  /** Complete blobs, so a Mac that restarts sends only the rest. */
+  blobsStored: string[];
+  workspaceId: string | null;
+  root: string | null;
+  /** Anything kept beside the destination's own work: `feature` → `migrated/feature`. */
+  renamedBranches: { from: string; to: string }[];
+  receipt: MigrationReceipt | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** What the destination verified. The source archives its records only when this matches its own export. */
+export interface MigrationReceipt {
+  exportId: string;
+  manifestSha256: string;
+  destination: { serverId: string; name: string };
+  workspaceId: string;
+  /** Rows in place per table, kept memories included. */
+  counts: Partial<Record<MigrationTable, number>>;
+  blobs: number;
+  /** Branch → commit, as found in the destination checkout. */
+  heads: Record<string, string>;
+  verifiedAt: number;
+}
