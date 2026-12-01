@@ -3,7 +3,8 @@ import path from 'node:path';
 import express, { type Request, type Response } from 'express';
 import type { LanDevice, NewIdeaResult, SessionChat, StartIdeaAgentResult } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
-import { HerdrError, promptAgent } from '../herdr/client.ts';
+import { HerdrError } from '../herdr/client.ts';
+import { promptPane } from '../cloud/prompt.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { RateLimiter } from '../lan/pairing.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
@@ -231,7 +232,7 @@ export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?:
       if (answered) return void res.json({ ok: true, answered });
       const pane = agentPane(req, res);
       if (!pane) return;
-      await promptAgent(pane, text);
+      await promptPane(pane, text);
       res.json({ ok: true });
     } catch (err) {
       fail(res, err);

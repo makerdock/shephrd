@@ -1,7 +1,8 @@
 import express, { type Response } from 'express';
 import { REVIVE_REQUEST, type Agent, type FeedKind, type Orchestrator, type PaOrigin, type Workspace } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
-import { HerdrError, promptAgent, readPane } from '../herdr/client.ts';
+import { HerdrError, readPane } from '../herdr/client.ts';
+import { promptPane } from '../cloud/prompt.ts';
 
 /**
  * Shephrd's tool set for the PA, as HTTP endpoints under `/api/pa/tools`. The PA reaches them through the stdio
@@ -134,7 +135,7 @@ export function paToolsRouter(fleet: Fleet, origin: () => PaOrigin) {
       if (!text) throw new ToolError('text is required.');
       const { ws, o } = findOrchestrator(fleet, str(req.body?.orchestrator));
       const a = member(o, str(req.body?.agent));
-      await promptAgent(a.paneId, text);
+      await promptPane(a.paneId, text);
       const to = a === o.agents[0] ? o.name : `${o.name} @${a.handle}`;
       announce(ws, o, `sent a Message to **${to}**`, text);
       res.json({ ok: true, deliveredTo: { orchestrator: o.name, agent: a.handle, paneId: a.paneId, statusWhenSent: a.status } });
@@ -150,7 +151,7 @@ export function paToolsRouter(fleet: Fleet, origin: () => PaOrigin) {
       const lead = o.agents[0]!;
       // Same rule as the Revive panel: typing into a blocked prompt would answer it.
       if (lead.status === 'blocked') throw new ToolError(`${o.name}'s Lead agent is blocked on a prompt; a Revive request would answer it. Leave it for the user.`, 409);
-      await promptAgent(lead.paneId, REVIVE_REQUEST);
+      await promptPane(lead.paneId, REVIVE_REQUEST);
       announce(ws, o, `sent a Revive request to **${o.name}**`, REVIVE_REQUEST.split('\n')[0]!);
       res.json({ ok: true, deliveredTo: { orchestrator: o.name, paneId: lead.paneId } });
     } catch (err) {

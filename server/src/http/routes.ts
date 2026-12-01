@@ -2,7 +2,8 @@ import express, { type Request, type Response } from 'express';
 import os from 'node:os';
 import { TAB_AGENT_KINDS, type CloseResult, type KnownWorkspaces, type NewTabResult, type ServerEvent, type TabAgentKind, type VerdictName } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
-import { HerdrError, closeTab, createTab, focusAgent, getSnapshot, promptAgent, readPane, sendKeys, startAgent } from '../herdr/client.ts';
+import { HerdrError, closeTab, createTab, focusAgent, getSnapshot, readPane, sendKeys, startAgent } from '../herdr/client.ts';
+import { promptPane } from '../cloud/prompt.ts';
 import { listPosts } from '../feed/store.ts';
 import { Pa, PaBusyError } from '../pa/pa.ts';
 import { parseSettings } from '../pa/settings.ts';
@@ -187,7 +188,7 @@ export function apiRouter(fleet: Fleet) {
     // Workers (stamped panes) can be messaged too: "@ a todo to talk to the subagent working on it".
     if (!fleet.channel(req.params.paneId) && !fleet.herdrAgent(req.params.paneId)) return void res.status(404).json({ error: 'agent not found' });
     try {
-      await promptAgent(req.params.paneId, text);
+      await promptPane(req.params.paneId, text);
       // A reply to a herdr Workspace agent or a Session can answer a decision it asked (chat-ask.ts).
       const lead = fleet.orchestratorOf(req.params.paneId);
       // Typed into a Session's own Lead (not a herdr Workspace agent tab, not a Worker): any reply answers its decision.
