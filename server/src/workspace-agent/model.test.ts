@@ -85,4 +85,11 @@ describe('orchestratorModelEnv', () => {
     assert.equal(out.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, undefined);
     assert.equal(out.model, null);
   });
+
+  it('ignores an endpoint token with no endpoint: the local Claude login must not be replaced by it', () => {
+    updateOrchestratorModel({ baseUrl: null, model: null, token: null }, env());
+    const out = orchestratorModelEnv({ ...env(), SHEPHRD_ORCHESTRATOR_AUTH_TOKEN: 'third-party', ANTHROPIC_API_KEY: 'sk-ant-real' });
+    assert.ok(!('ANTHROPIC_AUTH_TOKEN' in out.env));
+    assert.ok(!('ANTHROPIC_API_KEY' in out.env), 'the inherited key stays as it is');
+  });
 });
