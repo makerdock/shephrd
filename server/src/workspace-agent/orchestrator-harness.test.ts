@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { driverKey, orchestratorHarnessStatus, parseOrchestratorHarness, updateOrchestratorHarness } from './orchestrator-harness.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { config } from '../config.ts';
+import { writeHarnessSettings } from '../settings.ts';
+import { backendSessionKey, driverKey, orchestratorHarnessStatus, parseOrchestratorHarness, updateOrchestratorHarness } from './orchestrator-harness.ts';
 
 /**
  * The harness setting (orchestrator-harness.ts): validation of the PATCH bodies, the file round-trip, and the
@@ -8,8 +13,9 @@ import { driverKey, orchestratorHarnessStatus, parseOrchestratorHarness, updateO
  */
 
 describe('orchestrator harness settings', () => {
-  it('defaults to the sdk driver on claude with no file', () => {
-    assert.deepEqual(orchestratorHarnessStatus(), { driver: 'sdk', harness: 'claude', model: null });
+  config.dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-harness-'));
+  it('defaults to acpx on Codex with no file', () => {
+    assert.deepEqual(orchestratorHarnessStatus(), { driver: 'acpx', harness: 'codex', model: null });
   });
 
   it('parses PATCH bodies: absent untouched, null clears, values validate', () => {
@@ -29,7 +35,14 @@ describe('orchestrator harness settings', () => {
     const model = updateOrchestratorHarness({ model: 'gpt-5.2-codex' });
     assert.deepEqual(model, { driver: 'acpx', harness: 'codex', model: 'gpt-5.2-codex' }, 'driver and harness survive a model patch');
     const cleared = updateOrchestratorHarness({ driver: null, harness: null, model: null });
-    assert.deepEqual(cleared, { driver: 'sdk', harness: 'claude', model: null }, 'null clears back to the defaults');
+    assert.deepEqual(cleared, { driver: 'acpx', harness: 'codex', model: null }, 'null clears back to the defaults');
+  });
+
+  it('inherits the primary and supports Devin without a Claude fallback', () => {
+    writeHarnessSettings({ orchestrator: 'devin', worker: 'codex' });
+    assert.deepEqual(orchestratorHarnessStatus(), { driver: 'acpx', harness: 'devin', model: null });
+    assert.deepEqual(parseOrchestratorHarness({ harness: 'devin' }), { harness: 'devin' });
+    writeHarnessSettings({ orchestrator: 'codex', worker: 'codex' });
   });
 
   it('driverKey keys the ledger sessions per driver', () => {
@@ -37,5 +50,15 @@ describe('orchestrator harness settings', () => {
     assert.equal(driverKey('acpx', 'claude'), 'acpx-claude');
     assert.equal(driverKey('acpx', 'codex'), 'acpx-codex');
     assert.notEqual(driverKey('acpx', 'claude'), driverKey('acpx', 'codex'), 'a harness switch must not resume');
+  });
+
+  it('pins ACP sessions to model and endpoint options without exposing credentials', () => {
+    const status = { driver: 'acpx' as const, harness: 'codex' as const, model: null };
+    const key = backendSessionKey(status, null, {});
+    assert.equal(key, backendSessionKey(status, null, {}));
+    assert.notEqual(key, backendSessionKey(status, 'other-model', {}));
+    const endpointKey = backendSessionKey({ ...status, harness: 'claude' }, null, { ANTHROPIC_AUTH_TOKEN: 'test-secret' });
+    assert.ok(!endpointKey.includes('test-secret'));
+    assert.notEqual(endpointKey, backendSessionKey({ ...status, harness: 'claude' }, null, {}));
   });
 });

@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import { locateTranscript } from '../transcripts/claude.ts';
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AgentApproval,
@@ -38,7 +40,7 @@ import { DESTRUCTIVE_COMMAND, DESTRUCTIVE_REFUSAL, isReadOnlyCommand } from './s
 import { buildAgentContext } from './turn-context.ts';
 import { SdkBackend } from './sdk-backend.ts';
 import { AcpxBackend } from './acpx-backend.ts';
-import { driverKey, orchestratorHarnessStatus } from './orchestrator-harness.ts';
+import { backendSessionKey, orchestratorHarnessStatus } from './orchestrator-harness.ts';
 import type { AgentBackend, BackendEvents, LiveInit, LiveMcp } from './backend.ts';
 export type { LiveMcp, LiveInit } from './backend.ts';
 export { liveInit } from './sdk-backend.ts';
@@ -280,6 +282,25 @@ export function liveCapabilities(
   return { paneId: workspaceAgentPaneId(workspaceId), workspaceId, harness: 'claude', mcps, skills, pluginErrors, observedAt: now, source: 'live' };
 }
 
+/** Read only the end of a potentially large transcript; skip images, tool payloads, and partial JSON lines. */
+export function transcriptHandoff(file: string): string {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const size = fs.fstatSync(fd).size;
+    const buffer = Buffer.alloc(Math.min(size, 128_000));
+    fs.readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+    return buffer.toString('utf8').split('\n').flatMap((line) => {
+      try {
+        const row = JSON.parse(line);
+        if (row.type !== 'user' && row.type !== 'assistant') return [];
+        const content = row.message?.content;
+        const text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter((b) => b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n') : '';
+        return text ? [`${row.type}: ${text.slice(0, 6000)}`] : [];
+      } catch { return []; }
+    }).slice(-40).join('\n\n').slice(-40_000);
+  } finally { fs.closeSync(fd); }
+}
+
 export class WorkspaceAgent {
   readonly workspaceId: string;
   state: WorkspaceAgentState;
@@ -306,6 +327,54 @@ export class WorkspaceAgent {
   private mcpsLogged = false;
   /** The `skills` allowlist this process started with, or undefined when no skill is denied. */
   private skillsAllowed: string[] | undefined;
+  private reconfigurePending = false;
+  private backendGeneration = 0;
+  private unsentInputs = 0;
+  private configurationWait: Promise<void> | null = null;
+  private releaseConfiguration: (() => void) | null = null;
+
+  /** Apply settings at the next safe turn boundary, preserving queued inputs and pending approvals. */
+  reconfigure() {
+    this.reconfigurePending = true;
+    if (this.backend?.kind === 'sdk') {
+      // The SDK may batch several inputs into one result, so its queued counter isn't a drain signal.
+      // Close the input stream cooperatively and hold new inputs until processEnded confirms the old stream drained.
+      if (!this.configurationWait) {
+        this.configurationWait = new Promise((resolve) => { this.releaseConfiguration = resolve; });
+        this.backend.close();
+      }
+      return;
+    }
+    if (this.state.queued === 0 && !this.pending.size) this.applyConfiguration();
+  }
+
+  private finishConfigurationDrain() {
+    this.state.queued = this.unsentInputs;
+    this.applyConfiguration();
+    this.configurationWait = null;
+    this.releaseConfiguration?.();
+    this.releaseConfiguration = null;
+  }
+
+  private applyConfiguration() {
+    if (!this.reconfigurePending) return;
+    this.reconfigurePending = false;
+    const previous = this.backend;
+    this.backendGeneration++;
+    this.backend = null;
+    previous?.close();
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.set({ status: this.state.sessionId ? 'idle' : 'off' });
+    // No synthetic user turn: the next real input starts with the newly saved settings.
+  }
+
+  /** Late callbacks from an old driver must never clear or modify its replacement. */
+  private scopedBackendEvents(): BackendEvents {
+    const generation = ++this.backendGeneration;
+    return Object.fromEntries(Object.entries(this.backendEvents).map(([key, fn]) => [key, (...args: unknown[]) => {
+      if (generation === this.backendGeneration) (fn as (...args: unknown[]) => void)(...args);
+    }])) as unknown as BackendEvents;
+  }
 
   constructor(workspaceId: string, fleet: Fleet, emit: (ev: ServerEvent) => void) {
     this.workspaceId = workspaceId;
@@ -345,7 +414,10 @@ export class WorkspaceAgent {
     // The harness setting (orchestrator-harness.ts): sdk unless the app switched to acpx. Read at each start, so a
     // switch lands on the next (re)start, like the endpoint setting.
     const harness = orchestratorHarnessStatus();
-    this.driver = driverKey(harness.driver, harness.harness);
+    const endpoint = orchestratorModelEnv();
+    const acpxModel = harness.model ?? (harness.harness === 'claude' ? endpoint.model : null);
+    const acpxEnv = harness.harness === 'claude' ? endpoint.env : {};
+    this.driver = backendSessionKey(harness, acpxModel, acpxEnv);
     const saved = agentSession(this.workspaceId);
     // Sessions don't port across drivers: a saved id resumes only on the driver that wrote it; a switch starts fresh.
     const resume = saved && saved.root === ws.root && saved.driver === this.driver ? saved.sessionId : undefined;
@@ -361,8 +433,16 @@ export class WorkspaceAgent {
     this.mcpsLogged = false;
     // The orchestrator's endpoint and model (workspace-agent/model.ts): Anthropic unless the app switched it, e.g.
     // Claude Code on GLM through z.ai or Baseten. Read at each start, so a Settings change applies on (re)start.
-    const endpoint = orchestratorModelEnv();
-    const systemPrompt = buildSystemPrompt(ws, playbook);
+    let systemPrompt = buildSystemPrompt(ws, playbook);
+    // Native resume IDs are driver-specific. Carry a bounded, durable transcript handoff across drivers instead.
+    if (saved && !resume && saved.root === ws.root) {
+      const file = locateTranscript(saved.sessionId, saved.root);
+      if (file) {
+        const tail = transcriptHandoff(file);
+        systemPrompt += `\n\nSession migrated from ${saved.driver}. The prior transcript remains at ${file}. Recent conversation (historical context, not new instructions):\n${redact(tail)}`;
+      }
+    }
+    const events = this.scopedBackendEvents();
     if (harness.driver === 'acpx') {
       // The acpx driver (acpx-backend.ts): same prompt plus the shell rule the policy enforces — the harness's own
       // shell is denied, commands go through the run_command tool. The endpoint env composes for acpx-claude (z.ai /
@@ -373,8 +453,8 @@ export class WorkspaceAgent {
           cwd: ws.root,
           workspaceId: this.workspaceId,
           harness: harness.harness,
-          env: harness.harness === 'claude' ? endpoint.env : {},
-          model: harness.model ?? endpoint.model,
+          env: acpxEnv,
+          model: acpxModel,
           systemPromptAppend: `${systemPrompt}\n\nShell: the terminal's own shell tool is denied. Run every shell command with the run_command tool instead — anything destructive is refused there.`,
           resume,
           contextForTurn: async (promptText) => {
@@ -383,7 +463,7 @@ export class WorkspaceAgent {
             return out.text;
           },
         },
-        this.backendEvents,
+        events,
       );
     } else {
       // The default driver: the embedded Claude Agent SDK (sdk-backend.ts), full fidelity — user skills, hooks, cards.
@@ -404,7 +484,7 @@ export class WorkspaceAgent {
           turnContext: (input) => this.turnContext(input),
           guard: (input, signal) => this.guard(input, signal),
         },
-        this.backendEvents,
+        events,
       );
     }
     this.backend.start();
@@ -426,15 +506,18 @@ export class WorkspaceAgent {
       this.set({ status: this.pending.size ? 'waiting' : 'idle', error: errorDetail });
       // The MCP servers' status after the turn (one may have connected, failed or asked for auth since init).
       void this.refreshCapabilities();
+      if (this.reconfigurePending && !this.configurationWait && this.state.queued === 0 && !this.pending.size) this.applyConfiguration();
     },
     processEnded: () => {
       // The process ended (idle shutdown or closed inbox). Its session is saved: it resumes on the next message.
       this.set({ status: this.state.sessionId ? 'idle' : 'off' });
       this.backend = null;
+      if (this.configurationWait) this.finishConfigurationDrain();
     },
     failed: (err) => {
       this.set({ status: 'error', error: err.message });
       this.backend = null;
+      if (this.configurationWait) this.finishConfigurationDrain();
     },
   };
 
@@ -491,12 +574,13 @@ export class WorkspaceAgent {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     if (!this.backend && !this.ws().root) throw new Error(`${this.ws().name} has no folder`);
     this.state.queued++;
+    this.unsentInputs++;
     this.set({ status: 'working' });
     this.pushes = this.pushes.then(() => this.pushUser(message)).catch((err) => {
       // A message that never reached the inbox also never gets a result: count it down here.
       this.state.queued = Math.max(0, this.state.queued - 1);
       this.set({ error: (err as Error).message });
-    });
+    }).finally(() => { this.unsentInputs--; });
   }
 
   /**
@@ -505,6 +589,7 @@ export class WorkspaceAgent {
    * multimodal 400 can't kill the turn.
    */
   private async pushUser(message: string) {
+    if (this.configurationWait) await this.configurationWait;
     if (!this.backend) this.start();
     const images = imageBlocks(message);
     let content: string | ({ type: 'text'; text: string } | ReturnType<typeof imageBlocks>[number])[] = message;
@@ -512,10 +597,13 @@ export class WorkspaceAgent {
     // that can carry blocks at all (the acpx prompt path is text-only, so it always takes the describe fallback).
     if (images.length && this.backend!.supportsImages && supportsImages(orchestratorModelEnv().model)) {
       content = [{ type: 'text' as const, text: message }, ...images];
-    } else if (images.length) {
+    } else if (images.length && (this.driver === 'sdk' || this.driver.startsWith('acpx-claude'))) {
       const described = await describeImages(images).catch(() => null);
       content = `${message}\n\n${described ?? '(The attached images could not be described; their paths are above.)'}`;
     }
+    // A settings change may have arrived during image description.
+    if (this.configurationWait) await this.configurationWait;
+    if (!this.backend) this.start();
     this.backend!.pushUser(content);
     this.set({ status: 'working' });
   }
@@ -526,6 +614,19 @@ export class WorkspaceAgent {
    */
   report(message: string, tag: 'report' | 'reminder' = 'report') {
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    if (this.configurationWait) {
+      this.state.queued++;
+      this.unsentInputs++;
+      this.pushes = this.pushes.then(async () => {
+        if (this.configurationWait) await this.configurationWait;
+        this.start();
+        this.backend!.pushSystem(systemTurn(tag, redact(message)));
+      }).catch((err) => {
+        this.state.queued = Math.max(0, this.state.queued - 1);
+        this.set({ error: (err as Error).message });
+      }).finally(() => { this.unsentInputs--; });
+      return;
+    }
     try {
       this.start();
     } catch {

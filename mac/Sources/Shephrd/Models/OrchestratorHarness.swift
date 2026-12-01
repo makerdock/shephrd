@@ -14,6 +14,7 @@ struct OrchestratorHarnessStatus: Codable, Hashable, Sendable {
     enum Harness: String, Codable, Sendable {
         case claude
         case codex
+        case devin
     }
 
     /// The driver in effect: the embedded Claude Agent SDK, or acpx driving a harness CLI.

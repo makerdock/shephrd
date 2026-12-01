@@ -6,8 +6,8 @@
  * field absent leaves it alone, `null` clears it, a string sets it. All-null (or all-default) means Anthropic with
  * the local Claude login.
  *
- * The setting is global to Shephrd and applies to every Workspace agent's next (re)start: a running agent keeps its
- * session and picks the change up when it stops and resumes (idle after 10 minutes).
+ * The setting is global to Shephrd. Saving drains running Workspace turns and applies it to the next input without
+ * restarting the server. These endpoint settings apply only to Claude; Codex and Devin keep their own model and login.
  */
 
 export interface OrchestratorModelUpdate {

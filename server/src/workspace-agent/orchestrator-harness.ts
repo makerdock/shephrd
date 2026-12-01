@@ -1,16 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import type { OrchestratorHarness, OrchestratorHarnessStatus, OrchestratorHarnessUpdate } from '@shephrd/shared';
 import { config } from '../config.ts';
+import { readHarnessSettings } from '../settings.ts';
 
 /**
  * Which driver and harness the headless Workspace agent runs on (docs/plans/orchestrator-harness.md): the embedded
- * Claude Agent SDK (`sdk`, the default) or acpx driving Claude Code or Codex. Settings live in
+ * Claude Agent SDK (`sdk`) or acpx driving Claude Code, Codex or Devin (default: primary on acpx). Settings live in
  * `<dataDir>/orchestrator-harness.json` and are read in `agent.ts`'s `start()`: a running agent finishes its session
  * and the switch lands on its next wake, exactly like the endpoint setting (`orchestrator-model.json`, which keeps
  * deciding the endpoint and model either way — for acpx-claude its env composes into the harness unchanged).
  *
- * A harness switch starts a fresh session: conversations don't port across harnesses (a claude conversation cannot
+ * A harness switch starts a fresh session with a transcript handoff (a claude conversation cannot
  * resume on codex, and an SDK session resume token means nothing to acpx). What is lost is conversational nuance —
  * the real state lives in the ledger, plans and long-term memory, re-injected with every turn. The ledger records
  * which driver a session id belongs to (`workspace_agents.driver`) so one is never resumed on the wrong harness.
@@ -18,7 +20,7 @@ import { config } from '../config.ts';
 
 interface Stored {
   driver: 'sdk' | 'acpx' | null;
-  harness: 'claude' | 'codex' | null;
+  harness: OrchestratorHarness | null;
   model: string | null;
 }
 
@@ -29,11 +31,11 @@ export function readOrchestratorHarness(): Stored {
   try {
     raw = JSON.parse(fs.readFileSync(file(), 'utf8')) as Partial<Stored>;
   } catch {
-    // No file yet (or an unreadable one): the SDK default.
+    // No file yet (or an unreadable one): follow the primary on acpx.
   }
   return {
     driver: raw.driver === 'acpx' ? 'acpx' : raw.driver === 'sdk' ? 'sdk' : null,
-    harness: raw.harness === 'codex' ? 'codex' : raw.harness === 'claude' ? 'claude' : null,
+    harness: raw.harness === 'codex' || raw.harness === 'claude' || raw.harness === 'devin' ? raw.harness : null,
     model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : null,
   };
 }
@@ -49,7 +51,9 @@ function writeOrchestratorHarness(s: Stored) {
 /** The effective setting: what `start()` runs. */
 export function orchestratorHarnessStatus(): OrchestratorHarnessStatus {
   const s = readOrchestratorHarness();
-  return { driver: s.driver ?? 'sdk', harness: s.harness ?? 'claude', model: s.model };
+  const primary = readHarnessSettings().orchestrator;
+  const driver = s.driver ?? 'acpx';
+  return { driver, harness: driver === 'sdk' ? 'claude' : s.harness ?? (primary === 'opencode' ? 'codex' : primary), model: s.model };
 }
 
 /**
@@ -57,7 +61,7 @@ export function orchestratorHarnessStatus(): OrchestratorHarnessStatus {
  * isn't a PATCH at all.
  */
 export function parseOrchestratorHarness(raw: unknown): OrchestratorHarnessUpdate | null {
-  if (!raw || typeof raw !== 'object') return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const { driver, harness, model } = raw as OrchestratorHarnessUpdate;
   const out: OrchestratorHarnessUpdate = {};
   if (driver !== undefined) {
@@ -65,7 +69,7 @@ export function parseOrchestratorHarness(raw: unknown): OrchestratorHarnessUpdat
     out.driver = driver;
   }
   if (harness !== undefined) {
-    if (harness !== null && harness !== 'claude' && harness !== 'codex') return null;
+    if (harness !== null && harness !== 'claude' && harness !== 'codex' && harness !== 'devin') return null;
     out.harness = harness;
   }
   if (model !== undefined) {
@@ -91,4 +95,12 @@ export function updateOrchestratorHarness(patch: OrchestratorHarnessUpdate): Orc
 /** The ledger driver key of a running backend: sessions never port across these. */
 export function driverKey(driver: 'sdk' | 'acpx', harness: OrchestratorHarness): string {
   return driver === 'sdk' ? 'sdk' : `acpx-${harness}`;
+}
+
+/** ACP owners pin their startup options. Changed models/credentials need a new native session plus a handoff. */
+export function backendSessionKey(status: OrchestratorHarnessStatus, model: string | null, env: Record<string, string | undefined>): string {
+  if (status.driver === 'sdk') return 'sdk';
+  const hash = createHash('sha256').update(JSON.stringify({ model, env })).digest('hex').slice(0, 16);
+  // Versioned: older ACP sessions used one name per workspace and must receive a handoff into the new naming scheme.
+  return `${driverKey(status.driver, status.harness)}:v2:${hash}`;
 }

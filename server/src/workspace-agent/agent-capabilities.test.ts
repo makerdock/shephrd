@@ -114,10 +114,12 @@ describe('Workspace agent tool options from the policy', () => {
     assert.ok(!opts.skills!.includes('codex-only'), 'a skill only Codex has is not a Claude skill');
   });
 
-  it('the in-process shephrd server can never be denied', () => {
+  it('the in-process shephrd server can never be denied and never waits on the auto-mode classifier', () => {
     const resolved = resolve({ mcp: { deny: ['shephrd'], optIn: [] }, skills: { deny: [] } }, inventory, 'workspace-agent');
+    const opts = workspaceAgentToolOptions(resolved, []);
     assert.ok(!deniedMcpNames(resolved).includes('shephrd'));
-    assert.ok(!workspaceAgentToolOptions(resolved, []).disallowedTools.includes('mcp__shephrd'));
+    assert.ok(!opts.disallowedTools.includes('mcp__shephrd'));
+    assert.ok(opts.allowedTools?.includes('mcp__shephrd__*'));
   });
 
   it('mcpToolPrefix matches Claude Code tool names', () => {

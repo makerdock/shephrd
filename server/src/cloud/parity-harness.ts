@@ -125,6 +125,8 @@ export async function startParityCore(opts: ParityCoreOptions): Promise<ParityCo
   };
   const herdrCalls: string[] = [];
   let tabN = 10;
+  /** What was started in each pane, so `agent.get` reports it whatever the default harness is. */
+  const started = new Map<string, string>();
   const herdr = (method: string, p: Record<string, any>): unknown => {
     herdrCalls.push(method);
     switch (method) {
@@ -140,13 +142,15 @@ export async function startParityCore(opts: ParityCoreOptions): Promise<ParityCo
       case 'pane.read':
         return { read: { text: '❯ ' } };
       case 'agent.get':
-        return { agent: { agent: 'claude', interactive_ready: true, agent_status: 'idle' } };
+        return { agent: { agent: started.get(p.target) ?? 'claude', interactive_ready: true, agent_status: 'idle' } };
+      case 'agent.start':
+        started.set(p.pane_id, p.kind);
+        return {};
       case 'pane.report_metadata':
       case 'pane.report_agent':
       case 'pane.send_text':
       case 'pane.send_keys':
       case 'agent.prompt':
-      case 'agent.start':
       case 'tab.close':
       case 'pane.close':
         return {};

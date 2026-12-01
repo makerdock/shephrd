@@ -26,7 +26,7 @@ const POLICY = {
 };
 
 /** The `--permission-policy` file for one harness, (re)written on every start so a policy change reaches the next run. */
-export function writeOrchestratorPolicy(harness: 'claude' | 'codex'): string {
+export function writeOrchestratorPolicy(harness: 'claude' | 'codex' | 'devin'): string {
   const file = path.join(config.dataDir, `orchestrator-policy-${harness}.json`);
   fs.mkdirSync(config.dataDir, { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(POLICY, null, 2)}\n`, { mode: 0o600 });

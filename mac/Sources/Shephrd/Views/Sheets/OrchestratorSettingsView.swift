@@ -16,7 +16,7 @@ struct OrchestratorSettingsView: View {
     /// Set when the token field was touched this load: distinguishes "keep" from "unchanged because empty".
     @State private var tokenEdited = false
     @State private var harnessStatus: OrchestratorHarnessStatus?
-    @State private var driver = DriverChoice.sdk
+    @State private var driver = DriverChoice.acpxCodex
     @State private var harnessModel = ""
     @State private var error: String?
     @State private var busy = false
@@ -82,7 +82,7 @@ struct OrchestratorSettingsView: View {
     /// docs/plans/orchestrator-harness.md): the embedded Claude Agent SDK at full fidelity, or acpx driving the
     /// Claude Code or Codex CLI — for a third-party endpoint the SDK's Anthropic-shaped pipe degrades, or GPT.
     enum DriverChoice: String, CaseIterable, Identifiable {
-        case sdk, acpxClaude, acpxCodex
+        case sdk, acpxClaude, acpxCodex, acpxDevin
         var id: String { rawValue }
 
         var label: String {
@@ -90,6 +90,7 @@ struct OrchestratorSettingsView: View {
             case .sdk: return "Claude Code (embedded)"
             case .acpxClaude: return "Claude Code via acpx"
             case .acpxCodex: return "Codex via acpx"
+            case .acpxDevin: return "Devin via acpx"
             }
         }
 
@@ -97,13 +98,18 @@ struct OrchestratorSettingsView: View {
             switch self {
             case .sdk: return "Full fidelity: your skills, hooks and the Needs-you approval cards."
             case .acpxClaude: return "Same Claude login, driven through acpx. Shell runs through Shephrd's own enforced tool; no approval cards — commands show in chat instead."
-            case .acpxCodex: return "GPT on your local Codex login, driven through acpx. Same shell enforcement; no approval cards."
+            case .acpxCodex: return "OpenAI on your ChatGPT subscription login. Inherited API keys are excluded."
+            case .acpxDevin: return "Devin on your local Devin login, driven through acpx."
             }
         }
 
         static func of(_ s: OrchestratorHarnessStatus) -> DriverChoice {
             if s.driver == .sdk { return .sdk }
-            return s.harness == .codex ? .acpxCodex : .acpxClaude
+            switch s.harness {
+            case .codex: return .acpxCodex
+            case .devin: return .acpxDevin
+            case .claude: return .acpxClaude
+            }
         }
 
         var values: (OrchestratorHarnessStatus.Driver, OrchestratorHarnessStatus.Harness) {
@@ -111,6 +117,7 @@ struct OrchestratorSettingsView: View {
             case .sdk: return (.sdk, .claude)
             case .acpxClaude: return (.acpx, .claude)
             case .acpxCodex: return (.acpx, .codex)
+            case .acpxDevin: return (.acpx, .devin)
             }
         }
     }
@@ -130,7 +137,7 @@ struct OrchestratorSettingsView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 18) {
-            section("Endpoint") {
+            if driver == .sdk || driver == .acpxClaude { section("Claude endpoint") {
                 Picker("Provider", selection: $provider) {
                     ForEach(Provider.allCases) { p in Text(p.label).tag(p) }
                 }
@@ -152,10 +159,13 @@ struct OrchestratorSettingsView: View {
                     Text("The Workspace agents run on Anthropic with your local Claude login.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-            }
+            } }
 
             section("Harness") {
-                Picker("Driver", selection: $driver) {
+                Picker("Driver", selection: Binding(get: { driver }, set: { choice in
+                    driver = choice
+                    harnessModel = ""
+                })) {
                     ForEach(DriverChoice.allCases) { d in Text(d.label).tag(d) }
                 }
                 if driver != .sdk {
@@ -163,7 +173,7 @@ struct OrchestratorSettingsView: View {
                 }
                 Text(driver.note).font(.caption).foregroundStyle(.secondary)
                 if driver != .sdk {
-                    Text("Switching driver starts a fresh session on the next wake — the conversation doesn't carry over, but everything the agent knows lives in Shephrd and is re-injected every turn.")
+                    Text("Switching carries recent conversation, plans and memory into a new harness session. Original transcripts remain saved.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -181,7 +191,7 @@ struct OrchestratorSettingsView: View {
                 }
                 Button("Save") { Task { await save() } }.disabled(busy || !dirty)
             }
-            Text("Saving restarts every running Workspace agent; each resumes its session on the new endpoint.")
+            Text("Saving applies to Workspace chats at the end of the current turn, without restarting Shephrd. General → Primary agent also migrates open local sessions when idle.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(20)

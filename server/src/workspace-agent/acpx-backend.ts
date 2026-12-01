@@ -37,7 +37,7 @@ interface QueuedInput {
 export interface AcpxBackendOptions {
   cwd: string;
   workspaceId: string;
-  harness: 'claude' | 'codex';
+  harness: 'claude' | 'codex' | 'devin';
   /** The endpoint env (`orchestratorModelEnv`) for acpx-claude; `{}` for codex. */
   env: Record<string, string | undefined>;
   model: string | null;
@@ -98,7 +98,7 @@ export class AcpxBackend implements AgentBackend {
     return {
       agent: this.opts.harness,
       cwd: this.opts.cwd,
-      session: `orchestrator-${this.opts.workspaceId}`,
+      session: `orchestrator-${this.opts.workspaceId}-${this.sessionId}`,
       model: this.opts.model,
       systemPrompt: this.opts.systemPromptAppend,
       ttlSeconds: TTL_SECONDS,
