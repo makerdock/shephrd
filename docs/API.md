@@ -880,7 +880,9 @@ cached 45 minutes; the key itself is never logged, and failures log the device i
 
 ## Closed Projects and Sessions (closing is reversible)
 
-Closing never asks and never loses work. Before anything is closed, `closeSession` records it: name, folder, branch, the agent's own session id, request and PRs. A worktree is removed only when everything in it is on the remote; otherwise it stays on disk. A Project or Session closes automatically once it has been idle for 60 s, nothing is running, it has at least one PR, none is open, and every merged one went into the default branch. A reopened tab is never auto-closed again. Each Workspace in `/state` carries `closedSessions` (newest first, max 25).
+Closing never asks and never loses work. Before anything is closed, `closeSession` records it: name, folder, branch, the agent's own session id, request and PRs. A worktree is removed only when everything in it is on the remote; otherwise it stays on disk. Whether a tab is in its own worktree is git's answer, not the pane's stamp, and one another tab is in stays. A Project or Session closes automatically once it has been idle for 60 s, nothing is running, it has at least one PR, none is open, and every merged one went into the default branch. A reopened tab is never auto-closed again. Each Workspace in `/state` carries `closedSessions` (newest first, max 25).
+
+**Leftover worktrees.** On start and hourly the server removes Session worktrees (`<dataDir>/worktrees/<repo>/<branch>`) whose work is over: Session closed and not reopened, or a merged PR whose head is that commit; with no pane or process in it, nothing uncommitted, every commit on a remote (or on a merged PR's local branch), no ignored file that can't be made again, not locked, and 24 h untouched. The branch is never deleted. The rest go on one "Needs you" card per repo (`worktrees:<root>`, kind `system`, action `dismiss`) with why each stays. `SHEPHRD_WORKTREE_SWEEP=0` turns it off.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
