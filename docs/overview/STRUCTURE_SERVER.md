@@ -207,6 +207,18 @@ turn) instead of a Claude tab; the tab path (`hierarchy/workspace-agent.ts`) rem
 Verified end to end on a scratch repo: auto-start → request → spawned worktree Session → commit → automatic report →
 Close check caught unpushed commits → approval → worktree removed, ledger `done`, recall finds it.
 
+## Machine move (machine-move/)
+
+Moving Workspaces to another machine (docs/plans/workspace-migration.md). Nothing here is on the phone's allowlist.
+
+| File | What it does |
+|---|---|
+| `machine-move/identity.ts` | `repoIdentity(remote)`: every spelling of a github.com remote → one `github.com/owner/repo` key; null for anything else. |
+| `machine-move/ids.ts` | `derivedId` / `idLookup` / `mapDeep`: the source's ids → stable ids on this machine, as whole tokens in fields and prose. An unlisted tab of the source never becomes a live tab here. |
+| `machine-move/manifest.ts` | `readManifest` (strict: version, table and column allowlists, sizes, safe relative paths), `canonical`, `manifestHash`. |
+| `machine-move/records.ts` | `exportRecords` (full tables in one read snapshot, redacted, machine paths as `{{shephrd:root}}`, no resume ids) and `importRecords` (one transaction with `migration_imports`; a replay writes nothing; reminders arrive paused). |
+| `machine-move/inventory.ts` | `inventory`: every Workspace with records, open or archived, with its repo, counts, exclusions and blockers. |
+
 ## Load guard (system/)
 
 Watches this Mac and throttles agents to it (docs/API.md "Load guard"). Nothing here kills a process or deletes a file.

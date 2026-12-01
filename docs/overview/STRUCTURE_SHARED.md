@@ -305,3 +305,9 @@ the SSE `load` event, added to `ShephrdEvent`), `LoadActionResult` (Pause all / 
 (what `spawn_session` / `start_project` return while overloaded). `AttentionItem.kind` gains `system` (the guard's
 cards, scope `"system"`; an orphan card adds the action `stop`). Swift mirror: `mac/…/Models/SystemLoad.swift` (lenient decoding; compiled into
 `mobile/` too), `ServerEvent.load` and `AttentionKind.system` in `Wire.swift`. Tests: `mac/Tests/ShephrdTests/SystemLoadDecodingTests.swift`.
+
+## migration.ts
+
+Moving Workspaces between machines: `RepoIdentity`, `MigrationManifest` (format `shephrd-migration`, version 1: records per
+table, ids, blobs, exclusions), `MigrationInventory` / `MigrationInventoryProject` and `MigrationImportResult`. No credential
+and no harness resume id. Swift mirror: `mac/Sources/Shephrd/Models/MachineMove.swift`.
