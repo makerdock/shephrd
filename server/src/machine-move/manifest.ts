@@ -6,7 +6,13 @@ import { repoIdentity } from './identity.ts';
 
 export const FORMAT = 'shephrd-migration';
 export const VERSION = 1;
-export const LIMITS = { manifestBytes: 64 * 1024 * 1024, rowsPerTable: 200_000, blobs: 20_000, blobBytes: 4 * 1024 * 1024 * 1024, text: 2 * 1024 * 1024 };
+/** A chunk of a manifest or a file, either way. */
+export const CHUNK_BYTES = 4 * 1024 * 1024;
+/** The bundle's one place in a manifest. */
+export const BUNDLE_PATH = 'repo.bundle';
+/** A receipt arrives through the API's 256 KB JSON parser. */
+export const RECEIPT_BYTES = 200_000;
+export const LIMITS = { manifestBytes: 64 * 1024 * 1024, rowsPerTable: 200_000, blobs: 20_000, blobBytes: 4 * 1024 * 1024 * 1024, text: 2 * 1024 * 1024, refs: 20_000, exclusions: 5_000 };
 
 /** The columns each table may carry. Anything else in a row is refused, so a manifest can't name a column. */
 export const COLUMNS: Record<MigrationTable, readonly string[]> = {
@@ -54,14 +60,77 @@ export function safeRelative(p: unknown): p is string {
     p.split('/').every((s) => s !== '' && s !== '.' && s !== '..' && !s.startsWith('.git'));
 }
 
+/** A path on this machine as the place it is under, or null when it is under none (or has a name no destination would take). */
+export function placePath(abs: string, places: Partial<Record<PlaceName, string | null>>): string | null {
+  for (const k of ['root', 'worktrees', 'home'] as const) {
+    const base = places[k];
+    if (!base) continue;
+    if (abs === base) return `{{shephrd:${k}}}`;
+    if (abs.startsWith(`${base}/`) && safeRelative(abs.slice(base.length + 1))) return `{{shephrd:${k}}}/${abs.slice(base.length + 1)}`;
+  }
+  return null;
+}
+export type PlaceName = 'root' | 'worktrees' | 'home';
+
+/** A place-templated path's place and the safe relative rest (`''` for the place itself), or null when it isn't one. */
+export function readPlacePath(p: unknown): { place: PlaceName; rest: string } | null {
+  const m = typeof p === 'string' ? /^\{\{shephrd:(root|worktrees|home)\}\}(?:\/(.+))?$/.exec(p) : null;
+  if (!m || (m[2] !== undefined && !safeRelative(m[2]))) return null;
+  return { place: m[1] as PlaceName, rest: m[2] ?? '' };
+}
+
+/** A branch name git would take, without asking git: it comes from another machine and ends up in arguments. */
+export function safeBranch(b: unknown): b is string {
+  return typeof b === 'string' && b.length > 0 && b.length <= 250 && !/[\x00-\x20\x7f~^:?*[\\]/.test(b) && !b.startsWith('-') && !b.includes('..') && !b.includes('@{') && b !== '@' && b !== 'HEAD' &&
+    !b.endsWith('.') && b.split('/').every((s) => s !== '' && !s.startsWith('.') && !s.endsWith('.lock'));
+}
+
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown, max = 400): v is string => typeof v === 'string' && v.length <= max;
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => text(s, 200));
+
+const only = (v: Record<string, unknown>, keys: readonly string[]) => Object.keys(v).every((k) => keys.includes(k)) && keys.every((k) => Object.hasOwn(v, k));
+const sha = (v: unknown): v is string => typeof v === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v);
+const KEYS = ['format', 'version', 'exportId', 'createdAt', 'source', 'repo', 'workspace', 'ids', 'records', 'playbookOverride', 'blobs', 'exclusions', 'git', 'handoffs'];
+
+function readGit(m: MigrationManifest) {
+  const g = m.git;
+  if (!obj(g) || !only(g, ['branches', 'worktrees', 'stashes', 'bundleSha256']) || ![g.branches, g.worktrees, g.stashes].every((l) => Array.isArray(l) && l.length <= LIMITS.refs)) return bad('its git state is malformed');
+  const names = new Set<string>();
+  for (const b of g.branches) {
+    if (!obj(b) || !only(b, ['name', 'head', 'pushed']) || !safeBranch(b.name) || !sha(b.head) || typeof b.pushed !== 'boolean' || names.has(b.name)) bad('a branch is malformed');
+    names.add(b.name);
+  }
+  const paths = new Set<string>();
+  g.worktrees.forEach((w, n) => {
+    if (!obj(w) || !only(w, ['path', 'branch', 'head', 'snapshot', 'tree']) || !sha(w.head) || (w.branch !== null && !names.has(w.branch)) || (w.snapshot === null) !== (w.tree === null) || (w.snapshot !== null && (!sha(w.snapshot) || !sha(w.tree)))) bad('a worktree is malformed');
+    const at = w.path === null ? null : readPlacePath(w.path);
+    if (w.path !== null && (!at || (at.rest === '') !== (n === 0 && at.place === 'root') || paths.has(w.path))) bad('a worktree has a bad path');
+    if (n === 0 && at?.rest !== '') bad('its checkout is missing');
+    if (w.path !== null) paths.add(w.path);
+  });
+  g.stashes.forEach((s, n) => {
+    if (!obj(s) || !only(s, ['position', 'commit', 'message']) || s.position !== n || !sha(s.commit) || !text(s.message, 4000) || /[\x00\n]/.test(s.message)) bad('a stash is malformed');
+  });
+  const bundles = m.blobs.filter((b) => b.kind === 'git-bundle');
+  if (bundles.length !== (g.bundleSha256 === null ? 0 : 1) || bundles.some((b) => b.path !== BUNDLE_PATH || b.sha256 !== g.bundleSha256)) bad('its git bundle is malformed');
+}
+
+function readHandoffs(m: MigrationManifest) {
+  if (!Array.isArray(m.handoffs) || m.handoffs.length > LIMITS.refs) return bad('its handoffs are malformed');
+  const closed = new Set(m.ids.closedSessions);
+  const seen = new Set<string>();
+  for (const h of m.handoffs) {
+    if (!obj(h) || !only(h, ['closedSessionId', 'text']) || !text(h.text, LIMITS.text) || !closed.has(h.closedSessionId) || seen.has(h.closedSessionId)) bad('a handoff is malformed');
+    seen.add(h.closedSessionId);
+  }
+}
 
 export function readManifest(input: unknown): MigrationManifest {
   if (!obj(input)) return bad('it is not an object');
   if (input.format !== FORMAT) bad('it is not a Shephrd migration');
   if (input.version !== VERSION) bad(`it is version ${String(input.version)} and this server reads version ${VERSION}; update Shephrd on both machines`);
+  if (!only(input, KEYS)) bad('it has unknown or missing parts');
   const m = input as unknown as MigrationManifest;
   if (!text(m.exportId) || !/^[0-9a-f]{32}$/.test(m.exportId)) bad('its id is malformed');
   if (!Number.isFinite(m.createdAt) || !obj(m.source) || !text(m.source.serverId) || !text(m.source.name)) bad('its source is malformed');
@@ -102,5 +171,8 @@ export function readManifest(input: unknown): MigrationManifest {
     if (paths.has(key)) bad('two files share a path');
     paths.add(key);
   }
+  if (m.exclusions.length > LIMITS.exclusions || !m.exclusions.every((e) => obj(e) && text(e.what, 1000) && text(e.reason, 1000) && Number.isSafeInteger(e.count) && e.count >= 0)) bad('its exclusions are malformed');
+  readGit(m);
+  readHandoffs(m);
   return m;
 }
