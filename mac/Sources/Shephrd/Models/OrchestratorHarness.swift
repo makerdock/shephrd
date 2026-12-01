@@ -17,9 +17,9 @@ struct OrchestratorHarnessStatus: Codable, Hashable, Sendable {
         case devin
     }
 
-    /// The driver in effect: the embedded Claude Agent SDK, or acpx driving a harness CLI.
+    /// The driver in effect: the embedded Claude Agent SDK (Claude), or acpx driving a harness CLI (Codex, Devin).
     var driver: Driver
-    /// The acpx harness in effect (meaningless while driver is sdk).
+    /// The harness in effect; claude exactly when driver is sdk.
     var harness: Harness
     /// The `--model` override in effect; nil = the harness's own default.
     var model: String?

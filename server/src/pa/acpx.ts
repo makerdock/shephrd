@@ -41,10 +41,10 @@ export function which(bin: string): string | null {
   return null;
 }
 
-/** Every harness acpx can drive for the PA, in preference order: Codex first. */
-export const PA_AGENTS: readonly PaAgent[] = ['codex', 'claude', 'devin'];
+/** Every harness acpx can drive for the PA, in preference order: Claude Code first. */
+export const PA_AGENTS: readonly PaAgent[] = ['claude', 'codex', 'devin'];
 
-/** The harnesses installed where the server can run them, Codex first. */
+/** The harnesses installed where the server can run them, Claude Code first. */
 export function detectAgents(): PaAgent[] {
   return PA_AGENTS.filter((agent) => which(agent));
 }

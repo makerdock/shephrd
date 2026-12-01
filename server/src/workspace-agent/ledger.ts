@@ -33,16 +33,19 @@ db.exec(`
 // so a start on another driver must not resume it (docs/plans/orchestrator-harness.md).
 const agentCols = db.prepare(`PRAGMA table_info(workspace_agents)`).all() as { name: string }[];
 if (!agentCols.some((c) => c.name === 'driver')) db.exec(`ALTER TABLE workspace_agents ADD COLUMN driver TEXT NOT NULL DEFAULT 'sdk'`);
+// The handoff a fresh session started with after a driver switch. The system prompt is rebuilt on every start, so a
+// resume (after the idle shutdown or a restart) has to carry it again or the session forgets what came before it.
+if (!agentCols.some((c) => c.name === 'handoff')) db.exec(`ALTER TABLE workspace_agents ADD COLUMN handoff TEXT`);
 
 // ---- Workspace agent sessions -------------------------------------------------------
 
-export function agentSession(workspaceId: string): { sessionId: string; root: string; driver: string } | null {
-  const row = db.prepare(`SELECT session_id, root, driver FROM workspace_agents WHERE workspace_id = ?`).get(workspaceId) as { session_id: string; root: string; driver: string } | undefined;
-  return row ? { sessionId: row.session_id, root: row.root, driver: row.driver } : null;
+export function agentSession(workspaceId: string): { sessionId: string; root: string; driver: string; handoff: string | null } | null {
+  const row = db.prepare(`SELECT session_id, root, driver, handoff FROM workspace_agents WHERE workspace_id = ?`).get(workspaceId) as { session_id: string; root: string; driver: string; handoff: string | null } | undefined;
+  return row ? { sessionId: row.session_id, root: row.root, driver: row.driver, handoff: row.handoff } : null;
 }
 
-export function saveAgentSession(workspaceId: string, sessionId: string, root: string, driver = 'sdk') {
-  db.prepare(`INSERT OR REPLACE INTO workspace_agents (workspace_id, session_id, root, driver, updated_at) VALUES (?, ?, ?, ?, ?)`).run(workspaceId, sessionId, root, driver, Date.now());
+export function saveAgentSession(workspaceId: string, sessionId: string, root: string, driver = 'sdk', handoff: string | null = null) {
+  db.prepare(`INSERT OR REPLACE INTO workspace_agents (workspace_id, session_id, root, driver, handoff, updated_at) VALUES (?, ?, ?, ?, ?, ?)`).run(workspaceId, sessionId, root, driver, handoff, Date.now());
 }
 
 // ---- Requests -------------------------------------------------------------------------

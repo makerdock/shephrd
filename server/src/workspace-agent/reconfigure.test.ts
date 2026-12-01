@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { WorkspaceAgent, transcriptHandoff } from './agent.ts';
+import { WorkspaceAgent, chainHandoff, transcriptHandoff } from './agent.ts';
+import { agentSession, saveAgentSession } from './ledger.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -74,4 +75,14 @@ test('SDK switching drains batched turns and holds new user messages and reports
   assert.equal(agent.state.queued, 2, 'only the two new inputs remain outstanding');
   assert.equal(delivered[0], 'new user message');
   assert.match(delivered[1]!, /new report/);
+});
+
+test('the handoff stays with its session, so a resume after the idle shutdown still has it', () => {
+  saveAgentSession('handoff-test', 's1', '/repo', 'sdk', 'earlier talk');
+  assert.equal(agentSession('handoff-test')?.handoff, 'earlier talk');
+  saveAgentSession('handoff-test', 's2', '/repo', 'sdk');
+  assert.equal(agentSession('handoff-test')?.handoff, null);
+  assert.equal(chainHandoff(null, 'b'), 'b');
+  assert.equal(chainHandoff('a', 'b'), 'a\n\nb');
+  assert.ok(chainHandoff('a'.repeat(60_000), 'latest').endsWith('latest'));
 });

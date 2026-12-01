@@ -194,8 +194,8 @@ When the caller doesn't pick a harness the server's primary harness decides (`se
 400 otherwise) and answers the whole stored object. `orchestrator` covers the Workspace agent tab
 (`/workspaces/:id/workspace-agent`, `/hooks/workspace-created`), a Project (`/workspaces/:id/tabs` or `start_project`
 without `kind`), a Session (`spawn_session` without `harness`) and an idea's planning agent; `worker` covers a local
-`spawn_worker`. Both default to `claude`. Cloud Sessions and the headless Workspace agent always run Claude Code. The
-apps edit it in the Mac's Settings → General and the phone's "All projects" (both routes are on the LAN allowlist).
+`spawn_worker`. Both default to `claude`. Cloud Sessions always run Claude Code; the headless
+Workspace agent follows `orchestrator` (Claude on the Agent SDK, Codex and Devin on acpx). The apps edit it in the Mac's Settings → General and the phone's "All projects" (both routes are on the LAN allowlist).
 
 ## Workspaces and Projects
 
@@ -255,7 +255,7 @@ Not on the phone's allowlist; full-scope devices (a paired Mac) can use them, wi
 | POST | `/workspaces/:id/agent/interrupt` | Stops the current turn. |
 | GET | `/orchestrator/model` | `OrchestratorModelStatus`: which Anthropic Messages-compatible endpoint and model every Workspace agent runs on (see "Orchestrator model" below), plus `tokenSource` and `envOverrides` — never the token itself. |
 | PUT | `/orchestrator/model` `OrchestratorModelUpdate` `{baseUrl?, model?, token?}` | A PATCH: each field absent keeps it, `null` clears it, a string sets it → the new `OrchestratorModelStatus`. 400 for a bad body; 409 when a patched field comes from `SHEPHRD_ORCHESTRATOR_*` in the server env or `~/.shephrd/.env`. On save, every running Workspace agent is stopped; each resumes its session on the new settings with its next message. |
-| GET | `/orchestrator/harness` | `OrchestratorHarnessStatus`: which driver and harness every Workspace agent runs on — `sdk` (the embedded Claude Agent SDK, the default) or `acpx` driving `claude`/`codex`, plus the optional `--model` override (docs/plans/orchestrator-harness.md). |
+| GET | `/orchestrator/harness` | `OrchestratorHarnessStatus`: which driver and harness every Workspace agent runs on — `sdk` (the embedded Claude Agent SDK, always and only for Claude, the default) or `acpx` driving `codex`/`devin`, plus the optional `--model` override (docs/plans/orchestrator-harness.md). |
 | POST | `/sessions/:id/migrate` `{harness: claude\|codex\|devin}` | Queues moving a local Session to another harness (202). 409 for cloud Sessions and other harnesses. `GET /session-migrations` lists the jobs, `GET /sessions/:id/migrations` a Session's saved handoffs |
 | PUT | `/orchestrator/harness` `OrchestratorHarnessUpdate` `{driver?, harness?, model?}` | A PATCH: each field absent keeps it, `null` clears it back to the default → the new `OrchestratorHarnessStatus`. 400 for a bad body. On save, every running Workspace agent is stopped; each starts **fresh** on the new driver with its next message — conversations don't port across harnesses (the ledger's `workspace_agents.driver` keys sessions per driver so one is never resumed on the wrong one). |
 | GET | `/workspaces/:id/agent/tools` | The Workspace agent's tool catalog (`{tools: [{name, description, inputSchema}]}`, JSON Schemas converted from the zod shapes): the stdio MCP server (mcp-stdio.ts) the acpx backend points its harness at fetches it here, so it never drifts from orchestrator-tools.ts. |

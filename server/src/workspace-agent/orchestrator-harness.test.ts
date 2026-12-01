@@ -14,8 +14,8 @@ import { backendSessionKey, driverKey, orchestratorHarnessStatus, parseOrchestra
 
 describe('orchestrator harness settings', () => {
   config.dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-harness-'));
-  it('defaults to acpx on Codex with no file', () => {
-    assert.deepEqual(orchestratorHarnessStatus(), { driver: 'acpx', harness: 'codex', model: null });
+  it('defaults to Claude on the Agent SDK with no file', () => {
+    assert.deepEqual(orchestratorHarnessStatus(), { driver: 'sdk', harness: 'claude', model: null });
   });
 
   it('parses PATCH bodies: absent untouched, null clears, values validate', () => {
@@ -35,14 +35,22 @@ describe('orchestrator harness settings', () => {
     const model = updateOrchestratorHarness({ model: 'gpt-5.2-codex' });
     assert.deepEqual(model, { driver: 'acpx', harness: 'codex', model: 'gpt-5.2-codex' }, 'driver and harness survive a model patch');
     const cleared = updateOrchestratorHarness({ driver: null, harness: null, model: null });
-    assert.deepEqual(cleared, { driver: 'acpx', harness: 'codex', model: null }, 'null clears back to the defaults');
+    assert.deepEqual(cleared, { driver: 'sdk', harness: 'claude', model: null }, 'null clears back to the defaults');
   });
 
   it('inherits the primary and supports Devin without a Claude fallback', () => {
     writeHarnessSettings({ orchestrator: 'devin', worker: 'codex' });
     assert.deepEqual(orchestratorHarnessStatus(), { driver: 'acpx', harness: 'devin', model: null });
     assert.deepEqual(parseOrchestratorHarness({ harness: 'devin' }), { harness: 'devin' });
-    writeHarnessSettings({ orchestrator: 'codex', worker: 'codex' });
+    writeHarnessSettings({ orchestrator: 'opencode', worker: 'codex' });
+    assert.deepEqual(orchestratorHarnessStatus(), { driver: 'sdk', harness: 'claude', model: null }, 'OpenCode has no headless driver');
+    writeHarnessSettings({ orchestrator: 'claude', worker: 'claude' });
+  });
+
+  it('never runs Claude through acpx: a saved or sent acpx + claude is the SDK, without the acpx model', () => {
+    assert.deepEqual(updateOrchestratorHarness({ driver: 'acpx', harness: 'claude', model: 'gpt-5.2-codex' }), { driver: 'sdk', harness: 'claude', model: null });
+    assert.deepEqual(updateOrchestratorHarness({ driver: null, harness: 'claude' }), { driver: 'sdk', harness: 'claude', model: null });
+    updateOrchestratorHarness({ driver: null, harness: null, model: null });
   });
 
   it('driverKey keys the ledger sessions per driver', () => {
