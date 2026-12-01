@@ -151,7 +151,12 @@ export interface DestOptions {
   promptAssist?: JobHost['promptAssist'];
 }
 
-export const localClone = (m: Machine): NonNullable<CheckoutDeps['clone']> => async (_url, parent, opts) => cloneTo(m, path.join(parent, opts.folder!));
+export const localClone = (m: Machine): NonNullable<CheckoutDeps['clone']> => async (_url, parent, opts, _signal, made) => {
+  const dir = path.join(parent, opts.folder!);
+  fs.mkdirSync(dir);
+  made();
+  return cloneTo(m, dir);
+};
 
 export function destHost(m: Machine, o: DestOptions): JobHost & { playbook: string[] } {
   const playbook: string[] = [];

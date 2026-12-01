@@ -1,11 +1,14 @@
 import './test-data-dir.ts';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import type { MigrationStep } from '@shephrd/shared';
+import type { MigrationStep, RequestRecord } from '@shephrd/shared';
 import { db } from '../store/db.ts';
-import { assistPermissions } from './assist.ts';
+import { retarget } from '../workspace-agent/card-targets.ts';
+import { decisionItem, pendingChat } from '../workspace-agent/chat-cards.ts';
+import { assistArgs, assistSettings } from './assist.ts';
 import { Exports } from './exports.ts';
 import { assistBrief, Jobs, STEPS } from './jobs.ts';
 import { commit, destHost, localClone, machine, messySource, moveAll, relay, remoteRepo, requestOf, rows, scan, sh, sourceHost, write, type DestOptions } from './test-fixtures.ts';
@@ -185,10 +188,11 @@ test('a clone cut short by a restart is made again in the same folder, and nobod
   write(path.join(p.b.code, 'app/mine.txt'), 'mine');
   let hang = true;
   const real = localClone(p.b);
-  const host = destHost(p.b, { ws: p.dst, clone: async (url, parent, opts, signal) => {
-    if (!hang) return real(url, parent, opts, signal);
+  const host = destHost(p.b, { ws: p.dst, clone: async (url, parent, opts, signal, made) => {
+    if (!hang) return real(url, parent, opts, signal, made);
     const dir = path.join(parent, opts.folder!);
     fs.mkdirSync(dir);
+    made();
     sh(dir, 'init', '-q', '.');
     sh(dir, 'remote', 'add', 'origin', p.remote);
     write(path.join(dir, 'half.txt'), 'half');
@@ -208,6 +212,38 @@ test('a clone cut short by a restart is made again in the same folder, and nobod
   assert.equal(two.get(job.id).root, path.join(p.b.code, 'app-2'));
   assert.ok(!fs.existsSync(half));
   assert.equal(fs.readFileSync(path.join(p.b.code, 'app/mine.txt'), 'utf8'), 'mine');
+});
+
+test('a folder the user put where a half clone was is never taken for it', async () => {
+  const p = await pair('P');
+  const real = localClone(p.b);
+  let hang = true;
+  const host = destHost(p.b, { ws: p.dst, clone: async (url, parent, opts, signal, made) => {
+    if (!hang) return real(url, parent, opts, signal, made);
+    const dir = path.join(parent, opts.folder!);
+    fs.mkdirSync(dir);
+    made();
+    sh(dir, 'init', '-q', '.');
+    return new Promise(() => {});
+  } });
+  const one = new Jobs(host);
+  const { job } = await ready(p, one);
+  await one.start(job.id);
+  const app = path.join(p.b.code, 'app');
+  await until(() => fs.existsSync(path.join(app, '.git/HEAD')));
+  // The user moves it away and starts a clone of their own there, not finished either.
+  fs.renameSync(app, `${app}-old`);
+  fs.mkdirSync(app);
+  sh(app, 'init', '-q', '.');
+  sh(app, 'remote', 'add', 'origin', p.remote);
+  write(path.join(app, 'mine.txt'), 'mine');
+  hang = false;
+  const two = new Jobs(host);
+  two.resume();
+  await two.idle();
+  assert.equal(two.get(job.id).state, 'done', JSON.stringify(two.get(job.id).problem));
+  assert.notEqual(two.get(job.id).root, app);
+  assert.equal(fs.readFileSync(path.join(app, 'mine.txt'), 'utf8'), 'mine');
 });
 
 test('cancel before the import takes the staging and placed files, and nothing else', async () => {
@@ -355,6 +391,59 @@ test('tampering with anything that moved fails verification', async () => {
   await check(/1 of the handoffs/);
 });
 
+test('what the running server prunes by itself doesn’t fail verification; a lost record does', async () => {
+  const p = await pair('Q');
+  const req = JSON.parse((db.prepare(`SELECT json FROM requests WHERE workspace_id = ?`).get(p.src) as { json: string }).json);
+  const card = (tab: string, requestId: string | null, summary: string) => JSON.stringify({ id: `done:${tab}`, workspaceId: p.src, kind: 'done', title: 'A is asking you', summary, at: 5, orchestratorId: tab, paneId: null, requestId });
+  db.exec(`CREATE TABLE IF NOT EXISTS attention_done (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, json TEXT NOT NULL, at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS attention_settled (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, json TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS attention_cleared (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, json TEXT NOT NULL, at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS attention_dismissed (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS attention_snoozed (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, orchestrator_id TEXT, until INTEGER NOT NULL, at INTEGER NOT NULL, key TEXT NOT NULL)`);
+  const [live, asked] = [`${p.src}:tLive`, `${p.src}:tAsked`];
+  db.prepare(`INSERT INTO attention_done VALUES (?, ?, ?, 5)`).run(`done:${live}`, p.src, card(live, null, 'I found two ways.\nShould I drop the old column? It is unused.'));
+  // This Session's request already has an unanswered decision: no second card.
+  db.prepare(`INSERT INTO requests (id, workspace_id, updated_at, json) VALUES ('req_pend0001', ?, 1, ?)`).run(p.src, JSON.stringify({ ...req, id: 'req_pend0001', status: 'review', sessions: [{ orchestratorId: asked, paneId: 'p', label: 'A' }], chat: { kind: 'decision', question: 'Ship?', refs: [], anchor: { paneId: `agent:${p.src}`, at: 1 }, chosen: null } }));
+  db.prepare(`INSERT INTO attention_done VALUES (?, ?, ?, 5)`).run(`done:${asked}`, p.src, card(asked, 'req_pend0001', 'Ship it now?'));
+  for (const t of ['settled', 'cleared']) db.prepare(`INSERT INTO attention_${t} VALUES (?, ?, '{"id":"x"}', 1)`).run(`${t}:${live}`, p.src);
+  db.prepare(`INSERT INTO attention_dismissed VALUES (?, 'f', 1)`).run(`pr:${live}`);
+  db.prepare(`INSERT INTO attention_snoozed VALUES (?, ?, ?, 9, 1, '"k"')`).run(`s:${live}`, p.src, live);
+  const to = new Jobs(p.host);
+  const { job, m } = await ready(p, to);
+  const tables = ['attention_done', 'attention_settled', 'attention_cleared', 'attention_dismissed', 'attention_snoozed'];
+  for (const t of tables) assert.ok(m.records.some((r) => r.table === t), t);
+  await to.start(job.id);
+  await to.idle();
+  assert.equal(to.get(job.id).state, 'done', JSON.stringify(to.get(job.id).problem));
+  // Everything is pruned, and the receipt step's check runs again after a restart.
+  for (const t of tables) db.exec(`DELETE FROM ${t}`);
+  edit(job.id, (s) => Object.assign(s.wire, { state: 'running', step: 'verify', done: STEPS.slice(0, 5), receipt: null }));
+  const again = new Jobs(p.host);
+  again.resume();
+  await again.idle();
+  assert.equal(again.get(job.id).state, 'done', JSON.stringify(again.get(job.id).problem));
+  assert.equal((await p.from.receive(job.exportId, again.get(job.id).receipt)).state, 'moved');
+
+  // The open question is a pending decision, once, pointing at the closed Session.
+  const cards = (db.prepare(`SELECT json FROM requests WHERE workspace_id = ?`).all(p.dst) as { json: string }[]).map((r) => JSON.parse(r.json) as RequestRecord).filter(pendingChat);
+  assert.deepEqual(cards.map((c) => c.chat!.question).sort(), ['Ship?', 'Should I drop the old column?']);
+  const q = cards.find((c) => c.chat!.question !== 'Ship?')!;
+  assert.equal(q.status, 'review');
+  assert.match(q.chat!.context!, /two ways/);
+  assert.equal(q.chat!.anchor.paneId, `agent:${p.dst}`);
+  assert.deepEqual([q.chat!.choices, q.chat!.chosen], [[], null]);
+  const closed = (db.prepare(`SELECT json FROM closed_sessions WHERE workspace_id = ?`).all(p.dst) as { json: string }[]).map((r) => JSON.parse(r.json)).find((c) => c.name === 'Live');
+  assert.equal(q.chat!.refs[0]!.id, closed.orchestratorId);
+  // As the existing card code shows it: Open goes to the closed Session.
+  const shown = retarget(decisionItem(q, p.dst, { orchestratorId: q.chat!.anchor.orchestratorId ?? null, paneId: null }), { orchestrators: [], closedTab: (t) => (t === closed.orchestratorId ? { closedId: closed.id, reopenedAs: null } : null), request: () => q });
+  assert.deepEqual([shown.closedId, shown.title, shown.kind], [closed.id, 'Should I drop the old column?', 'approval']);
+
+  db.prepare(`DELETE FROM requests WHERE workspace_id = ? AND id != ? AND id = (SELECT id FROM requests WHERE workspace_id = ? AND json NOT LIKE '%"chat"%' LIMIT 1)`).run(p.dst, q.id, p.dst);
+  edit(job.id, (s) => Object.assign(s.wire, { state: 'running', step: 'verify', done: STEPS.slice(0, 5), receipt: null }));
+  const lost = new Jobs(p.host);
+  lost.resume();
+  await lost.idle();
+  assert.match(lost.get(job.id).problem!.message, /1 of requests/);
+});
+
 test('an agent can only help a failed restore or verify, and only the check decides', async () => {
   const p = await pair('N');
   const to = new Jobs(p.host);
@@ -404,9 +493,34 @@ test('an agent can only help a failed restore or verify, and only the check deci
   again.resume();
   await until(() => again.get(job.id).state === 'done');
   assert.match(assistBrief({ ...job, root, problem: { code: 'internal', message: `x ghp_${'a1B2'.repeat(9)}`, command: null } }), /\[redacted\]/);
-  const { allow, defaultMode } = assistPermissions().permissions;
+  const { env, permissions: { allow, deny, defaultMode } } = assistSettings();
   assert.equal(defaultMode, 'dontAsk');
-  assert.ok(!allow.some((r) => /Bash\((?:git (?:push|fetch|pull|remote|config|clone|submodule)|gh|ssh|curl|\*)/.test(r)));
+  // Nothing that reaches a remote, edits config, takes diff options (`--output=`), or moves or deletes a ref.
+  assert.ok(!allow.some((r) => /^Bash\((?!git )|^Bash\(git (?:push|fetch|pull|remote|config|clone|submodule|log|show|diff|rev-list|checkout|switch|update-ref|worktree add|stash push)[ )]|^Bash\(git -/.test(r)), allow.join());
+  for (const d of ['Edit(**/.git/**)', 'Write(**/.git/**)', 'Bash(*>*)', 'Bash(git branch -D *)', 'Bash(git stash drop *)', 'Bash(git worktree remove *)']) assert.ok(deny.includes(d), d);
+  assert.deepEqual([env.GIT_ALLOW_PROTOCOL, env.GIT_SSH_COMMAND, env.GIT_TERMINAL_PROMPT, env.GIT_CONFIG_COUNT], ['none', '/usr/bin/false', '0', '3']);
+  // Its settings are not in a folder it may write to.
+  const dir = path.join(p.b.home, 'assist');
+  const args = assistArgs(dir, path.join(dir, 'brief'));
+  assert.ok(args.includes(`--add-dir=${path.join(dir, 'brief')}`) && args.includes(path.join(dir, 'settings.json')));
+  // The environment alone stops git: no remote, no hook, whatever the repository's own config says.
+  const probe = path.join(p.b.home, 'probe');
+  fs.mkdirSync(probe);
+  sh(probe, 'init', '-q', '-b', 'main', '.');
+  commit(probe, 'x', '1\n');
+  sh(probe, 'remote', 'add', 'origin', p.remote);
+  write(path.join(probe, '.git/hooks/post-checkout'), `#!/bin/sh\ntouch ${probe}/ran\n`);
+  fs.chmodSync(path.join(probe, '.git/hooks/post-checkout'), 0o755);
+  sh(probe, 'config', 'core.fsmonitor', `touch ${probe}/ran; false`);
+  const bound = (...a: string[]) => spawnSync('git', ['-C', probe, ...a], { env: { ...process.env, ...env }, encoding: 'utf8' });
+  for (const a of [['push', 'origin', 'HEAD:probe'], ['fetch', 'origin'], ['push', 'git@github.com:a/b.git', 'HEAD:x'], ['push', 'https://github.com/a/b', 'HEAD:x']]) assert.match(bound(...a).stderr, /not allowed/, a.join(' '));
+  assert.equal(bound('status').status, 0);
+  assert.equal(bound('checkout', '-q', '-b', 'y').status, 0);
+  assert.ok(!fs.existsSync(path.join(probe, 'ran')));
+  assert.equal(sh(p.remote, 'for-each-ref', 'refs/heads/probe'), '');
+  // `git branch --` only ever makes a branch.
+  assert.notEqual(bound('branch', '--', '-D', 'y').status, 0);
+  assert.notEqual(bound('branch', '--', 'main', 'y').status, 0);
 });
 
 test('pause stops after the step under way and goes on from there', async () => {

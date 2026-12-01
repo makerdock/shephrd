@@ -230,6 +230,31 @@ test('each blocker is reported with its paths, and clears', async () => {
   write(path.join(a.root, 'notes.txt'), `my key ghp_${'a1B2'.repeat(9)}\n`);
   sh(a.root, 'stash', 'push', '-q', '-u');
   assert.deepEqual(await kinds(() => sh(a.root, 'stash', 'drop', '-q')), ['credential-file:notes.txt']);
+  const token = `ghp_${'a1B2'.repeat(9)}`;
+  write(path.join(a.root, 'kept.txt'), `one\n${token}\n`);
+  assert.deepEqual(await kinds(() => sh(a.root, 'checkout', '-q', 'kept.txt')), ['credential-file:kept.txt']);
+  // In a stash's index only, then in an edited file of a stash.
+  write(path.join(a.root, 'kept.txt'), `one\n${token}\n`);
+  sh(a.root, 'add', 'kept.txt');
+  write(path.join(a.root, 'kept.txt'), 'one more\n');
+  sh(a.root, 'stash', 'push', '-q');
+  assert.deepEqual(await kinds(() => sh(a.root, 'stash', 'drop', '-q')), ['credential-file:kept.txt']);
+  // In commits GitHub doesn't have: by content (even when a later commit takes it out), and by name.
+  const start = sh(a.root, 'rev-parse', 'HEAD');
+  commit(a.root, 'src/a.txt', `a\n${token}\n`);
+  commit(a.root, 'src/a.txt', 'a\n');
+  assert.deepEqual(await kinds(() => sh(a.root, 'reset', '-q', '--hard', start)), ['credential-file:src/a.txt']);
+  commit(a.root, 'deploy/id_rsa', 'x\n');
+  sh(a.root, 'mv', 'deploy/id_rsa', 'deploy/plain.txt');
+  sh(a.root, 'commit', '-q', '-m', 'rename');
+  assert.deepEqual(await kinds(() => sh(a.root, 'reset', '-q', '--hard', start)), ['credential-file:deploy/id_rsa']);
+  // A secret GitHub's own version of the file has isn't leaving with this.
+  commit(a.root, 'fixture.txt', `${token}\n`);
+  sh(a.root, 'push', '-q', 'origin', 'HEAD:main');
+  commit(a.root, 'fixture.txt', `${token}\nmore\n`);
+  write(path.join(a.root, 'fixture.txt'), `${token}\nmore still\n`);
+  assert.deepEqual(await kinds(() => sh(a.root, 'checkout', '-q', 'fixture.txt')), []);
+  from.remove(from.list().find((e) => e.workspaceId === 'wBA')!.exportId);
   write(path.join(a.root, 'inner/x'), 'x');
   sh(path.join(a.root, 'inner'), 'init', '-q');
   commit(path.join(a.root, 'inner'), 'x', 'y');
