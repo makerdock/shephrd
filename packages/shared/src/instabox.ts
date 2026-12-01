@@ -14,6 +14,8 @@ export interface InstaboxLogin {
 export interface InstaboxStatus {
   /** The `instabox` CLI on the server's machine. */
   cli: 'ok' | 'missing';
+  /** Shephrd is installing the CLI (`POST /api/instabox/login` on a machine without it); the sign-in follows by itself. */
+  installing: boolean;
   /** Who the CLI is signed in as; null when signed out. */
   account: { login: string; plan: string | null } | null;
   /** A sign-in in progress (`POST /api/instabox/login`). */

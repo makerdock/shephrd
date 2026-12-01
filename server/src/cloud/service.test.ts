@@ -7,7 +7,7 @@ import { beforeEach, test } from 'node:test';
 import { config } from '../config.ts';
 import { readCaps } from './caps.ts';
 import { chooseRunner } from './default-runner.ts';
-import { type CliResult, linuxCost, type spawnCli } from './instabox.ts';
+import { type CliResult, CliMissingError, bundledCli, findCli, linuxCost, type spawnCli } from './instabox.ts';
 import { readSettings } from './lifecycle.ts';
 import { readInstaboxPrefs, writeInstaboxPrefs } from './prefs.ts';
 import { Instabox, parseLogin, planOf } from './service.ts';
@@ -54,7 +54,7 @@ test('status: signed out is a state, an outage an error, a missing CLI its own a
   const out = await cli({ whoami: SIGNED_OUT }).svc.status();
   assert.deepEqual([out.account, out.ready, out.error], [null, false, null]);
   assert.match((await cli({ whoami: { code: 75, stdout: '', stderr: 'no route' } }).svc.status()).error!, /exit 75.*no route/);
-  const gone = new Instabox({ run: () => Promise.reject(new Error("couldn't run instabox: spawn instabox ENOENT")) });
+  const gone = new Instabox({ run: () => Promise.reject(new CliMissingError()) });
   assert.deepEqual([(await gone.status()).cli, (await gone.status()).error], ['missing', null]);
 });
 
@@ -162,11 +162,16 @@ test('default runner: a box when on and possible; an explicit choice wins; other
 
 const PROMPT = 'To sign in, open https://auth.instabox.sh/device\nand enter the code: ABCD-1234\nWaiting for you to sign in…\n';
 
-function loginCli() {
+function loginCli(opts: { installed?: boolean; install?: () => Promise<void> } = {}) {
   let signedIn = false;
+  let installed = opts.installed ?? true;
   const children: (EventEmitter & { stdout: PassThrough; stderr: PassThrough; kill: () => boolean; killed: boolean })[] = [];
   const svc = new Instabox({
-    run: async (args) => (args[0] === 'whoami' ? (signedIn ? ok({ login: 'me', org: { tier: 'pro' } }) : SIGNED_OUT) : ok(args[0] === 'ls' ? [] : { items: [] })),
+    install: async () => {
+      await opts.install?.();
+      installed = true;
+    },
+    run: async (args) => !installed ? Promise.reject(new CliMissingError()) : (args[0] === 'whoami' ? (signedIn ? ok({ login: 'me', org: { tier: 'pro' } }) : SIGNED_OUT) : ok(args[0] === 'ls' ? [] : { items: [] })),
     spawn: (() => {
       const c = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), killed: false, kill: () => ((c.killed = true), true) });
       children.push(c);
@@ -205,6 +210,61 @@ test('sign-in: cancel kills it quietly; one that ends without signing in says so
   await new Promise((r) => setImmediate(r));
   l.children[1]!.emit('close', 1);
   assert.match((await again).error!, /did not finish/);
+});
+
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+test('no CLI: connect installs it once, then starts the sign-in by itself', async () => {
+  let release = () => {};
+  let installs = 0;
+  const l = loginCli({ installed: false, install: () => (installs++, new Promise<void>((r) => (release = r))) });
+  const [a, b] = await Promise.all([l.svc.login(), l.svc.login()]);
+  assert.deepEqual([a.cli, a.installing, b.installing, installs, l.children.length], ['missing', true, true, 1, 0]);
+  release();
+  await tick();
+  assert.equal((await l.svc.status()).installing, true, 'held until the code is there');
+  l.children[0]!.stderr.write(PROMPT);
+  await tick();
+  const s = await l.svc.status();
+  assert.deepEqual([s.cli, s.installing, s.login?.code], ['ok', false, 'ABCD-1234']);
+});
+
+test('no CLI: a failed install says so and can be retried; a cancelled one starts no sign-in', async () => {
+  let fail = true;
+  const l = loginCli({ installed: false, install: async () => { if (fail) throw new Error('npm ERR! network'); } });
+  await l.svc.login();
+  await tick();
+  const s = await l.svc.status();
+  assert.deepEqual([s.cli, s.installing], ['missing', false]);
+  assert.match(s.error!, /Couldn't install the instabox CLI: npm ERR! network/);
+  fail = false;
+  await l.svc.login();
+  await tick();
+  assert.equal(l.children.length, 1);
+
+  let release = () => {};
+  const c = loginCli({ installed: false, install: () => new Promise<void>((r) => (release = r)) });
+  await c.svc.login();
+  c.svc.cancelLogin();
+  release();
+  await tick();
+  assert.deepEqual([c.children.length, (await c.svc.status()).installing], [0, false]);
+});
+
+test("findCli: the user's own on PATH first, then Shephrd's; a folder or a non-executable is not one", () => {
+  const dir = fs.mkdtempSync(path.join(config.dataDir, 'cli-'));
+  const own = path.join(dir, 'instabox');
+  const ours = bundledCli(path.join(dir, 'tools'), 'linux', 'x64');
+  assert.ok(ours.endsWith('node_modules/instabox/cli/instabox-linux-amd64'));
+  assert.equal(findCli(dir, ours), null);
+  fs.mkdirSync(path.dirname(ours), { recursive: true });
+  fs.writeFileSync(ours, '', { mode: 0o755 });
+  assert.equal(findCli(dir, ours), ours);
+  fs.writeFileSync(own, '', { mode: 0o644 });
+  assert.equal(findCli(dir, ours), ours);
+  fs.chmodSync(own, 0o755);
+  assert.equal(findCli(dir, ours), own);
+  fs.rmSync(dir, { recursive: true });
 });
 
 test('parseLogin: only an instabox.sh page counts', () => {

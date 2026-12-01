@@ -4,6 +4,7 @@ import SwiftUI
 /// Settings → Instabox: sign in, give boxes GitHub and Claude access, and turn on "Run every Session in Instabox"
 /// (docs/API.md "Instabox").
 ///
+/// - Connect installs the `instabox` CLI on the server's machine when it is missing, then signs in.
 /// - Sign in is Instabox's device code: the page opens in the browser, the code is shown here, polled every 3 s.
 /// - GitHub: one click uses the server's `gh` sign-in (OAuth, every org the user is in, after a confirm), or a pasted PAT
 ///   for a narrower reach. Claude: the token `claude setup-token` prints.
@@ -21,6 +22,8 @@ struct InstaboxSettingsView: View {
     @State private var warning: String?
     @State private var error: String?
     @State private var busy = false
+    /// Connect was pressed here: open the sign-in page when its code arrives (an install may come first).
+    @State private var opening = false
     @Environment(AppStore.self) private var store
     private var api: APIClient { store.api }
     /// Off-screen renders pass everything in (`--render-instabox`), since `.task` doesn't run there.
@@ -48,8 +51,8 @@ struct InstaboxSettingsView: View {
             await load()
         }
         .onReceive(tick) { _ in
-            // Only while a sign-in waits: each read runs the CLI.
-            if !snapshot, status?.login != nil, !busy { Task { await load() } }
+            // Only while an install or a sign-in is under way: each read runs the CLI.
+            if !snapshot, status?.login != nil || status?.installing == true, !busy { Task { await load() } }
         }
         .confirmationDialog("Give boxes your GitHub sign-in?", isPresented: $confirmGh) {
             Button("Use my GitHub sign-in") { saveGithub { try await api.useInstaboxGhLogin() } }
@@ -85,10 +88,14 @@ struct InstaboxSettingsView: View {
     // MARK: Sections
 
     @ViewBuilder private func accountSection(_ s: InstaboxStatus) -> some View {
-        if s.cli == "missing" {
-            caption("Run Sessions in cloud boxes instead of on this machine. Install the CLI where the Shephrd server runs, then come back:")
-            Text("npx instabox@latest").font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-            Button("Check again") { reload() }.disabled(busy)
+        if s.installing {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("Installing the Instabox CLI…")
+                Spacer()
+                Button("Cancel") { cancelLogin() }.disabled(busy)
+            }
+            caption("The sign-in page opens when it's done.")
         } else if let a = s.account {
             HStack {
                 Label(a.login, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
@@ -103,21 +110,24 @@ struct InstaboxSettingsView: View {
                 }
                 Spacer()
                 Button("Open page") { open(l) }
-                Button("Cancel") { run { try await api.cancelInstaboxLogin() } }.disabled(busy)
+                Button("Cancel") { cancelLogin() }.disabled(busy)
             }
             caption("Waiting for you to sign in…")
         } else {
             HStack {
-                caption("Run Sessions in cloud boxes instead of on this machine.")
+                caption(s.cli == "missing"
+                    ? "Run Sessions in cloud boxes instead of on this machine. This installs the Instabox CLI, then asks you to sign in."
+                    : "Run Sessions in cloud boxes instead of on this machine.")
                 Spacer()
                 Button("Connect Instabox") {
-                    run {
-                        let s = try await api.startInstaboxLogin()
-                        if let l = s.login { open(l) }
-                        return s
-                    }
+                    opening = true
+                    run { try await api.startInstaboxLogin() }
                 }
                 .disabled(busy)
+            }
+            if s.enabled {
+                Label("Sessions are set to run in Instabox, so new ones can't start until you sign in.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange).font(.caption)
             }
         }
     }
@@ -244,11 +254,25 @@ struct InstaboxSettingsView: View {
 
     private func set(_ req: InstaboxSettingsRequest) { run { try await api.setInstaboxSettings(req) } }
 
-    private func reload() { run { try await api.instaboxStatus() } }
+    private func cancelLogin() {
+        opening = false
+        run { try await api.cancelInstaboxLogin() }
+    }
+
+    /// Show a new status; the first one carrying a code opens the sign-in page, if Connect was pressed here.
+    private func apply(_ s: InstaboxStatus) {
+        status = s
+        if opening, let l = s.login {
+            opening = false
+            open(l)
+        } else if s.account != nil || (s.error != nil && !s.installing) {
+            opening = false
+        }
+    }
 
     private func load() async {
         do {
-            status = try await api.instaboxStatus()
+            apply(try await api.instaboxStatus())
             error = nil
         } catch is CancellationError {
         } catch {
@@ -260,7 +284,7 @@ struct InstaboxSettingsView: View {
         busy = true
         Task {
             do {
-                status = try await action()
+                apply(try await action())
                 error = nil
             } catch {
                 self.error = error.localizedDescription
@@ -275,7 +299,7 @@ struct InstaboxSettingsView: View {
 @MainActor
 enum InstaboxSnapshot {
     private static func fixture(_ edit: (inout InstaboxStatus) -> Void = { _ in }) -> InstaboxStatus {
-        var s = InstaboxStatus(cli: "ok", account: .init(login: "you@example.com", plan: "pro"), login: nil,
+        var s = InstaboxStatus(cli: "ok", installing: false, account: .init(login: "you@example.com", plan: "pro"), login: nil,
                                github: .init(set: true, name: "GH_TOKEN"), claude: .init(set: true, name: "CLAUDE_CODE_OAUTH_TOKEN"),
                                ready: true, enabled: true, maxBoxes: 4, dailyUsd: 5, boxes: 2, error: nil)
         edit(&s)
@@ -304,6 +328,8 @@ enum InstaboxSnapshot {
             exit(0)
         }
         draw(InstaboxSettingsView(initial: fixture { signedOut(&$0); $0.cli = "missing" }), to: url, "1-no-cli")
+        draw(InstaboxSettingsView(initial: fixture { signedOut(&$0); $0.cli = "missing"; $0.installing = true }), to: url, "1b-installing")
+        draw(InstaboxSettingsView(initial: fixture { signedOut(&$0); $0.enabled = true }), to: url, "2b-signed-out-but-on")
         draw(InstaboxSettingsView(initial: fixture { signedOut(&$0) }), to: url, "2-signed-out")
         draw(InstaboxSettingsView(initial: fixture { signedOut(&$0); $0.login = .init(url: "https://auth.instabox.sh/device", code: "ABCD-1234") }), to: url, "3-signing-in")
         draw(InstaboxSettingsView(initial: fixture { $0.github.set = false; $0.claude.set = false; $0.ready = false; $0.enabled = false; $0.boxes = 0 }), to: url, "4-needs-tokens")

@@ -21,6 +21,8 @@ struct InstaboxStatus: Codable, Hashable, Sendable {
 
     /// `ok` or `missing`: the `instabox` CLI on the server's machine.
     var cli: String
+    /// The server is installing the CLI; the sign-in follows by itself.
+    var installing: Bool
     var account: Account?
     var login: Login?
     var github: Secret

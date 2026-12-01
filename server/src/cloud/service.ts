@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { InstaboxSettingsRequest, InstaboxStatus, InstaboxTokenResponse } from '@shephrd/shared';
 import { readCaps } from './caps.ts';
-import { type CliResult, boxState, runCli, spawnCli } from './instabox.ts';
+import { type CliResult, CliMissingError, boxState, installCli, runCli, spawnCli } from './instabox.ts';
 import { APP_META } from './lifecycle.ts';
 import { type BoxPlan, MAX_BOXES, MAX_DAILY_USD, readInstaboxPrefs, validDailyUsd, validMaxBoxes, writeInstaboxPrefs } from './prefs.ts';
 import { redact, secretNames } from './secrets.ts';
@@ -56,6 +56,7 @@ interface Whoami {
 export interface InstaboxDeps {
   run: (args: string[], opts?: { stdin?: string; timeoutMs?: number }) => Promise<CliResult>;
   spawn: typeof spawnCli;
+  install: () => Promise<void>;
   fetch: typeof fetch;
   /** The `gh` CLI's own sign-in (an OAuth token for every org the user is in); throws when signed out. */
   ghToken: () => Promise<string>;
@@ -74,9 +75,11 @@ export class Instabox {
   private readonly deps: InstaboxDeps;
   private pending: { child: LoginChild; login: { url: string; code: string } | null; ready: Promise<void> } | null = null;
   private loginError: string | null = null;
+  /** Installing the CLI, then starting the sign-in. A cancel replaces it, so a late finish starts nothing. */
+  private installing: Promise<void> | null = null;
 
   constructor(deps: Partial<InstaboxDeps> = {}) {
-    this.deps = { run: runCli, spawn: spawnCli, fetch, ghToken, ...deps };
+    this.deps = { run: runCli, spawn: spawnCli, install: installCli, fetch, ghToken, ...deps };
   }
 
   async status(): Promise<InstaboxStatus> {
@@ -84,6 +87,7 @@ export class Instabox {
     const names = secretNames();
     const out: InstaboxStatus = {
       cli: 'ok',
+      installing: !!this.installing,
       account: null,
       login: this.pending?.login ?? null,
       github: { set: false, name: names.github },
@@ -98,8 +102,8 @@ export class Instabox {
     try {
       me = await this.deps.run(['whoami', '--json'], { timeoutMs: 20_000 });
     } catch (err) {
-      const missing = (err as Error).message.includes('ENOENT');
-      return { ...out, cli: missing ? 'missing' : 'ok', error: missing ? null : redact((err as Error).message) };
+      const missing = err instanceof CliMissingError;
+      return { ...out, cli: missing ? 'missing' : 'ok', error: missing ? this.loginError : redact((err as Error).message) };
     }
     if (me.code !== 0) {
       // Signed out is a state, not an error; anything else (offline, an outage) is.
@@ -124,10 +128,16 @@ export class Instabox {
     return out;
   }
 
-  /** Start `instabox login` (device code) and answer once it printed its page and code. A running one is reused. */
+  /**
+   * Start `instabox login` (device code) and answer once it printed its page and code. A running one is reused. Without
+   * the CLI, answers at once with `installing` and starts the sign-in when the install is done: poll `status`.
+   */
   async login(): Promise<InstaboxStatus> {
     const before = await this.status();
-    if (before.cli === 'missing') throw new InstaboxError(409, 'The instabox CLI is not installed on this machine.');
+    if (before.cli === 'missing') {
+      this.installing ??= this.installThenLogin();
+      return this.status();
+    }
     if (before.account) return before;
     // Assigned synchronously, so two clicks at once share one sign-in.
     this.pending ??= this.startLogin();
@@ -138,7 +148,26 @@ export class Instabox {
   cancelLogin(): void {
     this.pending?.child.kill('SIGTERM');
     this.pending = null;
+    this.installing = null;
     this.loginError = null;
+  }
+
+  private installThenLogin(): Promise<void> {
+    this.loginError = null;
+    const run: Promise<void> = this.deps.install().then(
+      () => {
+        if (this.installing !== run) return; // cancelled meanwhile: the CLI is there, nothing more
+        this.pending ??= this.startLogin();
+        // The page and code are on their way; `installing` holds until then so a poll never sees neither.
+        return this.pending.ready.catch((err: Error) => void (this.loginError = redact(err.message)));
+      },
+      (err: Error) => {
+        if (this.installing === run) this.loginError = redact(`Couldn't install the instabox CLI: ${err.message.split('\n').slice(0, 3).join(' ').slice(0, 300)}`);
+      },
+    ).finally(() => {
+      if (this.installing === run) this.installing = null;
+    });
+    return run;
   }
 
   private startLogin() {

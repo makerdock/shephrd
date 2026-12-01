@@ -1235,8 +1235,8 @@ and full-scope devices; not on the phone's allowlist. No route returns a token.
 | Method | Path | What |
 |---|---|---|
 | GET | `/instabox` | `InstaboxStatus`: CLI, account, a pending sign-in, whether each Secret is set (on the right hosts), `ready`, the switch, the limits, boxes alive |
-| POST | `/instabox/login` | Starts `instabox login` (device code) and answers with `login {url, code}`; a running one is reused. Poll `GET` until `account` is set. 409 without the CLI |
-| DELETE | `/instabox/login` | Cancels it |
+| POST | `/instabox/login` | Starts `instabox login` (device code) and answers with `login {url, code}`; a running one is reused. Without the CLI it answers `installing: true` at once, installs it (npm, into `<dataDir>/tools/instabox`; the user's own `instabox` on PATH is always preferred) and starts the sign-in itself. Poll `GET` until `login`, then `account`, is set |
+| DELETE | `/instabox/login` | Cancels it (an install under way finishes but starts no sign-in) |
 | PUT | `/instabox/github` `{token}` | Checks a PAT with GitHub, saves it as the GitHub Secret (`GH_TOKEN`, hosts `github.com` and `api.github.com`) → `InstaboxTokenResponse`: `owners`, and `unreachable` (open Workspaces' repos it can't see) |
 | POST | `/instabox/github/cli` | The same with the server machine's `gh` sign-in: OAuth, every org the user is in (an org may still block it). 409 when `gh` is signed out |
 | PUT | `/instabox/claude` `{token}` | Saves a `claude setup-token` token as the Claude Secret (`CLAUDE_CODE_OAUTH_TOKEN`, host `api.anthropic.com`) |
@@ -1245,7 +1245,7 @@ and full-scope devices; not on the phone's allowlist. No route returns a token.
 - **Tokens** go on stdin to `instabox secrets set`, never argv, and are not stored by Shephrd. A box sees a placeholder.
 - **Routing** (`chooseRunner`): an explicit `runner` wins; off → local; on → a box, except a named non-Claude harness, no
   GitHub origin, or no commits, which run locally with `runnerNote` saying why. A refused or failed box is an error, never
-  a silent local run. Workers follow their Project. Tabs the user opens by hand stay local.
+  a silent local run; signed out or without the CLI it tells the agent to ask the user to sign in (Settings → Instabox). Workers follow their Project. Tabs the user opens by hand stay local.
 - **Limits** saved here win over `SHEPHRD_CLOUD_MAX` / `SHEPHRD_CLOUD_DAILY_USD`. A free plan's one size and 30 min idle
   pause are detected and used.
 
