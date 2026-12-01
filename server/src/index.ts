@@ -23,6 +23,7 @@ import { ideasRouter } from './ideas/routes.ts';
 import { IdeaArchiver, fleetArchiveDeps, liveIdeaActivity } from './ideas/archive.ts';
 import { warmCheapModel } from './workspace-agent/cheap-model.ts';
 import { startLoadGuard } from './system/live.ts';
+import { startWorktreeSweep } from './worktrees/live.ts';
 
 const fleet = new Fleet();
 // No herdr server answering? Start one (detached, outlives this process), and again if it dies, at most every 5 min.
@@ -35,6 +36,8 @@ fleet.start();
 startCloud(fleet);
 // The load guard (system/): samples this Mac every 15 s, queues spawns and pauses heavy agents when it is overloaded.
 startLoadGuard(fleet);
+// Session worktrees whose work is over (worktrees/): removed on start and hourly; unsure ones go on a Needs-you card.
+startWorktreeSweep(fleet);
 
 const app = express();
 app.disable('x-powered-by');

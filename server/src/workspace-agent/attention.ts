@@ -14,7 +14,9 @@ import { listFeedback } from './feedback.ts';
 import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
 import { fixPrompt, friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
-import { closeSession, sendToSession, unsaved } from './sessions.ts';
+import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts';
+import { keptCard } from '../worktrees/sweep.ts';
+import { worktreeSweep } from '../worktrees/live.ts';
 import { applyDecision, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
 import { closedTab, reopenSession, wasReopened } from './archive.ts';
 import { deliverWhenReady } from '../herdr/client.ts';
@@ -609,9 +611,8 @@ export class Attention {
    */
   async shipFacts(o: Orchestrator): Promise<{ prs: AttentionPr[]; unsaved: string[]; prompt: string | null }> {
     const prs = await this.prsOf(o);
-    const root = this.fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null;
-    const wt = o.session?.path && root && o.session.path !== root ? o.session.path : null;
-    const dirty = wt ? await unsaved(wt) : [];
+    const wt = await closeTarget(this.fleet, o);
+    const dirty = wt.isWorktree ? await unsaved(wt.cwd) : [];
     let prompt: string | null = null;
     if (o.needsYou) {
       const lead = o.agents[0];
@@ -1283,6 +1284,25 @@ ${verdict}` : ''}`,
           pr: null,
           options: [],
           actions: ['open', 'dismiss'],
+        });
+      }
+
+      // Worktrees the sweep (worktrees/sweep.ts) left for you: one informational card per repo, on its first Workspace.
+      const left = this.fleet.state.workspaces.find((w) => w.root === ws.root) === ws ? worktreeSweep.keptFor(ws.root) : [];
+      const leftCard = keptCard(left);
+      if (leftCard) {
+        items.push({
+          id: `worktrees:${ws.root}`,
+          workspaceId: ws.id,
+          kind: 'system',
+          ...leftCard,
+          at: worktreeSweep.keptAt(left),
+          orchestratorId: null,
+          paneId: null,
+          requestId: null,
+          pr: null,
+          options: [],
+          actions: ['dismiss'],
         });
       }
 
