@@ -426,8 +426,10 @@ Set `SHEPHRD_URL` to the server under test; its preferences and connection vault
 `AddWorkspaceSheet` has a **Folder or URL | GitHub** switch; Folder or URL is the flow above, unchanged.
 - `Views/Sheets/AddWorkspaceGitHub.swift`: owner chips (you, then your orgs; one that blocks access shows a lock and, when
   picked, "Needs access" with its hint), a debounced search, the repo list with "Show more", Add or Open. Add posts
-  `/github/clone` and polls the job every 400 ms; a repo that had a Workspace reopens through `WorkspaceOpenFlow`. Closing
+  `/github/clone`; a repo that had a Workspace reopens through `WorkspaceOpenFlow`. Closing
   the sheet leaves the clone running on the server. Not signed in (or no `gh`) is one plain line: sign-in isn't here.
-- `AddWorkspaceGitHubParts.swift`: `GithubOwnerChip`, `GithubRepoRow`, `RepoBadge`, `CloneBar`, `GithubAvatar`.
+- `AddWorkspaceGitHubClone.swift`: `GithubCloneFlow`, owned by the sheet, polls the job every 400 ms, so a clone and its
+  failure outlive a switch to the other tab, which shows them in one line (`GithubCloneLine`).
+- `AddWorkspaceGitHubParts.swift`: `GithubOwnerChip`, `GithubRepoRow`, `RepoBadge`, `CloneBar`, `GithubCloneLine`, `GithubAvatar`.
 - `AddWorkspaceGitHubSnapshot.swift`: `GithubFixtures` (also the demo's data) and `--render-add-workspace-github <dir>`
   (fixtures only, no server). Screens in `docs/screens/add-workspace-github/`. Tests: `GithubDecodingTests.swift`.

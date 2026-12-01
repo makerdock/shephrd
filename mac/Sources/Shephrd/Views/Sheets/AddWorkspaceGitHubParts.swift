@@ -83,6 +83,30 @@ struct CloneBar: View {
     }
 }
 
+/// The GitHub tab's clone as the Folder or URL tab shows it: progress in one line, or why it failed.
+struct GithubCloneLine: View {
+    let clone: GithubCloneFlow
+
+    var body: some View {
+        if let job = clone.job, clone.running {
+            HStack(spacing: 8) {
+                Spinner(size: 14)
+                Text(AddWorkspaceGitHub.title(job) + (job.percent.map { " \(Int($0.rounded()))%" } ?? ""))
+                    .font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong)
+            }
+        } else if let job = clone.job, job.state == .failed {
+            problem("\(AddWorkspaceGitHub.title(job)). \(job.error ?? "The clone didn’t finish.")")
+        } else if let error = clone.error {
+            problem(error)
+        }
+    }
+
+    private func problem(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle").font(Theme.font(12)).foregroundStyle(Theme.warning)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// Private / Fork / Archived on a repo row.
 struct RepoBadge: View {
     var text: String

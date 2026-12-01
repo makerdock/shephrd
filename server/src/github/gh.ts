@@ -141,7 +141,8 @@ export function byPushed(a: GithubRepo, b: GithubRepo): number {
 export function matches(repo: GithubRepo, q: string): boolean {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const hay = `${repo.name} ${repo.fullName} ${repo.description ?? ''}`.toLowerCase();
+  // Not the owner: every repo listed has the same one.
+  const hay = `${repo.name} ${repo.description ?? ''}`.toLowerCase();
   return words.every((w) => hay.includes(w));
 }
 

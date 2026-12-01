@@ -10,3 +10,4 @@ no real account.
 - `5-clone-error.png`: a failed clone, in plain English.
 - `6-signed-out.png`: not signed in: one line.
 - `7-folder-or-url.png`: the other tab, as before.
+- `8-other-tab-cloning.png`, `9-other-tab-failed.png`: the other tab while the GitHub tab's clone runs, and after it failed.

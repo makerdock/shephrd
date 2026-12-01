@@ -18,6 +18,8 @@ struct AddWorkspaceSheet: View {
     @State private var known: KnownWorkspaces?
     @State private var flow: WorkspaceOpenFlow
     @State private var source: Source
+    /// The GitHub tab's clone: here, so it isn't lost when you switch tabs.
+    @State private var clone: GithubCloneFlow
     /// Off-screen renders of the GitHub tab pass its state in (`--render-add-workspace-github`).
     private let github: AddWorkspaceGitHub?
     /// The active server's client (the sheet works on whichever server the switcher has selected).
@@ -25,10 +27,12 @@ struct AddWorkspaceSheet: View {
     /// Off-screen renders pass the list in (`--render-add-workspace`), since `.task` doesn't run there.
     private let snapshot: Bool
 
-    init(initial: KnownWorkspaces? = nil, flow: WorkspaceOpenFlow? = nil, source: Source = .local, github: AddWorkspaceGitHub? = nil) {
+    init(initial: KnownWorkspaces? = nil, flow: WorkspaceOpenFlow? = nil, source: Source = .local, github: AddWorkspaceGitHub? = nil,
+         clone: GithubCloneFlow? = nil) {
         _known = State(initialValue: initial)
         _flow = State(initialValue: flow ?? WorkspaceOpenFlow())
         _source = State(initialValue: source)
+        _clone = State(initialValue: clone ?? GithubCloneFlow())
         self.github = github
         snapshot = initial != nil
     }
@@ -49,9 +53,10 @@ struct AddWorkspaceSheet: View {
             .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(flow.busy != nil)
 
             if source == .github {
-                github ?? AddWorkspaceGitHub(home: known?.home, flow: flow)
+                github ?? AddWorkspaceGitHub(home: known?.home, flow: flow, clone: clone)
             } else {
                 localSource
+                GithubCloneLine(clone: clone)
             }
 
             if let phase = flow.phase {
@@ -78,6 +83,15 @@ struct AddWorkspaceSheet: View {
         .interactiveDismissDisabled(flow.busy != nil)
         // One tab's error is not the other's.
         .onChange(of: source) { flow.error = nil }
+        .task(id: clone.job?.id) {
+            guard !snapshot, let id = await clone.follow(read: { try await api.githubCloneJob(id: $0) }) else { return }
+            await store.loadState()
+            // Opening something on the other tab: leave the selection to that.
+            guard flow.busy == nil else { return }
+            store.select(workspace: id)
+            store.tabByWorkspace[id] = .workspaceAgent
+            dismiss()
+        }
         .task {
             guard !snapshot else { return }
             do {

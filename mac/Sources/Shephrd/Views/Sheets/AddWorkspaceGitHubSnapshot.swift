@@ -39,7 +39,7 @@ enum GithubFixtures {
 
     static func page(owner: String, query: String = "", more: Int = 0) -> GithubRepoPage {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let hits = repos(of: owner).filter { q.isEmpty || "\($0.fullName) \($0.description ?? "")".lowercased().contains(q) }
+        let hits = repos(of: owner).filter { q.isEmpty || "\($0.name) \($0.description ?? "")".lowercased().contains(q) }
         return GithubRepoPage(owner: owner, query: q, page: 1, perPage: 30, total: hits.count + more, hasMore: more > 0, truncated: false, repos: hits)
     }
 
@@ -57,9 +57,14 @@ enum AddWorkspaceGitHubSnapshot {
         let out = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let f = GithubFixtures.self
+        func clone(_ job: GithubCloneJob?) -> GithubCloneFlow {
+            let c = GithubCloneFlow()
+            c.job = job
+            return c
+        }
         func tab(_ owner: String, owners: GithubOwners = f.owners, query: String = "", job: GithubCloneJob? = nil) -> AddWorkspaceGitHub {
-            AddWorkspaceGitHub(home: f.home, flow: WorkspaceOpenFlow(), owners: owners, owner: owner, query: query,
-                               page: f.page(owner: owner, query: query, more: query.isEmpty ? 58 : 0), job: job)
+            AddWorkspaceGitHub(home: f.home, flow: WorkspaceOpenFlow(), clone: clone(job), owners: owners, owner: owner, query: query,
+                               page: f.page(owner: owner, query: query, more: query.isEmpty ? 58 : 0))
         }
         let signedOut = GithubOwners(status: .signedOut, viewer: nil, owners: [], codeDir: nil)
         let failed = f.job(.failed, error: "GitHub wouldn’t let this login clone acme-labs/dashboard. Check that your GitHub account can see it.")
@@ -72,6 +77,8 @@ enum AddWorkspaceGitHubSnapshot {
             ("5-clone-error", AddWorkspaceSheet(initial: known, source: .github, github: tab("acme-labs", job: failed))),
             ("6-signed-out", AddWorkspaceSheet(initial: known, source: .github, github: tab("", owners: signedOut))),
             ("7-folder-or-url", AddWorkspaceSheet(initial: known)),
+            ("8-other-tab-cloning", AddWorkspaceSheet(initial: known, clone: clone(f.job(.cloning, phase: "Downloading", percent: 42)))),
+            ("9-other-tab-failed", AddWorkspaceSheet(initial: known, clone: clone(failed))),
         ]
         var ok = true
         for (name, sheet) in shots {

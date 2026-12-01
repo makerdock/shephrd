@@ -23,6 +23,27 @@ final class GithubDecodingTests: XCTestCase {
         XCTAssertNil(out.codeDir)
     }
 
+    @MainActor func testCloneOutlivesTheTabAndKeepsItsFailure() async {
+        let clone = GithubCloneFlow()
+        clone.job = GithubFixtures.job(.cloning, phase: "Downloading", percent: 10)
+        var reads = 0
+        let id = await clone.follow(every: .milliseconds(1)) { _ in
+            reads += 1
+            // One dropped poll on the way is not a failure.
+            if reads == 1 { throw URLError(.timedOut) }
+            return GithubFixtures.job(reads < 4 ? .cloning : .failed, error: reads < 4 ? nil : "The disk is full.")
+        }
+        XCTAssertNil(id)
+        XCTAssertEqual(clone.job?.error, "The disk is full.")
+        XCTAssertFalse(clone.running)
+
+        clone.job = GithubFixtures.job(.cloning)
+        let lost = await clone.follow(every: .milliseconds(1)) { _ in throw URLError(.timedOut) }
+        XCTAssertNil(lost)
+        XCTAssertNil(clone.job)
+        XCTAssertNotNil(clone.error)
+    }
+
     func testRepoPageAndJobDecode() throws {
         let page = """
         {"owner": "octo", "query": "", "page": 1, "perPage": 30, "total": 2, "hasMore": false, "truncated": true, "repos": [

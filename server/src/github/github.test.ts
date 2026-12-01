@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -73,6 +73,7 @@ describe('gh answers', () => {
     assert.deepEqual([c, a, b].sort(byPushed).map((r) => r.name), ['beta', 'alpha', 'empty']);
     assert.ok(matches(b, 'BETA desc'));
     assert.ok(!matches(b, 'beta zzz'));
+    assert.ok(!matches(toRepo(repo('acme-labs', 'web', null))!, 'acme'), 'the owner is not searched');
     // gh's output is untrusted: a name that isn't one is dropped, whole.
     for (const bad of [1, null, 'x', '../x', 'a/..', '-o/x', 'a/b/c', 'a/b\n', 'a/b c', 'a/$(id)']) assert.equal(toRepo({ full_name: bad }), null, String(bad));
   });
@@ -271,6 +272,11 @@ describe('clone', () => {
     assert.match(cloneError('git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.', 'a/b'), /SSH key/);
     assert.match(cloneError('Host key verification failed.', 'a/b'), /ssh -T/);
     assert.match(cloneError('timed out', 'a/b'), /took too long/);
+    // Names in git's text are not reasons.
+    const notFound = (n: string) => `Cloning into '/Users/o/sso code/${n.split('/')[1]}'...\nremote: Repository not found.\nfatal: repository 'https://github.com/${n}.git/' not found`;
+    for (const n of ['sso/web', 'acme/saml', 'saml-sso/single-sign-on']) assert.match(cloneError(notFound(n), n), /wouldn’t let this login clone/, n);
+    assert.match(cloneError("Cloning into '/o/access-denied'...\nfatal: unable to access 'https://github.com/a/access-denied.git/': Could not resolve host: github.com", 'a/access-denied'), /internet connection/);
+    assert.match(cloneError("remote: The 'sso-org' organization has enabled or enforced SAML SSO.", 'sso-org/b'), /^sso-org uses single sign-on/);
     assert.equal(cloneError('fatal: something odd 0xdeadbeef', 'a/b'), 'Couldn’t clone a/b. Try again in a moment.');
   });
 
@@ -359,6 +365,46 @@ describe('clone', () => {
       git('remote', 'set-url', 'origin', url);
       assert.equal(await originOf(dir), want, url);
     }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('reuses a finished clone of an empty repo, and never a half clone', async () => {
+    const dir = tmpDir();
+    const run = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+    const asGithub = (d: string) => run('-C', d, 'remote', 'set-url', 'origin', 'https://github.com/acme/web.git');
+    run('init', '--bare', 'empty.git');
+    run('clone', 'empty.git', 'web');
+    asGithub('web');
+    assert.ok(!fs.existsSync(path.join(dir, 'web', '.git', 'index')));
+    assert.equal(await originOf(path.join(dir, 'web')), 'acme/web');
+    assert.deepEqual(await destinationFor(dir, 'acme/web'), { dest: path.join(dir, 'web'), reuse: true });
+
+    run('init', 'full');
+    run('-C', 'full', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m', 'x');
+    // Stopped before the checkout: refs and the branch's upstream, no index.
+    run('clone', '--no-checkout', 'full', 'stopped');
+    asGithub('stopped');
+    assert.equal(await originOf(path.join(dir, 'stopped')), null);
+    // Killed while it waited for the first byte.
+    fs.writeFileSync(path.join(dir, 'hang'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+    const child = spawn('git', ['clone', '--no-local', '-u', path.join(dir, 'hang'), 'full', 'killed'], { cwd: dir, stdio: 'ignore', detached: true });
+    const exited = new Promise((r) => child.once('exit', r));
+    const config = path.join(dir, 'killed', '.git', 'config');
+    for (let i = 0; i < 400 && !(fs.existsSync(config) && fs.readFileSync(config, 'utf8').includes('fetch =')); i++) await new Promise((r) => setTimeout(r, 10));
+    process.kill(-child.pid!, 'SIGKILL');
+    await exited;
+    asGithub('killed');
+    assert.equal(await originOf(path.join(dir, 'killed')), null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('gives two same-named repos started together a folder each', async () => {
+    const dir = tmpDir();
+    const clones = new Clones({ ...base(dir), open: async (root) => root, clone: fakeClone(path.dirname(dir)) });
+    const jobs = [clones.start('acme/web'), clones.start('octo/web')];
+    const done = await Promise.all(jobs.map((j) => settle(clones, j.id)));
+    assert.deepEqual(done.map((j) => [j.state, j.error]), [['done', null], ['done', null]]);
+    assert.deepEqual(done.map((j) => path.basename(j.dest)).sort(), ['web', 'web-2']);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

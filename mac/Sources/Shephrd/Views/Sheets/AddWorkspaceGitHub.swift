@@ -16,10 +16,12 @@ struct AddWorkspaceGitHub: View {
     @State private var page: GithubRepoPage?
     @State private var repos: [GithubRepo] = []
     @State private var loadingRepos = false
-    @State private var job: GithubCloneJob?
     @State private var error: String?
     /// The sheet's own flow: a reopened repo opens through it, as on the other tab.
     private let flow: WorkspaceOpenFlow
+    /// The sheet's too, so a clone outlives this tab.
+    private let clone: GithubCloneFlow
+    private var job: GithubCloneJob? { clone.job }
     /// The server's home, for `~/…` paths (from `GET /workspaces/known`).
     let home: String?
     /// Preloaded avatars (off-screen renders, where `AsyncImage` has no time to load).
@@ -27,17 +29,17 @@ struct AddWorkspaceGitHub: View {
     private let snapshot: Bool
     private var api: APIClient { store.api }
 
-    init(home: String?, flow: WorkspaceOpenFlow, owners: GithubOwners? = nil, owner: String? = nil, query: String = "", page: GithubRepoPage? = nil,
-         job: GithubCloneJob? = nil, avatars: [String: NSImage] = [:]) {
+    init(home: String?, flow: WorkspaceOpenFlow, clone: GithubCloneFlow, owners: GithubOwners? = nil, owner: String? = nil, query: String = "", page: GithubRepoPage? = nil,
+         avatars: [String: NSImage] = [:]) {
         self.home = home
         self.flow = flow
+        self.clone = clone
         self.avatars = avatars
         _owners = State(initialValue: owners)
         _owner = State(initialValue: owner ?? owners?.owners.first?.login)
         _query = State(initialValue: query)
         _page = State(initialValue: page)
         _repos = State(initialValue: page?.repos ?? [])
-        _job = State(initialValue: job)
         snapshot = owners != nil
     }
 
@@ -55,7 +57,7 @@ struct AddWorkspaceGitHub: View {
                     Text("Checking GitHub…").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
                 }
             }
-            if let error {
+            if let error = error ?? clone.error {
                 Label(error, systemImage: "exclamationmark.triangle").font(Theme.font(12)).foregroundStyle(Theme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -72,7 +74,6 @@ struct AddWorkspaceGitHub: View {
             guard !Task.isCancelled else { return }
             await loadRepos(owner: owner, page: 1)
         }
-        .task(id: job?.id) { await pollJob() }
     }
 
     // MARK: Signed in
@@ -230,7 +231,7 @@ struct AddWorkspaceGitHub: View {
             if job.state == .failed {
                 Text(job.error ?? "The clone didn’t finish.").font(Theme.font(12)).foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Back to repos") { self.job = nil }
+                Button("Back to repos") { clone.job = nil }
             }
         }
         .padding(14)
@@ -304,39 +305,13 @@ struct AddWorkspaceGitHub: View {
     private func add(_ r: GithubRepo) {
         guard job == nil, flow.busy == nil else { return }
         error = nil
+        clone.error = nil
         Task {
             if store.demo {
                 if await flow.open("https://github.com/\(r.fullName)", store: store) != nil { dismiss() }
                 return
             }
-            do { job = try await api.githubClone(fullName: r.fullName) } catch { self.error = AddWorkspaceSheet.message(error) }
-        }
-    }
-
-    private func pollJob() async {
-        guard !snapshot else { return }
-        var misses = 0
-        while let j = job, j.state == .cloning || j.state == .opening {
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled else { return }
-            do {
-                job = try await api.githubCloneJob(id: j.id)
-                misses = 0
-            } catch {
-                guard !Task.isCancelled else { return }
-                // One dropped poll is not a failed clone.
-                misses += 1
-                guard misses >= 5 else { continue }
-                job = nil
-                self.error = AddWorkspaceSheet.message(error)
-                return
-            }
-        }
-        if let j = job, j.state == .done, let id = j.workspaceId {
-            await store.loadState()
-            store.select(workspace: id)
-            store.tabByWorkspace[id] = .workspaceAgent
-            dismiss()
+            do { clone.job = try await api.githubClone(fullName: r.fullName) } catch { self.error = AddWorkspaceSheet.message(error) }
         }
     }
 

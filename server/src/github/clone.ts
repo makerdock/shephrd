@@ -16,18 +16,30 @@ import { GithubError, parseFullName } from './gh.ts';
  * credential helper for github.com, its progress read, and its failures explained.
  */
 
+/** `git -C dir <args>` → its output, or null when it fails. */
+const git = (dir: string, ...args: string[]) =>
+  new Promise<string | null>((resolve) => {
+    execFile('git', ['-C', dir, ...args], { timeout: 5000, env: { ...process.env, PATH: SEARCH_PATH } }, (err, stdout) => resolve(err ? null : stdout.trim()));
+  });
+
+/**
+ * Whether the folder's clone finished (a server that died mid-clone leaves half of one). git writes the index last. A
+ * clone of a repo with no commits has none: git ends that one by setting the unborn branch's upstream, with no refs. A
+ * half clone of a repo with commits never looks like that: its refs are written before its branch's upstream is.
+ */
+async function finishedClone(dir: string): Promise<boolean> {
+  const has = (p: string) => !!fs.lstatSync(path.join(dir, '.git', p), { throwIfNoEntry: false });
+  if (!fs.lstatSync(path.join(dir, '.git')).isDirectory()) return false;
+  if (has('index')) return true;
+  const branch = await git(dir, 'symbolic-ref', '--short', 'HEAD');
+  if (!branch || (await git(dir, 'config', '--local', '--get', `branch.${branch}.remote`)) !== 'origin') return false;
+  return (await git(dir, 'for-each-ref', '--count=1')) === '';
+}
+
 /** `owner/repo` (lower case) of the folder's GitHub `origin`, or null when it isn't a finished clone of one. */
 export async function originOf(dir: string): Promise<string | null> {
-  try {
-    if (!fs.lstatSync(path.join(dir, '.git')).isDirectory()) return null;
-    // git writes the index last: without one the folder is a clone that never finished (the server died), or is empty.
-    fs.lstatSync(path.join(dir, '.git', 'index'));
-  } catch {
-    return null;
-  }
-  const url = await new Promise<string | null>((resolve) => {
-    execFile('git', ['-C', dir, 'remote', 'get-url', 'origin'], { timeout: 5000, env: { ...process.env, PATH: SEARCH_PATH } }, (err, stdout) => resolve(err ? null : stdout.trim()));
-  });
+  if (!(await finishedClone(dir).catch(() => false))) return null;
+  const url = await git(dir, 'remote', 'get-url', 'origin');
   const m = /^(?:https:\/\/(?:[^/@]*@)?github\.com\/|ssh:\/\/git@(?:ssh\.)?github\.com(?::\d+)?\/|git@github\.com:)([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(url ?? '');
   return m && parseFullName(m[1]) ? m[1]!.toLowerCase() : null;
 }
@@ -66,13 +78,15 @@ export function readProgress(text: string): { phase: string; percent: number } |
 }
 
 /** A failed clone's stderr in plain English. The raw text is only logged, redacted. */
-export function cloneError(stderr: string, fullName: string): string {
+export function cloneError(raw: string, fullName: string): string {
+  // git quotes the URL and the folder; a repo named `sso` or `access-denied` must not read as the reason.
+  const stderr = raw.replaceAll(/'[^'\r\n]*'/g, "''");
   if (/no space left on device|disk quota/i.test(stderr)) return 'The disk is full. Free up some space and try again.';
-  if (/SAML|single sign-on|\bSSO\b/i.test(stderr)) return `${fullName.split('/')[0]} uses single sign-on. Authorize the GitHub CLI for it on GitHub, then try again.`;
+  if (/^(?:remote|ERROR):.*(?:SAML SSO|SAML enforcement|single sign-on)/im.test(stderr)) return `${fullName.split('/')[0]} uses single sign-on. Authorize the GitHub CLI for it on GitHub, then try again.`;
   if (/host key verification failed/i.test(stderr)) return 'SSH doesn’t know github.com’s host key yet. Run ssh -T git@github.com once in a terminal, then try again.';
   if (/permission denied \(publickey/i.test(stderr)) return 'GitHub refused the SSH key here. Add the key to your GitHub account, or run gh config set git_protocol https, then try again.';
   // Before the network check: git says "unable to access" for a 403 too.
-  if (/repository not found|could not read username|authentication failed|invalid username or token|returned error: 40[134]|access denied/i.test(stderr)) {
+  if (/repository (?:'' )?not found|could not read username|authentication failed|invalid username or token|returned error: 40[134]|access denied/i.test(stderr)) {
     return `GitHub wouldn’t let this login clone ${fullName}. Check that your GitHub account can see it.`;
   }
   if (/timed out$/i.test(stderr.trim()) && !/connect/i.test(stderr)) return `Cloning ${fullName} took too long. Check your connection and try again.`;
@@ -152,10 +166,19 @@ export class Clones {
   }
 
   private async run(job: GithubCloneJob, codeDir: string) {
-    const { dest, reuse } = await destinationFor(codeDir, job.fullName, this.deps.origin);
-    job.dest = dest;
-    job.reused = reuse;
-    if (!reuse) await this.cloneIt(job, codeDir);
+    for (let tries = 1; ; tries++) {
+      const { dest, reuse } = await destinationFor(codeDir, job.fullName, this.deps.origin);
+      job.dest = dest;
+      job.reused = reuse;
+      if (reuse) break;
+      try {
+        await this.cloneIt(job, codeDir);
+        break;
+      } catch (err) {
+        // Someone took that folder since (a same-named repo of another owner, cloning too): pick the next one.
+        if (!(err instanceof RootError && err.status === 409) || tries >= 5) throw err;
+      }
+    }
     job.state = 'opening';
     job.phase = null;
     job.percent = 100;
