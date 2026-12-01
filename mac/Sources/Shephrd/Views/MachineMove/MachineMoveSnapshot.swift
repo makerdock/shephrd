@@ -15,10 +15,10 @@ enum MachineMoveSnapshot {
         typealias F = MachineMoveFixtures
         let connections = F.connections()
         func state(_ name: String, _ stage: MachineMoveStore.Stage, selection: MoveSelection = MoveSelection(), projects: [MoveProject] = [],
-                   storage: MigrationStorage = F.storage, error: String? = nil) -> (String, MachineMoveStore) {
+                   storage: MigrationStorage? = nil, error: String? = nil) -> (String, MachineMoveStore) {
             let store = MachineMoveStore(defaults: UserDefaults(suiteName: "dev.shephrd.machine-move-fixture") ?? .standard)
             store.show(stage: stage, connections: connections, source: ServerConnection.localId, destination: "core", selection: selection,
-                       projects: projects, storage: storage, error: error)
+                       projects: projects, storage: storage ?? F.storage, error: error)
             return (name, store)
         }
         return [

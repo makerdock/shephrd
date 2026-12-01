@@ -324,7 +324,7 @@ final class MachineMoveStoreTests: XCTestCase {
 
     func testActionsPerProblem() {
         func p(_ code: String, job state: String) -> MoveProject {
-            var j = MachineMoveFixtures.job("w1", "x", MachineMoveFixtures.repo, state: state, step: "clone")
+            var j = MachineMoveFixtures.job("w1", "x", MachineMoveFixtures.repo, state: state, step: "restore")
             j.problem = MigrationProblem(code: code, message: "m", command: nil)
             return MoveProject(workspaceId: "w1", name: "x", job: j, phase: .stopped(j.problem!))
         }
@@ -333,6 +333,9 @@ final class MachineMoveStoreTests: XCTestCase {
         XCTAssertEqual(MoveAction.available(for: p("network", job: "failed")), [.retry, .cancel])
         XCTAssertEqual(MoveAction.available(for: p("conflict", job: "failed")), [.retry, .assist, .cancel])
         XCTAssertEqual(MoveAction.available(for: p("verify", job: "running")), [.retry, .cancel], "only a failed job takes an agent")
+        var early = p("internal", job: "failed")
+        early.job!.step = "clone"
+        XCTAssertEqual(MoveAction.available(for: early), [.retry, .cancel], "the server takes an agent only for restore and verify")
         XCTAssertEqual(MoveAction.available(for: p("something-new", job: "failed")), [.retry, .cancel])
         XCTAssertEqual(MoveAction.available(for: p("verify", job: "done")), [.finish], "nothing but Finish once it is done")
         let short = p("disk", job: "paused")

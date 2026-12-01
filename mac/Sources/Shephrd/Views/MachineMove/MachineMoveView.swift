@@ -8,7 +8,7 @@ struct MachineMoveView: View {
     @Environment(\.renderingSnapshot) private var rendering
     @State private var store: MachineMoveStore
 
-    init(store: MachineMoveStore = .shared) { _store = State(initialValue: store) }
+    init(store: MachineMoveStore? = nil) { _store = State(initialValue: store ?? .shared) }
 
     var body: some View {
         // A ScrollView draws nothing off screen.

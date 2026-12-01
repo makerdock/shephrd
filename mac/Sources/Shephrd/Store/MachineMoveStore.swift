@@ -74,10 +74,12 @@ enum MoveAction: String, Hashable, Sendable {
         case .stopped(let problem):
             // An agent already on it: its own check decides the step.
             let helping = ["starting", "working", "checking"].contains(p.job?.assist?.state ?? "")
+            // The server takes an agent only for these two steps.
+            let canHelp = p.job?.state == "failed" && ["restore", "verify"].contains(p.job?.step ?? "")
             switch problem.code {
             case "disk": return [.resume, .cancel]
             case "conflict", "incompatible", "verify", "internal":
-                return (helping ? [] : [.retry]) + (p.job?.state == "failed" && !helping ? [.assist] : []) + [.cancel]
+                return (helping ? [] : [.retry]) + (canHelp && !helping ? [.assist] : []) + [.cancel]
             default: return [.retry, .cancel]
             }
         }
@@ -559,9 +561,10 @@ final class MachineMoveStore {
             do {
                 let now = try await pair.destination.migrationJob(job.id, .assist)
                 update(id) { $0.job = now; $0.notice = nil }
-            } catch APIClient.APIError.http(409, _) {
+            } catch let refused as APIClient.APIError {
+                guard case .http(409, _) = refused else { throw refused }
                 let now = try await pair.destination.migrationJob(job.id)
-                update(id) { $0.job = now; $0.notice = "It moved on in the meantime." }
+                update(id) { $0.job = now; $0.notice = refused.localizedDescription }
             }
         } catch { update(id) { $0.notice = error.localizedDescription } }
     }
