@@ -20,7 +20,8 @@ enum MovePhase: Equatable, Sendable {
     case archiving
     case moved
     /// Verified on the destination, but the source's records are not archived: both copies are live.
-    case unarchived(String)
+    /// `refused`: the source answered no, rather than not at all, so asking again may not help.
+    case unarchived(String, refused: Bool = false)
     /// Stopped without a fault: the network, the user, an expired pairing.
     case paused(String)
     /// Stopped by a problem the user or an agent has to settle.
@@ -152,7 +153,7 @@ struct MachineMoveRelay: Sendable {
             let jobs = try await again { try await destination.migrationJobs() }
             if let done = jobs.first(where: { $0.exportId == export.exportId && $0.state == "done" }) {
                 await report(.job(done))
-                return MoveOutcome(phase: .unarchived(export.error ?? "The source won't archive this scan."))
+                return MoveOutcome(phase: .unarchived(export.error ?? "The source won't archive this scan.", refused: true))
             }
             throw stop(.changed(export.error ?? export.blockers.first?.message ?? "The scan isn't ready. Scan it again."))
         }
@@ -423,6 +424,8 @@ struct MachineMoveRelay: Sendable {
         } catch let error as CancellationError { throw error
         } catch MoveError.unauthorized {
             return MoveOutcome(phase: .unarchived(MoveError.unauthorized.localizedDescription), stopsAll: true)
+        } catch APIClient.APIError.http(409, let body) {
+            return MoveOutcome(phase: .unarchived(APIClient.APIError.http(status: 409, body: body).localizedDescription, refused: true))
         } catch { return MoveOutcome(phase: .unarchived(error.localizedDescription)) }
     }
 

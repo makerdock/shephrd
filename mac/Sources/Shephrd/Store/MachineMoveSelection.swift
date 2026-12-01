@@ -125,6 +125,8 @@ struct MoveDisk: Equatable, Sendable {
     var total: Int64?
     /// nil until there are estimates.
     var required: Int64?
+    /// What the projects take on the source, without dependencies and build output; nil until there are estimates.
+    var sourceUsage: Int64?
     /// Projects that share a repo are counted once each, so the sum is the most it can be.
     var isUpperBound = false
 
@@ -133,6 +135,7 @@ struct MoveDisk: Equatable, Sendable {
         total = storage.map { max(0, $0.totalBytes) }
         let estimates = exports.compactMap(\.estimate)
         required = estimates.isEmpty ? nil : estimates.reduce(Int64(0)) { Self.add($0, $1.requiredBytes) }
+        sourceUsage = estimates.isEmpty ? nil : estimates.reduce(Int64(0)) { Self.add($0, $1.sourceUsageBytes) }
         let keys = exports.filter { $0.estimate != nil }.compactMap { $0.repo?.key }
         isUpperBound = Set(keys).count < keys.count
     }
@@ -150,6 +153,17 @@ struct MoveDisk: Equatable, Sendable {
     private static func add(_ a: Int64, _ b: Int64) -> Int64 {
         let (sum, over) = a.addingReportingOverflow(max(0, b))
         return over ? .max : sum
+    }
+
+    /// What one project, or all of them, takes on the source. Never exact, and said so.
+    static func usageWords(_ bytes: Int64, on source: String) -> String {
+        "Uses \(text(max(0, bytes))) on \(source) (estimate, without dependencies and build output)"
+    }
+
+    func totalUsageWords(on source: String) -> String? {
+        guard let sourceUsage else { return nil }
+        return "On \(source) they use about \(Self.text(sourceUsage)) (estimate, without dependencies and build output"
+            + (isUpperBound ? "; upper bound: some share one repo" : "") + ")."
     }
 
     static func text(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }

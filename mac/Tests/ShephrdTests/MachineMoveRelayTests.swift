@@ -337,13 +337,21 @@ final class MachineMoveRelayTests: XCTestCase {
         let f = FakeMove()
         f.receiptState = "refused"
         let o = await relay(f).run(export: f.export)
-        XCTAssertEqual(o.phase, .unarchived("Records changed here"))
+        XCTAssertEqual(o.phase, .unarchived("Records changed here", refused: true))
         f.receiptState = "moved"
         let again = await relay(f).run(export: f.export)
         XCTAssertEqual(again.phase, .moved)
         XCTAssertEqual(f.posted.count, 2)
         XCTAssertEqual(f.lines.filter { $0.hasSuffix("/start") }.count, 1)
         XCTAssertFalse(f.lines.contains { $0.contains("DELETE") })
+    }
+
+    func testAnUnreachableSourceIsNotARefusal() async {
+        let f = FakeMove()
+        f.intercept = { s, _ in s.line.hasSuffix("/receipt") ? FakeMove.Answer(error: URLError(.cannotConnectToHost)) : nil }
+        let o = await relay(f).run(export: f.export)
+        guard case .unarchived(_, let refused) = o.phase else { return XCTFail("\(o)") }
+        XCTAssertFalse(refused)
     }
 
     func testAServerThatChangedBeforeTheReceiptStopsIt() async {

@@ -276,7 +276,7 @@ final class MachineMoveStore {
         if p.export?.state == "moved" { return .moved }
         if let job = p.job {
             switch job.state {
-            case "done": return .unarchived(p.export?.error ?? "Finish archives it there.")
+            case "done": return .unarchived(p.export?.error ?? "Finish archives it there.", refused: p.export?.state == "failed")
             case "cancelled": return .cancelled
             case "waiting", "running": return .paused("It was left here. Nothing is lost; resume to go on.")
             default: return MachineMoveRelay.settled(job).phase

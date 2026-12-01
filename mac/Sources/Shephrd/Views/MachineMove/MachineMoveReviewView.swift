@@ -12,7 +12,10 @@ struct MoveReviewStage: View {
             ForEach(store.reviewing) { p in MoveReviewCard(store: store, project: p) }
             if store.reviewing.isEmpty { Text("Nothing to review.").font(Theme.font(13)).foregroundStyle(Theme.text) }
             VStack(alignment: .leading, spacing: 10) {
-                Text("Space on \(store.destinationName)").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Space").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                if let usage = store.disk.totalUsageWords(on: store.sourceName) {
+                    Text(usage).font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                }
                 MoveDiskMeter(disk: store.disk, name: store.destinationName)
             }
             .moveCard()
@@ -55,6 +58,9 @@ private struct MoveReviewCard: View {
             }
             if project.isReady, let export = project.export {
                 line("Moves", moves(export))
+                if let usage = export.estimate?.sourceUsageBytes {
+                    Text(MoveDisk.usageWords(usage, on: store.sourceName)).font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                }
             }
             if let problem = project.scanProblem { MoveNote(text: problem) }
             ForEach(Array((project.export?.state == "blocked" ? project.export?.blockers ?? [] : []).enumerated()), id: \.offset) { _, b in

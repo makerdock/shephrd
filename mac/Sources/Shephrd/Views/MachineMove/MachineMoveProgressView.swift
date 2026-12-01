@@ -68,6 +68,9 @@ private struct MoveProgressCard: View {
             if let detail = MoveProgressText.detail(project, source: store.sourceName, destination: store.destinationName) {
                 Text(detail).font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
+            if let guidance = MoveProgressText.guidance(project, source: store.sourceName, destination: store.destinationName) {
+                Text(guidance).font(Theme.font(12)).foregroundStyle(Theme.textStrong).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
             if case .stopped(let problem) = project.phase, let command = problem.command, !command.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Run this on \(store.destinationName):").font(Theme.font(12)).foregroundStyle(Theme.text)
@@ -187,13 +190,19 @@ enum MoveProgressText {
             guard let i = steps.firstIndex(of: p.job?.step ?? "") else { return nil }
             return "Step \(i + 1) of \(steps.count) on \(destination)"
         case .moved: return "Verified on \(destination). \(source)'s records are archived and its files are untouched."
-        case .unarchived(let why): return "\(destination) has verified this project, but it is still live on \(source) too. \(why)"
+        case .unarchived(let why, _): return "\(destination) has verified this project, but it is still live on \(source) too. \(why)"
         case .paused(let why): return why == "Paused." ? nil : why
         case .stopped(let problem): return problem.message
         case .changed(let why): return why
         case .cancelled: return "\(source) is exactly as it was."
         default: return nil
         }
+    }
+
+    /// What to do when the source won't take the receipt: asking again may never work, and two copies are live.
+    static func guidance(_ p: MoveProject, source: String, destination: String) -> String? {
+        guard case .unarchived(_, let refused) = p.phase, refused || p.export?.state == "failed" else { return nil }
+        return "If Finish keeps being refused: the copy on \(destination) is complete as of the scan. Bring anything done on \(source) since then over with git. \(source) stays live, so use only one of the two."
     }
 
     static func assist(_ a: MigrationAssist) -> String {

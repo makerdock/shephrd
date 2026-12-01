@@ -85,6 +85,33 @@ final class MachineMoveSelectionTests: XCTestCase {
         XCTAssertEqual(MoveDisk(storage: F.storage, exports: huge).required, .max)
     }
 
+    func testSourceUsage() {
+        var exports = [F.export("w1", "a", F.repo, need: 6), F.export("w2", "b", F.github("acme", "b"), need: 4)]
+        exports[0].estimate!.sourceUsageBytes = 9_400_000_000
+        exports[1].estimate!.sourceUsageBytes = 600_000_000
+        let d = MoveDisk(storage: F.storage, exports: exports)
+        XCTAssertEqual(d.sourceUsage, 10 * F.gb)
+        XCTAssertEqual(d.totalUsageWords(on: "This Mac"), "On This Mac they use about 10 GB (estimate, without dependencies and build output).")
+        XCTAssertEqual(MoveDisk.usageWords(9_400_000_000, on: "This Mac"), "Uses 9.4 GB on This Mac (estimate, without dependencies and build output)")
+        exports[1].repo = F.repo
+        XCTAssertEqual(MoveDisk(storage: F.storage, exports: exports).totalUsageWords(on: "This Mac"),
+                       "On This Mac they use about 10 GB (estimate, without dependencies and build output; upper bound: some share one repo).")
+        XCTAssertNil(MoveDisk(storage: F.storage, exports: []).totalUsageWords(on: "This Mac"))
+        exports[0].estimate!.sourceUsageBytes = .max
+        XCTAssertEqual(MoveDisk(storage: nil, exports: exports).sourceUsage, .max)
+    }
+
+    func testGuidanceOnlyWhenTheSourceSaidNo() {
+        var p = MoveProject(workspaceId: "w", name: "a", export: F.export("w", "a", F.repo), phase: .unarchived("x"))
+        XCTAssertNil(MoveProgressText.guidance(p, source: "S", destination: "D"), "an expired pairing or a lost connection: Finish is enough")
+        p.phase = .unarchived("x", refused: true)
+        XCTAssertNotNil(MoveProgressText.guidance(p, source: "S", destination: "D"), "the landed server refuses with 409 and leaves the export ready")
+        p.phase = .unarchived("x")
+        p.export!.state = "failed"
+        XCTAssertNotNil(MoveProgressText.guidance(p, source: "S", destination: "D"))
+        XCTAssertEqual(MoveAction.available(for: p), [.finish])
+    }
+
     // MARK: Decoding
 
     func testUnknownStatesAndCodesDecodeAndShow() throws {

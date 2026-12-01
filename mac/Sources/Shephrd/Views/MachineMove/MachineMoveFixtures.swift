@@ -8,7 +8,7 @@ enum MachineMoveFixtures {
     static let estimate = needing(6)
 
     static func needing(_ required: Int64) -> MigrationEstimate {
-        MigrationEstimate(sourceUsageBytes: required * gb / 2, blobBytes: 420_000_000, stagingBytes: 500_000_000, cloneBytes: required * gb / 3,
+        MigrationEstimate(sourceUsageBytes: required * gb * 3 / 2, blobBytes: 420_000_000, stagingBytes: 500_000_000, cloneBytes: required * gb / 3,
                           worktreeBytes: required * gb / 3, headroomBytes: gb, requiredBytes: required * gb)
     }
 
@@ -41,8 +41,9 @@ enum MachineMoveFixtures {
     }
 
     static let exclusions = [
-        MigrationExclusion(what: "Chat transcripts", count: 4, reason: "they resume a harness on this machine only"),
-        MigrationExclusion(what: "Ignored files", count: 2, reason: "node_modules and .env.local are not copied"),
+        MigrationExclusion(what: "node_modules", count: 1, reason: "it can be made again"),
+        MigrationExclusion(what: ".env.local", count: 1, reason: "git ignores it"),
+        MigrationExclusion(what: "Built-in reminders", count: 1, reason: "the new machine has its own"),
     ]
 
     static let inventory = MigrationInventory(at: 0, projects: [
@@ -50,7 +51,7 @@ enum MachineMoveFixtures {
         project("w2", "storefront-checkout", repo, open: 1, items: 12),
         project("w3", "billing-api", github("acme", "billing-api"), open: 2, items: 87, pending: 1),
         project("w4", "design-notes", nil, items: 6),
-        project("w5", "mobile", github("acme", "mobile"), open: 1, items: 22, blockers: ["The checkout folder is missing on this machine."]),
+        project("w5", "mobile", github("acme", "mobile"), open: 1, items: 22, blockers: ["Its folder is gone: /Users/me/code/mobile"]),
         project("w6", "landing-2025", github("acme", "landing"), archived: true, items: 133),
         project("w7", "data-pipeline", github("acme", "pipeline"), archived: true, items: 58),
     ])
@@ -90,8 +91,8 @@ enum MachineMoveFixtures {
         [MoveProject(workspaceId: "w1", name: "storefront", export: export("w1", "storefront", repo, need: short ? 8 : 6), exclusions: exclusions),
          MoveProject(workspaceId: "w2", name: "storefront-checkout", export: export("w2", "storefront-checkout", repo, need: 4)),
          MoveProject(workspaceId: "w3", name: "billing-api", export: export("w3", "billing-api", github("acme", "billing-api"), state: "blocked", blockers: [
-             MigrationBlocker(kind: "credential-file", message: "Two untracked files look like credentials. Ignore, commit or move them.", paths: ["config/stripe.pem", "deploy/.env.production"]),
-             MigrationBlocker(kind: "git-operation", message: "A merge is in progress in one worktree.", paths: ["worktrees/fix-invoices"]),
+             MigrationBlocker(kind: "credential-file", message: "A new file looks like a credential. Ignore it or move it away.", paths: ["config/stripe.pem", "deploy/.env.production"]),
+             MigrationBlocker(kind: "git-operation", message: "A merge is in progress in fix-invoices. Finish or abort it.", paths: ["fix-invoices/src/invoice.ts"]),
          ])),
          MoveProject(workspaceId: "w6", name: "landing-2025", export: export("w6", "landing-2025", github("acme", "landing"), state: "scanning"))]
     }
@@ -100,9 +101,9 @@ enum MachineMoveFixtures {
         func p(_ id: String, _ name: String, _ phase: MovePhase, job j: MigrationJob?, sent: Int64 = 0, total: Int64 = 0) -> MoveProject {
             MoveProject(workspaceId: id, name: name, export: export(id, name, github("acme", name)), job: j, phase: phase, sent: sent, total: total)
         }
-        let disk = MigrationProblem(code: "disk", message: "Core box has 9 GB free and this project needs about 12 GB.", command: nil)
-        let auth = MigrationProblem(code: "auth", message: "GitHub isn't signed in on Core box, so acme/billing-api can't be cloned.", command: "gh auth login --hostname github.com")
-        let conflict = MigrationProblem(code: "internal", message: "A stash couldn't be restored in the checkout.", command: nil)
+        let disk = MigrationProblem(code: "disk", message: "This machine has 9 GB free and the project needs about 12 GB. Free some space and go on.", command: nil)
+        let auth = MigrationProblem(code: "auth", message: "GitHub isn’t signed in on this machine. Sign in, then go on.", command: "gh auth login")
+        let conflict = MigrationProblem(code: "internal", message: "This step failed: a stash could not be restored", command: nil)
         var paused = job("w3", "landing-2025", repo, state: "paused", step: "clone", problem: disk)
         paused.estimate = needing(12)
         return [
@@ -111,14 +112,14 @@ enum MachineMoveFixtures {
             p("w4", "billing-api", .stopped(auth), job: job("w4", "billing-api", repo, state: "blocked", step: "clone", problem: auth)),
             p("w5", "mobile", .stopped(conflict), job: job("w5", "mobile", repo, state: "failed", step: "restore", problem: conflict,
                 assist: MigrationAssist(state: "working", step: "restore", paneId: "w9:p2", attempts: 1, maxAttempts: 2, note: "Reading the stash's conflicts."))),
-            p("w8", "docs-site", .unarchived("This receipt can't be accepted: this project changed since it was scanned."), job: job("w8", "docs-site", repo, state: "done", step: "receipt")),
+            p("w8", "docs-site", .unarchived("This receipt can’t be accepted: this project changed since it was scanned (main has new commits). Nothing was archived here.", refused: true), job: job("w8", "docs-site", repo, state: "done", step: "receipt")),
             p("w9", "infra", .moved, job: job("w9", "infra", repo, state: "done", step: "receipt", renamed: [.init(from: "feature/vpc", to: "migrated/feature/vpc")])),
         ]
     }
 
     static func moreProgress() -> [MoveProject] {
         let e = export("w1", "storefront", repo)
-        let failed = MigrationProblem(code: "verify", message: "Two branches don't match the manifest.", command: nil)
+        let failed = MigrationProblem(code: "verify", message: "Some of the project isn’t here: branch feature/cart.", command: nil)
         return [
             MoveProject(workspaceId: "w1", name: "storefront", export: e, job: job("w1", "storefront", repo, state: "running", step: "import", progress: 0.6), phase: .working),
             MoveProject(workspaceId: "w2", name: "storefront-checkout", export: e, phase: .queued),
