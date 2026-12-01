@@ -40,6 +40,30 @@ export function git(cwd: string, args: string[], opts: GitOptions = {}): Promise
   });
 }
 
+/** Several objects' contents in one process, in the order asked. Null for one that isn't there. */
+export async function readBlobs(cwd: string, ids: string[]): Promise<(Buffer | null)[]> {
+  if (!ids.length) return [];
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))), PATH: SEARCH_PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+  const out = await new Promise<Buffer>((resolve, reject) => {
+    const child = execFile('git', ['-C', cwd, ...HARDENED, 'cat-file', '--batch'], { env, encoding: 'buffer', maxBuffer: 512 * 1024 * 1024, timeout: 600_000 }, (err, stdout) => (err ? reject(new MoveProblem('internal', 'Git failed while reading files.')) : resolve(stdout)));
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(`${ids.join('\n')}\n`);
+  });
+  const found: (Buffer | null)[] = [];
+  for (let at = 0; at < out.length && found.length < ids.length; ) {
+    const end = out.indexOf(10, at);
+    const size = /^[0-9a-f]+ blob (\d+)$/.exec(out.toString('latin1', at, end))?.[1];
+    at = end + 1;
+    if (size === undefined) {
+      found.push(null);
+      continue;
+    }
+    found.push(out.subarray(at, at + Number(size)));
+    at += Number(size) + 1;
+  }
+  return found;
+}
+
 /** Something that stops an export or a job, in one plain sentence, with how it is shown. */
 export class MoveProblem extends Error {
   code: MigrationProblem['code'];

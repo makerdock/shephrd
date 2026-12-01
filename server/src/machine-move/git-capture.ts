@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { MigrationBlocker, MigrationExclusion, MigrationGit } from '@shephrd/shared';
 import { redact, secretCounts, TYPED_RULES } from '../redact.ts';
-import { branchesOf, git, must, MoveProblem, resolve, stashesOf, worktreesOf, type WorktreeEntry } from './git.ts';
+import { branchesOf, git, must, MoveProblem, readBlobs, resolve, stashesOf, worktreesOf, type WorktreeEntry } from './git.ts';
 import { LIMITS, placePath, safeBranch } from './manifest.ts';
 import type { Places } from './records.ts';
 
@@ -252,7 +252,10 @@ export async function captureGit(root: string, opts: CaptureOptions): Promise<Ca
       if (tree) {
         const added = split(await must(scratch, ['diff-tree', '-r', '-z', '--no-renames', '--name-only', '--diff-filter=A', w.head, tree], 'comparing the files'));
         const creds = added.filter((p) => credentialName(p) || credentialFile(path.join(w.path, p)));
-        if (creds.length) blockers.add('credential-file', 'A new file looks like a credential. Ignore it, move it away, or commit it.', creds.map(label));
+        if (creds.length) blockers.add('credential-file', 'A new file looks like a credential. Ignore it or move it away.', creds.map(label));
+        const edited = split(await must(scratch, ['diff-tree', '-r', '-z', '--no-renames', '--name-only', '--diff-filter=MT', w.head, tree], 'comparing the files'));
+        const leaking = await newSecrets(scratch, edited.map((p) => ({ path: p, now: `${tree}:${p}`, before: [`${w.head}:${p}`] })));
+        if (leaking.length) blockers.add('credential-file', 'An edited file has a credential its committed version doesn’t. Take it out.', leaking.map(label));
         const links = (await must(scratch, ['diff-tree', '-r', '-z', '--no-renames', w.head, tree], 'comparing the files')).split('\0');
         const newLinks = links.flatMap((l, i) => (/^:(?!160000)\d{6} 160000 /.test(l) ? [links[i + 1]!] : []));
         if (newLinks.length) blockers.add('submodule', 'A git repository inside this one would be left behind. Move it out, or ignore it.', newLinks.map(label));
@@ -269,7 +272,8 @@ export async function captureGit(root: string, opts: CaptureOptions): Promise<Ca
     for (const s of await stashesOf(root)) {
       g.stashes.push({ ...s, message: redact(s.message).slice(0, 4000) });
       const creds = await stashCredentials(root, s.commit);
-      if (creds.length) blockers.add('credential-file', `A new file in stash@{${s.position}} looks like a credential. Drop it from the stash.`, creds);
+      if (creds.added.length) blockers.add('credential-file', `A new file in stash@{${s.position}} looks like a credential. Drop it from the stash.`, creds.added);
+      if (creds.edited.length) blockers.add('credential-file', `An edited file in stash@{${s.position}} has a credential its committed version doesn’t. Drop it from the stash.`, creds.edited);
     }
 
     const remote = await remoteHeads(root, scratch);
@@ -288,6 +292,10 @@ export async function captureGit(root: string, opts: CaptureOptions): Promise<Ca
     const mine = ['--glob=refs/shephrd-move/*', '--stdin'];
     const any = (await must(scratch, ['rev-list', '--max-count=1', ...mine], 'comparing with GitHub', { input: not })).trim();
     if (any) {
+      // What the commits bring (a stash's own parent commit may be on no branch); uncommitted work was checked above.
+      const tips = [...new Set([...branches.values(), ...g.worktrees.map((w) => w.head), ...(await Promise.all(g.stashes.map((s) => resolve(root, `${s.commit}^1`)))).filter((c): c is string => !!c)])];
+      const leaving = await commitSecrets(scratch, tips, not);
+      if (leaving.length) blockers.add('credential-file', 'A commit GitHub doesn’t have holds what looks like a credential. Take it out of the commit, or push it yourself if it isn’t one.', leaving);
       const lfs = await lfsPointers(scratch, mine, not);
       if (lfs.length) blockers.add('lfs', 'Git LFS files in commits GitHub doesn’t have can’t be carried. Push them first.', lfs);
     }
@@ -325,23 +333,90 @@ async function ignoredIn(wt: string, ignores: string[]): Promise<MigrationExclus
 function credentialFile(file: string): boolean {
   const st = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!st?.isFile() || st.size > SCAN_BYTES) return false;
-  const buf = fs.readFileSync(file);
-  return !buf.subarray(0, 8192).includes(0) && credentialText(buf.toString('utf8'));
+  return credentialBytes(fs.readFileSync(file));
 }
 
-async function stashCredentials(root: string, commit: string): Promise<string[]> {
-  const list: [string, string][] = split((await git(root, ['diff-tree', '-r', '-z', '--no-renames', '--name-only', '--diff-filter=A', `${commit}^1`, commit])).out).map((p) => [commit, p]);
-  const third = await resolve(root, `${commit}^3`);
-  if (third) for (const p of split(await must(root, ['ls-tree', '-r', '-z', '--name-only', third], 'reading a stash'))) list.push([third, p]);
-  const out: string[] = [];
-  for (const [c, p] of list) {
-    if (credentialName(p)) out.push(p);
-    else {
-      const size = Number((await git(root, ['cat-file', '-s', `${c}:${p}`])).out);
-      if (size > 0 && size <= SCAN_BYTES && credentialText((await git(root, ['cat-file', 'blob', `${c}:${p}`])).out)) out.push(p);
+const textOf = (b: Buffer | null | undefined): string | null => (b && b.length <= SCAN_BYTES && !b.subarray(0, 8192).includes(0) ? b.toString('utf8') : null);
+const credentialBytes = (b: Buffer) => {
+  const t = textOf(b);
+  return t !== null && credentialText(t);
+};
+const keysIn = (t: string) => t.match(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END|$)/g) ?? [];
+
+/** A credential in `now` that none of `before` has: on a line, or as a key block, that isn't in them. */
+function addsCredential(now: string, before: string[]): boolean {
+  const lines = new Set(before.flatMap((t) => t.split('\n')));
+  if (credentialText(now.split('\n').filter((l) => !lines.has(l)).join('\n'))) return true;
+  const keys = new Set(before.flatMap(keysIn));
+  return keysIn(now).some((k) => !keys.has(k));
+}
+
+/** The paths whose `now` (an object or `tree:path`) has a credential its `before` versions lack. */
+async function newSecrets(repo: string, files: { path: string; now: string; before: string[] }[]): Promise<string[]> {
+  const out = new Set<string>();
+  for (let at = 0; at < files.length; at += 20) {
+    const batch = files.slice(at, at + 20);
+    const ids = await blobIds(repo, batch.flatMap((f) => [f.now, ...f.before]));
+    const sized = [...new Set([...ids.values()].filter((v): v is { id: string; size: number } => !!v && v.size <= SCAN_BYTES).map((v) => v.id))];
+    const bytes = new Map<string, Buffer | null>();
+    for (const [n, b] of (await readBlobs(repo, sized)).entries()) bytes.set(sized[n]!, b);
+    const text = (rev: string) => textOf(bytes.get(ids.get(rev)?.id ?? ''));
+    for (const f of batch) {
+      const now = text(f.now);
+      if (now !== null && addsCredential(now, f.before.map(text).filter((t): t is string => t !== null))) out.add(f.path);
     }
   }
+  return [...out];
+}
+
+/** Each revision's blob id and size; null when it isn't a blob there. */
+async function blobIds(repo: string, revs: string[]): Promise<Map<string, { id: string; size: number } | null>> {
+  const out = new Map<string, { id: string; size: number } | null>();
+  const plain = revs.filter((r) => !r.includes('\n'));
+  const lines = plain.length ? (await must(repo, ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], 'comparing the files', { input: `${plain.join('\n')}\n`, timeout: 600_000 })).split('\n') : [];
+  for (const [n, r] of plain.entries()) {
+    const m = /^([0-9a-f]+) blob (\d+)$/.exec(lines[n] ?? '');
+    out.set(r, m ? { id: m[1]!, size: Number(m[2]) } : null);
+  }
+  for (const r of revs) if (r.includes('\n')) {
+    const id = await resolve(repo, r);
+    const size = id ? Number((await git(repo, ['cat-file', '-s', id])).out) : 0;
+    out.set(r, id ? { id, size } : null);
+  }
   return out;
+}
+
+/** Credentials in the files commits GitHub lacks add or change: by name, or by content GitHub's own version hasn't got. */
+async function commitSecrets(scratch: string, tips: string[], not: string): Promise<string[]> {
+  const input = `${tips.join('\n')}\n${not}`;
+  const objects = (await must(scratch, ['rev-list', '--objects', '--stdin'], 'looking for credentials', { input, timeout: 600_000 })).split('\n').filter(Boolean);
+  const fresh = new Set(objects.map((l) => l.split(' ', 1)[0]!));
+  const edge = (await must(scratch, ['rev-list', '--boundary', '--stdin'], 'looking for credentials', { input, timeout: 600_000 })).split('\n').flatMap((l) => (l.startsWith('-') ? [l.slice(1)] : []));
+  // Every path a new blob has, in every new commit (rev-list names each blob once, whatever else it is called).
+  const raw = (await must(scratch, ['log', '--stdin', '--format=', '--raw', '-z', '-m', '--root', '--no-renames', '--no-abbrev', '--no-ext-diff'], 'looking for credentials', { input, timeout: 600_000 })).split('\0');
+  const seen = new Map<string, { path: string; id: string }>();
+  for (const [n, l] of raw.entries()) {
+    const id = /:\d{6} \d{6} [0-9a-f]+ ([0-9a-f]+) [AMT]$/.exec(l)?.[1];
+    const p = raw[n + 1];
+    if (id && p && fresh.has(id)) seen.set(`${id} ${p}`, { path: p, id });
+  }
+  const files = [...seen.values()];
+  const named = files.filter((f) => credentialName(f.path)).map((f) => f.path);
+  return [...new Set([...named, ...(await newSecrets(scratch, files.map((f) => ({ path: f.path, now: f.id, before: edge.slice(0, 8).map((c) => `${c}:${f.path}`) }))))])];
+}
+
+async function stashCredentials(root: string, commit: string): Promise<{ added: string[]; edited: string[] }> {
+  const added: { path: string; now: string; before: string[] }[] = [];
+  const edited: typeof added = [];
+  // The working files, and the index (`^2`), which can hold a version that is neither.
+  for (const c of [commit, `${commit}^2`]) {
+    const list = async (filter: string) => split((await git(root, ['diff-tree', '-r', '-z', '--no-renames', '--name-only', `--diff-filter=${filter}`, `${commit}^1`, c])).out);
+    for (const p of await list('A')) added.push({ path: p, now: `${c}:${p}`, before: [] });
+    for (const p of await list('MT')) edited.push({ path: p, now: `${c}:${p}`, before: [`${commit}^1:${p}`] });
+  }
+  const third = await resolve(root, `${commit}^3`);
+  if (third) for (const p of split(await must(root, ['ls-tree', '-r', '-z', '--name-only', third], 'reading a stash'))) added.push({ path: p, now: `${third}:${p}`, before: [] });
+  return { added: [...new Set([...added.filter((f) => credentialName(f.path)).map((f) => f.path), ...(await newSecrets(root, added))])], edited: await newSecrets(root, edited) };
 }
 
 async function lfsPaths(wt: string, paths: string[]): Promise<string[]> {
@@ -359,12 +434,8 @@ async function lfsPointers(scratch: string, refs: string[], not: string): Promis
     const [id, type, size] = l.split(' ');
     return type === 'blob' && Number(size) >= 100 && Number(size) <= 1024 ? [id!] : [];
   });
-  const out: string[] = [];
-  for (const id of small) {
-    if (out.length >= 20) break;
-    if ((await git(scratch, ['cat-file', 'blob', id])).out.startsWith('version https://git-lfs.github.com/spec/')) out.push(names.get(id)!);
-  }
-  return out;
+  const bytes = await readBlobs(scratch, small);
+  return small.filter((_id, n) => bytes[n]?.toString('utf8').startsWith('version https://git-lfs.github.com/spec/')).map((id) => names.get(id)!).slice(0, 20);
 }
 
 /**
