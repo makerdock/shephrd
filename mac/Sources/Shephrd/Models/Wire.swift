@@ -428,6 +428,107 @@ struct OpenWorkspaceResult: Codable, Hashable, Sendable {
     var root: String
 }
 
+// MARK: - Add a Workspace from GitHub (packages/shared `github.ts`, docs/API.md "GitHub")
+
+/// Whether the server's `gh` login can list an owner's repos (`sso`, `restricted`: the org hasn't let the GitHub CLI in).
+enum GithubOwnerAccess: String, LenientEnum {
+    case ok, sso, restricted, pending, error, unknown
+    static let unknownCase = GithubOwnerAccess.unknown
+}
+
+enum GithubOwnerKind: String, LenientEnum {
+    case user, org, unknown
+    static let unknownCase = GithubOwnerKind.unknown
+}
+
+/// The signed-in user or one of their orgs (`GET /github/owners`).
+struct GithubOwner: Codable, Hashable, Identifiable, Sendable {
+    var login: String
+    var name: String?
+    var avatarUrl: String?
+    var kind: GithubOwnerKind
+    var access: GithubOwnerAccess
+    var accessHint: String?
+    var accessUrl: String?
+    var id: String { login }
+    var canList: Bool { access == .ok }
+}
+
+enum GithubSignIn: String, LenientEnum {
+    case signedIn = "signed-in", signedOut = "signed-out", noGh = "no-gh", unknown
+    static let unknownCase = GithubSignIn.unknown
+}
+
+struct GithubOwners: Codable, Hashable, Sendable {
+    var status: GithubSignIn
+    var viewer: String?
+    @DefaultEmpty var owners: [GithubOwner] = []
+    /// Where repos are cloned (`~/Documents/code` by default), or nil when it isn't usable.
+    var codeDir: String?
+}
+
+enum GithubRepoWorkspaceState: String, LenientEnum {
+    case open, known, unknown
+    static let unknownCase = GithubRepoWorkspaceState.unknown
+}
+
+/// A repo that is already a Workspace here: open now (`workspaceId`) or one that could be reopened.
+struct GithubRepoWorkspace: Codable, Hashable, Sendable {
+    var state: GithubRepoWorkspaceState
+    var workspaceId: String?
+    var root: String
+}
+
+struct GithubRepo: Codable, Hashable, Identifiable, Sendable {
+    var fullName: String
+    var owner: String
+    var name: String
+    var description: String?
+    var `private`: Bool
+    var fork: Bool
+    var archived: Bool
+    var pushedAt: Double?
+    var defaultBranch: String?
+    var workspace: GithubRepoWorkspace?
+    var id: String { fullName }
+}
+
+/// `GET /github/owners/:owner/repos?q=&page=&perPage=`: one page, most recently pushed first.
+struct GithubRepoPage: Codable, Hashable, Sendable {
+    var owner: String
+    var query: String
+    var page: Int
+    var perPage: Int
+    var total: Int
+    var hasMore: Bool
+    /// The owner has more repos than the server reads: only the most recently pushed are listed and searched.
+    var truncated: Bool
+    @DefaultEmpty var repos: [GithubRepo] = []
+}
+
+struct GithubCloneRequest: Codable, Hashable, Sendable {
+    var fullName: String
+}
+
+enum GithubCloneState: String, LenientEnum {
+    case cloning, opening, done, failed, unknown
+    static let unknownCase = GithubCloneState.unknown
+}
+
+/// A clone + open in progress (`POST /github/clone`, polled at `GET /github/clone/:id`).
+struct GithubCloneJob: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var fullName: String
+    var state: GithubCloneState
+    var phase: String?
+    var percent: Double?
+    var dest: String
+    var reused: Bool
+    var workspaceId: String?
+    var error: String?
+    var startedAt: Double
+}
+
 enum ChatRole: String, LenientEnum {
     case user, assistant, tool, system, unknown
     static let unknownCase = ChatRole.unknown

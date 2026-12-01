@@ -220,6 +220,20 @@ apps edit it in the Mac's Settings → General and the phone's "All projects" (b
 | GET | `/orchestrators/:id/close-check` | The Close check alone (`CloseCheck`), closing nothing. 404 for an unknown Orchestrator. |
 | POST | `/orchestrators/:id/verdict/correction` `{checkId, verdict}` | The Verdict chip's "wrong" control: logs the correction and returns the updated Verdict. 400 for a bad body, 409 when the check can't be corrected. |
 
+### GitHub (add a Workspace from a GitHub repo)
+
+The Add a Workspace sheet's GitHub tab. Owners and repos come from the server's own `gh` login (`gh api …`); Shephrd keeps
+no GitHub token, and signing in is not here. Types in `packages/shared/src/github.ts`, code in `server/src/github/`.
+Not on the phone's allowlist; full-scope devices (a paired Mac) can use them, with the server's `gh` login. Errors are
+`{error}` in plain English. Owner and repo names are checked before they reach argv, a URL or a path, both from the client and from `gh`.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/github/owners` | `GithubOwners` `{status, viewer, owners, codeDir}`. `status`: `signed-in`, `signed-out` or `no-gh` (the GitHub CLI isn't installed). `owners`: the user (`kind: user`) first, then every org from `user/memberships/orgs` (falls back to `user/orgs`) by name. Each org is probed with one `orgs/:org/repos?per_page=1`, so one the login can't list stays in the list with `access` `sso` (SAML; `accessUrl` from `X-GitHub-SSO`, github.com only), `restricted` (third-party app restrictions), `pending` (an invite to accept) or `error`, and a one-line `accessHint`. `codeDir` is where clones go (`SHEPHRD_PROJECTS_DIR`, default `~/Documents/code`). 503 offline. |
+| GET | `/github/owners/:owner/repos?q=&page=&perPage=` | `GithubRepoPage`: most recently pushed first, filtered by `q` (every word in the name or description). The owner's list is read whole (at most 1000; `truncated` past that) and cached 60 s. A repo that is already a Workspace here has `workspace` `{state: open \| known, workspaceId, root}` (matched by the root's `origin`). 400 bad owner, 401 signed out, 403 no access, 404 no such owner. |
+| POST | `/github/clone` `{fullName}` | 202 `GithubCloneJob`. Clones into `<codeDir>/<repo>` with `POST /workspaces`' `cloneRepo`, over the protocol `gh` is set to. A folder there whose `origin` is the same repo is **reused** (`reused: true`); one holding anything else moves the clone to `<repo>-2`, `-3`… For HTTPS, git asks `gh auth git-credential` for github.com only, over a pipe: no token in argv, the URL, a log or the checkout. Then the Workspace opens as `POST /workspaces` opens one (an already-open one is the answer). One job per repo at a time: a second POST returns the running one. 400 for a name that isn't `owner/repo`, or whose repo starts with a dot or dash. |
+| GET | `/github/clone/:id` | The `GithubCloneJob`: `cloning` (`phase` Preparing / Downloading / Unpacking / Checking out files, `percent` 0–100 over the whole clone, 15 min limit) → `opening` → `done` (`workspaceId`) or `failed` (`error`; git's own text only goes to the server log, redacted). A failed clone leaves no folder; one whose Workspace didn't open is kept and named. Jobs live in memory for 30 minutes. 404 for an unknown id. |
+
 ## PA (one global chat, reachable from any Workspace)
 
 | Method | Path | Does |

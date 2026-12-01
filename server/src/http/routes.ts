@@ -30,6 +30,7 @@ import { artifactRouter } from '../artifacts/routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
+import { fleetHost, githubRouter } from '../github/routes.ts';
 import { mediaRouter } from '../media/media.ts';
 import { messageLead, sessionChatRouter } from './session-chat.ts';
 import { uploadsRouter } from '../uploads/uploads.ts';
@@ -127,6 +128,9 @@ export function apiRouter(fleet: Fleet) {
 
   // A Workspace's logo and "Refetch logo" (`workspaces/logo-routes.ts`).
   r.use(logoRouter(fleet));
+  // "Add a Workspace from GitHub": owners, repos, clone + open (`github/routes.ts`). Not on the phone's
+  // allowlist; full-scope devices can use them.
+  r.use(githubRouter(fleetHost(fleet)));
   // QA media on cards and in chat: image/video files under the data dir or a /tmp/claude-* scratch dir, and images under
   // the Session worktree and screenshot roots, only (media.ts).
   r.use(mediaRouter());

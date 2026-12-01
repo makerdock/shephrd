@@ -13,6 +13,7 @@ export type * from './rich-ui.ts';
 export type * from './lan.ts';
 export type * from './server.ts';
 export type * from './workspaces.ts';
+export type * from './github.ts';
 export type * from './artifacts.ts';
 export type * from './composio.ts';
 export type * from './instabox.ts';
