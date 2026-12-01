@@ -18,7 +18,7 @@ export interface HandoffParts {
   plan: ProjectPlan | null;
   request: RequestRecord | null;
   content: ChannelContent | null;
-  /** Decisions of this Session's request already answered: question → answer. */
+  /** Decisions on this Session's request, asked in it or about it, already answered: question → answer. */
   decisions: { question: string; answer: string }[];
 }
 

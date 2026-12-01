@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import type { Orchestrator } from '@shephrd/shared';
+import type { Orchestrator, RequestRecord } from '@shephrd/shared';
 import { artifactsDir } from '../artifacts/store.ts';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
@@ -44,12 +44,14 @@ function liveSession(o: Orchestrator, root: string | null): LiveSession & { pane
   };
 }
 
-/** Answered decision cards of a Workspace, newest last: what a moved Session must not ask again. */
-function answered(workspaceId: string): { question: string; answer: string }[] {
-  const rows = db.prepare(`SELECT json FROM requests WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 400`).all(workspaceId) as { json: string }[];
+/** Answered decisions of one Session, newest last: on its request, asked in it, or about it. */
+function answered(s: LiveSession): { question: string; answer: string }[] {
+  const rows = db.prepare(`SELECT json FROM requests WHERE workspace_id = ? AND json LIKE '%"chat":{%' ORDER BY updated_at DESC`).all(s.orchestratorId.split(':')[0]!) as { json: string }[];
   return rows.flatMap((r) => {
-    const c = (JSON.parse(r.json) as { chat?: { kind?: string; question?: string; chosen?: string | null } | null }).chat;
-    return c?.kind === 'decision' && c.chosen ? [{ question: String(c.question ?? '').slice(0, 300), answer: String(c.chosen).slice(0, 300) }] : [];
+    const req = JSON.parse(r.json) as RequestRecord;
+    const c = req.chat;
+    const its = req.id === s.requestId || c?.anchor.orchestratorId === s.orchestratorId || req.sessions.some((x) => x.orchestratorId === s.orchestratorId) || c?.refs.some((x) => x.kind === 'session' && x.id === s.orchestratorId);
+    return its && c?.kind === 'decision' && c.chosen ? [{ question: String(c.question ?? '').slice(0, 300), answer: String(c.chosen).slice(0, 300) }] : [];
   }).slice(0, 20).reverse();
 }
 
@@ -75,7 +77,7 @@ export function exportHost(fleet: Fleet): ExportHost {
     handoff: async (s) => {
       const paneId = (s as LiveSession & { paneId?: string }).paneId;
       const request = s.requestId ? getRequest(s.requestId) : null;
-      return { name: s.name, plan: getPlan(s.orchestratorId), request, content: paneId ? await fleet.content(paneId).catch(() => null) : null, decisions: answered(s.orchestratorId.split(':')[0]!) };
+      return { name: s.name, plan: getPlan(s.orchestratorId), request, content: paneId ? await fleet.content(paneId).catch(() => null) : null, decisions: answered(s) };
     },
     playbookOverride: (id) => readPlaybookView(id).workspace,
     artifactsDir,
@@ -127,10 +129,11 @@ async function startAssist(o: { jobId: string; root: string; workspaceId: string
   const tab = await createTab(o.workspaceId, o.root, 'Fix a move');
   try {
     await stampPane(tab.paneId, { [PARENT_TOKEN]: o.workspaceId });
-    // A folder holding only this brief: restricted mode reads nothing else outside the checkout.
+    // The brief has a folder of its own: restricted mode reads nothing else outside the checkout.
     const dir = path.join(config.dataDir, 'migration-assist', o.jobId);
-    const first = firstMessageArgs('claude', writePromptFile('brief', o.brief, dir))!;
-    const settings = assistArgs(dir);
+    const file = writePromptFile('brief', o.brief, dir);
+    const first = firstMessageArgs('claude', file)!;
+    const settings = assistArgs(dir, path.dirname(file));
     trustWorktreeFolder('claude', o.root);
     await startWhenShellReady(tab.paneId, 'claude', freeAgentName('claude', await getSnapshot()), [...settings, ...first]);
     return tab.paneId;

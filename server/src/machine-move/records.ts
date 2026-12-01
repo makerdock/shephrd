@@ -1,5 +1,5 @@
-import { randomBytes } from 'node:crypto';
-import type { MigrationExclusion, MigrationImportResult, MigrationManifest, MigrationRecords, MigrationTable } from '@shephrd/shared';
+import { createHash, randomBytes } from 'node:crypto';
+import type { MigrationExclusion, MigrationImportResult, MigrationManifest, MigrationRecords, MigrationTable, RequestRecord } from '@shephrd/shared';
 import { fingerprint, HASH_MODEL, hashEmbed, toBlob } from '../memory/embed.ts';
 import { redactDeep } from '../redact.ts';
 import { db } from '../store/db.ts';
@@ -205,11 +205,18 @@ export function mover(m: MigrationManifest, target: Pick<ImportTarget, 'workspac
   return (v) => deepText(mapDeep(redactDeep(v), map), text);
 }
 
-/** Every row of `m` with an id of its own, as table, column and the id it has here. */
+/**
+ * Tables the running server takes rows out of by itself (attention prunes by age, when due, or when a Session is closed)
+ * or at the user's word (a cancelled meeting). A row missing here later was still imported: the counts committed with the
+ * import speak for these.
+ */
+const PRUNED: ReadonlySet<MigrationTable> = new Set(['attention_dismissed', 'attention_snoozed', 'attention_cleared', 'attention_settled', 'attention_done', 'meetings']);
+
+/** Every row of `m` that stays, as table, column and the id it has here. */
 export function* mappedIds(m: MigrationManifest, target: Pick<ImportTarget, 'workspaceId' | 'places'>): Generator<{ table: MigrationTable; where: Record<string, string | number> }> {
   const move = mover(m, target);
   for (const { table, rows } of m.records) {
-    const keys = table === 'plans' || table === 'list_items' ? ['orchestrator_id'] : table === 'artifact_actions' ? ['id', 'version'] : table === 'memory' || table === 'feed' ? [] : ['id'];
+    const keys = table === 'plans' || table === 'list_items' ? ['orchestrator_id'] : table === 'artifact_actions' ? ['id', 'version'] : table === 'memory' || table === 'feed' || PRUNED.has(table) ? [] : ['id'];
     if (!keys.length) continue;
     for (const raw of rows) {
       const row = throughRow(raw, move);
@@ -276,6 +283,7 @@ function write(m: MigrationManifest, target: ImportTarget): MigrationImportResul
     }
     result.inserted[table] = rows.length;
   }
+  for (const { rows } of m.records.filter((r) => r.table === 'attention_done')) keepQuestions(rows.map((r) => throughRow(r, move)), m.exportId, target.workspaceId);
   // With the rows or not at all: a replay writes nothing, so a handoff left for later would never come.
   for (const h of m.handoffs) {
     const id = move(h.closedSessionId);
@@ -283,6 +291,33 @@ function write(m: MigrationManifest, target: ImportTarget): MigrationImportResul
     db.prepare(`INSERT INTO migration_handoffs (closed_id, export_id, text) VALUES (?, ?, ?)`).run(id, m.exportId, move(h.text) + (doc ? (target.handoffNote?.(doc) ?? '') : ''));
   }
   return result;
+}
+
+/**
+ * An "X is asking you" card lives only while its Session is open, and every imported Session is closed: the next rebuild
+ * would drop the question. It becomes a pending decision, the kind of card that outlives a Session: answered in the
+ * Workspace agent's chat, pointing at the closed Session. Nothing is sent to anyone.
+ */
+function keepQuestions(rows: Row[], exportId: string, workspaceId: string, now = Date.now()) {
+  const pending = (all(`SELECT json FROM requests WHERE workspace_id = ? AND json LIKE '%"chat":{%'`, workspaceId).map((r) => JSON.parse(String(r.json))) as RequestRecord[])
+    .filter((r) => r.chat?.kind === 'decision' && !r.chat.chosen && r.status === 'review');
+  for (const row of rows) {
+    const card = JSON.parse(String(row.json)) as { id?: unknown; title?: unknown; summary?: unknown; orchestratorId?: unknown; requestId?: unknown };
+    const text = (v: unknown) => (typeof v === 'string' ? v : '');
+    const [tab, title, summary] = [text(card.orchestratorId) || null, text(card.title), text(card.summary)];
+    // Cards from before they were questions, which the server drops on sight.
+    if (title.endsWith(' finished')) continue;
+    if (pending.some((r) => (card.requestId && r.id === card.requestId) || (tab && (r.chat!.anchor.orchestratorId === tab || r.sessions.some((s) => s.orchestratorId === tab))))) continue;
+    // The last sentence that asks; the card's own title when none does.
+    const asked = summary.match(/[^.!?\n]*\?/g)?.map((q) => q.replace(/^[\s>*#-]+/, '').trim()).filter((q) => q.length > 5).pop();
+    const at = Number(row.at) || now;
+    const r: RequestRecord = {
+      id: `req_${createHash('sha256').update(`${exportId}\0question\0${text(row.id)}`).digest('hex').slice(0, 12)}`,
+      workspaceId, text: (asked ?? title).slice(0, 300), prompt: null, status: 'review', sessions: [], prs: [], createdAt: at, updatedAt: now,
+      chat: { kind: 'decision', question: (asked ?? title).slice(0, 300), refs: tab ? [{ kind: 'session', label: title.replace(/ is asking you$/, ''), id: tab }] : [], anchor: { paneId: `agent:${workspaceId}`, at, messageId: null, orchestratorId: tab }, choices: [], context: summary, chosen: null },
+    };
+    db.prepare(`INSERT INTO requests (id, workspace_id, updated_at, json) VALUES (?, ?, ?, ?)`).run(r.id, workspaceId, now, JSON.stringify(r));
+  }
 }
 
 /** What a row says on its new machine, whatever the manifest claims: the owning Workspace, and nothing that acts by itself. */
