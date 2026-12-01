@@ -17,6 +17,8 @@ import { SIM_LOCK, type RawSample } from './sample.ts';
  *   from each process's `HERDR_PANE_ID`) get `PAUSE_TEXT`; while it stays overloaded, newly heavy panes are paused too,
  *   up to `maxPaused`. **Redirect**: every other working agent gets `REDIRECT_TEXT` once per episode.
  * - **Resume**: on leaving overloaded, every paused and redirected pane gets `RESUME_TEXT`. Never kills a process.
+ *   Only once it has stayed out of overloaded for `RESUME_HOLD_MS`: a dip shorter than that tells nobody anything, so a
+ *   load hovering at the line doesn't post pause / resume / pause. Who was told what is kept across a restart (`store`).
  * - **Pause all / Resume all** (the apps' buttons): every agent gets `PAUSE_ALL_TEXT` and admission holds until Resume
  *   all; Resume all also overrides automatic pausing until the level next drops below overloaded.
  * - **Cards** (scope `"system"`, report-only): `system:disk` under `diskCardBytes` free, naming the biggest
@@ -36,6 +38,15 @@ const THERMAL_EVERY_MS = 60_000;
 /** The app's relayed `ProcessInfo.thermalState` is trusted this long. */
 const APP_THERMAL_TTL_MS = 10 * 60_000;
 export const SYSTEM_SCOPE = 'system';
+/** How long the level has to stay under overloaded before the told agents hear "resume". */
+export const RESUME_HOLD_MS = 2 * 60_000;
+
+/** Which panes were told what, so a restart neither repeats it nor forgets to say resume. */
+export interface GuardTold {
+  paused: string[];
+  redirected: string[];
+  manual: boolean;
+}
 
 export interface GuardAgent {
   paneId: string;
@@ -58,6 +69,8 @@ export interface GuardDeps {
   /** Process details and the one signal Stop sends (orphans.ts `liveProcs`). Absent: orphans show without a cwd and
    * Stop is refused. */
   procs?: OrphanProcs;
+  /** Keeps `GuardTold` across restarts. */
+  store?: { read(): GuardTold | null; write(told: GuardTold): void };
 }
 
 interface Entry extends QueuedSpawn {
@@ -77,6 +90,9 @@ export class LoadGuard {
   private manual = false;
   /** Resume all while overloaded: no automatic pausing or queueing until the level drops. */
   private override = false;
+  /** Since when it has been out of overloaded. */
+  private calmSince: number;
+  private toldKey = '';
   private queue: Entry[] = [];
   private dismissed = new Map<string, string>();
   private regen: Regenerable[] = [];
@@ -96,6 +112,13 @@ export class LoadGuard {
   constructor(deps: GuardDeps) {
     this.deps = deps;
     this.policy = initialPolicy(deps.now());
+    this.calmSince = deps.now();
+    const told = deps.store?.read();
+    if (told) {
+      this.paused = new Set(told.paused);
+      this.redirected = new Set(told.redirected);
+      this.manual = told.manual;
+    }
   }
 
   start(everyMs = SAMPLE_MS) {
@@ -130,9 +153,12 @@ export class LoadGuard {
       this.policy = state;
       if (changed) console.log(`[load] ${prev} → ${state.level}${state.reasons.length ? ` (${state.reasons.join(', ')})` : ''}`);
       if (state.level !== 'overloaded') this.override = false;
+      if (state.level === 'overloaded') this.calmSince = Infinity;
+      else if (this.calmSince === Infinity) this.calmSince = now;
       if (enabled) {
         if (state.level === 'overloaded' && !this.override) await this.throttle();
-        else if (prev === 'overloaded' && changed && !this.manual) await this.resumeAll(false);
+        // The status really changed: it has been calm for a while, not just for a dip.
+        else if (now - this.calmSince >= RESUME_HOLD_MS && !this.manual && this.paused.size + this.redirected.size) await this.resumeAll(false);
         await this.drain();
       }
       await this.refreshOrphans(s);
@@ -184,7 +210,8 @@ export class LoadGuard {
       return true;
     } catch (err) {
       console.warn(`[load] could not message ${paneId}: ${(err as Error).message}`);
-      return false;
+      // herdr didn't answer in time, but it may well have typed it: saying it again every sample is worse than not knowing.
+      return /timed out/i.test((err as Error).message);
     }
   }
 
@@ -457,8 +484,18 @@ export class LoadGuard {
     }
   }
 
+  private saveTold() {
+    if (!this.deps.store) return;
+    const told: GuardTold = { paused: [...this.paused], redirected: [...this.redirected], manual: this.manual };
+    const key = JSON.stringify(told);
+    if (key === this.toldKey) return;
+    this.toldKey = key;
+    this.deps.store.write(told);
+  }
+
   /** Emits `load` when something you would see changed (level, pauses, queue, rounded numbers). */
   private publish() {
+    this.saveTold();
     const l = this.snapshot();
     const key = JSON.stringify([l.level, l.reasons, l.cpu.perCore.toFixed(1), l.memory, l.thermal.state, Math.round(l.disk.freeBytes / 1e8), l.paused, l.manualPause, l.queue.map((q) => q.id), l.warnings.map((w) => w.replace(/ · \d+ % CPU$/, '')), l.orphans.map((o) => o.pgid), l.panes.map((p) => [p.paneId, Math.round(p.cpu / 25)])]);
     if (key === this.loadKey) return;

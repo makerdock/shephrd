@@ -380,6 +380,37 @@ struct APIClient: Sendable {
         try await send(ComposioStatus.self, "PUT", "composio/workspaces/\(workspaceId)", body: ComposioWorkspaceRequest(sessions: on))
     }
 
+    // MARK: Server setup (docs/API.md "Server setup"): what the server's machine has, and the installs and sign-ins there.
+
+    func setupStatus() async throws -> SetupStatus { try await send(SetupStatus.self, "GET", "setup", timeout: APIClient.slowTimeout) }
+
+    /// `POST /setup/:tool/start`: install it when missing, then sign it in. Answers at once; poll `setupStatus`.
+    func startSetup(_ tool: String) async throws -> SetupStatus { try await send(SetupStatus.self, "POST", "setup/\(tool)/start", timeout: APIClient.slowTimeout) }
+
+    func cancelSetup(_ tool: String) async throws -> SetupStatus { try await send(SetupStatus.self, "DELETE", "setup/\(tool)/start", timeout: APIClient.slowTimeout) }
+
+    /// The code a sign-in page showed, passed once to the CLI waiting for it.
+    func setupCode(_ tool: String, code: String) async throws -> SetupStatus {
+        try await send(SetupStatus.self, "POST", "setup/\(tool)/code", body: SetupCodeRequest(code: code), timeout: APIClient.slowTimeout)
+    }
+
+    // MARK: Updates (docs/API.md "Updates"). `app`: the commit this app was built from, to compare it too.
+
+    private func appQuery(_ app: String?) -> [URLQueryItem] { app.map { [URLQueryItem(name: "app", value: $0)] } ?? [] }
+
+    func updateStatus(app: String?) async throws -> UpdateStatus { try await send(UpdateStatus.self, "GET", "update", query: appQuery(app)) }
+
+    /// `POST /update/check`: fetches main first.
+    func checkUpdates(app: String?) async throws -> UpdateStatus {
+        try await send(UpdateStatus.self, "POST", "update/check", query: appQuery(app), timeout: 90)
+    }
+
+    /// `POST /update/server`: answers once it is under way; the server then restarts.
+    func updateServer() async throws -> UpdateStatus { try await send(UpdateStatus.self, "POST", "update/server", timeout: 90) }
+
+    /// `POST /update/app`: starts building main's app (the server on this Mac only).
+    func updateApp(app: String) async throws -> UpdateStatus { try await send(UpdateStatus.self, "POST", "update/app", query: appQuery(app), timeout: 90) }
+
     // MARK: Instabox (Sessions in cloud boxes, docs/API.md "Instabox"). Tokens go to the server once and never come back.
 
     func instaboxStatus() async throws -> InstaboxStatus { try await send(InstaboxStatus.self, "GET", "instabox", timeout: APIClient.slowTimeout) }

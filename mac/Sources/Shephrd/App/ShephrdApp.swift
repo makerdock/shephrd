@@ -21,6 +21,8 @@ import SwiftUI
 /// `--demo --card-media <media.json>` puts that media list on the demo PR card, to try the card's media live.
 /// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
 /// `--render-instabox <dir> [--live]` renders Settings → Instabox in each state (fixtures, or the live server's), then exits.
+/// `--render-setup <dir> [--live]` renders the server setup screen in each state (fixtures, or the live server's), then exits.
+/// `--render-updates <dir>` renders Settings → Updates in each state (fixtures), then exits.
 /// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
 /// `--render-server-switcher <dir> [--pair <shephrd://pair link>]` pairs a scratch connection store with a remote server (or
 /// uses fixtures without `--pair`) and renders the switcher, its menu rows, Phone access and Add Workspace on it, then exits.
@@ -102,6 +104,8 @@ struct ShephrdApp: App {
             ComposioSnapshot.renderAndExit(to: args[i + 1], demo: args.contains("--demo"), search: search)
         }
         if let i = args.firstIndex(of: "--render-instabox"), i + 1 < args.count { InstaboxSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
+        if let i = args.firstIndex(of: "--render-setup"), i + 1 < args.count { SetupSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
+        if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-clone-workspace"), i + 3 < args.count {
@@ -180,6 +184,7 @@ struct ShephrdCommands: Commands {
     }
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) { CheckForUpdatesCommand() }
         CommandGroup(replacing: .newItem) {
             // ⌘N opens on the server of the window it came from.
             Button("New Window") { openWindow(value: Self.newWindowRequest(from: windowServer?.serverId, registry: registry)) }
@@ -283,7 +288,8 @@ struct SettingsView: View {
     @State private var migrationJobs: [SessionMigrationJob] = []
 
     var body: some View {
-        TabView {
+        @Bindable var updater = AppUpdate.shared
+        TabView(selection: $updater.settingsTab) {
             Form {
                 Picker("Open file links in", selection: $editor) {
                     ForEach(Links.Editor.allCases) { e in Text(e.label).tag(e.rawValue) }
@@ -336,21 +342,35 @@ struct SettingsView: View {
                 }
             }
             .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(SettingsTab.general)
+
+            SetupSettingsView()
+                .tabItem { Label("Setup", systemImage: "checklist") }
+                .tag(SettingsTab.setup)
+
+            UpdatesSettingsView()
+                .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
+                .tag(SettingsTab.updates)
 
             PhoneAccessView()
                 .tabItem { Label("Phone", systemImage: "iphone") }
+                .tag(SettingsTab.phone)
 
             ComposioSettingsView()
                 .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
+                .tag(SettingsTab.apps)
 
             InstaboxSettingsView()
                 .tabItem { Label("Instabox", systemImage: "shippingbox") }
+                .tag(SettingsTab.instabox)
 
             AgentToolsSettingsView()
                 .tabItem { Label("Agent tools", systemImage: "puzzlepiece.extension") }
+                .tag(SettingsTab.agentTools)
 
             OrchestratorSettingsView()
                 .tabItem { Label("Orchestrator", systemImage: "cpu") }
+                .tag(SettingsTab.orchestrator)
         }
     }
 

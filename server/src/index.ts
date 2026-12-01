@@ -22,7 +22,11 @@ import { ideasHome } from './ideas/home.ts';
 import { ideasRouter } from './ideas/routes.ts';
 import { IdeaArchiver, fleetArchiveDeps, liveIdeaActivity } from './ideas/archive.ts';
 import { warmCheapModel } from './workspace-agent/cheap-model.ts';
+import { setupPath } from './setup/exec.ts';
 import { startLoadGuard } from './system/live.ts';
+
+// Tools Shephrd installs land in ~/.local/bin (setup/): everything this process spawns must find them there.
+process.env.PATH = setupPath();
 
 const fleet = new Fleet();
 // No herdr server answering? Start one (detached, outlives this process), and again if it dies, at most every 5 min.
