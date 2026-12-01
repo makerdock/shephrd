@@ -296,7 +296,8 @@ login. Setting `baseUrl` (e.g. `https://api.z.ai/api/anthropic`, `https://infere
 Needs-you cards, the plugin's SessionStart role — while running the agent on the endpoint's model (`model` is passed
 as the SDK `model` option and to `ANTHROPIC_DEFAULT_{HAIKU,SONNET,OPUS}_MODEL`, so Claude Code's haiku-tier calls
 don't hit the endpoint with a `claude-*` slug; `token` is sent to the agent as `ANTHROPIC_AUTH_TOKEN` and a set token
-also drops a stray `ANTHROPIC_API_KEY`, which would belong to the wrong endpoint).
+also drops a stray `ANTHROPIC_API_KEY`, which would belong to the wrong endpoint). A token with no endpoint is not sent: the agents then run on the
+local Claude login.
 
 Settings live in `<dataDir>/orchestrator-model.json` (mode 0600), and each field can instead come from the server's
 env or the env file (`SHEPHRD_ORCHESTRATOR_BASE_URL`, `SHEPHRD_ORCHESTRATOR_MODEL`, `SHEPHRD_ORCHESTRATOR_AUTH_TOKEN`);

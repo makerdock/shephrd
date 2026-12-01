@@ -83,7 +83,8 @@ function resolved(stored: Stored, env: NodeJS.ProcessEnv = process.env): Resolve
 }
 
 /**
- * The env merge and model for `query()` in `agent.ts`: `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` only when set.
+ * The env merge and model for `query()` in `agent.ts`: `ANTHROPIC_BASE_URL` only when set, and
+ * `ANTHROPIC_AUTH_TOKEN` only along with it.
  * A configured model also goes to `ANTHROPIC_DEFAULT_{HAIKU,SONNET,OPUS}_MODEL` — Claude Code uses those for its
  * haiku-tier calls (titles, compaction, subagent defaults), which would otherwise hit a third-party endpoint with a
  * `claude-*` slug and fail. A configured token also drops a stray `ANTHROPIC_API_KEY` — on a third-party endpoint
@@ -93,7 +94,8 @@ export function orchestratorModelEnv(env: NodeJS.ProcessEnv = process.env): { en
   const r = resolved(readOrchestratorModel(), env);
   const out: Record<string, string | undefined> = {};
   if (r.baseUrl.value) out.ANTHROPIC_BASE_URL = r.baseUrl.value;
-  if (r.token.value) {
+  // Without an endpoint the agent runs on the local Claude login; a leftover endpoint token would replace it (a 401).
+  if (r.token.value && r.baseUrl.value) {
     out.ANTHROPIC_AUTH_TOKEN = r.token.value;
     out.ANTHROPIC_API_KEY = undefined;
   }
