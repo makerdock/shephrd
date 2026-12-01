@@ -17,6 +17,7 @@ let fleetRef: Fleet | null = null;
 export const loadGuard = new LoadGuard({
   sample: () => sampleSystem(config.dataDir),
   thermal: readThermal,
+  // Not `promptPane`: a cloud Session doesn't load this Mac, so a notice to its mirror pane is refused, never sent on.
   prompt: promptAgent,
   agents: () => (fleetRef?.snapshot?.agents ?? []).map((a) => ({ paneId: a.pane_id, name: a.name || a.agent, status: a.agent_status, cwd: a.cwd })),
   regenerable: (cwds) => biggestRegenerable(cwds, config.dataDir),

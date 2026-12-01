@@ -170,7 +170,8 @@ try {
     name: 'instabox',
     create: async (o) => (await realProvider()).create(o),
     list: async (m) => (await realProvider()).list(m),
-    exec: async (id, s, o) => (id === NONE ? { code: 1, stdout: '', stderr: 'no box' } : (await realProvider()).exec(id, s, o)),
+    // This box runs no Claude Code to take a Message (prompt.ts), so a Message is answered as taken.
+    exec: async (id, s, o) => (s.includes('SHEPHRD_PROMPT') ? { code: 0, stdout: 'SHEPHRD_PROMPT {"ok":true,"how":"transcript"}\n', stderr: '' } : id === NONE ? { code: 1, stdout: '', stderr: 'no box' } : (await realProvider()).exec(id, s, o)),
     remove: async (id) => (await realProvider()).remove(id),
     spentToday: async () => (await realProvider()).spentToday(),
     lease: async (id, t, ttl) => (id === NONE ? undefined : (await realProvider()).lease(id, t, ttl)),

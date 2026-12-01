@@ -1,6 +1,6 @@
 import type { Alignment, Meeting, Orchestrator, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
-import { promptAgent } from '../herdr/client.ts';
+import { promptPane } from '../cloud/prompt.ts';
 import type { Interviews } from '../alignment/interview.ts';
 import { dayRange, getMeeting, listMeetings, setMeetingStatus } from '../store/meetings.ts';
 import { systemTurn } from '../transcripts/notice.ts';
@@ -97,11 +97,11 @@ export class Scheduler {
       return null;
     }
     if (m.kind === 'run') {
-      await promptAgent(o.leadPaneId, systemTurn('shephrd', `Scheduled run “${m.title}”:\n${m.prompt ?? ''}`));
+      await promptPane(o.leadPaneId, systemTurn('shephrd', `Scheduled run “${m.title}”:\n${m.prompt ?? ''}`));
       setMeetingStatus(m.id, 'done');
       this.fleet.post(o, 'progress', `Started scheduled run “${m.title}”.`);
     } else if (m.kind === 'review') {
-      await promptAgent(o.leadPaneId, REVIEW_PROMPT);
+      await promptPane(o.leadPaneId, REVIEW_PROMPT);
       setMeetingStatus(m.id, 'done');
     } else {
       setMeetingStatus(m.id, 'live');

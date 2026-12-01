@@ -24,7 +24,7 @@ import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes
 import { getArtifact } from '../artifacts/store.ts';
 import { publishAndAnnounce, publisherFor } from '../artifacts/routes.ts';
 import { ArtifactSuggestions, SUGGEST_MODEL, artifactActionRouter } from '../artifacts/actions.ts';
-import { promptAgent } from '../herdr/client.ts';
+import { promptPane } from '../cloud/prompt.ts';
 import { askHaiku } from './cheap-model.ts';
 import { wireReports } from './reports.ts';
 import { FeedbackError, feedbackReportText, readFeedbackBody, submitFeedback } from './feedback.ts';
@@ -157,7 +157,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     artifactActionRouter({
       suggestions: new ArtifactSuggestions((prompt) => askHaiku(prompt, SUGGEST_MODEL)),
       orchestrator: (id) => fleet.state.workspaces.flatMap((w) => w.orchestrators).find((o) => o.id === id && o.level === 'project'),
-      toSession: (paneId, text) => promptAgent(paneId, text),
+      toSession: (paneId, text) => promptPane(paneId, text),
       toWorkspaceAgent: (workspaceId, text) => agents.get(workspaceId).send(text),
       hasWorkspace: (id) => fleet.state.workspaces.some((w) => w.id === id),
     }),
