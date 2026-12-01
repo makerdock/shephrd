@@ -139,12 +139,13 @@ export function changedSince(g: MigrationGit, now: SourceState, places: Places):
   if (now.stashes.length !== g.stashes.length || now.stashes.some((c, n) => c !== g.stashes[n]!.commit)) out.push('the stash list changed');
   const at = realPlaces(places);
   const key = (w: { path: string | null; head: string; branch: string | null; tree: string | null }) => `${w.path ?? '?'}\0${w.branch ?? ''}\0${w.head}\0${w.tree ?? ''}`;
+  const called = (p: string | null) => (p === '{{shephrd:root}}' ? 'the checkout' : p ? `the worktree ${path.basename(p)}` : 'a worktree');
   const was = new Map(g.worktrees.map((w) => [key(w), w]));
   for (const w of now.worktrees) {
     const p = placePath(real(w.path), at);
-    if (!was.delete(key({ ...w, path: p }))) out.push(`files in ${p ?? path.basename(w.path)} changed`);
+    if (!was.delete(key({ ...w, path: p }))) out.push(`${called(p)} changed`);
   }
-  for (const w of was.values()) out.push(`${w.path ?? 'a worktree'} changed`);
+  for (const w of was.values()) out.push(`${called(w.path)} changed`);
   return [...new Set(out)];
 }
 
