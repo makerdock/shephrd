@@ -15,6 +15,7 @@ export type * from './server.ts';
 export type * from './workspaces.ts';
 export type * from './artifacts.ts';
 export type * from './composio.ts';
+export type * from './instabox.ts';
 export type * from './orchestrator-model.ts';
 export type * from './orchestrator-harness.ts';
 export type * from './capabilities.ts';

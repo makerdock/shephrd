@@ -380,6 +380,33 @@ struct APIClient: Sendable {
         try await send(ComposioStatus.self, "PUT", "composio/workspaces/\(workspaceId)", body: ComposioWorkspaceRequest(sessions: on))
     }
 
+    // MARK: Instabox (Sessions in cloud boxes, docs/API.md "Instabox"). Tokens go to the server once and never come back.
+
+    func instaboxStatus() async throws -> InstaboxStatus { try await send(InstaboxStatus.self, "GET", "instabox", timeout: APIClient.slowTimeout) }
+
+    /// `POST /instabox/login`: starts the device-code sign-in; the answer's `login` is the page and code.
+    func startInstaboxLogin() async throws -> InstaboxStatus { try await send(InstaboxStatus.self, "POST", "instabox/login", timeout: APIClient.slowTimeout) }
+
+    func cancelInstaboxLogin() async throws -> InstaboxStatus { try await send(InstaboxStatus.self, "DELETE", "instabox/login", timeout: APIClient.slowTimeout) }
+
+    /// `PUT /instabox/github`: the server checks the token with GitHub before saving it.
+    func setInstaboxGithub(_ token: String) async throws -> InstaboxTokenResponse {
+        try await send(InstaboxTokenResponse.self, "PUT", "instabox/github", body: InstaboxTokenRequest(token: token), timeout: APIClient.slowTimeout)
+    }
+
+    /// `POST /instabox/github/cli`: the same with the server's own `gh` sign-in (every org the user is in).
+    func useInstaboxGhLogin() async throws -> InstaboxTokenResponse {
+        try await send(InstaboxTokenResponse.self, "POST", "instabox/github/cli", timeout: APIClient.slowTimeout)
+    }
+
+    func setInstaboxClaude(_ token: String) async throws -> InstaboxTokenResponse {
+        try await send(InstaboxTokenResponse.self, "PUT", "instabox/claude", body: InstaboxTokenRequest(token: token), timeout: APIClient.slowTimeout)
+    }
+
+    func setInstaboxSettings(_ req: InstaboxSettingsRequest) async throws -> InstaboxStatus {
+        try await send(InstaboxStatus.self, "PUT", "instabox/settings", body: req, timeout: APIClient.slowTimeout)
+    }
+
     // MARK: Agent tools (MCP servers and skills for orchestrators, docs/API.md "Agent tools"). Names only, never values.
 
     /// `GET /capabilities[?refresh=1]`: what every harness is configured with on the server's machine.

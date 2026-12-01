@@ -1218,12 +1218,36 @@ SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane sta
 - **Close.** `POST /sessions/:id/close` and `close_session` check the box for uncommitted or unpushed work over exec and
   refuse (`closed: false` with the reason) unless `discard: true`; then the box is deleted and the tab closed. A box that
   can't be read is never treated as safe. Reopening a closed cloud Session is not supported.
+- **Default runner.** With Settings → Instabox on (below), `spawn_session` without `runner` and `start_project` use a box.
 - **Caps.** `SHEPHRD_CLOUD_MAX` (4 boxes alive at once) and `SHEPHRD_CLOUD_DAILY_USD` (5) refuse `spawn_session` with a
-  reason (the agent then runs it locally), and `spawn_worker` / `start_project` from a box the same way; at 80% of the daily cap the spawn result carries a `warning`.
+  reason (leased Macs on the account don't count; Settings → Instabox overrides both) (the agent then runs it locally), and `spawn_worker` / `start_project` from a box the same way; at 80% of the daily cap the spawn result carries a `warning`.
 - **Config.** `SHEPHRD_CLOUD_SNAPSHOT` (from `npm run cloud:snapshot -w @shephrd/server -- <owner/repo>`),
   `SHEPHRD_CLOUD_TEMPLATE` (`agent-browser` when no snapshot), `SHEPHRD_CLOUD_VCPUS` / `_MEM_MIB` (2 / 4096),
   `SHEPHRD_CLOUD_AUTO_SUSPEND_MIN` (10), `SHEPHRD_CLOUD_CLAUDE_SECRET` / `SHEPHRD_CLOUD_GH_SECRET` (Instabox Secret names,
   `CLAUDE_CODE_OAUTH_TOKEN` / `GH_TOKEN`). Token values are never passed by Shephrd.
+
+## Instabox
+
+Settings → Instabox: connect the account cloud Sessions run on, and send the orchestrator's Sessions there by default.
+Wire types: `packages/shared/src/instabox.ts`. Code: `server/src/cloud/{service,routes,prefs,default-runner}.ts`. Localhost
+and full-scope devices; not on the phone's allowlist. No route returns a token.
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/instabox` | `InstaboxStatus`: CLI, account, a pending sign-in, whether each Secret is set (on the right hosts), `ready`, the switch, the limits, boxes alive |
+| POST | `/instabox/login` | Starts `instabox login` (device code) and answers with `login {url, code}`; a running one is reused. Without the CLI it answers `installing: true` at once, installs it (npm, into `<dataDir>/tools/instabox`; the user's own `instabox` on PATH is always preferred) and starts the sign-in itself. Poll `GET` until `login`, then `account`, is set |
+| DELETE | `/instabox/login` | Cancels it (an install under way finishes but starts no sign-in) |
+| PUT | `/instabox/github` `{token}` | Checks a PAT with GitHub, saves it as the GitHub Secret (`GH_TOKEN`, hosts `github.com` and `api.github.com`) → `InstaboxTokenResponse`: `owners`, and `unreachable` (open Workspaces' repos it can't see) |
+| POST | `/instabox/github/cli` | The same with the server machine's `gh` sign-in: OAuth, every org the user is in (an org may still block it). 409 when `gh` is signed out |
+| PUT | `/instabox/claude` `{token}` | Saves a `claude setup-token` token as the Claude Secret (`CLAUDE_CODE_OAUTH_TOKEN`, host `api.anthropic.com`) |
+| PUT | `/instabox/settings` `{enabled?, maxBoxes?, dailyUsd?}` | The switch and limits, in `<dataDir>/instabox.json`. `enabled: true` needs `ready` (409); off always works |
+
+- **Tokens** go on stdin to `instabox secrets set`, never argv, and are not stored by Shephrd. A box sees a placeholder.
+- **Routing** (`chooseRunner`): an explicit `runner` wins; off → local; on → a box, except a named non-Claude harness, no
+  GitHub origin, or no commits, which run locally with `runnerNote` saying why. A refused or failed box is an error, never
+  a silent local run; signed out or without the CLI it tells the agent to ask the user to sign in (Settings → Instabox). Workers follow their Project. Tabs the user opens by hand stay local.
+- **Limits** saved here win over `SHEPHRD_CLOUD_MAX` / `SHEPHRD_CLOUD_DAILY_USD`. A free plan's one size and 30 min idle
+  pause are detected and used.
 
 ## Slack summary
 

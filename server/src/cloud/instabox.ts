@@ -8,30 +8,84 @@
  * items out. The lease call's credential (an `INSTABOX_API_KEY`, else the CLI's own sign-in) is read at call time and
  * never logged. Error text is redacted before it leaves this file.
  */
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import fs from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { config } from '../config.ts';
 import type { Box, BoxProvider, BoxState, CreateBoxOptions, ExecResult } from './provider.ts';
 import { redact } from './secrets.ts';
 
-const BIN = process.env.SHEPHRD_INSTABOX_BIN || 'instabox';
+/** Where Shephrd installs the CLI when the machine has none: its own npm prefix, off the user's PATH. */
+const toolsDir = () => path.join(config.dataDir, 'tools', 'instabox');
+/** The native build the npm package carries for this machine (run directly, so nothing depends on `node` being on PATH). */
+export const bundledCli = (dir: string, platform: string = process.platform, arch: string = process.arch) =>
+  path.join(dir, 'node_modules', 'instabox', 'cli', `instabox-${platform}-${arch === 'x64' ? 'amd64' : arch}`);
+
+function runnable(file: string): boolean {
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** The CLI to run: `SHEPHRD_INSTABOX_BIN`, the user's own on PATH, then the one Shephrd installed; null when there is none. */
+export function findCli(searchPath: string = cliEnv().PATH, installed = bundledCli(toolsDir())): string | null {
+  if (process.env.SHEPHRD_INSTABOX_BIN) return process.env.SHEPHRD_INSTABOX_BIN;
+  for (const dir of searchPath.split(path.delimiter)) if (dir && runnable(path.join(dir, 'instabox'))) return path.join(dir, 'instabox');
+  return runnable(installed) ? installed : null;
+}
+
+export class CliMissingError extends Error {
+  constructor() {
+    super('The instabox CLI is not installed on this machine. Open Settings → Instabox and click Connect Instabox.');
+  }
+}
+
+/**
+ * Install the CLI from npm (its only source; npm checks the tarball's integrity) into Shephrd's data dir: no sudo, no
+ * shell-profile edits, no package scripts. Throws when npm is missing or the download fails.
+ */
+export async function installCli(): Promise<void> {
+  const dir = toolsDir();
+  fs.mkdirSync(dir, { recursive: true });
+  // npm sits beside the node this server runs on; launchd's PATH may name neither.
+  const env = { ...process.env, PATH: `${path.dirname(process.execPath)}:${cliEnv().PATH}` };
+  await promisify(execFile)('npm', ['install', '--prefix', dir, '--ignore-scripts', '--no-audit', '--no-fund', '--no-save', 'instabox@latest'], { cwd: dir, env, timeout: 5 * 60_000 });
+  const bin = bundledCli(dir);
+  if (fs.existsSync(bin)) fs.chmodSync(bin, 0o755);
+  if (!runnable(bin)) throw new Error(`the instabox package has no build for ${process.platform} ${process.arch}`);
+}
+
+function requireCli(): string {
+  const bin = findCli();
+  if (!bin) throw new CliMissingError();
+  return bin;
+}
+
 const API = process.env.INSTABOX_API_URL || 'https://api.instabox.sh';
 
-interface CliResult {
+export interface CliResult {
   code: number;
   stdout: string;
   stderr: string;
 }
 
+/** The CLI's environment: launchd's PATH lacks where npm and brew put it. */
+const cliEnv = () => ({ ...process.env, INSTABOX_NO_UPDATE_CHECK: '1', PATH: `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin:${path.join(os.homedir(), '.local/bin')}` });
+
+/** A CLI process the caller reads as it runs (`login` prints a code, then waits for the user). */
+export const spawnCli = (args: string[]) => spawn(requireCli(), args, { stdio: ['ignore', 'pipe', 'pipe'], env: cliEnv() });
+
 /** Run the CLI with argv (no shell) and optional stdin. Times out by killing it. */
 export function runCli(args: string[], opts: { stdin?: string; timeoutMs?: number } = {}): Promise<CliResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(BIN, args, {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, PATH: `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin:${path.join(os.homedir(), '.local/bin')}` },
-    });
+    const bin = requireCli();
+    const child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], env: cliEnv() });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
@@ -39,7 +93,7 @@ export function runCli(args: string[], opts: { stdin?: string; timeoutMs?: numbe
     const timer = setTimeout(() => child.kill('SIGTERM'), opts.timeoutMs ?? 120_000);
     child.on('error', (err) => {
       clearTimeout(timer);
-      reject(new Error(`couldn't run ${BIN}: ${err.message}`));
+      reject(new Error(`couldn't run ${bin}: ${err.message}`));
     });
     child.on('close', (code) => {
       clearTimeout(timer);
@@ -51,6 +105,7 @@ export function runCli(args: string[], opts: { stdin?: string; timeoutMs?: numbe
 
 async function cliJson<T>(args: string[], opts: { stdin?: string; timeoutMs?: number } = {}): Promise<T> {
   const r = await runCli([...args, '--json'], opts);
+  if (r.code === 3) throw new Error('Instabox is signed out on this machine. Ask the user to sign in: Settings → Instabox → Connect Instabox.');
   if (r.code !== 0) throw new Error(redact(`instabox ${args[0]} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 500)}`));
   try {
     return JSON.parse(r.stdout) as T;
@@ -168,11 +223,14 @@ export class InstaboxProvider implements BoxProvider {
     await cliJson(['rm', checkId(boxId), '--yes'], { timeoutMs: 120_000 });
   }
 
-  /** Today's spend isn't reported per day; `usage` gives the billing period's `cost.costUSD`. See `SpendTracker`. */
+  /**
+   * Today's spend isn't reported per day; `usage` gives the billing period's `cost.costUSD`. See `SpendTracker`.
+   * Leased Macs (`macosUSD`) are left out: Shephrd never makes one, and a single one ($12 a day) would hold the cap shut.
+   */
   async spentToday(): Promise<number | null> {
     return spend.today(async () => {
-      const u = await cliJson<{ cost?: { costUSD?: unknown } }>(['usage'], { timeoutMs: 30_000 });
-      return typeof u.cost?.costUSD === 'number' ? u.cost.costUSD : null;
+      const u = await cliJson<{ cost?: { costUSD?: unknown; macosUSD?: unknown } }>(['usage'], { timeoutMs: 30_000 });
+      return linuxCost(u.cost);
     });
   }
 
@@ -198,8 +256,14 @@ export class InstaboxProvider implements BoxProvider {
 
   attachArgv(boxId: string, command: string[]): string[] {
     // The gateway pins host keys by certificate authority and refuses agent/remote forwarding; say no to them anyway.
-    return [BIN, 'ssh', checkId(boxId), '--', '-t', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', ...command];
+    return [findCli() ?? 'instabox', 'ssh', checkId(boxId), '--', '-t', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', ...command];
   }
+}
+
+/** The billing period's cost without leased Macs, or null when the CLI gave none. */
+export function linuxCost(cost: { costUSD?: unknown; macosUSD?: unknown } | undefined): number | null {
+  if (typeof cost?.costUSD !== 'number') return null;
+  return Math.max(0, cost.costUSD - (typeof cost.macosUSD === 'number' ? cost.macosUSD : 0));
 }
 
 /**

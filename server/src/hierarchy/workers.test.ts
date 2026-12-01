@@ -89,3 +89,11 @@ test('start_project from a box starts a cloud Session; from a local pane, the lo
   assert.deepEqual(calls, ['cloud:Thing:Build the thing', 'local']);
   assert.throws(() => startProjectAs({ workspace: ws, orchestrator: cloudProject }, 'codex', 'x', undefined, starters), /Claude Code only/);
 });
+
+test('start_project from a local pane goes to a box when Instabox is on for Sessions', async () => {
+  const calls: string[] = [];
+  const starters = { local: async () => void calls.push('local'), cloud: async () => void calls.push('cloud') };
+  await startProjectAs({ workspace: ws, orchestrator: localProject }, undefined, 'Build it', undefined, starters, true);
+  await startProjectAs({ workspace: ws, orchestrator: localProject }, undefined, 'Build it', undefined, starters, false);
+  assert.deepEqual(calls, ['cloud', 'local']);
+});

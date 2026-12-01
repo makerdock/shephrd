@@ -8,7 +8,7 @@ import { ScopeError, canRead, describeScope, findInScope, resolveCaller, type Ca
 import { startProject, startProjectAs } from '../hierarchy/projects.ts';
 import { assertCanSpawnWorker, readWorkerArgs, spawnWorker } from '../hierarchy/workers.ts';
 import { CloudError } from '../cloud/lifecycle.ts';
-import { spawnSession } from '../workspace-agent/sessions.ts';
+import { resolveRunner, spawnSession } from '../workspace-agent/sessions.ts';
 import { loadGuard } from '../system/live.ts';
 import { AlignmentError } from '../store/alignments.ts';
 import { MeetingError, createMeeting, readMeeting } from '../store/meetings.ts';
@@ -100,6 +100,8 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       if (kind !== undefined && !TAB_AGENT_KINDS.includes(kind)) throw new PlanError(`kind must be one of ${TAB_AGENT_KINDS.join(', ')}`);
       const name = typeof label === 'string' ? label : undefined;
       // A caller in a cloud box starts a cloud Session (startProjectAs): no Mac load to admit, the cloud caps refuse instead.
+      // Settings → Instabox on: a Project is a cloud Session wherever its Workspace agent runs.
+      const preferCloud = (await resolveRunner(c.workspace, { harness: kind as TabAgentKind | undefined })).runner === 'cloud';
       const out = await startProjectAs(c, kind as TabAgentKind | undefined, prompt.trim(), name, {
         cloud: (ws, p) => spawnSession(ws, { ...p, kind: 'feature', runner: 'cloud' }),
         // Queued while the Mac is overloaded (system/load-guard.ts): `{queued: true, …}`, and a note in your pane once it starts.
@@ -109,7 +111,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
               void promptAgent(c.paneId, systemTurn('shephrd', err ? `The queued Project could not start once load dropped: ${err.message}` : `The queued Project started now that load dropped: ${JSON.stringify(r)}`)).catch(() => {}),
             )
             .then((o) => (o.queued ? o : o.result)),
-      });
+      }, preferCloud);
       res.json(out);
     } catch (err) {
       if (err instanceof CloudError) return void res.status(err.status).json({ error: err.message });

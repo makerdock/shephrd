@@ -42,10 +42,11 @@ export interface ProjectStarters {
 /**
  * `start_project` for a caller `scope.ts` already allowed: when the caller itself runs in a cloud box (its Orchestrator
  * is a cloud Session), the new Project is a cloud Session too, so work started from a box stays off this Mac. Otherwise
- * the usual local tab. A cloud Session runs Claude Code only.
+ * the usual local tab, unless `preferCloud` (Settings → Instabox is on and this repo can run in a box). A cloud Session
+ * runs Claude Code only.
  */
-export function startProjectAs(caller: { workspace: Workspace; orchestrator: { session?: { cloud?: unknown } | null } }, kind: TabAgentKind | undefined, prompt: string, label: string | undefined, starters: ProjectStarters): Promise<unknown> {
-  if (!caller.orchestrator.session?.cloud) return starters.local(caller.workspace, kind ?? readHarnessSettings().orchestrator, prompt, label);
+export function startProjectAs(caller: { workspace: Workspace; orchestrator: { session?: { cloud?: unknown } | null } }, kind: TabAgentKind | undefined, prompt: string, label: string | undefined, starters: ProjectStarters, preferCloud = false): Promise<unknown> {
+  if (!caller.orchestrator.session?.cloud && !preferCloud) return starters.local(caller.workspace, kind ?? readHarnessSettings().orchestrator, prompt, label);
   // A cloud Session runs Claude Code only; an omitted `kind` is not a choice, the configured default never reaches here.
   if (kind !== undefined && kind !== 'claude') throw new Error('A Project started from a cloud box is a cloud Session, which runs Claude Code only; drop `kind`.');
   const title = label?.trim() || tabLabelFrom(prompt);

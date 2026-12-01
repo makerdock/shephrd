@@ -6,7 +6,7 @@ import { compactArtifact, listArtifacts } from '../artifacts/store.ts';
 import type { Fleet } from '../fleet.ts';
 import { createMeeting, readMeeting } from '../store/meetings.ts';
 import { getRequest, recallAsync, remember, saveRequest } from './ledger.ts';
-import { closeSession, readAgentText, sendToSession, spawnSession } from './sessions.ts';
+import { closeSession, readAgentText, sendToSession, resolveRunner, spawnSession } from './sessions.ts';
 import { reopenSession } from './archive.ts';
 import { mergePr } from './attention.ts';
 import { planPrInScope, workspaceRepos } from './scope.ts';
@@ -162,16 +162,17 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
             runner: z
               .enum(['local', 'cloud'])
               .optional()
-              .describe('Where it runs. `local` (default): a git worktree on this Mac. `cloud`: its own Instabox sandbox box (Claude Code only; the repo needs a GitHub origin), shown as a ☁︎ tab; it delivers through a pushed branch and PR. Refused past the cloud caps (4 boxes, daily spend); then run it locally.'),
+              .describe('Where it runs. Leave it out: Shephrd picks, an Instabox box when the user turned that on (Settings → Instabox), else this Mac (`runnerNote` in the result says why when a box was on but not used). Pass `local` only when the user asked for it, the work needs this Mac itself (Xcode, simulators, local files), or a box was refused. `local`: a git worktree on this Mac. `cloud`: its own Instabox sandbox box (Claude Code only; the repo needs a GitHub origin), shown as a ☁︎ tab; it delivers through a pushed branch and PR. Refused past the cloud caps (boxes at once, daily spend); then run it locally.'),
           },
           async (a) => {
             // A cloud box doesn't load this Mac. A local one waits in the load guard's queue while the Mac is overloaded
             // (system/load-guard.ts): `{queued: true, …}` now, and a [report] here once it has started.
-            if (a.runner === 'cloud') return text(JSON.stringify(await spawnSession(ctx.ws(), a)));
+            const { runner, note } = await resolveRunner(ctx.ws(), a);
+            if (runner === 'cloud') return text(JSON.stringify(await spawnSession(ctx.ws(), { ...a, runner })));
             const out = await loadGuard.admit({ kind: 'session', label: a.title, workspaceId: ctx.workspaceId }, () => spawnSession(ctx.ws(), a), (s, err) =>
               ctx.report(err ? `Queued Session "${a.title}" could not start once load dropped: ${err.message}` : `Queued Session "${a.title}" started now that load dropped: ${JSON.stringify(s)}`),
             );
-            return text(JSON.stringify(out.queued ? out : out.result));
+            return text(JSON.stringify({ ...(out.queued ? out : out.result), ...(note ? { runnerNote: note } : {}) }));
           },
         ),
         def(

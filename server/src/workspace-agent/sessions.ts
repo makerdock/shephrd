@@ -26,6 +26,8 @@ import { firstMessageArgs, launchArgs, rolePreamble, setupWarning, trustWorktree
 import { armSession } from './liveness.ts';
 import { CLOUD_FOOTER, closeCloud, cloudActed, spawnCloud } from '../cloud/session.ts';
 import { originDefault, originRepo } from '../cloud/repo.ts';
+import { type RunnerChoice, chooseRunner } from '../cloud/default-runner.ts';
+import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { systemTurn } from '../transcripts/notice.ts';
 
 /**
@@ -269,6 +271,17 @@ export interface Spawned {
   box?: string;
   /** A cost note from the cloud caps (spend near the daily cap). */
   warning?: string | null;
+}
+
+/**
+ * Where an orchestrator's Session runs (`cloud/default-runner.ts`): the runner it asked for, else a box when Settings →
+ * Instabox is on and this repo can run in one, else here, with the reason.
+ */
+export async function resolveRunner(ws: Workspace, opts: { runner?: SessionRunner; harness?: TabAgentKind }): Promise<RunnerChoice> {
+  const { enabled } = readInstaboxPrefs();
+  if (opts.runner || !enabled) return chooseRunner({ ...opts, enabled, repo: null, committed: false });
+  const root = ws.root ?? '';
+  return chooseRunner({ ...opts, enabled, repo: await originRepo(root), committed: !!root && (await hasCommits(root)) });
 }
 
 /** Whether the repo has a commit to branch from. */
