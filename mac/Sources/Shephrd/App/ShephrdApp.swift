@@ -22,6 +22,7 @@ import SwiftUI
 /// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
 /// `--render-instabox <dir> [--live]` renders Settings → Instabox in each state (fixtures, or the live server's), then exits.
 /// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
+/// `--render-add-workspace-github <dir>` renders its GitHub tab from fixtures (no server), then exits.
 /// `--render-server-switcher <dir> [--pair <shephrd://pair link>]` pairs a scratch connection store with a remote server (or
 /// uses fixtures without `--pair`) and renders the switcher, its menu rows, Phone access and Add Workspace on it, then exits.
 /// `--render-rich <dir>` renders the rich agent UI fixtures (`RichDemo`) off screen to PNGs, then exits.
@@ -103,6 +104,7 @@ struct ShephrdApp: App {
         }
         if let i = args.firstIndex(of: "--render-instabox"), i + 1 < args.count { InstaboxSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-add-workspace-github"), i + 1 < args.count { AddWorkspaceGitHubSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-clone-workspace"), i + 3 < args.count {
             CloneWorkspaceSnapshot.renderAndExit(to: args[i + 1], repoUrl: args[i + 2], parentDir: args[i + 3])

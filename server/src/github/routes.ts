@@ -1,0 +1,140 @@
+import express, { type Response } from 'express';
+import type { GithubOwners, GithubRepo, GithubRepoPage, GithubRepoWorkspace } from '@shephrd/shared';
+import type { Fleet } from '../fleet.ts';
+import { projectsDirSetting, resolveProjectsDir } from '../ideas/graduate.ts';
+import { which } from '../pa/acpx.ts';
+import { RootError } from '../workspaces/open.ts';
+import { Clones, originOf, type CloneDeps } from './clone.ts';
+import { Gh, GithubError, matches } from './gh.ts';
+
+/**
+ * `/api/github/*` (docs/API.md "GitHub"): owners, repos and "add from GitHub". Mounted by `http/routes.ts`, so it sits
+ * behind `guard.ts` like every other route; it is not on the LAN allowlist (lan/app.ts). Signing in is not here.
+ */
+
+/** What the routes need from the Fleet: the Workspaces open now, the reopenable ones, and opening one. */
+export interface GithubHost {
+  open: () => { id: string; root: string | null }[];
+  known: () => { root: string }[];
+  /** Opens a Workspace on `root` (or finds the one open there) → its id. */
+  openWorkspace: (root: string) => Promise<string>;
+  /** The code folder's real path (made when missing). */
+  codeDir: () => string;
+  /** The code folder as configured, without making it (what `GET /github/owners` shows). */
+  codeDirSetting: () => string;
+}
+
+/** The Fleet as the routes use it. */
+export function fleetHost(fleet: Fleet): GithubHost {
+  return {
+    open: () => fleet.state.workspaces.map((ws) => ({ id: ws.id, root: ws.root })),
+    known: () => fleet.knownWorkspaces(),
+    openWorkspace: async (root) => {
+      try {
+        return (await fleet.openWorkspace(root)).workspaceId;
+      } catch (err) {
+        // Already open: the Workspace there is the answer.
+        if (err instanceof RootError && err.status === 409 && err.workspaceId) return err.workspaceId;
+        throw err;
+      }
+    },
+    codeDir: () => resolveProjectsDir(projectsDirSetting()),
+    codeDirSetting: () => projectsDirSetting(),
+  };
+}
+
+export interface GithubServices {
+  gh?: Gh;
+  /** `owner/repo` (lower case) of a root's GitHub origin. */
+  remote?: (root: string) => Promise<string | null>;
+  cloneDeps?: Partial<CloneDeps>;
+}
+
+const PER_PAGE = 30;
+/** How long a root's origin is remembered, so paging and typing in the search don't run git per root each time. */
+const ORIGIN_MS = 60_000;
+
+function fail(res: Response, err: unknown) {
+  if (err instanceof GithubError) return void res.status(err.status).json({ error: err.message });
+  console.error('[github]', (err as Error)?.message);
+  res.status(500).json({ error: 'Something went wrong talking to GitHub. Try again in a moment.' });
+}
+
+export function githubRouter(host: GithubHost, services: GithubServices = {}) {
+  const r = express.Router();
+  const gh = services.gh ?? new Gh();
+  const origins = new Map<string, { at: number; repo: string | null }>();
+  const remote = services.remote ?? originOf;
+  const clones = new Clones({
+    codeDir: host.codeDir,
+    open: host.openWorkspace,
+    url: (fullName) => gh.cloneUrl(fullName),
+    gh: () => which('gh'),
+    log: (l) => console.log(l),
+    onSettled: (job) => {
+      if (job.state === 'done') origins.delete(job.dest);
+    },
+    ...services.cloneDeps,
+  });
+
+  async function origin(root: string): Promise<string | null> {
+    const hit = origins.get(root);
+    if (hit && Date.now() - hit.at < ORIGIN_MS) return hit.repo;
+    const repo = await remote(root).catch(() => null);
+    origins.set(root, { at: Date.now(), repo });
+    return repo;
+  }
+
+  /** `owner/repo` → its Workspace here, from the open and reopenable roots' origins. */
+  async function workspacesByRepo(): Promise<Map<string, GithubRepoWorkspace>> {
+    const out = new Map<string, GithubRepoWorkspace>();
+    const known = await Promise.all(host.known().map(async (k) => ({ ...k, repo: await origin(k.root) })));
+    for (const k of known) if (k.repo) out.set(k.repo, { state: 'known', workspaceId: null, root: k.root });
+    // Open ones win over reopenable ones for the same repo.
+    const open = await Promise.all(host.open().map(async (ws) => ({ ...ws, repo: ws.root ? await origin(ws.root) : null })));
+    for (const ws of open) if (ws.root && ws.repo) out.set(ws.repo, { state: 'open', workspaceId: ws.id, root: ws.root });
+    return out;
+  }
+
+  r.get('/github/owners', async (_req, res) => {
+    try {
+      const body: GithubOwners = { ...(await gh.owners()), codeDir: host.codeDirSetting() };
+      res.json(body);
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.get('/github/owners/:owner/repos', async (req, res) => {
+    try {
+      const owner = String(req.params.owner);
+      const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
+      const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+      const perPage = Math.min(100, Math.max(1, Math.floor(Number(req.query.perPage) || PER_PAGE)));
+      const all = await gh.repos(owner);
+      const hits = all.repos.filter((repo) => matches(repo, query));
+      const byRepo = await workspacesByRepo();
+      const repos: GithubRepo[] = hits.slice((page - 1) * perPage, page * perPage).map((repo) => ({ ...repo, workspace: byRepo.get(repo.fullName.toLowerCase()) ?? null }));
+      const body: GithubRepoPage = { owner, query, page, perPage, total: hits.length, hasMore: page * perPage < hits.length, truncated: all.truncated, repos };
+      res.json(body);
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.post('/github/clone', (req, res) => {
+    try {
+      res.status(202).json(clones.start(req.body?.fullName));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.get('/github/clone/:id', (req, res) => {
+    const job = clones.get(String(req.params.id));
+    if (!job) return void res.status(404).json({ error: 'That clone isn’t running any more.' });
+    res.json(job);
+  });
+
+  return r;
+}

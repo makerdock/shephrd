@@ -242,6 +242,12 @@ blocked/done card's, or the first in-repo PR among a chat decision's or answer's
 (set with a `pr`: null when `actions` has `merge`, else "draft" | "conflicts" | "checks failing" | "merged" | "closed",
 shown as a muted chip). Swift mirror: `AttentionItem.mergeBlocker`, plus `canMerge` and `prLabel` ("#12").
 
+## github.ts
+
+Add a Workspace from GitHub (`/api/github/*`, docs/API.md "GitHub"): `GithubOwnerAccess`, `GithubOwner`, `GithubOwners`
+(`status` signed-in | signed-out | no-gh), `GithubRepoWorkspace`, `GithubRepo`, `GithubRepoPage`, `GithubCloneRequest`,
+`GithubCloneJob` (cloning | opening | done | failed). Swift mirrors in `mac/Sources/Shephrd/Models/Wire.swift`.
+
 ## artifacts.ts
 
 HTML artifacts (docs/API.md "Artifacts"), re-exported from `index.ts`: `Artifact` (`id` `art-` + 12 hex, `workspaceId`,

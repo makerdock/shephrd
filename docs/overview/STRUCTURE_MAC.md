@@ -420,3 +420,14 @@ both exclusive request constructors. The original folder request is unchanged. D
 runner: it uses the same flow as the sheet, creates a real checkout/Workspace, waits for the existing hook to start its
 agent, and captures URL entry, Cloning, Opening and the selected Workspace agent tab in never-shown hosting windows.
 Set `SHEPHRD_URL` to the server under test; its preferences and connection vault are isolated from the user's app.
+
+## Add a Workspace from GitHub
+
+`AddWorkspaceSheet` has a **Folder or URL | GitHub** switch; Folder or URL is the flow above, unchanged.
+- `Views/Sheets/AddWorkspaceGitHub.swift`: owner chips (you, then your orgs; one that blocks access shows a lock and, when
+  picked, "Needs access" with its hint), a debounced search, the repo list with "Show more", Add or Open. Add posts
+  `/github/clone` and polls the job every 400 ms; a repo that had a Workspace reopens through `WorkspaceOpenFlow`. Closing
+  the sheet leaves the clone running on the server. Not signed in (or no `gh`) is one plain line: sign-in isn't here.
+- `AddWorkspaceGitHubParts.swift`: `GithubOwnerChip`, `GithubRepoRow`, `RepoBadge`, `CloneBar`, `GithubAvatar`.
+- `AddWorkspaceGitHubSnapshot.swift`: `GithubFixtures` (also the demo's data) and `--render-add-workspace-github <dir>`
+  (fixtures only, no server). Screens in `docs/screens/add-workspace-github/`. Tests: `GithubDecodingTests.swift`.

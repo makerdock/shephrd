@@ -452,6 +452,26 @@ struct APIClient: Sendable {
                        body: OpenWorkspaceRequest(repoUrl: repoUrl, parentDir: parentDir), timeout: 360)
     }
 
+    // MARK: Add a Workspace from GitHub (docs/API.md "GitHub"). Errors carry the server's plain-English `{error}`.
+
+    /// `GET /github/owners`: the user and their orgs through the server's `gh` login, or why there are none.
+    func githubOwners() async throws -> GithubOwners { try await send(GithubOwners.self, "GET", "github/owners", timeout: APIClient.slowTimeout) }
+
+    /// `GET /github/owners/:owner/repos`: one page of the owner's repos, most recently pushed first, filtered by `query`.
+    func githubRepos(owner: String, query: String, page: Int = 1, perPage: Int = 30) async throws -> GithubRepoPage {
+        var q = [URLQueryItem(name: "page", value: String(page)), URLQueryItem(name: "perPage", value: String(perPage))]
+        if !query.isEmpty { q.append(URLQueryItem(name: "q", value: query)) }
+        let owner = owner.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? owner
+        return try await send(GithubRepoPage.self, "GET", "github/owners/\(owner)/repos", query: q, timeout: APIClient.slowTimeout)
+    }
+
+    /// `POST /github/clone`: starts cloning `fullName` into the code folder and opening it (poll `githubCloneJob`).
+    func githubClone(fullName: String) async throws -> GithubCloneJob {
+        try await send(GithubCloneJob.self, "POST", "github/clone", body: GithubCloneRequest(fullName: fullName))
+    }
+
+    func githubCloneJob(id: String) async throws -> GithubCloneJob { try await send(GithubCloneJob.self, "GET", "github/clone/\(id)") }
+
     // MARK: Calls (a voice call with a Workspace's agent, docs/API.md "Calls"). Errors are `APIError.http` whose body is
     // a `CallError` (`no-key` 503, `provider-error` 502, `not-found` 404); `CallController.startErrorMessage` reads it.
 

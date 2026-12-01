@@ -66,13 +66,48 @@ export function checkCloneParent(input: unknown, home = os.homedir()): string {
 
 const runGit = promisify(execFile);
 
+/** Runs git; `onStderr` sees its progress as it is written. Rejects with execFile's error (its `stderr` included). */
+export type GitRunner = (args: string[], options: ExecFileOptions, onStderr?: (text: string) => void) => Promise<unknown>;
+
+const defaultGit: GitRunner = (args, options, onStderr) => {
+  const running = runGit('git', args, options);
+  if (onStderr) running.child.stderr?.on('data', (chunk) => onStderr(String(chunk)));
+  return running;
+};
+
+/** What the GitHub picker (github/clone.ts) adds to a clone. Every part is optional; without them nothing changes. */
+export interface CloneOptions {
+  /** The new folder's name in the parent (default: the repository's). */
+  folder?: string;
+  /** Absolute path of `gh`: it answers git's credential request for https://github.com, and for no other host. */
+  gh?: string;
+  /** git's `--progress` output as it is written. */
+  onProgress?: (text: string) => void;
+  /** Why the clone failed, in plain English, from git's stderr. Default: the generic message. */
+  explain?: (stderr: string) => string;
+  /** Default five minutes. */
+  timeoutMs?: number;
+}
+
+/**
+ * `-c` flags that let git ask `gh` for the GitHub login. The clone's git reads no user or system config, so it never sees
+ * the helper `gh auth setup-git` installs. Only github.com over HTTPS gets one, and the token goes from `gh` to git over
+ * a pipe: never in argv, the URL, the environment or the new checkout's config.
+ */
+export function ghCredentialArgs(gh: string): string[] {
+  if (!path.isAbsolute(gh)) throw new RootError(500, 'The GitHub CLI path must be absolute.');
+  return ['-c', 'credential.helper=', '-c', `credential.https://github.com.helper=!'${gh.replaceAll("'", `'\\''`)}' auth git-credential`];
+}
+
 /** Clone untrusted data without templates, hooks, submodules, config-provided filters or remote helpers. */
 export async function cloneRepo(repoUrl: unknown, parentDir: unknown, home = os.homedir(),
-  run: (args: string[], options: ExecFileOptions) => Promise<unknown> = (args, options) => runGit('git', args, options),
+  run: GitRunner = defaultGit, opts: CloneOptions = {},
 ): Promise<string> {
   const { url, name } = checkRepoUrl(repoUrl);
   const parent = checkCloneParent(parentDir, home);
-  const root = path.join(parent, name);
+  const folder = opts.folder ?? name;
+  if (!/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(folder)) throw new RootError(400, 'That is not a usable folder name.');
+  const root = path.join(parent, folder);
   try {
     // Atomic reservation: even an empty directory or dangling symlink is a conflict; concurrent clones cannot share it.
     fs.mkdirSync(root);
@@ -87,17 +122,23 @@ export async function cloneRepo(repoUrl: unknown, parentDir: unknown, home = os.
       '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.allow=never',
       '-c', 'protocol.https.allow=always', '-c', 'protocol.ssh.allow=always',
       '-c', 'http.followRedirects=false',
-      'clone', '--template=', '--no-recurse-submodules', '--', url, root,
+      ...(opts.gh ? ghCredentialArgs(opts.gh) : []),
+      'clone', ...(opts.onProgress ? ['--progress'] : []), '--template=', '--no-recurse-submodules', '--', url, root,
     ], {
-      cwd: parent, timeout: 300_000, maxBuffer: 1024 * 1024,
+      // A long clone's progress output can pass 1 MB, and execFile kills git at maxBuffer.
+      cwd: parent, timeout: opts.timeoutMs ?? 300_000, maxBuffer: (opts.onProgress ? 16 : 1) * 1024 * 1024,
       env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0',
         GIT_SSH_COMMAND: 'ssh -oBatchMode=yes -oStrictHostKeyChecking=yes' },
-    });
+    }, opts.onProgress);
     return checkRoot(root, { home, open: [] });
-  } catch {
+  } catch (error) {
     // Remove only the directory we reserved. Never delete a pre-existing or replaced destination.
     const current = fs.lstatSync(root, { throwIfNoEntry: false });
     if (current?.dev === created.dev && current?.ino === created.ino) fs.rmSync(root, { recursive: true, force: true });
+    if (opts.explain) {
+      const failed = error as { stderr?: unknown; killed?: boolean; message?: string };
+      throw new RootError(502, opts.explain(failed.killed ? 'timed out' : String(failed.stderr || failed.message || '')));
+    }
     throw new RootError(502, 'Could not clone the repository. Check the URL, network and SSH access, then try again.');
   }
 }

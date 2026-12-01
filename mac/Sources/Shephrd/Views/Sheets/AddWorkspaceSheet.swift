@@ -6,24 +6,34 @@ import SwiftUI
 /// (server/src/workspaces/open.ts) and says why when it refuses. The phone's "+" tile uses the same two routes.
 /// On a remote server the repos are on that box, so there is no file panel: type a path there (`~` is its home), or
 /// reopen one from its known list.
+/// The GitHub tab (`AddWorkspaceGitHub`) picks a repo from the server's `gh` login, clones it and opens it (`/github/*`).
 struct AddWorkspaceSheet: View {
+    enum Source: String, CaseIterable, Identifiable {
+        case local, github
+        var id: String { rawValue }
+    }
+
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var known: KnownWorkspaces?
     @State private var flow: WorkspaceOpenFlow
+    @State private var source: Source
+    /// Off-screen renders of the GitHub tab pass its state in (`--render-add-workspace-github`).
+    private let github: AddWorkspaceGitHub?
     /// The active server's client (the sheet works on whichever server the switcher has selected).
     private var api: APIClient { store.api }
     /// Off-screen renders pass the list in (`--render-add-workspace`), since `.task` doesn't run there.
     private let snapshot: Bool
 
-    init(initial: KnownWorkspaces? = nil, flow: WorkspaceOpenFlow? = nil) {
+    init(initial: KnownWorkspaces? = nil, flow: WorkspaceOpenFlow? = nil, source: Source = .local, github: AddWorkspaceGitHub? = nil) {
         _known = State(initialValue: initial)
         _flow = State(initialValue: flow ?? WorkspaceOpenFlow())
+        _source = State(initialValue: source)
+        self.github = github
         snapshot = initial != nil
     }
 
     var body: some View {
-        @Bindable var flow = flow
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Reopen or add a Workspace").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
@@ -32,56 +42,16 @@ struct AddWorkspaceSheet: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Reopen").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-                if let known {
-                    if known.known.isEmpty {
-                        Text("Nothing to reopen: every repo that had a Workspace is open.").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
-                    }
-                    ForEach(known.known.prefix(12)) { k in
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(k.name).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
-                                Text(Self.tilde(k.root, home: known.home)).font(Theme.mono(11)).foregroundStyle(Theme.textFaint).lineLimit(1)
-                            }
-                            Spacer()
-                            Button(flow.busy == k.root ? "Opening…" : "Reopen") { open(k.root) }.disabled(flow.busy != nil)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                } else {
-                    ProgressView().controlSize(.small)
-                }
+            Picker("Source", selection: $source) {
+                Text("Folder or URL").tag(Source.local)
+                Text("GitHub").tag(Source.github)
             }
+            .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(flow.busy != nil)
 
-            Rectangle().fill(Theme.line).frame(height: 1)
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Add a repo").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-                HStack {
-                    TextField("Folder path or git URL", text: $flow.input).textFieldStyle(.roundedBorder).onSubmit { open(flow.input) }
-                        .disabled(flow.busy != nil)
-                    // A file panel only browses this Mac's disk.
-                    if !store.isRemote && !WorkspaceOpenFlow.isRepoURL(flow.input) {
-                        Button("Choose…") { choose(parent: false) }.disabled(flow.busy != nil)
-                    }
-                    Button(WorkspaceOpenFlow.isRepoURL(flow.input) ? "Clone & Open" : "Open") { open(flow.input) }
-                        .disabled(flow.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || flow.busy != nil ||
-                                  (WorkspaceOpenFlow.isRepoURL(flow.input) && flow.parentDir.isEmpty))
-                }
-                if WorkspaceOpenFlow.isRepoURL(flow.input) {
-                    Text("Clone into").font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong)
-                    HStack {
-                        TextField("Absolute parent folder", text: $flow.parentDir).textFieldStyle(.roundedBorder)
-                            .disabled(flow.busy != nil)
-                        if !store.isRemote { Button("Choose…") { choose(parent: true) }.disabled(flow.busy != nil) }
-                    }
-                }
-                Text(store.isRemote
-                     ? "Open a repo on \(store.serverName), or clone an HTTPS or SSH URL into a new folder inside its home."
-                     : "Open a local repo, or clone an HTTPS or SSH URL into a new folder inside your home.")
-                    .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
-                    .fixedSize(horizontal: false, vertical: true)
+            if source == .github {
+                github ?? AddWorkspaceGitHub(home: known?.home, flow: flow)
+            } else {
+                localSource
             }
 
             if let phase = flow.phase {
@@ -103,15 +73,74 @@ struct AddWorkspaceSheet: View {
             }
         }
         .padding(24)
-        .frame(width: 520)
+        .frame(width: source == .github ? 580 : 520)
         .background(Theme.canvas)
         .interactiveDismissDisabled(flow.busy != nil)
+        // One tab's error is not the other's.
+        .onChange(of: source) { flow.error = nil }
         .task {
             guard !snapshot else { return }
             do {
                 known = try await api.knownWorkspaces()
                 if let known { flow.setDefaultParent(home: known.home, remote: store.isRemote) }
             } catch { flow.error = Self.message(error) }
+        }
+    }
+
+    /// Reopen a known repo, or add one by folder path or git URL.
+    @ViewBuilder
+    private var localSource: some View {
+        @Bindable var flow = flow
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Reopen").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+            if let known {
+                if known.known.isEmpty {
+                    Text("Nothing to reopen: every repo that had a Workspace is open.").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                }
+                ForEach(known.known.prefix(12)) { k in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(k.name).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
+                            Text(Self.tilde(k.root, home: known.home)).font(Theme.mono(11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                        }
+                        Spacer()
+                        Button(flow.busy == k.root ? "Opening…" : "Reopen") { open(k.root) }.disabled(flow.busy != nil)
+                    }
+                    .padding(.vertical, 4)
+                }
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+
+        Rectangle().fill(Theme.line).frame(height: 1)
+
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Add a repo").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+            HStack {
+                TextField("Folder path or git URL", text: $flow.input).textFieldStyle(.roundedBorder).onSubmit { open(flow.input) }
+                    .disabled(flow.busy != nil)
+                // A file panel only browses this Mac's disk.
+                if !store.isRemote && !WorkspaceOpenFlow.isRepoURL(flow.input) {
+                    Button("Choose…") { choose(parent: false) }.disabled(flow.busy != nil)
+                }
+                Button(WorkspaceOpenFlow.isRepoURL(flow.input) ? "Clone & Open" : "Open") { open(flow.input) }
+                    .disabled(flow.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || flow.busy != nil ||
+                              (WorkspaceOpenFlow.isRepoURL(flow.input) && flow.parentDir.isEmpty))
+            }
+            if WorkspaceOpenFlow.isRepoURL(flow.input) {
+                Text("Clone into").font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong)
+                HStack {
+                    TextField("Absolute parent folder", text: $flow.parentDir).textFieldStyle(.roundedBorder)
+                        .disabled(flow.busy != nil)
+                    if !store.isRemote { Button("Choose…") { choose(parent: true) }.disabled(flow.busy != nil) }
+                }
+            }
+            Text(store.isRemote
+                 ? "Open a repo on \(store.serverName), or clone an HTTPS or SSH URL into a new folder inside its home."
+                 : "Open a local repo, or clone an HTTPS or SSH URL into a new folder inside your home.")
+                .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
