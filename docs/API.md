@@ -236,7 +236,7 @@ apps edit it in the Mac's Settings → General and the phone's "All projects" (b
 |---|---|---|
 | GET | `/workspaces/:id/agent` | `{agent: WorkspaceAgentState, paneId: "agent:<id>", content: ChannelContent}`. `content` pages like `/agents/:paneId/content` (`?limit=&before=`, `content.page`); acks are worked out on the whole thread, then paged. |
 | POST | `/workspaces/:id/agent/messages` `{text, attachments?}` | Sends your message (starts the agent on first use). `attachments` (`WorkspaceAgentMessageRequest`, at most 5) are `UploadedImage.path`s from this Workspace's uploads (below); the agent gets the text, a blank line, then each absolute path on its own line, which Claude Code reads and the chats draw inline. Any other path → 400. `text` may be empty when there are attachments. Live: SSE `workspace-agent` and `messages` for pane `agent:<id>`. A message that answers one of the agent's decision cards (a quick reply `Re: … (approval ask:<id>) — <choice>`, or exactly one choice typed out) also resolves that card (see "Chat cards"). |
-| POST | `/workspaces/:id/uploads` | An image for a message (see "Chat attachments"). Raw body, `Content-Type` `image/png`, `image/jpeg`, `image/heic` or `image/webp` → `UploadedImage` `{id, path, url, contentType, bytes, width, height}`. Also on the LAN. |
+| POST | `/workspaces/:id/uploads` | An image, or a large text paste, for a message (see "Chat attachments"). Raw body, `Content-Type` `image/png`, `image/jpeg`, `image/heic`, `image/webp` or `text/plain` → `UploadedImage` `{id, path, url, contentType, bytes, width, height}`. Also on the LAN. |
 | POST | `/workspaces/:id/agent/approval` `{approvalId, key}` | Answers `agent.approval`. 409 when no longer open. |
 | POST | `/workspaces/:id/agent/interrupt` | Stops the current turn. |
 | GET | `/orchestrator/model` | `OrchestratorModelStatus`: which Anthropic Messages-compatible endpoint and model every Workspace agent runs on (see "Orchestrator model" below), plus `tokenSource` and `envOverrides` — never the token itself. |
@@ -910,11 +910,12 @@ expected) and decides what done means (`server/src/workspace-agent/outcomes.ts`)
 
 ### Chat attachments
 
-`POST /workspaces/:id/uploads` (`server/src/uploads/uploads.ts`) takes one image as the raw request body. The iPhone
+`POST /workspaces/:id/uploads` (`server/src/uploads/uploads.ts`) takes one image, or one text paste, as the raw request body. The iPhone
 composer uses it, and so does a drop on the Mac composer. It is on the LAN allowlist as a write, so it is narrow:
 
 - **Type:** the `Content-Type` must be `image/png`, `image/jpeg` (`image/jpg`), `image/heic` (`image/heif`) or
-  `image/webp`, and the bytes must have that type's magic number. Anything else → 415.
+  `image/webp`, and the bytes must have that type's magic number; or `text/plain`, whose bytes must be valid UTF-8 (a `charset` other than UTF-8 or ASCII is refused).
+  Anything else → 415. `POST /ideas/uploads` takes the image types only.
 - **Size:** at most 15 MB (413, checked on `Content-Length` before reading). An empty body → 400.
 - **Rate:** 30 per minute per caller (a paired phone's device id, or the Mac) → 429 with `Retry-After: 60`.
 - **Unknown Workspace** → 404, before the body is read.
@@ -923,11 +924,19 @@ composer uses it, and so does a drop on the Mac composer. It is on the LAN allow
   orientation is written back as a one-tag Exif block.
 - **Storage:** `<dataDir>/uploads/<workspaceId>/<16 hex>.<png|jpg>`, mode 0600. `url` is its `/api/media?path=` URL
   (the file is under the data dir, so `/api/media` serves it).
+- **Text:** stored byte for byte as `<16 hex>.txt` in the same folder, mode 0600. Nothing in it is redacted: a secret you
+  paste is in that file until you delete it. `/api/media` serves no `.txt`, so `url` is empty, and `width`/`height` are
+  null. The agent reads it by `path`; `attachments` below names images only.
 
 A message names uploads through `attachments` on `/workspaces/:id/agent/messages` or `/sessions/:id/messages`. Only
 files in that Workspace's (the Session's Workspace's) uploads folder are accepted, so a phone can't point the agent at any other file. The phone shrinks each photo to
 2048 px on its longest side and re-encodes it (no metadata) before uploading. The Mac composer puts a dropped image's
 path straight into the text, for the Workspace agent and Sessions alike.
+
+**Paste offloading (the Mac composer).** A ⌘V, ⇧⌘V or ⌥⇧⌘V of 1,500+ characters or 30+ lines never enters the text box,
+because laying it out there hangs the app. The composer uploads it as `text/plain` and puts the stored path in the
+message on its own line (`PasteOffload.swift`). Sending waits for the upload. A failed upload keeps the paste above the
+box with Retry and Discard. Smaller pastes go into the box as they are.
 
 ### Media on cards
 
@@ -1528,7 +1537,7 @@ and reports `tls: false`.
 | GET | `/api/events` | SSE (all event types, read-only) |
 | GET | `/api/workspaces/:id/agent` | Workspace agent state + chat |
 | POST | `/api/workspaces/:id/agent/messages` `{text, attachments?}` | Message to the Workspace agent, with images uploaded first |
-| POST | `/api/workspaces/:id/uploads` | An image for that message: raw bytes, png/jpeg/heic/webp, 15 MB, 30 a minute per device, stored cleaned under the data dir ("Chat attachments"). Write-only: uploads are read back through `/api/media`. |
+| POST | `/api/workspaces/:id/uploads` | An image for that message: raw bytes, png/jpeg/heic/webp, 15 MB, 30 a minute per device, stored cleaned under the data dir ("Chat attachments"); or UTF-8 `text/plain` under the same limits, stored as it is. Write-only: images are read back through `/api/media`, text is not served at all. |
 | GET | `/api/orchestrators/:id/plan` | `ProjectPlan` |
 | GET | `/api/sessions/:id/chat` | A live Session's Lead chat (`SessionChat`), the iPhone's Session page |
 | POST | `/api/sessions/:id/messages` `{text, attachments?}` | Message to that Session's Lead agent (a Session or Project tab only, never the Workspace agent's tab, a Worker or a raw pane) |

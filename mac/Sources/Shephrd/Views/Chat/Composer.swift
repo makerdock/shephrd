@@ -19,7 +19,8 @@ struct Composer: View {
     var onSend: (String, Mentionable?) -> Void
     var onMic: (() -> Void)?
     /// Set to take dropped images: each is uploaded to this Workspace (Store/Uploads.swift) and its stored path goes into
-    /// the text on its own line, which is how the agent reads it and how the chat draws it inline.
+    /// the text on its own line, which is how the agent reads it and how the chat draws it inline. A large paste goes the
+    /// same way, as a text file (PasteOffload.swift).
     var uploadWorkspaceId: String? = nil
     /// The side panel's composer (`ChatStyle.compact`): a smaller box and send button, the hint line only while uploading,
     /// and the mention list as wide as the box.
@@ -39,6 +40,13 @@ struct Composer: View {
     @State private var dropTargeted = false
     /// Dropped images still uploading.
     @State private var uploading = 0
+    /// Large pastes still uploading. Sending waits for them, so a message never leaves without its paste.
+    @State private var pasting = 0
+    /// The last paste's upload: the next one waits for it, so the paths land in the order pasted.
+    @State private var lastPaste: Task<Void, Never>?
+    /// Pastes whose upload failed, kept until you retry or discard them (the pasteboard may have moved on), and why.
+    @State private var failedPastes: [String] = []
+    @State private var pasteError = ""
 
     /// The `@word` being typed at the end of the text, if any.
     private var mentionQuery: String? {
@@ -57,14 +65,15 @@ struct Composer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let accessory { accessory }
+            if !failedPastes.isEmpty { failedPasteBar }
             ZStack(alignment: .bottomLeading) {
                 box
                 if !matches.isEmpty {
                     mentionList.offset(y: -64).zIndex(1)
                 }
             }
-            if !compact || uploading > 0 {
-                Text(uploading > 0 ? "Uploading \(uploading == 1 ? "image" : "\(uploading) images")…" : hint)
+            if !compact || uploading > 0 || pasting > 0 {
+                Text(uploadingLabel ?? hint)
                     .font(Theme.font(compact ? 11.5 : 12)).foregroundStyle(Theme.textFaint).padding(.leading, compact ? 12 : 16)
             }
         }
@@ -77,6 +86,58 @@ struct Composer: View {
         .onChange(of: focusRequest?.wrappedValue) { takeRequestedFocus() }
         .onChange(of: focused) { if focusRequest == nil { store.composerFocused = focused } }
         .onDisappear { if focused && focusRequest == nil { store.composerFocused = false } }
+    }
+
+    private var pasteCatcher: PasteCatcher {
+        let ws = disabled || renderingSnapshot ? nil : uploadWorkspaceId
+        return PasteCatcher(workspaceId: ws, store: ObjectIdentifier(store)) { pasted in
+            if let ws { offload(pasted, workspaceId: ws) }
+        }
+    }
+
+    private var uploadingLabel: String? {
+        if uploading > 0 { return "Uploading \(uploading == 1 ? "image" : "\(uploading) images")…" }
+        if pasting > 0 { return "Uploading \(pasting == 1 ? "paste" : "\(pasting) pastes") as a file…" }
+        return nil
+    }
+
+    /// A large paste (PasteOffload.swift): uploads it as a file and adds its stored path to the text on its own line.
+    /// The field keeps its text and focus meanwhile; a failure keeps the paste in `failedPastes`.
+    private func offload(_ pasted: String, workspaceId: String) {
+        pasting += 1
+        let previous = lastPaste
+        lastPaste = Task {
+            await previous?.value
+            defer { pasting -= 1 }
+            do {
+                let file = try await store.api.upload(workspaceId: workspaceId, data: Data(pasted.utf8), contentType: "text/plain")
+                text = PasteOffload.adding(path: file.path, to: text)
+            } catch {
+                failedPastes.append(pasted)
+                pasteError = error.localizedDescription
+                store.toast = "Couldn't attach the paste: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private var failedPasteBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle").font(.system(size: 11)).foregroundStyle(Theme.text)
+            Text("Couldn't attach \(failedPastes.count == 1 ? "the paste" : "\(failedPastes.count) pastes"): \(pasteError)")
+                .font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(2)
+            Spacer(minLength: 8)
+            if let ws = uploadWorkspaceId {
+                Button("Retry") {
+                    let again = failedPastes
+                    failedPastes = []
+                    for p in again { offload(p, workspaceId: ws) }
+                }
+                .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
+            }
+            Button("Discard") { failedPastes = [] }
+                .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.textFaint)
+        }
+        .padding(.horizontal, compact ? 12 : 16)
     }
 
     /// The side panel's composer: take focus when asked (`focusRequest`), and mark the request done.
@@ -127,6 +188,7 @@ struct Composer: View {
                 .lineLimit(compact ? 1...6 : 1...8)
                 .focused($focused)
                 .disabled(disabled)
+                .background(pasteCatcher.equatable())
                 .onSubmit(submit)
                 // Return sends (`onSubmit`); ⇧Return and ⌥Return insert a newline at the cursor instead.
                 .onKeyPress(.return, phases: .down) { press in
@@ -268,6 +330,10 @@ struct Composer: View {
             return
         }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard pasting == 0 else {
+            store.toast = "Your paste is still uploading. Send again in a moment."
+            return
+        }
         guard !t.isEmpty else { return }
         onSend(t, target)
         text = ""
