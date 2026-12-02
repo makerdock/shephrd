@@ -100,14 +100,18 @@ struct VersionMismatchCard: View {
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
-                .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+                .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1).strokeBorder(Theme.line))
             primary(copied ? "Copied" : "Copy command") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(command, forType: .string)
                 copied = true
             }
             .onChange(of: command) { copied = false }
+            .task(id: copied) {
+                guard copied else { return }
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
         }
     }
 
