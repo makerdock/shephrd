@@ -14,6 +14,7 @@ enum VersionMismatchSnapshot {
     }
 
     static func renderAndExit(to dir: String) -> Never {
+        AppUpdate.replaceableForRenders = true
         let out = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         for dark in [true, false] {

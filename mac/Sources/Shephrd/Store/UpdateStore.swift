@@ -63,8 +63,7 @@ final class AppUpdate {
     static let shared = AppUpdate()
 
     var status: UpdateStatus?
-    /// Set outside this file by off-screen renders and tests only.
-    var busy = false
+    private(set) var busy = false
     var error: String?
     /// The server on this Mac has no update routes, so it can't build the app.
     var localServerTooOld = false
@@ -81,7 +80,9 @@ final class AppUpdate {
     static var isBundle: Bool { Bundle.main.bundleURL.pathExtension == "app" }
 
     /// Whether the app can be replaced with main's: a bundle of a commit that is all there is in it.
-    static var isReplaceable: Bool { isBundle && commit.map { !$0.hasSuffix("-dirty") && $0 != "unknown" } == true }
+    static var isReplaceable: Bool { replaceableForRenders ?? (isBundle && commit.map { !$0.hasSuffix("-dirty") && $0 != "unknown" } == true) }
+    /// `--render-mismatch` draws a replaceable app from a plain binary.
+    static var replaceableForRenders: Bool?
 
     func load(check: Bool = false) async {
         guard let commit = Self.commit, Self.isBundle else { return }
