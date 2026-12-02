@@ -1188,6 +1188,18 @@ fair; `overloaded` at ≥ 1.25 per core (leaves under 0.9), memory critical, the
 test says. Override any threshold in `<dataDir>/load-guard.json` (`LoadThresholds` keys; `"enabled": false`, or
 `SHEPHRD_LOAD_GUARD=0`, watches and reports without messaging or queueing). The file is re-read when it changes.
 
+**After a wake from sleep** (load-guard.ts): the 1-minute load average jumps to several times the core count right
+after a wake (the sleeping threads all run at once) and decays slowly, which used to read as "overloaded" on an idle
+Mac. Each sample compares the wall clock with the monotonic clock (`performance.now`, which stops while the Mac
+sleeps); more than `WAKE_GAP_MS` (30 s) more wall time than monotonic time is a wake. For `WAKE_WINDOW_MS` (4 min:
+four 60 s decay constants, plus the 3 calm samples the way down needs) load1 may not push the level up by itself: it
+is capped at the cores the heavy panes really use (their summed CPU / 100). So memory pressure critical, thermal
+serious/critical, free disk under the threshold and sustained heavy pane CPU (2 samples) still overload during the
+window; after it the normal rules apply and a Mac that is really busy goes overloaded. Thermal is reported exactly as
+before, including after a "Dark Wake Thermal Emergency". The reported `cpu.load1` is always the real reading. Not
+done: leaving overloaded on CPU utilisation instead of load1 (the window covers the wake case; utilisation would need
+another sampler).
+
 **When overloaded:**
 - *Admission*: `spawn_session` (local runner) and the herdr Workspace agent's `start_project` (`POST /mcp/projects`)
   return `QueuedSpawnResult {queued: true, id, position, reason}` instead of starting. One queued launch starts per
