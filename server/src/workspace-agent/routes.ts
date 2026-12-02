@@ -24,7 +24,7 @@ import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes
 import { getArtifact } from '../artifacts/store.ts';
 import { publishAndAnnounce, publisherFor } from '../artifacts/routes.ts';
 import { ArtifactSuggestions, SUGGEST_MODEL, artifactActionRouter } from '../artifacts/actions.ts';
-import { promptAgent } from '../herdr/client.ts';
+import { promptPane } from '../cloud/prompt.ts';
 import { askHaiku } from './cheap-model.ts';
 import { wireReports } from './reports.ts';
 import { FeedbackError, feedbackReportText, readFeedbackBody, submitFeedback } from './feedback.ts';
@@ -69,7 +69,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const migrations = new MigrationQueue(fleet);
   onHarnessSettingsChange((next, previous, source) => {
     if (next.orchestrator === previous.orchestrator) return;
-    if (source === 'primary' && next.orchestrator !== 'opencode') updateOrchestratorHarness({ driver: 'acpx', harness: next.orchestrator, model: null });
+    if (source === 'primary' && next.orchestrator !== 'opencode') updateOrchestratorHarness({ driver: next.orchestrator === 'claude' ? 'sdk' : 'acpx', harness: next.orchestrator, model: null });
     for (const a of agents.all()) a.reconfigure();
     if (migrationHarness(next.orchestrator)) migrations.applyPrimary(next.orchestrator);
   });
@@ -130,7 +130,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     try {
       const status = updateOrchestratorHarness(patch);
       if (patch.driver !== undefined || patch.harness !== undefined) {
-        writeHarnessSettings({ ...readHarnessSettings(), orchestrator: status.driver === 'sdk' ? 'claude' : status.harness }, 'orchestrator');
+        writeHarnessSettings({ ...readHarnessSettings(), orchestrator: status.harness }, 'orchestrator');
       }
       if (patch.driver !== undefined || patch.harness !== undefined || patch.model !== undefined) for (const a of agents.all()) a.reconfigure();
       res.json(status);
@@ -157,7 +157,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     artifactActionRouter({
       suggestions: new ArtifactSuggestions((prompt) => askHaiku(prompt, SUGGEST_MODEL)),
       orchestrator: (id) => fleet.state.workspaces.flatMap((w) => w.orchestrators).find((o) => o.id === id && o.level === 'project'),
-      toSession: (paneId, text) => promptAgent(paneId, text),
+      toSession: (paneId, text) => promptPane(paneId, text),
       toWorkspaceAgent: (workspaceId, text) => agents.get(workspaceId).send(text),
       hasWorkspace: (id) => fleet.state.workspaces.some((w) => w.id === id),
     }),
@@ -368,6 +368,14 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     res.json(attention.listCleared(w.id));
   });
 
+  // Cards an agent is fixing, or that wait on checks (recovery.ts): the "Agents fixing (n)" row. Live through SSE
+  // `attention` `recovering`. Read-only; also on the LAN.
+  r.get('/workspaces/:id/attention/recovering', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    res.json(attention.listRecovering(w.id));
+  });
+
   // Snooze a card until `until` (epoch ms): gone from the list, badges and pushes until then or until it changes.
   r.post('/attention/snooze', (req, res) => {
     try {
@@ -412,7 +420,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       res.json({ ok: true, output: await attention.merge(String(req.body?.id ?? ''), url) });
     } catch (err) {
       const body: AttentionMergeError =
-        err instanceof MergeError ? { error: err.message, detail: err.detail, item: err.item } : { error: "Couldn't merge. Try again.", detail: (err as Error).message.slice(0, 1200), item: null };
+        err instanceof MergeError ? { error: err.message, detail: err.detail, item: err.item, recoveryId: err.recoveryId } : { error: "Couldn't merge. Try again.", detail: (err as Error).message.slice(0, 1200), item: null };
       res.status(400).json(body);
     }
   });
@@ -919,6 +927,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       const mediaMissing = mediaWarning(status, outcomeOf(reqRec, o.session?.outcome), media.length, earlierMedia);
       // A new report wakes the Session's snoozed cards (what's behind them moved).
       attention.reported(o.id);
+      // A recovering card hears it too: `blocked` is the Session saying only the user can unblock it (recovery.ts).
+      attention.recoveryReported(o.id, { status: typeof status === 'string' ? status : '', summary: summary.trim(), needs: typeof needs === 'string' ? needs : null, askCard: decisionCard });
       const text = `"${o.name}" (${o.id}) reports [${typeof status === 'string' ? status : 'update'}]: ${summary.trim()}${typeof needs === 'string' && needs.trim() ? ` — needs: ${needs.trim()}` : ''}${delivered}${asked}`;
       remember({ kind: 'report', ref: o.id, workspaceId: o.workspaceId, text });
       agents.get(o.workspaceId).report(`${text}${reqRec ? ` (request ${reqRec.id})` : ''}`);

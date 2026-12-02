@@ -1,7 +1,8 @@
 import express, { type Response } from 'express';
 import type { ChannelContent, Orchestrator, SessionChat } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
-import { HerdrError, promptAgent } from '../herdr/client.ts';
+import { HerdrError } from '../herdr/client.ts';
+import { promptPane } from '../cloud/prompt.ts';
 import { addPost } from '../feed/store.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { closedContent } from '../workspace-agent/archive.ts';
@@ -27,7 +28,7 @@ function sessionTab(fleet: Fleet, id: string): Orchestrator | undefined {
 
 /** Types `text` into an Orchestrator's Lead agent and logs it in the Group chat as yours (`/orchestrators/:id/message`). */
 export async function messageLead(fleet: Fleet, o: Orchestrator, text: string): Promise<void> {
-  await promptAgent(o.leadPaneId, text);
+  await promptPane(o.leadPaneId, text);
   // A reply in the Session's own chat answers a decision it asked, in your own words or a tapped choice (chat-ask.ts).
   replyToDecision(fleet, o.workspaceId, text, o.leadPaneId, o.level === 'project');
   markActed(o.id);

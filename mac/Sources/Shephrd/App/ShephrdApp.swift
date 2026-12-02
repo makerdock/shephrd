@@ -14,6 +14,7 @@ import SwiftUI
 /// `--render-notification-open <dir>` renders where clicking a Needs-you notification lands (demo fixtures).
 /// `--render-merge-confirm <dir>` renders the inline merge confirm on the Needs-you and PR cards, in each state (demo fixtures).
 /// `--render-outcome-cards <dir>` renders the Needs-you card for each Session outcome (pr, plan, ops, answer), then exits.
+/// `--render-recovery <dir> [--wire <json>]` renders agent recovery on the Needs-you column (fixtures, or a server's cards), then exits.
 /// `--render-load <dir>` renders the load guard's sidebar indicator, its popover and the system cards (fixtures), then exits.
 /// `--render-card-fixtures <dir>` renders the three wordy cards in `CardFixtures` (ops, PR, decision), then exits.
 /// `--render-card-json <cards.json> <dir>` renders real cards as the server sent them (a JSON array of `AttentionItem`), then exits.
@@ -100,6 +101,10 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-card-json"), i + 2 < args.count { OutcomeCardsSnapshot.renderJSONAndExit(json: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-card-media"), i + 2 < args.count { CardMediaSnapshot.renderAndExit(json: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-needs-you-narrow"), i + 1 < args.count { NeedsYouNarrowSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-recovery"), i + 1 < args.count {
+            let wire = args.firstIndex(of: "--wire").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+            RecoverySnapshot.renderAndExit(to: args[i + 1], wire: wire)
+        }
         if let i = args.firstIndex(of: "--render-phone-access"), i + 1 < args.count { PhoneAccessSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-composio"), i + 1 < args.count {
             let search = args.firstIndex(of: "--search").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? ""

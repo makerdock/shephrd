@@ -1,4 +1,4 @@
-import type { AttentionFixProblem, AttentionItem, AttentionPr, ChatChoice, ChatRef } from '@shephrd/shared';
+import type { AttentionFailureCode, AttentionFixProblem, AttentionItem, AttentionPr, ChatChoice, ChatRef } from '@shephrd/shared';
 import { norm } from './chat-cards.ts';
 
 /**
@@ -19,13 +19,17 @@ export function mergeBlocker(pr: AttentionPr): string | null {
   return null;
 }
 
+/** `mergeBlocker` of a card whose PR is in another repo and no open Workspace owns that repo. */
+export const OTHER_REPO = 'other repo';
+
 /**
  * Sets a PR card's `mergeBlocker` and keeps `merge` in its actions only when nothing blocks it. A merged or closed PR
  * always gets `dismiss` (the card shows "✓ Merged" / "Closed" and is yours to clear). Cards without a PR are left alone.
  */
 export function gateMerge(item: AttentionItem): AttentionItem {
   if (!item.pr) return item;
-  const blocker = mergeBlocker(item.pr);
+  // The PR isn't in the card's Workspace repo (attention.ts sets it): no state of the PR makes it mergeable from here.
+  const blocker = item.mergeBlocker === OTHER_REPO && !settled(item.pr) ? OTHER_REPO : mergeBlocker(item.pr);
   item.mergeBlocker = blocker;
   const rest = item.actions.filter((a) => a !== 'merge');
   item.actions = blocker ? rest : ['merge', ...rest];
@@ -43,20 +47,43 @@ export const settled = (pr: AttentionPr | null | undefined): boolean => pr?.stat
  */
 export function friendlyMergeError(pr: AttentionPr | null, raw: string): string {
   const base = pr?.base || 'main';
+  switch (mergeFailureCode(pr, raw)) {
+    case 'merged': return 'Already merged.';
+    case 'closed': return "Can't merge: the PR was closed.";
+    case 'draft': return "Can't merge: it's still a draft.";
+    case 'conflicts': return `Can't merge: it conflicts with ${base}.`;
+    case 'checks-failing': return "Can't merge: checks are failing.";
+    case 'behind': return `Can't merge: it's behind ${base} and needs updating first.`;
+    case 'review': return "Can't merge: it needs an approving review.";
+    case 'checks-pending': return "Can't merge yet: checks are still running.";
+    case 'branch-rules': return `Can't merge: ${base}'s branch rules block it.`;
+    case 'auth': return "Can't merge: GitHub sign-in on this Mac needs fixing (gh auth login).";
+    case 'network': return "Couldn't reach GitHub. Try again.";
+    case 'unreadable': return "Couldn't read the PR from GitHub.";
+    default: return "Can't merge right now: GitHub refused it.";
+  }
+}
+
+/**
+ * Why a Merge was refused or failed, from the PR as read again and `gh`'s words: what `friendlyMergeError` words and
+ * recovery.ts routes (fix, wait, or yours). `merged`, `closed`, `network` and `unreadable` start no recovery.
+ */
+export function mergeFailureCode(pr: AttentionPr | null, said: string): Exclude<AttentionFailureCode, 'foreign-repo'> | 'merged' | 'closed' | 'network' | 'unreadable' {
+  // The command line names the repo and PR, which would match words below ("auth-service").
+  const raw = (mergeDetail(said) ?? '').replace(/https?:\/\/\S+|[\w.-]+\/[\w.-]+#\d+/g, '');
   const blocker = pr ? mergeBlocker(pr) : null;
-  if (blocker === 'merged') return 'Already merged.';
-  if (blocker === 'closed') return "Can't merge: the PR was closed.";
-  if (blocker === 'draft') return "Can't merge: it's still a draft.";
-  if (blocker === 'conflicts' || /conflict|not mergeable|dirty/i.test(raw)) return `Can't merge: it conflicts with ${base}.`;
-  if (blocker === 'checks failing') return "Can't merge: checks are failing.";
-  if (pr?.mergeState === 'BEHIND' || /not up to date|behind/i.test(raw)) return `Can't merge: it's behind ${base} and needs updating first.`;
-  if (/review/i.test(raw) || (pr?.mergeState === 'BLOCKED' && pr.reviewDecision === 'REVIEW_REQUIRED')) return "Can't merge: it needs an approving review.";
-  if (pr?.checks === 'pending' || /status check|checks? (?:are|is) (?:pending|in progress|expected)/i.test(raw)) return "Can't merge yet: checks are still running.";
-  if (pr?.mergeState === 'BLOCKED' || /protected branch|branch protection|rule/i.test(raw)) return `Can't merge: ${base}'s branch rules block it.`;
-  if (/auth|login|credentials|token/i.test(raw)) return "Can't merge: GitHub sign-in on this Mac needs fixing (gh auth login).";
-  if (/timed? ?out|ETIMEDOUT|network|could not resolve/i.test(raw)) return "Couldn't reach GitHub. Try again.";
-  if (!pr) return "Couldn't read the PR from GitHub.";
-  return "Can't merge right now: GitHub refused it.";
+  if (blocker === 'merged' || blocker === 'closed' || blocker === 'draft') return blocker;
+  // What GitHub says about the PR first. `gh` calls every refusal "not mergeable: <reason>", so those words alone mean nothing.
+  if (blocker === 'conflicts' || /cannot be cleanly created|merge conflict|has conflicts|conflicts with/i.test(raw)) return 'conflicts';
+  if (blocker === 'checks failing') return 'checks-failing';
+  if (pr?.mergeState === 'BEHIND' || /not up to date|out of date|behind/i.test(raw)) return 'behind';
+  if ((pr?.mergeState === 'BLOCKED' && pr.reviewDecision === 'REVIEW_REQUIRED') || /approving review|review(?:s)? (?:is|are )?required|required review/i.test(raw)) return 'review';
+  if (pr?.checks === 'pending' || /status check|checks? (?:are|is) (?:pending|in progress|expected)/i.test(raw)) return 'checks-pending';
+  if (pr?.mergeState === 'BLOCKED' || /protected branch|branch protection|base branch policy|\brules?\b/i.test(raw)) return 'branch-rules';
+  if (/\bauth(?:entication|orized)?\b|\blog ?in\b|credentials|\btoken\b|HTTP 401/i.test(raw)) return 'auth';
+  if (/timed? ?out|ETIMEDOUT|network|could not resolve|error connecting/i.test(raw)) return 'network';
+  if (/not mergeable/i.test(raw) && !pr) return 'conflicts';
+  return pr ? 'refused' : 'unreadable';
 }
 
 /** `gh`'s message without the command line that ran it ("Command failed: gh pr merge … --squash"), for Details. */

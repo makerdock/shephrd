@@ -7,10 +7,14 @@ import { readHarnessSettings } from '../settings.ts';
 
 /**
  * Which driver and harness the headless Workspace agent runs on (docs/plans/orchestrator-harness.md): the embedded
- * Claude Agent SDK (`sdk`) or acpx driving Claude Code, Codex or Devin (default: primary on acpx). Settings live in
+ * Claude Agent SDK (`sdk`, always and only for Claude) or acpx driving Codex or Devin. Default: the primary harness. Settings live in
  * `<dataDir>/orchestrator-harness.json` and are read in `agent.ts`'s `start()`: a running agent finishes its session
  * and the switch lands on its next wake, exactly like the endpoint setting (`orchestrator-model.json`, which keeps
- * deciding the endpoint and model either way — for acpx-claude its env composes into the harness unchanged).
+ * deciding Claude's endpoint and model).
+ *
+ * Claude never runs through acpx: acpx-claude has no user skills, hooks, Composio tools, approval cards or image blocks,
+ * a denied native shell and turn-boundary-only delivery, so it is a worse Claude on the same login. Codex and Devin have
+ * no SDK here. A file that still says acpx + claude (what picking Claude as primary used to write) reads as `sdk`.
  *
  * A harness switch starts a fresh session with a transcript handoff (a claude conversation cannot
  * resume on codex, and an SDK session resume token means nothing to acpx). What is lost is conversational nuance —
@@ -31,7 +35,7 @@ export function readOrchestratorHarness(): Stored {
   try {
     raw = JSON.parse(fs.readFileSync(file(), 'utf8')) as Partial<Stored>;
   } catch {
-    // No file yet (or an unreadable one): follow the primary on acpx.
+    // No file yet (or an unreadable one): follow the primary.
   }
   return {
     driver: raw.driver === 'acpx' ? 'acpx' : raw.driver === 'sdk' ? 'sdk' : null,
@@ -52,8 +56,10 @@ function writeOrchestratorHarness(s: Stored) {
 export function orchestratorHarnessStatus(): OrchestratorHarnessStatus {
   const s = readOrchestratorHarness();
   const primary = readHarnessSettings().orchestrator;
-  const driver = s.driver ?? 'acpx';
-  return { driver, harness: driver === 'sdk' ? 'claude' : s.harness ?? (primary === 'opencode' ? 'codex' : primary), model: s.model };
+  // OpenCode can't run a headless Workspace agent: Claude does.
+  const harness = s.driver === 'sdk' ? 'claude' : s.harness ?? (primary === 'opencode' ? 'claude' : primary);
+  // `model` is acpx's `--model`; a leftover one must not name a Codex model to the SDK.
+  return harness === 'claude' ? { driver: 'sdk', harness, model: null } : { driver: 'acpx', harness, model: s.model };
 }
 
 /**

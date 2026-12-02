@@ -12,7 +12,7 @@ import { config } from './config.ts';
  * still require Claude. Explicit Worker settings are independent.
  */
 
-export const DEFAULT_SETTINGS: HarnessSettings = { orchestrator: 'codex', worker: 'codex' };
+export const DEFAULT_SETTINGS: HarnessSettings = { orchestrator: 'claude', worker: 'claude' };
 
 type SettingsSource = 'primary' | 'orchestrator';
 const listeners = new Set<(next: HarnessSettings, previous: HarnessSettings, source: SettingsSource) => void>();
@@ -27,7 +27,7 @@ export function readHarnessSettings(): HarnessSettings {
   try {
     return { ...DEFAULT_SETTINGS, ...parseHarnessSettings(JSON.parse(fs.readFileSync(file(), 'utf8'))) };
   } catch {
-    return { ...DEFAULT_SETTINGS }; // missing or torn: Codex defaults
+    return { ...DEFAULT_SETTINGS }; // missing or torn: Claude Code everywhere
   }
 }
 

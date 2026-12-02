@@ -126,6 +126,8 @@ final class AppStore {
     var attentionSnoozed: [String: [AttentionItem]] = [:]
     /// Cards the server cleared by itself (merged PRs, ended requests), newest first, per Workspace (ClearedViews.swift).
     var attentionCleared: [String: [AttentionCleared]] = [:]
+    /// Cards an agent is fixing, per Workspace (SSE `attention` `recovering`, RecoveryViews.swift): not in any count.
+    var attentionRecovering: [String: [AttentionItem]] = [:]
     /// The load guard's reading (`GET /system/load`, then `load` events; `LoadStore.swift`). Nil until the first one.
     var systemLoad: SystemLoad?
     /// Pause all / Resume all is in flight.
@@ -473,10 +475,11 @@ final class AppStore {
         case .workspaceAgent(let a):
             workspaceAgents[a.workspaceId] = a
             if a.status == .idle || a.status == .waiting { scheduleRequests(workspaceId: a.workspaceId) }
-        case .attention(let wsId, let items, let snoozed, let cleared):
+        case .attention(let wsId, let items, let snoozed, let cleared, let recovering):
             setAttention(items, for: wsId)
             if let snoozed { attentionSnoozed[wsId] = snoozed }
             if let cleared { attentionCleared[wsId] = cleared }
+            if let recovering { attentionRecovering[wsId] = recovering }
         case .request(let r):
             var list = requests[r.workspaceId] ?? []
             if let i = list.firstIndex(where: { $0.id == r.id }) { list[i] = r } else { list.insert(r, at: 0) }
@@ -1182,6 +1185,7 @@ extension AppStore {
         attention = [:]
         attentionSnoozed = [:]
         attentionCleared = [:]
+        attentionRecovering = [:]
         attentionCurrent = [:]
         dismissedAttention = []
         optimisticHidden = [:]

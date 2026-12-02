@@ -263,6 +263,11 @@ final class LanClient: @unchecked Sendable {
         try await send([AttentionCleared].self, "GET", "api/workspaces/\(workspaceId)/attention/cleared")
     }
 
+    /// `GET /api/workspaces/:id/attention/recovering`: the cards an agent is fixing. Live via SSE `attention` `recovering`.
+    func recoveringAttention(_ workspaceId: String) async throws -> [AttentionItem] {
+        try await send([AttentionItem].self, "GET", "api/workspaces/\(workspaceId)/attention/recovering")
+    }
+
     /// `GET /api/workspaces/:id/attention/snoozed`: that Workspace's snoozed cards ("Snoozed (n)"). Live via SSE `attention` `snoozed`.
     func snoozedAttention(_ workspaceId: String) async throws -> [AttentionItem] {
         try await send([AttentionItem].self, "GET", "api/workspaces/\(workspaceId)/attention/snoozed")

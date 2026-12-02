@@ -204,9 +204,10 @@ export type ShephrdEvent =
    * `items` is the visible list (badges and pushes count it). `snoozed` is the Workspace's snoozed cards, each with
    * `snooze` set, for the "Snoozed (n)" row; absent from older servers. `quiet` names cards that came back because you
    * unsnoozed them yourself, so no notification is sent for them. `cleared` is the Workspace's recently auto-dismissed
-   * cards (merged PRs, ended requests), newest first, for the "Cleared (n)" history row; absent from older servers.
+   * cards (merged PRs, ended requests), newest first, for the "Cleared (n)" history row; absent from older servers. `recovering` is the cards an agent
+   * is fixing or that wait on checks (`AttentionItem.recovery`): out of `items`, so no badge or push; absent from older servers.
    */
-  | { type: 'attention'; workspaceId: string; items: AttentionItem[]; snoozed?: AttentionItem[]; quiet?: string[]; cleared?: AttentionCleared[] }
+  | { type: 'attention'; workspaceId: string; items: AttentionItem[]; snoozed?: AttentionItem[]; quiet?: string[]; cleared?: AttentionCleared[]; recovering?: AttentionItem[] }
   | { type: 'request'; request: RequestRecord }
   | { type: 'plan'; plan: ProjectPlan }
   | { type: 'meetings'; meetings: Meeting[] }
@@ -327,6 +328,8 @@ export interface AttentionMergeError {
   error: string;
   detail: string | null;
   item: AttentionItem | null;
+  /** The recovery this failure is in (`AttentionItem.recovery.id`): the card says it, so no error line and no Retry. Null: show `error`. */
+  recoveryId?: string | null;
 }
 
 /**
@@ -739,6 +742,8 @@ export interface AttentionPr {
   checkCounts?: { passing: number; failing: number; pending: number } | null;
   /** Last update on GitHub, ms epoch. */
   updatedAt?: number | null;
+  /** The head commit when it was read. */
+  headSha?: string | null;
 }
 
 // ---- Closed Sessions: closing is reversible ----------------------------------------------
@@ -884,6 +889,49 @@ export interface AttentionItem {
   check?: string | null;
   /** Set only on a card in the snoozed list (SSE `attention` `snoozed`, `GET /workspaces/:id/attention/snoozed`). */
   snooze?: AttentionSnooze | null;
+  /** A failed card action being fixed by its Session, or handed back to you (server recovery.ts). Absent otherwise. */
+  recovery?: AttentionRecovery | null;
+  /**
+   * The Workspace whose Session this card's work came from, when it isn't `workspaceId`: a PR card is listed in the open
+   * Workspace that owns the PR's repo, the only one that may merge it. `orchestratorId` is then a tab of this Workspace.
+   */
+  originWorkspaceId?: string | null;
+}
+
+/** Why a card's action failed (server merge-gate.ts `mergeFailureCode`, plus `foreign-repo`). */
+export type AttentionFailureCode =
+  | 'foreign-repo' | 'conflicts' | 'checks-failing' | 'behind' | 'draft' | 'branch-rules' | 'refused'
+  | 'checks-pending' | 'review' | 'auth';
+
+/**
+ * A card's recovery (server recovery.ts): a failed action goes to the Session it came from, once, before it goes to you.
+ * - `fixing`: its Session was asked and is on it. `waiting`: nothing to fix, checks are still running. Both are in
+ *   `recovering`, not in `items`.
+ * - `needs-you`: the one attempt failed, timed out, could not be sent, or only you can unblock it (an approval, a
+ *   sign-in, a decision). The card is in `items` with `reason`, `tried` and the exact `userAction`.
+ * - `fixed`: the Session's fix passed the same check that had failed; the card is yours again (Merge is never pressed for you).
+ */
+export interface AttentionRecovery {
+  id: string;
+  status: 'fixing' | 'waiting' | 'needs-you' | 'fixed';
+  code: AttentionFailureCode;
+  /** One short plain line: "Needs-you cards is resolving the conflicts". */
+  headline: string;
+  /** `needs-you`: why it came back to you, what the Session said it tried, and what to do. */
+  reason: string | null;
+  tried: string | null;
+  userAction: string | null;
+  orchestratorId: string | null;
+  sessionName: string | null;
+  requestId: string | null;
+  /** `owner/repo` of the PR. */
+  repo: string | null;
+  /** How many times a Session was asked about this failure (0: never, 2 or more only when you pressed Fix again). */
+  attempts: number;
+  startedAt: number;
+  updatedAt: number;
+  /** When it comes back to you if nothing changes. Null once it has. */
+  deadline: number | null;
 }
 
 /**

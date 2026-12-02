@@ -20,6 +20,8 @@ struct NeedsYouView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             stack
+            // Cards an agent is fixing (RecoveryViews.swift): what it is on and for how long, nothing to press.
+            if workspaceId != IdeaCards.scope { RecoveringRow(workspaceId: workspaceId) }
             // Snoozed cards (SnoozeViews.swift): a collapsed row under the stack. Not for the idea cards: the server
             // snoozes only a Workspace's cards.
             if workspaceId != IdeaCards.scope { SnoozedRow(workspaceId: workspaceId) }
@@ -100,6 +102,8 @@ struct NeedsYouCard: View {
                 }
                 if item.group == nil, let refs = item.chat?.refs, !refs.isEmpty { ChatRefChips(refs: refs) }
                 if let pr = item.pr { PRMiniCard(pr: pr) }
+                // What an agent did about this card's failed action, and what is left for you (RecoveryViews.swift).
+                if let r = item.recovery { RecoveryBlock(recovery: r) }
                 if let media = item.media, !media.isEmpty { CardMediaView(media: media) }
                 if let d = item.delivery { OutcomeDetail(delivery: d) }
                 if showsShortText {

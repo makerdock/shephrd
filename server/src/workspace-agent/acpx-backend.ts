@@ -38,7 +38,7 @@ export interface AcpxBackendOptions {
   cwd: string;
   workspaceId: string;
   harness: 'claude' | 'codex' | 'devin';
-  /** The endpoint env (`orchestratorModelEnv`) for acpx-claude; `{}` for codex. */
+  /** Extra env for the harness; `{}` for Codex and Devin, which use their own local login. */
   env: Record<string, string | undefined>;
   model: string | null;
   systemPromptAppend: string;

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Agent, AgentStatus, AttentionCleared, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent } from '@shephrd/shared';
+import type { Agent, AgentStatus, AttentionCleared, AttentionFailureCode, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
 import type { PromptParser } from '../prompts/parse.ts';
@@ -12,20 +12,23 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
 import { listFeedback } from './feedback.ts';
 import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
-import { fixPrompt, friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
+import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
-import { closeSession, sendToSession, unsaved } from './sessions.ts';
+import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts';
+import { keptCard } from '../worktrees/sweep.ts';
+import { worktreeSweep } from '../worktrees/live.ts';
 import { applyDecision, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
-import { closedTab, reopenSession, wasReopened } from './archive.ts';
+import { closedTab, getClosed, reopenSession, wasReopened } from './archive.ts';
 import { deliverWhenReady } from '../herdr/client.ts';
 import { systemTurn } from '../transcripts/notice.ts';
-import { closedForGood, retarget, type TargetSources } from './card-targets.ts';
+import { closedForGood, follow, resolveTarget, retarget, type TargetSources } from './card-targets.ts';
+import { isActive, MAX_AUTO, Recovery, type RecoveryRow, type RecoveryTarget } from './recovery.ts';
 import { learnDecision, learnOutcome } from '../memory/learn.ts';
 import { artifactMedia, mergeMedia, prBodyMedia, type PrMedia } from '../media/media.ts';
 import { cardPrMedia, persistCardMedia } from '../media/chat-media.ts';
 import { cacheGithubImages, githubCardImage, githubMediaEvents } from '../media/github-media.ts';
 import { artifactDir, getArtifact } from '../artifacts/store.ts';
-import { headlessEnv, prInScope, prRepo, workspaceRepos } from './scope.ts';
+import { headlessEnv, prInScope, prRepo, reposResolved, workspaceRepos } from './scope.ts';
 import { CardText, HEADLINE_MAX } from './card-text.ts';
 import { allMerged, clearedEntry, clearedFor, clearsOnMerge, endedRequest, saveCleared } from './cleared.ts';
 import { cardSink } from './chat-ask.ts';
@@ -62,6 +65,14 @@ import { deleteSnooze, expireSnoozes, getSnooze, saveSnooze, snoozesFor, splitSn
  * and published as the event's `snoozed` list instead, until its time is up or the thing behind it changes. The same
  * re-evaluation hooks wake it early: messaging its Session (`onActed`), its Session reporting (`reported`), and a
  * rebuild that finds a new question, delivery or PR state.
+ *
+ * Recovering (recovery.ts): a card whose action failed for a reason its Session can fix is left out of the list too, and
+ * published as `recovering` while that Session (asked once) is on it. It comes back with Merge once GitHub shows the
+ * failed check passing, or as the one card that says what was tried and what the user must do.
+ *
+ * Cross-repo PRs: a PR a Session lists in its plan that belongs to another repo is carded in the open Workspace that owns
+ * that repo (`routedClaims`, `originWorkspaceId`), where Merge passes the scope check. With no such Workspace open the
+ * card stays, without Merge (`OTHER_REPO`).
  */
 
 const run = promisify(execFile);
@@ -75,6 +86,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS attention_settled (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, json TEXT NOT NULL, at INTEGER NOT NULL);
 `);
 
+/** PRs whose head is in a fork: its branch name says nothing about the Sessions here. */
+const forkPrs = new Set<string>();
 const prCache = new Map<string, { at: number; pr: AttentionPr | null }>();
 /** The `gh pr view` running for each PR, so a burst of reads (cards coming into view on two apps) makes one call. */
 const prInflight = new Map<string, Promise<AttentionPr | null>>();
@@ -182,7 +195,7 @@ export async function prInfo(url: string, maxAgeMs = PR_TTL_MS): Promise<Attenti
 async function readPr(url: string): Promise<AttentionPr | null> {
   let pr: AttentionPr | null = null;
   try {
-    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,headRepository,headRepositoryOwner,baseRefName,headRefName,headRefOid,mergeCommit,updatedAt,body'], {
+    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,headRepository,headRepositoryOwner,isCrossRepository,baseRefName,headRefName,headRefOid,mergeCommit,updatedAt,body'], {
       timeout: 15_000,
       env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' },
     });
@@ -210,10 +223,12 @@ async function readPr(url: string): Promise<AttentionPr | null> {
       readAt: Date.now(),
       base: j.baseRefName ?? null,
       head: j.headRefName ?? null,
+      headSha: typeof j.headRefOid === 'string' ? j.headRefOid : null,
       checkCounts: checks.length ? { passing: checks.length - failingCount - pendingCount, failing: failingCount, pending: pendingCount } : null,
       updatedAt: j.updatedAt ? Date.parse(j.updatedAt) || null : null,
     };
     // Repo files are read at the merge commit once merged (the branch may be deleted), else at the head commit.
+    if (j.isCrossRepository === true) forkPrs.add(url);
     const ref = (typeof j.mergeCommit?.oid === 'string' && j.mergeCommit.oid) || (typeof j.headRefOid === 'string' && j.headRefOid) || pr.head || null;
     const media = prBodyMedia(typeof j.body === 'string' ? j.body : '', pr.repo, pr.head ?? null, ref);
     prMediaCache.set(url, media);
@@ -292,10 +307,13 @@ export async function mergePr(ref: string, cwd?: string): Promise<{ merged: bool
 export class MergeError extends Error {
   detail: string | null;
   item: AttentionItem | null;
-  constructor(message: string, detail: string | null, item: AttentionItem | null) {
+  /** The recovery this failure is in (recovery.ts): the card says it. */
+  recoveryId: string | null;
+  constructor(message: string, detail: string | null, item: AttentionItem | null, recoveryId: string | null = null) {
     super(message);
     this.detail = detail;
     this.item = item;
+    this.recoveryId = recoveryId;
   }
 }
 
@@ -315,6 +333,34 @@ function summarise(text: string, n = 420): string {
   return ago(text.replace(/```[\s\S]*?```/g, '').replace(/[#*_`>]/g, '').replace(/\n{2,}/g, '\n').trim(), n);
 }
 
+/** How recovery.ts reaches a Session. Replaced by tests, so none of them ever writes to a live herdr pane. */
+export const recoverySend: {
+  send: (o: Orchestrator, prompt: string) => Promise<void>;
+  reopen: (fleet: Fleet, closedId: string, prompt: string) => Promise<{ tabId: string; name: string | null }>;
+} = {
+  send: async (o, prompt) => void (await sendToSession(o, prompt, null)),
+  reopen: async (fleet, closedId, prompt) => {
+    const name = getClosed(closedId)?.name ?? null;
+    const out = await reopenSession(fleet, closedId);
+    deliverWhenReady(out.paneId, systemTurn('from the Workspace agent', prompt));
+    markActed(out.tabId);
+    return { tabId: out.tabId, name };
+  },
+};
+
+/** `mergeBlocker` → the failure a card is recovered from without the user pressing anything. */
+const AUTO_CODES: Record<string, AttentionFailureCode> = { conflicts: 'conflicts', 'checks failing': 'checks-failing', [OTHER_REPO]: 'foreign-repo' };
+
+/** A Workspace's PR that a ledger request or a Session's plan names (not a transcript mention). */
+interface PrClaim {
+  title: string;
+  requestId: string | null;
+  orchestratorId: string | null;
+  at: number;
+  /** The Workspace the Session that claims it is in. */
+  workspaceId: string;
+}
+
 export class Attention {
   private fleet: Fleet;
   private agents: WorkspaceAgents;
@@ -325,6 +371,9 @@ export class Attention {
   private items = new Map<string, AttentionItem[]>();
   /** Each Workspace's snoozed cards (snooze.ts), soonest to wake first. */
   private snoozedItems = new Map<string, AttentionItem[]>();
+  /** Each Workspace's cards being recovered (recovery.ts): an agent is on them, nothing to do. */
+  private recoveringItems = new Map<string, AttentionItem[]>();
+  private recovery: Recovery;
   /** Rebuilds when the next snooze is up, so a card wakes on time rather than on the next minute tick. */
   private wakeTimer: NodeJS.Timeout | null = null;
   /**
@@ -347,6 +396,15 @@ export class Attention {
     this.agents = agents;
     this.prompts = prompts;
     this.emit = emit;
+    this.recovery = new Recovery({
+      pr: prInfo,
+      target: (row) => this.recoveryTarget(row),
+      stillForeign: (row) => this.stillForeign(row),
+      send: (o, prompt) => recoverySend.send(o, prompt),
+      reopen: (closedId, prompt) => recoverySend.reopen(this.fleet, closedId, prompt),
+      report: (ws, text) => this.agents.get(ws).report(text),
+      changed: () => this.soon(),
+    });
     fleet.on('event', (ev: ServerEvent) => {
       if (ev.type === 'state' || ev.type === 'state-patch') this.retargetAll();
       if (ev.type === 'state' || ev.type === 'state-patch' || ev.type === 'workspace-agent' || ev.type === 'request' || ev.type === 'plan') this.soon();
@@ -379,8 +437,17 @@ export class Attention {
   /** The list as served: each card's tab and pane checked against the fleet right now, not as of the last rebuild. */
   list(workspaceId: string): AttentionItem[] {
     const items = this.items.get(workspaceId) ?? [];
-    const src = this.targets(workspaceId);
-    return items.map((i) => retarget(i, src));
+    return items.map((i) => retarget(i, this.targetsFor(i)));
+  }
+
+  /** A Workspace's cards an agent is fixing (`GET /workspaces/:id/attention/recovering`), retargeted like the list. */
+  listRecovering(workspaceId: string): AttentionItem[] {
+    return (this.recoveringItems.get(workspaceId) ?? []).map((i) => retarget(i, this.targetsFor(i)));
+  }
+
+  /** `targets` of the Workspace the card's Session lives in (a cross-repo PR's card is listed in another one). */
+  private targetsFor(item: AttentionItem): TargetSources {
+    return this.targets(item.originWorkspaceId ?? item.workspaceId);
   }
 
   /** Lead and Worker panes of the cards up now: a transcript change in one of them re-evaluates "Needs you". */
@@ -398,8 +465,7 @@ export class Attention {
    */
   private retargetAll() {
     for (const [wsId, items] of this.items) {
-      const src = this.targets(wsId);
-      const next = items.map((i) => retarget(i, src));
+      const next = items.map((i) => retarget(i, this.targetsFor(i)));
       if (next.every((i, n) => i === items[n])) continue;
       this.items.set(wsId, next);
       this.publish(wsId, next);
@@ -408,15 +474,16 @@ export class Attention {
 
   private publish(workspaceId: string, items: AttentionItem[], quiet: string[] = []) {
     // Snoozed cards' panes count too: a transcript change in one of them may wake it.
-    const all = [...this.items.values(), ...this.snoozedItems.values()].flat();
+    const all = [...this.items.values(), ...this.snoozedItems.values(), ...this.recoveringItems.values()].flat();
     this.cardPanes = new Set(all.flatMap((i) => (i.paneId ? [i.paneId] : [])));
     for (const o of this.fleet.orchestrators()) if (all.some((i) => i.orchestratorId === o.id)) this.cardPanes.add(o.leadPaneId);
     const snoozed = this.snoozedItems.get(workspaceId) ?? [];
     const cleared = clearedFor(workspaceId);
-    const json = JSON.stringify({ items, snoozed, cleared });
+    const recovering = this.recoveringItems.get(workspaceId) ?? [];
+    const json = JSON.stringify({ items, snoozed, cleared, recovering });
     if (this.last.get(workspaceId) === json) return;
     this.last.set(workspaceId, json);
-    this.emit({ type: 'attention', workspaceId, items, snoozed, cleared, ...(quiet.length ? { quiet } : {}) });
+    this.emit({ type: 'attention', workspaceId, items, snoozed, cleared, recovering, ...(quiet.length ? { quiet } : {}) });
   }
 
   /** A Workspace's auto-dismissed cards, newest first (`GET /workspaces/:id/attention/cleared`, cleared.ts). */
@@ -426,8 +493,7 @@ export class Attention {
 
   /** A Workspace's snoozed cards (`GET /workspaces/:id/attention/snoozed`), retargeted like the list. */
   listSnoozed(workspaceId: string): AttentionItem[] {
-    const src = this.targets(workspaceId);
-    return (this.snoozedItems.get(workspaceId) ?? []).map((i) => retarget(i, src));
+    return (this.snoozedItems.get(workspaceId) ?? []).map((i) => retarget(i, this.targetsFor(i)));
   }
 
   /**
@@ -482,6 +548,11 @@ export class Attention {
   /** A Session reported (`/mcp/report`): its snoozed cards wake, since what's behind them moved. */
   reported(orchestratorId: string) {
     if (wakeSession(orchestratorId).length) this.soon();
+  }
+
+  /** A Session reported: its recovery hears it (a `blocked` one hands the failure to you, recovery.ts). */
+  recoveryReported(orchestratorId: string, r: { status: string; summary: string; needs: string | null; askCard: string | null }) {
+    this.recovery.reported(orchestratorId, r);
   }
 
   /** Rebuild when the soonest snooze is up. */
@@ -609,9 +680,8 @@ export class Attention {
    */
   async shipFacts(o: Orchestrator): Promise<{ prs: AttentionPr[]; unsaved: string[]; prompt: string | null }> {
     const prs = await this.prsOf(o);
-    const root = this.fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null;
-    const wt = o.session?.path && root && o.session.path !== root ? o.session.path : null;
-    const dirty = wt ? await unsaved(wt) : [];
+    const wt = await closeTarget(this.fleet, o);
+    const dirty = wt.isWorktree ? await unsaved(wt.cwd) : [];
     let prompt: string | null = null;
     if (o.needsYou) {
       const lead = o.agents[0];
@@ -659,6 +729,7 @@ export class Attention {
     const ws = [...this.items.entries()].find(([, l]) => l.some((i) => i.id === id))?.[0] ?? item.workspaceId;
     const next = (this.items.get(ws) ?? []).filter((i) => i.id !== id);
     this.items.set(ws, next);
+    for (const [w, l] of this.recoveringItems) this.recoveringItems.set(w, l.filter((i) => i.id !== id));
     this.publish(ws, next);
   }
 
@@ -720,7 +791,11 @@ export class Attention {
     if (url && url !== prUrl) throw new MergeError("This card's PR changed. Look at it again before merging.", `That card's PR is ${prUrl}, not ${url}.`, item);
     const root = this.fleet.state.workspaces.find((w) => w.id === item.workspaceId)?.root ?? null;
     const scope = await workspaceRepos(root);
-    if (!prInScope(prUrl, scope)) throw new MergeError("Can't merge: that PR isn't in this Workspace's repo.", foreignReason(prUrl, scope), item);
+    if (!prInScope(prUrl, scope)) {
+      const message = "Can't merge: that PR isn't in this Workspace's repo.";
+      const detail = foreignReason(prUrl, scope);
+      throw await this.recoverMerge({ ...item, mergeBlocker: OTHER_REPO }, item.pr, 'foreign-repo', message, detail);
+    }
     const pr = await prInfo(prUrl, 0);
     if (pr) await this.applyPr(pr);
     if (!pr) throw new MergeError(friendlyMergeError(null, ''), 'gh could not read that PR.', this.find(id));
@@ -728,7 +803,7 @@ export class Attention {
       this.resolveMerged(item, pr);
       return 'already merged';
     }
-    if (mergeBlocker(pr)) throw new MergeError(friendlyMergeError(pr, ''), null, this.find(id));
+    if (mergeBlocker(pr)) throw await this.recoverMerge(item, pr, mergeFailureCode(pr, ''), friendlyMergeError(pr, ''), null);
     const method = process.env.SHEPHRD_MERGE_METHOD ?? 'squash';
     let out: { stdout: string; stderr: string };
     try {
@@ -743,7 +818,7 @@ export class Attention {
         this.resolveMerged(item, fresh);
         return 'already merged';
       }
-      throw new MergeError(friendlyMergeError(fresh, raw), mergeDetail(raw), this.find(id));
+      throw await this.recoverMerge(item, fresh ?? pr, mergeFailureCode(fresh, raw), friendlyMergeError(fresh, raw), mergeDetail(raw));
     }
     this.mergedHere.add(prUrl);
     prCache.delete(prUrl);
@@ -753,14 +828,201 @@ export class Attention {
     return (out.stdout || out.stderr).trim();
   }
 
+  /**
+   * A card's Merge failed (you pressed it): its Session is asked to fix it, once, or it becomes the card that says what
+   * you must do (recovery.ts). Returns the refusal to answer with, carrying the card as the apps should show it now. A merged or closed PR, a network blip or
+   * an unreadable PR starts nothing.
+   */
+  private async recoverMerge(item: AttentionItem, pr: AttentionPr, code: ReturnType<typeof mergeFailureCode> | 'foreign-repo', message: string, detail: string | null): Promise<MergeError> {
+    const now = this.find(item.id) ?? item;
+    if (code === 'merged' || code === 'closed' || code === 'network' || code === 'unreadable') return new MergeError(message, detail, this.find(item.id));
+    const { sent } = this.recovery.begin({ item: now, workspaceId: item.originWorkspaceId ?? item.workspaceId, pr, action: 'merge', code, message, detail, reopen: true, ...(await this.ownership(now, pr)) });
+    const row = await sent;
+    this.soon();
+    const out = gateMerge({ ...now, pr, mergeBlocker: item.mergeBlocker === OTHER_REPO ? OTHER_REPO : null, actions: [...now.actions], recovery: this.recovery.view(row) });
+    // While an agent is on it there is nothing to press.
+    if (isActive(row)) out.actions = out.actions.filter((a) => a !== 'merge');
+    return new MergeError(message, detail, out, row.id);
+  }
+
+  /**
+   * The Session a PR failure belongs to, in the Workspace its row is in and nowhere else: the live one on the PR's own
+   * branch, the one whose request opened it, the one whose plan lists it. Then, for something you pressed on a card, the
+   * card's own Session if it opened the PR or asked about it (`ownership`). Never a Session that only mentions the PR.
+   */
+  private recoveryTarget(row: RecoveryRow): RecoveryTarget {
+    const src = this.targets(row.workspaceId);
+    // Already sent: that Session, wherever its tab went.
+    if (row.orchestratorId) return follow(row.orchestratorId, src);
+    const own = this.prOwner(row.item.pr, row.prUrl, row.requestId, row.workspaceId, row.ownRepo);
+    if (own) return own;
+    if (!row.cardOwner) return { live: null, closedId: null };
+    const t = follow(row.cardOwner, src);
+    return t.live && t.live.level !== 'project' ? { live: null, closedId: null } : t;
+  }
+
+  /** What ties a card's PR to its Session: whether it is in that Workspace's repo, and the card's Session if it opened it or asked about it by name. */
+  private async ownership(item: AttentionItem, pr: AttentionPr): Promise<{ ownRepo: boolean; cardOwner: string | null }> {
+    const ws = item.originWorkspaceId ?? item.workspaceId;
+    const ownRepo = prInScope(pr.url, await workspaceRepos(this.fleet.state.workspaces.find((w) => w.id === ws)?.root ?? null));
+    const t = resolveTarget(item, this.targets(ws));
+    if (item.chat && prRefUrls(item.chat.refs).includes(pr.url)) return { ownRepo, cardOwner: item.chat.anchor.orchestratorId ?? item.orchestratorId };
+    const content = t.paneId ? await this.fleet.content(t.paneId).catch(() => null) : null;
+    // Claude's own "Opened PR" record. Other harnesses' `prUrl` is any PR link in the text: a mention, not an opening.
+    const opened = content?.mode === 'transcript' && content.messages.some((m) => m.role === 'system' && m.prUrl === pr.url && m.id.startsWith('pr:'));
+    return { ownRepo, cardOwner: opened ? t.orchestratorId : null };
+  }
+
+  private prOwner(pr: AttentionPr | null, url: string, requestId: string | null, workspaceId: string, ownRepo: boolean): RecoveryTarget | null {
+    const head = pr && ownRepo && !forkPrs.has(url) && pr.head !== pr.base ? pr.head : null;
+    const src = this.targets(workspaceId);
+    const projects = src.orchestrators.filter((o) => o.level === 'project');
+    const onBranch = head ? projects.find((o) => o.session?.branch === head) : undefined;
+    if (onBranch) return { live: onBranch, closedId: null };
+    const req = requestId ? getRequest(requestId) : null;
+    if (req && req.workspaceId === workspaceId && req.prs.some((p) => p.url === url)) {
+      for (const s of [...req.sessions].reverse()) {
+        const hit = follow(s.orchestratorId, src);
+        if (hit.live || hit.closedId) return hit;
+      }
+    }
+    const planned = projects.find((o) => [...(o.plan?.pullRequests ?? []), o.plan?.finalPr].some((p) => p?.url === url));
+    return planned ? { live: planned, closedId: null } : null;
+  }
+
+  /** The open Workspace whose repo a PR is in (one per repo; the first in the fleet's order), or null. */
+  private async repoOwner(url: string): Promise<string | null> {
+    for (const w of this.fleet.state.workspaces) if (prInScope(url, await workspaceRepos(w.root))) return w.id;
+    return null;
+  }
+
+  /** A `foreign-repo` row still stands: its Workspace still lists the PR, and no open Workspace owns its repo. */
+  private async stillForeign(row: RecoveryRow): Promise<boolean> {
+    if (await this.repoOwner(row.prUrl)) return false;
+    if (this.prClaims(row.workspaceId).has(row.prUrl)) return true;
+    // Dropped by its Session is fixed; dropped because the Session is gone is not.
+    return !this.recoveryTarget(row).live;
+  }
+
+  /** The PRs a Workspace's ledger and its Sessions' plans claim, before scoping. */
+  private prClaims(workspaceId: string): Map<string, PrClaim> {
+    const out = new Map<string, PrClaim>();
+    for (const r of listRequests(workspaceId, 40)) {
+      for (const p of r.prs) out.set(p.url, { title: r.text, requestId: r.id, orchestratorId: r.sessions.at(-1)?.orchestratorId ?? null, at: r.updatedAt, workspaceId });
+    }
+    for (const o of this.fleet.state.workspaces.find((w) => w.id === workspaceId)?.orchestrators ?? []) {
+      if (o.level !== 'project') continue;
+      for (const p of o.plan?.pullRequests ?? []) {
+        if (p.url && (p.state === 'review' || p.state === 'approved') && !out.has(p.url)) out.set(p.url, { title: p.title, requestId: o.session?.requestId ?? null, orchestratorId: o.id, at: o.plan!.updatedAt, workspaceId });
+      }
+    }
+    return out;
+  }
+
+  /** Other Workspaces' claims on PRs in this Workspace's repo: their cards belong here, where they can be merged. */
+  private async routedClaims(workspaceId: string): Promise<Map<string, PrClaim>> {
+    const out = new Map<string, PrClaim>();
+    for (const w of this.fleet.state.workspaces) {
+      if (w.id === workspaceId) continue;
+      const scope = await workspaceRepos(w.root);
+      for (const [url, claim] of this.prClaims(w.id)) {
+        if (!out.has(url) && !prInScope(url, scope) && (await this.repoOwner(url)) === workspaceId) out.set(url, claim);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Recovery for one Workspace's built cards: re-check the open rows, start the ones a card shows by itself (conflicts,
+   * failing checks, a PR in the wrong Workspace) with a live Session that owns the PR, and split off the cards an agent
+   * is on. An unresolved failure whose card wasn't built (its PR couldn't be read, it left the window) keeps its card.
+   */
+  private async recover(workspaceId: string, items: AttentionItem[]): Promise<{ visible: AttentionItem[]; recovering: AttentionItem[] }> {
+    await this.recovery.tick(workspaceId);
+    const root = this.fleet.state.workspaces.find((w) => w.id === workspaceId)?.root ?? null;
+    // The re-check may have read a newer PR than the one the card was built with: a card never shows, or starts a
+    // recovery for, a failure that is already over.
+    const refresh = async (item: AttentionItem, maxAgeMs?: number) => {
+      const fresh = item.pr && !settled(item.pr) ? await prInfo(item.pr.url, maxAgeMs) : null;
+      if (!fresh || settled(fresh)) return;
+      item.pr = fresh;
+      gateMerge(item);
+    };
+    for (const item of items) await refresh(item);
+    const origin = (i: AttentionItem) => i.originWorkspaceId ?? i.workspaceId;
+    for (const item of items) {
+      const code = item.kind === 'pr' && item.pr?.state === 'open' ? AUTO_CODES[item.mergeBlocker ?? ''] : undefined;
+      if (!code || !item.pr || process.env.SHEPHRD_AUTO_RECOVERY === '0') continue;
+      if (this.recovery.openAll().some((r) => r.prUrl === item.pr!.url && (isActive(r) || r.code === code)) || this.dismissed(item) || getSnooze(item.id)) continue;
+      // A repo `gh` couldn't resolve may be the PR's own under an old name.
+      if (code === 'foreign-repo' && !reposResolved(root)) continue;
+      const { ownRepo } = await this.ownership(item, item.pr);
+      const owner = this.prOwner(item.pr, item.pr.url, item.requestId, origin(item), ownRepo);
+      // Nothing is reopened on its own, a Session already fixing something isn't interrupted, and a busy one isn't either.
+      if (!owner?.live || this.recovery.activeFor(owner.live.id).length || this.recovery.activeCount(origin(item)) >= MAX_AUTO) continue;
+      if (owner.live.phase && !showsCards(owner.live.phase)) continue;
+      await refresh(item, 15_000);
+      if (AUTO_CODES[item.mergeBlocker ?? ''] !== code || item.pr.state !== 'open') continue;
+      const message = code === 'foreign-repo' ? "Can't merge: that PR isn't in this Workspace's repo." : friendlyMergeError(item.pr, '');
+      this.recovery.begin({ item, workspaceId: origin(item), pr: item.pr, action: 'check', code, message, detail: null, ownRepo });
+    }
+    // Rows whose card wasn't built keep the one they were raised on.
+    for (const row of this.recovery.openAll()) {
+      const i = row.item;
+      if (i.workspaceId !== workspaceId || items.some((x) => x.pr?.url === row.prUrl)) continue;
+      const pr = (await prInfo(row.prUrl)) ?? i.pr;
+      if (!pr || settled(pr)) continue;
+      if (row.code !== 'foreign-repo' && this.prCardElsewhere(workspaceId, row.prUrl)) continue;
+      // Raised on another kind of card (a question, a decision) that is gone: a plain PR card stands for it.
+      const base: AttentionItem = i.kind === 'pr' ? i : { id: `pr:${row.prUrl}`, workspaceId: i.workspaceId, kind: 'pr', title: `Review ${pr.title}`, summary: row.message, at: row.startedAt, orchestratorId: row.orchestratorId, paneId: null, requestId: row.requestId, pr, options: [], actions: ['open', 'dismiss'] };
+      items.push(gateMerge({ ...base, pr, mergeBlocker: row.code === 'foreign-repo' ? OTHER_REPO : null, actions: base.actions.filter((a) => a !== 'merge') }));
+    }
+    const visible: AttentionItem[] = [];
+    const recovering: AttentionItem[] = [];
+    const ids = new Set(items.filter((i) => !this.dismissed(i)).map((i) => i.id));
+    for (const item of items) {
+      let row = item.pr && !settled(item.pr) ? this.recovery.shown(item.pr.url) : null;
+      if (row?.status === 'needs-you' && row.askCard && this.asked(row.askCard) === 'answered') {
+        this.recovery.resume(row.id);
+        row = this.recovery.shown(row.prUrl);
+      }
+      // A live prompt on the same Session is its own question: never held back, never about the recovery.
+      if (!row || item.prompt || item.screenPrompt || item.secret) {
+        visible.push(item);
+        continue;
+      }
+      item.recovery = this.recovery.view(row);
+      // The Session asked you something instead: that decision card is the one to act on.
+      const asked = row.status === 'needs-you' && row.askCard && row.askCard !== item.id && ids.has(row.askCard);
+      if ((isActive(row) || asked) && (item.kind === 'pr' || item.id === row.cardId)) {
+        item.actions = item.actions.filter((a) => a !== 'merge');
+        recovering.push(item);
+      } else visible.push(item);
+    }
+    return { visible, recovering };
+  }
+
+  /** Where the decision a Session raised (`ask:<request>`) stands. */
+  private asked(card: string): 'open' | 'answered' | 'gone' {
+    const r = getRequest(card.replace(/^ask:/, ''));
+    if (!r?.chat || r.status === 'cancelled') return 'gone';
+    return pendingChat(r) ? 'open' : 'answered';
+  }
+
+  /** Another open Workspace lists this PR's card. */
+  private prCardElsewhere(workspaceId: string, url: string): boolean {
+    for (const [ws, list] of [...this.items, ...this.recoveringItems]) if (ws !== workspaceId && list.some((i) => i.kind === 'pr' && i.pr?.url === url)) return true;
+    return false;
+  }
+
   /** PRs merged from a card here: their cards just go, with no "✓ Merged" card left to dismiss. */
   private mergedHere = new Set<string>();
 
   /** A card by id, from the lists as last built (not retargeted). */
   private find(id: string): AttentionItem | null {
-    for (const list of this.items.values()) {
+    for (const list of [...this.items.values(), ...this.recoveringItems.values()]) {
       const hit = list.find((i) => i.id === id);
-      if (hit) return retarget(hit, this.targets(hit.workspaceId));
+      if (hit) return retarget(hit, this.targetsFor(hit));
     }
     return null;
   }
@@ -806,7 +1068,8 @@ export class Attention {
       this.items.set(wsId, next);
       this.publish(wsId, next);
     }
-    let rebuild = false;
+    // A card being recovered: the rebuild re-checks it (recovery.ts) and moves it back, or on.
+    let rebuild = [...this.recoveringItems.values()].some((l) => l.some((i) => i.pr?.url === pr.url));
     for (const item of merged) if (!(await this.clearIfMerged(item, pr))) rebuild = true;
     if (rebuild) this.soon();
   }
@@ -818,8 +1081,9 @@ export class Attention {
   }
 
   /**
-   * `POST /attention/fix`: "Fix conflicts" / "Fix checks" on a card. Its live Session is sent `fixPrompt`; a closed one
-   * is reopened (same agent conversation, same worktree) and gets it once its agent is ready. Refused when the PR is
+   * `POST /attention/fix`: "Fix conflicts" / "Fix checks" on a card: a recovery you started (recovery.ts). The PR's live
+   * Session is sent the failure; a closed one is reopened (same agent conversation, same worktree) and gets it once its
+   * agent is ready. Pressing it again while a Session is on that PR sends nothing. Refused when the PR is
    * merged or closed, outside the Workspace's repo, or the card has no Session.
    */
   async fix(id: string, problem: AttentionFixProblem): Promise<AttentionFixResult> {
@@ -831,23 +1095,24 @@ export class Attention {
     if (!prInScope(item.pr.url, scope)) throw new OutcomeError(403, foreignReason(item.pr.url, scope));
     const pr = (await prInfo(item.pr.url, PR_STATUS_MAX_AGE_MS)) ?? item.pr;
     if (settled(pr)) throw new OutcomeError(409, `The PR is already ${pr.state}.`);
-    const prompt = fixPrompt(problem, pr);
-    const t = retarget(item, this.targets(item.workspaceId));
-    const o = t.orchestratorId ? this.fleet.orchestrators().find((x) => x.id === t.orchestratorId) : undefined;
-    const what = problem === 'conflicts' ? 'resolve the conflicts on' : 'fix the failing checks on';
-    if (o) {
-      await sendToSession(o, prompt, null);
-      this.agents.get(item.workspaceId).report(`The user asked ${o.name} to ${what} ${pr.url} from the Needs-you card.`);
-      this.soon();
-      return { ok: true, sentTo: o.id, reopened: false };
-    }
-    if (!t.closedId) throw new OutcomeError(409, 'This card has no Session to send it to.');
-    const out = await reopenSession(this.fleet, t.closedId);
-    deliverWhenReady(out.paneId, systemTurn('from the Workspace agent', prompt));
-    markActed(out.tabId);
-    this.agents.get(item.workspaceId).report(`The user reopened a closed Session (now tab ${out.tabId}) to ${what} ${pr.url} from the Needs-you card.`);
+    const code: AttentionFailureCode = problem === 'conflicts' ? 'conflicts' : 'checks-failing';
+    const { row, started, sent } = this.recovery.begin({
+      item,
+      workspaceId: item.originWorkspaceId ?? item.workspaceId,
+      pr,
+      action: 'merge',
+      code,
+      ...(await this.ownership(item, pr)),
+      message: problem === 'conflicts' ? `It conflicts with ${pr.base || 'main'}.` : 'Its checks are failing.',
+      detail: null,
+      retry: true,
+      reopen: true,
+    });
+    const before = row.orchestratorId;
+    const out = await sent;
     this.soon();
-    return { ok: true, sentTo: out.tabId, reopened: true };
+    if (out.status === 'needs-you') throw new OutcomeError(409, out.reason ?? 'This card has no Session to send it to.');
+    return { ok: true, sentTo: out.orchestratorId ?? '', reopened: started && !before && !!out.orchestratorId };
   }
 
   /**
@@ -1081,6 +1346,7 @@ export class Attention {
         console.error(`[attention] rebuild ${ws.id} failed:`, (err as Error).message);
       }
     }
+    if (this.fleet.state.workspaces.length) await this.recovery.sweep(new Set(this.fleet.state.workspaces.map((w) => w.id)));
     // A pane no longer stuck (answered, moved on, closed): its prompt goes, so its id can't be answered any more.
     for (const p of this.stuckShown) if (!this.stuckNow.has(p)) stuckPrompts.forget(p);
     this.stuckShown = this.stuckNow;
@@ -1196,26 +1462,36 @@ export class Attention {
       }
 
       // PRs: from the ledger and from Projects' reported plans; open ones only.
-      const urls = new Map<string, { title: string; requestId: string | null; orchestratorId: string | null; at: number }>();
+      const urls = new Map<string, PrClaim>();
       for (const r of listRequests(ws.id, 40)) {
-        for (const p of r.prs) urls.set(p.url, { title: r.text, requestId: r.id, orchestratorId: r.sessions.at(-1)?.orchestratorId ?? null, at: r.updatedAt });
+        for (const p of r.prs) urls.set(p.url, { title: r.text, requestId: r.id, orchestratorId: r.sessions.at(-1)?.orchestratorId ?? null, at: r.updatedAt, workspaceId: ws.id });
       }
       for (const o of ws.orchestrators) {
         if (o.level !== 'project') continue;
         const pr = await this.prFor(o);
-        if (pr && !urls.has(pr.url)) urls.set(pr.url, { title: pr.title, requestId: o.session?.requestId ?? null, orchestratorId: o.id, at: o.lastActivityAt || Date.now() });
+        if (pr && !urls.has(pr.url)) urls.set(pr.url, { title: pr.title, requestId: o.session?.requestId ?? null, orchestratorId: o.id, at: o.lastActivityAt || Date.now(), workspaceId: ws.id });
         for (const p of o.plan?.pullRequests ?? []) {
-          if (p.url && (p.state === 'review' || p.state === 'approved')) urls.set(p.url, urls.get(p.url) ?? { title: p.title, requestId: o.session?.requestId ?? null, orchestratorId: o.id, at: o.plan!.updatedAt });
+          if (p.url && (p.state === 'review' || p.state === 'approved')) urls.set(p.url, urls.get(p.url) ?? { title: p.title, requestId: o.session?.requestId ?? null, orchestratorId: o.id, at: o.plan!.updatedAt, workspaceId: ws.id });
         }
       }
+      // Cross-repo: a PR another open Workspace's Sessions claim but can't merge is carded here, in its own repo's
+      // Workspace; one claimed here that another open Workspace owns is carded there instead.
+      for (const [url, claim] of await this.routedClaims(ws.id)) if (!urls.has(url)) urls.set(url, claim);
+      const scope = await workspaceRepos(ws.root);
       for (const [url, src] of urls) {
         // Its session is working or was just handed something: the PR card waits for its next finished turn.
-        if (!shows(src.orchestratorId)) continue;
+        // Unless it is being recovered: then it is listed as that, whatever its Session is doing.
+        const row = this.recovery.forPr(url);
+        const origin = src.workspaceId === ws.id ? ws : this.fleet.state.workspaces.find((w) => w.id === src.workspaceId);
+        const originPhase = origin === ws ? null : origin?.orchestrators.find((x) => x.id === src.orchestratorId)?.phase;
+        if (!row && (originPhase ? !showsCards(originPhase) : !shows(src.orchestratorId))) continue;
+        const foreign = !prInScope(url, scope);
+        if (foreign && (await this.repoOwner(url))) continue;
         // Already shown on that session's blocked card.
         if (items.some((i) => i.pr?.url === url)) continue;
-        const pr = await prInfo(url);
+        const pr = (await prInfo(url)) ?? row?.item.pr ?? null;
         if (!pr || pr.state === 'merged' || pr.state === 'closed') continue;
-        const o = src.orchestratorId ? ws.orchestrators.find((x) => x.id === src.orchestratorId) : undefined;
+        const o = src.orchestratorId ? origin?.orchestrators.find((x) => x.id === src.orchestratorId) : undefined;
         const req = src.requestId ? getRequest(src.requestId) : null;
         const prContext = `Pull request: ${pr.repo}#${pr.number} "${pr.title}" by ${pr.author ?? 'unknown'}, ${pr.state}, +${pr.additions ?? '?'} −${pr.deletions ?? '?'}, checks ${pr.checks ?? 'none'}, review ${pr.reviewDecision ?? 'none'}.${req ? `\nRequest: ${req.text}` : ''}${o ? `\n\n${await this.contextFor(o, o.leadPaneId, 'none')}` : ''}`;
         const reply = situation('pr', `pr|${url}|${pr.state}|${pr.checks}|${pr.reviewDecision}`, prContext, () => this.soon());
@@ -1233,6 +1509,8 @@ export class Attention {
           pr,
           options: [],
           actions: pr.state === 'open' ? ['merge', 'open', 'dismiss'] : ['open', 'dismiss'],
+          ...(foreign ? { mergeBlocker: OTHER_REPO } : {}),
+          ...(src.workspaceId !== ws.id ? { originWorkspaceId: src.workspaceId } : {}),
         });
       }
 
@@ -1283,6 +1561,25 @@ ${verdict}` : ''}`,
           pr: null,
           options: [],
           actions: ['open', 'dismiss'],
+        });
+      }
+
+      // Worktrees the sweep (worktrees/sweep.ts) left for you: one informational card per repo, on its first Workspace.
+      const left = this.fleet.state.workspaces.find((w) => w.root === ws.root) === ws ? worktreeSweep.keptFor(ws.root) : [];
+      const leftCard = keptCard(left);
+      if (leftCard) {
+        items.push({
+          id: `worktrees:${ws.root}`,
+          workspaceId: ws.id,
+          kind: 'system',
+          ...leftCard,
+          at: worktreeSweep.keptAt(left),
+          orchestratorId: null,
+          paneId: null,
+          requestId: null,
+          pr: null,
+          options: [],
+          actions: ['dismiss'],
         });
       }
 
@@ -1338,7 +1635,7 @@ ${verdict}` : ''}`,
       const clearedNow = new Set<string>();
       // A card whose PR merged or closed since the last build (outside a card's Merge) stays as "✓ Merged" / "Closed".
       // Merged: it is cleared instead, once every PR it covers is merged (else the live card carries the next one).
-      for (const p of this.items.get(ws.id) ?? []) {
+      for (const p of [...(this.items.get(ws.id) ?? []), ...(this.recoveringItems.get(ws.id) ?? [])]) {
         if (!p.pr || settled(p.pr) || items.some((i) => i.id === p.id && i.pr?.url === p.pr!.url)) continue;
         const fresh = await prInfo(p.pr.url);
         if (fresh?.state === 'merged' && clearsOnMerge(p)) {
@@ -1383,16 +1680,19 @@ ${verdict}` : ''}`,
         this.cardText.apply(item, { generate: item.kind !== 'blocked' && item.kind !== 'pr' && item.kind !== 'done' });
       }
 
+      const split = await this.recover(ws.id, items);
+
       const order = { approval: 0, blocked: 1, plan: 2, ops: 2, pr: 3, answer: 4, report: 4, done: 5, system: 6 } as const;
-      const listed = items
+      const listed = split.visible
         .filter((i) => !this.dismissed(i))
-        .map((i) => retarget(i, targets))
+        .map((i) => retarget(i, this.targetsFor(i)))
         .sort((a, b) => order[a.kind] - order[b.kind] || b.at - a.at);
       // Snoozed cards (snooze.ts) leave the list until their time is up or they change; the rest show.
       expireSnoozes();
       const { visible, snoozed } = splitSnoozed(listed, snoozesFor(ws.id));
       this.items.set(ws.id, visible);
       this.snoozedItems.set(ws.id, snoozed);
+      this.recoveringItems.set(ws.id, split.recovering.map((i) => retarget(i, this.targetsFor(i))));
       this.publish(ws.id, visible);
       this.armWake();
     }

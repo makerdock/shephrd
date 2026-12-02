@@ -7,7 +7,8 @@ import path from 'node:path';
 import type { ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
-import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, promptAgent, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
+import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
+import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import { locateOptions } from '../prompts/answer.ts';
 import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
 import { DECISION_LINE, OUTCOME_BRIEF, deliverNote, outcomeFooter } from './outcomes.ts';
@@ -19,6 +20,8 @@ import { getRequest, newRequest, remember, saveRequest } from './ledger.ts';
 import { sessionMemoryBlock } from '../memory/inject.ts';
 import { markActed, stillRunning } from './phase.ts';
 import { recordClosed, setWorktreeKept } from './archive.ts';
+import { isUnder, linkedWorktree, real } from '../worktrees/git.ts';
+import { isSessionWorktree, retire, withWorktrees } from '../worktrees/retire.ts';
 import { readHarnessSettings } from '../settings.ts';
 import type { Activity } from './activity.ts';
 import { askHaiku } from './cheap-model.ts';
@@ -440,7 +443,7 @@ const CLOUD_DOC_NOTE = '\nIn a cloud box `publish_artifact` is not available: de
 
 /** Route a refined prompt to an existing Session (or any Project of the Workspace) and log it on the request. */
 export async function sendToSession(o: Orchestrator, prompt: string, request: { text: string; requestId?: string } | null): Promise<string | null> {
-  await promptAgent(o.leadPaneId, systemTurn('from the Workspace agent', prompt));
+  await promptPane(o.leadPaneId, systemTurn('from the Workspace agent', prompt), { launchWaitMs: TOOL_LAUNCH_WAIT_MS });
   markActed(o.id);
   cloudActed(o.leadPaneId);
   if (!request) return null;
@@ -479,13 +482,23 @@ export async function unsavedFacts(checkout: string): Promise<UnsavedFacts> {
   return { readable: true, uncommitted, unpushed: own === null ? 1 : Number(own) || 0, noUpstream: true };
 }
 
-/** Where a Project or Session lives, as closing sees it: its lead, its checkout, and whether that is its own worktree. */
-function closeTarget(fleet: Fleet, o: Orchestrator) {
+/**
+ * Where a Project or Session lives, as closing sees it: its lead, its checkout, and whether that is its own worktree.
+ * git says whether it is a worktree, not the pane's branch stamp: a stamp that got lost closed Sessions as plain tabs,
+ * with no unsaved-work check and their worktree left behind. Its own means Shephrd made it (or stamped the tab), so
+ * closing a tab that merely sits in some other worktree never removes it. `shared`: another tab is in it too.
+ */
+export async function closeTarget(fleet: Fleet, o: Orchestrator) {
   const lead = o.agents.find((a) => a.paneId === o.leadPaneId) ?? o.agents[0];
   const root = fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null;
-  const cwd = o.session?.path || lead?.cwd || root || '';
-  const isWorktree = !!(o.session?.branch && o.session.path && root && path.resolve(o.session.path) !== path.resolve(root));
-  return { lead, root, cwd, isWorktree };
+  const dir = o.session?.path || lead?.cwd || root || '';
+  const linked = o.session?.cloud ? null : await linkedWorktree(dir);
+  const isWorktree = !!linked && (isSessionWorktree(linked.top) || !!o.session?.branch);
+  // An unreadable folder a Session was stamped with still counts as its worktree: nothing says it is safe to drop.
+  const unreadable = !linked && !!(o.session?.branch && o.session.path && root && !o.session.cloud && real(o.session.path) !== real(root) && (await run('git', ['-C', dir, 'rev-parse', 'HEAD'], { timeout: 5_000 }).then(() => false, () => true)));
+  const cwd = isWorktree ? linked!.top : dir;
+  const shared = isWorktree && (fleet.snapshot?.panes ?? []).some((p) => p.tab_id !== o.id && isUnder(real(p.cwd), real(cwd)));
+  return { lead, root, cwd, isWorktree: isWorktree || unreadable, main: linked?.main ?? root, branch: linked?.branch ?? o.session?.branch ?? null, shared };
 }
 
 /**
@@ -509,9 +522,10 @@ export async function closeSession(
   o: Orchestrator,
   opts: { reason: string; auto?: boolean; prs?: ClosedSession['prs']; discard?: boolean; stop?: boolean },
 ): Promise<CloseOutcome> {
-  const { lead, root, cwd, isWorktree } = closeTarget(fleet, o);
+  const { lead, cwd, isWorktree, main, branch, shared } = await closeTarget(fleet, o);
   if (lead?.status === 'working' && !opts.stop) return { closed: false, reason: `"${o.name}" is working right now; closing would cut it off.` };
-  const unsavedWork = isWorktree ? await unsaved(cwd) : [];
+  // A worktree another tab is in stays, so closing this tab loses nothing in it.
+  const unsavedWork = isWorktree && !shared ? await unsaved(cwd) : [];
   // Work is never parked: unsaved work gets committed and PR'd first, or dropped on purpose (`discard`).
   if (unsavedWork.length && !opts.discard) {
     return { closed: false, reason: `"${o.name}" has ${unsavedWork.join(', ')}. Have it commit, push and open a PR, or close with discard: true to drop it.` };
@@ -521,7 +535,7 @@ export async function closeSession(
     const box = await closeCloud(o, { discard: !!opts.discard });
     if (!box.closed) return { closed: false, reason: `"${o.name}": ${box.reason}` };
   }
-  const kept: string[] = [];
+  const kept: string[] = shared ? ['another tab is in it'] : [];
   const closedId = recordClosed({
     workspaceId: o.workspaceId,
     name: o.name,
@@ -530,7 +544,7 @@ export async function closeSession(
     // herdr reports no session id for every harness (Devin's integration may be missing): the transcript reader's.
     agentSessionId: lead?.sessionId ?? (lead ? fleet.transcriptSessionOf(lead.paneId) : null),
     cwd,
-    branch: o.session?.branch ?? null,
+    branch: isWorktree ? branch : (o.session?.branch ?? null),
     isWorktree,
     worktreeKept: isWorktree && kept.length > 0,
     kept,
@@ -547,16 +561,14 @@ export async function closeSession(
     removedWorktree = true;
   } else {
     await closeTab(o.id);
-    if (isWorktree && root) {
-      // Forced only when you chose to drop its work (`discard`); otherwise never forced: git refuses if something changed in between, and then the worktree simply stays.
-      removedWorktree = await run('git', ['-C', root, 'worktree', 'remove', ...(opts.discard ? ['--force'] : []), cwd], { timeout: 60_000 }).then(
-        () => true,
-        (err) => {
-          console.error(`[sessions] worktree remove ${cwd} failed:`, (err as Error).message);
-          return false;
-        },
-      );
-      if (!removedWorktree) setWorktreeKept(closedId, ['git refused to remove it']);
+    if (isWorktree && main && !shared) {
+      const why = await removeOwnWorktree(cwd, main, !!opts.discard);
+      removedWorktree = !why;
+      if (why) {
+        console.error(`[sessions] worktree remove ${cwd} failed:`, why);
+        setWorktreeKept(closedId, [why]);
+        kept.push(why);
+      }
     }
   }
   const req = o.session?.requestId ? getRequest(o.session.requestId) : null;
@@ -567,6 +579,23 @@ export async function closeSession(
     remember({ kind: 'note', ref: req.id, workspaceId: req.workspaceId, text: `Session "${o.name}" closed${opts.auto ? ' automatically' : ''} (${opts.reason}); request ${req.id} is ${req.status}.` });
   }
   return { closed: true, closedId, removedWorktree, kept };
+}
+
+/**
+ * Remove a closed Session's worktree; null when it is gone, else why it stays (the sweep, worktrees/sweep.ts, tries
+ * again). Shephrd's own go through `retire` (all at once, the files deleted in the background). One somewhere else is
+ * `git worktree remove`d with no time limit: a killed one leaves it half deleted.
+ */
+async function removeOwnWorktree(cwd: string, main: string, discard: boolean): Promise<string | null> {
+  // Forced only when you chose to drop its work (`discard`); otherwise never forced: git refuses if something changed in between, and then the worktree simply stays.
+  if (isSessionWorktree(cwd)) {
+    const check = async (at: string) => (await unsaved(at)).join(', ') || null;
+    return withWorktrees(() => retire(cwd, main, discard ? undefined : check)).catch((err: Error) => err.message);
+  }
+  return run('git', ['-C', main, 'worktree', 'remove', ...(discard ? ['--force'] : []), cwd]).then(
+    () => null,
+    (err: Error) => `git refused to remove it: ${err.message}`,
+  );
 }
 
 /**
@@ -597,8 +626,8 @@ const SUMMARY_TTL_MS = 10 * 60_000;
  * (`tabs/close-preview.ts`). Only an active tab asks the model.
  */
 export async function closePreview(fleet: Fleet, activity: Activity, o: Orchestrator, opts: { summary: boolean }): Promise<ClosePreview> {
-  const { cwd, isWorktree } = closeTarget(fleet, o);
-  const git = isWorktree ? await unsavedFacts(cwd) : null;
+  const { cwd, isWorktree, shared } = await closeTarget(fleet, o);
+  const git = isWorktree && !shared ? await unsavedFacts(cwd) : null;
   const branch = o.session?.branch ?? (cwd ? await run('git', ['-C', cwd, 'rev-parse', '--abbrev-ref', 'HEAD'], { timeout: 5_000 }).then((r) => r.stdout.trim() || null, () => null) : null);
   const base = previewFacts({ o, branch, git, running: stillRunning(o) });
   if (!base.active) return base;

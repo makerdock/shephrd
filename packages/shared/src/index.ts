@@ -523,7 +523,7 @@ export const TAB_AGENT_KINDS: readonly TabAgentKind[] = ['claude', 'codex', 'ope
  *   `POST /workspaces/:id/tabs` when `kind` is omitted), a Session (`spawn_session` without `harness`), an idea's
  *   planning agent.
  * - `worker`: a local Worker `spawn_worker` starts.
- * Both default to `codex`. Primary changes update headless Workspace chats and migrate open local Claude/Codex/Devin
+ * Both default to `claude`. Primary changes update headless Workspace chats and migrate open local Claude/Codex/Devin
  * sessions when idle. Cloud Sessions still require Claude.
  */
 export interface HarnessSettings {

@@ -183,7 +183,7 @@ export class Setup {
     await this.usePrimary(spec);
   }
 
-  /** A level whose primary harness can't run here (Codex is the default) would fail every start: the new one takes it. */
+  /** A level whose primary harness can't run here (Claude Code is the default) would fail every start: the new one takes it. */
   private async usePrimary(spec: SetupToolSpec): Promise<void> {
     if (spec.kind !== 'harness') return;
     const { tools } = await this.status();

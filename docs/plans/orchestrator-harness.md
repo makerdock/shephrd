@@ -2,6 +2,9 @@
 
 Status: plan only (no code changed). Written 2026-11-26.
 
+Update 2026-12-01: Claude runs on the Agent SDK only; acpx drives Codex and Devin. Claude through acpx lost skills, hooks,
+Composio, approval cards, images and its own shell, and the chats got visibly worse. The parts on acpx-claude below are history.
+
 **Goal.** Make the headless Workspace agent's harness a setting the user can switch: the embedded Claude Agent SDK
 (today's behavior, full Claude Code fidelity) or acpx driving `claude` or `codex`. Motivation: the user's Claude
 subscription exhausts mid-cycle, and pointing the SDK at third-party Anthropic-compatible endpoints (z.ai, Baseten)

@@ -63,6 +63,11 @@ The right column of the Workspace agent tab: approvals, blocked agents, PRs to r
 steps to do or results to check, answers to read, and Projects that ended a turn asking you something, one card at a
 time, kept current by the server. A delivered Outcome stays until you decide on it.
 
+**Recovery**:
+A Needs-you card's failed action (a merge that conflicts, failing checks, a PR in the wrong Workspace) handed to the
+Session it came from, once, before it reaches you. The card waits under "Agents fixing" and comes back when GitHub shows
+it fixed, or with what was tried and the one thing only you can do.
+
 **Feedback**:
 A problem a Session or Worker flags to the Workspace agent with `submit_feedback` — stuck in a loop, repeated failures,
 or something weird in the tooling, environment or setup that doesn't work as it expects. Stored (`feedback_reports`),

@@ -7,7 +7,7 @@ import { readHarnessSettings } from '../settings.ts';
 
 export function primaryPaHarness(): PaAgent {
   const primary = readHarnessSettings().orchestrator;
-  return primary === 'opencode' ? 'codex' : primary;
+  return primary === 'opencode' ? 'claude' : primary;
 }
 
 /**
@@ -62,7 +62,7 @@ export function backgroundHarness(): PaAgent {
   if (!which('acpx')) throw new AcpxError("acpx isn't installed, or isn't on the shephrd server's PATH.", 'missing');
   const chosen = readSettings(path.join(config.dataDir, 'pa', 'settings.json')).agent ?? primaryPaHarness();
   const installed = detectAgents();
-  const agent = installed.includes(chosen) ? chosen : null;
+  const agent = installed.includes(chosen) ? chosen : installed[0];
   if (!agent) throw new AcpxError('None of the PA harnesses (Claude Code, Codex, Devin) is installed where the shephrd server can find it.', 'missing');
   return agent;
 }

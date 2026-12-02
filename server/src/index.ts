@@ -24,6 +24,7 @@ import { IdeaArchiver, fleetArchiveDeps, liveIdeaActivity } from './ideas/archiv
 import { warmCheapModel } from './workspace-agent/cheap-model.ts';
 import { setupPath } from './setup/exec.ts';
 import { startLoadGuard } from './system/live.ts';
+import { startWorktreeSweep } from './worktrees/live.ts';
 
 // Tools Shephrd installs land in ~/.local/bin (setup/): everything this process spawns must find them there.
 process.env.PATH = setupPath();
@@ -39,6 +40,8 @@ fleet.start();
 startCloud(fleet);
 // The load guard (system/): samples this Mac every 15 s, queues spawns and pauses heavy agents when it is overloaded.
 startLoadGuard(fleet);
+// Session worktrees whose work is over (worktrees/): removed on start and hourly; unsure ones go on a Needs-you card.
+startWorktreeSweep(fleet);
 
 const app = express();
 app.disable('x-powered-by');

@@ -71,6 +71,11 @@ export function refWorkspace(ref: string): string | null {
 }
 
 const cache = new Map<string, { at: number; repos: Promise<Set<string>> }>();
+/** Roots whose repo `gh` couldn't resolve the last time: a renamed repo's own PRs look foreign there. */
+const unresolved = new Set<string>();
+
+/** Whether the Workspace's repos are known for sure (`workspaceRepos` read the remote and `gh` resolved it). */
+export const reposResolved = (root: string | null | undefined): boolean => !!root && !unresolved.has(root);
 
 async function resolveRepos(root: string): Promise<Set<string>> {
   const repos = new Set<string>();
@@ -86,12 +91,16 @@ async function resolveRepos(root: string): Promise<Set<string>> {
       // not a git repo
     }
   }
+  unresolved.add(root);
   const literal = remote ? repoOfRemote(remote) : null;
   if (!literal) return repos;
   repos.add(literal);
   try {
     const name = (await run('gh', ['repo', 'view', literal, '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { timeout: 15_000, env })).stdout.trim();
-    if (/^[\w.-]+\/[\w.-]+$/.test(name)) repos.add(name.toLowerCase());
+    if (/^[\w.-]+\/[\w.-]+$/.test(name)) {
+      repos.add(name.toLowerCase());
+      unresolved.delete(root);
+    }
   } catch {
     // gh missing or offline: the remote's own name still scopes it
   }

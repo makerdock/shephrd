@@ -144,6 +144,8 @@ struct OverviewPage: View {
                 // by project.
                 NeedsYouDeck(items: groups.flatMap(\.items) + ideaCards, showsProject: true, focusId: focus?.cardId)
             }
+            // Cards an agent is fixing (RecoveryViews.swift).
+            RecoveringSection(showsProject: true)
             // Snoozed cards across every project, folded (SnoozeViews.swift).
             SnoozedSection(showsProject: true)
             // Cards that cleared themselves (merged PRs, ended requests), folded (ClearedViews.swift).

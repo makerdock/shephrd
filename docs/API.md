@@ -22,7 +22,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | GET | `/stats/transcripts` | `TranscriptStats`, read-only: since the server started, transcript polls (`unchanged` = a `stat` only), bytes parsed and trackers made; screen reads (`pane.read`) sent, served from the cache and joined; and every fallback to a screen read, by `FallbackReason` and per pane (reason, the session herdr bound, cwd, count). The same summary is logged every 5 minutes. Code: `server/src/transcripts/stats.ts`. |
 | GET | `/agents/:paneId/screen?lines=` | Raw terminal text. |
 | GET | `/agents/:paneId/prompt` | `PanePrompt` for a blocked agent (poll while `parsing`). |
-| POST | `/agents/:paneId/prompt` `{text}` | Types `text` into the agent and presses Enter. |
+| POST | `/agents/:paneId/prompt` `{text}` | Types `text` into the agent and presses Enter. A local agent still launching (its first turn, up to 60 s; herdr refuses it) is retried for 10 s (`send_to_session`, `message_project`: 65 s), then `agent_starting`. A cloud Session's mirror pane: into its box, confirmed ("Cloud Sessions" → Prompts; errors carry `code` `box_unreachable`, `box_no_agent`, `box_unconfirmed` or `agent_blocked`). |
 | POST | `/agents/:paneId/prompt/answer` `{optionIndex, expect}` or `{text, expect}` | Answers a blocked agent's prompt the ovis way: finds the options on screen, presses ↑/↓ to the chosen one, Enter (never types the option's number; many menus aren't numbered). `text` only when `prompt.freeText`. 409 when the prompt on screen is no longer `expect`. |
 | POST | `/agents/:paneId/keys` `{keys[]}` | Raw keys (`pane.send_keys`, which works while blocked): Esc, interrupts. Use `/prompt/answer` for options. |
 | POST | `/agents/:paneId/focus` | Focuses the pane in the herdr TUI ("Open in herdr"). |
@@ -194,8 +194,8 @@ When the caller doesn't pick a harness the server's primary harness decides (`se
 400 otherwise) and answers the whole stored object. `orchestrator` covers the Workspace agent tab
 (`/workspaces/:id/workspace-agent`, `/hooks/workspace-created`), a Project (`/workspaces/:id/tabs` or `start_project`
 without `kind`), a Session (`spawn_session` without `harness`) and an idea's planning agent; `worker` covers a local
-`spawn_worker`. Both default to `claude`. Cloud Sessions and the headless Workspace agent always run Claude Code. The
-apps edit it in the Mac's Settings → General and the phone's "All projects" (both routes are on the LAN allowlist).
+`spawn_worker`. Both default to `claude`. Cloud Sessions always run Claude Code; the headless
+Workspace agent follows `orchestrator` (Claude on the Agent SDK, Codex and Devin on acpx). The apps edit it in the Mac's Settings → General and the phone's "All projects" (both routes are on the LAN allowlist).
 
 ## Workspaces and Projects
 
@@ -255,7 +255,7 @@ Not on the phone's allowlist; full-scope devices (a paired Mac) can use them, wi
 | POST | `/workspaces/:id/agent/interrupt` | Stops the current turn. |
 | GET | `/orchestrator/model` | `OrchestratorModelStatus`: which Anthropic Messages-compatible endpoint and model every Workspace agent runs on (see "Orchestrator model" below), plus `tokenSource` and `envOverrides` — never the token itself. |
 | PUT | `/orchestrator/model` `OrchestratorModelUpdate` `{baseUrl?, model?, token?}` | A PATCH: each field absent keeps it, `null` clears it, a string sets it → the new `OrchestratorModelStatus`. 400 for a bad body; 409 when a patched field comes from `SHEPHRD_ORCHESTRATOR_*` in the server env or `~/.shephrd/.env`. On save, every running Workspace agent is stopped; each resumes its session on the new settings with its next message. |
-| GET | `/orchestrator/harness` | `OrchestratorHarnessStatus`: which driver and harness every Workspace agent runs on — `sdk` (the embedded Claude Agent SDK, the default) or `acpx` driving `claude`/`codex`, plus the optional `--model` override (docs/plans/orchestrator-harness.md). |
+| GET | `/orchestrator/harness` | `OrchestratorHarnessStatus`: which driver and harness every Workspace agent runs on — `sdk` (the embedded Claude Agent SDK, always and only for Claude, the default) or `acpx` driving `codex`/`devin`, plus the optional `--model` override (docs/plans/orchestrator-harness.md). |
 | POST | `/sessions/:id/migrate` `{harness: claude\|codex\|devin}` | Queues moving a local Session to another harness (202). 409 for cloud Sessions and other harnesses. `GET /session-migrations` lists the jobs, `GET /sessions/:id/migrations` a Session's saved handoffs |
 | PUT | `/orchestrator/harness` `OrchestratorHarnessUpdate` `{driver?, harness?, model?}` | A PATCH: each field absent keeps it, `null` clears it back to the default → the new `OrchestratorHarnessStatus`. 400 for a bad body. On save, every running Workspace agent is stopped; each starts **fresh** on the new driver with its next message — conversations don't port across harnesses (the ledger's `workspace_agents.driver` keys sessions per driver so one is never resumed on the wrong one). |
 | GET | `/workspaces/:id/agent/tools` | The Workspace agent's tool catalog (`{tools: [{name, description, inputSchema}]}`, JSON Schemas converted from the zod shapes): the stdio MCP server (mcp-stdio.ts) the acpx backend points its harness at fetches it here, so it never drifts from orchestrator-tools.ts. |
@@ -267,9 +267,10 @@ Not on the phone's allowlist; full-scope devices (a paired Mac) can use them, wi
 | POST | `/attention/snooze` `{id, until}` | Snooze a card (`AttentionSnoozeRequest`; `until` in epoch ms, in the future, at most 30 days out). It leaves the list at once, so it is out of badges and pushes, and is listed in the SSE `attention` event's `snoozed` (each with `snooze {until, at}`). Snoozing a snoozed card changes its time. It comes back when `until` passes, or early when the thing behind it changes: its Session reports (`report_to_workspace`), you or the Workspace agent message the Session, a new question or delivery, or its PR's state, checks or review decision change. A woken card notifies once. Stored in SQLite (`attention_snoozed`), so it survives a restart. → `AttentionSnoozeResult` `{ok, snooze}`; 400 for a bad `until`, 404 for no such card. Also on the LAN. |
 | POST | `/attention/unsnooze` `{id}` | Bring a snoozed card back now. The event that pushes it names it in `quiet`, so no notification is sent. → `{ok, snooze: null}`; 404 when it isn't snoozed. Also on the LAN. |
 | GET | `/workspaces/:id/attention/cleared` | That Workspace's cleared cards, newest first (`AttentionCleared[]`: `{id, workspaceId, kind, title, label, reason, prs, orchestratorId, requestId, at}`): the "Cleared (n)" history under Needs you. Live through SSE `attention` `cleared`. Read-only. Also on the LAN. |
+| GET | `/workspaces/:id/attention/recovering` | That Workspace's cards an agent is fixing, or that wait on checks (`AttentionItem[]`, each with `recovery`): the "Agents fixing (n)" row under Needs you. See "Agent recovery". Live through SSE `attention` `recovering`. Read-only. Also on the LAN. |
 | GET | `/workspaces/:id/attention/snoozed` | That Workspace's snoozed cards, soonest to wake first (`AttentionItem[]`, each with `snooze`): the "Snoozed (n)" row at the bottom of Needs you. Live through SSE `attention` `snoozed`. Also on the LAN. |
 | GET | `/attention/pr-status?id=` | A card with a PR came into view (or the app came to the front): → `AttentionPrStatus` `{item}`, the card with its PR read again when the last read is older than 15 s (`gh pr view`: state, draft, `mergeable`, `mergeStateStatus`, checks). One `gh` call per PR at a time, however many apps ask. Every card with that PR is updated and each list that changed is pushed as SSE `attention`, so other open apps refresh too. A PR that merged elsewhere clears its card by itself (see "Cleared cards"): the answer is the card read as merged, and the pushed list no longer has it. One that closed without merging turns its card into "Closed" (`mergeBlocker` `closed`, `actions` with `dismiss`), kept until dismissed (24 h at most). `id` is the card id (a query parameter: card ids hold `:` and `/`). 404 for no such card, 400 for a card without a PR, 403 for a PR outside the Workspace's repo. Also on the LAN. |
-| POST | `/attention/fix` `{id, problem}` | "Fix conflicts" (`problem: conflicts`) / "Fix checks" (`checks`) on a card with a PR: its Session is sent a fixed message naming the PR (conflicts: bring `origin/<base>` in, resolve, re-run lint and tests, push, report when MERGEABLE; checks: fix them, push, report when green). A closed Session is reopened first (same conversation and worktree) and gets it once its agent is ready. The Workspace agent is told. → `AttentionFixResult` `{ok, sentTo, reopened}`; 409 when the PR is already merged/closed or the card has no Session, 403 outside the Workspace's repo. Also on the LAN. |
+| POST | `/attention/fix` `{id, problem}` | "Fix conflicts" (`problem: conflicts`) / "Fix checks" (`checks`) on a card with a PR: its Session is sent a fixed message naming the PR (conflicts: bring `origin/<base>` in, resolve, re-run lint and tests, push, report when MERGEABLE; checks: fix them, push, report when green). A closed Session is reopened first (same conversation and worktree) and gets it once its agent is ready. The Workspace agent is told. → `AttentionFixResult` `{ok, sentTo, reopened}`; Starts a recovery ("Agent recovery"): pressing it again while a Session is on that PR sends nothing. 409 when the PR is already merged/closed or there is no Session to ask, 403 outside the Workspace's repo. Also on the LAN. |
 | POST | `/attention/pr-dismiss` `{id}` | Dismiss a card whose PR is merged or closed, and only such a card (400 for any other). The phone's Dismiss for "✓ Merged" / "Closed"; the Mac uses `/attention/dismiss`. Also on the LAN. |
 | POST | `/attention/outcome` `{id, decision, note?}` | Decide on a delivered plan/ops/answer card (`OutcomeDecisionRequest`; `id` is `outcome:<requestId>`). `decision`: `approve` / `request-changes` (plan; `note` required), `done` / `retry` (ops), `acknowledge` (answer). Records `RequestRecord.decision`, sends `request-changes` / `retry` with the note to the Session (or tells the Workspace agent to reopen it when its tab is gone), and reports the decision to the Workspace agent. → `{ok, decision, sentTo}`; 400 for a decision the outcome doesn't take, 404 for no delivered outcome. Also on the LAN. |
 | GET | `/media?path=<absolute or ~/ path>` | One local image or video (png, jpg, gif, webp, heic, mp4, m4v, mov, webm), served with its type, `nosniff` and a sandbox CSP; Range requests work. Only when its real path (symlinks resolved) is a regular file under the data dir (Session worktrees are in `<dataDir>/worktrees`) or a `/tmp/claude-*` scratch dir, or an image (never a video) under a Session worktree root or a screenshot folder Sessions link (`~/.herdr/worktrees`, `~/.shephrd/worktrees`, `~/Downloads`, `~/Library/Application Support/CleanShot/media`; `media.ts` `imageRoots`), else 404 (`server/src/media/media.ts`). Reusable by any feature that shows local media (Needs-you cards, chat). Also on the LAN (read-only). |
@@ -295,7 +296,8 @@ login. Setting `baseUrl` (e.g. `https://api.z.ai/api/anthropic`, `https://infere
 Needs-you cards, the plugin's SessionStart role — while running the agent on the endpoint's model (`model` is passed
 as the SDK `model` option and to `ANTHROPIC_DEFAULT_{HAIKU,SONNET,OPUS}_MODEL`, so Claude Code's haiku-tier calls
 don't hit the endpoint with a `claude-*` slug; `token` is sent to the agent as `ANTHROPIC_AUTH_TOKEN` and a set token
-also drops a stray `ANTHROPIC_API_KEY`, which would belong to the wrong endpoint).
+also drops a stray `ANTHROPIC_API_KEY`, which would belong to the wrong endpoint). A token with no endpoint is not sent: the agents then run on the
+local Claude login.
 
 Settings live in `<dataDir>/orchestrator-model.json` (mode 0600), and each field can instead come from the server's
 env or the env file (`SHEPHRD_ORCHESTRATOR_BASE_URL`, `SHEPHRD_ORCHESTRATOR_MODEL`, `SHEPHRD_ORCHESTRATOR_AUTH_TOKEN`);
@@ -811,6 +813,42 @@ Ideas → that idea), or the launch argument `--open-idea <id>` (simulator scree
   Session (`/mcp/report`) or a message to it (`onActed`) deletes its rows outright. The feed re-arms a timer for the
   soonest `until`, so a card wakes on time, not on the next minute tick.
 
+- **Cross-repo PRs.** A PR a Session's plan lists that is in another repo is carded in the open Workspace that owns that
+  repo (`originWorkspaceId` is the Session's Workspace; `orchestratorId` a tab there), where Merge passes the scope
+  check. With no such Workspace open the card stays where it is, with `mergeBlocker` `other repo` and no Merge.
+  `/attention/merge` still refuses any PR outside the card's Workspace repo.
+
+## Agent recovery
+
+`server/src/workspace-agent/recovery.ts`, table `attention_recovery`. A card's action that fails for a reason its Session
+can fix goes to that Session, once, before it goes to you. `AttentionItem.recovery` (`AttentionRecovery`) says where it stands.
+
+- **What starts one.** A pressed Merge that was refused or failed (any card with a PR), a pressed Fix conflicts / Fix
+  checks, and by itself an open PR card that shows conflicts, failing checks or `other repo`, when a live Session that is
+  not busy owns the PR. `SHEPHRD_AUTO_RECOVERY=0` turns off the by-itself ones. At most 3 of those run at once per
+  Workspace, one per Session. Drafts, dismissed and snoozed cards, network errors and unreadable PRs start none.
+- **Routing** (`routeOf`): repair (`conflicts`, `checks-failing`, `behind`, `draft`, `branch-rules`, `refused`,
+  `foreign-repo`), wait (`checks-pending`: no message to anyone), you (`review`, `auth`).
+- **Which Session.** Only in the Workspace the work came from: the live one on the PR's branch, else the one whose request
+  opened the PR, else the one whose plan lists it; for something you pressed, else the card's own if it opened the PR or
+  its decision names it. Never one that only mentions the PR. A closed one is reopened only for something you pressed.
+- **Once.** The row is claimed in SQLite before anything is sent, and a PR has at most one active row (unique index), so
+  polls, repeated taps, two apps and a restart send nothing more. A claim left by a crash counts as sent.
+- **The message** carries the card, PR, repo, Workspace, request, Session, failure, the tool's output (redacted, quoted as
+  data) and the limits: that PR only, and no approval to merge, deploy or change rules.
+- **Status.** `fixing` and `waiting` cards are in the event's `recovering`, not in `items`: no badge, no push, always
+  listed. `fixed`: the check that failed now passes on GitHub; the card is back in `items` with Merge, which is never
+  pressed for you. `needs-you`: back in `items` with `reason`, `tried` and `userAction`, and one notification.
+- **It comes back to you** when the Session's turn ended and the check still fails 2 minutes later, after 60 minutes (2
+  hours for running checks), when the message can't be sent or the Session is gone, when it reports `blocked`
+  (`report_to_workspace`: `needs` becomes `userAction`; with several PRs in hand, the one the report names, else the latest), or when the same failure returns after 2 fixes in a day. If the
+  Session raised a decision card instead (`choices`), that card is the one shown and this one stays in `recovering`; your answer
+  puts it back to `fixing` with a fresh deadline.
+- **After that** nothing is sent again by itself. Pressing Fix tries once more; the check passing clears it. A
+  sign-in stays until a Merge gets further. A row whose Workspace is gone for 10 minutes lets go of its PR.
+- **On the wire.** `AttentionMergeError.recoveryId` is set when the failed Merge is in a recovery: the apps show the card's
+  `recovery` then, and the error line with Retry only when it is null.
+
 ## Needs-you notifications
 
 `server/src/notify/`. Every SSE `attention` list goes through the `Notifier` (`notifier.ts`), which keeps the card ids it
@@ -843,7 +881,9 @@ cached 45 minutes; the key itself is never logged, and failures log the device i
 
 ## Closed Projects and Sessions (closing is reversible)
 
-Closing never asks and never loses work. Before anything is closed, `closeSession` records it: name, folder, branch, the agent's own session id, request and PRs. A worktree is removed only when everything in it is on the remote; otherwise it stays on disk. A Project or Session closes automatically once it has been idle for 60 s, nothing is running, it has at least one PR, none is open, and every merged one went into the default branch. A reopened tab is never auto-closed again. Each Workspace in `/state` carries `closedSessions` (newest first, max 25).
+Closing never asks and never loses work. Before anything is closed, `closeSession` records it: name, folder, branch, the agent's own session id, request and PRs. A worktree is removed only when everything in it is on the remote; otherwise it stays on disk. Whether a tab is in its own worktree is git's answer, not the pane's stamp, and one another tab is in stays. A Project or Session closes automatically once it has been idle for 60 s, nothing is running, it has at least one PR, none is open, and every merged one went into the default branch. A reopened tab is never auto-closed again. Each Workspace in `/state` carries `closedSessions` (newest first, max 25).
+
+**Leftover worktrees.** On start and hourly the server removes Session worktrees (`<dataDir>/worktrees/<repo>/<branch>`) whose work is over: Session closed and not reopened, or a merged PR whose head is that commit; with no pane or process in it, nothing uncommitted, every commit on a remote (or on a merged PR's local branch), no ignored file that can't be made again, not locked, and 24 h untouched. The branch is never deleted. The rest go on one "Needs you" card per repo (`worktrees:<root>`, kind `system`, action `dismiss`) with why each stays. `SHEPHRD_WORKTREE_SWEEP=0` turns it off.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
@@ -1239,8 +1279,14 @@ SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane sta
   (run beside the box's reads), `hook_prompt_close {id}` → `…/close`; `id` must be a UUID. Replies that land after the
   plugin returned `pending` reach the model from the box's own UserPromptSubmit (`additionalContext`) and Stop
   (`decision: "block"`) hooks, framed as data from Shephrd and capped; nothing is typed into the pane.
-- **Prompts.** `POST /agents/:paneId/prompt` types into the tab's pane, which is attached to the box's tmux, and marks
-  the box working so the bridge polls it.
+- **Prompts.** `POST /agents/:paneId/prompt`, `send_to_session` and every other Message to a mirror pane go into the box
+  over `instabox exec`, not through the pane (`server/src/cloud/prompt.ts` `promptPane`): herdr's `agent.prompt` refuses a
+  mirror pane, whose foreground process is `ssh`. In the box the script checks that Claude Code is in the foreground of
+  the tmux pane and no dialog is open, pastes (bracketed, control characters dropped), presses Enter, and waits up to
+  8 s for Claude Code's transcript to show the Message as a user turn, or queued when it is mid-turn. Nothing is ever
+  typed into the Mac's pane. Errors: `box_unreachable` (exec failed; not confirmed), `box_no_agent`, `agent_blocked`,
+  `box_unconfirmed` (typed, never taken), `box_error`. A slash command is confirmed by leaving the composer. One Message
+  at a time per box; a delivered one marks the box working so the bridge polls it.
 - **Close.** `POST /sessions/:id/close` and `close_session` check the box for uncommitted or unpushed work over exec and
   refuse (`closed: false` with the reason) unless `discard: true`; then the box is deleted and the tab closed. A box that
   can't be read is never treated as safe. Reopening a closed cloud Session is not supported.

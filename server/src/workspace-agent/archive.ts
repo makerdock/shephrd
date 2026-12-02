@@ -16,6 +16,7 @@ import { OpencodeTracker, locateOpencodeSession } from '../transcripts/opencode.
 import { CodexTracker, locateCodexRollout } from '../transcripts/codex.ts';
 import { DevinTracker, locateDevinSession } from '../transcripts/devin.ts';
 import { getRequest, remember, saveRequest } from './ledger.ts';
+import { withWorktrees } from '../worktrees/retire.ts';
 import { acceptOwnWorktreeTrust, startWhenShellReady } from './sessions.ts';
 
 /**
@@ -88,6 +89,17 @@ export function setWorktreeKept(id: string, kept: string[]) {
   cs.worktreeKept = true;
   cs.kept = [...cs.kept, ...kept];
   db.prepare(`UPDATE closed_sessions SET json = ? WHERE id = ?`).run(JSON.stringify(cs), id);
+}
+
+/**
+ * What the worktree sweep (worktrees/sweep.ts) needs to know of the Session that had this folder: its newest record, or
+ * null when there is none or it was reopened (then it may be in use again). `asWorktree`: closed as a worktree, so its
+ * tree was clean or dropped on purpose.
+ */
+export function closedWorktree(dir: string): { asWorktree: boolean } | null {
+  const row = db.prepare(`SELECT json, reopened_at FROM closed_sessions WHERE json_extract(json, '$.cwd') = ? ORDER BY closed_at DESC LIMIT 1`).get(dir) as { json: string; reopened_at: number | null } | undefined;
+  if (!row || row.reopened_at !== null) return null;
+  return { asWorktree: parseJson<ClosedSession>(row.json).isWorktree };
 }
 
 export function getClosed(id: string): ClosedSession | null {
@@ -179,12 +191,15 @@ export async function reopenSession(fleet: Fleet, id: string): Promise<{ tabId: 
   if (!cs) throw new Error(`No closed session ${id}`);
   const ws = fleet.state.workspaces.find((w) => w.id === cs.workspaceId);
   if (!ws) throw new Error(`Its Workspace (${cs.workspaceId}) isn't open in herdr`);
-  if (cs.isWorktree && cs.branch && !existsSync(cs.cwd)) {
-    if (!ws.root) throw new Error(`${ws.name} has no folder to re-add the worktree in`);
-    await restoreWorktree(ws.root, cs.cwd, cs.branch);
-  }
-  const cwd = existsSync(cs.cwd) ? cs.cwd : (ws.root ?? cs.cwd);
-  const tab = await createTab(ws.id, cwd, cs.name.slice(0, 48));
+  // One at a time with worktree removals (worktrees/retire.ts): once the tab is in it, the sweep leaves it alone.
+  const { tab, cwd } = await withWorktrees(async () => {
+    if (cs.isWorktree && cs.branch && !existsSync(cs.cwd)) {
+      if (!ws.root) throw new Error(`${ws.name} has no folder to re-add the worktree in`);
+      await restoreWorktree(ws.root, cs.cwd, cs.branch);
+    }
+    const cwd = existsSync(cs.cwd) ? cs.cwd : (ws.root ?? cs.cwd);
+    return { tab: await createTab(ws.id, cwd, cs.name.slice(0, 48)), cwd };
+  });
   if (cs.requestId || cs.branch) {
     await stampPane(tab.paneId, {
       [PARENT_TOKEN]: ws.id,
