@@ -18,6 +18,8 @@ export interface CheckoutDeps {
   codeDir: () => string;
   /** Whether this machine's `gh` is signed in. Throws `GithubError` when GitHub didn't answer. */
   login: () => Promise<'signed-in' | 'signed-out' | 'no-gh'>;
+  /** This machine's name, as the Mac shows it: messages name it rather than saying "this machine". Default "this machine". */
+  machine?: () => string;
   url: (fullName: string) => Promise<string>;
   gh: () => string | null;
   /** `cloneRepo` (tests: a local remote). `made` is called once the new folder is there, before git fills it. */
@@ -100,6 +102,8 @@ export async function checkoutOf(deps: CheckoutDeps, repo: RepoIdentity, o: { cl
   }
 }
 
+const on = (deps: CheckoutDeps) => deps.machine?.() || 'this machine';
+
 async function checkLogin(deps: CheckoutDeps) {
   let status: Awaited<ReturnType<CheckoutDeps['login']>>;
   try {
@@ -108,8 +112,8 @@ async function checkLogin(deps: CheckoutDeps) {
     if (err instanceof GithubError) throw new MoveProblem('network', err.message);
     throw err;
   }
-  if (status === 'no-gh') throw new MoveProblem('auth', 'The GitHub CLI isn’t installed on this machine. Install it and sign in, then go on.', process.platform === 'darwin' ? 'brew install gh && gh auth login' : 'sudo apt install gh && gh auth login');
-  if (status === 'signed-out') throw new MoveProblem('auth', 'GitHub isn’t signed in on this machine. Sign in, then go on.', 'gh auth login');
+  if (status === 'no-gh') throw new MoveProblem('auth', `The GitHub CLI isn’t installed on ${on(deps)}. Install it and sign in, then go on.`, process.platform === 'darwin' ? 'brew install gh && gh auth login' : 'sudo apt install gh && gh auth login');
+  if (status === 'signed-out') throw new MoveProblem('auth', `GitHub isn’t signed in on ${on(deps)}. Sign in, then go on.`, 'gh auth login');
 }
 
 /** Only remote-tracking refs change: nothing is merged, checked out, pruned or tagged. */

@@ -85,7 +85,7 @@ test('everything GitHub lacks arrives, and the source is left exactly as it was'
   // The receipt.
   assert.deepEqual({ ...expectedReceipt(manifest) }, { counts: job.receipt!.counts, blobs: job.receipt!.blobs, heads: job.receipt!.heads });
   const no = (over: object, why: RegExp) => assert.rejects(from.receive(e.exportId, { ...job.receipt!, ...over }), why);
-  await no({ manifestSha256: 'f'.repeat(64) }, /another export/);
+  await no({ manifestSha256: 'f'.repeat(64) }, /another scan of this project/);
   await no({ counts: { ...job.receipt!.counts, requests: 99 } }, /records/);
   await no({ blobs: 0 }, /files/);
   for (const k of ['work', 'stash@{0}', 'wip@{0}']) await no({ heads: { ...job.receipt!.heads, [k]: '0'.repeat(40) } }, /branches, stashes/);

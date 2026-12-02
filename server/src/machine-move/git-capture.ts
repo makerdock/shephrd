@@ -252,10 +252,10 @@ export async function captureGit(root: string, opts: CaptureOptions): Promise<Ca
       if (tree) {
         const added = split(await must(scratch, ['diff-tree', '-r', '-z', '--no-renames', '--name-only', '--diff-filter=A', w.head, tree], 'comparing the files'));
         const creds = added.filter((p) => credentialName(p) || credentialFile(path.join(w.path, p)));
-        if (creds.length) blockers.add('credential-file', 'A new file looks like a credential. Ignore it or move it away.', creds.map(label));
+        if (creds.length) blockers.add('credential-file', creds.length === 1 ? 'A new file looks like a credential. Ignore it or move it away.' : 'New files look like credentials. Ignore them or move them away.', creds.map(label));
         const edited = split(await must(scratch, ['diff-tree', '-r', '-z', '--no-renames', '--name-only', '--diff-filter=MT', w.head, tree], 'comparing the files'));
         const leaking = await newSecrets(scratch, edited.map((p) => ({ path: p, now: `${tree}:${p}`, before: [`${w.head}:${p}`] })));
-        if (leaking.length) blockers.add('credential-file', 'An edited file has a credential its committed version doesn’t. Take it out.', leaking.map(label));
+        if (leaking.length) blockers.add('credential-file', leaking.length === 1 ? 'An edited file has a credential its committed version doesn’t. Take it out.' : 'Edited files have credentials their committed versions don’t. Take them out.', leaking.map(label));
         const links = (await must(scratch, ['diff-tree', '-r', '-z', '--no-renames', w.head, tree], 'comparing the files')).split('\0');
         const newLinks = links.flatMap((l, i) => (/^:(?!160000)\d{6} 160000 /.test(l) ? [links[i + 1]!] : []));
         if (newLinks.length) blockers.add('submodule', 'A git repository inside this one would be left behind. Move it out, or ignore it.', newLinks.map(label));
