@@ -193,6 +193,12 @@ function harness(opts: { agents?: GuardAgent[]; enabled?: boolean; procs?: Orpha
         await guard.tick();
       }
     },
+    /** A tick that comes `ms` late with the Mac awake: both clocks move. */
+    async lateTick(ms: number) {
+      now += ms;
+      mono += ms;
+      await guard.tick();
+    },
     /** The Mac sleeps `ms`: the wall clock moves, the monotonic one doesn't. */
     sleep(ms: number) {
       now += ms;
@@ -691,7 +697,7 @@ test('wake: a slow tick (wall and monotonic both late) is not a wake', async () 
   const h = harness();
   await h.tick(1);
   h.set(burst());
-  await h.tick(1);
+  await h.lateTick(5 * 60_000);
   await h.tick(1);
   assert.equal(h.guard.level, 'overloaded');
 });
