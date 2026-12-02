@@ -1191,7 +1191,7 @@ test says. Override any threshold in `<dataDir>/load-guard.json` (`LoadThreshold
 **After a wake from sleep** (load-guard.ts): the 1-minute load average jumps to several times the core count right
 after a wake (the sleeping threads all run at once) and decays slowly, which used to read as "overloaded" on an idle
 Mac. Each sample compares the wall clock with the monotonic clock (`performance.now`, which stops while the Mac
-sleeps); more than `WAKE_GAP_MS` (30 s) more wall time than monotonic time is a wake. For `WAKE_WINDOW_MS` (4 min:
+sleeps — on macOS libuv's `uv_hrtime`, behind `performance.now`, reads `mach_absolute_time`, which does not tick while the CPU sleeps, whereas `Date.now` follows the real-time clock); more than `WAKE_GAP_MS` (30 s) more wall time than monotonic time is a wake. For `WAKE_WINDOW_MS` (4 min:
 four 60 s decay constants, plus the 3 calm samples the way down needs) load1 may not push the level up by itself: it
 is capped at the cores the heavy panes really use (their summed CPU / 100). So memory pressure critical, thermal
 serious/critical, free disk under the threshold and sustained heavy pane CPU (2 samples) still overload during the
