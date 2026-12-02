@@ -169,7 +169,13 @@ export async function closePane(paneId: string): Promise<void> {
  * with `agent_not_ready`. `agent.wait` alone doesn't do: the bare shell already counts as idle.
  */
 export async function startAgent(paneId: string, kind: string, name: string, timeoutMs = 60_000, args: string[] = []): Promise<void> {
-  await request('agent.start', { pane_id: paneId, kind, name, timeout_ms: timeoutMs, ...(args.length ? { args } : {}) }, timeoutMs + 5_000);
+  try {
+    await request('agent.start', { pane_id: paneId, kind, name, timeout_ms: timeoutMs, ...(args.length ? { args } : {}) }, timeoutMs + 5_000);
+  } catch (err) {
+    // No answer is not a refusal: herdr may have started the launch all the same, and its timers then need reading too.
+    if (NO_ANSWER.has((err as HerdrError).code)) settleLaunch(paneId, timeoutMs);
+    throw err;
+  }
   // However the poll below ends (a Session is `working` within a second), herdr's launch timers still need reading.
   settleLaunch(paneId, timeoutMs);
   const deadline = Date.now() + timeoutMs;
@@ -192,6 +198,9 @@ export const LAUNCH_SETTLE_MS = 3_000;
 /** How far past each of herdr's launch timers the `agent.get` is sent, so it lands after the timer and not on it. */
 const LAUNCH_POKE_SLACK_MS = 250;
 
+/** `request()`'s own failures: herdr gave no answer, as opposed to answering with an error. */
+const NO_ANSWER = new Set(['timeout', 'socket', 'closed']);
+
 /** The pending `agent.get`s per pane (`settleLaunch`), so a second `agent.start` on a pane replaces the first's. */
 const launchWatches = new Map<string, { cancel: () => void }>();
 
@@ -207,27 +216,27 @@ export function launchPokeTimes(timeoutMs: number, settleMs = LAUNCH_SETTLE_MS):
 
 /**
  * Keeps herdr from spinning a core after `agent.start` (herdr 0.9.5, measured 2026-12-02: `herdr server` at ~100% CPU
- * for a Session's whole first turn; one `agent.get` on the pane took it to 1.5%).
+ * for a Session's whole first turn; one `agent.get` on the pane took it under 2%).
  *
  * herdr keeps two timers per launch (ready after 3 s, give up after `timeout_ms`) and wakes its main loop for the
  * earlier one, but nothing on that wake-up reads them: only an `agent.get` on the pane or a change in the agent's state
  * does. Until then the timer stays in the past and the loop never sleeps. `startAgent` stops asking as soon as the
  * agent is working on its launch prompt, which every Session is within a second, and its state doesn't change again
  * until that first turn ends. So this asks once just after each timer, in the background, and stops when herdr says
- * the launch is over (`launch_pending` false) or the pane is gone. At most three requests per launch.
+ * the launch is over (`launch_pending` false) or the pane is gone (herdr answers with an error). A read herdr didn't
+ * answer counts as still pending. At most three requests per launch.
  *
  * Returns a handle for tests; `done` resolves when it stops.
  */
 export function settleLaunch(
   paneId: string,
   timeoutMs: number,
-  opts: { pending?: (paneId: string) => Promise<boolean>; settleMs?: number; socketPath?: string } = {},
+  opts: { pending?: (paneId: string) => Promise<boolean>; settleMs?: number } = {},
 ): { cancel: () => void; done: Promise<void> } {
   const pending =
     opts.pending ??
     (async (id: string) =>
-      (await request<{ agent: { launch_pending?: boolean } }>('agent.get', { target: id }, 10_000, opts.socketPath ?? config.herdrSocket)).agent
-        .launch_pending === true);
+      (await request<{ agent: { launch_pending?: boolean } }>('agent.get', { target: id })).agent.launch_pending === true);
   launchWatches.get(paneId)?.cancel();
   const startedAt = Date.now();
   let timer: NodeJS.Timeout | null = null;
@@ -246,8 +255,9 @@ export function settleLaunch(
     if (i >= times.length) return stop();
     timer = setTimeout(async () => {
       timer = null;
-      // A pane that is gone (or a herdr that isn't answering) has no launch left to settle.
-      const still = await pending(paneId).catch(() => false);
+      // herdr answering with an error means the pane is gone: no launch left to settle. A herdr that didn't answer
+      // (busy, restarting) may still hold the launch, so the next read is still owed.
+      const still = await pending(paneId).catch((err) => NO_ANSWER.has((err as HerdrError).code));
       if (launchWatches.get(paneId) !== watch) return;
       if (still) next(i + 1);
       else stop();

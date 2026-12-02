@@ -27,8 +27,14 @@ Shephrd's `startAgent` polled `agent.get` only until the agent was `working`, `b
   after another). The PTY and tokio threads are parked.
 - `herdr api snapshot` showed exactly one agent with `launch_pending: true`: the Session started 21 minutes earlier
   with a 60 s timeout, still on its first turn.
-- One `herdr agent get` on that pane: 99.2% → 1.7% (average over the next 8 minutes awake), same 17 panes.
+- One `herdr agent get` on that pane (this Session's own; the call reads the agent and, as a side effect, reconciles
+  its launch): 99.2% → 1.7% (average over the next 8 minutes awake), same 17 panes.
   ![Live herdr CPU before and after one agent.get](../screens/herdr-launch-spin/before-after-live.png)
+- The timeline fits. herdr's log has four `agent.start` calls since the 06:58 restart: 07:46:19 (a Session whose first
+  turn was still running at the 08:00 reading of 99.5%) and three at 08:19:19–08:19:50. At 08:20, with the 07:46
+  Session's turn over and the new launches not yet past their 60 s, herdr read 0.1–0.9%; the spin was back at 08:37.
+  It was not continuous since the restart: herdr had used 29 min of CPU in its first 82 min. Agents restored at
+  startup are not "launch pending" and don't trigger it.
 - The Shephrd server was not the cause: it sent about one request a second to herdr's socket.
 
 ## Minimal repro (isolated herdr, no real agent)
@@ -67,6 +73,18 @@ pane is gone. At most three requests per launch. It can go when herdr reconciles
 The read at `timeout_ms` also ends the launch on time. Before, herdr kept refusing `agent.prompt` on such a pane ("is
 not an active named agent") until something else happened to call `agent.get`; the load guard's own notices to a
 freshly started Session failed that way every 15 s.
+
+## What is verified, and what is not
+
+- Verified on the live herdr: a real Session, working, 21 minutes past its 60 s launch timeout; one `agent.get` ended
+  the spin and herdr reported the launch over. That is the read `settleLaunch` sends at `timeout_ms` + 0.25 s.
+- Verified on an isolated herdr: the spin from second 3 without any `agent.get`, and none with `settleLaunch`. There the
+  stand-in agent reads as idle, so the 3.25 s read ends the launch at once.
+- Not exercised on a real herdr: a launch still pending at the 3.25 s read and ended by the `timeout_ms` read, in one
+  run. That needs a real agent mid-turn. herdr's source says the first read moves the wake-up to `timeout_ms`
+  (`ready_after` becomes `None`), and `settle-launch.test.ts` covers Shephrd's side against a fake herdr. The first
+  Session started after this ships shows it: `herdr server` should stay near idle through that Session's first turn.
+- The live Shephrd server runs from its own checkout and was not restarted for this, so the fix is not live yet.
 
 ## Upstream issue (draft, for herdrdev/herdr)
 

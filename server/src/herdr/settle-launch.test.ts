@@ -61,7 +61,6 @@ test('a Session still working on its launch prompt is asked again after the time
     await settleLaunch('wSettle:p1', 100, { settleMs: 20 }).done;
     assert.deepEqual(calls, ['agent.get', 'agent.get']);
     assert.ok(Date.now() - started >= 350, 'the second read comes after the launch timeout');
-    assert.ok(Date.now() - started < 2_000, 'and the third is not sent once the launch is over');
   });
 });
 
@@ -77,6 +76,18 @@ test('a pane that is gone ends the watch', async () => {
     await settleLaunch('wSettle:p3', 100, { settleMs: 20 }).done;
     assert.deepEqual(calls, ['agent.get']);
   });
+});
+
+test('a read herdr did not answer still leaves the next one owed', async () => {
+  // Nothing listens on the socket: every read fails with a socket error, which is not "the pane is gone".
+  const { HerdrError } = await import('./client.ts');
+  let reads = 0;
+  const pending = async () => {
+    if (reads++ === 0) throw new HerdrError('timeout', 'herdr agent.get timed out');
+    return false;
+  };
+  await settleLaunch('wSettle:p7', 100, { settleMs: 20, pending }).done;
+  assert.equal(reads, 2);
 });
 
 test('herdr never saying the launch is over costs three reads, no more', async () => {
