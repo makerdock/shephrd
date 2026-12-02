@@ -11,15 +11,18 @@
  *        Worker exactly like a local one. Tracked by the bridge; its calls run as the Worker's pane (level `worker`).
  * boot:  re-track every stamped cloud pane (Sessions and Workers), start the bridge, read spend, and reap orphaned boxes
  *        every 30 min.
+ * drop:  a mirror pane whose `instabox ssh` ended (the Mac slept, the network reset) is reattached by `reattach.ts`
+ *        (`mirrorWatch`): same fixed attach line, only into the bare shell the drop left, only for a running box.
+ *        What it finds shows as `SessionInfo.cloud.link` (`fleet.cloudLink`); `reconnectMirror` is the Reconnect action.
  *
  * Nothing listens for the box: delivery is a loopback request from this server to its own routes (with `X-Shephrd`
  * and the mirror pane as `X-Shephrd-Pane`), so `guard.ts` and `scope.ts` apply exactly as for a local Session.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AgentStatus, Orchestrator, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
+import type { AgentStatus, CloudLink, Orchestrator, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
-import { closeTab, createTab, getSnapshot, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
+import { closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
 import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
@@ -28,6 +31,7 @@ import { InstaboxProvider } from './instabox.ts';
 import { type CloseBoxOutcome, CloudBoxes, CloudError } from './lifecycle.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
+import { type MirrorPane, MirrorReattach, ReattachError } from './reattach.ts';
 import { originRepo } from './repo.ts';
 import { redact } from './secrets.ts';
 
@@ -157,7 +161,7 @@ async function openMirror(rt: CloudRuntime, herdr: MirrorHerdr, box: string, ws:
     tab = await herdr.createTab(ws.id, ws.root, `☁︎ ${title}`.slice(0, 48));
     await herdr.stampPane(tab.paneId, { ...tokens, [RUNNER_TOKEN]: 'cloud', [BOX_TOKEN]: box });
     await herdr.waitForShell(tab.paneId);
-    await herdr.sendText(tab.paneId, shellLine(rt.boxes.provider.attachArgv(box, ATTACH_COMMAND)));
+    await herdr.sendText(tab.paneId, attachLine(rt.boxes.provider, box));
     await herdr.sendKeys(tab.paneId, ['enter']);
     await herdr.reportWorking(tab.paneId);
   } catch (err) {
@@ -267,6 +271,58 @@ async function waitForShell(paneId: string) {
   }
 }
 
+/** Every mirror pane in a herdr snapshot, Sessions and Workers: stamped `shephrd_runner=cloud` + `shephrd_box`. */
+export function mirrorPanes(snap: Pick<HerdrSnapshot, 'panes'> | null): MirrorPane[] {
+  const out: MirrorPane[] = [];
+  for (const p of snap?.panes ?? []) {
+    const t = p.tokens ?? {};
+    if (t[RUNNER_TOKEN] === 'cloud' && t[BOX_TOKEN]) out.push({ paneId: p.pane_id, boxId: t[BOX_TOKEN] });
+  }
+  return out;
+}
+
+/** The attach line a mirror pane runs: the provider's argv for `ATTACH_COMMAND`, shell-quoted. Only the box id varies. */
+export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: string) => shellLine(provider.attachArgv(boxId, ATTACH_COMMAND));
+
+let watch: MirrorReattach | null = null;
+
+/** What the watcher needs from the fleet: the last herdr snapshot, and a way to republish when a link changes. */
+export interface MirrorFleet {
+  snapshot?: Pick<HerdrSnapshot, 'panes'> | null;
+  refreshNow?(): void;
+  cloudLink?: ((paneId: string) => CloudLink | null) | null;
+}
+
+/**
+ * The process-wide mirror watcher (`reattach.ts`), made on first use over the real herdr and the Instabox provider. It
+ * reads the fleet's last snapshot for mirror panes, so with none it makes no herdr or Instabox call at all.
+ */
+export function mirrorWatch(fleet: MirrorFleet, provider: BoxProvider = instance?.boxes.provider ?? new InstaboxProvider()): MirrorReattach {
+  if (watch) return watch;
+  watch = new MirrorReattach({
+    herdr: { processInfo: paneProcessInfo, readScreen: (p) => readPane(p, 80), sendText, sendKeys },
+    provider,
+    panes: () => mirrorPanes(fleet.snapshot ?? null),
+    attachLine: (boxId) => attachLine(provider, boxId),
+    onChange: () => fleet.refreshNow?.(),
+    // herdr can't see the agent inside the ssh session: say again what the bridge last knew, so the tab's status is current.
+    onAttached: (paneId) => {
+      const state = instance?.bridge.stateOf(paneId);
+      if (state) void reportAgent(paneId, 'claude', state).catch(() => {});
+    },
+  });
+  return watch;
+}
+
+/** A mirror pane's link when it is not attached to its box (`SessionInfo.cloud.link`); null when attached or unknown. */
+export const cloudLinkOf = (paneId: string): CloudLink | null => watch?.link(paneId) ?? null;
+
+/** The Reconnect action (`POST /agents/:paneId/reconnect`): reattach a dropped mirror pane now. Throws `ReattachError`. */
+export async function reconnectMirror(paneId: string): Promise<{ ok: true; already: boolean }> {
+  if (!watch) throw new ReattachError(404, 'That is not a cloud Session tab.');
+  return watch.reconnect(paneId);
+}
+
 /** Close a cloud Session's box before its tab goes (`sessions.ts closeSession`). */
 export async function closeCloud(o: Orchestrator, opts: { discard: boolean }): Promise<CloseBoxOutcome> {
   const box = o.session?.cloud?.box;
@@ -291,7 +347,11 @@ export function cloudActed(paneId: string) {
  * Server boot: pick up every cloud pane (Sessions from the fleet, Workers from the herdr snapshot), start the bridge,
  * take a spend reading, and reap orphans every 30 min. Without a snapshot the Workers are unknown, so nothing is reaped.
  */
-export function startCloud(fleet: { orchestrators(): Orchestrator[] }) {
+export function startCloud(fleet: { orchestrators(): Orchestrator[] } & MirrorFleet) {
+  // Dropped mirror tabs are put back from the first snapshot on, whether or not this server spawned them.
+  const mirrors = mirrorWatch(fleet);
+  fleet.cloudLink = (paneId) => mirrors.link(paneId);
+  mirrors.start();
   const run = async () => {
     const os = fleet.orchestrators().filter((o) => o.session?.cloud);
     const snap = await getSnapshot().catch(() => null);

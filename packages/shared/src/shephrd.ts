@@ -433,6 +433,31 @@ export interface CloudSessionInfo {
   /** The provider's box id; the tab's pane runs `instabox ssh <box> -- tmux attach`. */
   box: string;
   provider: 'instabox';
+  /**
+   * Set while the tab is not attached to its box (the Mac slept or the network reset and its `instabox ssh` ended);
+   * absent when attached. The box and its agent keep running through a drop. Server: `cloud/reattach.ts`.
+   */
+  link?: CloudLink;
+}
+
+/**
+ * Why a cloud Session's tab is not attached to its box:
+ * - `reconnecting`: the connection dropped and Shephrd is putting it back by itself (the box is running).
+ * - `paused`: the box is paused or stopped, so nothing is retyped; a message to the Session wakes it.
+ * - `deleted`: the box is gone (closed, or its 24-hour limit passed).
+ * - `detached`: the connection dropped and Shephrd won't type into the tab (you typed or ran something there, or
+ *   reconnecting failed too many times). `POST /agents/:paneId/reconnect` reattaches it.
+ */
+export type CloudLinkState = 'reconnecting' | 'paused' | 'deleted' | 'detached';
+
+export interface CloudLink {
+  state: CloudLinkState;
+  /** One or two plain sentences for the Session's card: what happened and what to do. */
+  detail: string;
+  /** True for `detached`: the apps offer Reconnect. */
+  canReconnect: boolean;
+  /** When the tab entered this state (epoch ms). */
+  since: number;
 }
 
 // ---- Media: QA screenshots and recordings on cards and in chat ------------------------------

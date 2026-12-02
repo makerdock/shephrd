@@ -114,6 +114,34 @@ export async function getPane(paneId: string): Promise<{ tokens?: Record<string,
   return (await request<{ pane: { tokens?: Record<string, string>; agent_status?: string } }>('pane.get', { pane_id: paneId })).pane;
 }
 
+/** One process in a pane's foreground process group (`pane.process_info`). */
+export interface PaneProcess {
+  pid: number;
+  /** The process name as the OS reports it (`zsh`, `ssh`; Claude Code reports its version). */
+  name: string;
+  argv0?: string | null;
+  argv?: string[] | null;
+  cmdline?: string | null;
+}
+
+/** `pane.process_info`: the pane's shell and what runs in its terminal's foreground right now. */
+export interface PaneProcessInfo {
+  pane_id: string;
+  /** The shell herdr started in the pane; null once it has exited. */
+  shell_pid?: number | null;
+  foreground_process_group_id?: number | null;
+  foreground_processes?: PaneProcess[];
+}
+
+/**
+ * What a pane is running: when the foreground process group is the shell itself (`foreground_process_group_id ===
+ * shell_pid`), the pane sits at its prompt. `cloud/reattach.ts` reads it to tell a mirror pane whose `instabox ssh`
+ * dropped from one that is attached or that the user is running something in.
+ */
+export async function paneProcessInfo(paneId: string): Promise<PaneProcessInfo> {
+  return (await request<{ process_info: PaneProcessInfo }>('pane.process_info', { pane_id: paneId })).process_info;
+}
+
 /** Whether herdr still counts this agent as launching (`agent.start`, until it is first ready or the start times out). */
 export async function launchPending(paneId: string): Promise<boolean> {
   const res = await request<{ agent: { launch_pending?: boolean } }>('agent.get', { target: paneId }).catch(() => null);
