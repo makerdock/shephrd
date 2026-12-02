@@ -84,7 +84,14 @@ export async function snapshotTree(wt: string, all: WorktreeEntry[], work: strin
     const index = path.join(dir, 'index');
     const own = (await must(wt, ['rev-parse', '--path-format=absolute', '--git-path', 'index'], 'reading the checkout')).trim();
     // A copy keeps the stat cache: from an empty index git would read every file again.
-    if (fs.existsSync(own)) fs.copyFileSync(own, index);
+    if (fs.existsSync(own)) {
+      fs.copyFileSync(own, index);
+      // With the original's times: git takes a file as unchanged when its size and mtime match the index entry, unless the
+      // entry is as new as the index file ("racily clean"), when it reads the file. A copy stamped now would hide an
+      // edit that kept the size, made in the same second as the last index write.
+      const st = fs.statSync(own);
+      fs.utimesSync(index, st.atime, st.mtime);
+    }
     const env: Record<string, string> = { GIT_INDEX_FILE: index, ...(scratch ? { GIT_OBJECT_DIRECTORY: path.join(scratch, 'objects') } : {}) };
     // Files git was told to assume unchanged (or a sparse checkout skips, but that exist) can hold edits too.
     const flags = (await must(wt, ['ls-files', '-v', '-z'], 'reading the checkout', { env })).split('\0').filter(Boolean);

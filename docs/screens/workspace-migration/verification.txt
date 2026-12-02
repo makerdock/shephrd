@@ -1,0 +1,140 @@
+Workspace migration: two-server verification record (#227)
+Run 2026-12-02 in a throwaway Instabox box (Linux, 4 vCPU), Node 24.18.0, git 2.47.3. Not run on the Mac: no port 4848,
+no ~/.shephrd, no user herdr, no user GitHub login. Each server is a child process (server/scripts/migration-fixture-host.ts)
+with its own SHEPHRD_DATA_DIR and fake HOME, on a loopback port the OS chose (the host exits if it is ever 4848). GitHub
+is local bare repositories; https proxies point at a closed loopback port; gh is a stub that fails.
+
+== 1. One whole move: node --disable-warning=ExperimentalWarning scripts/migration-e2e.ts   (from server/)
+machines: old-mac on 127.0.0.1:39239 (data shephrd-mm-old-mac-oNjQaj), box on 127.0.0.1:40237 (data shephrd-mm-box-1iDJCE)
+node v24.18.0, git 2.47.3
+move: export 521c03a58708fe6c70733aa277bd0796 (6670 manifest bytes, 4 files) → job move_0a056e15c93cc36472cf9056: done in 1771 ms; relay read 14009320 and sent 14009320 bytes in 17 PUTs
+PASS  [dirty and unpushed] job done (done)
+PASS  [dirty and unpushed] receipt accepted, export moved (200 moved)
+PASS  [dirty and unpushed] manifest bytes as served hash to manifestSha256
+PASS  [dirty and unpushed] cloned into code/shop
+PASS  [duplicate identities] cloned from the repo key, not the source's spelling (a token-bearing https URL): https://github.com/acme/shop.git
+PASS  [dirty and unpushed] branch main at the source's commit
+PASS  [dirty and unpushed] branch pushed-one at the source's commit
+PASS  [dirty and unpushed] branch work at the source's commit
+PASS  [dirty and unpushed] branch feat/x at the source's commit
+PASS  [dirty and unpushed] checked out on work
+PASS  [dirty and unpushed] both stashes, same commits
+PASS  [dirty and unpushed] the stash's untracked file
+PASS  [dirty and unpushed] modified, staged and untracked files (uncommitted work arrives unstaged)
+PASS  [dirty and unpushed] the Session worktree with its draft
+PASS  [regenerable and ignored] node_modules, dist and .env left behind
+exclusions: routines (1): watches a live Session; add it again once the Session is open | {{shephrd:root}}: .env (1): git ignores it | {{shephrd:root}}: dist/ (1): git ignores it | {{shephrd:root}}: node_modules/ (1): it can be made again | Artifact and upload files (1): redacted: a secret in it was replaced
+PASS  [regenerable and ignored] no excluded path in any blob
+PASS  [regenerable and ignored] the ignored .env is named in the exclusions; node_modules is an exclusion with a count
+PASS  [dirty and unpushed] the 9 MB upload, byte for byte
+PASS  [accounting] inventory counts + 1 open Session = exported rows: [["closed_sessions",1],["list_items",1],["memory",3],["plans",1],["reminders",1],["requests",2]] vs [["closed_sessions",1],["list_items",1],["memory",3],["plans",1],["reminders",1],["requests",2]]
+PASS  [accounting] receipt counts = manifest (4 files, 8 heads)
+PASS  [remap] no source Workspace id or source path left in requests, plans, Sessions, memory
+PASS  [remap] rows on the destination equal the receipt: requests 2, plans 1, closed_sessions 1, reminders 1
+PASS  [approvals and schedule] answered decision stays answered; the unanswered one is still pending
+PASS  [approvals and schedule] reminder arrives paused
+PASS  [approvals and schedule] routines are listed as not moved
+PASS  [approvals and schedule] the Workspace's playbook override arrived; no global playbook is in the manifest
+PASS  [handoff] the open Session arrives closed, with no resume id
+PASS  [handoff] its handoff waits, with this machine’s paths and no token
+PASS  [handoff] opening it delivers the handoff, once
+PASS  [secrets] no token in the manifest
+PASS  [secrets] no token anywhere in the destination's data folder, database or log
+PASS  [secrets] no token in the source's staging
+PASS  [secrets] destination origin is the clean URL
+PASS  [secrets] no credential helper or hook of the source in the destination repo
+PASS  [dirty and unpushed] source refs, status, stash list, worktrees and index bytes unchanged
+PASS  [source kept] no source row deleted (8 before, 10 after: archiving adds a list item for each open Session)
+PASS  [source kept] its list items archived (restorable): 3
+PASS  [source kept] every source file still there
+PASS  [isolation] ports used: 39239, 40237 (never 4848)
+PASS  [isolation] the gh stub was never called
+PASS  [isolation] ssh went only to the local stand-in for GitHub (1 fetches)
+ALL PASSED: 41 checks in 10 rows (dirty and unpushed, duplicate identities, regenerable and ignored, accounting, remap, approvals and schedule, handoff, secrets, source kept, isolation), 0 failed, 2690 ms; both servers stopped
+
+== 2. Fault matrix and the rest of machine-move:
+   SHEPHRD_DATA_DIR=$(mktemp -d) node --test --disable-warning=ExperimentalWarning 'src/machine-move/*.test.ts'
+   → tests 70, pass 70, fail 0, skipped 0, duration 29.5 s; afterwards `pgrep -af migration-fixture-host`: none left
+   ✔ private auth
+   ✔ low disk before
+   ✔ low disk during
+   ✔ disconnect
+   ✔ restart
+   ✔ retry and idempotency
+   ✔ cancel
+   ✔ bad manifest
+   ✔ chunk rules
+   ✔ traversal: a link in the staging area
+   ✔ equivalent GitHub remotes are one identity
+   ✔ lookalikes and local remotes are not GitHub
+   ✔ derived ids are stable, keep their shape and differ per export
+   ✔ ids are remapped as whole tokens, in prose, card ids and keys
+   ✔ an unlisted tab of the source never becomes a live destination tab
+   ✔ open and archived Workspaces are both listed, with what blocks them
+   ✔ the same request is the same job; a different manifest for it is refused; start waits for every byte
+   ✔ a transfer goes on after a restart from what is on disk
+   ✔ short of disk pauses, before and during, and goes on once there is room
+   ✔ no GitHub login blocks with the command; signing in goes on
+   ✔ a server that stops at any step goes on from it, to the same end
+   ✔ a clone cut short by a restart is made again in the same folder, and nobody else’s folder is touched
+   ✔ a folder the user put where a half clone was is never taken for it
+   ✔ cancel before the import takes the staging and placed files, and nothing else
+   ✔ cancel during a clone stops it
+   ✔ its own project, and one already moved here, are blocked before anything is written
+   ✔ a placed file never replaces another, and never follows a link
+   ✔ a base commit GitHub lost after the scan fails with nothing written
+   ✔ tampering with anything that moved fails verification
+   ✔ what the running server prunes by itself doesn’t fail verification; a lost record does
+   ✔ an agent can only help a failed restore or verify, and only the check decides
+   ✔ pause stops after the step under way and goes on from there
+   ✔ everything GitHub lacks arrives, and the source is left exactly as it was
+   ✔ a checkout that is already here is reused and nothing in it changes
+   ✔ two source Workspaces of one repo land in one checkout; the second keeps the first playbook
+   ✔ a worktree lands only where a worktree may be
+   ✔ a project with nothing unpushed moves with no bundle; a commit GitHub dropped still moves
+   ✔ a project moves to a machine that lacks newer commits the source never fetched
+   ✔ each blocker is reported with its paths, and clears
+   ✔ uncommitted work beside a clean submodule moves
+   ✔ edits git was told not to look at still move
+   ✔ an export whose project or files changed is refused and scanned again under a new id
+   ✔ every record moves, past the lists caps, remapped and without resume ids or machine paths
+   ✔ another Workspace dismissals stay behind
+   ✔ importing twice writes nothing the second time; other contents under the same id are refused
+   ✔ secrets are redacted again on import, whatever the manifest says
+   ✔ a failure part way leaves no half import
+   ✔ memory already on the destination is kept, not doubled
+   ✔ a manifest this server cannot read is refused before anything is written
+   ✔ chunks both ways over HTTP, with every refusal in the contract
+   ✔ a phone reaches none of it; a full-scope Mac does
+   ✔ scope
+   ✔ traversal: paths in a manifest
+   ✔ bounded fallback
+   ✔ dirty and unpushed
+   ✔ regenerable and ignored
+   ✔ accounting
+   ✔ remap
+   ✔ approvals and schedule
+   ✔ handoff
+   ✔ secrets
+   ✔ isolation
+   ✔ source kept
+   ✔ source changed after export
+   ✔ export dropped
+   ✔ duplicate identities
+   ✔ shared repo
+   ✔ existing destination work
+   ✔ folder taken
+   ✔ dirty and unpushed: an edit that kept the size, in the same second as the last index write
+
+== 3. The data-loss fix, shown failing without it: the utimesSync line in git-capture.ts snapshotTree reverted in the box only
+   node --test --test-name-pattern="kept the size" src/machine-move/two-servers.test.ts
+   ✖ dirty and unpushed: an edit that kept the size, in the same second as the last index write
+     AssertionError: the edit is in the snapshot      (pass 0, fail 1; with the fix: pass)
+
+== 4. npm run lint (every workspace's tsc): exit 0
+
+== 5. Full server suite, npm test: tests 1322, pass 1313, fail 5, skipped 4. None in machine-move; none touched here:
+   - artifacts "renders docs/plans/speed.md" and "publishes the HTML report as-is": no such file docs/plans/speed.md
+   - notifications "names a sound file that is in the apps": ENOENT mac/Resources/shephrd-notify.caf
+     (docs/ and mac/ are not in the archive pushed to the box: the whole repo is over the 32 MiB push limit)
+   - cloud/parity.test.ts "each event from a box": timed out at 2.2 s in the parallel run; alone it passes (42/42)

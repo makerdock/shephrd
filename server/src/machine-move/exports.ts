@@ -43,7 +43,7 @@ export interface ExportHost {
   playbookOverride: (workspaceId: string) => string | null;
   artifactsDir: (workspaceId: string) => string;
   uploadsDir: (workspaceId: string) => string;
-  /** Archives list items (restorable). */
+  /** Archives list items (restorable): only these, the Projects the manifest moved, never one started since. */
   archive: (workspaceId: string, orchestratorIds: string[]) => void;
   freeBytes: (dir: string) => Promise<number>;
 }
@@ -351,7 +351,7 @@ export class Exports {
   /** What changed since the scan; empty when nothing did. */
   private async changes(s: Stored): Promise<string[]> {
     const names = this.host.busy(s.wire.workspaceId);
-    if (names.length) return [`an agent is working (${names.slice(0, 3).join(', ')})`];
+    if (names.length) return [`an agent is working: ${names.slice(0, 3).join(', ')}`];
     if (!s.root || !fs.existsSync(s.root)) return ['its folder is gone'];
     const m = this.manifest(s.wire.exportId);
     const work = path.join(this.dir(s.wire.exportId), 'tmp');

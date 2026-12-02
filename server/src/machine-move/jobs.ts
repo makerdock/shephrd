@@ -26,6 +26,11 @@ db.exec(`CREATE TABLE IF NOT EXISTS migration_jobs (
 export const STEPS: MigrationStep[] = ['preflight', 'transfer', 'clone', 'restore', 'import', 'verify', 'receipt'];
 const PROBLEM_STATE: Record<MigrationProblem['code'], MigrationJob['state']> = { disk: 'paused', auth: 'blocked', conflict: 'blocked', network: 'failed', verify: 'failed', internal: 'failed', incompatible: 'failed', checksum: 'waiting' };
 const MAX_ASSISTS = 2;
+/** What a step does, as the start of a sentence that says it failed. */
+const STEP_WORDS: Record<MigrationStep, string> = {
+  preflight: 'Checking the free space', transfer: 'Receiving the files', clone: 'Getting the repository from GitHub', restore: 'Putting back the branches, stashes and uncommitted work',
+  import: 'Adding the records', verify: 'Checking that everything arrived', receipt: 'Writing the receipt',
+};
 
 /** A folder a job is cloning into. `made` says which folder it is, so one the user put there since is never taken for it. */
 export interface Claim {
@@ -390,7 +395,7 @@ export class Jobs {
       .catch((err: unknown) => {
         if (r.want === 'cancel' || err instanceof Stopped) return;
         if (!(err instanceof MoveProblem)) console.error(`[machine-move] ${id} ${s.wire.step} failed:`, redact((err as Error)?.stack ?? String(err)));
-        this.settle(s, err instanceof MoveProblem ? err : isNoSpace(err) ? new MoveProblem('disk', 'The disk is full. Free some space and go on.') : new MoveProblem('internal', `This step failed: ${(err as Error).message}`));
+        this.settle(s, err instanceof MoveProblem ? err : isNoSpace(err) ? new MoveProblem('disk', 'The disk is full. Free some space and go on.') : new MoveProblem('internal', `${STEP_WORDS[s.wire.step]} failed: ${(err as Error).message}`));
       })
       .finally(() => this.running.delete(id));
   }
