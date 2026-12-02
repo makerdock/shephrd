@@ -309,5 +309,5 @@ cards, scope `"system"`; an orphan card adds the action `stop`). Swift mirror: `
 ## migration.ts
 
 Moving Workspaces between machines: `RepoIdentity`, `MigrationManifest` (format `shephrd-migration`, version 1: records per
-table, ids, blobs, exclusions), `MigrationInventory` / `MigrationInventoryProject` `MigrationImportResult`, and the HTTP contract with its types (`MigrationExport`, `MigrationJob`, `MigrationReceipt`, …). No credential
+table, ids, blobs, exclusions, `MigrationGit`, `MigrationHandoff`s), `MigrationInventory` / `MigrationInventoryProject`, `MigrationImportResult`, and the HTTP contract with its types: `MigrationStorage`, `MigrationEstimate`, `MigrationBlocker`, `MigrationExport` (`MigrationExportState`), `MigrationJobRequest`, `MigrationUpload` / `MigrationUploadRefused`, `MigrationJob` (`MigrationJobState`, `MigrationStep`, `MigrationProblem`, `MigrationAssist`), `MigrationReceipt`. Routes, states and limits: docs/API.md "Moving Workspaces". No credential
 and no harness resume id. Swift mirror: `mac/Sources/Shephrd/Models/MachineMove.swift`.

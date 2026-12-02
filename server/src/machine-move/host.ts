@@ -83,8 +83,8 @@ export function exportHost(fleet: Fleet): ExportHost {
     artifactsDir,
     uploadsDir: (id) => uploadDir(id),
     archive: (id, orchestrators) => {
-      const rows = db.prepare(`SELECT orchestrator_id AS id FROM list_items WHERE workspace_id = ?`).all(id) as { id: string }[];
-      for (const o of new Set([...rows.map((r) => r.id), ...orchestrators])) archiveItem(o, id);
+      // Only what the manifest moved: a Project started here after the scan stays listed.
+      for (const o of new Set(orchestrators)) archiveItem(o, id);
       fleet.refreshNow?.();
     },
     freeBytes: async (dir) => (await readStorage([dir])).freeBytes,

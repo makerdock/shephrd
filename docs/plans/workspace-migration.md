@@ -59,7 +59,38 @@ point at the new records. The global playbook on the destination is untouched; t
 **Agent fallback.** A failed step can be handed to an agent on the machine that failed, with the job, step, redacted error and
 repo path. It may not sign in, answer approvals or push. The step is marked done only by the same verification re-running.
 
-## Slices
+## As built
+
+What shipped differs from the design above in these places (routes, states and limits: docs/API.md "Moving Workspaces").
+
+- **Import**: no `migration_ids` map. Ids on the destination are derived from the export id and the source id
+  (`ids.ts` `derivedId`), and the table `migration_imports` records each export id with the manifest hash and the Workspace it
+  landed in, so a replay writes nothing and other contents under the same id are refused.
+- **Git state** is in the manifest (`git`: branches with `pushed`, stashes, worktrees with their snapshot and tree, the
+  bundle's hash) and the handoffs too (`handoffs`), both validated by the reader. Snapshots are built in a scratch repository
+  that borrows the source's objects, so the source's index, refs and objects are never written.
+- **Uncommitted work arrives unstaged** (staged and unstaged edits are one snapshot). Where the folder already exists on the
+  destination it is not applied: it is the last commit of `migrated/wip/<branch>`.
+- **The receipt** names every table's row count, the file count and every branch, stash and snapshot head. The source checks
+  all of them against its own export, that the receipt comes from another server, and that nothing changed since the scan;
+  only then does it archive, and only the list items of the Projects the manifest named. Nothing on the source is deleted.
+- **The sources keep running.** Their Sessions, reminders and routines are not stopped. A source that changes after the final
+  recheck refuses the receipt (stale), so it can't be archived automatically; scan it again or archive it by hand.
+- **Routines don't move** (counted in the exclusions: they watch a live Session). Reminders arrive paused.
+- **Free space** is checked against the estimate the relay sends, not recomputed from the manifest.
+- **No SSE event**: the Mac polls the export and job lists.
+- **The agent fallback** (`assist.ts`), enforced: only for a failed `restore` or `verify`; Claude Code `--restricted` in
+  `dontAsk` mode with a named tool list, no MCP server (so no Shephrd tool and no approval to answer) and none of the user's
+  settings; git limited to a list of local commands (no `push`, `fetch`, `remote`, `config`, ref deletion, `reset`,
+  `clean`, or any command taking diff options), `gh`, `ssh` and `curl` refused, shell syntax refused, no edits under `.git`
+  and no reading of `.git/config` or `.git-credentials`; a git environment with no protocol, hook, editor or credential
+  helper; at most two attempts; only the step's own check marks it solved, whatever the agent says. Instructed only (in its
+  brief): not to delete a file that holds work, and to change nothing outside the repository and its worktrees.
+- **Proof**: a two-server fixture and fault matrix (`server/scripts/migration-fixture.ts`, `machine-move/two-servers.test.ts`,
+  `faults.test.ts`, `scope.test.ts`) and one recorded move (`docs/screens/workspace-migration/`). Two defects found by it were
+  fixed: an edit that kept a file's size, made in the same second as the last index write, was taken as unchanged by the
+  snapshot (an index copy lost git's racily-clean check); and a receipt archived Projects started after the scan.
+
 
 | # | Slice | Touches | Blocked by |
 |---|---|---|---|
