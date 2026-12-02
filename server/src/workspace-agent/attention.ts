@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { cloudLinkCard, screenIsStale } from '../cloud/link-card.ts';
 import { promisify } from 'node:util';
 import type { Agent, AgentStatus, AttentionCleared, AttentionFailureCode, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent } from '@shephrd/shared';
+import { cloudLinkCard, screenIsStale } from '../cloud/link-card.ts';
 import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
 import type { PromptParser } from '../prompts/parse.ts';

@@ -203,10 +203,6 @@ export function apiRouter(fleet: Fleet) {
   });
 
   /**
-   * Answer a blocked agent's prompt: `{optionIndex}` or `{text}`, with `expect` = the question the app showed.
-   * Moves the cursor with arrows and presses Enter (prompts/answer.ts). 409 when the prompt changed.
-   */
-  /**
    * Reattach a cloud Session's mirror tab whose connection to its box dropped (`cloud/reattach.ts` `reconnect`): the
    * card's Reconnect. Types only the fixed attach line for the pane's own box, only into the pane's bare shell, and only
    * when the box is running. → `{ok, already}`; 404 not a mirror tab, 409 with what to do instead, 502 Instabox unreachable.
@@ -224,10 +220,14 @@ export function apiRouter(fleet: Fleet) {
   };
   r.post('/agents/:paneId/reconnect', (req, res) => void reconnect(req.params.paneId, res));
 
+  /**
+   * Answer a blocked agent's prompt: `{optionIndex}` or `{text}`, with `expect` = the question the app showed.
+   * Moves the cursor with arrows and presses Enter (prompts/answer.ts). 409 when the prompt changed.
+   */
   r.post('/agents/:paneId/prompt/answer', async (req, res) => {
     const { optionIndex, text, expect } = req.body ?? {};
     // A mirror tab that dropped shows this Mac's shell, not the agent: an answer typed there would run as a command.
-    // Its card's one option is Reconnect (attention.ts `cloudLinkCard`); anything else is refused.
+    // Its card's one option is Reconnect (cloud/link-card.ts `cloudLinkCard`); anything else is refused.
     const link = cloudLinkOf(req.params.paneId);
     if (link) {
       if (link.canReconnect && optionIndex === 0 && text == null) return void reconnect(req.params.paneId, res);

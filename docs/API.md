@@ -1247,15 +1247,18 @@ CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: s
     stopped) and `deleted`: nothing is typed, and the Session's "Needs you" card says so (`cloud-link:<pane>:<state>`,
     in place of the cards read off the tab's screen; a paused box makes a card only when the Session was waiting on
     you). A message to the Session wakes a paused box, and the tab then reconnects by itself.
-  - For a running box (`reconnecting`) it reads the pane's last lines. Only an ssh disconnect message followed by a
-    bare prompt, unchanged for 4 s, is typed into (or its own earlier attach line that failed, followed by that same
-    prompt). It then types the same fixed attach line and Enter. The line is built from the box id alone; nothing
+  - For a running box (`reconnecting`) it reads the pane's last lines. Only an ssh disconnect message followed by one
+    line, the bare prompt, unchanged for 4 s, is typed into (or its own earlier attach line that failed, followed by
+    that same prompt). The bare prompt is read off the line each attach is typed on and kept on the pane
+    (`shephrd_prompt`), so text left on the prompt line is told from the prompt; a tab opened before this has none
+    until its first reattach. The box's state is asked again right before typing. It then types the same fixed attach
+    line and Enter. The line is built from the box id alone; nothing
     from a request, a pane or a box goes into it.
   - Retries wait 15 s, 30 s, 60 s, 2 min, 5 min; after 6 attempts in a row the link is `detached`. The count starts
     over once the tab has stayed attached for 10 minutes.
   - `detached`: you typed or ran something in the tab after the drop, something is running in it, or the retries ran
     out. Shephrd leaves the tab alone and the card offers **Reconnect** (`POST /agents/:paneId/reconnect`, also what
-    `/agents/:paneId/prompt/answer` `{optionIndex: 0}` does for such a pane). Reconnect clears the prompt line (Ctrl+U)
+    `/agents/:paneId/prompt/answer` `{optionIndex: 0}` does for such a pane). Reconnect clears the prompt line (Ctrl+C)
     and types the attach line; it still refuses while something runs in the tab or the box is not running.
   - While a link is set, `/agents/:paneId/keys` and `/agents/:paneId/prompt/answer` type nothing into the pane (409).
     Messages are unaffected: they go into the box over exec.

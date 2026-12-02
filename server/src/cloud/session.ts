@@ -23,7 +23,7 @@ import path from 'node:path';
 import type { AgentStatus, CloudLink, Orchestrator, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
-import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
+import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, PROMPT_TOKEN, REQUEST_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
 import { type Loopback, httpLoopback } from './calls.ts';
@@ -31,7 +31,7 @@ import { InstaboxProvider } from './instabox.ts';
 import { type CloseBoxOutcome, CloudBoxes, CloudError } from './lifecycle.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
-import { type MirrorPane, MirrorReattach, ReattachError } from './reattach.ts';
+import { type MirrorPane, MirrorReattach, ReattachError, promptBefore } from './reattach.ts';
 import { originRepo } from './repo.ts';
 import { redact } from './secrets.ts';
 
@@ -130,6 +130,8 @@ export interface MirrorHerdr {
   waitForShell(paneId: string): Promise<void>;
   sendText(paneId: string, text: string): Promise<void>;
   sendKeys(paneId: string, keys: string[]): Promise<void>;
+  /** The pane's last lines; optional so a test's recorder needn't have a screen. */
+  readScreen?(paneId: string): Promise<string>;
   reportWorking(paneId: string): Promise<void>;
 }
 
@@ -140,6 +142,7 @@ const realHerdr: MirrorHerdr = {
   waitForShell: (p) => waitForShell(p),
   sendText,
   sendKeys,
+  readScreen: (p) => readPane(p, 40),
   reportWorking: (p) => reportAgent(p, 'claude', 'working'),
 };
 
@@ -161,7 +164,13 @@ async function openMirror(rt: CloudRuntime, herdr: MirrorHerdr, box: string, ws:
     tab = await herdr.createTab(ws.id, ws.root, `☁︎ ${title}`.slice(0, 48));
     await herdr.stampPane(tab.paneId, { ...tokens, [RUNNER_TOKEN]: 'cloud', [BOX_TOKEN]: box });
     await herdr.waitForShell(tab.paneId);
-    await herdr.sendText(tab.paneId, attachLine(rt.boxes.provider, box));
+    const line = attachLine(rt.boxes.provider, box);
+    await herdr.sendText(tab.paneId, line);
+    // The line now reads "<prompt> <attach line>": note the bare prompt on the pane, for telling typed text from it
+    // after a drop (`reattach.ts`). Best effort: a tab whose prompt wasn't drawn yet learns it at its first reattach.
+    const read = herdr.readScreen;
+    const bare = read ? await promptBefore(() => read(tab!.paneId), line) : null;
+    if (bare) await herdr.stampPane(tab.paneId, { [PROMPT_TOKEN]: bare.slice(0, 200) }).catch(() => {});
     await herdr.sendKeys(tab.paneId, ['enter']);
     await herdr.reportWorking(tab.paneId);
   } catch (err) {
@@ -276,7 +285,7 @@ export function mirrorPanes(snap: Pick<HerdrSnapshot, 'panes'> | null): MirrorPa
   const out: MirrorPane[] = [];
   for (const p of snap?.panes ?? []) {
     const t = p.tokens ?? {};
-    if (t[RUNNER_TOKEN] === 'cloud' && t[BOX_TOKEN]) out.push({ paneId: p.pane_id, boxId: t[BOX_TOKEN] });
+    if (t[RUNNER_TOKEN] === 'cloud' && t[BOX_TOKEN]) out.push({ paneId: p.pane_id, boxId: t[BOX_TOKEN], prompt: t[PROMPT_TOKEN] || null });
   }
   return out;
 }
@@ -302,9 +311,11 @@ export function mirrorWatch(fleet: MirrorFleet, provider: BoxProvider = instance
   watch = new MirrorReattach({
     herdr: { processInfo: paneProcessInfo, readScreen: (p) => readPane(p, 80), sendText, sendKeys },
     provider,
-    panes: () => mirrorPanes(fleet.snapshot ?? null),
+    // No snapshot yet (herdr is down or starting): unknown, not "no mirror panes".
+    panes: () => (fleet.snapshot ? mirrorPanes(fleet.snapshot) : null),
     attachLine: (boxId) => attachLine(provider, boxId),
     onChange: () => fleet.refreshNow?.(),
+    rememberPrompt: (paneId, prompt) => void stampPane(paneId, { [PROMPT_TOKEN]: prompt.slice(0, 200) }).catch(() => {}),
     // herdr can't see the agent inside the ssh session: say again what the bridge last knew, so the tab's status is current.
     onAttached: (paneId) => {
       const state = instance?.bridge.stateOf(paneId);

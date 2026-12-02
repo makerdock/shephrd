@@ -25,12 +25,12 @@ const sshInfo = (): PaneProcessInfo => ({
   pane_id: PANE,
   shell_pid: SHELL_PID,
   foreground_process_group_id: 85407,
-  foreground_processes: [{ pid: 85407, name: 'ssh', argv0: '/usr/bin/ssh', cmdline: '/usr/bin/ssh -p 2222 -i /Users/u/.config/instabox/ssh/id_ed25519 -o IdentitiesOnly=yes u@ssh.instabox.sh' }],
+  foreground_processes: [{ pid: 85407, name: 'ssh', argv0: '/usr/bin/ssh', cmdline: `/usr/bin/ssh -p 2222 -i /Users/u/.config/instabox/ssh/id_ed25519 -o CertificateFile=/Users/u/.config/instabox/ssh/${BOX}-cert.pub ${BOX}@ssh.instabox.sh -t tmux new-session -A -s agent` }],
 });
 const vimInfo = (): PaneProcessInfo => ({ pane_id: PANE, shell_pid: SHELL_PID, foreground_process_group_id: 90001, foreground_processes: [{ pid: 90001, name: 'vim', argv0: 'vim', cmdline: 'vim notes.md' }] });
 
 /** A fake pane: a screen, a foreground, and a shell that "runs" what is typed when Enter arrives. */
-function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: number[]; maxAttempts?: number } = {}) {
+function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: number[]; maxAttempts?: number; prompt?: string | null; panes?: () => { paneId: string; boxId: string; prompt?: string | null }[] | null } = {}) {
   const p = new FakeProvider();
   p.boxes.set(BOX, { id: BOX, name: 'shephrd-r1', state: 'running', meta: { shephrd: '1' } });
   const line = attachLine(p, BOX);
@@ -39,6 +39,7 @@ function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: nu
   const keys: string[][] = [];
   const changes: string[] = [];
   const attached: string[] = [];
+  const remembered: string[] = [];
   let now = 1_000_000;
   const works = () => (typeof opts.attachWorks === 'function' ? opts.attachWorks() : (opts.attachWorks ?? true));
   const w = new MirrorReattach({
@@ -52,7 +53,7 @@ function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: nu
       },
       sendKeys: async (_pane, k) => {
         keys.push(k);
-        if (k.includes('ctrl+u')) {
+        if (k.includes('ctrl+c')) {
           term.input = '';
           term.screen[term.screen.length - 1] = PROMPT_FAILED;
         }
@@ -64,8 +65,10 @@ function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: nu
       },
     },
     provider: p,
-    panes: () => [{ paneId: PANE, boxId: BOX }],
+    panes: opts.panes ?? (() => [{ paneId: PANE, boxId: BOX, prompt: opts.prompt === undefined ? PROMPT : opts.prompt }]),
     attachLine: (boxId) => attachLine(p, boxId),
+    rememberPrompt: (_pane, prompt) => void remembered.push(prompt),
+    openGraceMs: 60_000,
     onChange: (pane) => void changes.push(pane),
     onAttached: (pane) => void attached.push(pane),
     now: () => now,
@@ -80,6 +83,7 @@ function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: nu
     keys,
     changes,
     attached,
+    remembered,
     line,
     advance: (ms: number) => (now += ms),
     /** The ssh session ends again: back at the shell, with ssh's goodbye and a prompt. */
@@ -99,7 +103,8 @@ test('foreground: the shell alone is a drop, ssh is attached, anything else is y
   assert.equal(foreground(shellInfo(), BOX), 'shell');
   assert.equal(foreground(sshInfo(), BOX), 'attached');
   assert.equal(foreground(vimInfo(), BOX), 'busy');
-  // An ssh to somewhere else is not the mirror.
+  // An ssh to somewhere else, another box included, is not the mirror.
+  assert.equal(foreground({ ...sshInfo(), foreground_processes: [{ pid: 85407, name: 'ssh', argv0: 'ssh', cmdline: 'ssh box-2@ssh.instabox.sh' }] }, BOX), 'busy');
   assert.equal(foreground({ ...sshInfo(), foreground_processes: [{ pid: 85407, name: 'ssh', argv0: 'ssh', cmdline: 'ssh prod.example.com' }] }, BOX), 'busy');
   // Nothing to go on: herdr gave no processes, or the shell has exited.
   assert.equal(foreground({ pane_id: PANE, shell_pid: SHELL_PID, foreground_processes: [] }, BOX), 'unknown');
@@ -107,35 +112,43 @@ test('foreground: the shell alone is a drop, ssh is attached, anything else is y
   assert.equal(foreground(null, BOX), 'unknown');
   // The shell's pid but another process group in the foreground, or a "shell" that isn't one by name: not a plain drop.
   assert.equal(foreground({ ...shellInfo(), foreground_process_group_id: 70000 }, BOX), 'unknown');
+  assert.equal(foreground({ ...shellInfo(), foreground_process_group_id: null }, BOX), 'unknown');
   assert.equal(foreground({ ...shellInfo(), foreground_processes: [{ pid: SHELL_PID, name: 'python3', argv0: 'python3' }] }, BOX), 'unknown');
 });
 
 test('readDrop: only a disconnect followed by a bare prompt is safe', () => {
   const line = 'instabox ssh box-1 -- -t tmux';
-  assert.equal(readDrop(DROP_SCREEN.join('\n'), line, null).safe, true);
+  assert.equal(readDrop(DROP_SCREEN.join('\n'), line, [PROMPT]).safe, true);
   // ssh has not handed the terminal back yet.
-  const early = readDrop(DROP_SCREEN.slice(0, 4).join('\n'), line, null);
+  const early = readDrop(DROP_SCREEN.slice(0, 4).join('\n'), line, [PROMPT]);
   assert.deepEqual([early.safe, early.wait], [false, true]);
   // You ran something after the drop.
-  const ran = readDrop([...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} ls`, 'README.md  server', 'mac  docs', PROMPT].join('\n'), line, null);
+  const ran = readDrop([...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} ls`, 'README.md  server', 'mac  docs', PROMPT].join('\n'), line, [PROMPT]);
   assert.deepEqual([ran.safe, ran.wait], [false, false]);
   // No sign of a drop at all (you detached tmux yourself, or the agent's session ended).
-  assert.equal(readDrop(['[detached (from session agent)]', PROMPT].join('\n'), line, null).safe, false);
+  assert.equal(readDrop(['[detached (from session agent)]', PROMPT].join('\n'), line, [PROMPT]).safe, false);
   // With the prompt known, text typed on the prompt line is seen; the prompt's own glyph changing is not text.
-  assert.equal(readDrop([...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} continue please`].join('\n'), line, PROMPT).safe, false);
-  assert.equal(readDrop(DROP_SCREEN.join('\n'), line, PROMPT).safe, true);
+  assert.equal(readDrop([...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} continue please`].join('\n'), line, [PROMPT]).safe, false);
+  assert.equal(readDrop(DROP_SCREEN.join('\n'), line, [PROMPT]).safe, true);
+  // Typed punctuation has no letters to compare: its length gives it away.
+  assert.equal(readDrop([...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} !!`].join('\n'), line, [PROMPT]).safe, false);
+  assert.equal(readDrop([...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} ./`].join('\n'), line, [PROMPT]).safe, false);
+  // A command with no output (`cd x`) still leaves its own line: two lines after the message is not a bare prompt.
+  assert.equal(readDrop([...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} cd server`, PROMPT].join('\n'), line, [PROMPT]).safe, false);
+  // Output that merely sounds like a network error is not ssh's goodbye.
+  assert.equal(readDrop(['curl: (28) Operation timed out', 'write: Broken pipe', PROMPT].join('\n'), line, [PROMPT]).safe, false);
 });
 
 test('readDrop: our own failed attach line teaches the prompt, and typing after it is seen', () => {
   const line = 'instabox ssh box-1 -- -t tmux';
   const failed = [...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} ${line}`, 'instabox: the gateway refused the session', PROMPT_FAILED];
-  const r = readDrop(failed.join('\n'), line, null);
+  const r = readDrop(failed.join('\n'), line, [PROMPT]);
   assert.equal(r.safe, true);
   assert.equal(r.prompt, PROMPT_FAILED);
-  assert.equal(readDrop([...failed.slice(0, -1), `${PROMPT_FAILED} git status`].join('\n'), line, null).safe, false);
-  assert.equal(readDrop([...failed, 'On branch main', PROMPT].join('\n').replace(`${PROMPT_FAILED}\nOn branch`, `${PROMPT_FAILED} git status\nOn branch`), line, null).safe, false);
+  assert.equal(readDrop([...failed.slice(0, -1), `${PROMPT_FAILED} git status`].join('\n'), line, [PROMPT]).safe, false);
+  assert.equal(readDrop([...failed, 'On branch main', PROMPT].join('\n').replace(`${PROMPT_FAILED}\nOn branch`, `${PROMPT_FAILED} git status\nOn branch`), line, [PROMPT]).safe, false);
   // The attach line typed but not yet run: wait, don't type it twice.
-  const pending = readDrop([...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} ${line}`].join('\n'), line, null);
+  const pending = readDrop([...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} ${line}`].join('\n'), line, [PROMPT]);
   assert.deepEqual([pending.safe, pending.wait], [false, true]);
 });
 
@@ -210,7 +223,7 @@ test('you ran something in the dropped tab: nothing is typed, Reconnect is offer
   const h = harness();
   h.term.screen.push('README.md  server', PROMPT);
   h.term.screen[DROP_SCREEN.length - 1] = `${PROMPT_FAILED} ls`;
-  for (let i = 0; i < 5; i++) await h.pass();
+  for (let i = 0; i < 15; i++) await h.pass();
   assert.deepEqual(h.typed, []);
   assert.deepEqual(h.keys, []);
   const link = h.w.link(PANE)!;
@@ -218,7 +231,7 @@ test('you ran something in the dropped tab: nothing is typed, Reconnect is offer
   assert.equal(link.canReconnect, true);
   // Reconnect: the line is cleared first, then the same fixed attach line.
   assert.deepEqual(await h.w.reconnect(PANE), { ok: true, already: false });
-  assert.deepEqual(h.keys, [['ctrl+u'], ['enter']]);
+  assert.deepEqual(h.keys, [['ctrl+c'], ['enter']]);
   assert.deepEqual(h.typed, [h.line]);
   await h.pass();
   assert.equal(h.w.link(PANE), null);
@@ -243,6 +256,69 @@ test('you are typing on the prompt line: once the prompt is known, nothing is ty
   await h.pass(30_000);
   await h.pass(30_000);
   assert.deepEqual(h.typed, [h.line, h.line]);
+});
+
+test('the prompt is read off the attach line and kept with the pane; a pane that carries one is protected from its first drop', async () => {
+  // No prompt known for this pane or any other: a drop is never typed into, since typed text can't be told from it.
+  const h = harness({ prompt: null });
+  for (let i = 0; i < 15; i++) await h.pass();
+  assert.deepEqual(h.typed, []);
+  assert.equal(h.w.link(PANE)?.state, 'detached');
+  assert.match(h.w.link(PANE)!.detail, /hasn't seen this shell's prompt/);
+  // Reconnect types at "<prompt> <attach line>": the prompt is read off that line and remembered (stamped on the pane).
+  await h.w.reconnect(PANE);
+  assert.deepEqual(h.remembered, [PROMPT_FAILED]);
+  // From then on the same tab comes back by itself.
+  await h.pass();
+  h.drop();
+  await h.pass(20_000);
+  await h.pass();
+  assert.equal(h.typed.length, 2);
+  assert.deepEqual(readDrop(DROP_SCREEN.join('\n'), h.line, []).safe, false);
+  // A pane whose stamp carries the prompt: text sitting on the prompt line at the very first look is never typed over.
+  const g = harness();
+  g.term.screen[g.term.screen.length - 1] = `${PROMPT_FAILED} rm -rf build`;
+  for (let i = 0; i < 20; i++) await g.pass();
+  assert.deepEqual(g.typed, []);
+  assert.deepEqual(g.keys, []);
+  assert.equal(g.w.link(PANE)?.state, 'detached');
+});
+
+test('the box paused between the look and the keystrokes: nothing is typed', async () => {
+  const h = harness();
+  await h.w.tick();
+  h.p.boxes.get(BOX)!.state = 'paused';
+  // The cached list still says running; the fresh one asked before typing does not.
+  await h.pass();
+  assert.deepEqual(h.typed, []);
+  await h.pass(31_000);
+  assert.equal(h.w.link(PANE)?.state, 'paused');
+});
+
+test('a tab being opened (a stamped shell, no attach line yet) is not called a drop; herdr without a snapshot forgets nothing', async () => {
+  let panes: { paneId: string; boxId: string }[] | null = [{ paneId: PANE, boxId: BOX }];
+  const h = harness({ panes: () => panes });
+  h.term.screen = [PROMPT];
+  for (let i = 0; i < 5; i++) await h.pass();
+  assert.equal(h.w.link(PANE), null);
+  assert.deepEqual(h.typed, []);
+  // Past the grace it is a tab at a shell with no drop on screen: yours, Reconnect offered.
+  for (let i = 0; i < 10; i++) await h.pass();
+  assert.equal(h.w.link(PANE)?.state, 'detached');
+  // No snapshot for a while: the link stays as it was.
+  panes = null;
+  for (let i = 0; i < 3; i++) await h.pass();
+  assert.equal(h.w.link(PANE)?.state, 'detached');
+  await assert.rejects(h.w.reconnect(PANE), (e: ReattachError) => e.status === 404);
+});
+
+test('Reconnect pressed twice: the second is refused while the first attach line is connecting', async () => {
+  const h = harness({ attachWorks: false });
+  h.term.info = shellInfo();
+  h.term.screen = [`${PROMPT} ls`, 'README.md', PROMPT];
+  await h.w.reconnect(PANE);
+  await assert.rejects(h.w.reconnect(PANE), (e: ReattachError) => e.status === 409 && /already reconnecting/.test(e.message));
+  assert.deepEqual(h.typed, [h.line]);
 });
 
 test('something is running in the dropped tab: never typed into, and Reconnect refuses', async () => {
@@ -342,9 +418,10 @@ test('mirrorPanes: every pane stamped as a cloud runner with a box, and no other
     { pane_id: 'w1:p5' },
   ];
   assert.deepEqual(mirrorPanes({ panes } as never), [
-    { paneId: 'w1:p1', boxId: 'box-1' },
-    { paneId: 'w1:p2', boxId: 'box-2' },
+    { paneId: 'w1:p1', boxId: 'box-1', prompt: null },
+    { paneId: 'w1:p2', boxId: 'box-2', prompt: null },
   ]);
+  assert.equal(mirrorPanes({ panes: [{ pane_id: 'w1:p1', tokens: { shephrd_runner: 'cloud', shephrd_box: 'box-1', shephrd_prompt: PROMPT } }] } as never)[0]!.prompt, PROMPT);
   assert.deepEqual(mirrorPanes(null), []);
 });
 
