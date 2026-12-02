@@ -102,6 +102,16 @@ struct ServerInfo: Codable, Hashable, Sendable {
     var version: String
     /// nil when herdr is missing on the server.
     var herdrVersion: String?
+    /// nil on a server from before API levels.
+    var api: ApiCompat?
+}
+
+/// What a server works with (packages/shared/src/server.ts); the app's side is `AppCompat`.
+struct ApiCompat: Codable, Hashable, Sendable {
+    /// What the server offers.
+    var level: Int
+    /// The oldest app level it still works with.
+    var minApp: Int
 }
 
 /// `GET /api/lan/me` on the LAN listener.

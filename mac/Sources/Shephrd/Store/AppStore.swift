@@ -116,6 +116,18 @@ final class AppStore {
     var setupGate: SetupGate = .checking
     /// How far the server is behind main (`GET /update`, `UpdateStore.swift`); nil while it can't say.
     var serverUpdate: UpdateStatus?
+    /// The server is applying an update or restarting on it (`updateServer`).
+    var serverUpdating = false
+    /// Why the last server update didn't work.
+    var serverUpdateProblem: String?
+
+    // MARK: Version mismatch (`VersionMismatch.swift`)
+    /// What the server works with; nil on one from before API levels.
+    var serverApi: ApiCompat?
+    /// Required routes the server doesn't have.
+    var missingRoutes: Set<String> = []
+    /// "Not now", for this server while the app runs.
+    var mismatchDismissed = false
 
     // MARK: Headless Workspace agent, Needs you, ledger
     /// Per Workspace: the headless agent's state (from `state`, then `workspace-agent` events).
@@ -288,8 +300,7 @@ final class AppStore {
                 self?.minuteTick &+= 1
                 // Hourly: is there an update? (The server fetches main on its own, at most every 30 minutes.)
                 if let self, self.minuteTick % 60 == 0 {
-                    await self.loadServerUpdate()
-                    await AppUpdate.shared.load()
+                    await self.loadCompat()
                 }
             }
         }
@@ -353,8 +364,7 @@ final class AppStore {
             // First: it decides whether the app shows at all (`SetupStore.swift`).
             Task { await loadSetup() }
             Task {
-                await loadServerUpdate()
-                await AppUpdate.shared.load()
+                await loadCompat()
             }
             Task { await reloadMeetings() }
             // The `ideas` event only fires on a change: read the list on every (re)connect.
@@ -1156,6 +1166,11 @@ extension AppStore {
         setup = nil
         setupGate = .checking
         serverUpdate = nil
+        serverUpdating = false
+        serverUpdateProblem = nil
+        serverApi = nil
+        missingRoutes = []
+        mismatchDismissed = false
         transcripts = [:]
         transcriptPages = [:]
         transcriptSessions = [:]

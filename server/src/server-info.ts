@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { RequestHandler } from 'express';
-import type { ServerInfo } from '@shephrd/shared';
+import type { ApiCompat, ServerInfo } from '@shephrd/shared';
 import { config } from './config.ts';
 
 /**
@@ -16,6 +16,9 @@ import { config } from './config.ts';
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** When to raise these: `ApiCompat`. The app's side is `AppCompat` (mac/…/Store/VersionMismatch.swift). */
+export const API_COMPAT: ApiCompat = { level: 1, minApp: 1 };
+
 const ID_FILE = 'server-id';
 const HERDR_TIMEOUT_MS = 3000;
 
@@ -96,7 +99,7 @@ export class ServerIdentity {
 
   /** Right now: `herdrVersion` is null until herdr has answered. */
   current(): ServerInfo {
-    return { id: this.id, ...this.base, herdrVersion: this.herdr };
+    return { id: this.id, ...this.base, herdrVersion: this.herdr, api: API_COMPAT };
   }
 
   /** After herdr has answered (or timed out). */

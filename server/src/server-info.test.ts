@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import express from 'express';
-import { loadServerId, parseHerdrVersion, ServerIdentity, serverName, serverRoute } from './server-info.ts';
+import { API_COMPAT, loadServerId, parseHerdrVersion, ServerIdentity, serverName, serverRoute } from './server-info.ts';
 import { PAIR_SCHEME, pairLink, withName } from './lan/link.ts';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-server-info-'));
@@ -63,7 +63,7 @@ describe('server name and herdr version', () => {
     assert.equal(id.current().herdrVersion, null);
     const pending = id.info();
     answer('0.9.5');
-    assert.deepEqual(await pending, { id: id.id, name: 'box', hostname: 'box', os: process.platform, version: '1.2.3', herdrVersion: '0.9.5' });
+    assert.deepEqual(await pending, { id: id.id, name: 'box', hostname: 'box', os: process.platform, version: '1.2.3', herdrVersion: '0.9.5', api: API_COMPAT });
   });
 
   it('a failing herdr probe reads as null, not an error', async () => {
@@ -83,7 +83,7 @@ describe('GET /api/server', () => {
     try {
       const get = async () => (await fetch(`http://127.0.0.1:${port}/api/server`)).json();
       const one = await get();
-      assert.deepEqual(one, { id: identity.id, name: 'my box', hostname: 'box', os: process.platform, version: identity.current().version, herdrVersion: '0.9.5' });
+      assert.deepEqual(one, { id: identity.id, name: 'my box', hostname: 'box', os: process.platform, version: identity.current().version, herdrVersion: '0.9.5', api: API_COMPAT });
       assert.match(one.version, /^\d+\.\d+\.\d+/, 'the root package.json version');
       assert.deepEqual(await get(), one);
     } finally {

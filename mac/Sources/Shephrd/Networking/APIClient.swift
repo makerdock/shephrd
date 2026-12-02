@@ -167,6 +167,9 @@ struct APIClient: Sendable {
 
     func state() async throws -> FleetState { try await send(FleetState.self, "GET", "state") }
 
+    /// `GET /server`: which server this is, and what it works with.
+    func serverInfo() async throws -> ServerInfo { try await send(ServerInfo.self, "GET", "server") }
+
     // MARK: Settings (docs/API.md "The primary harness"; Settings → General)
 
     /// `GET /api/settings`: the primary harness — the `TabAgentKind` a new agent starts on per level when the caller

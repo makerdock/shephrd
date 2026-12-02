@@ -11,8 +11,8 @@ struct UpdatesSettingsView: View {
     @State private var checking = false
     @State private var error: String?
     @State private var confirmServer = false
-    /// The server is applying or restarting: keep asking until it is back on another commit.
-    @State private var updating = false
+    /// The server is applying or restarting: keep asking until it is back on another commit (`AppStore.updateServer`).
+    private var updating: Bool { store.serverUpdating }
 
     var body: some View {
         Group { if rendering { content } else { ScrollView { content } } }
@@ -25,7 +25,10 @@ struct UpdatesSettingsView: View {
             await updater.load()
         }
         .confirmationDialog("Update and restart \(store.serverName)?", isPresented: $confirmServer) {
-            Button("Update and restart") { Task { await updateServer() } }
+            Button("Update and restart") {
+                error = nil
+                Task { await store.updateServer() }
+            }
         } message: {
             Text("The server is away for a few seconds. Sessions in herdr keep running; a Workspace agent in the middle of a turn is interrupted.")
         }
@@ -34,13 +37,15 @@ struct UpdatesSettingsView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 22) {
             part("This app", version: AppUpdate.version, target: updater.status?.app, missing: appMissing,
+                 command: appMissing != nil && updater.localServerTooOld && !(serverTooOld && !store.isRemote) ? .app : nil,
                  running: updater.busy ? (updater.status?.running?.target == "app" ? updater.status?.running?.step : nil) ?? "Installing" : nil,
                  error: updater.error, action: "Update and relaunch") { Task { await updater.update() } }
             part(store.isRemote ? "Server: \(store.serverName)" : "Server on this Mac", version: store.server.server?.version ?? AppUpdate.version,
                  target: store.serverUpdate?.server,
-                 missing: store.serverUpdate == nil ? "This server is on an older version that can't update itself." : nil,
+                 missing: store.serverUpdate == nil ? "This server isn't saying how far it is behind." : nil,
+                 command: serverTooOld ? .server : nil,
                  running: updating ? store.serverUpdate?.running?.step ?? "Restarting" : nil,
-                 error: error ?? store.serverUpdate?.error, action: "Update and restart") { confirmServer = true }
+                 error: error ?? store.serverUpdateProblem ?? store.serverUpdate?.error, action: "Update and restart") { confirmServer = true }
             HStack(spacing: 10) {
                 Button(checking ? "Checking…" : "Check now") { Task { await check() } }
                     .buttonStyle(QuietButtonStyle()).disabled(checking || updating)
@@ -53,13 +58,16 @@ struct UpdatesSettingsView: View {
         .padding(20)
     }
 
+    private var serverTooOld: Bool { store.missingRoutes.contains("update") }
+
     private var appMissing: String? {
         if !rendering, !AppUpdate.isBundle || AppUpdate.commit == nil { return "This build doesn't say which commit it is, so it can't be updated from here." }
-        return updater.status == nil ? "The server on this Mac builds app updates, and it isn't answering or is too old." : nil
+        if updater.status != nil { return nil }
+        return "The server on this Mac builds app updates, and it \(updater.localServerTooOld ? "has to be updated first" : "isn't answering")."
     }
 
-    private func part(_ title: String, version: String, target: UpdateTarget?, missing: String?, running: String?, error: String?,
-                      action: String, apply: @escaping () -> Void) -> some View {
+    private func part(_ title: String, version: String, target: UpdateTarget?, missing: String?, command: VersionMismatch? = nil,
+                      running: String?, error: String?, action: String, apply: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
@@ -68,14 +76,18 @@ struct UpdatesSettingsView: View {
                     .textSelection(.enabled)
             }
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    if running != nil { Spinner(size: 13) }
-                    Text(running.map { "\($0)…" } ?? missing ?? target?.summary ?? "")
-                        .font(Theme.font(13)).foregroundStyle(Theme.textStrong)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 12)
-                    if running == nil, target?.canApply == true {
-                        Button(action, action: apply).buttonStyle(PrimaryButtonStyle())
+                if let command {
+                    VersionMismatchCard(mismatch: command)
+                } else {
+                    HStack(spacing: 10) {
+                        if running != nil { Spinner(size: 13) }
+                        Text(running.map { "\($0)…" } ?? missing ?? target?.summary ?? "")
+                            .font(Theme.font(13)).foregroundStyle(Theme.textStrong)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 12)
+                        if running == nil, target?.canApply == true {
+                            Button(action, action: apply).buttonStyle(PrimaryButtonStyle())
+                        }
                     }
                 }
                 if running == nil, let blocked = target?.blocked {
@@ -108,31 +120,11 @@ struct UpdatesSettingsView: View {
         do {
             let s = try await store.api.checkUpdates(app: nil)
             if store.serverId == server { store.serverUpdate = s }
-        } catch { self.error = error.localizedDescription }
-        await updater.load(check: true)
-    }
-
-    private func updateServer() async {
-        let api = store.api, server = store.serverId
-        let before = store.serverUpdate?.server.commit
-        error = nil
-        updating = true
-        defer { updating = false }
-        do {
-            store.serverUpdate = try await api.updateServer()
         } catch {
-            self.error = error.localizedDescription
-            return
+            store.note(route: "update", error)
+            if !VersionMismatch.isMissingRoute(error) { self.error = error.localizedDescription }
         }
-        // npm ci on a small box can take minutes; a server that is away is restarting.
-        let deadline = Date().addingTimeInterval(15 * 60)
-        while Date() < deadline, store.serverId == server {
-            try? await Task.sleep(for: .seconds(2))
-            guard let s = try? await api.updateStatus(app: nil), store.serverId == server else { continue }
-            store.serverUpdate = s
-            if s.server.commit != before || (s.running == nil && s.error != nil) { return }
-        }
-        if store.serverId == server { error = "The server didn't come back on the new version. Check its log." }
+        await updater.load(check: true)
     }
 }
 
@@ -142,19 +134,27 @@ struct UpdateIndicator: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        if store.updateWaiting {
-            Button {
+        if store.mismatch != nil {
+            line("exclamationmark.triangle.fill", Theme.warning, "Update needed", help: "This app and its server don't match") {
+                store.mismatchDismissed = false
+            }
+        } else if store.updateWaiting {
+            line("arrow.down.circle.fill", Theme.accent, "Update available", help: "What's new, and update") {
                 AppUpdate.shared.settingsTab = .updates
                 openSettings()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "arrow.down.circle.fill").font(.system(size: 10)).foregroundStyle(Theme.accent).frame(width: 11)
-                    Text("Update available").font(Theme.font(12)).foregroundStyle(Theme.textStrong).lineLimit(1)
-                }
             }
-            .buttonStyle(.plain)
-            .help("What's new, and update")
         }
+    }
+
+    private func line(_ symbol: String, _ color: Color, _ text: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).font(.system(size: 10)).foregroundStyle(color).frame(width: 11)
+                Text(text).font(Theme.font(12)).foregroundStyle(Theme.textStrong).lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 }
 
