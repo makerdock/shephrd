@@ -97,7 +97,7 @@ private struct MoveMachinesStage: View {
                                 .foregroundStyle(c.id == picked ? Theme.accent : Theme.icon)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(c.name).font(Theme.font(13, .medium)).foregroundStyle(why == nil ? Theme.textStrong : Theme.textFaint).lineLimit(1)
-                                Text(why ?? c.hostLabel).font(Theme.font(11.5))
+                                Text(why ?? store.hostLabel(c)).font(Theme.font(11.5))
                                     .foregroundStyle(MachineMoveStore.unavailable(c) == nil ? Theme.text : Theme.warning).lineLimit(1)
                             }
                             Spacer(minLength: 0)

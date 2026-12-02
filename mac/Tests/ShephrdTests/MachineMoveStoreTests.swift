@@ -206,7 +206,7 @@ final class MachineMoveStoreTests: XCTestCase {
 
     private func refuse(_ f: FakeMove, _ why: String) {
         f.intercept = { q, _ in
-            q.line.hasSuffix("/receipt") ? FakeMove.Answer(status: 409, body: try! JSONSerialization.data(withJSONObject: ["error": "This receipt can’t be accepted: \(why). Nothing was archived here."])) : nil
+            q.line.hasSuffix("/receipt") ? FakeMove.Answer(status: 409, body: try! JSONSerialization.data(withJSONObject: ["error": "Source can’t finish the move: \(why). Nothing was archived on Source."])) : nil
         }
     }
 

@@ -73,7 +73,7 @@ private struct MoveProgressCard: View {
             }
             if case .stopped(let problem) = project.phase, let command = problem.command, !command.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("Run this on \(store.destinationName):").font(Theme.font(12)).foregroundStyle(Theme.text)
+                    Text(MoveProgressText.commandLead(problem.message, destination: store.destinationName)).font(Theme.font(12)).foregroundStyle(Theme.text)
                     HStack(spacing: 8) {
                         Text(command).font(Theme.mono(12)).foregroundStyle(Theme.textStrong).textSelection(.enabled)
                         Spacer(minLength: 8)
@@ -183,6 +183,11 @@ enum MoveProgressText {
         }
     }
 
+    /// The line above a command to run: "there" when the problem already names the machine.
+    static func commandLead(_ message: String, destination: String) -> String {
+        message.contains(destination) ? "Run this there:" : "Run this on \(destination):"
+    }
+
     static func detail(_ p: MoveProject, source: String, destination: String) -> String? {
         switch p.phase {
         case .sending: return p.total > 0 ? "\(MoveDisk.text(p.sent)) of \(MoveDisk.text(p.total))" : nil
@@ -191,7 +196,9 @@ enum MoveProgressText {
             return "Step \(i + 1) of \(steps.count) on \(destination)"
         case .moved: return "Verified on \(destination). \(source)'s records are archived and its files are untouched."
         case .unarchived(let why, _):
-            return "This project is now live on both machines, \(source) and \(destination)." + (why.isEmpty ? "" : " \(why)")
+            // The server's sentence names the source already; say the machines only when it doesn't.
+            let both = why.contains(source) ? "" : ", \(source) and \(destination)"
+            return "This project is now live on both machines\(both)." + (why.isEmpty ? "" : " \(why)")
         case .paused(let why): return why == "Paused." ? nil : why
         case .stopped(let problem): return problem.message
         case .changed(let why): return why

@@ -666,5 +666,13 @@ final class MachineMoveStore {
         self.storage = storage
         self.error = error
         self.sameMachine = sameMachine
+        // The render aims This Mac at a dead port so nothing reaches 4848; show the address a real This Mac has.
+        localHostLabel = "127.0.0.1:4848"
     }
+
+    /// Set only by `show`: the address the fixtures give This Mac.
+    @ObservationIgnored private(set) var localHostLabel: String?
+
+    /// `host:port` under a machine's name.
+    func hostLabel(_ c: ServerConnection) -> String { c.isRemote ? c.hostLabel : (localHostLabel ?? c.hostLabel) }
 }

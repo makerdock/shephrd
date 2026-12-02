@@ -115,6 +115,12 @@ final class MachineMoveSelectionTests: XCTestCase {
         XCTAssertEqual(does(.changed), [], "it would be refused again, and the destination takes a project once")
         XCTAssertEqual(says(.changed), "Bring the later work from S to D with git, keep using one copy, and archive the one on S by hand.")
         XCTAssertEqual(MoveProgressText.detail(p(.changed), source: "S", destination: "D"), "This project is now live on both machines, S and D. x")
+        let named = MoveProject(workspaceId: "w", name: "a", export: F.export("w", "a", F.repo), job: F.job("w", "a", F.repo, state: "done", step: "receipt"),
+                                phase: .unarchived("S can’t finish the move: y. Nothing was archived on S.", .changed))
+        XCTAssertEqual(MoveProgressText.detail(named, source: "S", destination: "D"),
+                       "This project is now live on both machines. S can’t finish the move: y. Nothing was archived on S.", "the server's sentence names S once")
+        XCTAssertEqual(MoveProgressText.commandLead("GitHub isn’t signed in on D. Sign in, then go on.", destination: "D"), "Run this there:")
+        XCTAssertEqual(MoveProgressText.commandLead("GitHub isn’t signed in on this machine.", destination: "D"), "Run this on D:")
     }
 
     // MARK: Decoding

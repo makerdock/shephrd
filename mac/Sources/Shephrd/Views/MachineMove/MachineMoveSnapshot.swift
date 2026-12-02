@@ -12,7 +12,6 @@ enum MachineMoveSnapshot {
         APIClient.readOnly = true
         let all = states()
         for (name, store) in all { draw(name, store, to: out) }
-        for name in ["3-select", "6-review", "9-progress"] { if let s = all.first(where: { $0.0 == name }) { draw("\(name)-light", s.1, to: out, light: true) } }
         drawSettings(to: out)
         exit(0)
     }
@@ -42,31 +41,34 @@ enum MachineMoveSnapshot {
         ]
     }
 
-    /// The real `SettingsView` on its Move tab, tab strip included, in a window that is never ordered in.
+    /// The real `SettingsView` on its Move tab, tab strip included. A titled window would hand the tabs to its toolbar, which
+    /// `cacheDisplay` can't draw (an empty band and a blank pill), so this hosts it borderless: SwiftUI then draws the strip itself.
     private static func drawSettings(to out: URL) {
         let registry = StoreRegistry(demo: true, connects: false)
         MachineMoveStore.shared.show(stage: .machines, connections: MachineMoveFixtures.connections(), source: ServerConnection.localId, destination: "core")
         AppUpdate.shared.settingsTab = .move
         let host = NSHostingView(rootView: SettingsView().environment(registry).environment(registry.store(for: ServerConnection.localId))
             .environment(\.renderingSnapshot, true).background(Theme.surface).preferredColorScheme(.dark))
-        let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 720, height: 600), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        host.appearance = NSAppearance(named: .darkAqua)
+        let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 720, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "Move"
-        window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = host
         defer { window.contentView = nil; window.close() }
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        let size = host.fittingSize
+        host.frame = NSRect(x: 0, y: 0, width: max(720, size.width).rounded(.down), height: max(400, size.height).rounded(.down))
         host.layoutSubtreeIfNeeded()
-        guard let frame = window.contentView?.superview, let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else { exit(1) }
-        frame.cacheDisplay(in: frame.bounds, to: rep)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
+        host.cacheDisplay(in: host.bounds, to: rep)
         guard let png = rep.representation(using: .png, properties: [:]), (try? png.write(to: out.appendingPathComponent("12-settings-window.png"))) != nil else { exit(1) }
         print("12-settings-window")
     }
 
-    private static func draw(_ name: String, _ store: MachineMoveStore, to out: URL, light: Bool = false) {
+    private static func draw(_ name: String, _ store: MachineMoveStore, to out: URL) {
         let host = NSHostingView(rootView: MachineMoveView(store: store).environment(StoreRegistry(demo: true, connects: false)).environment(\.renderingSnapshot, true)
-            .background(Theme.surface).environment(\.colorScheme, light ? .light : .dark))
-        host.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+            .background(Theme.surface).environment(\.colorScheme, .dark))
+        host.appearance = NSAppearance(named: .darkAqua)
         host.frame = NSRect(x: 0, y: 0, width: host.fittingSize.width.rounded(.down), height: host.fittingSize.height.rounded(.down))
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

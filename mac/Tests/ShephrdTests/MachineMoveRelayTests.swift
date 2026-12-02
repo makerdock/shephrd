@@ -355,7 +355,7 @@ final class MachineMoveRelayTests: XCTestCase {
 
     /// The landed server's own texts (`Exports.receive`, `changes`).
     func testARefusalIsReadFromTheServersText() {
-        func no(_ why: String) -> MoveHold { .refusal("This receipt can’t be accepted: \(why). Nothing was archived here.") }
+        func no(_ why: String) -> MoveHold { .refusal("Source can’t finish the move: \(why). Nothing was archived on Source.") }
         XCTAssertEqual(no("this project changed since it was scanned (an agent is working (fix-login, docs))"), .agentWorking)
         XCTAssertEqual(no("this project changed since it was scanned (an agent is working)"), .agentWorking)
         XCTAssertEqual(no("this project changed since it was scanned (an artifact or upload file changed; an agent is working)"), .changed)

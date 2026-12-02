@@ -96,7 +96,7 @@ enum MachineMoveFixtures {
         [MoveProject(workspaceId: "w1", name: "storefront", export: export("w1", "storefront", repo, need: short ? 8 : 6), exclusions: exclusions),
          MoveProject(workspaceId: "w2", name: "storefront-checkout", export: export("w2", "storefront-checkout", repo, need: 4)),
          MoveProject(workspaceId: "w3", name: "billing-api", export: export("w3", "billing-api", github("acme", "billing-api"), state: "blocked", blockers: [
-             MigrationBlocker(kind: "credential-file", message: "A new file looks like a credential. Ignore it or move it away.", paths: ["config/stripe.pem", "deploy/.env.production"]),
+             MigrationBlocker(kind: "credential-file", message: "New files look like credentials. Ignore them or move them away.", paths: ["config/stripe.pem", "deploy/.env.production"]),
              MigrationBlocker(kind: "git-operation", message: "A merge is in progress in fix-invoices. Finish or abort it.", paths: ["fix-invoices/src/invoice.ts"]),
          ])),
          MoveProject(workspaceId: "w6", name: "landing-2025", export: export("w6", "landing-2025", github("acme", "landing"), state: "scanning"))]
@@ -106,8 +106,8 @@ enum MachineMoveFixtures {
         func p(_ id: String, _ name: String, _ phase: MovePhase, job j: MigrationJob?, sent: Int64 = 0, total: Int64 = 0) -> MoveProject {
             MoveProject(workspaceId: id, name: name, export: export(id, name, github("acme", name)), job: j, phase: phase, sent: sent, total: total)
         }
-        let disk = MigrationProblem(code: "disk", message: "This machine has 9 GB free and the project needs about 12 GB. Free some space and go on.", command: nil)
-        let auth = MigrationProblem(code: "auth", message: "GitHub isn’t signed in on this machine. Sign in, then go on.", command: "gh auth login")
+        let disk = MigrationProblem(code: "disk", message: "Core box has 9 GB free and the project needs about 12 GB. Free some space and go on.", command: nil)
+        let auth = MigrationProblem(code: "auth", message: "GitHub isn’t signed in on Core box. Sign in, then go on.", command: "gh auth login")
         let conflict = MigrationProblem(code: "internal", message: "This step failed: a stash could not be restored", command: nil)
         var paused = job("w3", "landing-2025", repo, state: "paused", step: "clone", problem: disk)
         paused.estimate = needing(12)
@@ -117,8 +117,8 @@ enum MachineMoveFixtures {
             p("w4", "billing-api", .stopped(auth), job: job("w4", "billing-api", repo, state: "blocked", step: "clone", problem: auth)),
             p("w5", "mobile", .stopped(conflict), job: job("w5", "mobile", repo, state: "failed", step: "restore", problem: conflict,
                 assist: MigrationAssist(state: "working", step: "restore", paneId: "w9:p2", attempts: 1, maxAttempts: 2, note: "Reading the stash's conflicts."))),
-            p("w8", "docs-site", .unarchived("This receipt can’t be accepted: this project changed since it was scanned (the branch main has new commits). Nothing was archived here.", .changed), job: job("w8", "docs-site", repo, state: "done", step: "receipt")),
-            p("w10", "search", .unarchived("This receipt can’t be accepted: this project changed since it was scanned (an agent is working (fix-ranking)). Nothing was archived here.", .agentWorking), job: job("w10", "search", repo, state: "done", step: "receipt")),
+            p("w8", "docs-site", .unarchived("This Mac can’t finish the move: this project changed since it was scanned (the branch main has new commits). Nothing was archived on This Mac.", .changed), job: job("w8", "docs-site", repo, state: "done", step: "receipt")),
+            p("w10", "search", .unarchived("This Mac can’t finish the move: this project changed since it was scanned (an agent is working (fix-ranking)). Nothing was archived on This Mac.", .agentWorking), job: job("w10", "search", repo, state: "done", step: "receipt")),
             p("w9", "infra", .moved, job: job("w9", "infra", repo, state: "done", step: "receipt", renamed: [.init(from: "feature/vpc", to: "migrated/feature/vpc")])),
         ]
     }
