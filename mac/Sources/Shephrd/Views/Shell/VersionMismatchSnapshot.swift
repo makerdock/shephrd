@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// `--render-mismatch <dir>`: the version-mismatch overlay off screen (the whole `RootView`) in each state, and the same
-/// card in Settings → Setup and → Updates, under a dark and a light system appearance. Fixtures only, then exits.
+/// card in Settings → Setup and → Updates. Dark only, like every window (`preferredColorScheme(.dark)`). Fixtures only, then exits.
 @MainActor
 enum VersionMismatchSnapshot {
     private static func target(_ state: String, apply: Bool = false, blocked: String? = nil) -> UpdateTarget {
@@ -17,8 +17,8 @@ enum VersionMismatchSnapshot {
         AppUpdate.replaceableForRenders = true
         let out = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        for dark in [true, false] {
-            let end = dark ? "dark" : "light"
+        do {
+            let dark = true, end = "dark"
             let old: (AppStore) -> Void = { $0.missingRoutes = [.setup, .update] }
             let behind: (AppStore) -> Void = {
                 $0.missingRoutes = [.setup]
