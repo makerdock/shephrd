@@ -112,6 +112,7 @@ export function jobHost(fleet: Fleet): JobHost {
         identity: repoOf,
         codeDir: github.codeDir,
         login: async () => (await gh.owners()).status,
+        machine: () => serverIdentity().name,
         url: (name) => gh.cloneUrl(name),
         gh: () => which('gh'),
       }, repo, o),

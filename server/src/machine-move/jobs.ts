@@ -469,7 +469,7 @@ export class Jobs {
     let need = neededFor(step, s.wire.estimate, staged);
     // The clone and the worktrees are there already.
     if (step === 'clone' && s.clone && s.fresh) need -= s.wire.estimate.cloneBytes;
-    if (s.wire.storage.freeBytes < need) throw new MoveProblem('disk', `This machine has ${gb(s.wire.storage.freeBytes)} free and the project needs about ${gb(need)}. Free some space and go on.`);
+    if (s.wire.storage.freeBytes < need) throw new MoveProblem('disk', `${this.host.server().name} has ${gb(s.wire.storage.freeBytes)} free and the project needs about ${gb(need)}. Free some space and go on.`);
   }
 
   private async step(s: Stored, step: MigrationStep, check: () => void, signal: AbortSignal): Promise<void> {

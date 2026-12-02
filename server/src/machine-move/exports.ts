@@ -381,13 +381,13 @@ export class Exports {
     const s = this.stored(id);
     const r = input as MigrationReceipt;
     const refuse = (why: string): never => {
-      throw new MoveError(409, `This receipt can’t be accepted: ${why}. Nothing was archived here.`);
+      throw new MoveError(409, `${this.host.server().name} can’t finish the move: ${why}. Nothing was archived on ${this.host.server().name}.`);
     };
     if (!r || typeof r !== 'object' || typeof r.destination?.serverId !== 'string' || !r.destination.serverId || typeof r.destination.name !== 'string' || typeof r.workspaceId !== 'string' || !Number.isFinite(r.verifiedAt)) throw new MoveError(400, 'That isn’t a receipt.');
     const receipt: MigrationReceipt = { exportId: r.exportId, manifestSha256: r.manifestSha256, destination: { serverId: r.destination.serverId, name: r.destination.name.slice(0, 400) }, workspaceId: r.workspaceId, counts: r.counts, blobs: r.blobs, heads: r.heads, verifiedAt: r.verifiedAt };
     if (s.wire.state === 'moved') return canonical(s.wire.receipt) === canonical(receipt) ? s.wire : refuse('this project already moved with another one');
     if (s.wire.state !== 'ready') refuse(s.wire.error ?? 'the export isn’t ready');
-    if (receipt.exportId !== id || receipt.manifestSha256 !== s.wire.manifestSha256) refuse('it is for another export');
+    if (receipt.exportId !== id || receipt.manifestSha256 !== s.wire.manifestSha256) refuse('it is for another scan of this project');
     if (receipt.destination.serverId === this.host.server().id) refuse('it comes from this same machine');
     const want = expectedReceipt(this.manifest(id));
     if (canonical(receipt.counts ?? null) !== canonical(want.counts)) refuse('the records there are not what was sent');
