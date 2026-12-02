@@ -61,8 +61,32 @@ enum MachineMoveSnapshot {
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
         host.cacheDisplay(in: host.bounds, to: rep)
-        guard let png = rep.representation(using: .png, properties: [:]), (try? png.write(to: out.appendingPathComponent("12-settings-window.png"))) != nil else { exit(1) }
+        // The tab strip doesn't draw off screen (a blank white bar); keep the Settings content only, without the empty band below.
+        guard let image = rep.cgImage, let cropped = image.cropping(to: contentRows(rep, width: image.width)) else { exit(1) }
+        guard let png = NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:]),
+              (try? png.write(to: out.appendingPathComponent("12-settings-window.png"))) != nil else { exit(1) }
         print("12-settings-window")
+    }
+
+    /// Rows below any near-white bar at the top, down to the last row that isn't plain background, plus a margin.
+    private static func contentRows(_ rep: NSBitmapImageRep, width: Int) -> CGRect {
+        let h = rep.pixelsHigh
+        func row(_ y: Int) -> [NSColor] { stride(from: 8, to: width - 8, by: 8).compactMap { rep.colorAt(x: $0, y: y)?.usingColorSpace(.sRGB) } }
+        func bright(_ y: Int) -> Bool { let r = row(y); return r.filter { $0.brightnessComponent > 0.9 }.count * 2 > r.count }
+        var top = 0
+        while top < h / 3, !bright(top) { top += 1 }
+        if top < h / 3 { while top < h, bright(top) { top += 1 } } else { top = 0 }
+        let ground = rep.colorAt(x: width / 2, y: h - 6)?.usingColorSpace(.sRGB)
+        func plain(_ y: Int) -> Bool {
+            guard let g = ground else { return false }
+            return row(y).allSatisfy { abs($0.redComponent - g.redComponent) + abs($0.greenComponent - g.greenComponent) + abs($0.blueComponent - g.blueComponent) < 0.03 }
+        }
+        var bottom = h - 6
+        while bottom > top, plain(bottom) { bottom -= 1 }
+        let margin = 48
+        top = min(h - 1, top + 8)
+        bottom = min(h - 1, bottom + margin)
+        return CGRect(x: 0, y: top, width: width, height: max(1, bottom - top))
     }
 
     private static func draw(_ name: String, _ store: MachineMoveStore, to out: URL) {
