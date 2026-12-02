@@ -125,7 +125,7 @@ final class AppStore {
     /// What the server works with; nil on one from before API levels.
     var serverApi: ApiCompat?
     /// Required routes the server doesn't have.
-    var missingRoutes: Set<String> = []
+    var missingRoutes: Set<RequiredRoute> = []
     /// "Not now", for this server while the app runs.
     var mismatchDismissed = false
 

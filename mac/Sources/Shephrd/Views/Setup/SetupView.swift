@@ -165,7 +165,7 @@ struct SetupGroups: View {
                     Rectangle().fill(Theme.lineFaint).frame(height: 1)
                     rows(s.listed("extra"), next: nil)
                 }
-            } else if store.missingRoutes.contains("setup") {
+            } else if store.missingRoutes.contains(.setup) {
                 if let mismatch = store.mismatch {
                     VersionMismatchCard(mismatch: mismatch)
                 } else {
@@ -268,7 +268,7 @@ struct SetupGroups: View {
             problem = nil
         } catch where VersionMismatch.isMissingRoute(error) {
             guard store.serverId == server else { return }
-            store.note(route: "setup", error)
+            store.note(route: .setup, error)
             problem = nil
         } catch is CancellationError {
         } catch {

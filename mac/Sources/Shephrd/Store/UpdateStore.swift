@@ -13,10 +13,10 @@ extension AppStore {
             let s = try await api.updateStatus(app: nil)
             guard serverGeneration == generation else { return }
             serverUpdate = s
-            note(route: "update", nil)
+            note(route: .update, nil)
         } catch {
             guard serverGeneration == generation else { return }
-            note(route: "update", error)
+            note(route: .update, error)
         }
     }
 
@@ -64,6 +64,8 @@ final class AppUpdate {
 
     var status: UpdateStatus?
     private(set) var busy = false
+    /// While it updates: the server's step for the app, else "Installing".
+    var step: String? { busy ? (status?.running?.target == "app" ? status?.running?.step : nil) ?? "Installing" : nil }
     var error: String?
     /// The server on this Mac has no update routes, so it can't build the app.
     var localServerTooOld = false

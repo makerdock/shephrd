@@ -20,9 +20,9 @@ final class VersionMismatchTests: XCTestCase {
 
     func testServerBehind() {
         XCTAssertEqual(VersionMismatch.decide(Facts(api: ApiCompat(level: 1, minApp: 1), server: target("available", apply: true), minServer: 2)), .server)
-        XCTAssertEqual(VersionMismatch.decide(Facts(missing: ["setup"], server: target("available", apply: true))), .server)
-        XCTAssertEqual(VersionMismatch.decide(Facts(missing: ["setup", "update"])), .server, "too old to say anything: still behind")
-        XCTAssertEqual(VersionMismatch.decide(Facts(missing: ["setup"], server: target("current", apply: true))), .server,
+        XCTAssertEqual(VersionMismatch.decide(Facts(missing: [.setup], server: target("available", apply: true))), .server)
+        XCTAssertEqual(VersionMismatch.decide(Facts(missing: [.setup, .update])), .server, "too old to say anything: still behind")
+        XCTAssertEqual(VersionMismatch.decide(Facts(missing: [.setup], server: target("current", apply: true))), .server,
                        "pulled by hand: the restart is the update")
     }
 
@@ -34,7 +34,7 @@ final class VersionMismatchTests: XCTestCase {
     }
 
     func testABranchBuildNeverCounts() {
-        XCTAssertNil(VersionMismatch.decide(Facts(missing: ["setup"], server: target("custom"))), "a server branch build")
+        XCTAssertNil(VersionMismatch.decide(Facts(missing: [.setup], server: target("custom"))), "a server branch build")
         XCTAssertNil(VersionMismatch.decide(Facts(api: ApiCompat(level: 1, minApp: 1), server: target("current"), minServer: 2)),
                      "the server runs main: this app is the one ahead of main, and updating the server can't help")
         XCTAssertNil(VersionMismatch.decide(Facts(api: ApiCompat(level: 2, minApp: 2), app: target("custom"))), "an app branch build")
@@ -42,8 +42,8 @@ final class VersionMismatchTests: XCTestCase {
     }
 
     func testDownOrUndecidedIsNeverAMismatch() {
-        XCTAssertNil(VersionMismatch.decide(Facts(answering: false, missing: ["setup", "update"])), "down")
-        XCTAssertNil(VersionMismatch.decide(Facts(missing: ["setup"], server: nil)), "update hasn't answered yet")
+        XCTAssertNil(VersionMismatch.decide(Facts(answering: false, missing: [.setup, .update])), "down")
+        XCTAssertNil(VersionMismatch.decide(Facts(missing: [.setup], server: nil)), "update hasn't answered yet")
     }
 
     func testOnlyANoSuchRoute404Counts() {
@@ -67,11 +67,11 @@ final class VersionMismatchTests: XCTestCase {
 
     func testStoreNotesRoutesOnlyFromNoSuchRoute() {
         let s = store()
-        s.note(route: "setup", URLError(.timedOut))
-        s.note(route: "setup", APIClient.APIError.http(status: 401, body: ""))
+        s.note(route: .setup, URLError(.timedOut))
+        s.note(route: .setup, APIClient.APIError.http(status: 401, body: ""))
         XCTAssertTrue(s.missingRoutes.isEmpty)
-        s.note(route: "setup", noRoute)
-        s.note(route: "update", noRoute)
+        s.note(route: .setup, noRoute)
+        s.note(route: .update, noRoute)
         XCTAssertEqual(s.mismatch, .server)
         XCTAssertTrue(s.mismatchCovers)
         s.connection = .offline(reason: "refused")
@@ -79,17 +79,18 @@ final class VersionMismatchTests: XCTestCase {
         s.connection = .online
         s.mismatchDismissed = true
         XCTAssertFalse(s.mismatchCovers, "Not now")
-        s.note(route: "setup", nil)
-        s.note(route: "update", nil)
+        s.note(route: .setup, nil)
+        s.note(route: .update, nil)
         XCTAssertNil(s.mismatch)
     }
 
     func testTheCardsPhases() {
         let s = store()
-        s.missingRoutes = ["setup", "update"]
+        s.missingRoutes = [.setup, .update]
         guard case .command(let command) = s.phase(of: .server) else { return XCTFail("no update route: the command") }
         XCTAssertTrue(command.contains("git pull --ff-only origin main"))
-        s.missingRoutes = ["setup"]
+        XCTAssertTrue(s.updateCommandRunsHere, "the server on this Mac: Terminal here")
+        s.missingRoutes = [.setup]
         s.serverUpdate = UpdateStatus(server: target("available", apply: true), app: nil, latest: nil, checkedAt: nil, running: nil, build: nil, error: nil)
         XCTAssertEqual(s.phase(of: .server), .ready)
         s.serverUpdating = true

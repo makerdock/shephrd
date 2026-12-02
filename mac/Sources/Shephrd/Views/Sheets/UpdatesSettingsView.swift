@@ -38,7 +38,7 @@ struct UpdatesSettingsView: View {
         VStack(alignment: .leading, spacing: 22) {
             part("This app", version: AppUpdate.version, target: updater.status?.app, missing: appMissing,
                  command: appMissing != nil && updater.localServerTooOld && !(serverTooOld && !store.isRemote) ? .app : nil,
-                 running: updater.busy ? (updater.status?.running?.target == "app" ? updater.status?.running?.step : nil) ?? "Installing" : nil,
+                 running: updater.step,
                  error: updater.error, action: "Update and relaunch") { Task { await updater.update() } }
             part(store.isRemote ? "Server: \(store.serverName)" : "Server on this Mac", version: store.server.server?.version ?? AppUpdate.version,
                  target: store.serverUpdate?.server,
@@ -58,7 +58,7 @@ struct UpdatesSettingsView: View {
         .padding(20)
     }
 
-    private var serverTooOld: Bool { store.missingRoutes.contains("update") }
+    private var serverTooOld: Bool { store.missingRoutes.contains(.update) }
 
     private var appMissing: String? {
         if !rendering, !AppUpdate.isBundle || AppUpdate.commit == nil { return "This build doesn't say which commit it is, so it can't be updated from here." }
@@ -121,7 +121,7 @@ struct UpdatesSettingsView: View {
             let s = try await store.api.checkUpdates(app: nil)
             if store.serverId == server { store.serverUpdate = s }
         } catch {
-            store.note(route: "update", error)
+            store.note(route: .update, error)
             if !VersionMismatch.isMissingRoute(error) { self.error = error.localizedDescription }
         }
         await updater.load(check: true)

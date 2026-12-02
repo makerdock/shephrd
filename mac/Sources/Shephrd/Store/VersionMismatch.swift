@@ -6,7 +6,12 @@ enum AppCompat {
     /// The oldest server level this app works with.
     static let minServer = 1
     /// GET routes it can't do without. A server without one is older than API levels.
-    static let requiredRoutes: Set<String> = ["setup", "update"]
+    static let requiredRoutes = Set(RequiredRoute.allCases)
+}
+
+/// A GET route this app can't do without (`GET /api/<rawValue>`); both shipped in #214, before API levels.
+enum RequiredRoute: String, CaseIterable, Sendable {
+    case setup, update
 }
 
 /// Which side is too old for the other.
@@ -20,7 +25,7 @@ enum VersionMismatch: Equatable {
         var answering = true
         var api: ApiCompat?
         /// Required routes it answered "no such route" to.
-        var missing: Set<String> = []
+        var missing: Set<RequiredRoute> = []
         /// What it says of itself; nil when it can't say.
         var server: UpdateTarget?
         /// This app against main, from the server on this Mac; nil when it can't say.
@@ -42,7 +47,7 @@ enum VersionMismatch: Equatable {
         guard f.answering else { return nil }
         if f.serverBehind {
             // Without `update` it can't say what it is. Until it has answered either way, nothing is decided.
-            if f.missing.contains("update") { return .server }
+            if f.missing.contains(.update) { return .server }
             guard let t = f.server, t.mainWouldHelp else { return nil }
             return .server
         }
@@ -97,9 +102,10 @@ enum UpdateCommand {
 extension AppStore {
     /// This window's server and this app can't work together, and which one is behind.
     var mismatch: VersionMismatch? {
-        guard !demo, connection == .online || serverUpdating, state != nil else { return nil }
+        guard !demo, state != nil else { return nil }
+        // Down, refusing the token (`.offline`) or reconnecting: not answering, so never a mismatch. Mid-update it is.
         return VersionMismatch.decide(.init(
-            api: serverApi, missing: missingRoutes, server: serverUpdate?.server, app: AppUpdate.shared.status?.app,
+            answering: connection == .online || serverUpdating, api: serverApi, missing: missingRoutes, server: serverUpdate?.server, app: AppUpdate.shared.status?.app,
             appReplaceable: AppUpdate.isReplaceable))
     }
 
@@ -110,18 +116,21 @@ extension AppStore {
         switch m {
         case .server:
             if serverUpdating { return .updating(serverUpdate?.running?.step ?? "Restarting") }
-            if missingRoutes.contains("update") { return .command(updateCommand) }
+            if missingRoutes.contains(.update) { return .command(updateCommand) }
             if let problem = serverUpdateProblem ?? serverUpdate?.error ?? serverUpdate?.server.blocked { return .failed(problem) }
             return .ready
         case .app:
             let updater = AppUpdate.shared
-            if updater.busy { return .updating((updater.status?.running?.target == "app" ? updater.status?.running?.step : nil) ?? "Installing") }
+            if let step = updater.step { return .updating(step) }
             // The server on this Mac builds the app, so it goes first.
             if updater.localServerTooOld { return .command(UpdateCommand.text(host: nil, os: nil)) }
             if let problem = updater.error ?? updater.status?.app?.blocked { return .failed(problem) }
             return .ready
         }
     }
+
+    /// The update command is one to run on this Mac: for the server here, or over ssh to a paired box with a plain host.
+    var updateCommandRunsHere: Bool { !isRemote || UpdateCommand.isHost(server.baseURL.host ?? "") }
 
     /// What to run when this window's server can't update itself.
     var updateCommand: String {
@@ -136,7 +145,7 @@ extension AppStore {
     }
 
     /// A required route answered (`nil`) or failed. Anything but "no such route" says nothing about its version.
-    func note(route: String, _ error: Error?) {
+    func note(route: RequiredRoute, _ error: Error?) {
         guard let error else { missingRoutes.remove(route); return }
         if VersionMismatch.isMissingRoute(error) { missingRoutes.insert(route) }
     }
@@ -162,7 +171,7 @@ extension AppStore {
     /// While the overlay is up: it goes away by itself, also when the update ran somewhere else.
     func recheckMismatch() async {
         guard mismatch != nil, !serverUpdating, !AppUpdate.shared.busy else { return }
-        if missingRoutes.contains("setup") { await loadSetup() }
+        if missingRoutes.contains(.setup) { await loadSetup() }
         await loadCompat()
     }
 }

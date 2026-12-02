@@ -35,9 +35,9 @@ struct VersionMismatchOverlay: View {
         .onAppear {
             shown = mismatch
             store.showPalette = false
-            // Nothing typed goes to the app underneath.
-            if !rendering { NSApp.keyWindow?.makeFirstResponder(nil) }
         }
+        // Nothing typed goes to the app underneath.
+        .background { if !rendering { ResignsFocus() } }
         .onChange(of: store.mismatch) { _, new in if let new { shown = new } }
         .task(id: store.serverId) {
             guard !rendering else { return }
@@ -130,6 +130,7 @@ struct VersionMismatchCard: View {
         switch (mismatch, phase) {
         case (.server, .command): return "\(name) is older than this app, and too old to update itself."
         case (.server, _): return "\(name) is older than this app."
+        case (.app, .command) where store.mismatch != .app: return "The server on this Mac builds app updates, and it is too old to."
         case (.app, .command): return "This app is older than \(store.isRemote ? store.serverName : "its server"), and the server on this Mac that builds it is too old to."
         case (.app, _): return "This app is older than \(store.isRemote ? store.serverName : "the server on this Mac")."
         }
@@ -137,9 +138,25 @@ struct VersionMismatchCard: View {
 
     private func note(_ phase: MismatchPhase) -> String? {
         switch (mismatch, phase) {
+        case (.server, .command) where !store.updateCommandRunsHere:
+            return "Run it in a terminal on \(store.serverName) itself. The server restarts, which interrupts a Workspace agent in the middle of a turn."
         case (_, .command): return "Run it in Terminal on this Mac. The server restarts, which interrupts a Workspace agent in the middle of a turn."
         case (.server, _): return "The server restarts. Sessions keep running; a Workspace agent in the middle of a turn is interrupted."
         case (.app, _): return "Building takes a few minutes, then the app opens again."
         }
     }
+}
+
+/// Takes keyboard focus away from whatever had it in this view's own window (not the key window: a background
+/// window's overlay mustn't steal typing from the one in front).
+private struct ResignsFocus: NSViewRepresentable {
+    final class View: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.makeFirstResponder(nil)
+        }
+    }
+
+    func makeNSView(context: Context) -> View { View() }
+    func updateNSView(_ nsView: View, context: Context) {}
 }

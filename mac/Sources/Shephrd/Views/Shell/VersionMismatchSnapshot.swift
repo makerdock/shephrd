@@ -19,9 +19,9 @@ enum VersionMismatchSnapshot {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         for dark in [true, false] {
             let end = dark ? "dark" : "light"
-            let old: (AppStore) -> Void = { $0.missingRoutes = ["setup", "update"] }
+            let old: (AppStore) -> Void = { $0.missingRoutes = [.setup, .update] }
             let behind: (AppStore) -> Void = {
-                $0.missingRoutes = ["setup"]
+                $0.missingRoutes = [.setup]
                 $0.serverUpdate = status(target("available", apply: true))
             }
             func overlay(_ name: String, remote: Bool = true, _ edit: @escaping (AppStore) -> Void) {
