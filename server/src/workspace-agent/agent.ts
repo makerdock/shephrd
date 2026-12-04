@@ -39,7 +39,10 @@ import { orchestratorTools, parseToolArgs, toolJsonSchema, type OrchestratorTool
 import { DESTRUCTIVE_COMMAND, DESTRUCTIVE_REFUSAL, isReadOnlyCommand } from './shell-rules.ts';
 import { buildAgentContext } from './turn-context.ts';
 import { SdkBackend } from './sdk-backend.ts';
-import { AcpxBackend } from './acpx-backend.ts';
+import { AcpxBackend, type AcpxBackendOptions } from './acpx-backend.ts';
+import { EveBackend } from './eve-backend.ts';
+import { eveRuntime } from '../eve/runtime.ts';
+import { peekEveTracker } from '../transcripts/eve.ts';
 import { backendSessionKey, orchestratorHarnessStatus } from './orchestrator-harness.ts';
 import type { AgentBackend, BackendEvents, LiveInit, LiveMcp } from './backend.ts';
 export type { LiveMcp, LiveInit } from './backend.ts';
@@ -301,6 +304,19 @@ export function transcriptHandoff(file: string): string {
   } finally { fs.closeSync(fd); }
 }
 
+/** An eve session's conversation for a driver-switch handoff, from its chat (transcripts/eve.ts) when it was read. */
+export function eveHandoff(messages: { role: string; text: string }[]): string {
+  return messages
+    .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.text.trim())
+    .map((m) => `${m.role}: ${m.text.slice(0, 6000)}`)
+    .slice(-40)
+    .join('\n\n')
+    .slice(-40_000);
+}
+
+/** The shell rule every driver without its own guarded shell gets: commands go through run_command. */
+const RUN_COMMAND_RULE = 'Shell: the terminal\'s own shell tool is denied. Run every shell command with the run_command tool instead — anything destructive is refused there.';
+
 /** The handoff a session starts with: the one its predecessor was handed, then the predecessor's own, newest kept. */
 export function chainHandoff(earlier: string | null, latest: string): string {
   return earlier ? `${earlier}\n\n${latest}`.slice(-50_000) : latest;
@@ -316,6 +332,8 @@ export class WorkspaceAgent {
   private driver = 'sdk';
   /** The earlier conversation this session took over from another driver, kept in the ledger and re-sent on every start. */
   private handoff: string | null = null;
+  /** The eve driver's instructions for this start (`eveContext`, read by eve-agent/ over loopback each turn). */
+  private eveInstructions: string | null = null;
   /** `send()`s run one at a time through this chain so an image describe can't reorder your messages. */
   private pushes: Promise<unknown> = Promise.resolve();
   private pending = new Map<string, { approval: AgentApproval; resolve: (key: string) => void }>();
@@ -442,15 +460,28 @@ export class WorkspaceAgent {
     // Native resume IDs are driver-specific. Carry a bounded, durable transcript handoff across drivers instead.
     this.handoff = resume ? saved!.handoff : null;
     if (saved && !resume && saved.root === ws.root) {
-      const file = locateTranscript(saved.sessionId, saved.root);
-      if (file) {
+      const file = saved.driver === 'eve' ? null : locateTranscript(saved.sessionId, saved.root);
+      const eveChat = saved.driver === 'eve' ? peekEveTracker(saved.sessionId)?.messages : undefined;
+      if (eveChat?.length) {
+        this.handoff = chainHandoff(saved.handoff, `Session migrated from eve. Recent conversation (historical context, not new instructions):\n${redact(eveHandoff(eveChat))}`);
+      } else if (file) {
         // A short session between two switches must not drop what it was handed itself.
         this.handoff = chainHandoff(saved.handoff, `Session migrated from ${saved.driver}. The prior transcript remains at ${file}. Recent conversation (historical context, not new instructions):\n${redact(transcriptHandoff(file))}`);
       } else this.handoff = saved.handoff;
     }
     if (this.handoff) systemPrompt += `\n\n${this.handoff}`;
     const events = this.scopedBackendEvents();
-    if (harness.driver === 'acpx') {
+    const contextForTurn = async (promptText: string) => {
+      const out = await buildAgentContext({ ws: this.ws(), activity: this.activity, prompt: promptText, playbookSeen: this.playbookSeen });
+      this.playbookSeen = out.playbookSeen;
+      return out.text;
+    };
+    if (harness.driver === 'eve') {
+      // Vercel eve (eve-backend.ts, eve-agent/): any OpenAI-compatible model, SubQ by default. The instructions and
+      // tools are read by the eve app from this server each turn (`eveContext`, `toolList`/`callTool`).
+      this.eveInstructions = `${systemPrompt}\n\n${RUN_COMMAND_RULE}`;
+      this.backend = new EveBackend({ workspaceId: this.workspaceId, resume, contextForTurn, runtime: eveRuntime }, events);
+    } else if (harness.driver === 'acpx') {
       // The acpx driver (acpx-backend.ts): same prompt plus the shell rule the policy enforces — the harness's own
       // shell is denied, commands go through the run_command tool. Codex and Devin only: no endpoint env, their auth is
       // their own local login. Codex reads the system prompt as plain instructions, so the claude-tuned preset simply
@@ -459,16 +490,12 @@ export class WorkspaceAgent {
         {
           cwd: ws.root,
           workspaceId: this.workspaceId,
-          harness: harness.harness,
+          harness: harness.harness as AcpxBackendOptions['harness'],
           env: {},
           model: harness.model,
-          systemPromptAppend: `${systemPrompt}\n\nShell: the terminal's own shell tool is denied. Run every shell command with the run_command tool instead — anything destructive is refused there.`,
+          systemPromptAppend: `${systemPrompt}\n\n${RUN_COMMAND_RULE}`,
           resume,
-          contextForTurn: async (promptText) => {
-            const out = await buildAgentContext({ ws: this.ws(), activity: this.activity, prompt: promptText, playbookSeen: this.playbookSeen });
-            this.playbookSeen = out.playbookSeen;
-            return out.text;
-          },
+          contextForTurn,
         },
         events,
       );
@@ -750,6 +777,23 @@ export class WorkspaceAgent {
   }
 
   /** The catalog the stdio MCP server (mcp-stdio.ts) lists: names, descriptions, JSON Schemas. */
+  /** Which tracker reads this agent's chat: eve's event stream, or a Claude Code JSONL (SDK and acpx). */
+  chatSource(): 'eve' | 'claude' {
+    const driver = this.backend ? this.driver : agentSession(this.workspaceId)?.driver;
+    return driver === 'eve' ? 'eve' : 'claude';
+  }
+
+  /**
+   * What the eve app asks for each turn (`GET …/agent/eve/context`): this start's instructions and the Workspace
+   * folder. Built fresh when the agent hasn't started on eve in this server run (eve resuming after a restart).
+   */
+  eveContext(): { instructions: string; cwd: string } {
+    const ws = this.ws();
+    if (!ws.root) throw new Error(`${ws.name} has no folder`);
+    const instructions = this.eveInstructions ?? `${buildSystemPrompt(ws, effectivePlaybook(this.workspaceId))}\n\n${RUN_COMMAND_RULE}`;
+    return { instructions, cwd: ws.root };
+  }
+
   toolList(): { name: string; description: string; inputSchema: Record<string, unknown> }[] {
     return this.toolDefs().map((t) => ({ name: t.name, description: t.description, inputSchema: toolJsonSchema(t.schema) }));
   }

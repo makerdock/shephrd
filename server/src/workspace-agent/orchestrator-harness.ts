@@ -23,7 +23,7 @@ import { readHarnessSettings } from '../settings.ts';
  */
 
 interface Stored {
-  driver: 'sdk' | 'acpx' | null;
+  driver: 'sdk' | 'acpx' | 'eve' | null;
   harness: OrchestratorHarness | null;
   model: string | null;
 }
@@ -38,8 +38,8 @@ export function readOrchestratorHarness(): Stored {
     // No file yet (or an unreadable one): follow the primary.
   }
   return {
-    driver: raw.driver === 'acpx' ? 'acpx' : raw.driver === 'sdk' ? 'sdk' : null,
-    harness: raw.harness === 'codex' || raw.harness === 'claude' || raw.harness === 'devin' ? raw.harness : null,
+    driver: raw.driver === 'acpx' ? 'acpx' : raw.driver === 'sdk' ? 'sdk' : raw.driver === 'eve' ? 'eve' : null,
+    harness: raw.harness === 'codex' || raw.harness === 'claude' || raw.harness === 'devin' || raw.harness === 'eve' ? raw.harness : null,
     model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : null,
   };
 }
@@ -55,6 +55,8 @@ function writeOrchestratorHarness(s: Stored) {
 /** The effective setting: what `start()` runs. */
 export function orchestratorHarnessStatus(): OrchestratorHarnessStatus {
   const s = readOrchestratorHarness();
+  // eve (eve-agent/, server/src/eve/): its own driver, never chosen by the primary Session harness. `model` is eve's.
+  if (s.driver === 'eve' || (s.harness === 'eve' && s.driver !== 'sdk')) return { driver: 'eve', harness: 'eve', model: s.model };
   const primary = readHarnessSettings().orchestrator;
   // OpenCode can't run a headless Workspace agent: Claude does.
   const harness = s.driver === 'sdk' ? 'claude' : s.harness ?? (primary === 'opencode' ? 'claude' : primary);
@@ -71,11 +73,11 @@ export function parseOrchestratorHarness(raw: unknown): OrchestratorHarnessUpdat
   const { driver, harness, model } = raw as OrchestratorHarnessUpdate;
   const out: OrchestratorHarnessUpdate = {};
   if (driver !== undefined) {
-    if (driver !== null && driver !== 'sdk' && driver !== 'acpx') return null;
+    if (driver !== null && driver !== 'sdk' && driver !== 'acpx' && driver !== 'eve') return null;
     out.driver = driver;
   }
   if (harness !== undefined) {
-    if (harness !== null && harness !== 'claude' && harness !== 'codex' && harness !== 'devin') return null;
+    if (harness !== null && harness !== 'claude' && harness !== 'codex' && harness !== 'devin' && harness !== 'eve') return null;
     out.harness = harness;
   }
   if (model !== undefined) {
@@ -99,13 +101,16 @@ export function updateOrchestratorHarness(patch: OrchestratorHarnessUpdate): Orc
 }
 
 /** The ledger driver key of a running backend: sessions never port across these. */
-export function driverKey(driver: 'sdk' | 'acpx', harness: OrchestratorHarness): string {
-  return driver === 'sdk' ? 'sdk' : `acpx-${harness}`;
+export function driverKey(driver: 'sdk' | 'acpx' | 'eve', harness: OrchestratorHarness): string {
+  return driver === 'sdk' ? 'sdk' : driver === 'eve' ? 'eve' : `acpx-${harness}`;
 }
 
 /** ACP owners pin their startup options. Changed models/credentials need a new native session plus a handoff. */
 export function backendSessionKey(status: OrchestratorHarnessStatus, model: string | null, env: Record<string, string | undefined>): string {
   if (status.driver === 'sdk') return 'sdk';
+  // An eve session is durable in eve's own store and keeps its id across model changes: eve compacts and carries the
+  // history itself, and the model is per call. One key, so a model switch resumes the same conversation.
+  if (status.driver === 'eve') return 'eve';
   const hash = createHash('sha256').update(JSON.stringify({ model, env })).digest('hex').slice(0, 16);
   // Versioned: older ACP sessions used one name per workspace and must receive a handoff into the new naming scheme.
   return `${driverKey(status.driver, status.harness)}:v2:${hash}`;

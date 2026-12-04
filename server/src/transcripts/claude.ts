@@ -48,7 +48,8 @@ export function locateTranscript(sessionId: string, cwd?: string): string | null
 
 const truncate = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-function toolHint(input: Record<string, unknown> | undefined): string {
+/** A tool call's one-line hint in the chat (its description, command, file…). Shared with the eve tracker. */
+export function toolHint(input: Record<string, unknown> | undefined): string {
   if (!input) return '';
   const pick = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '');
   const hint =
@@ -109,7 +110,7 @@ interface TranscriptLine {
 }
 
 /** The Workspace agent's Session tools whose result names the Session they acted on (`sent` / `orchestratorId`). */
-const SESSION_TARGET_TOOLS = /__(send_to_session|spawn_session)$/;
+export const SESSION_TARGET_TOOLS = /__(send_to_session|spawn_session)$/;
 
 /** The Session id in a `send_to_session` / `spawn_session` result (`{"sent":"wH:tCP"}`, `{"orchestratorId":"wH:tCP"}`). */
 export function sessionTargetOf(result: string): string | null {
