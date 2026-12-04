@@ -1338,6 +1338,84 @@ Nothing in a request chooses what is installed: it is always this checkout's `or
 - **The server is only updated** when launchd or systemd started it, its checkout is detached or on `main`, and nothing in it
   is uncommitted. A failed `npm ci` puts the old commit back. A checkout pulled by hand just gets the restart.
 
+## Moving Workspaces (between machines)
+
+A project moved from one Shephrd server to another. The Mac relays: it reads from the source and writes to the destination;
+no server fetches a URL it was handed. Wire types and the contract: `packages/shared/src/migration.ts`. Code:
+`server/src/machine-move/`. Loopback and full-scope devices; not on the phone's allowlist. Nothing is pushed over SSE: poll
+the two lists.
+
+Either side:
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/migration/inventory` | `MigrationInventory`: every Workspace with records, open or archived, and what blocks it |
+| GET | `/migration/storage` | `MigrationStorage`: the tighter of the data folder's and code folder's volumes |
+
+Source:
+
+| Method | Path | What |
+|---|---|---|
+| POST | `/migration/exports` `{workspaceIds}` | 202 `MigrationExport[]`. A `scanning`, `ready` or `moved` export comes back unchanged; a `blocked` or `failed` one is scanned again under a new id |
+| GET | `/migration/exports`, `/exports/:id` | The latest per Workspace / one |
+| GET | `/migration/exports/:id/manifest?offset=` | Raw bytes from `offset`, at most 4 MB (`Content-Length` says how many). 416 at or past the end, 409 when it isn't ready |
+| GET | `/migration/exports/:id/blobs/:sha256?offset=` | The same for a file. 409 when the file changed since the scan; the export becomes `failed` |
+| POST | `/migration/exports/:id/recheck` | Before a move starts: `failed` with "The project changed since it was scanned. Scan it again." when a branch, the stash list, uncommitted work, a file or an agent did |
+| POST | `/migration/exports/:id/receipt` `MigrationReceipt` | `moved`, and the list items of the Projects the manifest named archived (restorable; a Project started since stays listed). 409 with the reason, "Nothing was archived", unless the export id, manifest hash, every table's row count, the file count and every branch, stash and snapshot head match the export, the receipt comes from another server, and nothing changed since; the export stays `ready`. The same receipt again gives the same answer; another one after `moved` is 409 |
+| DELETE | `/migration/exports/:id` | Drops the staged files only. 409 once `moved` |
+
+Destination:
+
+| Method | Path | What |
+|---|---|---|
+| POST | `/migration/jobs` `MigrationJobRequest` | 202 `MigrationJob`. The same export is the same job; other contents for it are 409 |
+| GET | `/migration/jobs`, `/jobs/:id` | |
+| PUT | `/migration/jobs/:id/manifest?offset=`, `/blobs/:sha256?offset=` | A chunk of raw bytes, at most 4 MB (413), any content type but JSON (415) → `MigrationUpload`. 409 `{error, stored, complete}` when `offset` isn't the stored length or nothing is being received; 422 with problem `checksum` when a finished file is damaged (dropped: send it from 0); 507 when the disk is full |
+| POST | `/migration/jobs/:id/start` | 409 until the manifest and every file are here |
+| POST | `/migration/jobs/:id/retry` | Goes on from the first step that isn't done; a cancelled job starts over |
+| POST | `/migration/jobs/:id/pause` | After the step under way |
+| POST | `/migration/jobs/:id/cancel` | Removes the job's staging and placed files, never a checkout, branch or worktree. 409 once the records are imported |
+| POST | `/migration/jobs/:id/assist` | An agent in the checkout, for a failed `restore` or `verify` (409 otherwise, or without Claude Code). Only the step's own check marks it solved |
+
+- **Steps**: `preflight → transfer → clone → restore → import → verify → receipt`. Free space is read before each; short of it is
+  `paused`, never `failed`. `auth` problems are `blocked` with the command to run.
+- **What moves**: records, artifact and upload files, every local branch, stash and worktree's uncommitted work (staged and
+  unstaged together). Ignored files, submodule contents, unpushed tags and Git LFS contents don't; each is a counted exclusion
+  or a blocker.
+- **Nothing here is overwritten**: a clashing branch lands as `migrated/<branch>`, uncommitted work for a folder that exists as
+  `migrated/wip/<branch>` (both in `renamedBranches`).
+- **Open Sessions** arrive closed with a handoff, which is their first message when reopened (once). Nothing starts by itself.
+- **States.** Export: `scanning → ready | blocked | failed`, `ready → moved`. Job: `running` (a step under way), `waiting`
+  (receiving files, or a damaged file to send again), `paused` (disk, or asked to), `blocked` (`auth`, `conflict`), `failed`
+  (`network`, `verify`, `internal`, `incompatible`), `cancelled`, `done`. Problem codes and their state: `disk` → `paused`,
+  `auth` / `conflict` → `blocked`, `checksum` → `waiting`, the rest → `failed`; `command`, when set, is shown and copied,
+  never run. A failed step's message names it ("Getting the repository from GitHub failed: …").
+- **Export blockers** (`kind`): `no-remote`, `missing-folder`, `agent-working`, `git-operation` (merge, rebase, cherry-pick,
+  revert, bisect), `credential-file`, `submodule`, `lfs`, `unreadable`, `too-large`. Each has its paths. A `recheck` or a
+  receipt refused for a busy agent says `changed since it was scanned (an agent is working: <names>)`.
+- **Limits** (`manifest.ts` `LIMITS`): a chunk 4 MB; a manifest 64 MB (refused at `POST /jobs` with 413, and at the scan); a
+  file 4 GB; 200,000 rows a table; 20,000 files; one text value 2 MB; 20,000 refs; a receipt 200 KB. A manifest is refused
+  before anything is written for another `format` or `version`, an unknown table or column, an oversize value, another
+  project, or bytes whose hash isn't the job's (422 `checksum`). A file path must be relative, forward slashes, no `.`, `..`
+  or empty segment, no segment starting with `.git` (so `.github` and `.gitignore` too), at most 512 characters, and no two
+  paths may differ only by case or Unicode normalisation.
+- **Free space** is read before each step against `MigrationJobRequest.estimate`, which the relay sends: the destination
+  doesn't recompute it from the manifest's file sizes, so a request with a zero estimate is only stopped by a real full disk
+  (507 while receiving, `disk` after).
+- **Facts that are easy to get wrong.** The git bundle carries file contents as they are: record redaction doesn't apply to
+  it; a commit GitHub lacks that holds a credential blocks the export instead. The source's git config, credential helper
+  and hooks never move; the destination's `origin` is the clean URL it cloned from. For a paired full-scope device the
+  remote audit log has one line per write (device, method, path, time), so export ids, job ids and file hashes appear in
+  it; query strings (`offset`), bodies and tokens don't. Reads of an export are GETs and are not audit-logged.
+- **Limits of the feature.** Uncommitted work arrives unstaged. The source keeps running: its Sessions, reminders and
+  routines are not stopped, and nothing on it is deleted (archived list items can be restored). Reminders arrive paused;
+  routines don't move (counted in the exclusions); the destination's global playbook is never touched, and a Workspace's
+  own override arrives only where it has none. A source that changed after the final recheck refuses the receipt, so it
+  can't be archived automatically: scan it again, or archive it by hand.
+- **Tests.** The fault matrix runs two real server processes (`server/scripts/migration-fixture.ts`):
+  `machine-move/two-servers.test.ts`, `faults.test.ts`, `scope.test.ts`. One whole move with its record:
+  `node --disable-warning=ExperimentalWarning scripts/migration-e2e.ts` (docs/screens/workspace-migration/).
+
 ## Instabox
 
 Settings → Instabox: connect the account cloud Sessions run on, and send the orchestrator's Sessions there by default.

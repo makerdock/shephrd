@@ -55,6 +55,7 @@ import SwiftUI
 /// `shephrd://…` URLs (see `Links`) are handled by `onOpenURL`; every link inside the app goes through the same router.
 /// `--render-call <dir>` renders the call screen (`CallView`) off screen along the scripted demo call, muted, ended and no-key, then exits.
 /// `--call-demo` opens only the call screen running the scripted demo call (`RealtimeCall.demo()`): no server, key or mic.
+/// `--render-machine-move <dir>` renders Settings → Move off screen in each state from fixtures, then exits.
 /// `--orbs` opens only the voice orb gallery (`OrbStatesPanel`), for checking the Thinking Orbs mapping.
 /// Demo-only screenshot helpers: `--tab <n>` opens the n-th project tab, `--voice` enters voice mode, `--palette` opens ⌘K.
 /// `--playbook [workspace]` opens the Playbook sheet (on its Global tab, or on the selected Workspace's override).
@@ -111,6 +112,7 @@ struct ShephrdApp: App {
         }
         if let i = args.firstIndex(of: "--render-instabox"), i + 1 < args.count { InstaboxSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
         if let i = args.firstIndex(of: "--render-setup"), i + 1 < args.count { SetupSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
+        if let i = args.firstIndex(of: "--render-machine-move"), i + 1 < args.count { MachineMoveSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace-github"), i + 1 < args.count { AddWorkspaceGitHubSnapshot.renderAndExit(to: args[i + 1]) }
@@ -145,6 +147,7 @@ struct ShephrdApp: App {
             let logos = args.firstIndex(of: "--logos").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
             SidebarSnapshot.renderAndExit(to: args[i + 1], logos: logos)
         }
+        MoveScratch.removeLeftovers()
         let demo = args.contains("--demo") || ProcessInfo.processInfo.environment["SHEPHRD_DEMO"] == "1"
         let registry = StoreRegistry(demo: demo)
         _registry = State(initialValue: registry)
@@ -378,6 +381,10 @@ struct SettingsView: View {
             OrchestratorSettingsView()
                 .tabItem { Label("Orchestrator", systemImage: "cpu") }
                 .tag(SettingsTab.orchestrator)
+
+            MachineMoveView()
+                .tabItem { Label("Move", systemImage: "arrow.left.arrow.right") }
+                .tag(SettingsTab.move)
         }
     }
 

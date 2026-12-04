@@ -10,6 +10,7 @@ import { freeAgentName } from '../tabs/new-tab.ts';
 import { db, parseJson } from '../store/db.ts';
 import { getPlan } from '../store/plans.ts';
 import { closedItem, listItemsIsNew } from '../store/list-items.ts';
+import { startWithHandoff } from '../machine-move/handoff.ts';
 import { getTracker } from '../transcripts/claude.ts';
 import { OpencodeTracker, locateOpencodeSession } from '../transcripts/opencode.ts';
 import { CodexTracker, locateCodexRollout } from '../transcripts/codex.ts';
@@ -208,7 +209,9 @@ export async function reopenSession(fleet: Fleet, id: string): Promise<{ tabId: 
     });
   }
   const args = resumeArgs(cs.agentKind, cs.agentSessionId);
-  await startWhenShellReady(tab.paneId, cs.agentKind, freeAgentName(cs.agentKind, await getSnapshot()), args);
+  const name = freeAgentName(cs.agentKind, await getSnapshot());
+  // A Session moved from another machine has no conversation to resume: its handoff is its first message, once.
+  await startWithHandoff(cs, tab.paneId, (first) => startWhenShellReady(tab.paneId, cs.agentKind, name, [...args, ...first]));
   if (cs.isWorktree) acceptOwnWorktreeTrust(tab.paneId, cwd);
   db.prepare(`UPDATE closed_sessions SET reopened_at = ?, reopened_as = ? WHERE id = ?`).run(Date.now(), tab.tabId, id);
   const req = cs.requestId ? getRequest(cs.requestId) : null;
