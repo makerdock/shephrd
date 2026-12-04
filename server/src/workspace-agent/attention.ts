@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Agent, AgentStatus, AttentionCleared, AttentionFailureCode, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent } from '@shephrd/shared';
+import { cloudLinkCard, screenIsStale } from '../cloud/link-card.ts';
 import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
 import type { PromptParser } from '../prompts/parse.ts';
@@ -1397,6 +1398,13 @@ export class Attention {
 
       for (const o of ws.orchestrators) {
         const lead = o.agents[0];
+        // A cloud Session whose tab dropped its connection: the tab shows this Mac's shell, so no card is read off its
+        // screen. A prompt its hooks captured still gets its card; else the card says what happened to the box.
+        if (screenIsStale(o)) {
+          const card = (o.needsYou ? promptCard(ws.id, o) : null) ?? cloudLinkCard(ws.id, o);
+          if (card) items.push(card);
+          continue;
+        }
         if (!o.needsYou) {
           // `needsYou` only sees herdr's `blocked`: a pane can hold a prompt without it (Devin's hook reports no
           // status at all — its trust and permission menus sit while the pane says "working"; Codex's hook

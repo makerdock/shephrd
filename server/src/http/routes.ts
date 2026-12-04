@@ -41,7 +41,8 @@ import { markActed } from '../workspace-agent/phase.ts';
 import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { CorrectionError, VERDICTS } from '../triage/status-check.ts';
 import { redactJsonBodies, sseFrame } from './redact-out.ts';
-import { cloudActed } from '../cloud/session.ts';
+import { cloudActed, cloudLinkOf, reconnectMirror } from '../cloud/session.ts';
+import { ReattachError } from '../cloud/reattach.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { stats } from '../transcripts/stats.ts';
 import { serverIdentity, serverRoute } from '../server-info.ts';
@@ -205,11 +206,36 @@ export function apiRouter(fleet: Fleet) {
   });
 
   /**
+   * Reattach a cloud Session's mirror tab whose connection to its box dropped (`cloud/reattach.ts` `reconnect`): the
+   * card's Reconnect. Types only the fixed attach line for the pane's own box, only into the pane's bare shell, and only
+   * when the box is running. → `{ok, already}`; 404 not a mirror tab, 409 with what to do instead, 502 Instabox unreachable.
+   */
+  const reconnect = async (paneId: string, res: Response) => {
+    try {
+      const out = await reconnectMirror(paneId);
+      actedOn(paneId);
+      fleet.refreshNow?.();
+      res.json(out);
+    } catch (err) {
+      if (err instanceof ReattachError) return void res.status(err.status).json({ error: err.message });
+      fail(res, err);
+    }
+  };
+  r.post('/agents/:paneId/reconnect', (req, res) => void reconnect(req.params.paneId, res));
+
+  /**
    * Answer a blocked agent's prompt: `{optionIndex}` or `{text}`, with `expect` = the question the app showed.
    * Moves the cursor with arrows and presses Enter (prompts/answer.ts). 409 when the prompt changed.
    */
   r.post('/agents/:paneId/prompt/answer', async (req, res) => {
     const { optionIndex, text, expect } = req.body ?? {};
+    // A mirror tab that dropped shows this Mac's shell, not the agent: an answer typed there would run as a command.
+    // Its card's one option is Reconnect (cloud/link-card.ts `cloudLinkCard`); anything else is refused.
+    const link = cloudLinkOf(req.params.paneId);
+    if (link) {
+      if (link.canReconnect && optionIndex === 0 && text == null) return void reconnect(req.params.paneId, res);
+      return void res.status(409).json({ error: link.detail });
+    }
     try {
       const out = await answerPrompt(prompts, req.params.paneId, { optionIndex, text, expect });
       actedOn(req.params.paneId);
@@ -247,6 +273,9 @@ export function apiRouter(fleet: Fleet) {
     if (!Array.isArray(keys) || keys.length === 0 || !keys.every((k) => typeof k === 'string' && ALLOWED_KEYS.has(k))) {
       return void res.status(400).json({ error: `keys must be a subset of ${[...ALLOWED_KEYS].join(', ')}` });
     }
+    // A dropped mirror tab shows this Mac's shell: keys meant for the agent must not land there.
+    const link = cloudLinkOf(req.params.paneId);
+    if (link) return void res.status(409).json({ error: link.detail });
     try {
       await sendKeys(req.params.paneId, keys as string[]);
       actedOn(req.params.paneId);

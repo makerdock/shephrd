@@ -1068,6 +1068,29 @@ struct SessionInfo: Codable, Hashable, Sendable {
 struct CloudSessionInfo: Codable, Hashable, Sendable {
     var box: String
     var provider: String?
+    /// Set while the tab is not attached to its box (its `instabox ssh` dropped); nil when attached.
+    var link: CloudLink?
+}
+
+/// Why a cloud Session's tab is not attached to its box (`CloudSessionInfo.link`): `reconnecting` (Shephrd is putting
+/// it back), `paused` / `deleted` (the box), or `detached` (Shephrd won't type into the tab; the card offers Reconnect,
+/// `POST /agents/:paneId/reconnect`).
+struct CloudLink: Codable, Hashable, Sendable {
+    var state: String
+    /// What happened and what to do, in a sentence or two.
+    var detail: String
+    var canReconnect: Bool?
+    var since: Double?
+
+    /// The tab strip's short word for the state, after the ☁︎.
+    var word: String {
+        switch state {
+        case "reconnecting": return "reconnecting"
+        case "paused": return "paused"
+        case "deleted": return "box deleted"
+        default: return "disconnected"
+        }
+    }
 }
 
 enum RequestStatus: String, LenientEnum {

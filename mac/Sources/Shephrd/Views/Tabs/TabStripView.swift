@@ -143,7 +143,12 @@ struct ProjectTab: View {
                         .lineLimit(1).truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let box = orchestrator.session?.cloud?.box {
-                        Text("☁︎").font(Theme.font(11)).foregroundStyle(Theme.text).help("Runs in cloud box \(box)")
+                        // A tab that lost its connection to the box says so beside the ☁︎ (`CloudLink`), with the why on hover.
+                        if let link = orchestrator.session?.cloud?.link {
+                            Text("☁︎ \(link.word)").font(Theme.font(11)).foregroundStyle(Theme.textFaint).fixedSize().help(link.detail)
+                        } else {
+                            Text("☁︎").font(Theme.font(11)).foregroundStyle(Theme.text).help("Runs in cloud box \(box)")
+                        }
                     }
                     if let branch = orchestrator.session?.branch {
                         BranchBadge(branch: branch, size: 10).frame(maxWidth: 84, alignment: .trailing).help(branch)

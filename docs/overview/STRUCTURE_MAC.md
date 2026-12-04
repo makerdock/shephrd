@@ -402,7 +402,9 @@ One: [Thinking Orbs](https://github.com/yogesharc/thinking-orbs) (MIT) for the v
 
 Cloud Sessions: `SessionInfo.cloud` (`CloudSessionInfo` in `Models/Wire.swift`) marks a tab running in a cloud box. The tab
 strip (`Views/Tabs/TabStripView.swift`) shows ☁︎ before the branch, and the Project header (`Views/Project/ProjectView.swift`)
-shows a "☁︎ cloud" pill.
+shows a "☁︎ cloud" pill. While the tab is not attached to its box, `CloudSessionInfo.link` (`CloudLink`) is set and the tab
+strip shows "☁︎ reconnecting", "☁︎ paused", "☁︎ box deleted" or "☁︎ disconnected" (`CloudLink.word`) with the reason on
+hover; the Reconnect action is the option on the Session's "Needs you" card.
 
 ## One server per window
 

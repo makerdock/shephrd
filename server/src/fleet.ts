@@ -8,6 +8,7 @@ import type {
   ChannelContent,
   ChatMessage,
   CloseCheck,
+  CloudLink,
   FeedPost,
   FleetState,
   HerdrStart,
@@ -132,6 +133,8 @@ export class Fleet extends EventEmitter implements CheckSource {
   decorateMessages: ((paneId: string, messages: ChatMessage[]) => ChatMessage[]) | null = null;
   /** Set by the prompt routes: the hook-captured prompt waiting on any of these panes (prompts/pending.ts). */
   pendingPrompt: ((paneIds: string[]) => Orchestrator['pendingPrompt']) | null = null;
+  /** Set by `cloud/session.ts` `startCloud`: a cloud Session's mirror pane that is not attached to its box (`cloud/reattach.ts`). */
+  cloudLink: ((paneId: string) => CloudLink | null) | null = null;
 
   /** The agents of the hidden `Ideas` herdr workspace (idea planning agents), from the last snapshot. Not in `state`. */
   ideaAgents: Agent[] = [];
@@ -350,6 +353,15 @@ export class Fleet extends EventEmitter implements CheckSource {
         for (const o of ws.orchestrators) {
           o.pendingPrompt = this.pendingPrompt([...o.agents.map((a) => a.paneId), ...o.spawned.map((w) => w.paneId)]);
           if (o.pendingPrompt) o.needsYou = true;
+        }
+      }
+    }
+    // A cloud Session whose tab dropped its connection says so (`SessionInfo.cloud.link`), instead of looking stuck.
+    if (this.cloudLink) {
+      for (const ws of workspaces) {
+        for (const o of ws.orchestrators) {
+          const link = o.session?.cloud ? this.cloudLink(o.leadPaneId) : null;
+          if (link) o.session!.cloud!.link = link;
         }
       }
     }

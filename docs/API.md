@@ -23,8 +23,9 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | GET | `/agents/:paneId/screen?lines=` | Raw terminal text. |
 | GET | `/agents/:paneId/prompt` | `PanePrompt` for a blocked agent (poll while `parsing`). |
 | POST | `/agents/:paneId/prompt` `{text}` | Types `text` into the agent and presses Enter. A local agent still launching (its first turn, up to 60 s; herdr refuses it) is retried for 10 s (`send_to_session`, `message_project`: 65 s), then `agent_starting`. A cloud Session's mirror pane: into its box, confirmed ("Cloud Sessions" → Prompts; errors carry `code` `box_unreachable`, `box_no_agent`, `box_unconfirmed` or `agent_blocked`). |
-| POST | `/agents/:paneId/prompt/answer` `{optionIndex, expect}` or `{text, expect}` | Answers a blocked agent's prompt the ovis way: finds the options on screen, presses ↑/↓ to the chosen one, Enter (never types the option's number; many menus aren't numbered). `text` only when `prompt.freeText`. 409 when the prompt on screen is no longer `expect`. |
-| POST | `/agents/:paneId/keys` `{keys[]}` | Raw keys (`pane.send_keys`, which works while blocked): Esc, interrupts. Use `/prompt/answer` for options. |
+| POST | `/agents/:paneId/prompt/answer` `{optionIndex, expect}` or `{text, expect}` | Answers a blocked agent's prompt the ovis way: finds the options on screen, presses ↑/↓ to the chosen one, Enter (never types the option's number; many menus aren't numbered). `text` only when `prompt.freeText`. 409 when the prompt on screen is no longer `expect`. For a cloud Session's mirror pane with a `session.cloud.link`, nothing is typed: `{optionIndex: 0}` on a `detached` link is its card's Reconnect (the same as `/reconnect`), anything else is 409 with `link.detail`. |
+| POST | `/agents/:paneId/keys` `{keys[]}` | Raw keys (`pane.send_keys`, which works while blocked): Esc, interrupts. Use `/prompt/answer` for options. 409 with the reason for a cloud Session's mirror pane that is not attached to its box (`session.cloud.link`): the pane shows this Mac's shell then. |
+| POST | `/agents/:paneId/reconnect` | Reattaches a cloud Session's mirror tab whose connection to its box dropped ("Cloud Sessions" → Reconnecting). → `{ok: true, already}` (`already`: it was attached). 404 not a mirror tab; 409 with what to do instead (something is running in the tab, the box is paused or deleted); 502 Instabox unreachable. Localhost only. |
 | POST | `/agents/:paneId/focus` | Focuses the pane in the herdr TUI ("Open in herdr"). |
 
 ### Screen prompts (an agent stuck on an interactive terminal prompt)
@@ -1225,12 +1226,42 @@ including each orphan: `orphaned heavy work (…): <command> · running 22 h · 
 
 ## Cloud Sessions (`runner: 'cloud'`)
 
-No new HTTP routes. A cloud Session is started by the Workspace agent's `spawn_session` tool with `runner: 'cloud'`
-(default `local`, unchanged) and shows up in `/state` as an ordinary tab Session whose `session.cloud` is set:
+One route of its own (`POST /agents/:paneId/reconnect`, below). A cloud Session is started by the Workspace agent's
+`spawn_session` tool with `runner: 'cloud'` (default `local`, unchanged) and shows up in `/state` as an ordinary tab
+Session whose `session.cloud` is set:
 
 ```ts
-SessionInfo.cloud?: { box: string; provider: 'instabox' }   // from the pane stamps shephrd_runner=cloud, shephrd_box
+SessionInfo.cloud?: { box: string; provider: 'instabox'; link?: CloudLink }   // from the pane stamps shephrd_runner=cloud, shephrd_box
+CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: string; canReconnect: boolean; since: number }
 ```
+
+- **Reconnecting.** The tab's pane runs `instabox ssh <box> -- -t -o ForwardAgent=no -o ClearAllForwardings=yes -o
+  ServerAliveInterval=15 -o ServerAliveCountMax=8 tmux new-session -A -s agent`. The keepalives carry it through up to
+  2 minutes of lost network. When the ssh still ends (the Mac slept, the network reset), the box and its agent keep
+  running and the pane is left at this Mac's shell. The server (`server/src/cloud/reattach.ts`) looks at every pane
+  stamped `shephrd_runner=cloud` + `shephrd_box` every 5 s and sets `session.cloud.link` while one is not attached
+  (absent when attached):
+  - It reads herdr's `pane.process_info`. The foreground process group being the pane's login shell alone is a drop;
+    `ssh` / `instabox` in the foreground is attached; anything else means you are running something there.
+  - For a dropped pane it asks Instabox for the box's state (a list, which never wakes a box), at most every 30 s. `paused` (paused or
+    stopped) and `deleted`: nothing is typed, and the Session's "Needs you" card says so (`cloud-link:<pane>:<state>`,
+    in place of the cards read off the tab's screen; a paused box makes a card only when the Session was waiting on
+    you). A message to the Session wakes a paused box, and the tab then reconnects by itself.
+  - For a running box (`reconnecting`) it reads the pane's last lines. Only an ssh disconnect message followed by one
+    line, the bare prompt, unchanged for 4 s, is typed into (or its own earlier attach line that failed, followed by
+    that same prompt). The bare prompt is read off the line each attach is typed on and kept on the pane
+    (`shephrd_prompt`), so text left on the prompt line is told from the prompt; a tab opened before this has none
+    until its first reattach. The box's state is asked again right before typing. It then types the same fixed attach
+    line and Enter. The line is built from the box id alone; nothing
+    from a request, a pane or a box goes into it.
+  - Retries wait 15 s, 30 s, 60 s, 2 min, 5 min; after 6 attempts in a row the link is `detached`. The count starts
+    over once the tab has stayed attached for 10 minutes.
+  - `detached`: you typed or ran something in the tab after the drop, something is running in it, or the retries ran
+    out. Shephrd leaves the tab alone and the card offers **Reconnect** (`POST /agents/:paneId/reconnect`, also what
+    `/agents/:paneId/prompt/answer` `{optionIndex: 0}` does for such a pane). Reconnect clears the prompt line (Ctrl+C)
+    and types the attach line; it still refuses while something runs in the tab or the box is not running.
+  - While a link is set, `/agents/:paneId/keys` and `/agents/:paneId/prompt/answer` type nothing into the pane (409).
+    Messages are unaffected: they go into the box over exec.
 
 - **Talk-back.** The box never connects to the Mac. In the box the shephrd plugin (`SHEPHRD_CLOUD=1`) appends
   `{id, ts, kind: 'report'|'plan'|'hook', body}` lines to `~/.shephrd/outbox.jsonl`; the server's bridge reads them over
