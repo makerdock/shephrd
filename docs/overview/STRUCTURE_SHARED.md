@@ -209,7 +209,9 @@ and filled by `Fleet`'s `scheduled` hook, like `closedSessions`. All four, `Rout
 
 Cloud Sessions: `SessionInfo.cloud?: CloudSessionInfo` (`{box, provider: 'instabox'}`, set from the `shephrd_runner=cloud` /
 `shephrd_box` pane stamps) and `SessionRunner` (`local` | `cloud`, the Workspace agent's `spawn_session` `runner`).
-Swift mirror: `CloudSessionInfo` in `mac/Sources/Shephrd/Models/Wire.swift`.
+`CloudSessionInfo.link?: CloudLink` (`{state: CloudLinkState, detail, canReconnect, since}`; states `reconnecting`,
+`paused`, `deleted`, `detached`) is set while the tab is not attached to its box (server `cloud/reattach.ts`).
+Swift mirrors: `CloudSessionInfo` and `CloudLink` in `mac/Sources/Shephrd/Models/Wire.swift`.
 
 The cloud return channel (`cloud.ts`): `CloudCall` (`{id, v, ts, kind: 'call', tool, args}`, one outbox line) and
 `CloudReply` (`{id, v, ok, status, result?, error?}`, the box's `~/.shephrd/inbox/<id>.json`), plus the value
@@ -310,3 +312,9 @@ the SSE `load` event, added to `ShephrdEvent`), `LoadActionResult` (Pause all / 
 (what `spawn_session` / `start_project` return while overloaded). `AttentionItem.kind` gains `system` (the guard's
 cards, scope `"system"`; an orphan card adds the action `stop`). Swift mirror: `mac/…/Models/SystemLoad.swift` (lenient decoding; compiled into
 `mobile/` too), `ServerEvent.load` and `AttentionKind.system` in `Wire.swift`. Tests: `mac/Tests/ShephrdTests/SystemLoadDecodingTests.swift`.
+
+## migration.ts
+
+Moving Workspaces between machines: `RepoIdentity`, `MigrationManifest` (format `shephrd-migration`, version 1: records per
+table, ids, blobs, exclusions, `MigrationGit`, `MigrationHandoff`s), `MigrationInventory` / `MigrationInventoryProject`, `MigrationImportResult`, and the HTTP contract with its types: `MigrationStorage`, `MigrationEstimate`, `MigrationBlocker`, `MigrationExport` (`MigrationExportState`), `MigrationJobRequest`, `MigrationUpload` / `MigrationUploadRefused`, `MigrationJob` (`MigrationJobState`, `MigrationStep`, `MigrationProblem`, `MigrationAssist`), `MigrationReceipt`. Routes, states and limits: docs/API.md "Moving Workspaces". No credential
+and no harness resume id. Swift mirror: `mac/Sources/Shephrd/Models/MachineMove.swift`.

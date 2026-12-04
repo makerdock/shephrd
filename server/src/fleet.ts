@@ -8,6 +8,7 @@ import type {
   ChannelContent,
   ChatMessage,
   CloseCheck,
+  CloudLink,
   FeedPost,
   FleetState,
   HerdrStart,
@@ -48,6 +49,7 @@ import { WorkspaceProfiler, profilable } from './workspaces/profile.ts';
 import { LogoFetcher } from './workspaces/logos.ts';
 import { RootError, checkRoot, knownRoots } from './workspaces/open.ts';
 import { db } from './store/db.ts';
+import { typedByUser } from './transcripts/notice.ts';
 
 /**
  * The live model of every herdr agent, plus the Group chat rules: Status check Verdicts (and opened PRs)
@@ -132,6 +134,8 @@ export class Fleet extends EventEmitter implements CheckSource {
   decorateMessages: ((paneId: string, messages: ChatMessage[]) => ChatMessage[]) | null = null;
   /** Set by the prompt routes: the hook-captured prompt waiting on any of these panes (prompts/pending.ts). */
   pendingPrompt: ((paneIds: string[]) => Orchestrator['pendingPrompt']) | null = null;
+  /** Set by `cloud/session.ts` `startCloud`: a cloud Session's mirror pane that is not attached to its box (`cloud/reattach.ts`). */
+  cloudLink: ((paneId: string) => CloudLink | null) | null = null;
 
   /** The agents of the hidden `Ideas` herdr workspace (idea planning agents), from the last snapshot. Not in `state`. */
   ideaAgents: Agent[] = [];
@@ -353,6 +357,15 @@ export class Fleet extends EventEmitter implements CheckSource {
         }
       }
     }
+    // A cloud Session whose tab dropped its connection says so (`SessionInfo.cloud.link`), instead of looking stuck.
+    if (this.cloudLink) {
+      for (const ws of workspaces) {
+        for (const o of ws.orchestrators) {
+          const link = o.session?.cloud ? this.cloudLink(o.leadPaneId) : null;
+          if (link) o.session!.cloud!.link = link;
+        }
+      }
+    }
     if (this.sessionPhase) for (const ws of workspaces) for (const o of ws.orchestrators) if (o.level === 'project') o.phase = this.sessionPhase(o);
     // Each Project as a todo-list item: completion recorded once, archive state, progress from its children.
     for (const ws of workspaces) for (const o of ws.orchestrators) if (o.level === 'project') Object.assign(o, syncProjectItem(o));
@@ -420,6 +433,21 @@ export class Fleet extends EventEmitter implements CheckSource {
     if (tracker) return tracker.lastAssistantText();
     const screen = await this.screenOf(paneId, 60, { kind: ch.kind, sessionId: ch.sessionId, cwd: ch.cwd }).catch(() => '');
     return screen.trimEnd().split('\n').slice(-15).join('\n') || null;
+  }
+
+  /**
+   * When the user last typed into a pane's conversation (ms epoch), or null: Shephrd's own turns (`[shephrd] …`,
+   * `[from the Workspace agent] …`) don't count. As the transcript poll last read it.
+   */
+  lastUserPromptAt(paneId: string): number | null {
+    const ch = this.channel(paneId);
+    if (!ch) return null;
+    const tracker = this.trackerFor({ agent: ch.kind, sessionId: ch.sessionId, cwd: ch.cwd, paneId: ch.paneId });
+    for (let i = (tracker?.messages.length ?? 0) - 1; i >= 0; i--) {
+      const m = tracker!.messages[i]!;
+      if (m.role === 'user' && typedByUser(m.text)) return m.ts;
+    }
+    return null;
   }
 
   /**

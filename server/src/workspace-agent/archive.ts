@@ -10,6 +10,7 @@ import { freeAgentName } from '../tabs/new-tab.ts';
 import { db, parseJson } from '../store/db.ts';
 import { getPlan } from '../store/plans.ts';
 import { closedItem, listItemsIsNew } from '../store/list-items.ts';
+import { startWithHandoff } from '../machine-move/handoff.ts';
 import { getTracker } from '../transcripts/claude.ts';
 import { OpencodeTracker, locateOpencodeSession } from '../transcripts/opencode.ts';
 import { CodexTracker, locateCodexRollout } from '../transcripts/codex.ts';
@@ -54,9 +55,17 @@ if (listItemsIsNew) {
   `);
 }
 
-/** Whether this tab is a reopened Project or Session (auto-close leaves those to you). */
-export function wasReopened(tabId: string): boolean {
-  return !!db.prepare(`SELECT 1 FROM closed_sessions WHERE reopened_as = ?`).get(tabId);
+/**
+ * Whether this tab is a reopened Project or Session (auto-close leaves those to you): reopened by `reopenSession`
+ * (`reopened_as`), or running the agent conversation of a tab that was closed (`agentSessionId`), however it was
+ * resumed (`claude --resume` typed by hand, say).
+ */
+export function wasReopened(tabId: string, agentSessionIds: (string | null | undefined)[] = []): boolean {
+  if (db.prepare(`SELECT 1 FROM closed_sessions WHERE reopened_as = ?`).get(tabId)) return true;
+  const ids = agentSessionIds.filter((x): x is string => !!x);
+  if (!ids.length) return false;
+  const q = ids.map(() => '?').join(',');
+  return !!db.prepare(`SELECT 1 FROM closed_sessions WHERE json_extract(json, '$.agentSessionId') IN (${q}) AND COALESCE(json_extract(json, '$.orchestratorId'), '') != ? LIMIT 1`).get(...ids, tabId);
 }
 
 /**
@@ -208,7 +217,9 @@ export async function reopenSession(fleet: Fleet, id: string): Promise<{ tabId: 
     });
   }
   const args = resumeArgs(cs.agentKind, cs.agentSessionId);
-  await startWhenShellReady(tab.paneId, cs.agentKind, freeAgentName(cs.agentKind, await getSnapshot()), args);
+  const name = freeAgentName(cs.agentKind, await getSnapshot());
+  // A Session moved from another machine has no conversation to resume: its handoff is its first message, once.
+  await startWithHandoff(cs, tab.paneId, (first) => startWhenShellReady(tab.paneId, cs.agentKind, name, [...args, ...first]));
   if (cs.isWorktree) acceptOwnWorktreeTrust(tab.paneId, cwd);
   db.prepare(`UPDATE closed_sessions SET reopened_at = ?, reopened_as = ? WHERE id = ?`).run(Date.now(), tab.tabId, id);
   const req = cs.requestId ? getRequest(cs.requestId) : null;

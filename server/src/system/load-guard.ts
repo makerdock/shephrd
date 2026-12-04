@@ -40,6 +40,14 @@ const APP_THERMAL_TTL_MS = 10 * 60_000;
 export const SYSTEM_SCOPE = 'system';
 /** How long the level has to stay under overloaded before the told agents hear "resume". */
 export const RESUME_HOLD_MS = 2 * 60_000;
+/** Wall time beyond the monotonic time between two samples that counts as a sleep (timer jitter under load stays far under). */
+export const WAKE_GAP_MS = 30_000;
+/**
+ * After a wake, load1 is not trusted on its own this long. The 1-minute load average decays with a 60 s time constant, so
+ * a wake burst of 50+ on 12 cores is under the exit line (0.9×/core) after about 2 minutes; 4 minutes is four time
+ * constants (97 % gone) plus the 3 calm samples the way down needs. Longer would hide a real overload for no reason.
+ */
+export const WAKE_WINDOW_MS = 4 * 60_000;
 
 /** Which panes were told what, so a restart neither repeats it nor forgets to say resume. */
 export interface GuardTold {
@@ -66,6 +74,8 @@ export interface GuardDeps {
   emit(ev: ShephrdEvent): void;
   settings(): GuardSettings;
   now(): number;
+  /** A clock that stops while the Mac sleeps (`performance.now`); against `now()` it tells a wake from a slow tick. */
+  mono(): number;
   /** Process details and the one signal Stop sends (orphans.ts `liveProcs`). Absent: orphans show without a cwd and
    * Stop is refused. */
   procs?: OrphanProcs;
@@ -93,6 +103,9 @@ export class LoadGuard {
   /** Since when it has been out of overloaded. */
   private calmSince: number;
   private toldKey = '';
+  /** The wall and monotonic clocks at the last tick, and until when a wake keeps load1 from deciding alone. */
+  private lastTick: { wall: number; mono: number } | null = null;
+  private wakeUntil = -Infinity;
   private queue: Entry[] = [];
   private dismissed = new Map<string, string>();
   private regen: Regenerable[] = [];
@@ -143,12 +156,21 @@ export class LoadGuard {
     this.ticking = true;
     try {
       const now = this.deps.now();
+      const mono = this.deps.mono();
+      const slept = this.lastTick ? now - this.lastTick.wall - (mono - this.lastTick.mono) : 0;
+      this.lastTick = { wall: now, mono };
+      if (slept > WAKE_GAP_MS) {
+        this.wakeUntil = now + WAKE_WINDOW_MS;
+        console.log(`[load] woke after ~${Math.round(slept / 1000)} s asleep: load average alone won't overload for ${WAKE_WINDOW_MS / 60_000} min`);
+      }
       const { thresholds: t, enabled } = this.deps.settings();
       const s = await this.deps.sample();
       this.last = s;
       await this.readThermal(now);
       const prev = this.policy.level;
-      const next = step(this.policy, { load1: s.load1, cores: s.cores, memory: s.memory, thermal: this.thermal.state, diskFreeBytes: s.disk.freeBytes }, t, now);
+      // Just after a wake load1 is the burst the wake itself made: trust only what the heavy panes really use (≈ cores busy).
+      const load1 = now < this.wakeUntil ? Math.min(s.load1, s.panes.reduce((a, p) => a + p.cpu, 0) / 100) : s.load1;
+      const next = step(this.policy, { load1, cores: s.cores, memory: s.memory, thermal: this.thermal.state, diskFreeBytes: s.disk.freeBytes }, t, now);
       const { changed, ...state } = next;
       this.policy = state;
       if (changed) console.log(`[load] ${prev} → ${state.level}${state.reasons.length ? ` (${state.reasons.join(', ')})` : ''}`);

@@ -206,6 +206,9 @@ export function execResult(r: CliResult): ExecResult {
   }
 }
 
+/** ssh options on the mirror's attach line (`attachArgv`): short network drops survive, dead sessions end within 2 min. */
+export const KEEPALIVE_OPTIONS = ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=8'];
+
 export class InstaboxProvider implements BoxProvider {
   readonly name = 'instabox';
 
@@ -265,7 +268,9 @@ export class InstaboxProvider implements BoxProvider {
 
   attachArgv(boxId: string, command: string[]): string[] {
     // The gateway pins host keys by certificate authority and refuses agent/remote forwarding; say no to them anyway.
-    return [findCli() ?? 'instabox', 'ssh', checkId(boxId), '--', '-t', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', ...command];
+    // Keepalives: a probe every 15 s keeps an idle session's NAT mapping alive, and ssh rides out up to 2 minutes of
+    // lost replies (8 probes) before it gives up, so a short network drop doesn't end the mirror.
+    return [findCli() ?? 'instabox', 'ssh', checkId(boxId), '--', '-t', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', ...KEEPALIVE_OPTIONS, ...command];
   }
 }
 

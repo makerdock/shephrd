@@ -114,6 +114,34 @@ export async function getPane(paneId: string): Promise<{ tokens?: Record<string,
   return (await request<{ pane: { tokens?: Record<string, string>; agent_status?: string } }>('pane.get', { pane_id: paneId })).pane;
 }
 
+/** One process in a pane's foreground process group (`pane.process_info`). */
+export interface PaneProcess {
+  pid: number;
+  /** The process name as the OS reports it (`zsh`, `ssh`; Claude Code reports its version). */
+  name: string;
+  argv0?: string | null;
+  argv?: string[] | null;
+  cmdline?: string | null;
+}
+
+/** `pane.process_info`: the pane's shell and what runs in its terminal's foreground right now. */
+export interface PaneProcessInfo {
+  pane_id: string;
+  /** The shell herdr started in the pane; null once it has exited. */
+  shell_pid?: number | null;
+  foreground_process_group_id?: number | null;
+  foreground_processes?: PaneProcess[];
+}
+
+/**
+ * What a pane is running: when the foreground process group is the shell itself (`foreground_process_group_id ===
+ * shell_pid`), the pane sits at its prompt. `cloud/reattach.ts` reads it to tell a mirror pane whose `instabox ssh`
+ * dropped from one that is attached or that the user is running something in.
+ */
+export async function paneProcessInfo(paneId: string): Promise<PaneProcessInfo> {
+  return (await request<{ process_info: PaneProcessInfo }>('pane.process_info', { pane_id: paneId })).process_info;
+}
+
 /** Whether herdr still counts this agent as launching (`agent.start`, until it is first ready or the start times out). */
 export async function launchPending(paneId: string): Promise<boolean> {
   const res = await request<{ agent: { launch_pending?: boolean } }>('agent.get', { target: paneId }).catch(() => null);
@@ -169,7 +197,15 @@ export async function closePane(paneId: string): Promise<void> {
  * with `agent_not_ready`. `agent.wait` alone doesn't do: the bare shell already counts as idle.
  */
 export async function startAgent(paneId: string, kind: string, name: string, timeoutMs = 60_000, args: string[] = []): Promise<void> {
-  await request('agent.start', { pane_id: paneId, kind, name, timeout_ms: timeoutMs, ...(args.length ? { args } : {}) }, timeoutMs + 5_000);
+  try {
+    await request('agent.start', { pane_id: paneId, kind, name, timeout_ms: timeoutMs, ...(args.length ? { args } : {}) }, timeoutMs + 5_000);
+  } catch (err) {
+    // No answer is not a refusal: herdr may have started the launch all the same, and its timers then need reading too.
+    if (NO_ANSWER.has((err as HerdrError).code)) settleLaunch(paneId, timeoutMs);
+    throw err;
+  }
+  // However the poll below ends (a Session is `working` within a second), herdr's launch timers still need reading.
+  settleLaunch(paneId, timeoutMs);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const res = await request<{ agent: { agent?: string | null; interactive_ready?: boolean; agent_status?: string } }>('agent.get', { target: paneId }).catch(() => null);
@@ -183,6 +219,82 @@ export async function startAgent(paneId: string, kind: string, name: string, tim
     await new Promise((r) => setTimeout(r, 300));
   }
   throw new HerdrError('timeout', `${kind} didn't become ready in ${Math.round(timeoutMs / 1000)} s`);
+}
+
+/** herdr's `AGENT_START_SETTLE_DELAY`: how long after `agent.start` it first lets a launch count as ready. */
+export const LAUNCH_SETTLE_MS = 3_000;
+/** How far past each of herdr's launch timers the `agent.get` is sent, so it lands after the timer and not on it. */
+const LAUNCH_POKE_SLACK_MS = 250;
+
+/** `request()`'s own failures: herdr gave no answer, as opposed to answering with an error. */
+const NO_ANSWER = new Set(['timeout', 'socket', 'closed']);
+
+/** The pending `agent.get`s per pane (`settleLaunch`), so a second `agent.start` on a pane replaces the first's. */
+const launchWatches = new Map<string, { cancel: () => void }>();
+
+/**
+ * When to send `agent.get` after an `agent.start` with this timeout, in ms from the start: just past herdr's settle
+ * delay, just past the launch timeout, and once more 2 s later in case the second landed early.
+ */
+export function launchPokeTimes(timeoutMs: number, settleMs = LAUNCH_SETTLE_MS): number[] {
+  const first = settleMs + LAUNCH_POKE_SLACK_MS;
+  const times = [first, timeoutMs + LAUNCH_POKE_SLACK_MS, timeoutMs + LAUNCH_POKE_SLACK_MS + 2_000];
+  return [...new Set(times.filter((t) => t >= first))].sort((a, b) => a - b);
+}
+
+/**
+ * Keeps herdr from spinning a core after `agent.start` (herdr 0.9.5, measured 2026-12-02: `herdr server` at ~100% CPU
+ * for a Session's whole first turn; one `agent.get` on the pane took it under 2%).
+ *
+ * herdr keeps two timers per launch (ready after 3 s, give up after `timeout_ms`) and wakes its main loop for the
+ * earlier one, but nothing on that wake-up reads them: only an `agent.get` on the pane or a change in the agent's state
+ * does. Until then the timer stays in the past and the loop never sleeps. `startAgent` stops asking as soon as the
+ * agent is working on its launch prompt, which every Session is within a second, and its state doesn't change again
+ * until that first turn ends. So this asks once just after each timer, in the background, and stops when herdr says
+ * the launch is over (`launch_pending` false) or the pane is gone (herdr answers with an error). A read herdr didn't
+ * answer counts as still pending. At most three requests per launch.
+ *
+ * Returns a handle for tests; `done` resolves when it stops.
+ */
+export function settleLaunch(
+  paneId: string,
+  timeoutMs: number,
+  opts: { pending?: (paneId: string) => Promise<boolean>; settleMs?: number } = {},
+): { cancel: () => void; done: Promise<void> } {
+  const pending =
+    opts.pending ??
+    (async (id: string) =>
+      (await request<{ agent: { launch_pending?: boolean } }>('agent.get', { target: id })).agent.launch_pending === true);
+  launchWatches.get(paneId)?.cancel();
+  const startedAt = Date.now();
+  let timer: NodeJS.Timeout | null = null;
+  let finish: () => void = () => {};
+  const done = new Promise<void>((resolve) => (finish = resolve));
+  const stop = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (launchWatches.get(paneId) === watch) launchWatches.delete(paneId);
+    finish();
+  };
+  const watch = { cancel: stop };
+  launchWatches.set(paneId, watch);
+  const times = launchPokeTimes(timeoutMs, opts.settleMs);
+  const next = (i: number) => {
+    if (i >= times.length) return stop();
+    timer = setTimeout(async () => {
+      timer = null;
+      // herdr answering with an error means the pane is gone: no launch left to settle. A herdr that didn't answer
+      // (busy, restarting) may still hold the launch, so the next read is still owed.
+      const still = await pending(paneId).catch((err) => NO_ANSWER.has((err as HerdrError).code));
+      if (launchWatches.get(paneId) !== watch) return;
+      if (still) next(i + 1);
+      else stop();
+    }, Math.max(0, startedAt + times[i]! - Date.now()));
+    // Never the reason the process stays up.
+    timer.unref();
+  };
+  next(0);
+  return { cancel: stop, done };
 }
 
 /** Topology events that can change what the snapshot looks like. */

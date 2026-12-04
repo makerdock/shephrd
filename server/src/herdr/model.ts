@@ -242,6 +242,8 @@ export const OUTCOME_TOKEN = 'shephrd_outcome';
 /** A cloud Session (`server/src/cloud/`): `shephrd_runner=cloud` and the box it runs on. */
 export const RUNNER_TOKEN = 'shephrd_runner';
 export const BOX_TOKEN = 'shephrd_box';
+/** A mirror pane's bare shell prompt, read when an attach line is typed (`cloud/reattach.ts`): tells typed text from the prompt after a drop. */
+export const PROMPT_TOKEN = 'shephrd_prompt';
 
 /**
  * Ideas (server/src/ideas/): the hidden `Ideas` herdr workspace is marked by `shephrd_role=ideas` on its panes, and each

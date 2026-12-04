@@ -4,7 +4,7 @@ import type { AttentionItem, ShephrdEvent, SystemLoad } from '@shephrd/shared';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LoadGuard, RESUME_HOLD_MS, SAMPLE_MS, type GuardAgent, type GuardDeps } from './load-guard.ts';
+import { LoadGuard, RESUME_HOLD_MS, SAMPLE_MS, WAKE_WINDOW_MS, type GuardAgent, type GuardDeps } from './load-guard.ts';
 import { toldStore } from './told-store.ts';
 import { classify, DEFAULT_THRESHOLDS, initialPolicy, pickPause, readSettings, step, type LoadSample } from './policy.ts';
 import { groupByPane, heavyLabel, parseEnvPs, parseEtime, parsePs, parseTherm, pressureLevel, type RawSample } from './sample.ts';
@@ -152,6 +152,8 @@ test('memory pressure and pmset thermal parsing', () => {
 
 function harness(opts: { agents?: GuardAgent[]; enabled?: boolean; procs?: OrphanProcs; store?: GuardDeps['store']; prompt?: GuardDeps['prompt'] } = {}) {
   let now = 1000;
+  /** Stops while the fake Mac sleeps, like `performance.now`. */
+  let mono = 1000;
   let sample: RawSample = raw(2);
   const sent: { paneId: string; text: string }[] = [];
   const events: ShephrdEvent[] = [];
@@ -173,6 +175,7 @@ function harness(opts: { agents?: GuardAgent[]; enabled?: boolean; procs?: Orpha
     emit: (ev) => events.push(ev),
     settings: () => ({ thresholds: T, enabled: opts.enabled ?? true }),
     now: () => now,
+    mono: () => mono,
     procs: opts.procs,
   };
   const guard = new LoadGuard(deps);
@@ -186,8 +189,19 @@ function harness(opts: { agents?: GuardAgent[]; enabled?: boolean; procs?: Orpha
     async tick(n = 1) {
       for (let i = 0; i < n; i++) {
         now += 15_000;
+        mono += 15_000;
         await guard.tick();
       }
+    },
+    /** A tick that comes `ms` late with the Mac awake: both clocks move. */
+    async lateTick(ms: number) {
+      now += ms;
+      mono += ms;
+      await guard.tick();
+    },
+    /** The Mac sleeps `ms`: the wall clock moves, the monotonic one doesn't. */
+    sleep(ms: number) {
+      now += ms;
     },
     loads: () => events.filter((e): e is { type: 'load'; load: SystemLoad } => e.type === 'load'),
     cards: () => events.filter((e): e is { type: 'attention'; workspaceId: string; items: AttentionItem[] } => e.type === 'attention').at(-1)?.items ?? [],
@@ -622,4 +636,88 @@ test('orphans: Stop sends SIGTERM to the process group once, and only to the pro
   await h4.tick(1);
   assert.match((await h4.guard.stopOrphan(90)).error!, /already exited/);
   assert.deepEqual(d.signals, []);
+});
+
+// ---- wake from sleep -------------------------------------------------------------------------
+
+/** The wake burst the Mac showed: 1-minute load 50 on 10 cores, with little real work (the default panes use 2.4 cores). */
+const burst = () => raw(50);
+
+test('wake: a load spike right after a sleep gap does not make the Mac overloaded', async () => {
+  const h = harness();
+  await h.tick(2);
+  h.sleep(40 * 60_000);
+  h.set(burst());
+  await h.tick(6);
+  assert.equal(h.guard.level, 'ok');
+  assert.deepEqual(h.sent, [], 'nobody was told to pause');
+});
+
+test('wake: critical memory, serious thermal or a full disk still overload inside the window', async () => {
+  for (const extra of [{ memory: 'critical' as const }, { disk: { path: '/', freeBytes: 1 * GB, totalBytes: 460 * GB } }]) {
+    const h = harness();
+    await h.tick(1);
+    h.sleep(10 * 60_000);
+    h.set(raw(50, extra));
+    await h.tick(2);
+    assert.equal(h.guard.level, 'overloaded');
+    assert.ok(h.sent.length > 0);
+  }
+  const h = harness();
+  (h.guard as unknown as { deps: GuardDeps }).deps.thermal = async () => ({ state: 'serious', speedLimit: 70 });
+  await h.tick(1);
+  h.sleep(10 * 60_000);
+  h.set(burst());
+  await h.tick(2);
+  assert.equal(h.guard.level, 'overloaded', 'thermal is still reported and counted after a thermal-emergency wake');
+});
+
+test('wake: heavy pane CPU that is really using the cores still overloads inside the window', async () => {
+  const h = harness();
+  await h.tick(1);
+  h.sleep(10 * 60_000);
+  // 14 cores of real work from the panes on a 10-core Mac (1.4×/core), above the 1.25 line.
+  h.set(raw(50, { panes: [{ paneId: 'w1:p1', agent: null, cpu: 1400, rssBytes: 1, processes: { 'swift-frontend': 14 } }] }));
+  await h.tick(1);
+  assert.equal(h.guard.level, 'ok', 'one sample is not sustained');
+  await h.tick(1);
+  assert.equal(h.guard.level, 'overloaded');
+});
+
+test('no sleep gap: sustained high load overloads as before', async () => {
+  const h = harness();
+  h.set(burst());
+  await h.tick(1);
+  assert.equal(h.guard.level, 'ok');
+  await h.tick(1);
+  assert.equal(h.guard.level, 'overloaded');
+});
+
+test('wake: a slow tick (wall and monotonic both late) is not a wake', async () => {
+  const h = harness();
+  await h.tick(1);
+  h.set(burst());
+  await h.lateTick(5 * 60_000);
+  await h.tick(1);
+  assert.equal(h.guard.level, 'overloaded');
+});
+
+test('wake: after the window the normal rules resume, and a genuinely busy Mac goes overloaded', async () => {
+  const h = harness();
+  await h.tick(1);
+  h.sleep(10 * 60_000);
+  h.set(burst());
+  await h.tick(WAKE_WINDOW_MS / SAMPLE_MS - 1);
+  assert.equal(h.guard.level, 'ok', 'still inside the window');
+  await h.tick(3);
+  assert.equal(h.guard.level, 'overloaded', 'load 5×/core is still there when the window ends');
+  // And a load that did decay stays fine.
+  const calm = harness();
+  await calm.tick(1);
+  calm.sleep(10 * 60_000);
+  calm.set(burst());
+  await calm.tick(4);
+  calm.set(raw(3));
+  await calm.tick(WAKE_WINDOW_MS / SAMPLE_MS);
+  assert.equal(calm.guard.level, 'ok');
 });

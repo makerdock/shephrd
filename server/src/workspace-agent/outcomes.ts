@@ -229,6 +229,20 @@ export interface ClosePr {
   number: number | null;
   state: 'open' | 'draft' | 'merged' | 'closed';
   base?: string | null;
+  /** When it merged (ms epoch), when known. */
+  mergedAt?: number | null;
+}
+
+/**
+ * Whether the user is still in the conversation, as the auto-close rule reads it (`pr` Sessions only):
+ * - `asking`: the last reply ends by asking the user something (`asksUser`): it waits on them.
+ * - `userPromptAt`: when the user last typed to it (Shephrd's own `[shephrd]` / `[from the Workspace agent]` turns don't count).
+ * - `reportedDoneAt`: when the Session last reported `done` / `delivered` / `pr-opened`.
+ */
+export interface ClosePulse {
+  asking: boolean;
+  userPromptAt: number | null;
+  reportedDoneAt: number | null;
 }
 
 /**
@@ -238,11 +252,25 @@ export interface ClosePr {
  * - `plan` / `ops` / `answer`: only its own delivery (`closeReady`). A supporting PR it opened (a small fix an ops
  *   Session needed) merging is not the outcome: with nothing delivered it stays open and its request stays as it is.
  *   A supporting PR still open also keeps it open, so that work isn't cut off.
+ *
+ * A `pr` Session you are still talking to stays open (`pulse`): its last reply asks you something, or you typed after
+ * its last PR merged. It becomes closable again once a PR merges after your prompt, or it reports done after it.
  */
-export function autoCloseReason(outcome: SessionOutcome, r: Pick<RequestRecord, 'delivery' | 'decision'> | null, prs: ClosePr[], main: string): string | null {
+export function autoCloseReason(
+  outcome: SessionOutcome,
+  r: Pick<RequestRecord, 'delivery' | 'decision'> | null,
+  prs: ClosePr[],
+  main: string,
+  pulse?: ClosePulse,
+): string | null {
   if (prs.some((p) => p.state === 'open' || p.state === 'draft')) return null;
   if (outcome !== 'pr') return closeReady(r);
   const merged = prs.filter((p) => p.state === 'merged');
   if (!merged.length || merged.some((p) => p.base && p.base !== main)) return null;
+  if (pulse?.asking) return null;
+  if (pulse?.userPromptAt) {
+    const settled = Math.max(pulse.reportedDoneAt ?? 0, ...merged.map((p) => p.mergedAt ?? 0));
+    if (pulse.userPromptAt > settled) return null;
+  }
   return `PR ${merged.map((p) => `#${p.number ?? p.url}`).join(', ')} merged to ${main}`;
 }
