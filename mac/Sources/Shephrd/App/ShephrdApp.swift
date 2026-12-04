@@ -114,6 +114,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-setup"), i + 1 < args.count { SetupSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
         if let i = args.firstIndex(of: "--render-machine-move"), i + 1 < args.count { MachineMoveSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-mismatch"), i + 1 < args.count { VersionMismatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace-github"), i + 1 < args.count { AddWorkspaceGitHubSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
@@ -299,59 +300,27 @@ struct SettingsView: View {
 
     var body: some View {
         @Bindable var updater = AppUpdate.shared
-        TabView(selection: $updater.settingsTab) {
-            Form {
-                Picker("Open file links in", selection: $editor) {
-                    ForEach(Links.Editor.allCases) { e in Text(e.label).tag(e.rawValue) }
-                }
-                if store.isRemote {
-                    Text("File links open only for This Mac. \(store.serverName)'s files are on that box.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                // This Mac only: the phone has its own switch (and the server stops pushing to it while it is off).
-                Toggle("Notify me when something needs me", isOn: Binding(get: { !notificationsMuted }, set: { notificationsMuted = !$0 }))
-                    .help("A notification for each new Needs-you card: a decision, an answer, a PR or plan ready, a blocked Session.")
+        // On macOS 26 every `.tabItem` in a Settings toolbar takes the first tab's item; `Tab` gives each its own.
+        if #available(macOS 15, *) {
+            TabView(selection: $updater.settingsTab) {
+                Tab("General", systemImage: "gearshape", value: SettingsTab.general) { general }
+                Tab("Setup", systemImage: "checklist", value: SettingsTab.setup) { SetupSettingsView() }
+                Tab("Updates", systemImage: "arrow.down.circle", value: SettingsTab.updates) { UpdatesSettingsView() }
+                Tab("Phone", systemImage: "iphone", value: SettingsTab.phone) { PhoneAccessView() }
+                Tab("Apps", systemImage: "square.grid.2x2", value: SettingsTab.apps) { ComposioSettingsView() }
+                Tab("Instabox", systemImage: "shippingbox", value: SettingsTab.instabox) { InstaboxSettingsView() }
+                Tab("Agent tools", systemImage: "puzzlepiece.extension", value: SettingsTab.agentTools) { AgentToolsSettingsView() }
+                Tab("Orchestrator", systemImage: "cpu", value: SettingsTab.orchestrator) { OrchestratorSettingsView() }
+            }
+        } else {
+            legacyTabs(selection: $updater.settingsTab)
+        }
+    }
 
-                if let harness {
-                    Picker("Primary agent", selection: Binding(
-                        get: { harness.orchestrator },
-                        set: { kind in saveHarness { $0.orchestrator = kind } }
-                    )) {
-                        ForEach(TabAgentKind.allCases, id: \.self) { k in Text(k.displayName).tag(k) }
-                    }
-                    Picker("New Workers run on", selection: Binding(
-                        get: { harness.worker },
-                        set: { kind in saveHarness { $0.worker = kind } }
-                    )) {
-                        ForEach(TabAgentKind.allCases, id: \.self) { k in Text(k.displayName).tag(k) }
-                    }
-                    Text("The primary agent runs new sessions and Workspace chats. Changing it migrates open local Claude, Codex and Devin sessions when idle, preserving context and worktrees. Workers keep their own setting. Cloud sessions currently use Claude.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let harnessError { Text(harnessError).font(.caption).foregroundStyle(.red) }
-                    let pending = migrationJobs.filter { $0.state == "queued" || $0.state == "migrating" }.count
-                    if pending > 0 {
-                        Text("\(pending) session migration(s) pending. Active turns, approvals and high Mac load finish first.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    ForEach(migrationJobs.filter { $0.state == "failed" }, id: \.orchestratorId) { job in
-                        Text("\(store.orchestrator(job.orchestratorId)?.displayName ?? job.orchestratorId): \(job.error ?? "Migration failed") — retry from the session's Migrate menu.")
-                            .font(.caption).foregroundStyle(.red)
-                    }
-                }
-            }
-            .disabled(savingHarness)
-            .padding(20)
-            .frame(width: 420)
-            // In --demo `api` is still the live localhost client: leave the pickers out rather than touch a real server.
-            .task(id: store.serverId) {
-                harness = store.demo ? nil : try? await store.api.harnessSettings()
-                guard !store.demo else { return }
-                while !Task.isCancelled {
-                    migrationJobs = (try? await store.api.send([SessionMigrationJob].self, "GET", "session-migrations")) ?? []
-                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                }
-            }
-            .tabItem { Label("General", systemImage: "gearshape") }
+    private func legacyTabs(selection: Binding<SettingsTab>) -> some View {
+        TabView(selection: selection) {
+            general
+                .tabItem { Label("General", systemImage: "gearshape") }
                 .tag(SettingsTab.general)
 
             SetupSettingsView()
@@ -385,6 +354,60 @@ struct SettingsView: View {
             MachineMoveView()
                 .tabItem { Label("Move", systemImage: "arrow.left.arrow.right") }
                 .tag(SettingsTab.move)
+        }
+    }
+
+    private var general: some View {
+        Form {
+            Picker("Open file links in", selection: $editor) {
+                ForEach(Links.Editor.allCases) { e in Text(e.label).tag(e.rawValue) }
+            }
+            if store.isRemote {
+                Text("File links open only for This Mac. \(store.serverName)'s files are on that box.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            // This Mac only: the phone has its own switch (and the server stops pushing to it while it is off).
+            Toggle("Notify me when something needs me", isOn: Binding(get: { !notificationsMuted }, set: { notificationsMuted = !$0 }))
+                .help("A notification for each new Needs-you card: a decision, an answer, a PR or plan ready, a blocked Session.")
+
+            if let harness {
+                Picker("Primary agent", selection: Binding(
+                    get: { harness.orchestrator },
+                    set: { kind in saveHarness { $0.orchestrator = kind } }
+                )) {
+                    ForEach(TabAgentKind.allCases, id: \.self) { k in Text(k.displayName).tag(k) }
+                }
+                Picker("New Workers run on", selection: Binding(
+                    get: { harness.worker },
+                    set: { kind in saveHarness { $0.worker = kind } }
+                )) {
+                    ForEach(TabAgentKind.allCases, id: \.self) { k in Text(k.displayName).tag(k) }
+                }
+                Text("The primary agent runs new sessions and Workspace chats. Changing it migrates open local Claude, Codex and Devin sessions when idle, preserving context and worktrees. Workers keep their own setting. Cloud sessions currently use Claude.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let harnessError { Text(harnessError).font(.caption).foregroundStyle(.red) }
+                let pending = migrationJobs.filter { $0.state == "queued" || $0.state == "migrating" }.count
+                if pending > 0 {
+                    Text("\(pending) session migration(s) pending. Active turns, approvals and high Mac load finish first.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(migrationJobs.filter { $0.state == "failed" }, id: \.orchestratorId) { job in
+                    Text("\(store.orchestrator(job.orchestratorId)?.displayName ?? job.orchestratorId): \(job.error ?? "Migration failed") — retry from the session's Migrate menu.")
+                        .font(.caption).foregroundStyle(.red)
+                }
+            }
+        }
+        .disabled(savingHarness)
+        .padding(20)
+        .frame(width: 420)
+        // In --demo `api` is still the live localhost client: leave the pickers out rather than touch a real server.
+        .task(id: store.serverId) {
+            harness = store.demo ? nil : try? await store.api.harnessSettings()
+            guard !store.demo else { return }
+            while !Task.isCancelled {
+                migrationJobs = (try? await store.api.send([SessionMigrationJob].self, "GET", "session-migrations")) ?? []
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
         }
     }
 

@@ -16,11 +16,21 @@ struct RootView: View {
 
     /// Nothing of the app shows until the server has GitHub and a harness (`SetupStore.swift`).
     var body: some View {
-        switch store.setupScreen {
-        case .open: shell.transition(.opacity)
-        case .blocked: SetupView(instabox: setupInstabox, entered: setupEntered).ignoresSafeArea().transition(.opacity)
-        case .checking: SetupCheckingView().ignoresSafeArea()
+        let covered = store.mismatchCovers
+        Group {
+            switch store.setupScreen {
+            case .open: shell.transition(.opacity)
+            case .blocked: SetupView(instabox: setupInstabox, entered: setupEntered).ignoresSafeArea().transition(.opacity)
+            case .checking: SetupCheckingView().ignoresSafeArea()
+            }
         }
+        .disabled(covered)
+        .accessibilityHidden(covered)
+        // The server or this app is too old for the other (`VersionMismatch.swift`).
+        .overlay {
+            if covered { VersionMismatchOverlay().ignoresSafeArea().transition(.opacity) }
+        }
+        .animation(.easeOut(duration: 0.15), value: covered)
     }
 
     @ViewBuilder private var shell: some View {

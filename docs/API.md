@@ -10,7 +10,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | Method | Path | Returns |
 |---|---|---|
 | GET | `/state` | `FleetState`. `herdrConnected` is whether herdr's event stream is up; `herdrStart` (`HerdrStart \| null`) is set while the server starts herdr itself because none answered (`starting`), or after that failed (`failed`, with `message`), and null otherwise (`server/src/herdr/autostart.ts`). `workspaces[]` → `orchestrators[]`; each Orchestrator has `level` (`workspace` / `project`), `plan`, `agents[]` (lead first), `spawned[]` (Workers). `Workspace.workspaceAgentId` points at the Workspace agent's Orchestrator. Each Workspace carries `scheduled: ScheduledItems` (its active reminders and routines, see "Scheduled" below; always present, empty by default), so the app gets it live with every `state` event. A Workspace with a repo folder also carries `logo?: WorkspaceLogo` (see `/workspaces/:id/logo`). |
-| GET | `/server` | `ServerInfo` `{id, name, hostname, os, version, herdrVersion}`: which server this is, so a client holding several connections tells them apart. `id` is a random UUID made once in `<dataDir>/server-id` (0600): stable across restarts and IP changes. `name` = `SHEPHRD_SERVER_NAME`, else the hostname. `os` = `process.platform` (`darwin`, `linux`). `version` = the root `package.json` version (not a git SHA). `herdrVersion` = `herdr --version` (asked once at startup in the background, 3 s timeout, cached; the first request waits for it at most that long), null without herdr. Also on the LAN (both scopes), and in `LanPairResponse.server`. Code: `server/src/server-info.ts`. |
+| GET | `/server` | `ServerInfo` `{id, name, hostname, os, version, herdrVersion, api}`: which server this is, so a client holding several connections tells them apart. `id` is a random UUID made once in `<dataDir>/server-id` (0600): stable across restarts and IP changes. `name` = `SHEPHRD_SERVER_NAME`, else the hostname. `os` = `process.platform` (`darwin`, `linux`). `version` = the root `package.json` version (not a git SHA). `herdrVersion` = `herdr --version` (asked once at startup in the background, 3 s timeout, cached; the first request waits for it at most that long), null without herdr. `api` = `{level, minApp}`, what it works with ("API level" below; absent before it). Also on the LAN (both scopes), and in `LanPairResponse.server`. Code: `server/src/server-info.ts`. |
 | GET | `/audit` | Coverage: `{ok, herdr, shown, missing[{paneId, reason}], notes[], transcripts{paneId: ok\|pending\|missing\|terminal}}`; every herdr agent placed or explained. |
 | GET | `/events` | Server-Sent Events, one JSON `ServerEvent` per `data:` line. First event is `state`. Types used by the Mac app: `state`, `state-patch`, `messages`, `feed`, `plan`, `meetings`, `alignment`. `playbook` `{workspaceId}` follows every playbook change (re-fetch `GET /playbook`). `standups` `{workspaceId, standups}` replaces one Workspace's standup card after a rewrite (`standups` holds that one card, or is empty when the Workspace has nothing to report). `slack-summary` `{summary: SlackSummary}` replaces the Overview's Slack card when a read starts (`refreshing: true`) or finishes (see "Slack summary"). `notify` `{notification: AttentionNotification}` is sent once per new Needs-you card (see "Needs-you notifications"). `state-patch` `{workspaces: WorkspacePatch[], updatedAt}`: only Workspaces' fields changed (same Workspaces, same order, same herdr and Laya fields), so each `WorkspacePatch` `{id, …fields}` carries just its top-level fields that changed, replaced whole (`null` = the field went away, absent = unchanged); apply it to the last `state`. Anything else changing sends a whole `state`, and so does the first change after 5 minutes, as a resync point (`server/src/state-patch.ts`). `messages` carries only messages that are new or changed since the last event (a message's `ack` changing re-sends it), never the whole thread again. |
 
@@ -1380,6 +1380,23 @@ Nothing in a request chooses what is installed: it is always this checkout's `or
   ancestor or squashed). A branch build is `custom` and is never replaced.
 - **The server is only updated** when launchd or systemd started it, its checkout is detached or on `main`, and nothing in it
   is uncommitted. A failed `npm ci` puts the old commit back. A checkout pulled by hand just gets the restart.
+
+## API level
+
+How the Mac app tells a server it can't work with from one that is only a few commits behind (`ApiCompat` in
+`packages/shared/src/server.ts`, `API_COMPAT` in `server/src/server-info.ts`; the app's side is `AppCompat` in
+`mac/…/Store/VersionMismatch.swift`). `GET /server` carries `api: {level, minApp}`.
+
+- **Raise `level`** with a server change the app then requires, and the app's `AppCompat.minServer` with it. **Raise
+  `minApp`** with a server change that breaks older apps, and the app's `AppCompat.level` with it. Nothing else moves
+  either, so an ordinary newer main never asks anyone to update.
+- **The server is behind** when its level is below the app's `minServer`, or it answers a required GET (`/setup`,
+  `/update`) with Express's own "Cannot GET" 404 (a server from before levels). **The app is behind** when the server's
+  `minApp` is above the app's level.
+- **Never a mismatch**: a server that is down, failing, or refusing the token (only a no-such-route 404 counts); a side
+  that is a branch build (`custom`) or already runs main (updating couldn't help); an app that isn't a clean bundle.
+- The Mac shows an overlay over the window with one button: `POST /update/server` or `/update/app`. A server with no
+  `/update` gets a fixed one-line command to copy instead (Terminal on the Mac; over `ssh root@<host>` for a deploy/vps box).
 
 ## Moving Workspaces (between machines)
 

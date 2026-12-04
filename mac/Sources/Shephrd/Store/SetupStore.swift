@@ -37,6 +37,7 @@ extension AppStore {
                 return
             } catch {
                 guard serverGeneration == generation, !Task.isCancelled else { return }
+                note(route: .setup, error)
                 if case APIClient.APIError.http(404, _) = error { break }
                 if attempt < 2 { try? await Task.sleep(for: .seconds(2)) }
                 guard serverGeneration == generation else { return }
@@ -47,6 +48,8 @@ extension AppStore {
 
     func apply(setup s: SetupStatus) {
         setup = s
+        // The server was updated to one that can say: ask it as if connecting for the first time.
+        if missingRoutes.remove(.setup) != nil, setupGate == .open { setupGate = .checking }
         if setupGate == .checking { setupGate = s.ready ? .open : .blocked }
         var ids = Set(prefs.stringArray(forKey: Self.readyKey) ?? [])
         let changed = s.ready ? ids.insert(serverId).inserted : ids.remove(serverId) != nil

@@ -16,4 +16,18 @@ export interface ServerInfo {
   version: string;
   /** `herdr --version` (e.g. `0.9.5`), null when herdr is missing or didn't answer in time. */
   herdrVersion: string | null;
+  /** What it works with; absent on a server from before API levels. */
+  api?: ApiCompat;
+}
+
+/**
+ * How a client tells a server it can't work with from one that is merely a few commits behind (docs/API.md "API level").
+ * Raise `level` with a server change the Mac app then requires (and the app's `AppCompat.minServer` with it); raise
+ * `minApp` with one that breaks apps below it (and the app's `AppCompat.level` with it). Anything else changes neither.
+ */
+export interface ApiCompat {
+  /** What this server offers. */
+  level: number;
+  /** The oldest app level it still works with. */
+  minApp: number;
 }

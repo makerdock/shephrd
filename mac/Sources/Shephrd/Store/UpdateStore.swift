@@ -9,9 +9,48 @@ extension AppStore {
     func loadServerUpdate() async {
         guard !demo else { return }
         let generation = serverGeneration
-        let s = try? await api.updateStatus(app: nil)
-        guard serverGeneration == generation else { return }
-        if let s { serverUpdate = s }
+        do {
+            let s = try await api.updateStatus(app: nil)
+            guard serverGeneration == generation else { return }
+            serverUpdate = s
+            note(route: .update, nil)
+        } catch {
+            guard serverGeneration == generation else { return }
+            note(route: .update, error)
+        }
+    }
+
+    /// Tells the server to update and follows it until it is back (Settings → Updates and the mismatch overlay). What
+    /// went wrong is in `serverUpdateProblem`.
+    func updateServer() async {
+        guard !demo, !serverUpdating else { return }
+        let api = api, server = serverId, generation = serverGeneration
+        serverUpdateProblem = nil
+        serverUpdating = true
+        defer { if serverGeneration == generation { serverUpdating = false } }
+        // What runs now, so "back on another commit" can be told apart.
+        let before = serverUpdate?.server.commit
+        do {
+            let s = try await api.updateServer()
+            guard serverGeneration == generation else { return }
+            serverUpdate = s
+        } catch {
+            if serverGeneration == generation { serverUpdateProblem = error.localizedDescription }
+            return
+        }
+        // npm ci on a small box can take minutes; a server that is away is restarting.
+        let deadline = Date().addingTimeInterval(15 * 60)
+        while Date() < deadline, serverId == server, serverGeneration == generation {
+            try? await Task.sleep(for: .seconds(2))
+            guard let s = try? await api.updateStatus(app: nil), serverGeneration == generation else { continue }
+            serverUpdate = s
+            if s.running == nil, let problem = s.error {
+                serverUpdateProblem = problem
+                return
+            }
+            if s.server.commit != before { return await loadCompat() }
+        }
+        if serverGeneration == generation { serverUpdateProblem = "The server didn't come back on the new version. Check its log." }
     }
 
     /// An update is waiting: this window's server, or the app itself.
@@ -25,7 +64,11 @@ final class AppUpdate {
 
     var status: UpdateStatus?
     private(set) var busy = false
+    /// While it updates: the server's step for the app, else "Installing".
+    var step: String? { busy ? (status?.running?.target == "app" ? status?.running?.step : nil) ?? "Installing" : nil }
     var error: String?
+    /// The server on this Mac has no update routes, so it can't build the app.
+    var localServerTooOld = false
     /// "Check for Updates…" and the sidebar's line open Settings on this tab.
     var settingsTab = SettingsTab.general
 
@@ -38,12 +81,19 @@ final class AppUpdate {
     /// Whether this process is an app bundle that can be swapped.
     static var isBundle: Bool { Bundle.main.bundleURL.pathExtension == "app" }
 
+    /// Whether the app can be replaced with main's: a bundle of a commit that is all there is in it.
+    static var isReplaceable: Bool { replaceableForRenders ?? (isBundle && commit.map { !$0.hasSuffix("-dirty") && $0 != "unknown" } == true) }
+    /// `--render-mismatch` draws a replaceable app from a plain binary.
+    static var replaceableForRenders: Bool?
+
     func load(check: Bool = false) async {
         guard let commit = Self.commit, Self.isBundle else { return }
         do {
             status = check ? try await api.checkUpdates(app: commit) : try await api.updateStatus(app: commit)
+            localServerTooOld = false
             if check { error = nil }
         } catch {
+            if VersionMismatch.isMissingRoute(error) { localServerTooOld = true }
             if check { self.error = "Couldn't reach the server on this Mac: \(error.localizedDescription)" }
         }
     }

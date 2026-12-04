@@ -68,9 +68,9 @@ for a phone code and `shephrd://pair?…` for a full one; `LanPairResponse.serve
 
 ## server.ts
 
-`ServerInfo` `{id, name, hostname, os, version, herdrVersion}` (`GET /api/server`, `LanPairResponse.server`), re-exported from
+`ServerInfo` `{id, name, hostname, os, version, herdrVersion, api?}` (`GET /api/server`, `LanPairResponse.server`), re-exported from
 `index.ts`: which Shephrd server this is; `id` is stable across restarts and IP changes, so clients key their connections by it.
-Swift mirror: `ServerInfo` in `mac/…/Models/Lan.swift`.
+Swift mirror: `ServerInfo` in `mac/…/Models/Lan.swift`. `api` is `ApiCompat` `{level, minApp}` (docs/API.md "API level"; its doc comment says when to raise each; Swift `ApiCompat` in `Models/Lan.swift`), absent from an older server.
 
 ## composio.ts
 

@@ -123,7 +123,7 @@ struct SetupCheckingView: View {
 }
 
 /// Room for the traffic lights, and the server switcher.
-private struct SetupChrome: View {
+struct SetupChrome: View {
     var body: some View {
         HStack(spacing: 0) {
             // Its container is inset 40 pt: the rest of the traffic lights' width.
@@ -164,6 +164,12 @@ struct SetupGroups: View {
                     instaboxRow
                     Rectangle().fill(Theme.lineFaint).frame(height: 1)
                     rows(s.listed("extra"), next: nil)
+                }
+            } else if store.missingRoutes.contains(.setup) {
+                if let mismatch = store.mismatch {
+                    VersionMismatchCard(mismatch: mismatch)
+                } else {
+                    Text("This server's build has no Setup.").font(Theme.font(12.5)).foregroundStyle(Theme.text)
                 }
             } else if problem == nil {
                 Spinner(size: 16)
@@ -260,8 +266,10 @@ struct SetupGroups: View {
             guard store.serverId == server else { return }
             apply(s)
             problem = nil
-        } catch APIClient.APIError.http(404, _) {
-            problem = "This server is on an older version that can't be set up from here. Update it first."
+        } catch where VersionMismatch.isMissingRoute(error) {
+            guard store.serverId == server else { return }
+            store.note(route: .setup, error)
+            problem = nil
         } catch is CancellationError {
         } catch {
             if (error as? URLError)?.code != .cancelled, store.setup == nil { problem = error.localizedDescription }
