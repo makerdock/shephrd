@@ -55,9 +55,17 @@ if (listItemsIsNew) {
   `);
 }
 
-/** Whether this tab is a reopened Project or Session (auto-close leaves those to you). */
-export function wasReopened(tabId: string): boolean {
-  return !!db.prepare(`SELECT 1 FROM closed_sessions WHERE reopened_as = ?`).get(tabId);
+/**
+ * Whether this tab is a reopened Project or Session (auto-close leaves those to you): reopened by `reopenSession`
+ * (`reopened_as`), or running the agent conversation of a tab that was closed (`agentSessionId`), however it was
+ * resumed (`claude --resume` typed by hand, say).
+ */
+export function wasReopened(tabId: string, agentSessionIds: (string | null | undefined)[] = []): boolean {
+  if (db.prepare(`SELECT 1 FROM closed_sessions WHERE reopened_as = ?`).get(tabId)) return true;
+  const ids = agentSessionIds.filter((x): x is string => !!x);
+  if (!ids.length) return false;
+  const q = ids.map(() => '?').join(',');
+  return !!db.prepare(`SELECT 1 FROM closed_sessions WHERE json_extract(json, '$.agentSessionId') IN (${q}) AND COALESCE(json_extract(json, '$.orchestratorId'), '') != ? LIMIT 1`).get(...ids, tabId);
 }
 
 /**

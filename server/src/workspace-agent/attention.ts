@@ -90,6 +90,8 @@ db.exec(`
 /** PRs whose head is in a fork: its branch name says nothing about the Sessions here. */
 const forkPrs = new Set<string>();
 const prCache = new Map<string, { at: number; pr: AttentionPr | null }>();
+/** When each merged PR merged (ms epoch), from `gh`; kept here as the wire PR doesn't carry it. Auto-close compares it to your prompts. */
+const prMergedAt = new Map<string, number>();
 /** The `gh pr view` running for each PR, so a burst of reads (cards coming into view on two apps) makes one call. */
 const prInflight = new Map<string, Promise<AttentionPr | null>>();
 /** How fresh a card's PR is when it comes into view (`GET /attention/pr-status?id=`). */
@@ -196,7 +198,7 @@ export async function prInfo(url: string, maxAgeMs = PR_TTL_MS): Promise<Attenti
 async function readPr(url: string): Promise<AttentionPr | null> {
   let pr: AttentionPr | null = null;
   try {
-    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,headRepository,headRepositoryOwner,isCrossRepository,baseRefName,headRefName,headRefOid,mergeCommit,updatedAt,body'], {
+    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,headRepository,headRepositoryOwner,isCrossRepository,baseRefName,headRefName,headRefOid,mergeCommit,mergedAt,updatedAt,body'], {
       timeout: 15_000,
       env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' },
     });
@@ -228,6 +230,8 @@ async function readPr(url: string): Promise<AttentionPr | null> {
       checkCounts: checks.length ? { passing: checks.length - failingCount - pendingCount, failing: failingCount, pending: pendingCount } : null,
       updatedAt: j.updatedAt ? Date.parse(j.updatedAt) || null : null,
     };
+    const mergedAt = typeof j.mergedAt === 'string' ? Date.parse(j.mergedAt) : NaN;
+    if (pr.state === 'merged' && Number.isFinite(mergedAt)) prMergedAt.set(url, mergedAt);
     // Repo files are read at the merge commit once merged (the branch may be deleted), else at the head commit.
     if (j.isCrossRepository === true) forkPrs.add(url);
     const ref = (typeof j.mergeCommit?.oid === 'string' && j.mergeCommit.oid) || (typeof j.headRefOid === 'string' && j.headRefOid) || pr.head || null;
@@ -547,7 +551,9 @@ export class Attention {
   }
 
   /** A Session reported (`/mcp/report`): its snoozed cards wake, since what's behind them moved. */
-  reported(orchestratorId: string) {
+  reported(orchestratorId: string, status?: string) {
+    // Done after your last prompt makes a Session you talked to closable again (`autoCloseReason`).
+    if (status === 'done' || status === 'delivered' || status === 'pr-opened') this.reportedDone.set(orchestratorId, Date.now());
     if (wakeSession(orchestratorId).length) this.soon();
   }
 
@@ -630,10 +636,24 @@ export class Attention {
    * supporting PR merged.
    */
   private autoCloseTried = new Set<string>();
+  /** When each Session last reported done / delivered / pr-opened (in memory: after a restart it waits for a newer PR merge or report). */
+  private reportedDone = new Map<string, number>();
   /** Sessions the Workspace agent was already told can't auto-close (unsaved work), so it hears it once. */
   private autoCloseRefused = new Set<string>();
   private async autoClose(o: Orchestrator) {
-    if (o.needsYou || o.status === 'working' || stillRunning(o) || this.autoCloseTried.has(o.id) || wasReopened(o.id)) return;
+    const lead0 = o.agents.find((a) => a.paneId === o.leadPaneId);
+    if (o.needsYou || o.status === 'working' || stillRunning(o) || this.autoCloseTried.has(o.id) || wasReopened(o.id, [lead0?.sessionId, lead0 ? this.fleet.transcriptSessionOf?.(lead0.paneId) : null])) return;
+    // Claimed before any await: the rebuild fires this for every tick, so a second call must not slip in while the first reads PRs.
+    this.autoCloseTried.add(o.id);
+    try {
+      await this.autoCloseNow(o);
+    } finally {
+      if (!this.autoCloseDone.has(o.id)) this.autoCloseTried.delete(o.id);
+    }
+  }
+  /** Sessions this instance closed: they stay claimed, though the tab may linger in a stale snapshot. */
+  private autoCloseDone = new Set<string>();
+  private async autoCloseNow(o: Orchestrator) {
     const lead = o.agents.find((a) => a.paneId === o.leadPaneId);
     if (lead && Date.now() - lead.lastActivityAt < AUTO_CLOSE_QUIET_MS) return;
     const prs = await this.prsOf(o);
@@ -643,9 +663,10 @@ export class Attention {
     if (outcome === 'pr' && !prs.length) return;
     const main = await defaultBranch(this.fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null);
     // Outcome first: a merged supporting PR never closes a plan/ops/answer Session; only its own delivery does.
-    const reason = autoCloseReason(outcome, req, prs, main);
+    const reply = outcome === 'pr' ? await this.fleet.lastMessage(o.leadPaneId).catch(() => null) : null;
+    const pulse = { asking: !!reply && asksUser(reply), userPromptAt: this.fleet.lastUserPromptAt?.(o.leadPaneId) ?? null, reportedDoneAt: this.reportedDone.get(o.id) ?? null };
+    const reason = autoCloseReason(outcome, req, prs.map((p) => ({ ...p, mergedAt: prMergedAt.get(p.url) ?? p.updatedAt ?? null })), main, pulse);
     if (!reason) return;
-    this.autoCloseTried.add(o.id);
     // What a PR Session delivered, kept as a durable memory (a retry writes the same words, which `remember` dedupes).
     if (outcome === 'pr' && prs.length) {
       learnOutcome(o.workspaceId, req?.id ?? o.id, `Merged ${prs.map((p) => `PR #${p.number ?? '?'}${p.title ? ` "${p.title}"` : ''}`).join(', ')} from "${o.name}"`, req?.text ?? null);
@@ -656,8 +677,8 @@ export class Attention {
         auto: true,
         prs: prs.map((p) => ({ url: p.url, number: p.number, state: p.state })),
       });
+      if (out.closed) this.autoCloseDone.add(o.id);
       if (!out.closed) {
-        this.autoCloseTried.delete(o.id);
         // A delivered plan/ops/answer Session that can't close (work left in its worktree): say so once.
         if (outcome !== 'pr' && !this.autoCloseRefused.has(o.id)) {
           this.autoCloseRefused.add(o.id);

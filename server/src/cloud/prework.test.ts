@@ -141,6 +141,7 @@ test('no box script ever rm -rf an empty variable, $HOME, ~ or /', async () => {
     ensureToolsScript: [],
     envWriteScript: ['SOME_KEY', 'value'],
     manifestScript: ['/data/work/shephrd/out.png', '/data/work/shephrd', 200],
+    boxPromptScript: ['hello'],
     readScript: [[{ file: '/data/work/shephrd/out.png', offset: 0, length: 10 }]],
   };
   const seen: string[] = [];

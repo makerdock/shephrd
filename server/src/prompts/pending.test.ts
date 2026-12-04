@@ -174,7 +174,10 @@ async function server() {
 
 /** The real hook, as Claude Code runs it: hook input on stdin, decision JSON (or nothing) on stdout. */
 function runHook(input: object, env: Record<string, string>) {
-  const child = spawn(process.execPath, [HOOK], { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  // Not the box's own: in a cloud Session `SHEPHRD_CLOUD=1` sends the hook to the real ~/.shephrd/outbox.jsonl, where the
+  // fixture's question reached the live app as a Needs-you card.
+  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('SHEPHRD_')));
+  const child = spawn(process.execPath, [HOOK], { env: { ...base, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', (d) => (out += d));
   child.stdin.end(JSON.stringify(input));

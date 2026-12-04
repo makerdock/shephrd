@@ -926,7 +926,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       // the result asks for media. Plan, ops and answer Sessions are exempt.
       const mediaMissing = mediaWarning(status, outcomeOf(reqRec, o.session?.outcome), media.length, earlierMedia);
       // A new report wakes the Session's snoozed cards (what's behind them moved).
-      attention.reported(o.id);
+      attention.reported(o.id, typeof status === 'string' ? status : undefined);
       // A recovering card hears it too: `blocked` is the Session saying only the user can unblock it (recovery.ts).
       attention.recoveryReported(o.id, { status: typeof status === 'string' ? status : '', summary: summary.trim(), needs: typeof needs === 'string' ? needs : null, askCard: decisionCard });
       const text = `"${o.name}" (${o.id}) reports [${typeof status === 'string' ? status : 'update'}]: ${summary.trim()}${typeof needs === 'string' && needs.trim() ? ` — needs: ${needs.trim()}` : ''}${delivered}${asked}`;
