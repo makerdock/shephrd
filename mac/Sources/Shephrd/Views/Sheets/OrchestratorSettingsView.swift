@@ -82,7 +82,7 @@ struct OrchestratorSettingsView: View {
     /// docs/plans/orchestrator-harness.md): Claude on the embedded Agent SDK at full fidelity, or acpx
     /// driving the Codex or Devin CLI. Claude never runs through acpx.
     enum DriverChoice: String, CaseIterable, Identifiable {
-        case sdk, acpxCodex, acpxDevin
+        case sdk, acpxCodex, acpxDevin, eve
         var id: String { rawValue }
 
         var label: String {
@@ -90,6 +90,7 @@ struct OrchestratorSettingsView: View {
             case .sdk: return "Claude Code (Agent SDK)"
             case .acpxCodex: return "Codex via acpx"
             case .acpxDevin: return "Devin via acpx"
+            case .eve: return "eve (OpenAI-compatible)"
             }
         }
 
@@ -98,14 +99,17 @@ struct OrchestratorSettingsView: View {
             case .sdk: return "Full fidelity: your skills, hooks and the Needs-you approval cards."
             case .acpxCodex: return "OpenAI on your ChatGPT subscription login. Inherited API keys are excluded."
             case .acpxDevin: return "Devin on your local Devin login, driven through acpx."
+            case .eve: return "Vercel eve on any OpenAI-compatible model: SubQ (subq-savant-1.4) unless the model is set. Key from SUBQ_API_KEY in the env file."
             }
         }
 
         static func of(_ s: OrchestratorHarnessStatus) -> DriverChoice {
             if s.driver == .sdk { return .sdk }
+            if s.driver == .eve { return .eve }
             switch s.harness {
             case .codex: return .acpxCodex
             case .devin: return .acpxDevin
+            case .eve: return .eve
             case .claude: return .sdk // an older server's acpx + claude
             }
         }
@@ -115,6 +119,7 @@ struct OrchestratorSettingsView: View {
             case .sdk: return (.sdk, .claude)
             case .acpxCodex: return (.acpx, .codex)
             case .acpxDevin: return (.acpx, .devin)
+            case .eve: return (.eve, .eve)
             }
         }
     }

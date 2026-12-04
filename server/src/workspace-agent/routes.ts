@@ -4,6 +4,8 @@ import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
 import { pendingPrompts } from '../prompts/pending.ts';
 import { getTracker, type TranscriptTracker } from '../transcripts/claude.ts';
+import { getEveTracker, pruneEveTrackers, type EveTracker } from '../transcripts/eve.ts';
+import { eveRuntime, readEveSession } from '../eve/runtime.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { withAcks } from '../transcripts/ack.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
@@ -126,10 +128,11 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
    */
   r.put('/orchestrator/harness', (req, res) => {
     const patch = parseOrchestratorHarness(req.body);
-    if (!patch) return void res.status(400).json({ error: 'expected {driver?: "sdk"|"acpx"|null, harness?: "claude"|"codex"|"devin"|null, model?: string|null}' });
+    if (!patch) return void res.status(400).json({ error: 'expected {driver?: "sdk"|"acpx"|"eve"|null, harness?: "claude"|"codex"|"devin"|"eve"|null, model?: string|null}' });
     try {
       const status = updateOrchestratorHarness(patch);
-      if (patch.driver !== undefined || patch.harness !== undefined) {
+      // eve is an orchestrator-only driver: it never becomes the primary harness new Sessions start on.
+      if ((patch.driver !== undefined || patch.harness !== undefined) && status.harness !== 'eve') {
         writeHarnessSettings({ ...readHarnessSettings(), orchestrator: status.harness }, 'orchestrator');
       }
       if (patch.driver !== undefined || patch.harness !== undefined || patch.model !== undefined) for (const a of agents.all()) a.reconfigure();
@@ -200,7 +203,18 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
    * the agent's live status, and every message that asked a decision carries it (`decision`, chat-decisions.ts).
    * Session names resolve only among this Workspace's own tabs.
    */
-  const acked = (workspaceId: string, tracker: TranscriptTracker) =>
+  /**
+   * The tracker that reads an agent's chat: eve's event stream for the eve driver, the Claude Code JSONL for the SDK
+   * and acpx drivers. Both build the same `ChatMessage`s, so everything below is driver-blind.
+   */
+  type ChatTracker = TranscriptTracker | EveTracker;
+  const trackerOf = (a: { workspaceId: string; root: string | null; state: { sessionId: string | null }; chatSource(): 'eve' | 'claude' }): ChatTracker | null => {
+    const sessionId = a.state.sessionId;
+    if (!sessionId) return null;
+    if (a.chatSource() === 'eve') return getEveTracker(sessionId, a.workspaceId, readEveSession);
+    return a.root ? getTracker(sessionId, a.root) : null;
+  };
+  const acked = (workspaceId: string, tracker: ChatTracker) =>
     withAcks(decorate(agentPane(workspaceId), tracker.messages), {
       live: agents.state(workspaceId),
       sessionTargets: tracker.sessionTargets,
@@ -220,13 +234,13 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
    * Trackers read once: the first read of a tracker is the transcript so far, which viewers load with
    * `GET …/agent`, not news. Keyed by tracker, as in `fleet.ts`: a tracker made again reads from the start again.
    */
-  const primed = new WeakSet<TranscriptTracker>();
+  const primed = new WeakSet<ChatTracker>();
   setInterval(async () => {
+    pruneEveTrackers();
     for (const a of agents.all()) {
       const sessionId = a.state.sessionId;
-      const root = a.root;
-      if (!sessionId || !root) continue;
-      const tracker = getTracker(sessionId, root);
+      if (!sessionId) continue;
+      const tracker = trackerOf(a);
       if (!tracker) continue;
       const changed = new Set((await tracker.refresh().catch(() => [])).map((m) => m.id));
       const messages = acked(a.workspaceId, tracker);
@@ -250,7 +264,9 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   /** The agent's chat, whole or one page (`pageOf`). Acks are worked out on the whole thread, then paged. */
   const content = async (workspaceId: string, page: { limit: number; before: string | null } | null = null): Promise<ChannelContent> => {
     const a = agents.get(workspaceId);
-    const tracker = a.state.sessionId && a.root ? getTracker(a.state.sessionId, a.root) : null;
+    // An eve chat is read from the running eve process: opening it starts eve when it isn't (after a server restart).
+    if (a.chatSource() === 'eve' && a.state.sessionId) await eveRuntime.ensure().catch(() => {});
+    const tracker = trackerOf(a);
     if (!tracker) return { mode: 'transcript', sessionId: a.state.sessionId ?? '', messages: [], ...(page ? { page: { cursor: null, hasMore: false } } : {}) };
     await tracker.refresh();
     const messages = acked(workspaceId, tracker);
@@ -319,6 +335,22 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const w = ws(req, res);
     if (!w) return;
     res.json({ tools: agents.get(w.id).toolList() });
+  });
+
+  /**
+   * The eve app's per-turn read (eve-agent/agent/instructions.ts, sandbox.ts): the agent's instructions and its folder.
+   * Only the eve process this server started can call it: `X-Shephrd-Eve` must be this run's secret (eve/runtime.ts),
+   * on top of the guard. The instructions are the same text the other drivers get as their system prompt.
+   */
+  r.get('/workspaces/:id/agent/eve/context', (req, res) => {
+    if (!eveRuntime.checkSecret(req.headers['x-shephrd-eve'])) return void res.status(403).json({ error: 'only the eve process this server runs may read this' });
+    const w = ws(req, res);
+    if (!w) return;
+    try {
+      res.json(agents.get(w.id).eveContext());
+    } catch (err) {
+      res.status(409).json({ error: (err as Error).message });
+    }
   });
 
   r.post('/workspaces/:id/agent/tools/call', async (req, res) => {

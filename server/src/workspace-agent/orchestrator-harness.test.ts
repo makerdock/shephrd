@@ -29,6 +29,18 @@ describe('orchestrator harness settings', () => {
     assert.equal(parseOrchestratorHarness('acpx'), null);
   });
 
+  it('eve is its own driver: chosen by driver or harness, keeps its model, one session key across models', () => {
+    assert.deepEqual(parseOrchestratorHarness({ driver: 'eve', harness: 'eve' }), { driver: 'eve', harness: 'eve' });
+    assert.deepEqual(updateOrchestratorHarness({ driver: 'eve', harness: 'eve', model: 'subq-savant-1.4' }), { driver: 'eve', harness: 'eve', model: 'subq-savant-1.4' });
+    assert.equal(driverKey('eve', 'eve'), 'eve');
+    const s = orchestratorHarnessStatus();
+    assert.equal(backendSessionKey(s, 'subq-savant-1.4', {}), 'eve');
+    assert.equal(backendSessionKey(s, 'another-model', {}), 'eve', 'a model change resumes the same eve session');
+    // Back to Claude: eve's model must not leak into the SDK status.
+    assert.deepEqual(updateOrchestratorHarness({ driver: 'sdk', harness: 'claude' }), { driver: 'sdk', harness: 'claude', model: null });
+    updateOrchestratorHarness({ driver: null, harness: null, model: null });
+  });
+
   it('a PATCH writes only its own fields and reads back', () => {
     const after = updateOrchestratorHarness({ driver: 'acpx', harness: 'codex' });
     assert.deepEqual(after, { driver: 'acpx', harness: 'codex', model: null });

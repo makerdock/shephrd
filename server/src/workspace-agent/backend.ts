@@ -18,7 +18,7 @@ export interface LiveInit {
  * The backend interface a Workspace agent's harness driver implements (docs/plans/orchestrator-harness.md):
  * the agent keeps everything harness-agnostic (state machine, approvals, queue counting, idle timer, the tools,
  * the context builder) and delegates exactly these operations. `SdkBackend` (sdk-backend.ts) is the embedded
- * Claude Agent SDK; `AcpxBackend` drives claude or codex through acpx. The setting picks one at `start()`,
+ * Claude Agent SDK; `AcpxBackend` drives Codex or Devin through acpx; `EveBackend` (eve-backend.ts) runs Vercel eve. The setting picks one at `start()`,
  * so a switch lands on the agent's next (re)start, like the endpoint setting.
  *
  * Message semantics the backends interpret: `pushUser` is the user's own message (it should cut in as soon as
@@ -27,8 +27,11 @@ export interface LiveInit {
  * both; the priority distinction is lost there, accepted in the plan.
  */
 export interface AgentBackend {
-  readonly kind: 'sdk' | 'acpx';
-  /** False on acpx: the agent then describes images with the cheap model and flattens them into the text. */
+  readonly kind: 'sdk' | 'acpx' | 'eve';
+  /**
+   * False on acpx and eve: an attached image reaches the model as its file path in the message (`send()` in agent.ts);
+   * eve's `read_file` can open it for a vision model. Only the SDK path gets image blocks or a described fallback.
+   */
   readonly supportsImages: boolean;
   /** Launch or resume the harness. Messages pushed right after must be accepted synchronously. */
   start(): void;

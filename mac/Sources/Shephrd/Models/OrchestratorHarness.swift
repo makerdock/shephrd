@@ -9,17 +9,20 @@ struct OrchestratorHarnessStatus: Codable, Hashable, Sendable {
     enum Driver: String, Codable, Sendable {
         case sdk
         case acpx
+        /// Vercel eve on an OpenAI-compatible model (SubQ by default), run by the server (`eve-agent/`).
+        case eve
     }
 
     enum Harness: String, Codable, Sendable {
         case claude
         case codex
         case devin
+        case eve
     }
 
-    /// The driver in effect: the embedded Claude Agent SDK (Claude), or acpx driving a harness CLI (Codex, Devin).
+    /// The driver in effect: the embedded Claude Agent SDK (Claude), acpx driving a harness CLI (Codex, Devin), or eve.
     var driver: Driver
-    /// The harness in effect; claude exactly when driver is sdk.
+    /// The harness in effect; claude exactly when driver is sdk, eve exactly when driver is eve.
     var harness: Harness
     /// The `--model` override in effect; nil = the harness's own default.
     var model: String?

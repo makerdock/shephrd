@@ -8,23 +8,26 @@
  * each field absent leaves it alone, `null` clears it back to the default.
  *
  * The harness decides the driver: Claude is always `sdk`, Codex and Devin are always `acpx` (a saved or sent acpx + claude
- * is read as `sdk`). The default follows the primary harness (Claude initially). Changes apply after queued turns finish, without a
+ * is read as `sdk`), eve is always `eve`. Choosing eve leaves the primary Session harness alone. The default follows the primary harness (Claude initially). Changes apply after queued turns finish, without a
  * server restart. Native resume IDs stay with their driver; a bounded transcript handoff, ledger and memory carry
  * context into a fresh session. Selecting a harness also updates the primary and queues open local sessions for migration.
  */
 
-/** The driver implementations: the embedded Claude Agent SDK (Claude), or acpx driving a harness CLI (Codex, Devin). */
-export type OrchestratorDriver = 'sdk' | 'acpx';
+/**
+ * The driver implementations: the embedded Claude Agent SDK (Claude), acpx driving a harness CLI (Codex, Devin), or
+ * `eve`: Vercel eve on an OpenAI-compatible model (SubQ by default), run by the server from `eve-agent/`.
+ */
+export type OrchestratorDriver = 'sdk' | 'acpx' | 'eve';
 
-/** The harnesses the orchestrator can run on. */
-export type OrchestratorHarness = 'claude' | 'codex' | 'devin';
+/** The harnesses the orchestrator can run on. `eve` runs only on the `eve` driver and is never a Session harness. */
+export type OrchestratorHarness = 'claude' | 'codex' | 'devin' | 'eve';
 
 export interface OrchestratorHarnessUpdate {
   /** `sdk` always means Claude; `acpx` or null leaves it to `harness` (Claude still runs on the SDK). */
   driver?: OrchestratorDriver | null;
-  /** Claude, Codex or Devin; null follows the primary. Ignored while driver is `sdk`. */
+  /** Claude, Codex, Devin or eve; null follows the primary. Ignored while driver is `sdk` or `eve`. */
   harness?: OrchestratorHarness | null;
-  /** An optional `--model` override for the acpx harness; null uses the harness's own default. */
+  /** An optional model override: acpx's `--model`, or eve's model id; null uses the harness's own default. */
   model?: string | null;
 }
 

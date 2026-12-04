@@ -8,7 +8,8 @@
     "server",
     "packages/*",
     "plugins/claude-code",
-    "plugins/opencode"
+    "plugins/opencode",
+    "eve-agent"
   ],
   "engines": {
     "node": ">=24"
