@@ -24,6 +24,7 @@ export const loadGuard = new LoadGuard({
   emit: (ev) => void fleetRef?.emit('event', ev),
   settings: settingsReader(),
   now: Date.now,
+  mono: () => performance.now(),
   procs: liveProcs,
   store: toldStore(),
 });
