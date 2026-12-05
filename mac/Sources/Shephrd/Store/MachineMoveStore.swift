@@ -196,6 +196,13 @@ final class MachineMoveStore {
     /// Anything left to do, so another pair of machines has to wait.
     var isUnfinished: Bool { projects.contains { $0.phase != .moved && $0.phase != .cancelled } }
 
+    /// "Re-pair phones on <destination>": a fresh phone pairing on the machine the projects moved to (the phones that
+    /// paired with the old one find the same server id there only when it is the same server, so they pair once more).
+    func startPhonePairing() async throws -> LanPairing? {
+        guard let c = destination else { return nil }
+        return try await api(c).startLanPairing().pairing
+    }
+
     /// One client per connection, made again when the connection changes (paired again). Its session keeps no cache and
     /// no cookies: a manifest is the project's records, and they never land in the Mac's URL cache.
     private func api(_ c: ServerConnection) -> APIClient {

@@ -19,6 +19,14 @@ extension APIClient {
 }
 
 extension AppStore {
+    /// The Machines page in the main area (sidebar entry, ⌘⇧M). `showOverview = false` leaves an idea page and the
+    /// Overview first; `showMachines` is set after it, since that assignment clears it.
+    func openMachines() {
+        showOverview = false
+        voice = nil
+        showMachines = true
+    }
+
     func openOverview() {
         showOverview = true
         voice = nil

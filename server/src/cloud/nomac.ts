@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import type { NomacInfo } from '@shephrd/shared';
+import type { Machine, NomacInfo } from '@shephrd/shared';
+import { config } from '../config.ts';
+import { SpendTracker } from './instabox.ts';
 import type { BoxProvider } from './provider.ts';
 import { redact, secretNames } from './secrets.ts';
 
@@ -22,6 +24,26 @@ import { redact, secretNames } from './secrets.ts';
  */
 
 const run = promisify(execFile);
+
+export interface NomacResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Runs `nomac <args>`; rejects with `code: 'ENOENT'` when the CLI isn't installed. Injectable, so tests fake the CLI. */
+export type NomacRunner = (args: string[]) => Promise<NomacResult>;
+
+const CLI_TIMEOUT_MS = 8000;
+
+export const realNomac: NomacRunner = (args) =>
+  new Promise((resolve, reject) => {
+    execFile('nomac', args, { timeout: CLI_TIMEOUT_MS, env: { ...process.env, PATH: `${process.env.PATH ?? ''}:${process.env.HOME ?? ''}/.local/bin:/opt/homebrew/bin:/usr/local/bin` } }, (err, stdout, stderr) => {
+      if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') return reject(err);
+      const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
+      resolve({ code, stdout: String(stdout), stderr: String(stderr) });
+    });
+  });
 
 /** The hosts the NoMac key may be used against: the API the CLI talks to (`NOMAC_API_URL`, default `https://nomac.app`). */
 export const NOMAC_HOSTS = ['nomac.app'];
@@ -148,4 +170,151 @@ export function nomacPeek(cwd: string | null, onChange: () => void, exec?: (cwd:
     void nomacInfo(cwd, exec, signedIn, true).then((v) => v && (before?.active !== v.active || before?.machine !== v.machine) && onChange());
   }
   return hit ? { ...hit.v!, inBoxes: synced.ok === true } : { signedIn: true, active: false, machine: null, inBoxes: synced.ok === true };
+}
+
+/**
+ * The Machines page's NoMac row (`machines/assemble.ts`): `nomac status --json` (is a Mac running), `nomac whoami` (credit
+ * left) and `nomac stop`. `whoami` also prints the API key's id: only its `Mac credit:` line is parsed, and nothing it
+ * prints is passed on or logged.
+ */
+
+/** `Mac credit:  $8.23 (9h 08m of Mac time)` → 8.23; null when absent. */
+export function parseCredit(whoami: string): number | null {
+  const m = /^\s*Mac credit:\s*\$([0-9]+(?:\.[0-9]+)?)/m.exec(whoami);
+  return m ? Number(m[1]) : null;
+}
+
+/** `nomac status --json`: `{session: {...}|null, running_elsewhere: "ses_…"|null}`. */
+export function parseStatus(out: string): { running: boolean; elsewhere: boolean } | null {
+  try {
+    const j = JSON.parse(out) as { session?: unknown; running_elsewhere?: unknown };
+    if (!j || typeof j !== 'object') return null;
+    const here = j.session != null && typeof j.session === 'object';
+    const elsewhere = typeof j.running_elsewhere === 'string' && j.running_elsewhere !== '';
+    return { running: here || elsewhere, elsewhere: !here && elsewhere };
+  } catch {
+    return null;
+  }
+}
+
+const isMissing = (err: unknown) => (err as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+
+/**
+ * NoMac's daily spend cap (USD, UTC day), `SHEPHRD_NOMAC_DAILY_USD` or `<dataDir>/nomac.json` (the file wins, like
+ * Settings → Instabox). Default $3 of the ~$8 account credit. The credit is the meter: spent today = credit at the day's
+ * first reading − credit now (a top-up resets the baseline, so it never reads as negative spend).
+ */
+export const DEFAULT_NOMAC_DAILY_USD = 3;
+export const MAX_NOMAC_DAILY_USD = 500;
+const prefsFile = () => path.join(config.dataDir, 'nomac.json');
+export const validNomacCap = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= MAX_NOMAC_DAILY_USD;
+
+export function readNomacCap(env: NodeJS.ProcessEnv = process.env): number {
+  try {
+    const v = (JSON.parse(fs.readFileSync(prefsFile(), 'utf8')) as { dailyUsd?: unknown }).dailyUsd;
+    if (validNomacCap(v)) return v;
+  } catch {
+    // No file yet.
+  }
+  const e = Number(env.SHEPHRD_NOMAC_DAILY_USD);
+  return env.SHEPHRD_NOMAC_DAILY_USD && validNomacCap(e) ? e : DEFAULT_NOMAC_DAILY_USD;
+}
+
+/** Save the cap, or null to go back to the environment / default. */
+export function writeNomacCap(dailyUsd: number | null): void {
+  fs.mkdirSync(config.dataDir, { recursive: true });
+  const tmp = `${prefsFile()}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify({ dailyUsd }, null, 2)}\n`, { mode: 0o600 });
+  fs.renameSync(tmp, prefsFile());
+}
+
+const creditTracker = new SpendTracker(path.join(config.dataDir, 'cloud', 'nomac-spend.json'));
+
+/** USD of NoMac credit used today (UTC), from the credit now; null when the credit is unknown. */
+export const nomacSpentToday = (creditUsd: number | null, tracker: SpendTracker = creditTracker, now = new Date()) =>
+  tracker.today(async () => (creditUsd == null ? null : -creditUsd), now);
+
+export type NomacCapDecision = { ok: true; warning: string | null } | { ok: false; reason: string };
+
+/** Pure cap check: at or over the cap refuses, from 80% it warns. Unknown spend isn't blocked (NoMac isn't signed in or unreadable). */
+export function checkNomacCap(capUsd: number, spentToday: number | null): NomacCapDecision {
+  if (spentToday === null) return { ok: true, warning: null };
+  if (spentToday >= capUsd) return { ok: false, reason: `Today's NoMac spend is about $${spentToday.toFixed(2)}, at the $${capUsd.toFixed(2)} daily cap (SHEPHRD_NOMAC_DAILY_USD, or the Machines page). No new box gets NoMac until tomorrow (UTC) or the cap is raised.` };
+  return { ok: true, warning: spentToday >= capUsd * 0.8 ? `NoMac spend today is about $${spentToday.toFixed(2)} of the $${capUsd.toFixed(2)} daily cap.` : null };
+}
+
+export interface NomacSpendDeps {
+  capUsd: () => number | null;
+  today: (creditUsd: number | null) => Promise<number | null>;
+}
+
+export const liveNomacSpend: NomacSpendDeps = { capUsd: () => readNomacCap(), today: (c) => nomacSpentToday(c) };
+
+/** Read the credit from `nomac whoami`, null when it can't be read. Never throws. */
+export async function readNomacCredit(runner: NomacRunner = realNomac): Promise<number | null> {
+  try {
+    const r = await runner(['whoami']);
+    return r.code === 0 ? parseCredit(r.stdout) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether Shephrd may hand NoMac to one more box: false when today's credit use is at the cap. Never throws. */
+export async function nomacWithinCap(runner: NomacRunner = realNomac, spend: NomacSpendDeps = liveNomacSpend): Promise<NomacCapDecision> {
+  const cap = spend.capUsd();
+  if (cap == null) return { ok: true, warning: null };
+  const spent = await spend.today(await readNomacCredit(runner)).catch(() => null);
+  return checkNomacCap(cap, spent);
+}
+
+/** The NoMac machine, or null when the CLI isn't installed here. Never throws. */
+export async function nomacMachine(run: NomacRunner, spend?: NomacSpendDeps): Promise<Machine | null> {
+  const base = { id: 'nomac', kind: 'nomac' as const, name: 'NoMac', sessions: [], actions: [] as Machine['actions'] };
+  let who: NomacResult;
+  try {
+    who = await run(['whoami']);
+  } catch (err) {
+    if (isMissing(err)) return null;
+    return { ...base, status: 'unreachable', detail: "Couldn't run the nomac CLI", nomac: { running: false } };
+  }
+  if (who.code !== 0) return { ...base, status: 'needs-repair', detail: 'Not signed in: run nomac login on the server', nomac: { running: false } };
+  const credit = parseCredit(who.stdout);
+  const capUsd = spend?.capUsd() ?? null;
+  const spentTodayUsd = spend ? await spend.today(credit).catch(() => null) : null;
+  const creditLine = credit == null ? '' : ` · $${credit.toFixed(2)} credit left`;
+  const capLine = capUsd == null ? '' : spentTodayUsd == null ? ` · cap $${capUsd.toFixed(2)}/day` : ` · ~$${spentTodayUsd.toFixed(2)} of $${capUsd.toFixed(2)}/day used (estimated)`;
+  const nomac = { running: false, ...(credit == null ? {} : { creditUsd: credit }), ...(capUsd == null ? {} : { capUsd }), ...(spentTodayUsd == null ? {} : { spentTodayUsd }) };
+  let st: ReturnType<typeof parseStatus> = null;
+  try {
+    const r = await run(['status', '--json']);
+    st = r.code === 0 ? parseStatus(r.stdout) : null;
+  } catch {}
+  if (!st) return { ...base, status: 'unreachable', detail: `Couldn't read whether a Mac is running${creditLine}${capLine}`, nomac };
+  const what = !st.running ? 'No Mac running' : st.elsewhere ? 'A Mac is running (started from another folder)' : 'A Mac is running';
+  // `nomac stop` stops the Mac this server's folder started; a Mac another folder started is not ours to stop.
+  const actions: Machine['actions'] = st.running && !st.elsewhere ? ['stop'] : [];
+  return { ...base, actions, status: 'ok', detail: `${what}${creditLine}${capLine}`, nomac: { ...nomac, running: st.running, ...(st.elsewhere ? { elsewhere: true } : {}) } };
+}
+
+export type NomacStopOutcome = { stopped: true; wasRunning: boolean } | { stopped: false; reason: string };
+
+/** `POST /api/machines/nomac/stop`: `nomac stop` for the Mac this server started. Refuses a Mac another folder started. */
+export async function stopNomac(run: NomacRunner = realNomac): Promise<NomacStopOutcome> {
+  let st: ReturnType<typeof parseStatus> = null;
+  try {
+    const r = await run(['status', '--json']);
+    st = r.code === 0 ? parseStatus(r.stdout) : null;
+  } catch (err) {
+    return { stopped: false, reason: isMissing(err) ? 'The nomac CLI is not installed on this server.' : "Couldn't run the nomac CLI." };
+  }
+  if (!st) return { stopped: false, reason: "Couldn't read whether a Mac is running." };
+  if (!st.running) return { stopped: true, wasRunning: false };
+  if (st.elsewhere) return { stopped: false, reason: "That Mac was started from another folder, so Shephrd won't stop it. Stop it from there." };
+  try {
+    const r = await run(['stop']);
+    return r.code === 0 ? { stopped: true, wasRunning: true } : { stopped: false, reason: redact(`nomac stop failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 200)}`) };
+  } catch {
+    return { stopped: false, reason: "Couldn't run the nomac CLI." };
+  }
 }

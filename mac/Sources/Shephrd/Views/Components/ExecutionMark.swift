@@ -25,15 +25,45 @@ struct ExecutionMark: View {
 struct ExecutionChip: View {
     var execution: ExecutionInfo?
     var font: Font = .system(size: 12)
+    @State private var showWhy = false
 
     var body: some View {
         if let e = execution {
-            Text(e.summary)
-                .font(font)
-                .lineLimit(1).fixedSize()
-                .help(e.detail)
-                .accessibilityElement()
-                .accessibilityLabel(e.detail)
+            let label = Text(e.summary).font(font)
+            if e.whyLine != nil {
+                // Click for the reason popover; hover still shows the full detail.
+                Button { showWhy.toggle() } label: { label.underline(pattern: .dot).lineLimit(1).fixedSize() }
+                    .buttonStyle(.plain)
+                    .help(e.detail)
+                    .popover(isPresented: $showWhy) { ExecutionReasonView(execution: e) }
+                    .accessibilityLabel(e.detail)
+            } else {
+                label.lineLimit(1).fixedSize().help(e.detail).accessibilityElement().accessibilityLabel(e.detail)
+            }
         }
+    }
+}
+
+/// The popover behind the chip: where it runs, why, and who chose it. Pure SwiftUI (the iPhone compiles it too).
+struct ExecutionReasonView: View {
+    var execution: ExecutionInfo
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(execution.summary).font(.system(size: 13, weight: .semibold))
+            if let reason = execution.reason, !reason.isEmpty {
+                (Text("Why: ").foregroundColor(.secondary) + Text(reason))
+            }
+            if let by = execution.chosenByLabel {
+                (Text("Chosen by: ").foregroundColor(.secondary) + Text(by))
+            }
+            if let local = execution.localReason {
+                (Text("Workers local because: ").foregroundColor(.secondary) + Text(local))
+            }
+        }
+        .font(.system(size: 12))
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 300, alignment: .leading)
+        .padding(12)
     }
 }

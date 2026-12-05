@@ -22,6 +22,19 @@ extension AppStore {
         }
     }
 
+    /// "Run new Sessions": pin the Workspace's runner (`PUT /workspaces/:id/runner-default`); `state` carries it back.
+    func setRunnerDefault(_ ws: Workspace, _ runner: String) {
+        if demo { toast = "\(ws.displayName): new Sessions run \(RunnerDefaultPicker.label(runner)) (demo)"; return }
+        Task {
+            do {
+                try await api.raw("PUT", "workspaces/\(ws.id)/runner-default", body: ["runner": runner])
+                toast = "\(ws.displayName): new Sessions run \(RunnerDefaultPicker.label(runner))"
+            } catch {
+                toast = "Couldn't set where Sessions run: \(error.localizedDescription)"
+            }
+        }
+    }
+
     /// "Refetch logo": the server runs the Workspace's logo run again; the result arrives with the next `state`.
     func refetchLogo(_ ws: Workspace) {
         if demo { toast = "Looking for \(ws.displayName)'s logo (demo)"; return }

@@ -436,10 +436,20 @@ export interface SessionInfo {
   outcome?: SessionOutcome | null;
   /** Set when the Session runs in a cloud box instead of a local worktree (☁︎ in the app). Absent for local Sessions. */
   cloud?: CloudSessionInfo;
+  /** Why it runs where it does (`shephrd_runner_reason` stamp) and who decided (`shephrd_runner_by`); absent on Sessions from before M7. */
+  runnerReason?: string | null;
+  runnerBy?: RunnerChosenBy | null;
 }
 
 /** Where a Session runs: `local` (a git worktree on this Mac, the default) or `cloud` (its own sandbox box). */
 export type SessionRunner = 'local' | 'cloud';
+
+/** A Workspace's pinned runner for new Sessions: `auto` keeps the default rules (Instabox on → a box when it can). */
+export type RunnerPin = 'auto' | 'local' | 'cloud';
+
+/** Who decided where a Session or Worker runs: the Workspace agent (with a reason), the Workspace's pin, a server safe fallback, or the global Instabox default. */
+/** `user`: the user moved a queued local launch to a box (the local-agent limit's queue). */
+export type RunnerChosenBy = 'workspace-agent' | 'workspace-default' | 'server-fallback' | 'global-default' | 'user';
 
 /**
  * Where a Session/Project and its Workers run (`Orchestrator.execution`): the indicator in the Session tab. Built from
@@ -454,6 +464,10 @@ export interface ExecutionInfo {
   workers: { cloud: number; local: number; boxes: string[] };
   /** Why something runs locally when Instabox is the default (the first Worker's fallback note), else null. */
   localReason: string | null;
+  /** Why the Session itself runs where it does, one line (e.g. "needs this machine: uses the Simulator"); null/absent on older Sessions. */
+  reason?: string | null;
+  /** Who chose it; null/absent on older Sessions. */
+  chosenBy?: RunnerChosenBy | null;
   /** NoMac (cloud Macs for Swift builds): null when it isn't set up on this server. */
   nomac: NomacInfo | null;
 }

@@ -7,6 +7,8 @@ import UIKit
 /// accessibility text sizes the header goes compact (no mark, capped at `accessibility1`) and the pinned bar is capped
 /// too, so at the largest text the pairing link field still starts on the first screen and the scroll indicator flashes
 /// to say there is more. The fingerprint (only for an https address typed by hand) sits under Advanced.
+/// Re-pairing (`MobileStore.repairingId`, from the connection error or ⋯ → Servers) names the server it replaces and
+/// swaps the new pairing into that entry; a code for another server replaces nothing and offers to add it instead.
 struct PairView: View {
     @Environment(MobileStore.self) private var store
     @State private var linkText = ""
@@ -34,8 +36,13 @@ struct PairView: View {
                             if !typeSize.isAccessibilitySize {
                                 AppMarkTile(size: 84).padding(.bottom, 12)
                             }
-                            Text(store.connection == nil ? "Pair with Shephrd" : "Pair another server").font(.title.weight(.bold)).foregroundStyle(Theme.text)
+                            Text(title).font(.title.weight(.bold)).foregroundStyle(Theme.text)
                                 .multilineTextAlignment(.center)
+                            if let target = repairTarget {
+                                Text("Replaces \(target.displayName)'s address, certificate and token with a new code from it. Its projects and this phone's settings stay.")
+                                    .font(.callout).foregroundStyle(Theme.text2)
+                                    .multilineTextAlignment(.center)
+                            }
                             if store.pendingLink == nil {
                                 PairSteps().padding(.top, 4)
                             } else {
@@ -126,6 +133,11 @@ struct PairView: View {
                     } footer: {
                         VStack(alignment: .leading, spacing: 8) {
                             if let failure { Text(failure).foregroundStyle(Theme.destructive) }
+                            // The re-pair's code was for another server: keep it as one of its own, or try another code.
+                            if let other = store.otherServer {
+                                Button("Add \(other.displayName) as another server") { store.adoptOtherServer() }
+                                    .font(.callout.weight(.semibold)).tint(Theme.accent)
+                            }
                             // A Mac (full-access) link pasted here: say why Pair stays off.
                             if failure == nil, let refusal = pastedRefusal { Text(refusal).foregroundStyle(Theme.destructive) }
                             Text("The connection is pinned to the server's certificate. The phone reads your Workspaces and messages the Workspace agent; closing and spawning stay in the Mac app, and merging a PR always asks you to confirm.")
@@ -181,8 +193,8 @@ struct PairView: View {
                                 .font(.callout.weight(.medium)).tint(Theme.accent)
                                 .frame(minHeight: 44)
                         } else if store.addingServer {
-                            // Pairing another server from the Servers menu: back to the active one.
-                            Button("Cancel") { store.addingServer = false }
+                            // Pairing another server (or re-pairing one) from the Servers menu: back to the active one.
+                            Button("Cancel") { store.cancelRepair() }
                                 .font(.callout.weight(.medium)).tint(Theme.accent)
                                 .frame(minHeight: 44)
                         }
@@ -194,6 +206,16 @@ struct PairView: View {
                 }
             }
         }
+    }
+
+    /// The server being re-paired, if this is a re-pair.
+    private var repairTarget: Connection? {
+        store.repairingId.flatMap { id in store.servers.connections.first { $0.id == id } }
+    }
+
+    private var title: String {
+        if let target = repairTarget { return "Re-pair \(target.displayName)" }
+        return store.connection == nil ? "Pair with Shephrd" : "Pair another server"
     }
 
     private var resolvedLink: PairLink? {
@@ -249,7 +271,11 @@ struct PairView: View {
         busy = true
         failure = nil
         do {
-            try await store.pair(link, deviceName: deviceName)
+            if store.repairingId != nil {
+                try await store.repair(link, deviceName: deviceName)
+            } else {
+                try await store.pair(link, deviceName: deviceName)
+            }
         } catch {
             failure = error.localizedDescription
         }

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
-import type { SessionRunner, SpawnWorkerResult, TabAgentKind, Workspace } from '@shephrd/shared';
+import type { RunnerChosenBy, SessionRunner, SpawnWorkerResult, TabAgentKind, Workspace } from '@shephrd/shared';
 import { deliverWhenReady, getSnapshot, stampPane } from '../herdr/client.ts';
 import { type CloudSpawned, type CloudWorkerInput, FLEET_PARENT_TOKEN, FLEET_ROLE_TOKEN, cloud, cloudWorkerFooter, startCloudWorker } from '../cloud/session.ts';
 import { originDefault, originRepo } from '../cloud/repo.ts';
@@ -9,7 +9,7 @@ import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { CloudError } from '../cloud/lifecycle.ts';
 import { nomacFooter, nomacSecret, nomacSignedIn, syncNomacSecret } from '../cloud/nomac.ts';
 import { chooseWorkerRunner, isAppleWork } from '../cloud/worker-runner.ts';
-import { RUNNER_NOTE_TOKEN } from '../herdr/model.ts';
+import { RUNNER_BY_TOKEN, RUNNER_NOTE_TOKEN } from '../herdr/model.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { startWhenShellReady } from '../workspace-agent/sessions.ts';
 import { createWorkerWorktree } from './worker-worktree.ts';
@@ -90,7 +90,7 @@ const slug = (s: string) =>
 
 export interface WorkerDeps {
   cloud(input: CloudWorkerInput): Promise<CloudSpawned>;
-  local(input: { ws: Workspace; parentPaneId: string; parentName: string; title: string; branch: string; base: string; brief: string; note?: string | null }): Promise<{ workerId: string; paneId: string; tabId: string }>;
+  local(input: { ws: Workspace; parentPaneId: string; parentName: string; title: string; branch: string; base: string; brief: string; note?: string | null; chosenBy?: RunnerChosenBy }): Promise<{ workerId: string; paneId: string; tabId: string }>;
   repo(root: string): Promise<string | null>;
   defaultBase(root: string): Promise<string>;
   /** Whether `origin` has this branch (a box can only cut from what is pushed). */
@@ -133,6 +133,7 @@ export async function spawnWorker(c: Caller, args: WorkerArgs, deps: WorkerDeps 
   const place = await placeWorker(c, args, deps);
   const apple = isAppleWork(args.title, args.brief);
   let note = place.note;
+  let chosenBy = place.chosenBy;
   if (place.runner === 'cloud') {
     const repo = (await deps.repo(ws.root))!;
     const pushed = parentBranch ? await deps.onOrigin(ws.root, parentBranch) : false;
@@ -140,7 +141,7 @@ export async function spawnWorker(c: Caller, args: WorkerArgs, deps: WorkerDeps 
     const workerId = `wk_${tag}`;
     const nomac = apple && (await deps.nomacInBoxes());  // the box gets NoMac either way (lifecycle.ts); this only adds the brief
     try {
-      const out = await deps.cloud({ ws, parentPaneId: c.paneId, workerId, title: args.title, branch, base, repo, brief: `${args.brief}${cloudWorkerFooter(parentName, base)}${nomac ? nomacFooter('box') : ''}` });
+      const out = await deps.cloud({ ws, parentPaneId: c.paneId, workerId, title: args.title, branch, base, repo, chosenBy, brief: `${args.brief}${cloudWorkerFooter(parentName, base)}${nomac ? nomacFooter('box') : ''}` });
       // A local Project's unpushed branch can't be cut from in a box: say so, the Worker starts from the default branch.
       const unpushed = !args.base && parentBranch && !pushed && !c.orchestrator.session?.cloud ? `Your branch ${parentBranch} isn't on origin, so this Worker was cut from ${base}; push it and pass base to build on it.` : null;
       return { workerId, paneId: out.paneId, tabId: out.tabId, parentPaneId: c.paneId, branch, base, runner: 'cloud', box: out.box, warning: [out.warning, unpushed].filter(Boolean).join(' ') || null };
@@ -148,12 +149,13 @@ export async function spawnWorker(c: Caller, args: WorkerArgs, deps: WorkerDeps 
       // Asked for a box explicitly: say what failed. Otherwise this machine takes it, and the Session tab shows why.
       if (args.runner === 'cloud' || !(err instanceof CloudError)) throw err;
       note = `Instabox couldn't start a box (${err.message}); running on this machine`;
+      chosenBy = 'server-fallback';
     }
   }
 
   const base = args.base ?? parentBranch ?? (await deps.currentBranch(c.orchestrator.session?.path || ws.root)) ?? (await deps.defaultBase(ws.root));
   const brief = `${args.brief}${localWorkerFooter(parentName, base)}${apple ? nomacFooter('local') : ''}`;
-  const out = await deps.local({ ws, parentPaneId: c.paneId, parentName, title: args.title, branch, base, brief, note });
+  const out = await deps.local({ ws, parentPaneId: c.paneId, parentName, title: args.title, branch, base, brief, note, chosenBy });
   return { ...out, parentPaneId: c.paneId, branch, base, runner: 'local', ...(note ? { note } : {}) };
 }
 
@@ -176,7 +178,7 @@ async function spawnLocalWorker(input: Parameters<WorkerDeps['local']>[0]): Prom
   let launch: string[] | null = null;
   const kind = readHarnessSettings().worker;
   try {
-    await stampPane(wt.paneId, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task', ...(input.note ? { [RUNNER_NOTE_TOKEN]: input.note.slice(0, 300) } : {}) });
+    await stampPane(wt.paneId, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task', ...(input.note ? { [RUNNER_NOTE_TOKEN]: input.note.slice(0, 300) } : {}), ...(input.chosenBy ? { [RUNNER_BY_TOKEN]: input.chosenBy } : {}) });
     try {
       launch = firstMessageArgs(kind, writePromptFile(`worker-${wt.workerId.replace(/:/g, '-')}`, input.brief));
     } catch {

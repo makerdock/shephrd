@@ -249,3 +249,11 @@ test('dirty and unpushed: an edit that kept the size, in the same second as the 
   assert.deepEqual(await archivedItems('wRacy'), archived0);
   assert.equal((await relay.receipt(e, done)).json.state, 'moved');
 });
+
+test('the receipt names the destination server, which is where the phones re-pair', async () => {
+  // The Mac's "Re-pair phones on <target>" asks that server (not the source) for a phone pairing: its id is the receipt's.
+  await smallProject(src, { repo: 'phones', ws: 'wPhones', uploads: [] });
+  const { job } = await upToReceipt('wPhones');
+  assert.equal(job.receipt!.destination.serverId, 'dst-server-id');
+  assert.notEqual(job.receipt!.destination.serverId, 'src-server-id');
+});

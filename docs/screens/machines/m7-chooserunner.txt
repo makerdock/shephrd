@@ -1,0 +1,7 @@
+agent: local + reason          -> local by workspace-agent   needs this machine: uses the Simulator
+pin: local                     -> local by workspace-default this Workspace runs new Sessions on this machine
+pin: cloud                     -> cloud by workspace-default this Workspace runs new Sessions on Instabox
+pin: cloud, no GitHub origin   -> local by server-fallback   the Workspace has no GitHub origin for a box to clone
+auto, Instabox on              -> cloud by global-default    Instabox is the default
+auto, Instabox off             -> local by global-default    Instabox is off, so Sessions run on this machine
+auto, codex harness            -> local by server-fallback   a box runs Claude Code only, and codex was asked for
