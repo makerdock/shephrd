@@ -69,6 +69,37 @@ struct ConnectionList: Codable, Equatable, Sendable {
         return c.id
     }
 
+    /// Re-pairs `id` in place (the error's or the Servers menu's "Re-pair"): `fresh` (the same server's new pairing)
+    /// takes its slot, so the order and the active server stay; where it is, the pinned certificate, the token, the
+    /// device and the expiry come from the new pairing, and a server identity or link name it lacks is kept. Returns the
+    /// connection's id afterwards (it may move from the address to the server's id), nil when `id` isn't paired.
+    @discardableResult
+    mutating func replace(_ id: String, with fresh: Connection) -> String? {
+        guard let i = connections.firstIndex(where: { $0.id == id }) else { return nil }
+        var c = fresh
+        c.server = fresh.server ?? connections[i].server
+        c.name = fresh.name ?? connections[i].name
+        return put(c, at: i)
+    }
+
+    /// "Edit address": the same pairing (certificate, token) at another address, for a server that moved (a new IP).
+    @discardableResult
+    mutating func setAddress(_ url: URL, for id: String) -> String? {
+        guard let i = connections.firstIndex(where: { $0.id == id }) else { return nil }
+        var c = connections[i]
+        c.url = url
+        return put(c, at: i)
+    }
+
+    /// Writes `c` at `i`, drops any other entry for the same server, and keeps the active one active.
+    private mutating func put(_ c: Connection, at i: Int) -> String {
+        let wasActive = activeId == connections[i].id || active?.id == connections[i].id
+        connections[i] = c
+        connections = connections.enumerated().filter { $0.offset == i || $0.element.id != c.id }.map(\.element)
+        if wasActive { activeId = c.id }
+        return c.id
+    }
+
     /// The list for an install that only had the single pairing (before several servers): that one, active.
     static func migrating(_ legacy: Connection?) -> ConnectionList {
         guard let legacy else { return ConnectionList() }

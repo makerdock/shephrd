@@ -21,7 +21,10 @@ struct LanDevice: Codable, Hashable, Identifiable, Sendable {
     var revokedAt: Double?
     /// `LanScope.phone` or `LanScope.full`; nil from a server older than device scopes.
     var scope: String?
+    /// Set (epoch ms) when the server's address or certificate changed after this phone paired: it has to pair again.
+    var needsRepairAt: Double?
 
+    var needsRepair: Bool { needsRepairAt != nil }
     var isFullScope: Bool { scope == LanScope.full }
 
     func isActive(now: Date = Date()) -> Bool {
@@ -104,6 +107,10 @@ struct ServerInfo: Codable, Hashable, Sendable {
     var herdrVersion: String?
     /// nil on a server from before API levels.
     var api: ApiCompat?
+    /// Hash of the host's machine id; nil on an older server.
+    var hostId: String?
+    /// Set when another Shephrd server runs on the same host; a warning, never a refusal.
+    var hostWarning: String?
 }
 
 /// What a server works with (packages/shared/src/server.ts); the app's side is `AppCompat`.

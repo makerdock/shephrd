@@ -1,0 +1,21 @@
+$ curl -s -i http://127.0.0.1:4871/api/machines        # test server on port 4871 (never 4848)
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{
+  "serverId": "0f3c2a4e-1b7d-4e8a-9c6f-2d5b8a1e7c30",
+  "serverName": "m2-test-server",
+  "generatedAt": 1796485810132,
+  "machines": [
+    {"id": "0f3c2a4e-1b7d-4e8a-9c6f-2d5b8a1e7c30", "kind": "server", "name": "m2-test-server", "status": "ok", "detail": "load 1.6×/core · 1.8 GB free", "sessions": ["w1:t4"], "actions": [], "server": {"herdrConnected": true, "load": {"level": "ok", "perCore": 1.55, "cores": 4, "manualPause": false}, "disk": {"freeBytes": 1943470080, "totalBytes": 4058238976}, "memory": null}},
+    {"id": "device:878e5494ec693f27", "kind": "device", "name": "iPhone 16", "status": "ok", "detail": "phone · seen just now · expires in 30 days", "sessions": [], "actions": ["revoke"], "device": {"scope": "phone", "lastSeenAt": 1796485807896, "expiresAt": 1799077807896}},
+    {"id": "device:859355ea888ebb63", "kind": "device", "name": "MacBook Air", "status": "ok", "detail": "Mac · never connected · expires in 14 days", "sessions": [], "actions": ["revoke"], "device": {"scope": "full", "lastSeenAt": null, "expiresAt": 1797695407896}},
+    {"id": "device:bae0bfbe02d048be", "kind": "device", "name": "Old iPhone", "status": "needs-repair", "detail": "phone · pairing expired 1 day ago: pair it again", "sessions": [], "actions": [], "device": {"scope": "phone", "lastSeenAt": null, "expiresAt": 1796399407895}},
+    {"id": "box:ibx_7f2a", "kind": "box", "name": "shephrd-share-links", "status": "ok", "detail": "running · 1 Session", "sessions": ["w1:t7"], "actions": [], "box": {"state": "running", "ownerSessionId": "w1:t7", "orphan": false, "worker": false}},
+    {"id": "box:ibx_91c0", "kind": "box", "name": "shephrd-fix-login", "status": "paused", "detail": "paused · orphan: no Session owns it", "sessions": [], "actions": [], "box": {"state": "paused", "ownerSessionId": null, "orphan": true, "worker": false}},
+    {"id": "box:ibx_33de", "kind": "box", "name": "shephrd-w-ab12", "status": "ok", "detail": "running · a Session's Worker", "sessions": [], "actions": [], "box": {"state": "running", "ownerSessionId": null, "orphan": false, "worker": true}},
+    {"id": "nomac", "kind": "nomac", "name": "NoMac", "sessions": [], "actions": [], "status": "ok", "detail": "A Mac is running (started from another folder) · $8.08 credit left", "nomac": {"running": true, "creditUsd": 8.08}},
+  ],
+  "spend": {"capUsd": 5, "instaboxAccountTodayUsd": 1.37},
+  "notes": []
+}

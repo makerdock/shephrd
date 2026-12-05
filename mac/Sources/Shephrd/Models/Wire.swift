@@ -218,6 +218,8 @@ struct SpawnedAgent: Codable, Hashable, Identifiable, Sendable {
     var box: String?
     /// Why it runs locally although Instabox is the default (`shephrd_runner_note`).
     var note: String?
+    /// Who chose its runner (`shephrd_runner_by`); nil on Workers from before M7.
+    var chosenBy: String?
     var id: String { paneId }
     var harnessId: String { Harness.id(harness, kind: kind) }
 }
@@ -231,6 +233,10 @@ struct ExecutionInfo: Codable, Hashable, Sendable {
     var workers: ExecutionWorkers?
     var localReason: String?
     var nomac: NomacInfo?
+    /// Why the Session runs where it does, one line, and who chose it (`workspace-agent`, `workspace-default`,
+    /// `server-fallback`, `global-default`). Absent on older Sessions and servers.
+    var reason: String?
+    var chosenBy: String?
 
     var sessionIsCloud: Bool { runner == "cloud" }
     var cloudWorkers: Int { workers?.cloud ?? 0 }
@@ -255,9 +261,28 @@ struct ExecutionInfo: Codable, Hashable, Sendable {
         return parts.joined(separator: " · ")
     }
 
+    /// Who chose the runner, in words.
+    var chosenByLabel: String? {
+        switch chosenBy ?? "" {
+        case "workspace-agent": return "Workspace agent"
+        case "workspace-default": return "Workspace setting"
+        case "server-fallback": return "Shephrd (fallback)"
+        case "global-default": return "Instabox default"
+        case "user": return "You"
+        default: return nil
+        }
+    }
+
+    /// "Why: needs this machine: uses the Simulator · Chosen by: Workspace agent"; nil without a reason.
+    var whyLine: String? {
+        guard let reason, !reason.isEmpty else { return nil }
+        return "Why: \(reason)" + (chosenByLabel.map { " · Chosen by: \($0)" } ?? "")
+    }
+
     /// The tooltip and accessibility label: the ids, and the reason for any local fallback.
     var detail: String {
         var lines = [sessionIsCloud ? "Session runs in Instabox box \(box ?? "?")" : "Session runs on this machine"]
+        if let why = whyLine { lines.append(why) }
         if let boxes = workers?.boxes, !boxes.isEmpty { lines.append("Workers in Instabox boxes: \(boxes.joined(separator: ", "))") }
         if localWorkers > 0 { lines.append("\(localWorkers) Worker\(localWorkers == 1 ? "" : "s") run on this machine") }
         if let why = localReason { lines.append("Local because: \(why)") }
@@ -389,6 +414,8 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     var profile: WorkspaceProfile?
     /// The project's logo, found once by the server's logo run (absent on older servers and for Workspaces with no repo).
     var logo: WorkspaceLogo?
+    /// Where new Sessions run: `auto` (when absent), `local` or `cloud`. Set from the sidebar menu.
+    var runnerDefault: String?
 
     var displayName: String { profile?.name ?? name }
     /// The repo's folder name ("capacitr-app"), else the herdr label: what the monogram is made from.
@@ -1217,6 +1244,9 @@ struct SessionInfo: Codable, Hashable, Sendable {
     var outcome: SessionOutcome?
     /// Set when the Session runs in a cloud box (☁︎) instead of a local worktree.
     var cloud: CloudSessionInfo?
+    /// Why it runs where it does and who chose it (`shephrd_runner_reason` / `shephrd_runner_by`); nil on older Sessions.
+    var runnerReason: String?
+    var runnerBy: String?
 }
 
 /// A cloud Session's box (`SessionInfo.cloud`): the tab's pane runs `instabox ssh <box> -- tmux attach`.

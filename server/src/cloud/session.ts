@@ -20,10 +20,10 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AgentStatus, CloudLink, Orchestrator, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
+import type { AgentStatus, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
-import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, PROMPT_TOKEN, REQUEST_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
+import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, PROMPT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
 import { type Loopback, httpLoopback } from './calls.ts';
@@ -113,6 +113,9 @@ export interface CloudSpawnInput {
   repo: string;
   requestId: string;
   brief: string;
+  /** Why it runs in a box and who chose it (`shephrd_runner_reason` / `shephrd_runner_by`). */
+  runnerReason?: string;
+  runnerBy?: RunnerChosenBy;
 }
 
 export interface CloudSpawned {
@@ -207,6 +210,8 @@ export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = clou
       [KIND_TOKEN]: input.kind,
       [OUTCOME_TOKEN]: input.outcome ?? 'pr',
       [BRANCH_TOKEN]: input.branch,
+      ...(input.runnerReason ? { [RUNNER_REASON_TOKEN]: input.runnerReason.slice(0, 300) } : {}),
+      ...(input.runnerBy ? { [RUNNER_BY_TOKEN]: input.runnerBy } : {}),
     },
     'the cloud Session',
   );
@@ -231,6 +236,8 @@ export interface CloudWorkerInput {
   base: string;
   repo: string;
   brief: string;
+  /** Who chose the box (`shephrd_runner_by`). */
+  chosenBy?: RunnerChosenBy;
 }
 
 /**
@@ -249,7 +256,7 @@ export async function startCloudWorker(input: CloudWorkerInput, rt: CloudRuntime
     // #191 adds `context` to the prework input: a Worker's is {level: 'worker', parent: input.parentPaneId, …}.
     context: { level: 'worker', workspace: input.ws.name, parent: input.parentPaneId, skill: 'shephrd-project' },
   });
-  const tab = await openMirror(rt, herdr, box.id, input.ws, input.title, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task', [BRANCH_TOKEN]: input.branch }, 'the cloud Worker');
+  const tab = await openMirror(rt, herdr, box.id, input.ws, input.title, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task', [BRANCH_TOKEN]: input.branch, ...(input.chosenBy ? { [RUNNER_BY_TOKEN]: input.chosenBy } : {}) }, 'the cloud Worker');
   return { tabId: tab.tabId, paneId: tab.paneId, box: box.id, warning };
 }
 
