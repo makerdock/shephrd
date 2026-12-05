@@ -48,6 +48,7 @@ import { StatusChecks, type CheckSource } from './triage/status-check.ts';
 import { closeCheck } from './tabs/close-check.ts';
 import { WorkspaceProfiler, profilable } from './workspaces/profile.ts';
 import { LogoFetcher } from './workspaces/logos.ts';
+import { readRunnerPin } from './workspaces/runner-pin.ts';
 import { RootError, checkRoot, knownRoots } from './workspaces/open.ts';
 import { db } from './store/db.ts';
 import { typedByUser } from './transcripts/notice.ts';
@@ -367,6 +368,7 @@ export class Fleet extends EventEmitter implements CheckSource {
     if (this.workspaceAgentState) for (const ws of workspaces) ws.workspaceAgent = this.workspaceAgentState(ws.id);
     if (this.closedSessions) for (const ws of workspaces) ws.closedSessions = this.closedSessions(ws.id);
     if (this.scheduled) for (const ws of workspaces) ws.scheduled = this.scheduled(ws.id);
+    for (const ws of workspaces) ws.runnerDefault = readRunnerPin(ws.root);
     // A hook-captured prompt is waiting on its Lead or a Worker: it needs you, even while herdr still says working.
     if (this.pendingPrompt) {
       for (const ws of workspaces) {
@@ -565,6 +567,17 @@ export class Fleet extends EventEmitter implements CheckSource {
       this.publishState();
     }
     return ok;
+  }
+
+  workspaceRoot(id: string): string | null {
+    return this.workspace(id)?.root ?? null;
+  }
+
+  runnerPinChanged(id: string) {
+    const ws = this.workspace(id);
+    if (!ws) return;
+    ws.runnerDefault = readRunnerPin(ws.root);
+    this.publishState();
   }
 
   private workspace(id: string): Workspace | null {

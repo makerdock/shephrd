@@ -49,6 +49,13 @@ describe('orchestrator tools, harness-neutral surface', () => {
     assert.equal(parsed.value.outcome, 'pr', 'the outcome default is filled');
   });
 
+  it('spawn_session takes runnerReason beside runner', () => {
+    const spawn = defs.find((t) => t.name === 'spawn_session')!;
+    const parsed = parseToolArgs(spawn.schema, { title: 'T', kind: 'feature', prompt: 'p', request: 'r', runner: 'local', runnerReason: 'needs this machine: uses the Simulator' });
+    assert.ok(parsed.ok);
+    assert.equal(parsed.value.runnerReason, 'needs this machine: uses the Simulator');
+  });
+
   it('parseToolArgs treats {} as the arguments of a schema-less tool', () => {
     const list = defs.find((t) => t.name === 'list_sessions')!;
     const parsed = parseToolArgs(list.schema, undefined);

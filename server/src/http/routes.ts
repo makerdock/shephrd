@@ -33,6 +33,7 @@ import { artifactRouter } from '../artifacts/routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
+import { runnerPinRouter } from '../workspaces/runner-pin-routes.ts';
 import { fleetHost, githubRouter } from '../github/routes.ts';
 import { mediaRouter } from '../media/media.ts';
 import { messageLead, sessionChatRouter } from './session-chat.ts';
@@ -134,6 +135,8 @@ export function apiRouter(fleet: Fleet) {
 
   // A Workspace's logo and "Refetch logo" (`workspaces/logo-routes.ts`).
   r.use(logoRouter(fleet));
+  // Where a Workspace's new Sessions run: auto / this machine / Instabox (`workspaces/runner-pin-routes.ts`).
+  r.use(runnerPinRouter(fleet));
   // "Add a Workspace from GitHub": owners, repos, clone + open (`github/routes.ts`). Not on the phone's
   // allowlist; full-scope devices can use them.
   r.use(githubRouter(fleetHost(fleet)));
