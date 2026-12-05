@@ -2121,6 +2121,14 @@ Tools (`supervisor/tools-write.ts`): `create_workspace {root | fullName | repoUr
 `message_workspace_agent` reaches the Workspace agent as `[from the Supervisor] <text> (request <id>)` (`WorkspaceAgent.instruct`, a `later` system turn; chat chip `ChatNotice.kind: "supervisor"`). `POST /workspaces/:id/agent/messages` strips a leading `[from the Supervisor]` from the user's text, as does `WorkspaceAgent.send`, so only the tool produces it. When that turn ends the server forwards the agent's final text to the Supervisor as `[report] <Workspace> replied: … (request <id>)`. Correlation is one turn per input; on acpx, which batches inputs into one turn, it can be off by a turn.
 
 Live: SSE `supervisor` `{agent, state}` and `messages` for pane `agent:supervisor`. Not on the phone allowlist yet.
+## Prod watch
+
+Docs: `docs/adr/0007-prod-watch.md`, `docs/plans/prod-watch.md`. Wire types: `packages/shared/src/prodwatch.ts` (Swift mirror `mac/…/Models/ProdWatch.swift`). Other routes are documented here as their tickets land.
+
+| Method | Path | What |
+|---|---|---|
+| PUT | `/prodwatch/settings` `{mode?, caps?}` | A PATCH: `mode` (`off`, `detect-only`, `on`) and/or any of `caps` (`researchPerDay`, `cardsPerWorkspacePerDay`, `sourceCallsPerDay`: whole numbers ≥ 0). Mac only: not on the phone's allowlist (the phone gets 404), behind `http/guard.ts` unchanged. Answers the new `ProdWatchSettings`; 400 on anything else. Emits SSE `prodwatch`. |
+
 ## Where Sessions and Workers run (`Orchestrator.execution`)
 
 Every Orchestrator in `/state` carries `execution?: ExecutionInfo`, the Session tab's indicator (Mac tab strip and header chip, iPhone Session list), drawn beside the harness mark:
