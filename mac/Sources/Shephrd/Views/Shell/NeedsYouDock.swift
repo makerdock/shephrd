@@ -53,7 +53,9 @@ struct NeedsYouDock<Page: View, Panel: View>: View {
 
     var body: some View {
         let floats = NeedsYouDockLayout.floats(total: total)
-        HStack(spacing: 0) {
+        // Top-aligned: in a snapshot the panel drops its scroll view (`renderingSnapshot`) and can grow taller than the
+        // page; centred, it pushed the page down and its chat composer off the bottom of the render.
+        HStack(alignment: .top, spacing: 0) {
             page
                 .frame(width: NeedsYouDockLayout.pageWidth(total: total, collapsed: collapsed), alignment: .topLeading)
                 .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -151,6 +153,29 @@ struct WorkspaceNeedsYouPill: View {
 
     // The load guard's system cards (#181) count too: the bar shows them above this Workspace's.
     var body: some View { NeedsYouPill(count: store.attentionItems(workspaceId).count + store.systemCards.count) }
+}
+
+/// The Supervisor's own Needs-you cards (`ask_decision` from its chat, T9) as one group in the Overview's Needs-you bar:
+/// a "Supervisor" heading over one paged card, like a Workspace's. They belong to no Workspace. Nothing when none are open.
+struct SupervisorNeedsYouGroup: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let count = store.supervisorCards.count
+        if count > 0 {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.warning)
+                        .frame(width: 18, height: 18)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(Theme.warning.opacity(0.14)))
+                    Text("Supervisor").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                    Text("\(count) waiting").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                    Spacer(minLength: 0)
+                }
+                NeedsYouView(scope: Supervisor.id)
+            }
+        }
+    }
 }
 
 /// The load guard's system cards (#181: disk, simulators, an overloaded Mac) as one group in the floating Needs-you bar,

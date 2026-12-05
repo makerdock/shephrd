@@ -447,7 +447,7 @@ emits `meetings`; the app shows it as "Now" and offers to join (voice mode).
 | POST | `/alignments/:id/answer` `{questionId, answer}` | Records the answer and sends it to the agent. |
 | POST | `/alignments/:id/pause` / `/resume` / `/end` | Mic muted, resumed, "End and save" (the agent writes the answers where `outcome` says). |
 
-## Supervisor tools (used by the shephrd MCP server, `plugins/claude-code`)
+## Agent tools (used by the shephrd MCP server, `plugins/claude-code`)
 
 Under `/mcp`. The caller names itself with header `X-Shephrd-Pane: <its herdr pane id>` (from `$HERDR_PANE_ID`);
 the server derives its level and scope from the herdr snapshot. A Workspace agent can reach every Orchestrator and
@@ -1821,7 +1821,7 @@ SSE `capabilities` `{type: 'capabilities', agent: AgentCapabilities}` (`Capabili
 or skills changed. It replaces that agent's capabilities whole.
 
 **Agents can't change their own policy.** `PUT /api/workspaces/:id/capabilities` and the skills-link writes are **not**
-reachable through `/api/mcp` (the supervisor tools), so an agent can't grant itself an MCP server or a skill. On the LAN
+reachable through `/api/mcp` (the agent tools), so an agent can't grant itself an MCP server or a skill. On the LAN
 listener the policy PUT and the skills-link writes need a `full`-scope token (see "Device scopes"); a `phone` token never
 reaches them.
 
@@ -1936,6 +1936,9 @@ and reports `tls: false`.
 | GET | `/api/workspaces/:id/agent` | Workspace agent state + chat |
 | POST | `/api/workspaces/:id/agent/messages` `{text, attachments?}` | Message to the Workspace agent, with images uploaded first |
 | POST | `/api/workspaces/:id/uploads` | An image for that message: raw bytes, png/jpeg/heic/webp, 15 MB, 30 a minute per device, stored cleaned under the data dir ("Chat attachments"); or UTF-8 `text/plain` under the same limits, stored as it is. Write-only: images are read back through `/api/media`, text is not served at all. |
+| GET | `/api/supervisor` | The Supervisor's state + chat (Overview), as `GET /supervisor` |
+| POST | `/api/supervisor/messages` `{text, attachments?, clientId?}` | Message to the Supervisor, as `POST /supervisor/messages` |
+| POST | `/api/supervisor/uploads` | An image for that message, as `POST /supervisor/uploads` (same limits as the Workspace agent's: raw bytes, 15 MB, 30 a minute per device). Exactly these three Supervisor routes are phone-scope; `/supervisor/interrupt`, `/approval`, `/settings` and `/tools*` are 404 over Wi-Fi |
 | GET | `/api/orchestrators/:id/plan` | `ProjectPlan` |
 | GET | `/api/sessions/:id/chat` | A live Session's Lead chat (`SessionChat`), the iPhone's Session page |
 | POST | `/api/sessions/:id/messages` `{text, attachments?}` | Message to that Session's Lead agent (a Session or Project tab only, never the Workspace agent's tab, a Worker or a raw pane) |
@@ -2072,6 +2075,52 @@ Wi-Fi; on the `tls: false` fallback, anyone on the network can sniff the token, 
 The address is read when the listener starts, so after the Mac's IP changes, toggle phone access off and on (and pair
 again: the link holds the address). macOS asks once whether node may accept incoming connections (Application Firewall).
 
+## Supervisor (wire shapes)
+
+Types in `packages/shared/src/supervisor.ts`; the routes are below. All sit on the same localhost router as
+the Workspace agent's: loopback `Host`, `X-Shephrd: 1` on every write (no header → 403), own `Origin` only (`http/guard.ts`, unchanged).
+**Needs-you cards.** The Supervisor's `ask_decision` / `answer_question` (supervisor/tools-cards.ts) are cards in the
+pseudo-workspace `supervisor`: `GET /workspaces/supervisor/attention` (also on the LAN, the existing `:id` route) and SSE
+`attention` `{workspaceId: "supervisor", items}`. Its `snoozed`, `cleared` and `recovering` feeds answer for `supervisor` too
+(`/workspaces/supervisor/attention/snoozed` and so on, usually empty; workspace-agent/routes.ts `attentionFeedId`). The user's
+pick is an ordinary `POST /supervisor/messages` of `Re: <question> (approval ask:<id>) — <choice>`; the server resolves the card
+as it delivers the message to the Supervisor. No new route, no new LAN entry.
+
+`GET /supervisor` → `SupervisorResponse`: `{agent, paneId: "agent:supervisor", content, state, settings}`, the Workspace
+agent's `GET /workspaces/:id/agent` shape (`content` pages the same way) plus `SupervisorState` (`turnsToday`,
+`dayStartedAt`, `unanswered` per workspace id, `lastTurnAt`) and `SupervisorSettings` (`mode`: `on` | `read-only` | `off`;
+`caps`: `perTurn` 5, `perWorkspacePerHour` 6, `unansweredPerWorkspace` 1, `turnsPerDay` 60 by default). Live: SSE
+`supervisor` `{agent, state}` for status, and `messages` for pane `agent:supervisor` for the chat. `SUPERVISOR_ID`
+(`supervisor`) is the pseudo-workspace id its Needs-you cards group under. `PhoneSettings.supervisorWrites` (default
+true) mirrors `SupervisorSettings.phoneWrites`, which only the Mac sets (`PUT /supervisor/settings`). The caps are enforced server-side (`supervisor/limits.ts`): a tool over a cap refuses with the reason, audited as `refused`; `SupervisorState.unanswered` counts instructions still awaiting a reply. `ChatNotice.kind` gains `supervisor`.
+
+### Supervisor routes
+
+The Supervisor is headless (no herdr tab, no repo) and runs in `<dataDir>/supervisor` on the harness the orchestrator
+setting picks (Claude SDK, or acpx for Codex/Devin; a setting of eve runs it on Claude for now). Its state is in
+`supervisor_sessions` / `supervisor_kv`, never `workspace_agents`, so it is not in `GET /workspaces/known`, the Standups or
+a machine move. Every turn carries a `<shephrd-context>` block listing the ~12 most active Workspaces.
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/supervisor` | `SupervisorResponse` (above). `?limit=&before=` page `content` like `GET /workspaces/:id/agent`. |
+| POST | `/supervisor/messages` `{text, attachments?, clientId?}` | The body of `POST /workspaces/:id/agent/messages`, `attachments` from `/supervisor/uploads`; answers `{ok, agent}` (or `{ok, duplicate: true, agent}` on a retry). Starts the agent on first use and resumes its harness session after a restart. 400 without `text` or attachments; 409 when `mode` is `off` or `turnsPerDay` is reached (the message is not counted or sent). |
+| POST | `/supervisor/uploads` | Raw bytes with their `Content-Type` (image or `text/plain`), as `POST /workspaces/:id/uploads`: stored under `uploads/supervisor/`, answers `UploadedImage`. 415 / 413 / 429 as there. |
+| POST | `/supervisor/interrupt` | Interrupts the running turn. `{ok: true}`. |
+| POST | `/supervisor/approval` `{approvalId, key}` | Answers an approval the Supervisor asked (`agent.approval`), as `POST /workspaces/:id/agent/approval`. `{ok: true}`, 409 when no longer open. |
+| GET | `/supervisor/settings` | `SupervisorSettings`. |
+| PUT | `/supervisor/settings` `{mode?, caps?, phoneWrites?}` | A PATCH: `mode`, `phoneWrites` (boolean; default true: false makes a turn started from the phone read-only) and/or any of `caps` (whole numbers ≥ 0, ≤ 100000). Mac only: not on the phone's allowlist; the phone reads `phoneWrites` as `PhoneSettings.supervisorWrites`. Answers the new `SupervisorSettings`; 400 on anything else. `off` stops the running agent. Emits SSE `supervisor`. |
+| GET | `/supervisor/tools` | The tool catalog (`{tools}`) for the acpx stdio bridge (`mcp-stdio.ts` with `SHEPHRD_TOOLS_PATH`). Not a client route. Read tools, write tools (below) and the Needs-you tools. |
+| POST | `/supervisor/tools/call` `{name, arguments}` | One tool call for that bridge: `{result}`. 404 for an unknown tool. Same exposure as `/workspaces/:id/agent/tools/call`: loopback and `X-Shephrd` only. |
+| GET | `/supervisor/audit` | The Supervisor's write audit, newest first (up to 100): `{id, at, who: "supervisor", what, target, outcome: ok\|refused\|error, detail}`. One row per write-tool call, including refusals (read-only, a declined clone, a failed path check). |
+
+#### Supervisor write tools and instruction channel
+
+Tools (`supervisor/tools-write.ts`): `create_workspace {root | fullName | repoUrl}` (an existing folder goes through the same `openWorkspaceRequest` / `checkRoot` as `POST /workspaces`; a GitHub repo clones into the code folder through the `POST /github/clone` job and opens; never creates a repo; a clone of a repo the user did not name in the turn waits for a yes/no approval card, answered at `POST /supervisor/approval`), `message_workspace_agent {id, text, requestId?}`, `recall`, `read_playbook` and `update_playbook` (global scope). Every write refuses in `read-only` mode and writes an audit row. `answer_question`, `ask_decision` and `add_reminder` are not in Supervisor scope: their Workspace-agent versions write cards, requests and reminders under a Workspace id.
+
+`message_workspace_agent` reaches the Workspace agent as `[from the Supervisor] <text> (request <id>)` (`WorkspaceAgent.instruct`, a `later` system turn; chat chip `ChatNotice.kind: "supervisor"`). `POST /workspaces/:id/agent/messages` strips a leading `[from the Supervisor]` from the user's text, as does `WorkspaceAgent.send`, so only the tool produces it. When that turn ends the server forwards the agent's final text to the Supervisor as `[report] <Workspace> replied: … (request <id>)`. Correlation is one turn per input; on acpx, which batches inputs into one turn, it can be off by a turn.
+
+Live: SSE `supervisor` `{agent, state}` and `messages` for pane `agent:supervisor`. Not on the phone allowlist yet.
 ## Where Sessions and Workers run (`Orchestrator.execution`)
 
 Every Orchestrator in `/state` carries `execution?: ExecutionInfo`, the Session tab's indicator (Mac tab strip and header chip, iPhone Session list), drawn beside the harness mark:

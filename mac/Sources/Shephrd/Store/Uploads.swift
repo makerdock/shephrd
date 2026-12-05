@@ -10,7 +10,7 @@ extension APIClient {
     /// `POST /api/workspaces/:id/uploads`: one image as raw bytes (`image/png`, `image/jpeg`, `image/heic`, `image/webp`),
     /// or a large paste as UTF-8 `text/plain` (PasteOffload.swift).
     func upload(workspaceId: String, data: Data, contentType: String) async throws -> UploadedImage {
-        var req = request("POST", "workspaces/\(workspaceId)/uploads", timeout: APIClient.slowTimeout)
+        var req = request("POST", workspaceId == Supervisor.id ? "supervisor/uploads" : "workspaces/\(workspaceId)/uploads", timeout: APIClient.slowTimeout)
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         if APIClient.readOnly { throw URLError(.cancelled) }
         let (body, response) = try await session.upload(for: req, from: data)

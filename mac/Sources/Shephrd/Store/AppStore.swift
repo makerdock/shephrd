@@ -187,6 +187,11 @@ final class AppStore {
     var skillsOverview: SkillsOverview?
     /// The Overview's Slack card (`GET /slack-summary`, then `slack-summary` events; `SlackSummaryStore.swift`).
     var slackSummary: SlackSummary?
+    /// The Overview's subtab (`OverviewPage`); the Supervisor opens first.
+    var overviewTab: OverviewTab = .supervisor
+    /// The Supervisor's turn counters and settings (`GET /supervisor`, the SSE `supervisor` event; `SupervisorStore.swift`).
+    var supervisorState: SupervisorState?
+    var supervisorSettings: SupervisorSettings = .defaults
     /// A `GET /slack-summary` or a Refresh is in flight.
     var loadingSlackSummary = false
     /// The main area shows the Overview page (the sidebar's first entry) instead of the selected Workspace.
@@ -383,6 +388,8 @@ final class AppStore {
             Task { await loadIdeas() }
             // And the idea cards (#90): they come as `attention` events for the "ideas" scope, only on a change.
             Task { await loadIdeaCards() }
+            // The Supervisor's Needs-you cards: the `attention` event for `supervisor` only fires on a change.
+            Task { await loadSupervisorCards() }
             // The load guard (`LoadStore.swift`): its reading and system cards, and this Mac's thermal state.
             Task { await loadSystemLoad() }
             // Chats with a message still waiting for its echo: a `messages` event sent while the stream was down is gone.
@@ -528,6 +535,9 @@ final class AppStore {
             agentCapabilities[caps.paneId] = caps
         case .load(let l):
             systemLoad = l
+        case .supervisor(let agent, let state):
+            // Its chat arrives as ordinary `messages` events for pane `agent:supervisor`.
+            applySupervisor(agent: agent, state: state)
         case .skills(let o):
             skillsOverview = o
         case .unknown:

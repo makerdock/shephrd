@@ -26,13 +26,15 @@ import { slackSummaryRouter } from '../slack/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
 import { RootError, openWorkspaceRequest } from '../workspaces/open.ts';
 import { startProject } from '../hierarchy/projects.ts';
-import { readHarnessSettings } from '../settings.ts';
+import { onHarnessSettingsChange, readHarnessSettings } from '../settings.ts';
 import { Interviews } from '../alignment/interview.ts';
 import { Scheduler } from '../calendar/scheduler.ts';
 import { shephrdRouter } from './shephrd-routes.ts';
 import { mcpRouter } from './mcp-routes.ts';
 import { artifactRouter } from '../artifacts/routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
+import { supervisorRouter } from '../supervisor/routes.ts';
+import { supervisorReplyReport } from '../supervisor/reply.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
 import { runnerPinRouter } from '../workspaces/runner-pin-routes.ts';
@@ -463,7 +465,14 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(systemRouter(loadGuard, localSlots, userLimit));
   // The Machines page (machines/): this server, paired devices, cloud boxes and NoMac in one read-only list.
   r.use(machinesRouter(fleet));
-  r.use(workspaceAgentRouter(fleet, prompts));
+  const workspaceAgents = workspaceAgentRouter(fleet, prompts);
+  r.use(workspaceAgents);
+  // The Supervisor (supervisor/): one headless agent above every Workspace agent; its own tables, never `workspace_agents`.
+  const supervisor = supervisorRouter(fleet, { agents: workspaceAgents.agents });
+  // A Workspace agent's reply to a Supervisor instruction goes back as `[report] <Workspace> replied: …` (workspace-agent/agent.ts `instruct`).
+  workspaceAgents.agents.onSupervisorReply = (reply) => supervisor.agent.replied(reply, supervisorReplyReport(fleet, reply));
+  onHarnessSettingsChange((next, previous) => { if (next.orchestrator !== previous.orchestrator) supervisor.agent.reconfigure(); });
+  r.use(supervisor);
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));
   r.use(artifactRouter(fleet));

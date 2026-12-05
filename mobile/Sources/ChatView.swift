@@ -55,7 +55,7 @@ struct ChatView: View {
     /// A large paste uploads to `/api/workspaces/:id/uploads` (the idea routes take images only), and only where the
     /// agent can read the file: a cloud Session's pane runs in a box, not on the Mac (the Mac's `PasteOffload.isCloud`).
     private var canOffloadPastes: Bool {
-        if ChatTarget.isIdeaKey(workspaceId) { return false }
+        if ChatTarget.isIdeaKey(workspaceId) || chat.isSupervisor { return false }
         if case .session(let tabId) = chat,
            let o = store.workspace(workspaceId)?.orchestrators.first(where: { $0.id == tabId }),
            o.session?.cloud != nil { return false }
@@ -70,6 +70,7 @@ struct ChatView: View {
         case .closed: return false
         // An idea's planning agent has no status on the wire (`Idea` carries only its pane).
         case .idea: return false
+        case .supervisor: return store.agents[Supervisor.id]?.status == .working
         }
     }
 
@@ -86,7 +87,7 @@ struct ChatView: View {
         switch chat {
         case .workspaceAgent(let ws): return MobileStore.workspaceAgentPane(ws)
         case .session(let tabId): return store.workspace(workspaceId)?.orchestrators.first { $0.id == tabId }?.leadPaneId
-        case .closed, .idea: return nil
+        case .closed, .idea, .supervisor: return nil
         }
     }
 
@@ -96,6 +97,7 @@ struct ChatView: View {
         case .session: return "No messages yet. Write to \(agentName) below."
         case .closed: return "No transcript was kept for this Session."
         case .idea: return "No messages yet. Write to \(agentName) below."
+        case .supervisor: return "No messages yet. Tell the Supervisor what you want done; it instructs the Workspace agents."
         }
     }
 

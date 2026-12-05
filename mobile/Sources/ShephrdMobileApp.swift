@@ -43,6 +43,9 @@ struct RootView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-ideaStepsFixture") {
             // `-ideaStepsFixture [page|older]`: the six-step idea checklist, or an older idea's four (IdeaStepsFixtures.swift).
             IdeaStepsFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-supervisorFixture") {
+            // `-supervisorFixture [-overviewSegment standup]`: the Overview's Supervisor | Standup segments on fixtures, no server (SupervisorFixtures.swift).
+            SupervisorFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-chatStreamFixture") {
             // `-chatStreamFixture -selectedWorkspace fx0`: a reply streaming into a fixture chat, then a reconnect (ChatStreamFixture.swift).
             ChatStreamFixtureScreen()

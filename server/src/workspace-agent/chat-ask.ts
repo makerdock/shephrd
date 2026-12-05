@@ -1,4 +1,5 @@
 import type { AttentionCleared, AttentionItem, CardDedupeResult, OpenCardSummary, RequestRecord, ServerEvent } from '@shephrd/shared';
+import { SUPERVISOR_ID } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { getRequest, listChatRequests, newRequest, remember, saveRequest } from './ledger.ts';
 import { answerRecord, cardId, collectRefs, decisionItem, decisionRecord, matchReply, pendingChat, readAnswer, readDecision, resolveDecision } from './chat-cards.ts';
@@ -156,6 +157,8 @@ export function openCardSummaries(fleet: Fleet, workspaceId: string): { cards: O
 }
 
 async function context(fleet: Fleet, workspaceId: string) {
+  // The Supervisor's cards belong to no Workspace: no root, no repo, no Sessions to link.
+  if (workspaceId === SUPERVISOR_ID) return { repo: null, sessions: [] as { id: string; name: string }[] };
   const ws = fleet.state.workspaces.find((w) => w.id === workspaceId);
   if (!ws) throw new Error(`Workspace ${workspaceId} is gone`);
   const repo = [...(await workspaceRepos(ws.root))][0] ?? null;

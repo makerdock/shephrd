@@ -238,6 +238,24 @@ final class LanClient: @unchecked Sendable {
         return try await send(MessageSendResult.self, "POST", "api/ideas/\(id)/messages", body: body).duplicate == true
     }
 
+    /// `GET /api/supervisor`: the Supervisor's agent, state and settings, and one page of its chat.
+    func supervisor(limit: Int, before: String?) async throws -> SupervisorResponse {
+        try await send(SupervisorResponse.self, "GET", "api/supervisor", query: Self.pageQuery(limit, before))
+    }
+
+    /// `POST /api/supervisor/messages`: a message to the Supervisor; `attachments` from `uploadSupervisorImage`.
+    /// `clientId`: the message's own id, the same on Retry; true when the Mac already had it (`duplicate`, not sent twice).
+    @discardableResult
+    func sendToSupervisor(text: String, attachments: [String] = [], clientId: String? = nil) async throws -> Bool {
+        let body = WorkspaceAgentMessageRequest(text: text, attachments: attachments.isEmpty ? nil : attachments, clientId: clientId)
+        return try await send(MessageSendResult.self, "POST", "api/supervisor/messages", body: body).duplicate == true
+    }
+
+    /// `POST /api/supervisor/uploads`: one image for the Supervisor chat, as `upload` (raw bytes, with progress).
+    func uploadSupervisorImage(data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedImage {
+        try await uploadImage(to: "api/supervisor/uploads", data: data, contentType: contentType, progress: progress)
+    }
+
     /// `GET /api/sessions/:id/chat`: a live Session's Lead chat, one page (`SessionChat`: its pane id, content, page).
     func sessionChat(_ tabId: String, limit: Int, before: String?) async throws -> SessionChat {
         try await send(SessionChat.self, "GET", "api/sessions/\(tabId)/chat", query: Self.pageQuery(limit, before))

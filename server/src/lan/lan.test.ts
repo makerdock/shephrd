@@ -174,6 +174,26 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/calls/c1/key'],
   ['GET', '/api/calls/c1/resume'],
   ['POST', '/api/calls/c1/resume/x'],
+  // (A trailing slash is the same route for every entry here, as Express serves it: not a neighbour.)
+  // The Supervisor: only GET /supervisor, POST /supervisor/messages and POST /supervisor/uploads. Every neighbour is 404.
+  ['POST', '/api/supervisor/interrupt'],
+  ['POST', '/api/supervisor/approval'],
+  ['GET', '/api/supervisor/settings'],
+  ['PUT', '/api/supervisor/settings'],
+  ['GET', '/api/supervisor/tools'],
+  ['POST', '/api/supervisor/tools'],
+  ['POST', '/api/supervisor/tools/call'],
+  ['POST', '/api/supervisor/messages/x'],
+  ['POST', '/api/supervisor/uploads/x'],
+  ['GET', '/api/supervisorx'],
+  ['GET', '/api/Supervisor'],
+  ['POST', '/api/supervisor'],
+  ['PUT', '/api/supervisor'],
+  ['DELETE', '/api/supervisor'],
+  ['GET', '/api/supervisor/messages'],
+  ['GET', '/api/supervisor/uploads'],
+  ['PUT', '/api/supervisor/messages'],
+  ['GET', '/api/supervisor/messages/../settings'],
   // Machines: read-only.
   ['POST', '/api/machines'],
   ['DELETE', '/api/machines'],
@@ -191,6 +211,9 @@ const ALLOWED: [string, string][] = [
   ['GET', '/api/workspaces/w1/agent'],
   ['POST', '/api/workspaces/w1/agent/messages'],
   ['POST', '/api/workspaces/w1/uploads'],
+  ['GET', '/api/supervisor'],
+  ['POST', '/api/supervisor/messages'],
+  ['POST', '/api/supervisor/uploads'],
   ['GET', '/api/orchestrators/t1/plan'],
   ['GET', '/api/sessions/t1/chat'],
   ['POST', '/api/sessions/t1/messages'],
@@ -294,7 +317,7 @@ describe('LAN listener', () => {
       const r = await request(port, method, path, { ...auth(token), ...(method === 'POST' ? { body: { text: 'hi' } } : {}) });
       assert.equal(r.status, 200, `${method} ${path}`);
     }
-    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'POST /api/workspaces/w1/uploads', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'POST /api/attention/merge', 'GET /api/attention/pr-status?id=pr%3Ahttps%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1', 'POST /api/attention/fix', 'POST /api/attention/pr-dismiss', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server', 'POST /api/calls', 'GET /api/calls/call_1a2b3c4d', 'POST /api/calls/call_1a2b3c4d/tool', 'POST /api/calls/call_1a2b3c4d/end', 'POST /api/calls/call_1a2b3c4d/resume', 'GET /api/machines']);
+    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'POST /api/workspaces/w1/uploads', 'GET /api/supervisor', 'POST /api/supervisor/messages', 'POST /api/supervisor/uploads', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'POST /api/attention/merge', 'GET /api/attention/pr-status?id=pr%3Ahttps%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1', 'POST /api/attention/fix', 'POST /api/attention/pr-dismiss', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server', 'POST /api/calls', 'GET /api/calls/call_1a2b3c4d', 'POST /api/calls/call_1a2b3c4d/tool', 'POST /api/calls/call_1a2b3c4d/end', 'POST /api/calls/call_1a2b3c4d/resume', 'GET /api/machines']);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
     assert.deepEqual(me.body, {
       deviceId,
@@ -356,8 +379,8 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/screen-prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/attention/fix', '/api/attention/pr-dismiss', '/api/attention/snooze', '/api/attention/unsnooze', '/api/slack-summary/refresh', '/api/slack-summary/items/:id/work', '/api/slack-summary/items/:id/dismiss', '/api/composio/connect', '/api/calls', '/api/calls/:id/tool', '/api/calls/:id/resume', '/api/calls/:id/end', '/api/lan/push', '/api/ideas', '/api/ideas/uploads', '/api/ideas/notes', '/api/ideas/:id/start', '/api/ideas/:id/agent', '/api/ideas/:id/messages', '/api/system/slots/cancel', '/api/system/slots/move-to-cloud', '/api/ideas/:id/answer', '/api/ideas/:id/pipeline', '/api/ideas/:id/rename', '/api/ideas/:id/suggest-name', '/api/ideas/:id/archive', '/api/ideas/:id/graduate'],
-      "thirty-two writes: a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, an answer to a stuck agent's screen prompt (by its card's prompt id), a pasted secret an agent asked for, a card's confirmed Merge, a card's Fix conflicts / Fix checks (its own Session, a fixed message), dismissing a merged or closed PR's card or an agent's feedback card, snoozing and unsnoozing a card, re-reading the Overview's Slack card (reads Slack only, at most once a minute), a voice call's start, tool, resume (a fresh secret for the same call after a dropped socket) and end (its tools only do what this list already allows, after a spoken yes), a Composio sign-in link (it changes nothing until the user signs in on Composio's page), the calling device's own push settings, and for ideas: a new idea from a description (a new folder in the ideas folder, never a Workspace), an image for it, starting its planning agent, a message to that agent, answering an idea card, archiving or unarchiving an idea (a flag in the store; its folder is never touched), and graduating a 4/4 idea to a Workspace; and note ideas (#96): jotting one (no folder) and starting its checklist; and the local-agent queue: cancelling a queued launch or moving it to a cloud box (the limit itself stays on the Mac)",
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/supervisor/messages', '/api/supervisor/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/screen-prompts/:id/answer', '/api/secrets/:id/answer', '/api/attention/merge', '/api/attention/fix', '/api/attention/pr-dismiss', '/api/attention/snooze', '/api/attention/unsnooze', '/api/slack-summary/refresh', '/api/slack-summary/items/:id/work', '/api/slack-summary/items/:id/dismiss', '/api/composio/connect', '/api/calls', '/api/calls/:id/tool', '/api/calls/:id/resume', '/api/calls/:id/end', '/api/lan/push', '/api/ideas', '/api/ideas/uploads', '/api/ideas/notes', '/api/ideas/:id/start', '/api/ideas/:id/agent', '/api/ideas/:id/messages', '/api/system/slots/cancel', '/api/system/slots/move-to-cloud', '/api/ideas/:id/answer', '/api/ideas/:id/pipeline', '/api/ideas/:id/rename', '/api/ideas/:id/suggest-name', '/api/ideas/:id/archive', '/api/ideas/:id/graduate'],
+      "thirty-four writes: a message to the Supervisor (and an image for it, as for the Workspace agent), a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, an answer to a stuck agent's screen prompt (by its card's prompt id), a pasted secret an agent asked for, a card's confirmed Merge, a card's Fix conflicts / Fix checks (its own Session, a fixed message), dismissing a merged or closed PR's card or an agent's feedback card, snoozing and unsnoozing a card, re-reading the Overview's Slack card (reads Slack only, at most once a minute), a voice call's start, tool, resume (a fresh secret for the same call after a dropped socket) and end (its tools only do what this list already allows, after a spoken yes), a Composio sign-in link (it changes nothing until the user signs in on Composio's page), the calling device's own push settings, and for ideas: a new idea from a description (a new folder in the ideas folder, never a Workspace), an image for it, starting its planning agent, a message to that agent, answering an idea card, archiving or unarchiving an idea (a flag in the store; its folder is never touched), and graduating a 4/4 idea to a Workspace; and note ideas (#96): jotting one (no folder) and starting its checklist; and the local-agent queue: cancelling a queued launch or moving it to a cloud box (the limit itself stays on the Mac)",
     );
     // Note ideas (#96): editing and deleting a note are the only PATCH and DELETE over Wi-Fi (a folder idea is refused).
     assert.deepEqual(
@@ -498,6 +521,27 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('POST', '/api/mcp/artifacts'), 'publishing stays on the Mac');
     assert.ok(!isAllowed('GET', '/api/mcp/artifacts'));
     assert.deepEqual(hits, [], 'no refused path reached the API');
+  });
+
+  it('supervisor: exactly three phone routes, every neighbour is a 404 with a phone token', async () => {
+    hits.length = 0;
+    for (const [m, p] of [['GET', '/api/supervisor'], ['POST', '/api/supervisor/messages'], ['POST', '/api/supervisor/uploads']] as const) {
+      assert.ok(isAllowed(m, p), `${m} ${p}`);
+      const r = await request(port, m, p, { ...auth(token), ...(m === 'POST' ? { body: { text: 'hi' } } : {}) });
+      assert.equal(r.status, 200, `${m} ${p}`);
+    }
+    assert.deepEqual(hits, ['GET /api/supervisor', 'POST /api/supervisor/messages', 'POST /api/supervisor/uploads']);
+    assert.deepEqual(
+      LAN_ALLOWLIST.filter((r) => r.path.startsWith('/api/supervisor')).map((r) => `${r.method} ${r.path}`),
+      ['GET /api/supervisor', 'POST /api/supervisor/messages', 'POST /api/supervisor/uploads'],
+    );
+    hits.length = 0;
+    for (const [m, p] of FORBIDDEN.filter(([, p]) => p.toLowerCase().startsWith('/api/supervisor'))) {
+      assert.ok(!isAllowed(m, p), `${m} ${p}`);
+      const r = await request(port, m, p, { ...auth(token), ...(m === 'GET' ? {} : { body: {} }) });
+      assert.equal(r.status, 404, `${m} ${p} → ${r.status}`);
+    }
+    assert.deepEqual(hits, [], 'no neighbour reached the API');
   });
 
   it('artifact quick actions: read and run one by id, nothing wider', () => {

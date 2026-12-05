@@ -111,7 +111,7 @@ struct RootView: View {
         } else if store.showMachines {
             MachinesPage()
         } else if store.showOverview && store.state != nil {
-            OverviewView()
+            OverviewPage()
         } else if let ws = store.selectedWorkspace {
             switch store.selectedTab {
             case .workspaceAgent:
@@ -160,6 +160,7 @@ struct OverviewHeader: View {
         HStack(spacing: 8) {
             Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                 .padding(.bottom, 12)
+            OverviewTabPicker().padding(.bottom, 7).padding(.leading, 6)
             WindowDragArea().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(.leading, 16)

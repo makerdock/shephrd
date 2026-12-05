@@ -23,6 +23,8 @@ struct OverviewPage: View {
     /// Where the call screen's "Open chat" goes once the cover is down.
     @State private var chatAfterCall: Standup?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Supervisor (the Needs-you deck above a chat with it, SupervisorOverview.swift) or Standup (today's page, as before).
+    @State private var segment = OverviewSegment.launch
 
     /// The pager's id for this page (next to the Workspace ids).
     static let id = "__overview__"
@@ -32,20 +34,15 @@ struct OverviewPage: View {
     var body: some View {
         let groups = InboxView.groups(store, only: nil)
         let cards = store.allStandups
-        ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                header
-                // The Mac overloaded or paused (the load guard): a banner, nothing when it is fine (LoadBanner.swift).
-                LoadBanner()
-                // Ideas, below the Overview as on the Mac's sidebar (IdeasList.swift).
-                IdeasEntryRow()
-                needsYou(groups)
-                // Your Slack since midnight or 12 hours ago, newest first (SlackSummaryCard.swift).
-                SlackSummarySection()
-                standups(cards)
+        VStack(spacing: 12) {
+            header
+            OverviewSwitch(segment: $segment)
+            switch segment {
+            case .supervisor: SupervisorSegment(focus: focus)
+            case .standup: standupPage(groups: groups, cards: cards)
             }
-            .padding(.vertical, 12)
         }
+        .padding(.top, 12)
         .background(Theme.bg)
         .overlay(alignment: .top) {
             if handled {
@@ -66,7 +63,6 @@ struct OverviewPage: View {
             try? await Task.sleep(for: .seconds(2.5))
             withAnimation(.easeOut) { handled = false }
         }
-        .refreshable { await store.refreshOverview() }
         .task { await store.loadStandups() }
         .fullScreenCover(item: $calling, onDismiss: {
             if let s = chatAfterCall { chatAfterCall = nil; store.open(s) }
@@ -88,6 +84,25 @@ struct OverviewPage: View {
             case .idea(let id): IdeaPage(ideaId: id)
             }
         }
+    }
+
+    /// Today's page, unchanged: Needs you, the Slack section and one standup per project, pulled down to refresh.
+    private func standupPage(groups: [InboxView.Group], cards: [Standup]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                // The Mac overloaded or paused (the load guard): a banner, nothing when it is fine (LoadBanner.swift).
+                LoadBanner()
+                // Ideas, below the Overview as on the Mac's sidebar (IdeasList.swift).
+                IdeasEntryRow()
+                needsYou(groups)
+                // Your Slack since midnight or 12 hours ago, newest first (SlackSummaryCard.swift).
+                SlackSummarySection()
+                standups(cards)
+            }
+            .padding(.vertical, 12)
+        }
+        .background(Theme.bg)
+        .refreshable { await store.refreshOverview() }
     }
 
     private var header: some View {
@@ -119,7 +134,9 @@ struct OverviewPage: View {
     @ViewBuilder private func needsYou(_ groups: [InboxView.Group]) -> some View {
         // The idea checklist's cards (#90) join the deck after the projects' (and "See all" lists them as "Ideas").
         let ideaCards = store.ideaCards
-        let total = groups.reduce(0) { $0 + $1.items.count } + ideaCards.count
+        // And the Supervisor's own (T9), first: they are its questions to you.
+        let supervisorCards = store.supervisorCards
+        let total = groups.reduce(0) { $0 + $1.items.count } + ideaCards.count + supervisorCards.count
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 SectionHeader(title: "Needs you", count: total)
@@ -130,7 +147,7 @@ struct OverviewPage: View {
                     }
                 }
             }
-            if groups.isEmpty && ideaCards.isEmpty {
+            if groups.isEmpty && ideaCards.isEmpty && supervisorCards.isEmpty {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle").foregroundStyle(Theme.done)
                     Text("Nothing needs you right now.").font(.subheadline).foregroundStyle(Theme.text2)
@@ -142,7 +159,7 @@ struct OverviewPage: View {
                 // The inbox's own grouping (InboxView.groups): the project with the newest item first.
                 // One deck of the Mac's cards across every project, each card naming its project; "See all" lists them
                 // by project.
-                NeedsYouDeck(items: groups.flatMap(\.items) + ideaCards, showsProject: true, focusId: focus?.cardId)
+                NeedsYouDeck(items: supervisorCards + groups.flatMap(\.items) + ideaCards, showsProject: true, focusId: focus?.cardId)
             }
             // Cards an agent is fixing (RecoveryViews.swift).
             RecoveringSection(showsProject: true)

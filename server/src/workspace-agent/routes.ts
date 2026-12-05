@@ -2,6 +2,7 @@ import express, { type Request, type Response } from 'express';
 import { onKeyChange } from '../secrets/registry.ts';
 import { OUTCOME_DECISION_KINDS } from '@shephrd/shared';
 import type { AttentionMergeError, AttentionPrStatus, AttentionSnoozeResult, ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
+import { SUPERVISOR_ID } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
 import { pendingPrompts } from '../prompts/pending.ts';
@@ -10,6 +11,7 @@ import { getEveTracker, pruneEveTrackers, type EveTracker } from '../transcripts
 import { eveRuntime, readEveSession } from '../eve/runtime.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { withAcks } from '../transcripts/ack.ts';
+import { stripSupervisorTag } from '../transcripts/notice.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { OrchestratorModelError, orchestratorModelStatus, parseOrchestratorModel, updateOrchestratorModel } from './model.ts';
@@ -69,6 +71,16 @@ const KICKOFF =
   'This Workspace was just opened in herdr. Get oriented: skim README / CLAUDE.md / docs and `git log --oneline -15`, call `list_sessions`, then reply in at most 4 lines with what this repo is and what is in flight. Do not start any work.';
 
 export const agentPane = (workspaceId: string) => `agent:${workspaceId}`;
+
+/**
+ * The id a Needs-you feed (`GET /workspaces/:id/attention`, `/snoozed`, `/cleared`, `/recovering`) is read for: a
+ * Workspace's, or the Supervisor's (a pseudo-workspace in no Workspace list, with its own cards and no PRs or Sessions
+ * behind them). Null for anything else.
+ */
+export function attentionFeedId(fleet: Pick<Fleet, 'state'>, id: string): string | null {
+  if (id === SUPERVISOR_ID) return SUPERVISOR_ID;
+  return fleet.state.workspaces.some((w) => w.id === id) ? id : null;
+}
 
 export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const r = express.Router();
@@ -302,7 +314,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   r.post('/workspaces/:id/agent/messages', async (req, res) => {
     const w = ws(req, res);
     if (!w) return;
-    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    // `[from the Supervisor]` is the Supervisor tool's tag alone: typed text never carries it (transcripts/notice.ts).
+    const text = typeof req.body?.text === 'string' ? stripSupervisorTag(req.body.text).trim() : '';
     // Images uploaded first (`POST /workspaces/:id/uploads`): their paths go after the text, one per line (uploads.ts).
     let images: string[];
     try {
@@ -410,33 +423,36 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   });
 
   // ---- Needs you -----------------------------------------------------------------------------
+  /** `attentionFeedId`, answering 404 when it is null. */
+  const feedOf = (req: Request, res: Response): string | null => {
+    const id = attentionFeedId(fleet, String(req.params.id));
+    if (!id) res.status(404).json({ error: 'Workspace not found' });
+    return id;
+  };
+
   r.get('/workspaces/:id/attention', (req, res) => {
-    const w = ws(req, res);
-    if (!w) return;
-    res.json(attention.list(w.id));
+    const id = feedOf(req, res);
+    if (id) res.json(attention.list(id));
   });
 
   // Snoozed cards (snooze.ts): the "Snoozed (n)" row. Live through SSE `attention` `snoozed`. Also on the LAN.
   r.get('/workspaces/:id/attention/snoozed', (req, res) => {
-    const w = ws(req, res);
-    if (!w) return;
-    res.json(attention.listSnoozed(w.id));
+    const id = feedOf(req, res);
+    if (id) res.json(attention.listSnoozed(id));
   });
 
   // Cards cleared by themselves (cleared.ts): merged PRs and ended requests, the "Cleared (n)" history row. Live through
   // SSE `attention` `cleared`. Read-only; also on the LAN.
   r.get('/workspaces/:id/attention/cleared', (req, res) => {
-    const w = ws(req, res);
-    if (!w) return;
-    res.json(attention.listCleared(w.id));
+    const id = feedOf(req, res);
+    if (id) res.json(attention.listCleared(id));
   });
 
   // Cards an agent is fixing, or that wait on checks (recovery.ts): the "Agents fixing (n)" row. Live through SSE
   // `attention` `recovering`. Read-only; also on the LAN.
   r.get('/workspaces/:id/attention/recovering', (req, res) => {
-    const w = ws(req, res);
-    if (!w) return;
-    res.json(attention.listRecovering(w.id));
+    const id = feedOf(req, res);
+    if (id) res.json(attention.listRecovering(id));
   });
 
   // Snooze a card until `until` (epoch ms): gone from the list, badges and pushes until then or until it changes.
@@ -1066,5 +1082,5 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
   });
 
-  return r;
+  return Object.assign(r, { agents });
 }

@@ -1,6 +1,6 @@
 ---
 name: shephrd-workspace
-description: Act as the Workspace agent (namespace-level supervisor) for one repo folder in Shephrd — oversee every Project agent in the herdr workspace, read their Workers, relay the user's requests to the right Project, start new Projects from a PRD, and book alignment time. Use when Shephrd started you as the Workspace agent, when your tab is labelled "Workspace agent", or when the SessionStart context says you are one.
+description: Act as the Workspace agent (namespace-level orchestrator) for one repo folder in Shephrd — oversee every Project agent in the herdr workspace, read their Workers, relay the user's requests to the right Project, start new Projects from a PRD, and book alignment time. Use when Shephrd started you as the Workspace agent, when your tab is labelled "Workspace agent", or when the SessionStart context says you are one.
 ---
 
 # Shephrd Workspace agent
