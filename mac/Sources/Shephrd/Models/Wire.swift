@@ -1163,7 +1163,7 @@ struct OutcomeDelivery: Codable, Hashable, Sendable {
 
 /// The user's call on a delivery (`OutcomeDecisionKind`), sent with `POST /attention/outcome`.
 enum OutcomeDecisionKind: String, LenientEnum {
-    case approve, requestChanges = "request-changes", done, retry, acknowledge, unknown
+    case approve, requestChanges = "request-changes", done, retry, acknowledge, approveStep = "approve-step", notNow = "not-now", unknown
     static let unknownCase = OutcomeDecisionKind.unknown
 }
 
@@ -1171,6 +1171,8 @@ struct OutcomeDecision: Codable, Hashable, Sendable {
     var kind: OutcomeDecisionKind
     var note: String?
     var at: Double
+    /// `user`: the button press that decided (logged with `at` for an approved step).
+    var by: String?
 }
 
 struct SessionInfo: Codable, Hashable, Sendable {

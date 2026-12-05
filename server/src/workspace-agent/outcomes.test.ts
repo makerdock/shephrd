@@ -146,3 +146,15 @@ test('briefs and footers follow the outcome; pr keeps the original wording', () 
     assert.doesNotMatch(outcomeFooter(o), /when you open a PR/);
   }
 });
+
+test('the approval a live Session gets carries the exact command, who approved and when; the Workspace agent gets the closed-Session variant', async () => {
+  const { applyDecision, approvalMessage, decisionPrompt, readDelivery } = await import('./outcomes.ts');
+  const d = readDelivery({ summary: 's', command: 'npm install foo' }, 'ops', 'wE:t1');
+  const r = { delivery: d, decision: null, status: 'review' } as never;
+  const decision = applyDecision(r, 'approve-step', null, Date.UTC(2026, 11, 5, 14, 3));
+  const prompt = decisionPrompt(d, decision) ?? '';
+  assert.match(prompt, /^\[shephrd approval\] The user approved the step you handed them\. Do it now/);
+  assert.ok(prompt.includes('npm install foo') && prompt.includes('2026-12-05T14:03:00.000Z'));
+  assert.match(approvalMessage(d, decision, false), /Session that is now closed/);
+  assert.equal(decisionPrompt(d, applyDecision({ delivery: d, decision: null, status: 'review' } as never, 'not-now', null)), null);
+});
