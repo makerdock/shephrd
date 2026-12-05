@@ -3,27 +3,13 @@
 Your Workspaces, their Sessions and the Workspace agent's chat on your phone, over the same Wi-Fi as your Mac. See
 `docs/overview/STRUCTURE_MOBILE.md` for how it works and `docs/API.md` "Phone access (LAN)" for the security design.
 
-| Pairing (Mac) | Pairing (phone) | Workspaces | Sessions | Workspace agent chat |
-|---|---|---|---|---|
-| ![](../docs/mobile/0-mac-phone-settings.png) | ![](../docs/mobile/1-pairing.png) | ![](../docs/mobile/2-workspaces.png) | ![](../docs/mobile/3-sessions.png) | ![](../docs/mobile/4-chat.png) |
-
-| Project slider (Chat) | Switch by tap | Switch by swipe | Todo |
-|---|---|---|---|
-| ![](../docs/mobile/5-project-bar-chat.png) | ![](../docs/mobile/6-switch-by-tap.png) | ![](../docs/mobile/7-switch-by-swipe.png) | ![](../docs/mobile/8-todo.png) |
-
-| Bar: three at a time | After a scroll | The end, with "+" |
-|---|---|---|
-| ![](../docs/mobile/14-bar-three.png) | ![](../docs/mobile/15-bar-scrolled.png) | ![](../docs/mobile/16-bar-end.png) |
+_Screenshots of the app are not checked in: run the app against the demo data (`DemoData`, `design/stageshow/mobile/fixture-server/`) to see these screens._
 
 Every Workspace ("project") is a page: swipe sideways, or tap its icon in the bottom bar, to move between them. The bar
 shows three projects at a time and scrolls sideways (snapping to whole tiles) to the rest; "+" is last. Each page
 has **Chat** (the Workspace agent) and **Todo** (its Sessions and their plans) at the top; the app remembers the project
 and, per project, which of the two you last looked at. A dot on an icon means something is waiting on you. To reorder the bar, long-press a project and pick **Reorder Projects**: the tiles wiggle, drag them where you want
 them, then tap **Done** (or anywhere above the bar). The order is kept on this phone; new projects go at the end.
-
-| "+" at the end of the bar | Bring back / New project | A refused path | Brought back | New project in the slider |
-|---|---|---|---|---|
-| ![](../docs/mobile/9-add-tile.png) | ![](../docs/mobile/10-add-sheet.png) | ![](../docs/mobile/11-add-refused.png) | ![](../docs/mobile/12-reopened.png) | ![](../docs/mobile/13-new-project.png) |
 
 **+** at the end of the bar brings back a project that had a Workspace on the Mac, or starts one on another repo on the
 Mac (type its path, e.g. `~/code/my-repo`; a git URL — `https://github.com/owner/repo` or `git@host:owner/repo` —
