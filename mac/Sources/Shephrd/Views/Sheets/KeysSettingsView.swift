@@ -63,30 +63,30 @@ struct KeysSettingsView: View {
             }
 
             if let s = status {
-                let catalog = s.keys.filter { !$0.isFileKey }
-                let saved = s.keys.filter(\.isFileKey)
-                section("Keys", count: catalog.filter { $0.set == true }.count, of: catalog.count) {
-                    ForEach(Array(catalog.enumerated()), id: \.element.id) { i, k in
-                        if i > 0 { Divider() }
-                        row(k)
-                    }
-                }
-                if !saved.isEmpty {
-                    section("Saved by agents", count: saved.filter { $0.set == true }.count, of: saved.count) {
-                        ForEach(Array(saved.enumerated()), id: \.element.id) { i, k in
-                            if i > 0 { Divider() }
-                            row(k)
-                        }
-                    }
-                }
+                summary(s.keys)
+                // Set first, then the ones the server couldn't check, then what's missing: the page leads with what works.
+                keyGroup("Set", .green, s.keys.filter { $0.set == true && !$0.isFileKey })
+                keyGroup("Saved by agents", .green, s.keys.filter(\.isFileKey))
+                keyGroup("Can't tell", .orange, s.keys.filter { $0.set == nil })
+                keyGroup("Not set", .secondary, s.keys.filter { $0.set == false && !$0.isFileKey })
                 let devices = s.devices.filter { $0.isActive() }
-                section("Paired devices", count: devices.count, of: nil) {
+                VStack(alignment: .leading, spacing: 8) {
+                    groupHeader("Paired devices", nil, devices.count)
                     if devices.isEmpty {
-                        Text("No phone or Mac is paired. Pair one in Settings → Phone.").font(.caption).foregroundStyle(.secondary)
-                    }
-                    ForEach(Array(devices.enumerated()), id: \.element.id) { i, d in
-                        if i > 0 { Divider() }
-                        deviceRow(d)
+                        HStack(spacing: 12) {
+                            Image(systemName: "iphone").font(.system(size: 16)).foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("No phone or Mac is paired").font(.system(size: 13, weight: .semibold))
+                                Text("Pair one in Settings → Phone to see these keys from your iPhone.").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                    } else {
+                        card { ForEach(Array(devices.enumerated()), id: \.element.id) { i, d in
+                            if i > 0 { Divider() }
+                            deviceRow(d)
+                        } }
                     }
                 }
             } else if error == nil {
@@ -100,89 +100,187 @@ struct KeysSettingsView: View {
         .padding(20)
     }
 
+    // MARK: Summary and groups
+
+    /// "5 of 12 set" over a meter of set / can't tell / not set.
+    private func summary(_ keys: [KeyEntry]) -> some View {
+        let on = keys.filter { $0.set == true }.count, unknown = keys.filter { $0.set == nil }.count, off = keys.filter { $0.set == false }.count
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("\(on)").font(.system(size: 24, weight: .semibold))
+                Text("of \(keys.count) set").foregroundStyle(.secondary)
+            }
+            GeometryReader { g in
+                let gap: CGFloat = 3
+                let w = g.size.width - gap * 2
+                let t = CGFloat(max(keys.count, 1))
+                HStack(spacing: gap) {
+                    let parts = [(on, Color.green), (unknown, Color.orange), (off, Color.primary.opacity(0.12))]
+                    ForEach(parts.indices, id: \.self) { i in
+                        if parts[i].0 > 0 { Capsule().fill(parts[i].1).frame(width: max(6, w * CGFloat(parts[i].0) / t)) }
+                    }
+                }
+            }
+            .frame(height: 6)
+            HStack(spacing: 14) {
+                Text("\(on) set").foregroundStyle(.green)
+                if unknown > 0 { Text("\(unknown) can't tell").foregroundStyle(.orange) }
+                Text("\(off) not set").foregroundStyle(.secondary)
+            }
+            .font(.caption)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)))
+    }
+
+    @ViewBuilder private func keyGroup(_ title: String, _ tone: Color, _ keys: [KeyEntry]) -> some View {
+        if !keys.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                groupHeader(title, tone, keys.count)
+                card {
+                    ForEach(Array(keys.enumerated()), id: \.element.id) { i, k in
+                        if i > 0 { Divider() }
+                        row(k)
+                    }
+                }
+            }
+        }
+    }
+
+    private func groupHeader(_ title: String, _ tone: Color?, _ count: Int) -> some View {
+        HStack(spacing: 8) {
+            if let tone { Circle().fill(tone).frame(width: 7, height: 7) }
+            Text(title).font(.system(size: 13, weight: .semibold))
+            Text("\(count)").font(.system(size: 13)).foregroundStyle(.secondary)
+        }
+    }
+
+    private func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 0) { content() }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)))
+    }
+
     // MARK: Rows
 
     @ViewBuilder private func row(_ k: KeyEntry) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(k.title).font(.body.weight(.medium))
-                        if let name = k.name, name != k.title {
-                            Text(name).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                        }
-                    }
-                    HStack(spacing: 4) {
-                        ForEach(k.usedBy, id: \.self) { u in
-                            Text(u).font(.system(size: 10.5)).padding(.horizontal, 6).padding(.vertical, 1.5)
-                                .background(Color.accentColor.opacity(0.13), in: Capsule())
-                        }
+        HStack(alignment: k.set == false ? .center : .top, spacing: 12) {
+            statusIcon(k)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(k.title).font(.system(size: 13.5, weight: .semibold))
+                    if let name = k.name, name != k.title {
+                        Text(name).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary)
                     }
                 }
-                Spacer(minLength: 8)
-                stateBadge(k)
-            }
-            Text(detail(k)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if let note = k.note {
-                Text(note).font(.caption).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
-            }
-            if editing == k.id {
-                HStack {
-                    SecureField(k.set == true ? "New value (replaces the current one)" : "Paste the value", text: $draft)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { save(k) }
-                    Button("Save") { save(k) }.keyboardShortcut(.defaultAction).disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy != nil)
-                    Button("Cancel") { editing = nil; draft = "" }
+                if k.set == false {
+                    Text("Without it: \(k.breaks.prefix(1).lowercased() + k.breaks.dropFirst())").font(.system(size: 12)).foregroundStyle(.secondary)
+                } else {
+                    Text("Used by \(k.usedBy.joined(separator: ", "))").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
+                if k.set == true, let d = detail(k) {
+                    Text(d).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary).padding(.top, 3)
+                }
+                if let note = k.note {
+                    Text(note).font(.caption).foregroundStyle(k.set == nil ? Color.orange.opacity(0.85) : Color.secondary.opacity(0.8)).padding(.top, 3)
+                }
+                if editing == k.id { editor(k) }
             }
-            actions(k)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing(k)
         }
-        .padding(.vertical, 2)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14).padding(.vertical, k.set == false ? 10 : 13)
     }
 
-    @ViewBuilder private func actions(_ k: KeyEntry) -> some View {
+    private func editor(_ k: KeyEntry) -> some View {
+        HStack(spacing: 8) {
+            SecureField(k.set == true ? "New value (replaces the current one)" : "Paste the value", text: $draft)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { save(k) }
+            Button("Save") { save(k) }.keyboardShortcut(.defaultAction).disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy != nil)
+            Button("Cancel") { editing = nil; draft = "" }
+        }
+        .controlSize(.small)
+        .padding(.top, 8)
+    }
+
+    /// The right edge: a hint, Replace… and a ⋯ menu (Remove, Revoke…) on a set key; "Set…" on a missing one; a pill
+    /// where the app can't do anything (a CLI that couldn't be asked, a key managed elsewhere).
+    @ViewBuilder private func trailing(_ k: KeyEntry) -> some View {
         let a = k.actions
-        if (a.set && editing != k.id) || a.remove || a.revoke {
-            HStack(spacing: 8) {
-                if a.set && editing != k.id {
-                    Button(k.set == true ? "Replace…" : "Set…") { editing = k.id; draft = "" }
+        HStack(spacing: 8) {
+            if busy == k.id { ProgressView().controlSize(.small) }
+            switch k.set {
+            case .some(true):
+                if let hint = k.hint {
+                    Text(hint).font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.green)
+                        .padding(.horizontal, 8).padding(.vertical, 3).background(Color.green.opacity(0.12), in: Capsule())
                 }
-                if a.remove {
-                    Button("Remove", role: .destructive) {
-                        confirm = Confirm(kind: .remove, id: k.id, title: "Remove \(k.title) from \(store.serverName)?",
-                                          message: "\(k.breaks)\n\nThe provider keeps it\(a.revoke ? ": use Revoke to cancel it there" : ""). This can't be undone here; set it again to restore it.")
-                    }
-                }
-                if a.revoke {
-                    Button("Revoke…", role: .destructive) {
-                        confirm = Confirm(kind: .revoke, id: k.id, title: "Revoke \(k.title)?",
-                                          message: "\(k.revokeNote ?? "Revokes it at the provider.")\n\n\(k.breaks)")
-                    }
-                }
-                if busy == k.id { ProgressView().controlSize(.small) }
+                if a.set && editing != k.id { Button("Replace…") { editing = k.id; draft = "" }.controlSize(.small) }
+                if a.remove || a.revoke { moreMenu(k) }
+            case .some(false):
+                if a.set && editing != k.id { Button("Set…") { editing = k.id; draft = "" }.buttonStyle(.borderedProminent).controlSize(.small) }
+                else if !a.set { pill("Managed elsewhere", .secondary) }
+            case .none:
+                pill("Can't tell", .orange)
             }
-            .controlSize(.small)
         }
     }
 
-    private func stateBadge(_ k: KeyEntry) -> some View {
-        let (text, color): (String, Color) = switch k.set {
-        case .some(true): (k.hint.map { "Set \($0)" } ?? "Set", .green)
-        case .some(false): ("Not set", .secondary)
-        case .none: ("Unknown", .orange)
+    private func moreMenu(_ k: KeyEntry) -> some View {
+        let a = k.actions
+        return Menu {
+            if a.remove {
+                Button("Remove…", role: .destructive) {
+                    confirm = Confirm(kind: .remove, id: k.id, title: "Remove \(k.title) from \(store.serverName)?",
+                                      message: "\(k.breaks)\n\nThe provider keeps it\(a.revoke ? ": use Revoke to cancel it there" : ""). This can't be undone here; set it again to restore it.")
+                }
+            }
+            if a.revoke {
+                Button("Revoke…", role: .destructive) {
+                    confirm = Confirm(kind: .revoke, id: k.id, title: "Revoke \(k.title)?",
+                                      message: "\(k.revokeNote ?? "Revokes it at the provider.")\n\n\(k.breaks)")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
         }
-        return Text(text)
-            .font(.system(size: 11, weight: .medium, design: k.hint == nil ? .default : .monospaced))
-            .foregroundStyle(color)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(color.opacity(0.12), in: Capsule())
+        .menuStyle(.button).menuIndicator(.hidden).controlSize(.small).fixedSize()
     }
 
-    private func detail(_ k: KeyEntry) -> String {
+    private func statusIcon(_ k: KeyEntry) -> some View {
+        let (tone, glyph): (Color, String?) = switch k.set {
+        case .some(true): (.green, "checkmark")
+        case .none: (.orange, "questionmark")
+        case .some(false): (Color.primary.opacity(0.18), nil)
+        }
+        return ZStack {
+            if let glyph {
+                Circle().fill(tone.opacity(0.16))
+                Image(systemName: glyph).font(.system(size: 10, weight: .bold)).foregroundStyle(tone)
+            } else {
+                Circle().strokeBorder(tone, lineWidth: 1.5)
+            }
+        }
+        .frame(width: 22, height: 22)
+        .padding(.top, k.set == false ? 0 : 1)
+    }
+
+    private func pill(_ text: String, _ color: Color) -> some View {
+        Text(text).font(.system(size: 11.5, weight: .medium)).foregroundStyle(color)
+            .padding(.horizontal, 9).padding(.vertical, 3).background(color.opacity(0.14), in: Capsule())
+    }
+
+    /// "Shephrd env file · ~/.shephrd/.env · changed 4 min ago".
+    private func detail(_ k: KeyEntry) -> String? {
         var parts: [String] = []
-        if let l = k.location { parts.append(l.display) } else if let first = k.sources.first { parts.append("Looked for in \(first.display)\(k.sources.count > 1 ? " and \(k.sources.count - 1) more" : "")") }
+        if let l = k.location { parts.append(l.display) }
         if let d = k.changedDate { parts.append("changed \(Self.relative(d))") }
-        return parts.joined(separator: " · ")
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func deviceRow(_ d: LanDevice) -> some View {
@@ -202,22 +300,10 @@ struct KeysSettingsView: View {
                 .controlSize(.small)
             }
         }
+        .padding(.horizontal, 14).padding(.vertical, 12)
     }
 
     private func isThisMac(_ d: LanDevice) -> Bool { store.isRemote && d.id == store.server.deviceId }
-
-    private func section<C: View>(_ title: String, count: Int, of total: Int?, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.headline)
-                Text(total.map { "\(count) of \($0) set" } ?? "\(count)").font(.caption).foregroundStyle(.secondary)
-            }
-            VStack(alignment: .leading, spacing: 10) { content() }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-        }
-    }
 
     static func relative(_ d: Date) -> String {
         RelativeDateTimeFormatter().localizedString(for: d, relativeTo: Date())
