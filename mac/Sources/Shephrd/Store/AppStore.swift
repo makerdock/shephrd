@@ -95,6 +95,8 @@ final class AppStore {
     @ObservationIgnored let chipCache = ChipCache()
     /// Moves when `ChipContext` changes: the only thing chat text depends on (`chatSegments`).
     var chipEpoch = 0
+    /// How many times `segments` parsed a message's markdown (a test reads it: a cache hit must not count).
+    @ObservationIgnored var markdownParses: Int { chipCache.parses }
     /// Moves once a minute, for relative times ("5m ago") in views that otherwise redraw only when their data changes.
     var minuteTick = 0
     @ObservationIgnored private var minuteTimer: Task<Void, Never>?

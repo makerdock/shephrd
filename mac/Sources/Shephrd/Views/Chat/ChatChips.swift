@@ -147,6 +147,14 @@ final class ChipCache: @unchecked Sendable {
     var dirty = true
     /// Segments by Workspace id + text, cleared whenever `context` changes.
     var segments: [String: [ChatSegment]] = [:]
+    var parses = 0
+    /// A message's markdown parsed, by text: independent of `context`, so it outlives it.
+    struct Parsed {
+        var attr: AttributedString
+        var plain: String
+        var skip: [NSRange]
+    }
+    var parsed: [String: Parsed] = [:]
 }
 
 extension Links {
@@ -309,9 +317,19 @@ extension AppStore {
 
     /// A message as segments, from `ctx` alone (never from the store, so a cached result stays right until it changes).
     private func segments(_ text: String, workspaceId wsId: String?, context ctx: ChipContext) -> [ChatSegment] {
-        let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        var attr = (try? AttributedString(markdown: text, options: opts)) ?? AttributedString(text)
-        let plain = String(attr.characters)
+        // The markdown parse and the code/link scan depend on the text alone: kept across context changes, so a status
+        // flip re-resolves chips without parsing every visible message again.
+        let parsed = chipCache.parsed[text] ?? {
+            chipCache.parses += 1
+            let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            let attr = (try? AttributedString(markdown: text, options: opts)) ?? AttributedString(text)
+            let p = ChipCache.Parsed(attr: attr, plain: String(attr.characters), skip: ChatRefs.codeRanges(in: attr) + ChatRefs.linkRanges(in: attr))
+            if chipCache.parsed.count > 2000 { chipCache.parsed.removeAll() }
+            chipCache.parsed[text] = p
+            return p
+        }()
+        var attr = parsed.attr
+        let plain = parsed.plain
         var known = wsId.flatMap { ctx.known[$0] } ?? [:]
         KnownPR.addLinks(in: text, to: &known)
         let repo = wsId.flatMap { ctx.github[$0] } ?? known.values.compactMap { $0.url.flatMap(Links.repo(ofPR:)) }.first
@@ -322,8 +340,7 @@ extension AppStore {
             isPR: { n, explicit in known[n] != nil || (explicit && repo != nil) },
             isArtifact: { ctx.artifactTitles[$0] != nil }
         )
-        let skip = ChatRefs.codeRanges(in: attr) + ChatRefs.linkRanges(in: attr)
-        let matches = ChatRefs.find(in: plain, skipping: skip, context: context)
+        let matches = ChatRefs.find(in: plain, skipping: parsed.skip, context: context)
 
         applyLinks(&attr, plain: plain, excluding: matches.map(\.range), mention: ctx.mention)
 
