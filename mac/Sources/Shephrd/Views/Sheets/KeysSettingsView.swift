@@ -270,7 +270,8 @@ struct KeysSettingsView: View {
 }
 
 /// `--render-keys <dir> [--json <file>]`: Settings → Keys & secrets off screen, dark, from a `GET /api/keys` body saved
-/// in `<file>` (else the live `GET /api/keys` of `SHEPHRD_PORT`'s server), then with the Replace field open. No window.
+/// in `<file>` (else the live `GET /api/keys` of `SHEPHRD_PORT`'s server), then with the Replace field open. Drawn in a
+/// never-shown window (nothing on screen).
 @MainActor
 enum KeysSnapshot {
     static func renderAndExit(to dir: String, json: String?) -> Never {
@@ -288,11 +289,19 @@ enum KeysSnapshot {
                 .environment(AppStore(demo: true))
                 .background(Color(nsColor: .windowBackgroundColor))
                 .environment(\.colorScheme, .dark)
-            let r = ImageRenderer(content: view)
-            r.scale = 2
+            // A never-shown window and `cacheDisplay`, as `ComposioSnapshot`: `ImageRenderer` can't draw AppKit buttons.
+            let host = NSHostingView(rootView: view)
+            host.appearance = NSAppearance(named: .darkAqua)
+            let size = host.fittingSize
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = host
+            host.frame = NSRect(origin: .zero, size: size)
+            host.layoutSubtreeIfNeeded()
             let file = url.appendingPathComponent(name)
-            guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-                  let png = rep.representation(using: .png, properties: [:]) else { exit(1) }
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            guard let png = rep.representation(using: .png, properties: [:]) else { exit(1) }
             try? png.write(to: file)
             print(file.path)
         }
