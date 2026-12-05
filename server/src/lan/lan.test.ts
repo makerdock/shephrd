@@ -197,6 +197,13 @@ const FORBIDDEN: [string, string][] = [
   // Prod watch's settings are the Mac's: the phone has no route to them.
   ['PUT', '/api/prodwatch/settings'],
   ['GET', '/api/prodwatch/settings'],
+  // Connecting a data source (and its key) is the Mac's: the phone only answers the connect card.
+  ['GET', '/api/workspaces/w1/datasources'],
+  ['POST', '/api/workspaces/w1/datasources/rescan'],
+  ['POST', '/api/datasources/ds_1/connect'],
+  ['POST', '/api/datasources/ds_1/decline'],
+  ['POST', '/api/datasources/ds_1/undecline'],
+  ['POST', '/api/datasources/ds_1/disconnect'],
   // Machines: read-only.
   ['POST', '/api/machines'],
   ['DELETE', '/api/machines'],

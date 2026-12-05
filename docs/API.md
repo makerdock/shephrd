@@ -2128,6 +2128,14 @@ Docs: `docs/adr/0007-prod-watch.md`, `docs/plans/prod-watch.md`. Wire types: `pa
 | Method | Path | What |
 |---|---|---|
 | PUT | `/prodwatch/settings` `{mode?, caps?}` | A PATCH: `mode` (`off`, `detect-only`, `on`) and/or any of `caps` (`researchPerDay`, `cardsPerWorkspacePerDay`, `sourceCallsPerDay`: whole numbers ≥ 0). Mac only: not on the phone's allowlist (the phone gets 404), behind `http/guard.ts` unchanged. Answers the new `ProdWatchSettings`; 400 on anything else. Emits SSE `prodwatch`. |
+| GET | `/workspaces/:id/datasources` | The Workspace's `DataSource[]` (404 for an unknown Workspace). Never carries a key: `connection` is `{via, ref}` with `ref` a Composio toolkit slug or a Keys & secrets id. |
+| POST | `/workspaces/:id/datasources/rescan` | Runs the detector (T5) and syncs `data_sources`, then raises the missing connect cards (one `recordDecision` card per detected source, dedupe id `prodwatch:<workspaceId>:<kind>`, buttons Connect / Not this one; none when the mode is `off`). Answers the `DataSource[]`. Emits SSE `prodwatch`. |
+| POST | `/datasources/:id/connect` `{via: "composio" \| "secret"}` | `composio`: marks it connected when the toolkit is already connected, else answers the sign-in `link`. `secret`: opens `request_secret` cards for the keys still missing (saved to `<dataDir>/.env`, listed in Settings → Keys & secrets); the source connects when they are saved. Answers `{source, connected, link?, secretRequests?: [{id, name}]}` (names only). 400 on a bad `via` or a kind with no such path; 409 when declined or Composio isn't set up. The card's Connect button does the same, Composio first. |
+| POST | `/datasources/:id/decline` | "Not this one": status `declined` for that Workspace and kind (409 when connected). Answers the `DataSource`. |
+| POST | `/datasources/:id/undecline` | Declined → `detected`, and the card may be raised again (409 when not declined). |
+| POST | `/datasources/:id/disconnect` | Connected or errored → `detected`; the connection, cursor and baseline are forgotten, the user's key is left where it is (409 when not connected). |
+
+All of these are Mac only: none is on the phone's allowlist (404 there), behind `http/guard.ts` unchanged. The phone can answer the connect card. Each action writes an audit row (`audit.ts` `recordAction`, who `prodwatch`: connect, decline, undecline, disconnect; names only) and emits SSE `prodwatch`. `nudgeDue(source, now)` (`prodwatch/connect.ts`) says when the Supervisor digest may mention an unconnected source again (every 14 days at most); nothing else nudges.
 
 ## Where Sessions and Workers run (`Orchestrator.execution`)
 
