@@ -200,6 +200,7 @@ struct SkillReview: Codable, Hashable, Sendable {
     var skill: InstalledSkill
     var files: [SkillReviewFile]
     var flags: [SkillFlag]
+    var skillMd: String?
     var diffFrom: SkillDiffFrom?
 }
 
