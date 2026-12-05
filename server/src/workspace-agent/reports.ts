@@ -22,24 +22,40 @@ import { harnessLabel } from '../herdr/model.ts';
  * for your turn), which keeps it to one short turn per batch. Each fact also goes into local memory. The agent answers
  * every batch with a short, plain update for you (its role says how).
  *
- * Scoped: a fact whose ref is another Workspace's herdr id (`wX:…`) never reaches this Workspace's agent, and a PR
- * outside the Workspace's repo (`scope.ts`) is neither linked in the ledger nor reported.
+ * Scoped: a fact about another Workspace's tab never reaches this Workspace's agent, and a PR outside the Workspace's
+ * repo (`scope.ts`) is neither linked in the ledger nor reported. A fact is scoped by the record that owns it: a tab by
+ * its own id, a Worker by its Session's (`scope`), since a fleet Worker runs in a herdr worktree workspace of its own
+ * (`wJ:p1` under a Session in `w2`). A ref whose herdr workspace is no Shephrd Workspace any more (closed, a worktree
+ * that's gone) is stale and dropped quietly; a genuinely foreign one is warned about once per pair per `WARN_MS`.
  */
 
 const BATCH_MS = 45_000;
+const WARN_MS = 10 * 60_000;
 
-/** A fact for the Workspace agent's next batched `[report]`, also kept in memory. */
-export type Note = (workspaceId: string, ref: string, fact: string) => void;
+/**
+ * A fact for the Workspace agent's next batched `[report]`, also kept in memory. `scope`: the ref whose Workspace it
+ * belongs to when that isn't `ref` itself (a Worker's Session).
+ */
+export type Note = (workspaceId: string, ref: string, fact: string, scope?: string) => void;
 
 export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
   const batches = new Map<string, { facts: string[]; timer: NodeJS.Timeout }>();
+  const warned = new Map<string, number>();
 
-  const note: Note = (workspaceId, ref, raw) => {
+  const note: Note = (workspaceId, ref, raw, scope = ref) => {
     // Facts quote replies and commands: redact before they are batched, remembered or reported.
     const fact = redact(raw);
-    const owner = refWorkspace(ref);
+    const owner = refWorkspace(scope);
     if (owner && owner !== workspaceId) {
-      console.warn(`[reports] dropped a fact about ${ref} routed to Workspace ${workspaceId}`);
+      // Another Shephrd Workspace's: a routing bug worth one line. No Workspace at all: a stale ref, nothing to say.
+      if (fleet.state.workspaces.some((w) => w.id === owner)) {
+        const key = `${owner}>${workspaceId}`;
+        const now = Date.now();
+        if (now - (warned.get(key) ?? -Infinity) >= WARN_MS) {
+          warned.set(key, now);
+          console.warn(`[reports] dropped a fact about ${ref} (Workspace ${owner}) routed to Workspace ${workspaceId}`);
+        }
+      }
       return;
     }
     remember({ kind: 'report', ref, workspaceId, text: fact });
@@ -88,14 +104,15 @@ export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
   fleet.on('worker-status', (e: { orchestrator: Orchestrator; worker: SpawnedAgent; from: AgentStatus | null; to: AgentStatus }) => {
     const o = e.orchestrator;
     const w = `${e.worker.role} worker ${e.worker.paneId} (${harnessLabel(e.worker.harness)}${e.worker.topic ? `: ${e.worker.topic.slice(0, 60)}` : ''}) of ${label(o)}`;
-    if (e.from === null) note(o.workspaceId, e.worker.paneId, `A ${w} started.`);
-    else if (e.to === 'blocked') note(o.workspaceId, e.worker.paneId, `The ${w} is blocked.`);
-    else if (e.from === 'working' && (e.to === 'idle' || e.to === 'done')) note(o.workspaceId, e.worker.paneId, `The ${w} ended a turn.`);
+    // Scoped by the Session: the Worker's own pane is in a herdr workspace of its own.
+    if (e.from === null) note(o.workspaceId, e.worker.paneId, `A ${w} started.`, o.id);
+    else if (e.to === 'blocked') note(o.workspaceId, e.worker.paneId, `The ${w} is blocked.`, o.id);
+    else if (e.from === 'working' && (e.to === 'idle' || e.to === 'done')) note(o.workspaceId, e.worker.paneId, `The ${w} ended a turn.`, o.id);
   });
 
   fleet.on('worker-gone', (e: { paneId: string; orchestratorId: string }) => {
     const o = fleet.orchestrators().find((x) => x.id === e.orchestratorId);
-    if (o) note(o.workspaceId, e.paneId, `Worker ${e.paneId} of ${label(o)} is gone (its pane closed).`);
+    if (o) note(o.workspaceId, e.paneId, `Worker ${e.paneId} of ${label(o)} is gone (its pane closed).`, o.id);
   });
 
   fleet.on('orchestrator-added', (e: { orchestrator: Orchestrator }) => {
