@@ -1175,6 +1175,15 @@ extension AppStore {
         if wasActive { switchServer(to: connections.fallbackId) }
     }
 
+    /// "Revoke and forget…": the server revokes this Mac's token, then it is forgotten here. When the server can't be
+    /// asked (`.failed`) nothing is forgotten: the caller offers `removeServer` as "Forget anyway".
+    @discardableResult
+    func revokeAndForgetServer(_ id: String, session: URLSession? = nil) async -> RevokeOutcome {
+        let outcome = await connections.revoke(id, session: session)
+        if outcome.tokenIsDead { removeServer(id) }
+        return outcome
+    }
+
     /// Everything that came from a server, back to how a fresh launch starts. UI preferences kept in UserDefaults
     /// (archived Workspaces, last-viewed times, the editor) stay.
     private func resetServerState() {

@@ -118,3 +118,65 @@ enum ConnectionProblem: Equatable, Sendable {
         return true
     }
 }
+
+/// "Revoke and forget" (Mac) / "Unpair" (iPhone): `DELETE /api/lan/me` asks the server to revoke the calling device's own
+/// token before the device forgets the server. The server revokes only the token that asked (no id in the request).
+enum RevokeOutcome: Equatable, Sendable {
+    /// The server revoked this device's token (2xx).
+    case revoked
+    /// The server already refused the token (401: expired or revoked), so there is nothing left to revoke.
+    case alreadyGone
+    /// The server wasn't reached or didn't answer 2xx/401 (`reason` is for the dialog). The token stays valid until it expires.
+    case failed(reason: String)
+
+    /// The server no longer honours the token, so forgetting loses nothing.
+    var tokenIsDead: Bool { self == .revoked || self == .alreadyGone }
+}
+
+enum ServerRevoke {
+    /// `DELETE <url>` (the server's `…/api/lan/me`) with `token`. No token means nothing to revoke. `host` names the server in
+    /// the reason when it can't be reached.
+    static func send(to url: URL, token: String?, host: String, session: URLSession) async -> RevokeOutcome {
+        guard let token else { return .alreadyGone }
+        var req = URLRequest(url: url)
+        req.httpMethod = "DELETE"
+        req.timeoutInterval = 8
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        do {
+            let (_, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse else { return .failed(reason: "Unreadable answer from \(host)") }
+            switch http.statusCode {
+            case 200..<300: return .revoked
+            case 401: return .alreadyGone
+            default: return .failed(reason: "The server answered HTTP \(http.statusCode)")
+            }
+        } catch {
+            if case .certificateChanged = ConnectionProblem.classify(error, unauthorized: false, expiresAt: nil) {
+                return .failed(reason: "\(host)'s certificate changed")
+            }
+            return .failed(reason: "Couldn't reach \(host)")
+        }
+    }
+
+    /// The note under "Forget anyway": the token is still good on the server until it runs out (`expiresAt`, ms since 1970).
+    static func staysValidNote(expiresAt: Double?) -> String {
+        guard let expiresAt else { return "The token stays valid on the server until it expires." }
+        let date = Date(timeIntervalSince1970: expiresAt / 1000)
+        return "The token stays valid on the server until \(date.formatted(date: .abbreviated, time: .shortened))."
+    }
+}
+
+/// A server that couldn't be asked to revoke this device's token when it was unpaired: the "Forget anyway" dialog.
+struct UnpairProblem: Equatable, Sendable {
+    var id: String
+    var name: String
+    /// The pairing's expiry, ms since 1970.
+    var expiresAt: Double?
+    var reason: String
+
+    var title: String { "Couldn't reach \(name)" }
+
+    var message: String {
+        "\(reason), so this phone's token wasn't revoked. \(ServerRevoke.staysValidNote(expiresAt: expiresAt)) Forget anyway removes it from this phone only; revoke the device from the Mac later."
+    }
+}

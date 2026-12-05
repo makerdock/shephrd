@@ -145,6 +145,11 @@ const FORBIDDEN: [string, string][] = [
   // Push registration is one POST about the calling device; nothing else under it.
   ['GET', '/api/lan/push'],
   ['POST', '/api/lan/push/other'],
+  // Self-revoke is one DELETE on /lan/me; never an id, never the management route.
+  ['DELETE', '/api/lan/me/other'],
+  ['DELETE', '/api/lan/me/abc'],
+  ['DELETE', '/api/lan/push'],
+  ['POST', '/api/lan/me'],
   ['POST', '/api/lan/devices'],
   // Standups are read-only on the LAN, and only the one list route.
   ['POST', '/api/standups'],
@@ -322,6 +327,22 @@ describe('LAN listener', () => {
     assert.deepEqual(hits, [], 'answered by the LAN app, never the API router');
   });
 
+  it('DELETE /api/lan/me: a phone revokes only its own token; the next request is 401', async () => {
+    hits.length = 0;
+    clock += 120_000; // a fresh pairing window
+    const mine = await pair(pairing.start().code, 'Phone to forget');
+    const mineToken = mine.body.token as string;
+    assert.equal((await request(port, 'DELETE', '/api/lan/me')).status, 401, 'unauthenticated');
+    assert.equal((await request(port, 'DELETE', '/api/lan/me', auth('nope'))).status, 401);
+    const r = await request(port, 'DELETE', '/api/lan/me', auth(mineToken));
+    assert.equal(r.status, 204);
+    assert.ok(devices.get(mine.body.deviceId)!.revokedAt);
+    assert.equal((await request(port, 'GET', '/api/lan/me', auth(mineToken))).status, 401);
+    assert.equal((await request(port, 'DELETE', '/api/lan/me', auth(mineToken))).status, 401, 'twice');
+    assert.equal((await request(port, 'GET', '/api/lan/me', auth(token))).status, 200, "another device's token is untouched");
+    assert.deepEqual(hits, [], 'answered by the LAN app, never the API router');
+  });
+
   it('allowlist entries are exact', () => {
     assert.ok(isAllowed('GET', '/api/state'));
     assert.ok(!isAllowed('POST', '/api/state'));
@@ -335,7 +356,7 @@ describe('LAN listener', () => {
     // Note ideas (#96): editing and deleting a note are the only PATCH and DELETE over Wi-Fi (a folder idea is refused).
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'PATCH' || r.method === 'DELETE').map((r) => `${r.method} ${r.path}`),
-      ['PATCH /api/ideas/:id', 'DELETE /api/ideas/:id'],
+      ['DELETE /api/lan/me', 'PATCH /api/ideas/:id', 'DELETE /api/ideas/:id'],
     );
     assert.ok(isAllowed('DELETE', '/api/ideas/note-0a1b2c3d'));
     assert.ok(!isAllowed('DELETE', '/api/ideas/a/files/x.png'));
@@ -583,6 +604,15 @@ describe('LAN device scopes', () => {
   };
   const auditLines = () =>
     fs.existsSync(auditFile) ? fs.readFileSync(auditFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+
+  it('DELETE /api/lan/me: a full device revokes itself (audited); the next request is 401', async () => {
+    const mine = await pairAs('full', 'Mac to forget');
+    const before = auditLines().length;
+    assert.equal((await request(port, 'DELETE', '/api/lan/me', auth(mine.token))).status, 204);
+    assert.equal((await request(port, 'GET', '/api/lan/me', auth(mine.token))).status, 401);
+    const added = auditLines().slice(before);
+    assert.deepEqual(added.map((l) => [l.deviceId, l.method, l.path]), [[mine.deviceId, 'DELETE', '/api/lan/me']]);
+  });
 
   it('a code redeems into a device of its scope; full tokens live 14 days, phones keep their TTL', async () => {
     const p = await pairAs('phone', 'iPhone');
