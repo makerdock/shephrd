@@ -7,7 +7,7 @@ import type { RawHerdrSnapshot } from '../herdr/types.ts';
 import { type WorkerDeps, readWorkerArgs, spawnWorker } from '../hierarchy/workers.ts';
 import { CloudBridge } from './bridge.ts';
 import { executionOf } from './execution.ts';
-import { resetNomacSync, syncNomacSecret } from './nomac.ts';
+import { nomacBoxes, nomacInfo, resetNomacSync, syncNomacSecret } from './nomac.ts';
 import { CloudBoxes, CloudError } from './lifecycle.ts';
 import { FakeProvider, type CreateBoxOptions } from './provider.ts';
 import { type MirrorHerdr, cloudWorkerFooter, cloudWorkerPanes, startCloudWorker } from './session.ts';
@@ -231,4 +231,31 @@ test('every box start saves the NoMac key as a Secret by name and attaches it; n
   const noKey = new CloudBoxes(s.p, { caps: () => ({ maxBoxes: 9, dailyUsd: 5 }), settings, nomac: (name) => syncNomacSecret(s.p, name, null) });
   await noKey.start({ sessionId: 'r_q', workspaceId: 'wH', repo: 'makerdock/shephrd', branch: 'feat/q-ab12', base: 'main', brief: 'b' });
   assert.deepEqual((s.p.calls.filter((c) => c.op === 'create').at(-1)!.args[0] as CreateBoxOptions).secrets, ['CLAUDE_CODE_OAUTH_TOKEN', 'GH_TOKEN']);
+});
+
+test('an API key cannot save the NoMac Secret: boxes get none, Swift Workers stay local, and inBoxes says so', async () => {
+  // Prod, 2026-12-05: Instabox connected with an API key, `instabox secrets set` exits 3 ("no permission"). Boxes got
+  // neither the Secret nor the CLI, yet `execution.nomac.inBoxes` said true and Swift Workers were sent to boxes.
+  resetNomacSync();
+  const KEY = 'nmk_TESTKEY0123456789abcdef';
+  const s = setup();
+  s.p.putSecretError = new Error('instabox secrets set failed (exit 3)');
+  const boxes = new CloudBoxes(s.p, { caps: () => ({ maxBoxes: 4, dailyUsd: 5 }), settings, nomac: (name) => syncNomacSecret(s.p, name, KEY, 1_000) });
+  await boxes.start({ sessionId: 'r_p', workspaceId: 'wH', repo: 'makerdock/shephrd', branch: 'feat/p-ab12', base: 'main', brief: 'b' });
+  const create = s.p.calls.find((c) => c.op === 'create')!.args[0] as CreateBoxOptions;
+  assert.deepEqual(create.secrets, ['CLAUDE_CODE_OAUTH_TOKEN', 'GH_TOKEN']);
+  assert.ok(!(s.p.calls.find((c) => c.op === 'exec')!.args[1] as string).includes('@nomac/cli'));
+  assert.equal(nomacBoxes().ok, false);
+  assert.match(nomacBoxes().reason!, /instabox login.*dashboard/);
+  assert.ok(!nomacBoxes().reason!.includes(KEY));
+  assert.equal((await nomacInfo('/repo-a', async () => 'No Mac in this folder', true, true))!.inBoxes, false);
+  // A failure is not retried on every box (once per 10 minutes)...
+  assert.equal(await syncNomacSecret(s.p, 'NOMAC_API_KEY', KEY, 2_000), null);
+  assert.equal(s.p.calls.filter((c) => c.op === 'putSecret').length, 1);
+  // ...and a Secret the user then adds in the dashboard is found and attached.
+  s.p.existingSecrets.set('NOMAC_API_KEY', ['nomac.app']);
+  assert.equal(await syncNomacSecret(s.p, 'NOMAC_API_KEY', KEY, 1_000 + 11 * 60_000), 'NOMAC_API_KEY');
+  assert.equal(nomacBoxes().ok, true);
+  assert.equal((await nomacInfo('/repo-b', async () => '', true, true))!.inBoxes, true);
+  resetNomacSync();
 });

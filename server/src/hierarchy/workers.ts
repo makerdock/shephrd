@@ -3,11 +3,11 @@ import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import type { SessionRunner, SpawnWorkerResult, TabAgentKind, Workspace } from '@shephrd/shared';
 import { deliverWhenReady, getSnapshot, stampPane } from '../herdr/client.ts';
-import { type CloudSpawned, type CloudWorkerInput, FLEET_PARENT_TOKEN, FLEET_ROLE_TOKEN, cloudWorkerFooter, startCloudWorker } from '../cloud/session.ts';
+import { type CloudSpawned, type CloudWorkerInput, FLEET_PARENT_TOKEN, FLEET_ROLE_TOKEN, cloud, cloudWorkerFooter, startCloudWorker } from '../cloud/session.ts';
 import { originDefault, originRepo } from '../cloud/repo.ts';
 import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { CloudError } from '../cloud/lifecycle.ts';
-import { nomacFooter, nomacSignedIn } from '../cloud/nomac.ts';
+import { nomacFooter, nomacSecret, nomacSignedIn, syncNomacSecret } from '../cloud/nomac.ts';
 import { chooseWorkerRunner, isAppleWork } from '../cloud/worker-runner.ts';
 import { RUNNER_NOTE_TOKEN } from '../herdr/model.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
@@ -102,20 +102,21 @@ export interface WorkerDeps {
   instaboxOn(): boolean;
   /** The harness a local Worker would run on (the `worker` setting). */
   workerHarness(): TabAgentKind;
-  /** An Instabox Secret for NoMac is configured, so a box can run Swift work. */
-  nomacInBoxes(): boolean;
+  /** Boxes get NoMac: its key is saved as an Instabox Secret (or one was added by hand), so a box can run Swift work. */
+  nomacInBoxes(): boolean | Promise<boolean>;
 }
 
 /** Where `spawnWorker` will put this Worker (before it starts), so the route knows whether the load guard applies. */
 export async function placeWorker(c: Caller, args: WorkerArgs, deps: WorkerDeps = realDeps) {
   const ws = c.workspace;
+  const apple = isAppleWork(args.title, args.brief);
   return chooseWorkerRunner({
     runner: args.runner,
     enabled: deps.instaboxOn(),
     repo: ws.root ? await deps.repo(ws.root) : null,
     harness: deps.workerHarness(),
-    apple: isAppleWork(args.title, args.brief),
-    nomacInBoxes: deps.nomacInBoxes(),
+    apple,
+    nomacInBoxes: apple ? await deps.nomacInBoxes() : false,
   });
 }
 
@@ -137,7 +138,7 @@ export async function spawnWorker(c: Caller, args: WorkerArgs, deps: WorkerDeps 
     const pushed = parentBranch ? await deps.onOrigin(ws.root, parentBranch) : false;
     const base = args.base ?? (pushed ? parentBranch! : await deps.defaultBase(ws.root));
     const workerId = `wk_${tag}`;
-    const nomac = apple && deps.nomacInBoxes();  // the box gets NoMac either way (lifecycle.ts); this only adds the brief
+    const nomac = apple && (await deps.nomacInBoxes());  // the box gets NoMac either way (lifecycle.ts); this only adds the brief
     try {
       const out = await deps.cloud({ ws, parentPaneId: c.paneId, workerId, title: args.title, branch, base, repo, brief: `${args.brief}${cloudWorkerFooter(parentName, base)}${nomac ? nomacFooter('box') : ''}` });
       // A local Project's unpushed branch can't be cut from in a box: say so, the Worker starts from the default branch.
@@ -214,5 +215,6 @@ const realDeps: WorkerDeps = {
   id: () => randomUUID().replace(/-/g, '').slice(0, 8),
   instaboxOn: () => readInstaboxPrefs().enabled,
   workerHarness: () => readHarnessSettings().worker,
-  nomacInBoxes: () => nomacSignedIn(),
+  // Asks Instabox (the sync is cached; a failure is retried after 10 min), so Swift work lands in a box only when that box gets NoMac.
+  nomacInBoxes: () => nomacSignedIn() && syncNomacSecret(cloud().boxes.provider, nomacSecret()).then((n) => n !== null),
 };

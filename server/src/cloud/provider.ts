@@ -57,6 +57,8 @@ export interface BoxProvider {
    * never argv, and is not kept). Optional: a provider without it can't carry NoMac's key into boxes.
    */
   putSecret?(name: string, value: string, hosts: string[]): Promise<void>;
+  /** Whether a proxy Secret `name` exists and may go to every one of `hosts` (read-only; works with an API key). */
+  hasSecret?(name: string, hosts: string[]): Promise<boolean>;
 }
 
 /** An in-memory provider for tests: records every call, and runs scripted exec answers. */
@@ -117,7 +119,19 @@ export class FakeProvider implements BoxProvider {
 
   async putSecret(name: string, value: string, hosts: string[]): Promise<void> {
     this.calls.push({ op: 'putSecret', args: [name, hosts] });
+    if (this.putSecretError) throw this.putSecretError;
     this.secretValues.set(name, value);
+  }
+
+  /** Set to make `putSecret` fail (an API key's exit 3). */
+  putSecretError: Error | null = null;
+  /** Secrets that already exist (saved in the dashboard): name → hosts. */
+  existingSecrets = new Map<string, string[]>();
+
+  async hasSecret(name: string, hosts: string[]): Promise<boolean> {
+    this.calls.push({ op: 'hasSecret', args: [name, hosts] });
+    const have = this.existingSecrets.get(name) ?? (this.secretValues.has(name) ? hosts : null);
+    return !!have && hosts.every((h) => have.includes(h));
   }
 
   attachArgv(boxId: string, command: string[]): string[] {

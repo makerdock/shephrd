@@ -27,6 +27,7 @@ import type { Activity } from './activity.ts';
 import { askHaiku } from './cheap-model.ts';
 import { firstMessageArgs, launchArgs, rolePreamble, setupWarning, trustWorktreeFolder, unattendedArgs, writePromptFile } from '../hierarchy/harness.ts';
 import { armSession } from './liveness.ts';
+import { hasCommits, refuseWorkspaceRoot } from '../worktrees/primary-guard.ts';
 import { CLOUD_FOOTER, closeCloud, cloudActed, spawnCloud } from '../cloud/session.ts';
 import { originDefault, originRepo } from '../cloud/repo.ts';
 import { type RunnerChoice, chooseRunner } from '../cloud/default-runner.ts';
@@ -287,16 +288,6 @@ export async function resolveRunner(ws: Workspace, opts: { runner?: SessionRunne
   return chooseRunner({ ...opts, enabled, repo: await originRepo(root), committed: !!root && (await hasCommits(root)) });
 }
 
-/** Whether the repo has a commit to branch from. */
-async function hasCommits(root: string): Promise<boolean> {
-  try {
-    await run('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD'], { timeout: 5000 });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** Where a Session's worktree goes: `<dataDir>/worktrees/<repo>/<branch>`, outside the repo so it stays clean. */
 export const worktreeDir = (repo: string, branch: string) => path.join(config.dataDir, 'worktrees', slugify(repo), branch.replace(/\//g, '-'));
 
@@ -358,6 +349,7 @@ export async function spawnSession(
     // Pre-trust the folder (Claude Code, Codex) and launch in the harness's non-interactive permission mode, so the
     // folder-trust and allow/deny prompts never appear; the liveness check below relays whatever still slips through.
     trustWorktreeFolder(kind, cwd);
+    await refuseWorkspaceRoot(cwd, root, branch);
     await startWhenShellReady(tab.paneId, kind, freeAgentName(kind, await getSnapshot()), [...launchArgs(kind, ws.id, { cwd, paneId: tab.paneId }), ...unattendedArgs(kind), ...(launch ?? [])]);
   } catch (err) {
     // Leave nothing half-made behind: the tab and the new (empty) worktree and branch go, and a new request is cancelled.
@@ -569,6 +561,7 @@ async function closeNow(
     // herdr reports no session id for every harness (Devin's integration may be missing): the transcript reader's.
     agentSessionId: lead?.sessionId ?? (lead ? fleet.transcriptSessionOf(lead.paneId) : null),
     cwd,
+    ...(o.session?.cloud ? { runner: 'cloud' as const } : {}),
     branch: isWorktree ? branch : (o.session?.branch ?? null),
     isWorktree,
     worktreeKept: isWorktree && kept.length > 0,

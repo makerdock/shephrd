@@ -257,6 +257,50 @@ model on a pinned endpoint, Instabox not ready) also run before the first write,
 | GET | `/orchestrators/:id/close-check` | The Close check alone (`CloseCheck`), closing nothing. 404 for an unknown Orchestrator. |
 | POST | `/orchestrators/:id/verdict/correction` `{checkId, verdict}` | The Verdict chip's "wrong" control: logs the correction and returns the updated Verdict. 400 for a bad body, 409 when the check can't be corrected. |
 
+### Keys & secrets (`/api/keys`: every credential the server reads)
+
+Settings → Keys & secrets on the Mac, a read-only list on the iPhone. One registry (`server/src/secrets/registry.ts`,
+routes `secrets/keys-routes.ts`, wire types `packages/shared/src/keys.ts`, Swift `mac/…/Models/Keys.swift`) knows where
+each credential lives and is the one lookup every reader uses (eve, voice calls, Composio, the orchestrator endpoint,
+Instabox's REST credential). Nothing was moved: the registry indexes today's files.
+
+| id | Name | Looked up in (first wins) | Set writes to |
+|---|---|---|---|
+| `eve` | `SHEPHRD_EVE_API_KEY`, else `SUBQ_API_KEY` | server env → `~/.shephrd/.env` → `~/.config/shephrd/env` | where it is, else `SUBQ_API_KEY` in `~/.shephrd/.env` |
+| `claude-token` | `CLAUDE_CODE_OAUTH_TOKEN` | same | where it is, else `~/.config/shephrd/env` |
+| `orchestrator-token` | `SHEPHRD_ORCHESTRATOR_AUTH_TOKEN` | server env → `orchestrator-model.json` `token` → env files | `orchestrator-model.json` |
+| `composio` | `COMPOSIO_API_KEY` | server env → `composio.json` `apiKey` → env files | `composio.json` |
+| `openai` | `OPENAI_API_KEY` | server env → env files | `~/.shephrd/.env` |
+| `instabox-api-key` | `INSTABOX_API_KEY` | server env → env files | `~/.shephrd/.env` |
+| `instabox-login` | — | `~/.config/instabox/credentials.json` | (sign in from Settings → Instabox) |
+| `instabox-secret-claude`, `instabox-secret-github` | the Instabox Secret names | `instabox secrets ls` | Claude: `instabox secrets set` (as `PUT /api/instabox/claude`); GitHub: Settings → Instabox |
+| `nomac` | — | `~/.nomac/credentials.json` | (sign in from Settings → Setup) |
+| `github-cli` | — | gh's `hosts.yml` | never (the user's own `gh auth`) |
+| `apns` | `SHEPHRD_APNS_KEY_PATH` | the `.p8` file it names | never (server env) |
+| `file-<hash>` | any | a line `request_secret` saved (indexed in `<dataDir>/keys-index.json`, name and path only), or a credential-named line already in either env file | that file |
+
+"Server env" that matches the line in `~/.config/shephrd/env` (systemd's `EnvironmentFile`) is reported as that file and
+can be changed there (the server's own `process.env` follows). Any other server-env value is pinned: set and remove
+answer 409.
+
+- `GET /api/keys` → `KeysStatus {keys: KeyEntry[], devices: LanDevice[]}`. Each `KeyEntry`: `id`, `title`, `name`,
+  `usedBy`, `set` (null = couldn't tell), `hint` (`…abcd`, only for a value of 16+ characters), `location` and `sources`
+  (`KeyLocation {kind, label, path}`), `changedAt` (set or removed through Shephrd, else the file's mtime), `breaks`
+  (what stops working without it), `actions {set, remove, revoke}`, `revokeNote`, `note`. Never a value.
+- `GET /api/keys/phone` → the same with every `hint` null. **The only keys route on the LAN allowlist.**
+- `PUT /api/keys/:id` `{value}` → `KeysStatus`. One line, trimmed, ≤ 16 KB. Registered with `redact.ts` first; files are
+  written atomically, mode 600. 404 unknown id, 405 not settable here, 409 pinned by the server env.
+- `DELETE /api/keys/:id` → `KeysStatus`. Removes it here: the env line, the settings field, or the CLI's sign-in file
+  (Instabox, NoMac). Nothing changes at the provider. A lower source (say the env file under a removed app key) then
+  shows as the one in effect.
+- `POST /api/keys/:id/revoke` `{confirm: true}` → `KeysStatus`. At the provider: `instabox-login` → `instabox logout`;
+  `instabox-secret-*` → `instabox secrets rm NAME --yes`. 400 without `confirm`, 405 for any other key, 503 without the
+  Instabox CLI.
+- Paired devices are revoked with the existing `POST /api/lan/devices/:id/revoke` ("Phone access (LAN)").
+
+A change to `orchestrator-token` or `claude-token` restarts the running Workspace agents (`onKeyChange`); eve restarts on
+its own when its key changes. Every write is behind `http/guard.ts`; a phone token reaches only `GET /api/keys/phone`.
+
 ### GitHub (add a Workspace from a GitHub repo)
 
 The Add a Workspace sheet's GitHub tab. Owners and repos come from the server's own `gh` login (`gh api …`); Shephrd keeps
@@ -310,7 +354,7 @@ Not on the phone's allowlist; full-scope devices (a paired Mac) can use them, wi
 | GET | `/attention/pr-status?id=` | A card with a PR came into view (or the app came to the front): → `AttentionPrStatus` `{item}`, the card with its PR read again when the last read is older than 15 s (`gh pr view`: state, draft, `mergeable`, `mergeStateStatus`, checks). One `gh` call per PR at a time, however many apps ask. Every card with that PR is updated and each list that changed is pushed as SSE `attention`, so other open apps refresh too. A PR that merged or closed elsewhere clears its card by itself (see "Cleared cards"): the answer is the card read as merged or closed, and the pushed list no longer has it. Only a live prompt's card is kept as "✓ Merged" / "Closed" (`mergeBlocker`, `actions` with `dismiss`) until dismissed (24 h at most). `id` is the card id (a query parameter: card ids hold `:` and `/`). 404 for no such card, 400 for a card without a PR, 403 for a PR outside the Workspace's repo. Also on the LAN. |
 | POST | `/attention/fix` `{id, problem}` | "Fix conflicts" (`problem: conflicts`) / "Fix checks" (`checks`) on a card with a PR: its Session is sent a fixed message naming the PR (conflicts: bring `origin/<base>` in, resolve, re-run lint and tests, push, report when MERGEABLE; checks: fix them, push, report when green). A closed Session is reopened first (same conversation and worktree) and gets it once its agent is ready. The Workspace agent is told. → `AttentionFixResult` `{ok, sentTo, reopened}`; Starts a recovery ("Agent recovery"): pressing it again while a Session is on that PR sends nothing. 409 when the PR is already merged/closed or there is no Session to ask, 403 outside the Workspace's repo. Also on the LAN. |
 | POST | `/attention/pr-dismiss` `{id}` | Dismiss a card whose PR is merged or closed, or an agent's feedback card (`report`, `feedback:<id>`), and only those (400 for any other). The phone's Dismiss for "✓ Merged" / "Closed" and feedback cards; the Mac uses `/attention/dismiss`. Recorded like any dismissal: it stays gone until something new happens on it. Also on the LAN. |
-| POST | `/attention/outcome` `{id, decision, note?}` | Decide on a delivered plan/ops/answer card (`OutcomeDecisionRequest`; `id` is `outcome:<requestId>`). `decision`: `approve` / `request-changes` (plan; `note` required), `done` / `retry` (ops), `acknowledge` (answer). Records `RequestRecord.decision`, sends `request-changes` / `retry` with the note to the Session (or tells the Workspace agent to reopen it when its tab is gone), and reports the decision to the Workspace agent. → `{ok, decision, sentTo}`; 400 for a decision the outcome doesn't take, 404 for no delivered outcome. Also on the LAN. |
+| POST | `/attention/outcome` `{id, decision, note?}` | Decide on a delivered plan/ops/answer card (`OutcomeDecisionRequest`; `id` is `outcome:<requestId>`). `decision`: `approve` / `request-changes` (plan; `note` required), `done` / `retry` (ops), `acknowledge` (answer). An ops delivery that carries a `command` (a step the Session wasn't allowed to do) offers `approve-step` (primary) / `not-now` / `done` instead: `approve-step` is an explicit, logged approval (`RequestRecord.decision` `{kind, at, by: 'user'}`, an `approved` entry in Cleared history with the command) sent to the asking Session as `[shephrd approval] …` with the exact command, or, when that Session is closed, as a turn to the Workspace agent; the request stays in progress. `not-now` runs nothing, closes the request and is logged (`declined`). Nothing runs on the server. Records `RequestRecord.decision`, sends `request-changes` / `retry` with the note to the Session (or tells the Workspace agent to reopen it when its tab is gone), and reports the decision to the Workspace agent. → `{ok, decision, sentTo}`; 400 for a decision the outcome doesn't take, 404 for no delivered outcome. Also on the LAN. |
 | GET | `/media?path=<absolute or ~/ path>` | One local image or video (png, jpg, gif, webp, heic, mp4, m4v, mov, webm), served with its type, `nosniff` and a sandbox CSP; Range requests work. Only when its real path (symlinks resolved) is a regular file under the data dir (Session worktrees are in `<dataDir>/worktrees`) or a `/tmp/claude-*` scratch dir, or an image (never a video) under a Session worktree root or a screenshot folder Sessions link (`~/.herdr/worktrees`, `~/.shephrd/worktrees`, `~/Downloads`, `~/Library/Application Support/CleanShot/media`; `media.ts` `imageRoots`), else 404 (`server/src/media/media.ts`). Reusable by any feature that shows local media (Needs-you cards, chat). Also on the LAN (read-only). |
 | POST | `/attention/merge` `{id, url?}` | `gh pr merge --squash` the card's PR (you clicked Merge, then Confirm). Any card with a `pr`: a PR card, a Session's blocked or done card, or a chat decision/answer whose refs name a PR in this repo (`AttentionItem.pr`). `url`, when sent, must be that card's PR (400 otherwise), so a confirm never merges a different PR than it showed. The PR is re-read first and refused when it is a draft, closed, conflicting or failing checks (`mergeBlocker`, merge-gate.ts); `already merged` is a success (also when `gh` fails because it merged meanwhile). A refusal or a `gh` failure is 400 `AttentionMergeError` `{error, detail, item}`: `error` is one short plain line ("Can't merge: it conflicts with main.", `friendlyMergeError`), `detail` is what `gh` said without the command line (Details only, never on the card itself), and `item` is the card with its PR read again right away (pushed too). Every card that carried the PR is cleared at once into the history ("Cleared cards"), whether merged here or elsewhere; a card that covers other PRs still open stays, carrying the next one. Refused when the PR is not in the Workspace's own repo (`scope.ts`; a Workspace with no GitHub remote owns no PR). Afterwards a chat answer card is acknowledged and a decision card answered (its choice that says merge, else `reply`), and the Workspace agent is told; other cards go on the next rebuild, and the Session auto-closes as any merged one does. → `{ok, output}`. Also on the LAN. |
 | GET | `/standups[?workspaceId=]` | The Overview page's standups: `Standup[]`, **one per project** (Workspace folder) that has live agents (its Workspace agent, once started, and each live Project/Session) or ledger requests touched in the last 24 h, across every Workspace (or one; 404 for an unknown id), waiting-on-you first, then most recently active. Each card is written about the project as a whole, not per Session: `done` (since the last standup, i.e. the last 24 h: merged PRs and delivered work), `doing`, `blocked` (needs you / blocked), `next` (all string lists, any may be empty), plus `needsYou`, `agents` (how many it was built from), `prs` (only the Workspace's own repo), `lastActiveAt`, `generatedAt`, `source` (`model` / `facts`). Built from the facts of every agent in the Workspace (plan todos and their `completedAt`, queued todos, reports, PRs, Needs you, activity, the last reply) plus the Workspace's ledger requests (so a Session that merged and closed still counts), and summarised by **one Haiku turn per Workspace**; cached per Workspace by a fingerprint of those facts and rewritten only when they change (at most every 2 min) or every 30 min. The request waits up to 8 s for rewrites, then answers with the stale or facts-only words; a finished rewrite goes out as SSE `standups` `{workspaceId, standups: [card]}`. A failed model call stores a facts-only card (`source: 'facts'`). Scoped: a Workspace's card uses only its own agents, requests and repo. Secrets are redacted (`redact.ts`) in the facts, the model's prompt and every card served. Also on the LAN (read-only). |
@@ -931,7 +975,7 @@ Closing never asks and never loses work. Before anything is closed, `closeSessio
 |---|---|---|---|
 | GET | `/api/workspaces/:id/closed-sessions?limit=` | | `ClosedSession[]` |
 | GET | `/api/closed-sessions/:id/content?limit=&before=` | | `ChannelContent`, read-only: its agent's own transcript (it outlives the tab and the worktree), paged as above. 404 for an unknown id, no agent session id, or a harness with no transcript (OpenCode, Codex and Devin are read by their session id only; for Codex and Devin it is the one their tracker found when herdr reported none). Also on the LAN. The apps open it when you tap a closed todo. |
-| POST | `/api/closed-sessions/:id/reopen` | | `{ ok, tabId, paneId, resumed }`. Opens a new tab in the same folder, re-adding the worktree from its branch if needed, and runs `claude --resume <id>` / `opencode --session <id>` / `codex resume <id>` / `devin --resume <id>`. |
+| POST | `/api/closed-sessions/:id/reopen` | | `{ ok, ...ReopenResult }` = `{ ok, tabId, paneId, resumed, where, cwd, box?, branch, warning }`. `where`: `cloud` (a Session that ran in a box gets a new box on its branch, under the Instabox caps; `resumed` is false: the old box and its conversation went when it closed), `worktree` (a cloud Session when no box can be made — caps, Instabox off, no GitHub origin — or any Session recorded on a branch in the primary checkout: a git worktree on its branch, `warning` says why) or `folder` (a Project, or a repo with no commits). It never opens an agent for a branch in the Workspace root (`worktrees/primary-guard.ts`); with no way onto the branch it fails (400). Otherwise opens a new tab in the same folder, re-adding the worktree from its branch if needed, and runs `claude --resume <id>` / `opencode --session <id>` / `codex resume <id>` / `devin --resume <id>`. |
 
 The Workspace agent's tools are `close_session` (no approval) and `reopen_session`. Its context lists "Recently closed".
 
@@ -1224,7 +1268,27 @@ minute. The Mac app relays `ProcessInfo.thermalState`, which wins while it is fr
 - `GET /attention/system` → the open `system` cards. `POST /attention/dismiss {id}` with a `system:` id dismisses one
   until its condition changes.
 
-**Levels** (policy.ts, hysteresis): `busy` at ≥ 0.75 load per core (leaves under 0.55), memory pressure warn or thermal
+**Local agent limit** (`server/src/system/slots.ts`; the hard count that blocks starts, the load guard above stays the
+softer signal and still pauses builds):
+- Default `min(cores − 1, memory ÷ 1.2 GB)`, at least 1 (3 on 4 cores / 7.7 GB); Settings → "Local agents at once" sets it
+  (`<dataDir>/local-agents.json`). It counts every local herdr agent across all Workspaces: Sessions, Projects, Workers,
+  idea agents, fleet tabs, and agents or tabs Shephrd did not start. Not Workspace agents (in-process), not cloud/Instabox
+  mirror panes.
+- `spawn_session` (local runner), `start_project` and `spawn_worker` (local) over the limit return
+  `SlotQueuedResult {queued: true, id, position, reason, limit, used}` instead of starting; FIFO, persisted in
+  `<dataDir>/local-queue.json` and restored on restart; a queued launch starts by itself when a slot frees (a [report] to the
+  Workspace agent, or a note in the Project's pane). With Instabox on and no explicit `runner: 'local'`, a Session or a Claude
+  Project goes to a cloud box instead of queueing (if the cloud caps refuse, it queues). An explicit `runner: 'local'`
+  stays local and queued. A start the limit admits still passes the load guard.
+- `GET /system/slots` → `LocalSlots {limit, defaultLimit, custom, used, agents[], queue[]}` (also `SystemLoad.slots`, SSE
+  `load`). `PUT /system/slots/limit {limit: 1…64 | null}` (Mac only). `POST /system/slots/cancel {id}` and
+  `/system/slots/move-to-cloud {id}` → `SlotActionResult {ok, error, result?, slots}` (409 when refused; both also on the
+  phone's allowlist).
+- The Workspace agent's context has a `## Local agents: N of M slots used` block listing the queue.
+- Fleets must launch through `spawn_worker` / `start_project` (the queue), never raw `herdr tab create`: raw tabs bypass the
+  queue, although their agents still count against the limit.
+
+**Levels** (policy.ts, hysteresis)**Levels** (policy.ts, hysteresis): `busy` at ≥ 0.75 load per core (leaves under 0.55), memory pressure warn or thermal
 fair; `overloaded` at ≥ 1.25 per core (leaves under 0.9), memory critical, thermal serious/critical, or free disk under
 3 GB. Going up takes 2 samples in a row; going down takes 3 in a row under the exit line, then drops to what the exit
 test says. Override any threshold in `<dataDir>/load-guard.json` (`LoadThresholds` keys; `"enabled": false`, or

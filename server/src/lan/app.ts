@@ -176,6 +176,9 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // Write: only those choices, each validated (known harnesses, the model-id grammar, the caps' ranges, no unknown
   // field). No endpoint URL, token, Secret or Instabox sign-in: `/api/orchestrator/*` and `/api/instabox*` stay off this list.
   route('GET', '/api/settings/phone'),
+  // Keys & secrets (secrets/keys-routes.ts), read-only: each key's name, what uses it, where it lives, set or not and
+  // when it changed, and the paired devices. No hint, no value, and no set, remove or revoke: those need the Mac.
+  route('GET', '/api/keys/phone'),
   route('PUT', '/api/settings/phone'),
   // Voice calls with a Workspace's agent (calls/): start one (the reply carries a short-lived OpenAI client secret for
   // that call only, never the API key), read it, run one of its tools, end it. The tools do only what this list already
@@ -215,6 +218,11 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // and Resume all type into every agent, so they stay on the Mac (loopback) only.
   route('GET', '/api/system/load'),
   route('GET', '/api/attention/system'),
+  // The local-agent limit's queue (system/slots.ts): read it, cancel a queued launch, or move one to a cloud box. The limit itself
+  // (`PUT /api/system/slots/limit`) stays on the Mac.
+  route('GET', '/api/system/slots'),
+  route('POST', '/api/system/slots/cancel'),
+  route('POST', '/api/system/slots/move-to-cloud'),
   route('POST', '/api/ideas/:id/answer'),
   route('POST', '/api/ideas/:id/pipeline'),
   // Renaming (ideas/rename.ts): the display name only (IDEA.md's title, the tab labels); never a folder. A suggestion

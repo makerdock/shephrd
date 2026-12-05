@@ -305,9 +305,10 @@ export interface OutcomeDelivery {
 /**
  * What the user said about a delivery, from its "Needs you" card (`POST /attention/outcome`).
  * `approve` / `request-changes` (plan), `done` / `retry` (ops), `acknowledge` (answer: "Got it"); which ones each
- * outcome offers is `OUTCOME_DECISIONS` (outcomes.ts).
+ * outcome offers is `OUTCOME_DECISIONS` (outcomes.ts). An ops delivery that hands the user a step (`command`) offers
+ * `approve-step` (go ahead and do it: an explicit, logged approval) / `not-now` instead (`opsDecisions`).
  */
-export type OutcomeDecisionKind = 'approve' | 'request-changes' | 'done' | 'retry' | 'acknowledge';
+export type OutcomeDecisionKind = 'approve' | 'request-changes' | 'done' | 'retry' | 'acknowledge' | 'approve-step' | 'not-now';
 
 
 export interface OutcomeDecision {
@@ -315,6 +316,8 @@ export interface OutcomeDecision {
   /** Request changes / retry: what to change, in the user's words. */
   note: string | null;
   at: number;
+  /** Who decided: always the signed-in user (`user`); a button press, never an agent. Logged with `at` for `approve-step`. */
+  by?: 'user';
 }
 
 /**
@@ -364,8 +367,8 @@ export interface AttentionCleared {
   title: string;
   /** One short line for the history row: "Merged #155 · auto-dismissed", "Request cancelled · auto-dismissed". */
   label: string;
-  reason: 'merged' | 'closed' | 'request-done' | 'request-cancelled' | 'superseded' | 'triaged' | 'resolved';
-  /** `resolved`: the Workspace agent's reason, in full (the label carries a short version). */
+  reason: 'merged' | 'closed' | 'request-done' | 'request-cancelled' | 'superseded' | 'triaged' | 'resolved' | 'approved' | 'declined';
+  /** `resolved`: the Workspace agent's reason, in full (the label carries a short version). `approved` / `declined`: the step's exact command. */
   note?: string | null;
   /** `superseded`: the card that replaced it (server card-dedupe.ts), e.g. `ask:req_…`. */
   supersededBy?: string | null;
@@ -838,6 +841,8 @@ export interface ClosedSession {
   /** The agent's own session id, resumed on reopen. */
   agentSessionId: string | null;
   cwd: string;
+  /** `cloud`: it ran in its own box, so `cwd` is only the mirror tab's folder (the Workspace root), never a checkout to reopen in. */
+  runner?: SessionRunner;
   branch: string | null;
   /** A git worktree (not the primary checkout). */
   isWorktree: boolean;
@@ -857,6 +862,21 @@ export interface ClosedSession {
   archivedAt?: number | null;
   progress?: { done: number; total: number };
   plan?: ProjectPlan | null;
+}
+
+/** Where `POST /closed-sessions/:id/reopen` / `reopen_session` brought a Session back: its own new box, a git worktree on its branch, or its folder (a Project, or a repo with no commits). Never the primary checkout of a repo with commits. */
+export interface ReopenResult {
+  tabId: string;
+  paneId: string;
+  /** The agent's own conversation was resumed. False for a cloud Session (its box, and the conversation in it, went when it closed) and when none was saved. */
+  resumed: boolean;
+  where: 'cloud' | 'worktree' | 'folder';
+  /** The folder it runs in; null in a box. */
+  cwd: string | null;
+  box?: string;
+  branch: string | null;
+  /** Why it did not come back where it was, or what is lost (a cloud Session reopened locally; no conversation). */
+  warning: string | null;
 }
 
 /**

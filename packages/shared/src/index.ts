@@ -4,13 +4,14 @@
 // the PA's Revive request tool both send.
 
 export { REVIVE_REQUEST } from './revive.ts';
-export { OUTCOME_DECISIONS, SESSION_OUTCOMES, sessionOutcome } from './outcomes.ts';
+export { OPS_STEP_DECISIONS, OUTCOME_DECISION_KINDS, OUTCOME_DECISIONS, SESSION_OUTCOMES, sessionOutcome } from './outcomes.ts';
 export { OUTBOX_PROTOCOL_VERSION } from './cloud.ts';
 export type { CloudCall, CloudReply, SpawnWorkerResult } from './cloud.ts';
 export type * from './shephrd.ts';
 export type * from './playbook.ts';
 export type * from './rich-ui.ts';
 export type * from './lan.ts';
+export type * from './keys.ts';
 export type * from './server.ts';
 export type * from './workspaces.ts';
 export type * from './github.ts';

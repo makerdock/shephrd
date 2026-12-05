@@ -1,4 +1,6 @@
 import express, { type Request, type Response } from 'express';
+import { onKeyChange } from '../secrets/registry.ts';
+import { OUTCOME_DECISION_KINDS } from '@shephrd/shared';
 import type { AttentionMergeError, AttentionPrStatus, AttentionSnoozeResult, ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
@@ -72,6 +74,10 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const r = express.Router();
   const emit = (ev: ServerEvent) => fleet.emit('event', ev);
   const agents = new WorkspaceAgents(fleet, emit);
+  // A key the Workspace agents start with changed in Settings → Keys & secrets: restart them on it, like a model change.
+  onKeyChange((id) => {
+    if (id === 'orchestrator-token' || id === 'claude-token') for (const a of agents.all()) a.reconfigure();
+  });
   const migrations = new MigrationQueue(fleet);
   onHarnessSettingsChange((next, previous, source) => {
     if (next.orchestrator === previous.orchestrator) return;
@@ -458,7 +464,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   // A delivered plan/ops/answer card's buttons: approve / request-changes, done / retry, acknowledge.
   r.post('/attention/outcome', async (req, res) => {
     const { id, decision, note } = req.body ?? {};
-    const kinds: OutcomeDecisionKind[] = ['approve', 'request-changes', 'done', 'retry', 'acknowledge'];
+    const kinds: OutcomeDecisionKind[] = [...OUTCOME_DECISION_KINDS];
     if (typeof id !== 'string' || !kinds.includes(decision)) return void res.status(400).json({ error: `id and decision (${kinds.join(', ')}) are required` });
     try {
       res.json({ ok: true, ...(await attention.decide(id, decision, typeof note === 'string' ? note : null)) });

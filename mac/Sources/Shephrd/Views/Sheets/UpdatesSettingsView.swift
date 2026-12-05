@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum SettingsTab: Hashable { case general, setup, updates, phone, apps, instabox, agentTools, skills, orchestrator, move }
+enum SettingsTab: Hashable { case general, setup, updates, phone, apps, instabox, keys, agentTools, skills, orchestrator, move }
 
 /// Settings → Updates: this app and the window's server against main, what changed, and one button each. The server's
 /// restarts it, so it is confirmed first.

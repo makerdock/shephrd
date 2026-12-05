@@ -17,6 +17,7 @@ import { promisify } from 'node:util';
 import { config } from '../config.ts';
 import type { Box, BoxProvider, BoxState, CreateBoxOptions, ExecResult } from './provider.ts';
 import { redact } from './secrets.ts';
+import { keyValue, loginFileText } from '../secrets/registry.ts';
 
 /** Where Shephrd installs the CLI when the machine has none: its own npm prefix, off the user's PATH. */
 const toolsDir = () => path.join(config.dataDir, 'tools', 'instabox');
@@ -179,10 +180,11 @@ export const envFile = (env: Record<string, string>) =>
 
 /** The REST credential for leases: an API key, else the CLI's sign-in. Never logged, never cached past the call. */
 async function apiAuth(): Promise<Record<string, string> | null> {
-  if (process.env.INSTABOX_API_KEY) return { 'X-API-Key': process.env.INSTABOX_API_KEY };
-  const dir = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  // Both through the secrets registry (`secrets/registry.ts`: `instabox-api-key`, then the `instabox-login` file).
+  const key = keyValue('instabox-api-key');
+  if (key) return { 'X-API-Key': key };
   try {
-    const j = JSON.parse(await readFile(path.join(dir, 'instabox', 'credentials.json'), 'utf8')) as { accessToken?: unknown };
+    const j = JSON.parse(loginFileText('instabox-login') ?? '') as { accessToken?: unknown };
     return typeof j.accessToken === 'string' && j.accessToken ? { Authorization: `Bearer ${j.accessToken}` } : null;
   } catch {
     return null;
@@ -238,6 +240,12 @@ export class InstaboxProvider implements BoxProvider {
     if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(name) || hosts.some((h) => !/^[a-z0-9.-]{1,100}$/.test(h))) throw new Error('bad secret name or host');
     const r = await runCli(['secrets', 'set', name, ...hosts.flatMap((h) => ['--host', h]), '--json'], { stdin: value, timeoutMs: 30_000 });
     if (r.code !== 0) throw new Error(`instabox secrets set failed (exit ${r.code})`);
+  }
+
+  async hasSecret(name: string, hosts: string[]): Promise<boolean> {
+    const out = await cliJson<{ items?: { name?: string; delivery?: string; hosts?: string[] }[] }>(['secrets', 'ls'], { timeoutMs: 30_000 });
+    const s = (out.items ?? []).find((i) => i.name === name && i.delivery === 'proxy');
+    return !!s && hosts.every((h) => s.hosts?.includes(h));
   }
 
   async remove(boxId: string): Promise<void> {

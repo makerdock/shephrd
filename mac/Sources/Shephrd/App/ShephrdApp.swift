@@ -22,6 +22,7 @@ import SwiftUI
 /// `--render-card-media <media.json> <dir>` renders a PR card with a server-produced media list (`CardMediaSnapshot`), then exits.
 /// `--demo --card-media <media.json>` puts that media list on the demo PR card, to try the card's media live.
 /// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
+/// `--render-keys <dir> [--json <file>]` renders Settings → Keys & secrets from a saved `GET /api/keys` body (else the live one), then exits.
 /// `--render-instabox <dir> [--live]` renders Settings → Instabox in each state (fixtures, or the live server's), then exits.
 /// `--render-setup <dir> [--live]` renders the server setup screen in each state (fixtures, or the live server's), then exits.
 /// `--render-mac-mode <dir>` renders onboarding's "How should this Mac run Shephrd?" and Settings' mode row (fixtures), then exits.
@@ -108,6 +109,10 @@ struct ShephrdApp: App {
             RecoverySnapshot.renderAndExit(to: args[i + 1], wire: wire)
         }
         if let i = args.firstIndex(of: "--render-phone-access"), i + 1 < args.count { PhoneAccessSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-keys"), i + 1 < args.count {
+            let json = args.firstIndex(of: "--json").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+            KeysSnapshot.renderAndExit(to: args[i + 1], json: json)
+        }
         if let i = args.firstIndex(of: "--render-composio"), i + 1 < args.count {
             let search = args.firstIndex(of: "--search").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? ""
             ComposioSnapshot.renderAndExit(to: args[i + 1], demo: args.contains("--demo"), search: search)
@@ -314,6 +319,7 @@ struct SettingsView: View {
                 Tab("Phone", systemImage: "iphone", value: SettingsTab.phone) { PhoneAccessView() }
                 Tab("Apps", systemImage: "square.grid.2x2", value: SettingsTab.apps) { ComposioSettingsView() }
                 Tab("Instabox", systemImage: "shippingbox", value: SettingsTab.instabox) { InstaboxSettingsView() }
+                Tab("Keys", systemImage: "key", value: SettingsTab.keys) { KeysSettingsView() }
                 Tab("Agent tools", systemImage: "puzzlepiece.extension", value: SettingsTab.agentTools) { AgentToolsSettingsView() }
                 Tab("Skills", systemImage: "sparkles", value: SettingsTab.skills) { SkillsSettingsView() }
                 Tab("Orchestrator", systemImage: "cpu", value: SettingsTab.orchestrator) { OrchestratorSettingsView() }
@@ -348,6 +354,10 @@ struct SettingsView: View {
             InstaboxSettingsView()
                 .tabItem { Label("Instabox", systemImage: "shippingbox") }
                 .tag(SettingsTab.instabox)
+
+            KeysSettingsView()
+                .tabItem { Label("Keys", systemImage: "key") }
+                .tag(SettingsTab.keys)
 
             AgentToolsSettingsView()
                 .tabItem { Label("Agent tools", systemImage: "puzzlepiece.extension") }

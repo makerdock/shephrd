@@ -49,7 +49,7 @@ import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { stats } from '../transcripts/stats.ts';
 import { serverIdentity, serverRoute } from '../server-info.ts';
 import { migrationRouter } from '../machine-move/routes.ts';
-import { loadGuard } from '../system/live.ts';
+import { loadGuard, localSlots, userLimit } from '../system/live.ts';
 import { systemRouter } from '../system/routes.ts';
 
 /** Keys the UI may send to a blocked agent (approval menus, interrupts). */
@@ -456,7 +456,7 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(slackSummaryRouter(fleet));
   // The load guard (system/): `GET /system/load`, Pause all / Resume all, the app's thermal relay, the `system` cards.
   // Before the Workspace agent router: it takes `POST /attention/dismiss` for `system:` ids and passes the rest on.
-  r.use(systemRouter(loadGuard));
+  r.use(systemRouter(loadGuard, localSlots, userLimit));
   r.use(workspaceAgentRouter(fleet, prompts));
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));
