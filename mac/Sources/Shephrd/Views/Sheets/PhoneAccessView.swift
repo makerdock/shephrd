@@ -94,6 +94,31 @@ struct PhoneAccessView: View {
                     }
                 }
 
+                if let s = status, s.listening {
+                    // Another Mac that runs Shephrd as a client only (onboarding's "Connect to a server") pairs here.
+                    section("Pair a Mac") {
+                        if let p = s.pairing, p.scope == LanScope.full {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("On the other Mac, open this link or paste it into \"Connect to a server\". It gets full access to \(store.isRemote ? store.serverName : "this server"), like this Mac.")
+                                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                Text(p.link).font(.system(size: 11, design: .monospaced)).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                                Text("Code \(p.displayCode). Expires \(Date(timeIntervalSince1970: p.expiresAt / 1000), style: .relative). Single use.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                HStack {
+                                    Button("Copy link") {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(p.link, forType: .string)
+                                    }
+                                    Button("Cancel") { run { try await api.cancelLanPairing() } }
+                                }
+                            }
+                        } else {
+                            Button("Pair a Mac…") { run { try await api.startMacPairing() } }.disabled(busy)
+                                .help("A full-access code for another Mac that connects to this server as a client")
+                        }
+                    }
+                }
+
                 if let s = status, !s.devices.isEmpty {
                     section("Paired devices") {
                         ForEach(s.devices) { d in

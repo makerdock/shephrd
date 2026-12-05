@@ -78,6 +78,11 @@ final class AppUpdate {
     /// The server on this Mac, whatever this window shows.
     private var api: APIClient { APIClient() }
 
+    /// This Mac is a client only (`MacMode.client`): there is no server here to build the app, so nothing here talks to
+    /// localhost. The app is updated from its checkout instead (`mac/bundle.sh`), or by switching to local mode.
+    static var clientOnly: Bool { UserDefaults.standard.string(forKey: MacMode.key) == MacMode.client.rawValue }
+    static let clientOnlyNote = "This Mac runs Shephrd as a client only, so there is no server here to build app updates. Rebuild the app from its checkout (mac/bundle.sh), or run a server on this Mac (Settings → General)."
+
     /// Whether this process is an app bundle that can be swapped.
     static var isBundle: Bool { Bundle.main.bundleURL.pathExtension == "app" }
 
@@ -87,6 +92,7 @@ final class AppUpdate {
     static var replaceableForRenders: Bool?
 
     func load(check: Bool = false) async {
+        if Self.clientOnly { status = nil; return }
         guard let commit = Self.commit, Self.isBundle else { return }
         do {
             status = check ? try await api.checkUpdates(app: commit) : try await api.updateStatus(app: commit)
@@ -100,6 +106,7 @@ final class AppUpdate {
 
     /// Builds main's app on this Mac's server, then swaps it in and relaunches.
     func update() async {
+        if Self.clientOnly { error = Self.clientOnlyNote; return }
         guard !busy, let commit = Self.commit, Self.isBundle else { return }
         busy = true
         error = nil

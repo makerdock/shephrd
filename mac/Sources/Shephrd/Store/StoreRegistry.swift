@@ -57,10 +57,65 @@ final class StoreRegistry {
         lastServer = demo ? ServerConnection.localId : connections.activeId
     }
 
-    /// `id` if it is a known server, else This Mac (a saved window whose server was removed meanwhile). Demo has one.
+    /// `id` if it is a known server, else the fallback: This Mac, or in client mode the first paired server (a saved
+    /// window whose server was removed meanwhile, or This Mac's windows after switching to client mode). Demo has one.
     func resolve(_ id: String?) -> String {
-        if !demo, let id, connections.connection(id) != nil { return id }
-        return ServerConnection.localId
+        if demo { return ServerConnection.localId }
+        if let id, connections.connection(id) != nil { return id }
+        return connections.fallbackId
+    }
+
+    // MARK: - Mode (`MacMode`)
+
+    /// Windows show onboarding (`MacModeView`) instead of a server: a fresh install, or client mode with no paired
+    /// server. Never in demo.
+    var needsOnboarding: Bool { !demo && connections.needsOnboarding }
+
+    /// A `shephrd://pair` link that arrived while onboarding was up: the onboarding screen picks it up and pairs.
+    var pendingPairLink: ServerPairLink?
+
+    /// Switches the mode. Client mode: every window on This Mac moves to the first paired server (or to onboarding when
+    /// there is none) and This Mac's store stops now, so nothing talks to localhost any more. Local mode adds This Mac
+    /// back to the switcher; no window moves.
+    func setMode(_ mode: MacMode) {
+        guard !demo else { return }
+        connections.setMode(mode)
+        guard mode == .client else { return }
+        let local = ServerConnection.localId
+        let fallback = connections.fallbackId
+        if fallback != local {
+            for w in windowServers.filter({ $0.value == local }).map(\.key) { move(w, to: fallback) }
+        }
+        stopping[local]?.cancel()
+        stopping[local] = nil
+        if connects { stores[local]?.stop() }
+        stores[local] = nil
+        started.remove(local)
+        if lastServer == local { setLast(connections.fallbackId) }
+    }
+
+    /// Onboarding's "Connect to a server": redeems the full-scope link, keeps the server, and switches to client mode
+    /// on it. The windows (all on onboarding) then open on it. Returns the error to show, nil on success.
+    func connectAsClient(_ link: ServerPairLink) async -> String? {
+        guard !demo else { return "Pairing isn't available in demo mode" }
+        do {
+            let (c, token) = try await ServerPairing.redeem(link)
+            guard connections.add(c, token: token) else { return "Couldn't save the token in the Keychain" }
+            connections.activate(c.id)
+            setMode(.client)
+            setLast(c.id)
+            store(for: c.id).toast = "Connected to \(c.name)"
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Onboarding's "Run locally on this Mac" (or Settings → General): today's app, on This Mac.
+    func runLocally() {
+        guard !demo else { return }
+        setMode(.local)
+        setLast(ServerConnection.localId)
     }
 
     /// The store for `id`, made on first use (not started: `register` or `route` starts it, outside a view update).
@@ -168,6 +223,11 @@ final class StoreRegistry {
     /// A `shephrd://` link from outside, delivered to `window`. `server=<id>` in the query sends it to that server's
     /// window; a pairing link stays with the window it arrived at (pairing moves that window to the new server).
     func openExternal(_ url: URL, arrivedAt window: UUID) {
+        // Onboarding is up: there is no server to hand the link to. A pairing link waits for the onboarding screen.
+        if needsOnboarding {
+            if url.host?.lowercased() == "pair", let link = ServerPairLink(url) { pendingPairLink = link }
+            return
+        }
         let here = windowServers[window] ?? lastServer
         if url.host?.lowercased() != "pair",
            let target = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "server" })?.value,
@@ -190,18 +250,22 @@ final class StoreRegistry {
         store(for: id).toast = "Connected to \(connections.connection(id)?.name ?? "the server")"
     }
 
-    /// Forgets a paired server: every window on it moves to This Mac and its store stops now.
+    /// Forgets a paired server: every window on it moves to the fallback (This Mac, or in client mode the next paired
+    /// server; with none left, the windows show onboarding) and its store stops now.
     func removeServer(_ id: String) {
         guard id != ServerConnection.localId else { return }
         let moving = windowServers.filter { $0.value == id }.map(\.key)
         connections.remove(id)
-        for w in moving { move(w, to: ServerConnection.localId) }
+        let fallback = connections.fallbackId
+        if connections.connection(fallback) != nil {
+            for w in moving { move(w, to: fallback) }
+        }
         stopping[id]?.cancel()
         stopping[id] = nil
         if connects { stores[id]?.stop() }
         stores[id] = nil
         started.remove(id)
-        if lastServer == id { setLast(ServerConnection.localId) }
+        if lastServer == id { setLast(connections.fallbackId) }
     }
 }
 

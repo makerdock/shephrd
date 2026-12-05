@@ -3,7 +3,7 @@ import Observation
 import Security
 
 /// The servers this Mac can drive (plan D6). "This Mac" (the local server,
-/// `APIClient.defaultBaseURL`) is always first and can't be removed; remote boxes are added by redeeming a full-scope
+/// `APIClient.defaultBaseURL`) is first and can't be removed, except in client mode (`MacMode`), where it isn't listed; remote boxes are added by redeeming a full-scope
 /// `shephrd://pair?url&code&fp&name` link (`ServerPairing`) and persisted: the list (no secrets) in UserDefaults, each
 /// token in the login Keychain only (`KeychainVault`). Each window picks its own server (`StoreRegistry`, one `AppStore`
 /// per server); `activeId` is the server of the window used last, where a window without a saved server opens.
@@ -230,36 +230,53 @@ enum ServerPairing {
 
 // MARK: - The list
 
-/// The connections and which one is active. Persists the list in `defaults` (`serverConnections`, no tokens) and the
-/// active id (`activeServerId`); tokens go to `vault`.
+/// The connections and which one is active. Persists the list in `defaults` (`serverConnections`, no tokens), the
+/// active id (`activeServerId`) and the mode (`macMode`, `MacMode`); tokens go to `vault`.
+///
+/// In `client` mode This Mac is not in `connections` at all, so nothing can resolve to it: `fallbackId` (where a
+/// removed or unknown server falls back to) is the first paired server instead. Until a mode is chosen (a fresh
+/// install) it lists This Mac as before; the window shows onboarding instead (`needsOnboarding`).
 @Observable
 @MainActor
 final class ConnectionStore {
     static let listKey = "serverConnections"
     static let activeKey = "activeServerId"
 
-    /// This Mac first, then paired servers in the order they were added.
-    private(set) var connections: [ServerConnection]
+    /// This Mac first (not in client mode), then paired servers in the order they were added.
+    var connections: [ServerConnection] { includesThisMac ? [ServerConnection.thisMac] + remotes : remotes }
+    /// Paired servers, in the order they were added.
+    private(set) var remotes: [ServerConnection]
     private(set) var activeId: String
+    /// Nil until onboarding (or an older install's migration, `MacMode.initial`) decides.
+    private(set) var mode: MacMode?
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let vault: TokenVault
 
-    init(defaults: UserDefaults = .standard, vault: TokenVault = KeychainVault()) {
+    init(defaults: UserDefaults = .standard, vault: TokenVault = KeychainVault(),
+         launchAgentInstalled: () -> Bool = MacMode.launchAgentInstalled) {
         self.defaults = defaults
         self.vault = vault
+        mode = MacMode.initial(defaults: defaults, launchAgentInstalled: launchAgentInstalled)
         let saved = defaults.data(forKey: Self.listKey).flatMap { try? JSONDecoder().decode([ServerConnection].self, from: $0) } ?? []
-        connections = [ServerConnection.thisMac] + saved.filter { $0.isRemote }
+        remotes = saved.filter { $0.isRemote }
         let wanted = defaults.string(forKey: Self.activeKey) ?? ServerConnection.localId
         activeId = ServerConnection.localId
-        // A remote connection whose token is gone (Keychain cleared) can't be used: start on This Mac instead.
-        if connections.contains(where: { $0.id == wanted }), wanted == ServerConnection.localId || vault.token(for: wanted) != nil {
+        activeId = fallbackId
+        // A remote connection whose token is gone (Keychain cleared) can't be used: start on the fallback instead.
+        if connection(wanted) != nil, wanted == ServerConnection.localId || vault.token(for: wanted) != nil {
             activeId = wanted
         }
     }
 
-    var active: ServerConnection { connection(activeId) ?? ServerConnection.thisMac }
-    var remotes: [ServerConnection] { connections.filter(\.isRemote) }
+    /// This Mac is a server here: local mode, or no mode chosen yet.
+    var includesThisMac: Bool { mode != .client }
+    /// The window shows onboarding instead of a server: no mode chosen yet, or client mode with no paired server left.
+    var needsOnboarding: Bool { mode == nil || (mode == .client && remotes.isEmpty) }
+    /// Where an unknown or removed server falls back to: This Mac, or in client mode the first paired server.
+    var fallbackId: String { includesThisMac ? ServerConnection.localId : remotes.first?.id ?? ServerConnection.localId }
+
+    var active: ServerConnection { connection(activeId) ?? connection(fallbackId) ?? ServerConnection.thisMac }
 
     func connection(_ id: String) -> ServerConnection? { connections.first { $0.id == id } }
 
@@ -275,17 +292,17 @@ final class ConnectionStore {
         guard c.isRemote, vault.setToken(token, for: c.id) else { return false }
         var c = c
         c.needsRepair = false
-        if let i = connections.firstIndex(where: { $0.id == c.id }) { connections[i] = c } else { connections.append(c) }
+        if let i = remotes.firstIndex(where: { $0.id == c.id }) { remotes[i] = c } else { remotes.append(c) }
         save()
         return true
     }
 
-    /// Forgets a paired server and its token. This Mac can't be removed; removing the active one activates This Mac.
+    /// Forgets a paired server and its token. This Mac can't be removed; removing the active one activates the fallback.
     func remove(_ id: String) {
         guard id != ServerConnection.localId else { return }
-        connections.removeAll { $0.id == id }
+        remotes.removeAll { $0.id == id }
         vault.removeToken(for: id)
-        if activeId == id { activeId = ServerConnection.localId }
+        if activeId == id { activeId = fallbackId }
         save()
     }
 
@@ -295,9 +312,18 @@ final class ConnectionStore {
         save()
     }
 
+    /// Switches the mode (onboarding, Settings). Client mode drops This Mac: an active This Mac moves to the first
+    /// paired server. Callers move the windows (`StoreRegistry.setMode`).
+    func setMode(_ new: MacMode) {
+        mode = new
+        defaults.set(new.rawValue, forKey: MacMode.key)
+        if connection(activeId) == nil { activeId = fallbackId }
+        save()
+    }
+
     func setNeedsRepair(_ id: String, _ value: Bool = true) {
-        guard let i = connections.firstIndex(where: { $0.id == id }), connections[i].isRemote, connections[i].needsRepair != value else { return }
-        connections[i].needsRepair = value
+        guard let i = remotes.firstIndex(where: { $0.id == id }), remotes[i].needsRepair != value else { return }
+        remotes[i].needsRepair = value
         save()
     }
 
@@ -310,8 +336,9 @@ final class ConnectionStore {
 // MARK: - Remote-aware UI
 
 extension AppStore {
-    /// This store's server (`serverId`), This Mac when it was removed meanwhile.
-    var server: ServerConnection { connections.connection(serverId) ?? ServerConnection.thisMac }
+    /// This store's server (`serverId`), the fallback (This Mac, or in client mode the first paired server) when it was
+    /// removed meanwhile.
+    var server: ServerConnection { connections.connection(serverId) ?? connections.active }
     /// This store's server runs on another machine. Views read this (never the URL) to hide what only works next to the
     /// server: Finder and editor actions, files read from disk, the file panel, "Open in Browser", the LAN toggle.
     var isRemote: Bool { server.isRemote }

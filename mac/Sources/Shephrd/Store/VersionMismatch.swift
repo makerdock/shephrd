@@ -121,6 +121,8 @@ extension AppStore {
             return .ready
         case .app:
             let updater = AppUpdate.shared
+            // Client only: no server on this Mac builds the app.
+            if AppUpdate.clientOnly { return .failed(AppUpdate.clientOnlyNote) }
             if let step = updater.step { return .updating(step) }
             // The server on this Mac builds the app, so it goes first.
             if updater.localServerTooOld { return .command(UpdateCommand.text(host: nil, os: nil)) }

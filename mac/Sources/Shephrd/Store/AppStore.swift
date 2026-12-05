@@ -1162,12 +1162,12 @@ extension AppStore {
         }
     }
 
-    /// Forgets a paired server; when it was active, This Mac becomes active.
+    /// Forgets a paired server; when it was active, the fallback (This Mac, or the next paired server) becomes active.
     func removeServer(_ id: String) {
         if let registry { registry.removeServer(id); return }
         let wasActive = id == serverId
         connections.remove(id)
-        if wasActive { switchServer(to: ServerConnection.localId) }
+        if wasActive { switchServer(to: connections.fallbackId) }
     }
 
     /// Everything that came from a server, back to how a fresh launch starts. UI preferences kept in UserDefaults

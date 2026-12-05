@@ -7,6 +7,28 @@ import SwiftUI
 /// moves only this window (`WindowServerActions`). Its sidebar / side chat layout is its own (`LayoutPrefs`).
 struct ServerWindow: View {
     @Environment(StoreRegistry.self) private var registry
+    var request: WindowRequest?
+
+    /// A fresh install, or client mode with no paired server: onboarding instead of a server (`MacModeView`). No store is
+    /// made for it, so nothing reaches any server until a mode is chosen.
+    var body: some View {
+        if registry.needsOnboarding {
+            MacModeView()
+                .frame(minWidth: 1180, minHeight: 720)
+                .preferredColorScheme(.dark)
+                .navigationTitle("Shephrd")
+                .onOpenURL { [registry] url in
+                    if url.host?.lowercased() == "pair", let link = ServerPairLink(url) { registry.pendingPairLink = link }
+                }
+        } else {
+            ServerWindowContent(request: request)
+        }
+    }
+}
+
+/// A window on its server (`ServerWindow` once a mode is chosen).
+struct ServerWindowContent: View {
+    @Environment(StoreRegistry.self) private var registry
     @Environment(\.openWindow) private var openWindow
     var request: WindowRequest?
     /// The server this window shows, across relaunches (empty until the window first appears).
@@ -91,6 +113,19 @@ struct SettingsRoot: View {
     @State private var holder = UUID()
 
     var body: some View {
+        if registry.needsOnboarding {
+            // No server to show settings for (client mode with none paired, or no mode yet): only the mode, and no store,
+            // so nothing reaches localhost.
+            Form { MacModeSettings() }
+                .padding(20)
+                .frame(width: 420)
+                .preferredColorScheme(.dark)
+        } else {
+            serverSettings
+        }
+    }
+
+    @ViewBuilder private var serverSettings: some View {
         let id = registry.lastServer
         SettingsView()
             .id(id)

@@ -1888,7 +1888,10 @@ as `phone`):
   own access, and any later settings route there starts out denied). The denylist matches case-insensitively, decoded,
   with repeated and trailing slashes ignored. Anything outside `/api` → 404. Host, Origin, preflight and bearer checks are
   the same as for a phone; the CSRF defence is the refused `Origin` plus the bearer token (no `X-Shephrd` on the LAN).
-- A full-scope code can only be opened from localhost (a shell on the box) or by an already-paired full-scope device.
+- A full-scope code can only be opened from localhost (a shell on the box) or by an already-paired full-scope device
+  (the Mac app's Settings → Phone → Pair a Mac, for another Mac).
+- A Mac in client-only mode (no local server; onboarding's "Connect to a server", `mac/Sources/Shephrd/Store/MacMode.swift`)
+  is an ordinary `full` device: no other scope or route exists for it.
 - **Audit log.** Every full-scope request that is not GET/HEAD (refused ones included) is appended, before it runs, to
   `<dataDir>/remote-audit.jsonl` (0600), one JSON object per line: `{at (ISO time), deviceId, name, method, path}`. Never
   the body, the query string or the token. If the line can't be written, the request is refused with 503.
