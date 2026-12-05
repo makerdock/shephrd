@@ -322,6 +322,10 @@ struct WorkspaceRow: View {
         .contextMenu {
             Button("Standup") { store.openStandup(workspace.id) }
             Divider()
+            if workspace.root != nil {
+                RunnerDefaultPicker(current: workspace.runnerDefault) { store.setRunnerDefault(workspace, $0) }
+                Divider()
+            }
             if store.isArchived(workspace) {
                 Button("Unarchive") { store.unarchive(workspace) }
             } else {

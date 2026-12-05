@@ -53,6 +53,14 @@ enum ProjectHeaderSnapshot {
             }
         }.padding(16)
         ok = render(marks, width: 560, to: url.appendingPathComponent("execution-marks.png")) && ok
+        // M7: the reason behind the chip (the popover's content, since a popover can't be rendered off screen) and the
+        // Workspace's "Run new Sessions" choice.
+        var why = session
+        why.execution = reasoned
+        ok = write(why, width: 1180, store: store, to: url.appendingPathComponent("project-header-exec-reason.png")) && ok
+        ok = render(ExecutionReasonView(execution: reasoned).background(Color(white: 0.16)).clipShape(RoundedRectangle(cornerRadius: 10)).padding(20),
+                    width: 340, to: url.appendingPathComponent("execution-reason-popover.png")) && ok
+        ok = render(RunnerPickerPreview(), width: 300, to: url.appendingPathComponent("runner-default-picker.png")) && ok
         exit(ok ? 0 : 1)
     }
 
@@ -79,6 +87,11 @@ enum ProjectHeaderSnapshot {
                                 localReason: "Swift/Xcode work needs NoMac, whose key is only on this machine",
                                 nomac: NomacInfo(signedIn: true, active: true, machine: "ses_f86f", inBoxes: true))),
     ]
+
+    /// A Session the Workspace agent kept on this machine, with its one-line reason (M7).
+    static let reasoned = ExecutionInfo(runner: "local", box: nil, workers: ExecutionWorkers(cloud: 1, local: 0, boxes: ["box-a1"]),
+                                        localReason: nil, nomac: NomacInfo(signedIn: true, active: false, machine: nil, inBoxes: true),
+                                        reason: "needs this machine: uses the Simulator", chosenBy: "workspace-agent")
 
     /// "6 MCPs · 331 skills", as in the screenshot.
     static func capabilities(paneId: String) -> AgentCapabilities {
@@ -120,5 +133,26 @@ enum ProjectHeaderSnapshot {
         try? png.write(to: file)
         print("\(file.path)  \(Int(host.bounds.width))×\(Int(host.bounds.height)) pt")
         return true
+    }
+}
+
+/// The Workspace sidebar menu's "Run new Sessions" choice as it draws in the menu (a real `Menu` can't render off
+/// screen): Auto, This machine (checked), Instabox.
+private struct RunnerPickerPreview: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Run new Sessions").font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 6)
+            ForEach(RunnerDefaultPicker.options, id: \.0) { o in
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark").opacity(o.id == "local" ? 1 : 0).frame(width: 12)
+                    Text(o.label)
+                    Spacer()
+                }
+                .font(.system(size: 13)).padding(.horizontal, 12).padding(.vertical, 4)
+            }
+        }
+        .padding(.vertical, 6)
+        .background(Color(white: 0.16)).clipShape(RoundedRectangle(cornerRadius: 10))
+        .padding(20)
     }
 }
