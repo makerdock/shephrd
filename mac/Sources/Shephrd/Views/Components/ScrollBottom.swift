@@ -133,6 +133,7 @@ extension View {
 private struct FollowsScrollBottom: ViewModifier {
     @Binding var state: ScrollBottomState
     var toEnd: () -> Void
+    @State private var pin = PinToEnd()
 
     func body(content: Content) -> some View {
         if #available(iOS 18, macOS 15, *) {
@@ -146,10 +147,34 @@ private struct FollowsScrollBottom: ViewModifier {
                 }
                 // A streamed reply growing, its finished copy replacing it, a reload, rows re-measured: back to the end.
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.containerSize.height } action: { old, new in
-                    if state.pinsToEnd(heightFrom: old, to: new) { toEnd() }
+                    if state.pinsToEnd(heightFrom: old, to: new) { pin.request(toEnd) }
                 }
         } else {
             content
+        }
+    }
+}
+
+/// Runs the scroll to the end off the layout pass, once per turn, and gives up after a few in a row. Called inline from
+/// the scroll geometry's action, `scrollTo` made the lazy stack re-estimate its rows, which changed the content size,
+/// which called it again in the same pass: the app never came back (`SideChatMountTests` hung on "focus Needs you",
+/// which resizes the chat). A pin that lands changes nothing, so a streak means a self-made loop; it ends the streak.
+@MainActor
+final class PinToEnd {
+    static let maxStreak = 4
+    private var scheduled = false
+    private var streak = 0
+
+    func request(_ toEnd: @escaping () -> Void) {
+        guard !scheduled, streak < Self.maxStreak else { return }
+        scheduled = true
+        streak += 1
+        DispatchQueue.main.async { [self] in
+            scheduled = false
+            toEnd()
+            // A quiet moment (no further size change asked for a pin) ends the streak.
+            let seen = streak
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [self] in if streak == seen { streak = 0 } }
         }
     }
 }

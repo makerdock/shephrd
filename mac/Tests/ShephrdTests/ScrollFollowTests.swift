@@ -162,3 +162,17 @@ final class ScrollFollowTests: XCTestCase {
         XCTAssertFalse(atEnd().pinsToEnd(heightFrom: 15_000, to: 15_000.2))
     }
 }
+
+@MainActor
+final class PinToEndTests: XCTestCase {
+    /// A pin that keeps asking for another (a self-made loop) is cut off, and runs off the calling pass.
+    func testARunawayPinStopsAndNeverRunsInline() {
+        let pin = PinToEnd()
+        var runs = 0
+        func again() { pin.request { runs += 1; again() } }
+        again()
+        XCTAssertEqual(runs, 0, "never inline")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(runs, PinToEnd.maxStreak)
+    }
+}
