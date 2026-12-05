@@ -384,12 +384,14 @@ struct ChatView: View {
                         .submitLabel(.send)
                         .padding(.vertical, 11)
                         // A hardware keyboard: Return sends, ⇧Return / ⌥Return type a newline (`ShortcutCatalog`).
-                        // The newline is the field's own; `keyNewline` keeps the software-Return rule below from
-                        // reading it as a send.
+                        // iOS types nothing for an ignored ⇧Return, so the newline is added here, at the end (a
+                        // SwiftUI field on iOS 17 doesn't say where the cursor is); `keyNewline` keeps the
+                        // software-Return rule below from reading it as a send.
                         .onKeyPress(.return, phases: .down) { press in
                             guard ShortcutCatalog.returnSends(press.modifiers) else {
                                 keyNewline = true
-                                return .ignored
+                                draft += "\n"
+                                return .handled
                             }
                             if !blocked { submit() }
                             return .handled

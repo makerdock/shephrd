@@ -284,11 +284,11 @@ struct ChatMediaViewer: View {
             .tabViewStyle(.page(indexDisplayMode: items.count > 1 ? .automatic : .never))
             .ignoresSafeArea()
         }
-        // A hardware keyboard: ← / → the previous / next image (esc closes, `FullScreenViewer`).
-        .keyCommands {
-            Button("Previous Image") { step(-1) }.shortcut(.previousItem, enabled: index > 0)
-            Button("Next Image") { step(1) }.shortcut(.nextItem, enabled: index < items.count - 1)
-        }
+        // A hardware keyboard: esc closes it (as VoiceOver's escape does), ← / → the previous / next image.
+        .escapeDismisses([
+            KeyBinding(.previousItem, enabled: index > 0) { step(-1) },
+            KeyBinding(.nextItem, enabled: index < items.count - 1) { step(1) },
+        ])
     }
 
     private func step(_ delta: Int) {

@@ -66,7 +66,7 @@ struct ProjectsHome: View {
                 }
             } else {
                 pager(list)
-                    .keyCommands { homeKeys(list) }
+                    .keyScope(homeKeys(list))
                     // In reorder mode a tap anywhere above the bar ends it (and does nothing else).
                     .overlay {
                         if reordering {
@@ -174,9 +174,9 @@ struct ProjectsHome: View {
             }
             .escapeDismisses()
         }
-        .sheet(isPresented: $showAll, onDismiss: { searchAll = false }) {
+        .sheet(isPresented: $showAll) {
             NavigationStack {
-                WorkspacesView(startSearching: searchAll, initialQuery: fixtureOpen == "search" ? fixtureQuery : "") { id in
+                WorkspacesView(startSearching: $searchAll, initialQuery: fixtureOpen == "search" ? fixtureQuery : "") { id in
                     selection = id
                     showAll = false
                 }
@@ -303,7 +303,7 @@ struct ProjectsHome: View {
     /// Chat / Todo / Artifacts tabs, as the Mac's Navigate menu does. With text in the page's composer the plain ⌘-arrows
     /// stay the text field's (line and document start/end) and only the ⌥⌘ ones navigate. An end of a list unbinds
     /// its key, so it falls through.
-    @ViewBuilder private func homeKeys(_ list: [Workspace]) -> some View {
+    private func homeKeys(_ list: [Workspace]) -> [KeyBinding] {
         let pages = [OverviewPage.id] + list.map(\.id)
         let typing = selection.map { store.composerHasText(in: $0) } ?? false
         let previousPage = ShortcutCatalog.adjacent(pages, from: selection, by: -1)
@@ -311,22 +311,23 @@ struct ProjectsHome: View {
         // The project's tab is the page's `@AppStorage`, which the home doesn't observe: the step is read when the key
         // is pressed, so at either end ⌘←/→ do nothing (on the Overview they are unbound).
         let tab = selection.flatMap { id in id == OverviewPage.id ? nil : id }
-        Button("Jump to…") { showJump = true }.shortcut(.jumpTo)
-        Button("Previous Workspace") { go(previousPage) }.shortcut(.previousWorkspace, enabled: previousPage != nil && !typing)
-        Button("Next Workspace") { go(nextPage) }.shortcut(.nextWorkspace, enabled: nextPage != nil && !typing)
-        Button("Previous Workspace") { go(previousPage) }.shortcut(.previousWorkspaceTyping, enabled: previousPage != nil)
-        Button("Next Workspace") { go(nextPage) }.shortcut(.nextWorkspaceTyping, enabled: nextPage != nil)
-        Button("Previous Tab") { stepTab(-1, in: tab) }.shortcut(.previousTab, enabled: tab != nil && !typing)
-        Button("Next Tab") { stepTab(1, in: tab) }.shortcut(.nextTab, enabled: tab != nil && !typing)
-        Button("Previous Tab") { stepTab(-1, in: tab) }.shortcut(.previousTabTyping, enabled: tab != nil)
-        Button("Next Tab") { stepTab(1, in: tab) }.shortcut(.nextTabTyping, enabled: tab != nil)
-        Button("Needs You") { inbox = InboxScope(workspaceId: nil) }.shortcut(.needsYou)
-        Button("Settings") { showSettings = true }.shortcut(.settings)
-        Button("Search Workspaces") {
-            searchAll = true
-            showAll = true
-        }
-        .shortcut(.search)
+        return [
+            KeyBinding(.jumpTo) { showJump = true },
+            KeyBinding(.previousWorkspace, enabled: previousPage != nil && !typing) { go(previousPage) },
+            KeyBinding(.nextWorkspace, enabled: nextPage != nil && !typing) { go(nextPage) },
+            KeyBinding(.previousWorkspaceTyping, enabled: previousPage != nil) { go(previousPage) },
+            KeyBinding(.nextWorkspaceTyping, enabled: nextPage != nil) { go(nextPage) },
+            KeyBinding(.previousTab, enabled: tab != nil && !typing) { stepTab(-1, in: tab) },
+            KeyBinding(.nextTab, enabled: tab != nil && !typing) { stepTab(1, in: tab) },
+            KeyBinding(.previousTabTyping, enabled: tab != nil) { stepTab(-1, in: tab) },
+            KeyBinding(.nextTabTyping, enabled: tab != nil) { stepTab(1, in: tab) },
+            KeyBinding(.needsYou) { inbox = InboxScope(workspaceId: nil) },
+            KeyBinding(.settings) { showSettings = true },
+            KeyBinding(.search) {
+                searchAll = true
+                showAll = true
+            },
+        ]
     }
 
     private func go(_ page: String?) {

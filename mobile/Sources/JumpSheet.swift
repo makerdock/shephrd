@@ -1,39 +1,12 @@
 import SwiftUI
 
-/// Hardware-keyboard shortcuts on the phone and iPad. Every key comes from the shared `ShortcutCatalog` (the Mac's menu
-/// reads the same table). Where they are bound:
+/// Where the phone's keys are bound (all from `ShortcutCatalog`, through `KeyRouter`):
 /// - the home (`ProjectsHome.homeKeys`): ⌘K Jump to…, ⌘↑/↓ and ⌥⌘↑/↓ previous/next page, ⌘←/→ and ⌥⌘←/→ the project's
 ///   Chat / Todo / Artifacts tabs, ⌥⌘N the Needs-you inbox, ⌘, Settings, ⌘F search the Workspaces list;
 /// - the composer (ChatView.swift): Return and ⌘Return send, ⇧Return / ⌥Return a newline;
-/// - every sheet and viewer: esc closes (`escapeDismisses`); the media viewer ←/→; the artifact browser ⌘[ ⌘] ⌘R ⌘F.
+/// - every sheet and viewer: esc closes (`escapeDismisses`); the Jump sheet ↑/↓ and Return; the media viewer ←/→; the
+///   artifact browser ⌘[ ⌘] ⌘R ⌘F.
 /// An iPhone has no ⌘-hold overlay, so the Jump sheet lists the keys under its results.
-
-// MARK: - Hidden key buttons
-
-extension View {
-    /// Buttons that exist only for their keyboard shortcuts: invisible, untappable and hidden from VoiceOver.
-    func keyCommands<Keys: View>(@ViewBuilder _ keys: () -> Keys) -> some View {
-        background {
-            ZStack { keys() }
-                .opacity(0)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
-
-    /// esc closes the sheet or full-screen cover this is the root of (`dismiss` of its presentation).
-    func escapeDismisses() -> some View { modifier(EscapeDismiss()) }
-}
-
-private struct EscapeDismiss: ViewModifier {
-    @Environment(\.dismiss) private var dismiss
-
-    func body(content: Content) -> some View {
-        content.keyCommands {
-            Button("Close") { dismiss() }.shortcut(.dismiss)
-        }
-    }
-}
 
 // MARK: - Recents
 
@@ -115,7 +88,7 @@ struct JumpSheet: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
             }
         }
-        .escapeDismisses()
+        .escapeDismisses([KeyBinding(.open) { if rows.indices.contains(highlighted) { pick(rows[highlighted]) } }])
         .onAppear {
             query = initialQuery
             fieldFocused = true

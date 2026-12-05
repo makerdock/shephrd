@@ -227,13 +227,12 @@ struct PhoneArtifactViewer: View {
             }
         }
         // A hardware keyboard: the ⋯ menu's actions (as the Mac's artifact viewer binds them), and esc closes.
-        .keyCommands {
-            Button("Back") { browser.webView.goBack() }.shortcut(.back, enabled: browser.canGoBack)
-            Button("Forward") { browser.webView.goForward() }.shortcut(.forward, enabled: browser.canGoForward)
-            Button("Reload") { browser.reload() }.shortcut(.reload)
-            Button("Find in Page") { browser.find() }.shortcut(.find)
-        }
-        .escapeDismisses()
+        .escapeDismisses([
+            KeyBinding(.back, enabled: browser.canGoBack) { browser.webView.goBack() },
+            KeyBinding(.forward, enabled: browser.canGoForward) { browser.webView.goForward() },
+            KeyBinding(.reload) { browser.reload() },
+            KeyBinding(.find) { browser.find() },
+        ])
     }
 
     private var moreMenu: some View {

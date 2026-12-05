@@ -30,6 +30,10 @@ targets:
   ShephrdMobile:
     type: application
     platform: iOS
+    # `xcodebuild test -scheme ShephrdMobile` runs the UI tests (the hardware-keyboard shortcuts, UITests/).
+    scheme:
+      testTargets:
+        - ShephrdMobileUITests
     sources:
       - path: Sources
       - path: ../mac/Sources/Shephrd/Models/Wire.swift
@@ -208,3 +212,16 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: app.shephrd.mobile.pair
             CFBundleURLSchemes: [shephrd-mobile]
+  # The hardware-keyboard shortcuts end to end on the fixture home (KeyboardShortcutsUITests.swift).
+  ShephrdMobileUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: ShephrdMobile
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.shephrd.mobile.uitests
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES

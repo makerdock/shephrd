@@ -68,8 +68,6 @@ struct FullScreenViewer<Content: View, Bottom: View>: View {
         .presentationBackground(.clear)
         .preferredColorScheme(.dark)
         .accessibilityAction(.escape) { dismiss() }
-        // A hardware keyboard: esc closes it, as VoiceOver's escape does.
-        .escapeDismisses()
     }
 
     private var bar: some View {

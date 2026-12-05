@@ -14,7 +14,7 @@ enum ShortcutAction: String, CaseIterable, Sendable {
     case newWindow, closeTab, toggleSidebar, toggleSideChat, showWorkspaces, showIdeas, previousSidebarTab, nextSidebarTab
     case bookTime, playbook
     // The phone only: the Workspaces list's search, the artifact browser and the media viewer.
-    case search, back, forward, reload, find, previousItem, nextItem, dismiss
+    case search, back, forward, reload, find, previousItem, nextItem, dismiss, open
 }
 
 enum ShortcutPlatform: Sendable {
@@ -91,6 +91,8 @@ enum ShortcutCatalog {
         Shortcut(action: .previousItem, key: .leftArrow, modifiers: [], title: "Previous Image", platform: .phone),
         Shortcut(action: .nextItem, key: .rightArrow, modifiers: [], title: "Next Image", platform: .phone),
         Shortcut(action: .dismiss, key: .escape, modifiers: [], title: "Close", platform: .phone),
+        // The Jump sheet's highlighted row (its field is single-line, so Return types nothing there).
+        Shortcut(action: .open, key: .return, modifiers: [], title: "Open", platform: .phone),
     ]
 
     /// Pairs that share keys on purpose because they live in different views (never on screen together): ⌘F searches

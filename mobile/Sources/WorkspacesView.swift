@@ -6,13 +6,15 @@ import SwiftUI
 struct WorkspacesView: View {
     @Environment(MobileStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    /// Open with the search field focused (⌘F).
-    var startSearching = false
+    /// Set by ⌘F: focus the search field on open (and clear it). A binding, not a value: the sheet's content is built
+    /// from a render of the home that ran before ⌘F, which would hand over a stale `false`.
+    var startSearching: Binding<Bool> = .constant(false)
     /// Typed into the search field on open (`-homeFixture search <query>`).
     var initialQuery = ""
     let onSelect: (String) -> Void
     @State private var query = ""
-    @State private var searching = false
+    /// The search field has focus (⌘F).
+    @FocusState private var searching: Bool
     @State private var composio: ComposioStatus?
     /// A row's long-press "Standup": that project's Standup sheet, over this list.
     @State private var standup: StandupScope?
@@ -50,11 +52,20 @@ struct WorkspacesView: View {
                 .listRowBackground(Theme.surface1)
             }
         }
-        .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search projects")
-        .onSubmit(of: .search) { if let first = filtered.first { onSelect(first.id) } }
+        // Above the list, not a row in it: a row isn't built yet when the sheet appears, so ⌘F couldn't focus it.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            searchField
+                .padding(.horizontal, 14).frame(height: 40)
+                .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, Theme.Space.margin).padding(.top, 8).padding(.bottom, 4)
+                .background(Theme.sheet)
+        }
         .onAppear {
-            if startSearching { searching = true }
             if !initialQuery.isEmpty { query = initialQuery }
+            if startSearching.wrappedValue {
+                searching = true
+                startSearching.wrappedValue = false
+            }
         }
         .scrollContentBackground(.hidden)
         .background(Theme.sheet)
@@ -80,6 +91,25 @@ struct WorkspacesView: View {
     private func loadComposio() async {
         guard let client = store.client else { return }
         composio = try? await client.composio()
+    }
+
+    /// A plain field rather than `.searchable`: that one couldn't be focused from ⌘F on iOS 27 (neither `isPresented`
+    /// nor `searchFocused` took). Return opens the best match.
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.text3)
+            TextField("Search projects", text: $query)
+                .focused($searching)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.go)
+                .onSubmit { if let first = filtered.first { onSelect(first.id) } }
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.text3) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear")
+            }
+        }
     }
 
     /// `sorted`, or with a query the ones whose name matches, best match first.
