@@ -502,6 +502,13 @@ struct Composer: View {
             store.toast = "A file didn't upload to \(store.serverName). Retry or remove it, then send."
             return
         }
+        // The last look: a path the typing check missed (a very long text, an edit it didn't see) still never goes out.
+        if remote, !renderingSnapshot, uploadWorkspaceId != nil,
+           LocalFiles.find(in: t).contains(where: { f in !localUploads.contains { $0.found.raw == f.raw } }) {
+            uploadLocalFiles()
+            store.toast = "Still uploading. Send again in a moment."
+            return
+        }
         guard !t.isEmpty else { return }
         onSend(t, target)
         if let pasteChat { pastes.sent(owner: composerId, chat: pasteChat) }
