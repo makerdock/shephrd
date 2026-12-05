@@ -173,6 +173,9 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // Write: only those choices, each validated (known harnesses, the model-id grammar, the caps' ranges, no unknown
   // field). No endpoint URL, token, Secret or Instabox sign-in: `/api/orchestrator/*` and `/api/instabox*` stay off this list.
   route('GET', '/api/settings/phone'),
+  // Keys & secrets (secrets/keys-routes.ts), read-only: each key's name, what uses it, where it lives, set or not and
+  // when it changed, and the paired devices. No hint, no value, and no set, remove or revoke: those need the Mac.
+  route('GET', '/api/keys/phone'),
   route('PUT', '/api/settings/phone'),
   // Voice calls with a Workspace's agent (calls/): start one (the reply carries a short-lived OpenAI client secret for
   // that call only, never the API key), read it, run one of its tools, end it. The tools do only what this list already
