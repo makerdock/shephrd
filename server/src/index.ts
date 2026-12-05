@@ -10,6 +10,7 @@ import { localOnly } from './http/guard.ts';
 import { apiRouter } from './http/routes.ts';
 import { LanListener } from './lan/listener.ts';
 import { lanRouter } from './lan/routes.ts';
+import { instaboxKeys, keysRouter } from './secrets/keys-routes.ts';
 import { Apns } from './notify/apns.ts';
 import { wireNotifications } from './notify/wire.ts';
 import { db } from './store/db.ts';
@@ -89,6 +90,8 @@ const lan = new LanListener({
 // Needs-you notifications: a `notify` event for the Mac and an APNs push for paired phones, once per new card.
 wireNotifications(fleet, lan.devices, apns);
 app.use('/api/lan', lanRouter(lan));
+// Settings → Keys & secrets (secrets/keys-routes.ts): on the API router, so the LAN app's allowlist and denylist apply.
+api.use(keysRouter({ devices: () => lan.status().devices, instabox: instaboxKeys }));
 app.use('/api', api);
 
 // Serve the built PWA when it exists (production / installed mode).

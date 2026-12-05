@@ -258,6 +258,33 @@ export class Instabox {
     return this.status();
   }
 
+  /**
+   * The keys page (`secrets/registry.ts`): the org Secrets' names (metadata only, `secrets ls`), null when the CLI is
+   * missing, signed out or didn't answer. Short timeout: the page must not hang on an offline CLI.
+   */
+  async secretNamesList(): Promise<string[] | null> {
+    try {
+      const r = await this.deps.run(['secrets', 'ls', '--json'], { timeoutMs: 8_000 });
+      if (r.code !== 0) return null;
+      return (parse<{ items?: { name: string }[] }>(r.stdout)?.items ?? []).map((i) => i.name);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Delete an org Secret at Instabox (`secrets rm NAME --yes`). Boxes made after it lose it. */
+  async removeSecret(name: string): Promise<void> {
+    if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(name)) throw new InstaboxError(400, 'bad Secret name');
+    const r = await this.deps.run(['secrets', 'rm', name, '--yes', '--json'], { timeoutMs: 30_000 });
+    if (r.code !== 0) throw new InstaboxError(502, `Instabox didn't delete the Secret: ${cliError(r, 'instabox secrets rm')}`);
+  }
+
+  /** Sign this server out of Instabox: `instabox logout` revokes the sign-in and forgets it. */
+  async logout(): Promise<void> {
+    const r = await this.deps.run(['logout', '--json'], { timeoutMs: 30_000 });
+    if (r.code !== 0) throw new InstaboxError(502, `Instabox didn't sign out: ${cliError(r, 'instabox logout')}`);
+  }
+
   private async saveSecret(name: string, value: string, hosts: string[]): Promise<void> {
     const r = await this.deps.run(['secrets', 'set', name, ...hosts.flatMap((h) => ['--host', h]), '--json'], { stdin: value, timeoutMs: 30_000 });
     if (r.code !== 0) throw new InstaboxError(502, `Instabox didn't save the token: ${cliError(r, 'instabox secrets set')}`);

@@ -118,6 +118,14 @@ limits) and `PhoneSettingsUpdate` (every part optional; the server refuses unkno
 orchestrator and Instabox types above: never a token, key, endpoint URL path, sign-in code or account. Swift mirror:
 `mac/…/Models/PhoneSettings.swift`, compiled into the phone too.
 
+## keys.ts
+
+Settings → Keys & secrets (docs/API.md "Keys & secrets"), re-exported from `index.ts`: `KeysStatus` (`keys`,
+`devices: LanDevice[]`), `KeyEntry` (id, title, name, `usedBy`, `set`, `hint` — `…abcd` at most, null on the phone —
+`location` and `sources` as `KeyLocation {kind: KeyStore, label, path}`, `changedAt`, `breaks`, `actions: KeyActions
+{set, remove, revoke}`, `revokeNote`, `note`), `KeySetRequest {value}` and `KeyRevokeRequest {confirm: true}`. No type
+here carries a value. Swift mirror: `mac/…/Models/Keys.swift`, compiled into the phone too.
+
 ## capabilities.ts
 
 Agent tools: the MCP servers and skills each harness gives an orchestrator (docs/API.md "Agent tools"), re-exported from

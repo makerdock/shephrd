@@ -90,6 +90,9 @@ final class LanClient: @unchecked Sendable {
     /// `GET /api/settings/phone`: the Settings page (harness, model, Instabox), secret-free. Allowlisted.
     func phoneSettings() async throws -> PhoneSettings { try await send(PhoneSettings.self, "GET", "api/settings/phone") }
 
+    /// `GET /api/keys/phone`: Keys & secrets, read-only metadata (never a value or hint). Allowlisted.
+    func keys() async throws -> KeysStatus { try await send(KeysStatus.self, "GET", "api/keys/phone", timeout: 30) }
+
     /// `PUT /api/settings/phone`: only the fields set; the server validates every value and answers the new settings.
     /// Turning Instabox on reads its CLI, so it gets the longer timeout.
     func setPhoneSettings(_ update: PhoneSettingsUpdate) async throws -> PhoneSettings {

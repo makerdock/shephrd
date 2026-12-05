@@ -44,6 +44,12 @@ struct PhoneSettingsView: View {
                 agentsSection(s)
                 orchestratorSection(s)
                 sandboxSection(s)
+                Section {
+                    NavigationLink { PhoneKeysView() } label: { Label("Keys & secrets", systemImage: "key") }
+                } footer: {
+                    Text("Which keys the server has and where they live. Read-only on the phone.")
+                }
+                .listRowBackground(Theme.surface1)
                 Section {} footer: {
                     Text("Endpoint URLs, tokens, API keys and the Instabox sign-in stay on the Mac: Settings → Orchestrator and Settings → Instabox.")
                 }

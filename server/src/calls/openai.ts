@@ -1,5 +1,5 @@
 import { redact } from '../redact.ts';
-import { envValue } from '../secrets/env.ts';
+import { keyValue } from '../secrets/registry.ts';
 import { ProviderError, scrubKey, type MintInput, type MintedSecret, type RealtimeToolSchema, type VoiceProvider } from './provider.ts';
 
 /**
@@ -22,7 +22,7 @@ export const SECRET_TTL_SEC = 600;
 const MINT_TIMEOUT_MS = 15_000;
 
 /** `OPENAI_API_KEY`, or null. Never logged. */
-export const openaiKey = (env: NodeJS.ProcessEnv = process.env): string | null => envValue('OPENAI_API_KEY', env).value;
+export const openaiKey = (env: NodeJS.ProcessEnv = process.env): string | null => keyValue('openai', env);
 
 /** The `client_secrets` request body: the realtime session the secret is scoped to. */
 export function mintBody(instructions: string, tools: RealtimeToolSchema[], model = REALTIME_MODEL, voice = REALTIME_VOICE) {

@@ -1,0 +1,81 @@
+/* Shephrd's Theme.swift (Mac) as CSS, then the Keys page's own pieces. */
+.mk {
+  --sh-page: #09090b; --sh-canvas: #111113; --sh-surface: #1a1a1d; --sh-card: #1e1e21; --sh-raised: #26262a;
+  --sh-line: rgba(255,255,255,.08); --sh-faintline: rgba(255,255,255,.05); --sh-ink2: rgba(255,255,255,.07); --sh-ink3: rgba(255,255,255,.1);
+  --sh-text: #9d9da1; --sh-strong: #ececee; --sh-faint: #6c6c70;
+  --sh-accent: #3b82f6; --sh-warn: #f59e0b; --sh-ok: #34d399;
+  font: 13px/1.35 -apple-system, "SF Pro Text", system-ui, sans-serif; color: var(--sh-text);
+}
+.mk .ss-stage { background: transparent; }
+.mk b { color: var(--sh-strong); font-weight: 600; }
+.sh-faint { color: var(--sh-faint); } .sh-small { font-size: 11.5px; } .sh-ok { color: var(--sh-ok); }
+.mk .kx-win { position: absolute; left: 20px; top: 20px; width: 640px; }
+.mk .kx-win .ss-window__body, .mk .kx-win [class*="content"] { background: var(--sh-surface) !important; }
+.mk h1 { margin: 0; font-size: 18px; color: var(--sh-strong); } .mk h2 { font-size: 14px; margin: 18px 0 8px; color: var(--sh-strong); }
+.mk p { margin: 3px 0 0; }
+
+/* before */
+.kb { padding: 20px; width: 640px; }
+.kb-card { background: rgba(255,255,255,.05); border-radius: 8px; padding: 12px; display: grid; gap: 10px; }
+.kb-row + .kb-row { border-top: 1px solid var(--sh-line); padding-top: 10px; }
+.kb-row { display: grid; gap: 5px; }
+.kb-top { display: flex; justify-content: space-between; gap: 8px; } .kb-t { font-size: 13.5px; }
+.kb-mono { font: 11px ui-monospace, Menlo, monospace; color: var(--sh-text); }
+.kb-caps { display: flex; gap: 4px; margin-top: 3px; } .kb-cap { font-size: 10.5px; padding: 1.5px 6px; border-radius: 99px; background: rgba(59,130,246,.18); color: #cfe0ff; }
+.kb-badge { height: 18px; font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 99px; white-space: nowrap; font-family: ui-monospace, Menlo, monospace; }
+.kb-badge--ok { color: var(--sh-ok); background: rgba(52,211,153,.12); } .kb-badge--off { color: var(--sh-text); background: rgba(255,255,255,.1); } .kb-badge--warn { color: var(--sh-warn); background: rgba(245,158,11,.12); }
+.kb-d { font-size: 11.5px; } .kb-n { font-size: 11.5px; color: var(--sh-faint); }
+.kb-btns { display: flex; gap: 6px; } .kb-b { font-size: 11px; padding: 2px 8px; border-radius: 5px; background: rgba(255,255,255,.14); color: var(--sh-strong); }
+
+/* after: header, summary */
+.ka { padding: 22px 24px 24px; width: 640px; box-sizing: border-box; display: flex; flex-direction: column; gap: 18px; }
+.ka-head p { color: var(--sh-faint); font-size: 12px; max-width: 520px; }
+.ka-sum { background: var(--sh-card); border: 1px solid var(--sh-line); border-radius: 12px; padding: 14px 16px; display: grid; gap: 10px; }
+.ka-sum-n { font-size: 13px; color: var(--sh-text); } .ka-sum-n b { font-size: 24px; letter-spacing: -.01em; margin-right: 2px; }
+.ka-meter { display: flex; gap: 3px; height: 6px; } .ka-meter i { border-radius: 3px; background: var(--sh-ink3); }
+.ka-meter i.ok { background: var(--sh-ok); } .ka-meter i.warn { background: var(--sh-warn); }
+.ka-legend { display: flex; gap: 14px; font-size: 11.5px; color: var(--sh-faint); } .ka-legend .ok { color: var(--sh-ok); } .ka-legend .warn { color: var(--sh-warn); }
+/* groups */
+.ka-group { display: grid; gap: 8px; }
+.ka-gh { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.ka-gd { width: 7px; height: 7px; border-radius: 50%; background: var(--sh-faint); } .ka-gd--ok { background: var(--sh-ok); } .ka-gd--warn { background: var(--sh-warn); }
+.ka-card { background: var(--sh-card); border: 1px solid var(--sh-line); border-radius: 12px; overflow: hidden; }
+.ka-row { display: flex; align-items: flex-start; gap: 12px; padding: 13px 14px; } .ka-row + .ka-row { border-top: 1px solid var(--sh-faintline); }
+.ka-row--miss { padding-block: 10px; align-items: center; } .ka-row--miss .ka-main { opacity: .85; }
+.ka-ic { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; margin-top: 1px; font-size: 12px; font-weight: 700; box-sizing: border-box; }
+.ka-ic--ok { background: rgba(52,211,153,.16); color: var(--sh-ok); } .ka-ic--warn { background: rgba(245,158,11,.16); color: var(--sh-warn); } .ka-ic--off { border: 1.5px solid var(--sh-ink3); }
+.ka-row--miss .ka-ic { margin-top: 0; }
+.ka-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ka-line { display: flex; align-items: baseline; gap: 8px; } .ka-line b { font-size: 13.5px; }
+.ka-mono { font: 10.5px ui-monospace, Menlo, monospace; color: var(--sh-faint); }
+.ka-used { color: var(--sh-text); font-size: 12px; }
+.ka-where { font: 11px ui-monospace, Menlo, monospace; color: var(--sh-faint); margin-top: 3px; }
+.ka-note { font-size: 11.5px; color: var(--sh-faint); margin-top: 3px; } .ka-note--warn { color: #c8963a; }
+.ka-hint { font: 500 11px ui-monospace, Menlo, monospace; color: var(--sh-ok); background: rgba(52,211,153,.1); padding: 3px 8px; border-radius: 99px; margin-top: 0; }
+.ka-btn { font-size: 12px; font-weight: 500; padding: 4px 11px; border-radius: 7px; background: var(--sh-ink3); color: var(--sh-strong); white-space: nowrap; }
+.ka-btn--accent { background: var(--sh-accent); color: #fff; } .ka-btn--solid { background: var(--sh-strong); color: var(--sh-page); }
+.ka-more { width: 26px; height: 24px; border-radius: 7px; display: grid; place-items: center; color: var(--sh-text); background: var(--sh-ink2); }
+.ka-pill { font-size: 11.5px; font-weight: 500; padding: 3px 9px; border-radius: 99px; background: var(--sh-ink2); color: var(--sh-text); white-space: nowrap; } .ka-pill--warn { background: rgba(245,158,11,.14); color: var(--sh-warn); }
+.ka-edit { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+.ka-field { flex: 1; display: flex; gap: 7px; align-items: center; height: 28px; padding: 0 10px; border-radius: 7px; background: var(--sh-page); border: 1.5px solid var(--sh-accent); color: var(--sh-faint); font-size: 12px; box-shadow: 0 0 0 3px rgba(59,130,246,.2); }
+.ka-empty { display: flex; gap: 12px; align-items: center; padding: 16px; border-radius: 12px; border: 1px dashed var(--sh-line); color: var(--sh-faint); }
+.ka-empty > div { display: grid; gap: 2px; } .ka-empty b { font-size: 13px; }
+
+/* iPhone: the redesign's dark tokens (design/stageshow/mobile/src/mobile.css) approximated */
+.kp { --p-bg: #131f1c; --p-card: #1b2926; --p-line: rgba(255,255,255,.08); font-family: -apple-system, "SF Pro Text", system-ui, sans-serif; }
+.kp-screen { background: #101a18; min-height: 100%; padding: 56px 16px 28px; display: flex; flex-direction: column; gap: 10px; font-size: 15px; color: #8fa39e; box-sizing: border-box; }
+.kp-nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; } .kp-nav b { font-size: 17px; color: #f2f0e4; } .kp-back { font-size: 28px; line-height: 1; color: #f2f0e4; width: 24px; } .kp-nav span:last-child { width: 24px; }
+.kp .ka-sum { background: var(--p-card); border: 0; border-radius: 16px; padding: 14px 16px; }
+.kp .ka-sum-n { color: #8fa39e; } .kp .ka-sum-n b { color: #f2f0e4; font-size: 26px; }
+.kp-gh { display: flex; align-items: center; gap: 8px; margin: 8px 4px 0; font-size: 13px; font-weight: 600; color: #f2f0e4; } .kp-gh .sh-faint { color: #5f736e; font-weight: 500; }
+.kp-card { background: var(--p-card); border-radius: 16px; overflow: hidden; }
+.kp-row { display: flex; gap: 12px; align-items: flex-start; padding: 13px 14px; } .kp-row + .kp-row { border-top: .5px solid var(--p-line); }
+.kp-row--miss { align-items: center; }
+.kp-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.kp-t { color: #f2f0e4; font-weight: 500; font-size: 16px; } .kp-u { font-size: 13px; } .kp-w { font-size: 12px; color: #5f736e; margin-top: 2px; } .kp-w--warn { color: #c8963a; }
+.kp-st { font-size: 12.5px; font-weight: 600; margin-top: 2px; } .kp-st--ok { color: #6ee0b0; } .kp-st--warn { color: var(--sh-warn); } .kp-st--off { color: #5f736e; font-weight: 500; }
+.kp-foot { display: flex; gap: 7px; align-items: flex-start; color: #5f736e; font-size: 12.5px; padding: 6px 6px 0; line-height: 1.4; } .kp-foot svg { margin-top: 2px; flex: none; }
+.kp-or, .kp-oh { padding: 0 4px; } .kp-oh { font-size: 15px; color: #8fa39e; font-weight: 600; margin-top: 18px; }
+.kp-ol { background: var(--p-card); border-radius: 16px; } .kp-or { padding: 12px 14px; display: grid; gap: 3px; } .kp-or + .kp-or { border-top: .5px solid var(--p-line); }
+.kp-or-t { display: flex; justify-content: space-between; color: #f2f0e4; font-size: 17px; }
+.ka-empty span { font-size: 12px; }
