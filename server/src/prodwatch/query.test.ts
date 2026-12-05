@@ -197,11 +197,11 @@ describe('POST /mcp/prodwatch/query (the route a box and a local Session both re
     assert.match(await error(res), /not in your Workspace/);
   });
 
-  it('lets the research Session through to its source (a kind with no adapter yet answers 501, after the scope checks passed)', async () => {
-    const a = anomaly(source('wr1', { kind: 'sentry', id: `qs-sentry-${++seq}` }));
+  it('lets the research Session through to its source (a kind with no adapter, the last one to get one answers 501, after the scope checks passed)', async () => {
+    const a = anomaly(source('wr1', { kind: 'firebase-crashlytics', id: `qs-crash-${++seq}` }));
     orch.session.requestId = newRequest('wr1', `prodwatch:${a.id} research: boom`, null).id;
     const res = await call({ anomalyId: a.id });
     assert.equal(res.status, 501);
-    assert.match(await error(res), /sentry cannot be searched/);
+    assert.match(await error(res), /firebase-crashlytics cannot be searched/);
   });
 });

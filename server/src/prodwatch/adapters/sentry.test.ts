@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type { DataSource } from '@shephrd/shared';
 import type { ResolvedConnection } from '../connect.ts';
 import { loadAdapters } from './registry.ts';
-import { CALLS_PER_DAY, COMPOSIO_READ_SLUGS, createSentryAdapter } from './sentry.ts';
+import { CALLS_PER_DAY, COMPOSIO_READ_SLUGS, COMPOSIO_SLUGS_VERIFIED, createSentryAdapter } from './sentry.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fx = (name: string): unknown => JSON.parse(fs.readFileSync(path.join(here, 'fixtures', 'sentry', name), 'utf8'));
@@ -44,7 +44,7 @@ function fake(script: () => Script) {
 }
 
 const secretConn = (): ResolvedConnection => ({ via: 'secret', ids: ['prodwatch-sentry'], secret: () => TOKEN });
-const adapterFor = (f: ReturnType<typeof fake>['f'], conn: () => ResolvedConnection | null = secretConn) => createSentryAdapter({ fetch: f as never, connection: () => conn() });
+const adapterFor = (f: ReturnType<typeof fake>['f'], conn: () => ResolvedConnection | null = secretConn) => createSentryAdapter({ fetch: f as never, connection: () => conn(), composioVerified: true });
 const scan = (a: ReturnType<typeof createSentryAdapter>, cursor: string | null, now: number) => a.scan({ source: src, cursor, now });
 
 test('a new group raises once and a rescan does not raise it again', async () => {
@@ -196,6 +196,13 @@ test('the Composio path only runs read-only allowlisted slugs', async () => {
   assert.deepEqual([...new Set(ran)], ['SENTRY_LIST_AN_ORGANIZATIONS_ISSUES']);
   for (const slug of COMPOSIO_READ_SLUGS) assert.ok(!/_(CREATE|DELETE|UPDATE|RESOLVE)_/.test(slug), slug);
   assert.ok(!COMPOSIO_READ_SLUGS.has('SENTRY_UPDATE_AN_ISSUE'));
+});
+
+test('the Composio path is off while its slugs are unverified', async () => {
+  assert.equal(COMPOSIO_SLUGS_VERIFIED, false);
+  const conn: ResolvedConnection = { via: 'composio', toolkit: 'sentry', execute: (async () => assert.fail('called Composio')) as never };
+  const a = createSentryAdapter({ fetch: (async () => assert.fail('fetched')) as never, connection: () => conn });
+  await assert.rejects(scan(a, null, T0), /not verified/);
 });
 
 test('a non-allowlisted slug is refused before Composio is called', async () => {

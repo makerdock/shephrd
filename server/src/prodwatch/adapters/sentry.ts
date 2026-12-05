@@ -27,6 +27,14 @@ const TOKEN_ID = 'prodwatch-sentry';
 /** Read-only Composio tools this adapter may call. A slug not listed here is refused before `execute`. */
 export const COMPOSIO_READ_SLUGS: ReadonlySet<string> = new Set(['SENTRY_LIST_YOUR_ORGANIZATIONS', 'SENTRY_LIST_AN_ORGANIZATIONS_ISSUES']);
 
+/**
+ * NOT VERIFIED: the repo's composio code has no Sentry slugs, and these two were written from memory of Composio's Sentry
+ * toolkit, never checked against its live tool list (COMPOSIO_SEARCH_TOOLS). While this is false the Composio path is off:
+ * a Composio-connected Sentry source goes to `error` with a clear message and calls nothing, so no slug that may not exist
+ * is ever sent. Flip it to true only after checking both slugs, and their argument names, against Composio.
+ */
+export const COMPOSIO_SLUGS_VERIFIED = false;
+
 export const CALLS_PER_DAY = 600;
 const MAX_BACKOFF_MS = 60 * 60_000;
 const MIN_INTERVAL_MS = 10 * 60_000;
@@ -41,6 +49,8 @@ const MAX_SIGNALS = 20;
 type Fetch = (url: string, init: { headers: Record<string, string>; redirect: 'error'; signal: AbortSignal }) => Promise<{ status: number; ok: boolean; headers: { get(name: string): string | null }; json(): Promise<unknown> }>;
 
 export interface SentryDeps {
+  /** Tests only: pretend the Composio slugs are verified. Defaults to `COMPOSIO_SLUGS_VERIFIED`. */
+  composioVerified?: boolean;
   fetch?: Fetch;
   connection?: typeof resolveConnection;
 }
@@ -138,6 +148,7 @@ export function createSentryAdapter(deps: SentryDeps = {}): SourceAdapter {
     gate(sourceId, now);
     counted(sourceId);
     if (conn.via === 'composio') {
+      if (!(deps.composioVerified ?? COMPOSIO_SLUGS_VERIFIED)) throw new Error('Sentry through Composio is not verified yet (its tool slugs were not checked against Composio): connect Sentry with an auth token');
       if (!COMPOSIO_READ_SLUGS.has(composio.slug)) throw new Error(`Prod watch's Sentry adapter does not call ${composio.slug}`);
       return conn.execute(composio.slug, composio.args);
     }
