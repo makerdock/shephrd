@@ -44,6 +44,29 @@ struct LoadDetailsView: View {
                 }
             }
 
+            if load.slots.limit > 0 {
+                section("Local agents: \(load.slots.label)")
+                HStack(spacing: 8) {
+                    Stepper("Local agents at once: \(load.slots.limit)", value: Binding(get: { load.slots.limit }, set: { n in Task { await store.setLocalAgentLimit(n) } }), in: 1...32)
+                        .font(Theme.font(12)).foregroundStyle(Theme.textStrong)
+                    if load.slots.custom {
+                        Button("Default (\(load.slots.defaultLimit))") { Task { await store.setLocalAgentLimit(nil) } }.controlSize(.small)
+                    }
+                }
+                Text("Over the limit, new Sessions, Projects and Workers wait in line and start when one finishes. Agents Shephrd didn't start count too.")
+                    .font(Theme.font(11)).foregroundStyle(Theme.textFaint).fixedSize(horizontal: false, vertical: true)
+                ForEach(load.slots.queue) { q in
+                    HStack(spacing: 8) {
+                        Label("#\(q.position) \(q.label)", systemImage: q.kind == "project" ? "folder" : "rectangle.stack")
+                            .font(Theme.font(12)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                        Spacer(minLength: 0)
+                        if q.canMoveToCloud { Button("Move to cloud") { Task { await store.slotQueueAction("move-to-cloud", q) } }.controlSize(.small) }
+                        Button("Cancel") { Task { await store.slotQueueAction("cancel", q) } }.controlSize(.small)
+                    }
+                    Text(q.reason).font(Theme.font(11)).foregroundStyle(Theme.textFaint).lineLimit(2)
+                }
+            }
+
             if !load.queue.isEmpty {
                 section("Queued until load drops")
                 ForEach(load.queue) { q in

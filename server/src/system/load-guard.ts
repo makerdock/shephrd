@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentStatus, AttentionItem, OrphanProcess, OrphanStopResult, QueuedSpawn, QueuedSpawnResult, ShephrdEvent, SystemLoad, ThermalState } from '@shephrd/shared';
+import type { AgentStatus, AttentionItem, LocalSlots, OrphanProcess, OrphanStopResult, QueuedSpawn, QueuedSpawnResult, ShephrdEvent, SystemLoad, ThermalState } from '@shephrd/shared';
 import { systemTurn } from '../transcripts/notice.ts';
 import type { Regenerable } from './disk.ts';
 import { DISK_SCAN_EVERY_MS } from './disk.ts';
@@ -79,6 +79,8 @@ export interface GuardDeps {
   /** Process details and the one signal Stop sends (orphans.ts `liveProcs`). Absent: orphans show without a cwd and
    * Stop is refused. */
   procs?: OrphanProcs;
+  /** The hard local-agent limit's state (slots.ts); absent: shown as no limit. */
+  slots?(): LocalSlots;
   /** Keeps `GuardTold` across restarts. */
   store?: { read(): GuardTold | null; write(told: GuardTold): void };
 }
@@ -144,6 +146,11 @@ export class LoadGuard {
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+  }
+
+  /** Launches the load guard holds back (they hold a local slot meanwhile). */
+  get queued() {
+    return this.queue.length;
   }
 
   get level() {
@@ -346,6 +353,7 @@ export class LoadGuard {
       paused: [...this.paused],
       manualPause: this.manual,
       queue: this.queue.map(({ id, kind, label, workspaceId, queuedAt }) => ({ id, kind, label, workspaceId, queuedAt })),
+      slots: this.deps.slots?.() ?? { limit: 0, defaultLimit: 0, custom: false, used: 0, agents: [], queue: [] },
       orphans: this.orphans,
       warnings: this.warnings(),
       thresholds,
@@ -519,7 +527,7 @@ export class LoadGuard {
   private publish() {
     this.saveTold();
     const l = this.snapshot();
-    const key = JSON.stringify([l.level, l.reasons, l.cpu.perCore.toFixed(1), l.memory, l.thermal.state, Math.round(l.disk.freeBytes / 1e8), l.paused, l.manualPause, l.queue.map((q) => q.id), l.warnings.map((w) => w.replace(/ · \d+ % CPU$/, '')), l.orphans.map((o) => o.pgid), l.panes.map((p) => [p.paneId, Math.round(p.cpu / 25)])]);
+    const key = JSON.stringify([l.level, l.reasons, l.cpu.perCore.toFixed(1), l.memory, l.thermal.state, Math.round(l.disk.freeBytes / 1e8), l.paused, l.manualPause, l.queue.map((q) => q.id), l.slots.used, l.slots.limit, l.slots.queue.map((q) => q.id), l.warnings.map((w) => w.replace(/ · \d+ % CPU$/, '')), l.orphans.map((o) => o.pgid), l.panes.map((p) => [p.paneId, Math.round(p.cpu / 25)])]);
     if (key === this.loadKey) return;
     this.loadKey = key;
     this.deps.emit({ type: 'load', load: l });

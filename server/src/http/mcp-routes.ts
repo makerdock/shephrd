@@ -10,7 +10,8 @@ import { startProject, startProjectAs } from '../hierarchy/projects.ts';
 import { assertCanSpawnWorker, placeWorker, readWorkerArgs, spawnWorker } from '../hierarchy/workers.ts';
 import { CloudError } from '../cloud/lifecycle.ts';
 import { resolveRunner, spawnSession } from '../workspace-agent/sessions.ts';
-import { loadGuard } from '../system/live.ts';
+import { admitLocal } from '../system/launchers.ts';
+import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { AlignmentError } from '../store/alignments.ts';
 import { MeetingError, createMeeting, readMeeting } from '../store/meetings.ts';
 import { PlanError, getPlan, readPlan, savePlan } from '../store/plans.ts';
@@ -107,11 +108,13 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
         cloud: (ws, p) => spawnSession(ws, { ...p, kind: 'feature', runner: 'cloud' }),
         // Queued while the Mac is overloaded (system/load-guard.ts): `{queued: true, …}`, and a note in your pane once it starts.
         local: (ws, k, p, l) =>
-          loadGuard
-            .admit({ kind: 'project', label: l ?? p.slice(0, 48), workspaceId: ws.id }, () => startProject(ws, k, p, [], l), (r, err) =>
-              void promptPane(c.paneId, systemTurn('shephrd', err ? `The queued Project could not start once load dropped: ${err.message}` : `The queued Project started now that load dropped: ${JSON.stringify(r)}`)).catch(() => {}),
-            )
-            .then((o) => (o.queued ? o : o.result)),
+          admitLocal(
+            { kind: 'project', label: l ?? p.slice(0, 48), workspaceId: ws.id, payload: { kind: k, prompt: p, label: l }, callerPaneId: c.paneId },
+            () => startProject(ws, k, p, [], l),
+            (r, err) => void promptPane(c.paneId, systemTurn('shephrd', err ? `The queued Project could not start: ${err.message}` : `The queued Project started now that a local slot is free: ${JSON.stringify(r)}`)).catch(() => {}),
+            // Over the limit with Instabox on: a cloud Session instead of waiting (a Project that asked for another harness stays local).
+            readInstaboxPrefs().enabled && (k === 'claude') ? () => spawnSession(ws, { title: l?.trim() || p.slice(0, 48), prompt: p, request: (p.split('\n')[0] ?? p).slice(0, 200), kind: 'feature', runner: 'cloud' }) : undefined,
+          ).then((o) => (o.queued ? o : o.result)),
       }, preferCloud);
       res.json(out);
     } catch (err) {
@@ -123,17 +126,21 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
   /**
    * `spawn_worker`: a Project agent starts a Worker under itself (`hierarchy/workers.ts`). By default a sibling Instabox
    * box under the cloud caps, whatever the Project runs on; here (`runner: local`, Instabox off, a refused or failed
-   * box, Swift work) a herdr worktree workspace, admitted by the load guard like a Session.
+   * box, Swift work) a herdr worktree workspace, admitted by the local-agent limit and the load guard
+   * (system/launchers.ts) like a Session.
    */
   r.post('/workers', async (req, res) => {
     try {
       const c = caller(fleet, req);
       assertCanSpawnWorker(c);
       const args = readWorkerArgs(req.body);
-      // A box needs no Mac load admitted (the cloud caps refuse instead); a Worker that lands here is admitted like a Session.
+      // A box takes no local slot and needs no Mac load admitted (the cloud caps refuse instead); a Worker that lands
+      // here is admitted by the local-agent limit like a Session.
       if ((await placeWorker(c, args)).runner === 'cloud') return void res.json(await spawnWorker(c, args));
-      const out = await loadGuard.admit({ kind: 'session', label: `Worker: ${args.title}`.slice(0, 48), workspaceId: c.workspace.id }, () => spawnWorker(c, args), (r, err) =>
-        void promptPane(c.paneId, systemTurn('shephrd', err ? `The queued Worker could not start once load dropped: ${err.message}` : `The queued Worker started now that load dropped: ${JSON.stringify(r)}`)).catch(() => {}),
+      const out = await admitLocal(
+        { kind: 'worker', label: `Worker: ${args.title}`.slice(0, 48), workspaceId: c.workspace.id, payload: args, callerPaneId: c.paneId },
+        () => spawnWorker(c, args),
+        (r, err) => void promptPane(c.paneId, systemTurn('shephrd', err ? `The queued Worker could not start: ${err.message}` : `The queued Worker started now that a local slot is free: ${JSON.stringify(r)}`)).catch(() => {}),
       );
       res.json(out.queued ? out : out.result);
     } catch (err) {

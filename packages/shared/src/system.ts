@@ -131,6 +131,8 @@ export interface SystemLoad {
   manualPause: boolean;
   /** Spawns waiting for the load to drop, oldest first. */
   queue: QueuedSpawn[];
+  /** The hard local-agent limit, its running agents and its queue. */
+  slots: LocalSlots;
   /** Report-only warnings (simulator hygiene, low disk), also shown as Needs-you cards. */
   warnings: string[];
   thresholds: LoadThresholds;
@@ -149,4 +151,59 @@ export interface QueuedSpawnResult {
   id: string;
   position: number;
   reason: string;
+}
+
+/** A local launch held back by the hard local-agent limit (`LocalSlots`), oldest first. */
+export interface SlotQueueItem {
+  id: string;
+  /** `session` (`spawn_session`), `project` (`start_project`), `worker` (`spawn_worker`). */
+  kind: 'session' | 'project' | 'worker';
+  label: string;
+  workspaceId: string | null;
+  queuedAt: number;
+  /** 1 = next to start. */
+  position: number;
+  reason: string;
+  /** Whether "Move to cloud" works for it: a Session or Project, with Instabox on. */
+  canMoveToCloud: boolean;
+  /** The user (or the agent) asked for `runner: 'local'`: it stays local and queued. */
+  explicitLocal: boolean;
+}
+
+/** One local agent process that holds a slot (Shephrd started it, or herdr shows it). */
+export interface SlotAgent {
+  paneId: string;
+  name: string;
+  workspaceId: string;
+  /** `shephrd`: Shephrd stamped it (Session, Project, Worker, idea agent); `seen`: a tab or agent started outside Shephrd. */
+  source: 'shephrd' | 'seen';
+}
+
+/** The hard local-agent limit (Settings → "Local agents at once"): `GET /api/system/slots`, also `SystemLoad.slots`. */
+export interface LocalSlots {
+  /** The limit in force: the user's, else `defaultLimit`. */
+  limit: number;
+  /** min(cores − 1, memory ÷ 1.2 GB), at least 1. */
+  defaultLimit: number;
+  /** The user set `limit` themselves. */
+  custom: boolean;
+  /** Slots taken: running agents plus launches just started that herdr doesn't show yet. */
+  used: number;
+  agents: SlotAgent[];
+  queue: SlotQueueItem[];
+}
+
+/** `POST /api/system/slots/cancel` / `move-to-cloud`: the queue after the action. */
+export interface SlotActionResult {
+  ok: boolean;
+  error: string | null;
+  /** `move-to-cloud`: what the cloud start returned. */
+  result?: unknown;
+  slots: LocalSlots;
+}
+
+/** A local launch queued by the hard limit: `spawn_session`, `start_project`, `spawn_worker` return this instead of starting. */
+export interface SlotQueuedResult extends QueuedSpawnResult {
+  limit: number;
+  used: number;
 }

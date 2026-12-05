@@ -1,6 +1,6 @@
 import type { Workspace } from '@shephrd/shared';
 import { workspaceRepos, planPrInScope } from './scope.ts';
-import { loadGuard } from '../system/live.ts';
+import { loadGuard, localSlots } from '../system/live.ts';
 import { stillRunning } from './phase.ts';
 import { listClosed } from './archive.ts';
 import { listRequests } from './ledger.ts';
@@ -27,7 +27,7 @@ export async function buildAgentContext(opts: { ws: Workspace; activity: Activit
   const sessions = ws.orchestrators.filter((o) => o.level === 'project' && o.workspaceId === ws.id);
   const repos = await workspaceRepos(ws.root);
   // The Mac's load first (system/load-guard.ts): when it is overloaded, spawns queue and you should hold off.
-  const lines = [`<shephrd-context now="${new Date().toISOString()}">`, loadGuard.contextLine(), '', `## Sessions and Projects in ${ws.name} (${sessions.length})`];
+  const lines = [`<shephrd-context now="${new Date().toISOString()}">`, loadGuard.contextLine(), localSlots.contextLine(), '', `## Sessions and Projects in ${ws.name} (${sessions.length})`];
   for (const o of sessions) {
     const plan = o.plan ? ` · plan ${o.plan.waves.flatMap((w) => w.todos).filter((t) => t.status === 'merged').length}/${o.plan.waves.flatMap((w) => w.todos).length}` : '';
     const kind = o.session ? `${o.session.kind ?? ''} session ${o.session.branch ?? '(primary checkout)'}${o.session.requestId ? ` · ${o.session.requestId}` : ''}`.trim() : 'tab';
