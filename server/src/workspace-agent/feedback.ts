@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { FeedbackCategory, FeedbackReport, FeedbackVerdict } from '@shephrd/shared';
+import type { AttentionPr, FeedbackCategory, FeedbackReport, FeedbackVerdict, RequestRecord } from '@shephrd/shared';
 import { db } from '../store/db.ts';
 
 /**
@@ -11,6 +11,11 @@ import { db } from '../store/db.ts';
  * "Needs you" as an informational `report` card (`feedback:<id>` in attention.ts) until dismissed. Triage
  * (`triage_feedback`, the Workspace agent's own tool) records a verdict: `valid` — with the fix Session it spawned or
  * pointed at it — or `invalid` / `duplicate` with the reason. The verdict joins the card's summary when it is in.
+ *
+ * The card then follows its fix (`feedbackProgress`, applied in attention.ts on every rebuild): it clears itself into the
+ * Cleared history when the fix Session's request is done or every PR it opened merged, or when the verdict is invalid /
+ * duplicate; until then its summary says where the fix is ("Fix: PR #246 open"), so the card never claims a fix is
+ * underway after it landed.
  */
 
 db.exec(`
@@ -134,6 +139,37 @@ export function triageFeedback(id: string, workspaceId: string, verdict: Feedbac
   const status = `triaged-${verdict}` as FeedbackReport['status'];
   db.prepare(`UPDATE feedback_reports SET status = ?, triage_note = ?, triaged_at = ?, session_id = ? WHERE id = ?`).run(status, note.trim().slice(0, 600), Date.now(), sessionId, id);
   return { ...report, status, triageNote: note.trim().slice(0, 600), triagedAt: Date.now(), sessionId };
+}
+
+/** The fix request a `valid` verdict points at: the ledger request whose Sessions include `sessionId` (a tab or pane id). */
+export function fixRequestFor<R extends Pick<RequestRecord, 'sessions'>>(sessionId: string | null, requests: readonly R[]): R | null {
+  if (!sessionId) return null;
+  return requests.find((r) => r.sessions.some((s) => s.orchestratorId === sessionId || s.paneId === sessionId)) ?? null;
+}
+
+/**
+ * Where a feedback card stands, from its verdict and its fix (pure; attention.ts applies it):
+ * - `resolve`: the card clears itself — `request-done` (the fix Session's request is done), `merged` (every PR the fix
+ *   opened merged), `triaged` (invalid / duplicate: nothing to fix). `prs`: the fix's PRs as read.
+ * - else `line`: one line for the card's summary on where the fix is, or null (not triaged yet, no fix Session known).
+ * `read` gives a PR's last read (null when `gh` can't read it; that one is not counted as merged).
+ */
+export type FeedbackProgress = { resolve: 'merged' | 'request-done' | 'triaged'; prs: AttentionPr[] } | { resolve: null; line: string | null };
+
+export function feedbackProgress(
+  f: Pick<FeedbackReport, 'status' | 'sessionId'>,
+  fix: Pick<RequestRecord, 'status' | 'prs'> | null,
+  read: (url: string) => AttentionPr | null,
+): FeedbackProgress {
+  if (f.status === 'triaged-invalid' || f.status === 'triaged-duplicate') return { resolve: 'triaged', prs: [] };
+  if (f.status !== 'triaged-valid' || !fix) return { resolve: null, line: null };
+  const prs = fix.prs.map((p) => read(p.url)).filter((p): p is AttentionPr => !!p);
+  if (fix.status === 'done') return { resolve: 'request-done', prs };
+  if (fix.prs.length && prs.length === fix.prs.length && prs.every((p) => p.state === 'merged')) return { resolve: 'merged', prs };
+  if (fix.status === 'cancelled') return { resolve: null, line: 'Fix: its request was cancelled, so nothing is fixing this now.' };
+  const open = prs.filter((p) => p.state === 'open' || p.state === 'draft');
+  if (open.length) return { resolve: null, line: `Fix: ${open.map((p) => `PR #${p.number}${p.state === 'draft' ? ' (draft)' : ''}`).join(', ')} open, not merged yet.` };
+  return { resolve: null, line: 'Fix: its Session is still working; no PR yet.' };
 }
 
 /** The `[report]` line the Workspace agent triages from. The instructions ride along so no turn ever lacks them. */

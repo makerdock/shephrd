@@ -1,4 +1,4 @@
-import type { AttentionItem, CardDedupeResult, OpenCardSummary, RequestRecord, ServerEvent } from '@shephrd/shared';
+import type { AttentionCleared, AttentionItem, CardDedupeResult, OpenCardSummary, RequestRecord, ServerEvent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { getRequest, listChatRequests, newRequest, remember, saveRequest } from './ledger.ts';
 import { answerRecord, cardId, collectRefs, decisionItem, decisionRecord, matchReply, pendingChat, readAnswer, readDecision, resolveDecision } from './chat-cards.ts';
@@ -30,7 +30,33 @@ export interface ChatCardResult extends Partial<Omit<CardDedupeResult, 'card'>> 
 export const cardSink: {
   list: ((workspaceId: string) => AttentionItem[]) | null;
   supersede: ((item: AttentionItem, by: { card: string; title: string }) => void) | null;
-} = { list: null, supersede: null };
+  resolve: ((workspaceId: string, id: string, reason: string) => AttentionCleared | null) | null;
+} = { list: null, supersede: null, resolve: null };
+
+/** Bad `resolve_card` input or no such open card: 400 / 404, the fix is the caller's. */
+export class ResolveCardError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/**
+ * `resolve_card {card, reason}` (the Workspace agent: its headless tool and `POST /mcp/cards/resolve`): take any open
+ * "Needs you" card of its own Workspace off the list (feedback, blocked, delivered, PR or decision cards), with a reason
+ * the user reads in the Cleared history. It stays gone until something new happens on it (attention.ts `resolve`).
+ * Nothing else changes: a decision's request, a Session, a PR are left as they are.
+ */
+export function resolveCard(workspaceId: string, body: Record<string, unknown>): { ok: true; card: string; label: string; result: string } {
+  const card = typeof body.card === 'string' ? body.card.trim() : '';
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  if (!card) throw new ResolveCardError(400, 'card is required: an open card id from list_open_cards (feedback:…, ask:…, outcome:…, pr:…, done:…)');
+  if (!reason) throw new ResolveCardError(400, 'reason is required: one line the user reads, e.g. "Fixed in #246, merged."');
+  const entry = cardSink.resolve?.(workspaceId, card, reason) ?? null;
+  if (!entry) throw new ResolveCardError(404, `No open card ${card} in this Workspace; list_open_cards shows the open ones`);
+  return { ok: true, card, label: entry.label, result: `resolved ${card}: off "Needs you", kept in the Cleared history; it comes back only if something new happens on it` };
+}
 
 function lookups(fleet: Fleet, workspaceId: string) {
   const projects = fleet.state.workspaces.find((w) => w.id === workspaceId)?.orchestrators.filter((o) => o.level === 'project') ?? [];

@@ -11,9 +11,8 @@ import type { AttentionItem, ServerEvent } from '@shephrd/shared';
  * Live PR status on a Needs-you card, through the real `Attention` feed and ledger with a fake `gh` on PATH:
  * - a card's PR is read again when it comes into view (`prStatus`), every list that changed is pushed, and one PR is
  *   read once however many cards ask at the same moment;
- * - a PR merged elsewhere clears its card by itself, into the history (cleared.ts, more in cleared-flow.test.ts); a
- *   PR closed without merging flips its card to "closed" with Dismiss, and the card stays (`attention_settled`) until
- *   dismissed, through rebuilds;
+ * - a PR merged elsewhere clears its card by itself, into the history (cleared.ts, more in cleared-flow.test.ts), and so
+ *   does a PR closed without merging ("Closed #N"), through rebuilds; the LAN's Dismiss refuses an open PR's card;
  * - a merge that `gh` refuses answers one plain line, `gh`'s words only as `detail`, and the card read again
  *   (conflicts), never the raw command.
  */
@@ -82,7 +81,7 @@ const setState = (s: object) => writeFileSync(stateFile, JSON.stringify(s));
 const readState = () => JSON.parse(readFileSync(stateFile, 'utf8'));
 const calls = (what: string) => readFileSync(callsFile, 'utf8').split('\n').filter((l) => l === what).length;
 
-test('a card clears itself when its PR merged elsewhere, flips to Closed with Dismiss when closed, conflicts read as one plain line', async () => {
+test('a card clears itself when its PR merged or closed elsewhere, conflicts read as one plain line', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'shephrd-ws-'));
   execFileSync('git', ['init', '-q', root]);
   execFileSync('git', ['-C', root, 'remote', 'add', 'origin', 'https://github.com/o/r.git']);
@@ -141,17 +140,15 @@ test('a card clears itself when its PR merged elsewhere, flips to Closed with Di
   assert.equal(pushed?.items.some((i) => i.id === `pr:${URL_A}`), false, 'other apps hear it over SSE');
   assert.equal(pushed?.cleared?.[0]?.label, 'Merged #84 · auto-dismissed');
 
-  // Closed on GitHub without merging: the card says so, and stays through a rebuild until dismissed.
+  // Closed on GitHub without merging: the card clears itself too ("Closed #86"), with nothing left to dismiss.
   setState({ ...readState(), prs: { ...readState().prs, [URL_C]: view(86, { state: 'CLOSED' }) } });
+  events.length = 0;
   const closed = await attention.prStatus(`pr:${URL_C}`, 0);
   assert.equal(closed.mergeBlocker, 'closed');
-  assert.ok(closed.actions.includes('dismiss') && !closed.actions.includes('merge'));
-  attention.soon();
-  await settle();
-  assert.equal(card(`pr:${URL_C}`)?.mergeBlocker, 'closed', 'kept after a rebuild');
-  assert.throws(() => attention.dismissSettled(`pr:${URL_B}`), /only a merged or closed/, 'the LAN dismiss clears finished PRs only');
-  assert.equal(attention.dismissSettled(`pr:${URL_C}`), true);
-  assert.equal(card(`pr:${URL_C}`), undefined, 'gone at once');
+  assert.equal(card(`pr:${URL_C}`), undefined, 'a closed card leaves by itself');
+  const pushedClosed = events.filter((e) => e.type === 'attention').at(-1) as Extract<ServerEvent, { type: 'attention' }> | undefined;
+  assert.equal(pushedClosed?.cleared?.[0]?.label, 'Closed #86 · auto-dismissed');
+  assert.throws(() => attention.dismissSettled(`pr:${URL_B}`), /only a merged or closed/, 'the LAN dismiss refuses an open PR card');
   attention.soon();
   await settle();
   assert.equal(card(`pr:${URL_C}`), undefined, 'and stays gone');

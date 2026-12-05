@@ -30,6 +30,7 @@ from the first tab of the Shephrd Mac app; every Project tab beside it shows tha
 | `answer_question` | Put an answer you gave in chat on a "Needs you" card: `{question, answer, refs?}`. See "Questions and decisions" below. |
 | `ask_decision` | Put a decision you asked the user for on a "Needs you" card and under your chat message, with quick replies: `{question, headline?, context?, choices?: [{label, reply?, description?, recommended?}], refs?, updates?, supersedes?}`. |
 | `list_open_cards` | The open "Needs you" cards (id, kind, title, PRs, Session, choices, who asked, replaceable) and decisions answered in the last two hours. Check it before raising a card that may already exist. |
+| `resolve_card` | Take an open "Needs you" card off the list when it no longer needs the user (fix landed, answered elsewhere, stale): `{card, reason}`. Any kind; the reason is kept in the Cleared history, and the card comes back only if something new happens on it. Merged/closed PRs, finished requests and landed feedback fixes clear themselves. |
 | `request_secret` | Ask the user for an API key or secret without it passing through you: `{name, why, target?}`. They paste it on a "Needs you" card, Shephrd writes `NAME=value` into the env file (default `~/.shephrd/.env` for you, a Session's worktree `.env` for a Session) and you get only `{saved: true, name, path}`. Never ask for a key in chat. |
 
 ## Pick an outcome for every request

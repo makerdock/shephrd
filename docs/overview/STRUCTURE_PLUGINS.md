@@ -76,6 +76,7 @@ Sessions. The server decides the caller's level and scope from the herdr snapsho
 | `publish_artifact` | POST `/mcp/artifacts` | anyone: a self-contained HTML (or Markdown) page from its checkout or inline; sends its `cwd` |
 | `list_artifacts` | GET `/mcp/artifacts` | anyone: a Project agent its own, the Workspace agent its Workspace's |
 | `list_open_cards` | GET `/mcp/cards` | anyone: the caller's Workspace's open "Needs you" cards and recently answered decisions, so `updates` / `supersedes` can be passed on purpose |
+| `resolve_card` | POST `/mcp/cards/resolve` | Workspace agent: take an open card of its Workspace off "Needs you" with a reason (Cleared history, `resolved`); it stays gone until something new happens on it. The headless agent has the same tool |
 | `start_idea_from_description` | POST `/mcp/ideas` | any agent Shephrd knows: a new idea (a folder in the ideas folder and its planning agent), never a Workspace or Session. The headless Workspace agent has the same tool (`IDEA_TOOL_HELP` in `server/src/ideas/agent.ts` is the shared description). An idea's own planning agent is not in the hierarchy, so the Workspace-scoped tools answer it 403. |
 
 A tool failure, including "Shephrd isn't running", comes back as an `isError` result the model reads, never as a

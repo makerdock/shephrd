@@ -345,7 +345,9 @@ export interface AttentionSnooze {
 
 /**
  * A card the server took off "Needs you" by itself (`attention_cleared`), kept as history so nothing is lost: its PR
- * merged (every PR it covers, for a card that covers several), or its request was done or cancelled. Newest first in
+ * merged or closed (every PR it covers, for a card that covers several), its request was done or cancelled, or a
+ * feedback card's fix landed (`merged` / `request-done`) or it was triaged invalid / duplicate (`triaged`), or the
+ * Workspace agent resolved it with its `resolve_card` tool (`resolved`, its reason in `note`). Newest first in
  * the `attention` event's `cleared` and `GET /workspaces/:id/attention/cleared`; kept 7 days, at most 50 per Workspace.
  */
 export interface AttentionCleared {
@@ -356,10 +358,12 @@ export interface AttentionCleared {
   title: string;
   /** One short line for the history row: "Merged #155 · auto-dismissed", "Request cancelled · auto-dismissed". */
   label: string;
-  reason: 'merged' | 'request-done' | 'request-cancelled' | 'superseded';
+  reason: 'merged' | 'closed' | 'request-done' | 'request-cancelled' | 'superseded' | 'triaged' | 'resolved';
+  /** `resolved`: the Workspace agent's reason, in full (the label carries a short version). */
+  note?: string | null;
   /** `superseded`: the card that replaced it (server card-dedupe.ts), e.g. `ask:req_…`. */
   supersededBy?: string | null;
-  /** The merged PRs the card covered (empty for a request that ended). */
+  /** The PRs the card covered, merged or closed (empty for a request that ended or a triaged feedback card). */
   prs: { url: string; number: number | null; repo: string | null; title: string }[];
   /** The Session tab the card was about, when it had one (it may be closed now). */
   orchestratorId: string | null;
