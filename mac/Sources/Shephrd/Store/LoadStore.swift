@@ -45,8 +45,33 @@ extension APIClient {
         }
     }
 
+    /// The hard local-agent limit's queue actions (`POST /system/slots/cancel`, `/move-to-cloud`) and the limit setting
+    /// (`PUT /system/slots/limit`, nil = the default).
+    func slotAction(_ action: String, id: String) async throws -> SlotActionResult {
+        do {
+            return try await send(SlotActionResult.self, "POST", "system/slots/\(action)", body: ["id": id], timeout: APIClient.slowTimeout)
+        } catch APIError.http(status: 409, body: let body) {
+            if let r = try? JSONDecoder().decode(SlotActionResult.self, from: Data(body.utf8)) { return r }
+            throw APIError.http(status: 409, body: body)
+        }
+    }
+
+    func setLocalLimit(_ limit: Int?) async throws -> LocalSlots {
+        try await send(LocalSlots.self, "PUT", "system/slots/limit", body: LimitBody(limit: limit))
+    }
+
     func relayThermal(_ state: ThermalLevel) async throws {
         try await raw("POST", "system/thermal", body: ["state": state.rawValue])
+    }
+}
+
+/// `{"limit": 3}` or `{"limit": null}` (the default): null has to be sent, not left out.
+private struct LimitBody: Encodable {
+    var limit: Int?
+    enum CodingKeys: String, CodingKey { case limit }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if let limit { try c.encode(limit, forKey: .limit) } else { try c.encodeNil(forKey: .limit) }
     }
 }
 
@@ -72,6 +97,24 @@ extension AppStore {
     /// Resume all: every paused agent is told to resume, and queued Sessions start.
     func resumeAllAgents() async {
         await loadAction("Resumed", "Couldn't resume the agents") { try await $0.resumeAllAgents() }
+    }
+
+    /// Cancel a queued local launch, or start it in a cloud box instead (`action`: `cancel` or `move-to-cloud`).
+    func slotQueueAction(_ action: String, _ item: SlotQueueItem) async {
+        guard !demo else { return }
+        do {
+            let r = try await api.slotAction(action, id: item.id)
+            systemLoad?.slots = r.slots
+            toast = r.ok ? (action == "cancel" ? "Cancelled \(item.label)" : "Moved \(item.label) to the cloud") : (r.error ?? "Couldn't do that")
+        } catch {
+            toast = "Couldn't update the queue: \(error.localizedDescription)"
+        }
+    }
+
+    /// Settings → "Local agents at once". nil goes back to the default for this Mac.
+    func setLocalAgentLimit(_ limit: Int?) async {
+        guard !demo else { return }
+        do { systemLoad?.slots = try await api.setLocalLimit(limit) } catch { toast = "Couldn't save the limit: \(error.localizedDescription)" }
     }
 
     /// Stop on an orphan card: the user's click is the only trigger. The card goes when the server confirms.

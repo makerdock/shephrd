@@ -12,6 +12,7 @@ import { localOnly } from './http/guard.ts';
 import { apiRouter } from './http/routes.ts';
 import { LanListener } from './lan/listener.ts';
 import { lanRouter } from './lan/routes.ts';
+import { instaboxKeys, keysRouter } from './secrets/keys-routes.ts';
 import { Apns } from './notify/apns.ts';
 import { wireNotifications } from './notify/wire.ts';
 import { db } from './store/db.ts';
@@ -26,6 +27,7 @@ import { IdeaArchiver, fleetArchiveDeps, liveIdeaActivity } from './ideas/archiv
 import { warmCheapModel } from './workspace-agent/cheap-model.ts';
 import { setupPath } from './setup/exec.ts';
 import { startLoadGuard } from './system/live.ts';
+import { registerLaunchers } from './system/launchers.ts';
 import { startWorktreeSweep } from './worktrees/live.ts';
 
 // Tools Shephrd installs land in ~/.local/bin (setup/): everything this process spawns must find them there.
@@ -42,6 +44,8 @@ fleet.start();
 startCloud(fleet);
 // The load guard (system/): samples this Mac every 15 s, queues spawns and pauses heavy agents when it is overloaded.
 startLoadGuard(fleet);
+// The hard local-agent limit's queue (system/slots.ts): launches left waiting by the last run start again from here.
+registerLaunchers(fleet);
 // Session worktrees whose work is over (worktrees/): removed on start and hourly; unsure ones go on a Needs-you card.
 startWorktreeSweep(fleet);
 
@@ -91,6 +95,8 @@ const lan = new LanListener({
 // Needs-you notifications: a `notify` event for the Mac and an APNs push for paired phones, once per new card.
 wireNotifications(fleet, lan.devices, apns);
 app.use('/api/lan', lanRouter(lan));
+// Settings → Keys & secrets (secrets/keys-routes.ts): on the API router, so the LAN app's allowlist and denylist apply.
+api.use(keysRouter({ devices: () => lan.status().devices, instabox: instaboxKeys }));
 app.use('/api', api);
 
 // Serve the built PWA when it exists (production / installed mode).

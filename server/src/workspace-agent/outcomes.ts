@@ -1,4 +1,4 @@
-import { OUTCOME_DECISIONS, SESSION_OUTCOMES, sessionOutcome } from '@shephrd/shared';
+import { OPS_STEP_DECISIONS, OUTCOME_DECISIONS, SESSION_OUTCOMES, sessionOutcome } from '@shephrd/shared';
 import type { OutcomeDecision, OutcomeDecisionKind, OutcomeDelivery, RequestRecord, SessionOutcome } from '@shephrd/shared';
 import { SECRET_LINE } from '../secrets/help.ts';
 import { readHeadline } from './card-text.ts';
@@ -132,19 +132,34 @@ export function applyDelivery(r: RequestRecord, d: OutcomeDelivery): RequestReco
 }
 
 /** The decisions a delivery's card offers. */
-export const decisionsFor = (d: OutcomeDelivery): readonly OutcomeDecisionKind[] => OUTCOME_DECISIONS[d.outcome];
+export const decisionsFor = (d: OutcomeDelivery): readonly OutcomeDecisionKind[] => (needsUserStep(d) ? OPS_STEP_DECISIONS : OUTCOME_DECISIONS[d.outcome]);
 
 /** Record the user's decision on the request's delivery. Throws `OutcomeError` for one that doesn't fit. */
 export function applyDecision(r: RequestRecord, kind: OutcomeDecisionKind, note: string | null, now = Date.now()): OutcomeDecision {
   const d = r.delivery;
   if (!d) throw new OutcomeError(409, `Request ${r.id} has nothing delivered to decide on.`);
-  if (!decisionsFor(d).includes(kind)) throw new OutcomeError(400, `A ${d.outcome} delivery takes ${decisionsFor(d).join(' or ')}, not ${kind}.`);
+  // A step handed to the user still takes Retry (not shown on its card): "it failed, try again".
+  const allowed = needsUserStep(d) ? [...decisionsFor(d), 'retry' as const] : decisionsFor(d);
+  if (!allowed.includes(kind)) throw new OutcomeError(400, `A ${d.outcome} delivery takes ${allowed.join(' or ')}, not ${kind}.`);
   const text = note?.trim() ? note.trim().slice(0, 4000) : null;
   if (kind === 'request-changes' && !text) throw new OutcomeError(400, 'Say what to change.');
-  const decision: OutcomeDecision = { kind, note: text, at: now };
+  const decision: OutcomeDecision = { kind, note: text, at: now, by: 'user' };
   r.decision = decision;
-  if (r.status !== 'cancelled') r.status = kind === 'request-changes' || kind === 'retry' ? 'in-progress' : 'done';
+  if (r.status !== 'cancelled') r.status = kind === 'request-changes' || kind === 'retry' || kind === 'approve-step' ? 'in-progress' : 'done';
   return decision;
+}
+
+/**
+ * The tagged approval for an ops step the user held back for themselves: it carries the exact command, so whoever gets it
+ * (the Session that asked, or the Workspace agent when that Session is closed) can act on it without asking again. The
+ * user pressed Approve on the card; nothing runs unless the receiver runs it.
+ */
+export function approvalMessage(d: OutcomeDelivery, decision: OutcomeDecision, toSession: boolean): string {
+  const when = new Date(decision.at).toISOString();
+  const lead = toSession
+    ? 'The user approved the step you handed them. Do it now, verify it, and deliver again with report_to_workspace status delivered.'
+    : 'The user approved this step from a Session that is now closed. Run it yourself (or reopen that Session), verify it, and tell the user the result.';
+  return `[shephrd approval] ${lead}\nApproved by: the user, on the Needs-you card, at ${when}.\nApproved command:\n${d.command}`;
 }
 
 /** What the Session is told about the user's decision, or null when it needs no message (it will be closed). */
@@ -153,6 +168,8 @@ export function decisionPrompt(d: OutcomeDelivery, decision: OutcomeDecision): s
   switch (decision.kind) {
     case 'request-changes':
       return `The user reviewed your plan and asked for changes.${note}\n\nRevise the plan, republish it over the same artifact${d.artifactId ? ` (${d.artifactId})` : ''}, and deliver it again with report_to_workspace status delivered.`;
+    case 'approve-step':
+      return approvalMessage(d, decision, true);
     case 'retry':
       return `The user asked you to retry the ops work.${note}\n\nFind out what went wrong, do it again, verify it, and deliver again with report_to_workspace status delivered.`;
     default:
@@ -169,6 +186,10 @@ export function decisionReport(name: string, orchestratorId: string | null, requ
       return `The user approved the plan from ${who} (request ${requestId}).${note} It closes by itself. If they want it built, spawn_session a pr Session from the plan${d.artifactId ? ` (${d.artifactId})` : ''}.`;
     case 'request-changes':
       return `The user asked ${who} to change its plan (request ${requestId}).${note} ${live ? 'Shephrd sent it the note; it will deliver again.' : 'Its tab is closed: reopen_session it and pass the note on.'}`;
+    case 'approve-step':
+      return `The user APPROVED the step from ${who} (request ${requestId}): \`${d.command}\`.${note} ${live ? 'Shephrd sent the approval to that Session; it will do it and deliver again.' : 'Its tab is closed, so this is the approval: [shephrd approval] run that exact command yourself (or reopen_session it), verify, and tell the user.'}`;
+    case 'not-now':
+      return `The user said not now to the step from ${who} (request ${requestId}): \`${d.command}\`.${note} Nothing was run. It closes by itself; bring it back if they ask.`;
     case 'done':
       return `The user marked the ops work of ${who} done (request ${requestId}).${note} It closes by itself.`;
     case 'retry':
@@ -199,6 +220,8 @@ export function closeReady(r: Pick<RequestRecord, 'delivery' | 'decision'> | nul
       return decision === 'approve' ? 'its plan was approved' : null;
     case 'ops':
       if (decision === 'done') return 'the user marked its ops work done';
+      if (decision === 'not-now') return 'the user said not now to its ops step';
+      if (decision === 'approve-step') return null;
       if (decision === 'retry') return null;
       return needsUserStep(d) ? null : 'its ops work was delivered and verified';
     case 'answer':

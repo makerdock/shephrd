@@ -62,30 +62,50 @@ export function readNomacKey(env: NodeJS.ProcessEnv = process.env, home = os.hom
 /** Whether a box gets NoMac: the Secret's name. */
 export const nomacSecret = (env: NodeJS.ProcessEnv = process.env) => secretNames(env).nomac;
 
-const synced = { fp: '' };
+/**
+ * What the last sync did: `fp` is the key it saved (or found saved), `ok` whether boxes get NoMac (null: not tried since
+ * this server started), `reason` why not, and `at` when a failure was seen (retried after `RETRY_MS`, not on every box).
+ */
+const synced: { fp: string; ok: boolean | null; reason: string | null; at: number } = { fp: '', ok: null, reason: null, at: 0 };
+const RETRY_MS = 10 * 60_000;
 const fingerprint = (key: string) => createHash('sha256').update(key).digest('hex').slice(0, 16);
 
 /**
  * Make NoMac's key available to boxes as the Instabox Secret `name`: save it when it is new or changed since this
- * server last did. Returns the Secret's name to attach to the box, or null when there is no key here, the provider
- * can't hold Secrets, or saving failed (logged without the key; the box then just has no NoMac).
+ * server last did. Instabox refuses Secret writes from an API key (exit 3, "no permission"), so when saving fails a
+ * Secret of that name already allowed on `nomac.app` (added in the Instabox dashboard, or by an earlier sign-in) is
+ * used instead. Returns the Secret's name to attach to the box, or null when there is no key here, the provider can't
+ * hold Secrets, or neither worked (logged without the key, with what to do; `nomacBoxes()` says why).
  */
-export async function syncNomacSecret(provider: Pick<BoxProvider, 'putSecret'>, name: string, key: string | null = readNomacKey()): Promise<string | null> {
+export async function syncNomacSecret(provider: Pick<BoxProvider, 'putSecret' | 'hasSecret'>, name: string, key: string | null = readNomacKey(), now = Date.now()): Promise<string | null> {
   if (!key || !provider.putSecret) return null;
   const fp = fingerprint(key);
-  if (synced.fp === fp) return name;
+  if (synced.fp === fp) {
+    if (synced.ok) return name;
+    if (now - synced.at < RETRY_MS) return null;
+  }
   try {
     await provider.putSecret(name, key, NOMAC_HOSTS);
-    synced.fp = fp;
+    Object.assign(synced, { fp, ok: true, reason: null, at: now });
     return name;
   } catch (err) {
-    console.error(`[cloud] couldn't save the NoMac Secret ${name}:`, redact((err as Error).message).replaceAll(key, '[redacted]'));
+    const why = redact((err as Error).message).replaceAll(key, '[redacted]');
+    if (await provider.hasSecret?.(name, NOMAC_HOSTS).catch(() => false)) {
+      Object.assign(synced, { fp, ok: true, reason: null, at: now });
+      return name;
+    }
+    const reason = `NoMac's key couldn't be saved as the Instabox Secret ${name} (${why}). Instabox refuses Secret writes from an API key: run \`instabox login\` once on this machine, or add the Secret ${name} for host ${NOMAC_HOSTS.join(', ')} in the Instabox dashboard`;
+    Object.assign(synced, { fp, ok: false, reason, at: now });
+    console.error(`[cloud] ${reason}`);
     return null;
   }
 }
 
+/** Whether boxes get NoMac, from the last sync: `ok` null until one was tried since this server started. */
+export const nomacBoxes = () => ({ ok: synced.ok, reason: synced.reason });
+
 /** Test hook: forget what was synced. */
-export const resetNomacSync = () => void (synced.fp = '');
+export const resetNomacSync = () => void Object.assign(synced, { fp: '', ok: null, reason: null, at: 0 });
 
 /** Bash for prework: the NoMac CLI in the box (the snapshot may have it). Best effort; Swift work can't start without it. */
 export function ensureNomacScript(): string {
@@ -130,7 +150,7 @@ export async function nomacInfo(cwd: string | null, exec: (cwd: string) => Promi
   const hit = cache.get(key);
   if (!force && hit && Date.now() - hit.at < TTL_MS) return hit.v;
   const st = cwd ? parseNomacStatus(await exec(cwd).catch(() => '')) : { active: false, machine: null };
-  const v: NomacInfo = { signedIn: true, ...st, inBoxes: true };
+  const v: NomacInfo = { signedIn: true, ...st, inBoxes: synced.ok === true };
   cache.set(key, { at: Date.now(), v });
   return v;
 }
@@ -149,7 +169,7 @@ export function nomacPeek(cwd: string | null, onChange: () => void, exec?: (cwd:
     const before = hit?.v;
     void nomacInfo(cwd, exec, signedIn, true).then((v) => v && (before?.active !== v.active || before?.machine !== v.machine) && onChange());
   }
-  return hit?.v ?? { signedIn: true, active: false, machine: null, inBoxes: true };
+  return hit ? { ...hit.v!, inBoxes: synced.ok === true } : { signedIn: true, active: false, machine: null, inBoxes: synced.ok === true };
 }
 
 /**

@@ -150,8 +150,11 @@ struct OutcomeActions: View {
                         .help(store.openLabel(item))
                     }
                     Spacer()
-                    if decisions.count > 1, let second = decisions.last {
-                        secondaryButton(AppStore.decisionLabel(second, item.kind)) { noting = second; error = nil }
+                    ForEach(Array(decisions.dropFirst()), id: \.self) { other in
+                        secondaryButton(AppStore.decisionLabel(other, item.kind)) {
+                            // Request changes / Retry open a note field first; the rest (Not now, Done) send at once.
+                            if other == .requestChanges || other == .retry { noting = other; error = nil } else { send(other) }
+                        }
                     }
                     if let first = decisions.first {
                         primaryButton(AppStore.decisionLabel(first, item.kind), busy: sending == first) { send(first) }

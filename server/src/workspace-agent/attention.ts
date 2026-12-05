@@ -18,7 +18,7 @@ import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunni
 import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts';
 import { keptCard } from '../worktrees/sweep.ts';
 import { worktreeSweep } from '../worktrees/live.ts';
-import { applyDecision, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
+import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
 import { closedTab, getClosed, reopenSession, wasReopened } from './archive.ts';
 import { deliverWhenReady } from '../herdr/client.ts';
 import { systemTurn } from '../transcripts/notice.ts';
@@ -1202,8 +1202,15 @@ export class Attention {
     const r = requestId ? getRequest(requestId) : null;
     if (!r || !r.delivery) throw new OutcomeError(404, 'no such delivered outcome');
     const d = r.delivery;
+    const card = this.find(id);
     const decision = applyDecision(r, kind, note);
     saveRequest(r);
+    // An approval (or a "not now") of a step is logged: who, when and the exact command, in the ledger (the request's
+    // decision) and in the card's Cleared history.
+    if ((kind === 'approve-step' || kind === 'not-now') && card) {
+      const entry = clearedEntry(card, kind === 'approve-step' ? 'approved' : 'declined', [], decision.at, undefined, d.command ?? '');
+      saveCleared(entry);
+    }
     // An answer from the Workspace agent's own chat: nothing to pass on, and the agent needn't hear "the user read it".
     if (r.chat) {
       this.emit({ type: 'request', request: r });
@@ -1219,7 +1226,14 @@ export class Attention {
       sentTo = o.id;
     }
     const name = o?.name ?? r.sessions.find((x) => x.orchestratorId === oid)?.label ?? r.text;
-    this.agents.get(r.workspaceId).report(decisionReport(name, oid, r.id, d, decision, !!o));
+    const agent = this.agents.get(r.workspaceId);
+    if (kind === 'approve-step' && !o) {
+      // The asking Session is closed: the Workspace agent gets the tagged approval as a turn of its own (`send`, not a
+      // background report), with the exact command, so it can act on it. Nothing runs here.
+      agent.send(approvalMessage(d, decision, false));
+    } else {
+      agent.report(decisionReport(name, oid, r.id, d, decision, !!o));
+    }
     this.emit({ type: 'request', request: r });
     this.soon();
     return { decision: decision.kind, sentTo };

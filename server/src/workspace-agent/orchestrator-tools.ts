@@ -19,7 +19,8 @@ import { composio } from '../composio/service.ts';
 import { IDEA_TOOL_HELP, newIdea } from '../ideas/agent.ts';
 import { GRADUATE_TOOL_HELP, graduateDeps, graduateIdea } from '../ideas/graduate.ts';
 import { JOT_IDEA_HELP, jotIdea } from '../ideas/notes.ts';
-import { loadGuard } from '../system/live.ts';
+import { admitLocal } from '../system/launchers.ts';
+import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { FeedbackError, triageFeedback } from './feedback.ts';
 import { addRoutine, cancelRoutine, describeCheck, listRoutines } from './routines.ts';
 import { listReminders } from './reminders.ts';
@@ -145,7 +146,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
         }),
         def(
           'spawn_session',
-          'Start a new Session for a new feature, bug, plan, ops task or question: a new herdr tab in this Workspace running Claude Code (or another harness) in its own git worktree on a `feat/…` or `fix/…` branch from origin\'s default branch, given your refined prompt and its `outcome`. In a repo with no commits it runs in the primary checkout instead (`worktree: false`). Returns its id, branch, outcome and request id. While the Mac is overloaded (the `## Mac load` line in your context) a local Session is not started: it returns `{queued: true, id, position, reason}` and starts by itself when load drops, with a [report] to you then; tell the user it is queued.',
+          'Start a new Session for a new feature, bug, plan, ops task or question: a new herdr tab in this Workspace running Claude Code (or another harness) in its own git worktree on a `feat/…` or `fix/…` branch from origin\'s default branch, given your refined prompt and its `outcome`. In a repo with no commits it runs in the primary checkout instead (`worktree: false`). Returns its id, branch, outcome and request id. While the Mac is overloaded (the `## Mac load` line in your context) or when the local agent limit is full (the `## Local agents` line), a local Session is not started (with Instabox on and no explicit local runner it goes to a box instead): it returns `{queued: true, id, position, reason}` and starts by itself when a slot frees or load drops, with a [report] to you then; tell the user it is queued.',
           {
             title: z.string().describe('Short name for the Session tab, e.g. "Share links staging".'),
             kind: z.enum(['feature', 'bug']).describe('Your call: `bug` when something is broken or wrong, `feature` for new or changed behaviour. Sets the branch prefix (fix/ or feat/) and how the Session approaches it.'),
@@ -172,8 +173,17 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
             const { runner, note, reason: runnerReason, chosenBy: runnerBy } = await resolveRunner(ctx.ws(), a);
             const placed = { ...a, runner, runnerReason, runnerBy };
             if (runner === 'cloud') return text(JSON.stringify(await spawnSession(ctx.ws(), placed)));
-            const out = await loadGuard.admit({ kind: 'session', label: a.title, workspaceId: ctx.workspaceId }, () => spawnSession(ctx.ws(), placed), (s, err) =>
-              ctx.report(err ? `Queued Session "${a.title}" could not start once load dropped: ${err.message}` : `Queued Session "${a.title}" started now that load dropped: ${JSON.stringify(s)}`),
+            // Local on purpose (the agent asked, or the Workspace is pinned to this machine) never moves to a box, and neither
+            // does a Session that fell back here because a box can't run it (no GitHub origin, no commit, another harness).
+            const deliberate = a.runner === 'local' || runnerBy === 'workspace-default' || runnerBy === 'server-fallback';
+            const out = await admitLocal(
+              { kind: 'session', label: a.title, workspaceId: ctx.workspaceId, payload: placed, callerPaneId: null, explicitLocal: deliberate },
+              () => spawnSession(ctx.ws(), placed),
+              (s, err) => ctx.report(err ? `Queued Session "${a.title}" could not start: ${err.message}` : `Queued Session "${a.title}" started now that a local slot is free: ${JSON.stringify(s)}`),
+              // The limit is full and Instabox is on: a box instead of waiting, unless it is local on purpose (above).
+              readInstaboxPrefs().enabled && !deliberate && (a.harness ?? 'claude') === 'claude'
+                ? () => spawnSession(ctx.ws(), { ...a, runner: 'cloud', runnerReason: 'the local-agent limit was full, so a box instead of waiting', runnerBy: 'server-fallback' })
+                : undefined,
             );
             return text(JSON.stringify({ ...(out.queued ? out : out.result), ...(note ? { runnerNote: note } : {}) }));
           },
@@ -264,7 +274,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
         ),
         def(
           'reopen_session',
-          'Bring back a closed Project or Session: a new tab at the same folder (its worktree re-added from the branch if it was removed) running the same agent conversation. Use the id from the "Recently closed" list in your context.',
+          'Bring back a closed Project or Session: a new tab running the same agent conversation, in its worktree (re-added from the branch if it was removed). A closed cloud Session gets a new box on its branch (its old box and conversation are gone, so `resumed` is false), or, when no box can be made (caps, Instabox off), a git worktree on this Mac with a `warning`. Never the Workspace root. The result says `where` it ran (`cloud` / `worktree` / `folder`), its `cwd` or `box`, and whether `resumed`. Use the id from the "Recently closed" list in your context.',
           { id: z.string().describe('The closed session id, e.g. cs_1a2b3c4d.') },
           async (a) => text(JSON.stringify(await reopenSession(ctx.fleet, a.id))),
         ),

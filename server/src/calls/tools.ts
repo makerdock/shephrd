@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AttentionItem, CallAction, CallToolResult, Orchestrator, OutcomeDecisionKind, PendingPromptAnswer } from '@shephrd/shared';
+import { OUTCOME_DECISION_KINDS } from '@shephrd/shared';
 import { redact } from '../redact.ts';
 import { findSession } from '../workspace-agent/scope.ts';
 import { describeFacts, type WorkspaceFacts } from '../workspace-agent/standups.ts';
@@ -51,7 +52,7 @@ export interface ToolCall {
 
 /** Longest tool output handed back to the model, in characters. */
 const MAX_OUTPUT = 8000;
-const DECISIONS: OutcomeDecisionKind[] = ['approve', 'request-changes', 'done', 'retry', 'acknowledge'];
+const DECISIONS: OutcomeDecisionKind[] = [...OUTCOME_DECISION_KINDS];
 
 const confirmed = { type: 'boolean', description: 'true only after you read this exact action back to the user and they clearly said yes. Otherwise false.' };
 const sessionRef = { type: 'string', description: 'The Session: its name or id from the snapshot or project_state.' };

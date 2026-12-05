@@ -66,12 +66,14 @@ struct SystemLoad: Codable, Hashable, Sendable {
     var paused: [String] = []
     var manualPause: Bool = false
     var queue: [QueuedSpawn] = []
+    /// The hard local-agent limit, its running agents and its queue (`LocalSlots`); empty with an older server.
+    var slots: LocalSlots = LocalSlots()
     var warnings: [String] = []
     /// Heavy work no live agent pane owns (each also has a `system:orphan:<pgid>` card with Stop).
     var orphans: [OrphanProcess] = []
 
     enum CodingKeys: String, CodingKey {
-        case level, reasons, at, since, cpu, memory, thermal, disk, panes, simulators, paused, manualPause, queue, warnings, orphans
+        case level, reasons, at, since, cpu, memory, thermal, disk, panes, simulators, paused, manualPause, queue, slots, warnings, orphans
     }
 
     init(level: LoadLevel) { self.level = level }
@@ -91,6 +93,7 @@ struct SystemLoad: Codable, Hashable, Sendable {
         paused = (try? c.decodeIfPresent(DefaultEmpty<String>.self, forKey: .paused))?.wrappedValue ?? []
         manualPause = try c.decodeIfPresent(Bool.self, forKey: .manualPause) ?? false
         queue = (try? c.decodeIfPresent(DefaultEmpty<QueuedSpawn>.self, forKey: .queue))?.wrappedValue ?? []
+        slots = (try? c.decodeIfPresent(LocalSlots.self, forKey: .slots)) ?? LocalSlots()
         warnings = (try? c.decodeIfPresent(DefaultEmpty<String>.self, forKey: .warnings))?.wrappedValue ?? []
         orphans = (try? c.decodeIfPresent(DefaultEmpty<OrphanProcess>.self, forKey: .orphans))?.wrappedValue ?? []
     }
@@ -212,4 +215,67 @@ struct QueuedSpawn: Codable, Hashable, Sendable, Identifiable {
 struct LoadActionResult: Codable, Sendable {
     @DefaultEmpty var sent: [String] = []
     var load: SystemLoad
+}
+
+/// A local agent holding a slot: Shephrd started it (`shephrd`) or herdr shows it (`seen`).
+struct SlotAgent: Codable, Hashable, Sendable, Identifiable {
+    var paneId: String
+    var name: String = ""
+    var workspaceId: String = ""
+    var source: String = "seen"
+    var id: String { paneId }
+}
+
+/// A local launch waiting for a slot (`SlotQueueItem`).
+struct SlotQueueItem: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    /// `session`, `project` or `worker`.
+    var kind: String
+    var label: String
+    var workspaceId: String?
+    var queuedAt: Double = 0
+    var position: Int = 0
+    var reason: String = ""
+    var canMoveToCloud: Bool = false
+    var explicitLocal: Bool = false
+}
+
+/// The hard local-agent limit (Settings → "Local agents at once"): `GET /api/system/slots`, also `SystemLoad.slots`.
+struct LocalSlots: Codable, Hashable, Sendable {
+    var limit: Int = 0
+    var defaultLimit: Int = 0
+    var custom: Bool = false
+    var used: Int = 0
+    var agents: [SlotAgent] = []
+    var queue: [SlotQueueItem] = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        limit = try c.decodeIfPresent(Int.self, forKey: .limit) ?? 0
+        defaultLimit = try c.decodeIfPresent(Int.self, forKey: .defaultLimit) ?? 0
+        custom = try c.decodeIfPresent(Bool.self, forKey: .custom) ?? false
+        used = try c.decodeIfPresent(Int.self, forKey: .used) ?? 0
+        agents = (try? c.decodeIfPresent(DefaultEmpty<SlotAgent>.self, forKey: .agents))?.wrappedValue ?? []
+        queue = (try? c.decodeIfPresent(DefaultEmpty<SlotQueueItem>.self, forKey: .queue))?.wrappedValue ?? []
+    }
+
+    /// "2 of 3 local agents", or "" when the server has no limit (older server).
+    var label: String { limit > 0 ? "\(used) of \(limit) local agents" : "" }
+    var isFull: Bool { limit > 0 && used >= limit }
+}
+
+/// `POST /api/system/slots/cancel` and `/move-to-cloud`.
+struct SlotActionResult: Codable, Sendable {
+    var ok: Bool = false
+    var error: String?
+    var slots: LocalSlots = LocalSlots()
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        slots = (try? c.decodeIfPresent(LocalSlots.self, forKey: .slots)) ?? LocalSlots()
+    }
 }

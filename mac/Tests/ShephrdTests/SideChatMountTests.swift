@@ -276,8 +276,14 @@ final class SideChatMountTests: XCTestCase {
         store.select(tab: .workspaceAgent)
         let window = TestWindow.make(RootView().environment(store).environment(layout), size: NSSize(width: 1440, height: 900))
         settle(window, 0.4)
-        store.focusNeedsYou += 1
-        settle(window, 0.3)
+        // Bounded: the pre-fix app never came back from this (a pin-to-end loop), and a hang here froze the suite.
+        let done = expectation(description: "focus Needs you returns and expands the bar")
+        DispatchQueue.main.async {
+            store.focusNeedsYou += 1
+            self.settle(window, 0.3)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 30)
         XCTAssertFalse(layout.needsYouCollapsed)
     }
 

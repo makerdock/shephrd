@@ -16,6 +16,7 @@ globalThis.setInterval = ((fn: () => void, ms: number) => realInterval(fn, ms).u
 const { Attention } = await import('./attention.ts');
 const { getRequest, newRequest, saveRequest } = await import('./ledger.ts');
 const { applyDelivery, readDelivery } = await import('./outcomes.ts');
+const { clearedFor } = await import('./cleared.ts');
 
 function harness() {
   const ws = { id: 'wE', name: 'E2E', root: null, orchestrators: [] as unknown[] };
@@ -29,11 +30,12 @@ function harness() {
     refreshNow: () => {},
   });
   const reports: string[] = [];
-  const agents = { state: () => ({ approval: null, lastActivityAt: 0 }), get: () => ({ report: (t: string) => reports.push(t) }) };
+  const sent: string[] = [];
+  const agents = { state: () => ({ approval: null, lastActivityAt: 0 }), get: () => ({ report: (t: string) => reports.push(t), send: (t: string) => sent.push(t) }) };
   const events: ServerEvent[] = [];
   const attention = new Attention(fleet as never, agents as never, {} as never, (ev) => events.push(ev));
   const settle = () => new Promise((r) => setTimeout(r, 1300));
-  return { attention, reports, events, settle };
+  return { attention, reports, sent, events, settle };
 }
 
 test('an ops delivery shows a Needs-you card; Done records it, closes the card and tells the Workspace agent', async () => {
@@ -92,4 +94,68 @@ test('a plan sent back for changes waits for the next delivery, which shows the 
   h.attention.soon();
   await h.settle();
   assert.equal(h.attention.list('wE').find((i: AttentionItem) => i.id === id)?.summary, 'Email only now');
+});
+
+test('a delivery that hands the user a command offers Approve / Not now; Approve with its Session closed goes to the Workspace agent as a tagged approval and is logged', async () => {
+  const h = harness();
+  const r = newRequest('wE', 'Install the skill', null);
+  r.outcome = 'ops';
+  r.sessions.push({ orchestratorId: 'wE:t5', paneId: 'wE:p5', label: 'Skill install' });
+  const command = 'cp -r /tmp/skill /root/.claude/skills/ && npm install';
+  applyDelivery(r, readDelivery({ summary: 'Blocked by the permission check', command }, 'ops', 'wE:t5'));
+  saveRequest(r);
+  h.attention.soon();
+  await h.settle();
+  const id = `outcome:${r.id}`;
+  const card = h.attention.list('wE').find((i: AttentionItem) => i.id === id);
+  assert.equal(card?.title, 'Needs you to act: Skill install');
+  assert.deepEqual(card?.actions, ['approve-step', 'not-now', 'done', 'dismiss']);
+  await assert.rejects(h.attention.decide(id, 'approve', null), /approve-step or not-now or done or retry/);
+
+  const before = Date.now();
+  const out = await h.attention.decide(id, 'approve-step', null);
+  assert.deepEqual(out, { decision: 'approve-step', sentTo: null });
+  const saved = getRequest(r.id)!;
+  assert.equal(saved.status, 'in-progress', 'the step is being done: the request is not done');
+  assert.equal(saved.decision?.kind, 'approve-step');
+  assert.equal(saved.decision?.by, 'user');
+  assert.ok((saved.decision?.at ?? 0) >= before);
+  assert.equal(h.sent.length, 1, 'the Workspace agent is sent a turn of its own');
+  assert.ok(h.sent[0]);
+  assert.match(h.sent[0]!, /^\[shephrd approval\]/);
+  assert.ok(h.sent[0]!.includes(command), 'with the exact command');
+  const logged = clearedFor('wE').find((c) => c.id === id);
+  assert.equal(logged?.reason, 'approved');
+  assert.match(logged?.label ?? '', /^Approved by you: cp -r/);
+  assert.equal(logged?.at, saved.decision?.at);
+  await h.settle();
+  assert.ok(!h.attention.list('wE').some((i: AttentionItem) => i.id === id));
+});
+
+test('Not now on a step runs nothing, tells nobody to run it, closes the request and is logged', async () => {
+  const h = harness();
+  const r = newRequest('wE', 'Install the skill', null);
+  r.outcome = 'ops';
+  applyDelivery(r, readDelivery({ summary: 'Blocked', command: 'rm -rf /tmp/x' }, 'ops', null));
+  saveRequest(r);
+  h.attention.soon();
+  await h.settle();
+  const id = `outcome:${r.id}`;
+  await h.attention.decide(id, 'not-now', null);
+  assert.equal(h.sent.length, 0);
+  assert.match(h.reports.at(-1) ?? '', /said not now.*Nothing was run/);
+  assert.equal(getRequest(r.id)!.status, 'done');
+  assert.equal(clearedFor('wE').find((c) => c.id === id)?.reason, 'declined');
+});
+
+test('an ops delivery without a command still offers Done / Retry only', async () => {
+  const h = harness();
+  const r = newRequest('wE', 'Deploy', null);
+  r.outcome = 'ops';
+  applyDelivery(r, readDelivery({ summary: 'Deployed', link: 'https://example.com/run/1' }, 'ops', null));
+  saveRequest(r);
+  h.attention.soon();
+  await h.settle();
+  const id = `outcome:${r.id}`;
+  await assert.rejects(h.attention.decide(id, 'approve-step', null), /done or retry/);
 });

@@ -48,7 +48,7 @@ import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { stats } from '../transcripts/stats.ts';
 import { serverIdentity, serverRoute } from '../server-info.ts';
 import { migrationRouter } from '../machine-move/routes.ts';
-import { loadGuard } from '../system/live.ts';
+import { loadGuard, localSlots, userLimit } from '../system/live.ts';
 import { systemRouter } from '../system/routes.ts';
 import { machinesRouter } from '../machines/routes.ts';
 
@@ -454,7 +454,7 @@ export function apiRouter(fleet: Fleet) {
   r.use(slackSummaryRouter(fleet));
   // The load guard (system/): `GET /system/load`, Pause all / Resume all, the app's thermal relay, the `system` cards.
   // Before the Workspace agent router: it takes `POST /attention/dismiss` for `system:` ids and passes the rest on.
-  r.use(systemRouter(loadGuard));
+  r.use(systemRouter(loadGuard, localSlots, userLimit));
   // The Machines page (machines/): this server, paired devices, cloud boxes and NoMac in one read-only list.
   r.use(machinesRouter(fleet));
   r.use(workspaceAgentRouter(fleet, prompts));

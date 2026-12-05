@@ -187,8 +187,7 @@ async function openMirror(rt: CloudRuntime, herdr: MirrorHerdr, box: string, ws:
 }
 
 /** Start a cloud Session's box and its mirror tab. On any failure nothing is left behind (box deleted, tab closed). */
-export async function spawnCloud(input: CloudSpawnInput): Promise<CloudSpawned> {
-  const rt = cloud();
+export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = cloud(), herdr: MirrorHerdr = realHerdr): Promise<CloudSpawned> {
   const { box, warning } = await rt.boxes.start({
     sessionId: input.requestId,
     workspaceId: input.ws.id,
@@ -201,7 +200,7 @@ export async function spawnCloud(input: CloudSpawnInput): Promise<CloudSpawned> 
   });
   const tab = await openMirror(
     rt,
-    realHerdr,
+    herdr,
     box.id,
     input.ws,
     input.title,

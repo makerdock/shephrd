@@ -21,6 +21,12 @@ PORT="${SHEPHRD_PORT:-4848}"
 IF_CHANGED=0
 [ "${1:-}" = "--if-changed" ] && IF_CHANGED=1
 
+# scripts/harden-systemd.sh moved the server to a system unit: a user unit next to it would start a second server.
+if [ -f /etc/systemd/system/shephrd.service ]; then
+  echo "shephrd runs as a system unit here (scripts/harden-systemd.sh): restart it with 'systemctl restart shephrd', or re-run scripts/harden-systemd.sh --apply after changing settings" >&2
+  exit 1
+fi
+
 NODE_BIN="$(command -v node || true)"
 if [ -z "$NODE_BIN" ]; then
   echo "shephrd needs Node 24+ on PATH" >&2

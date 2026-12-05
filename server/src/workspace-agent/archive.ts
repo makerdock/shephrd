@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
-import type { ChannelContent, ClosedSession } from '@shephrd/shared';
+import type { ChannelContent, ClosedSession, ReopenResult, RequestRecord, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { createTab, getSnapshot, stampPane } from '../herdr/client.ts';
 import { BRANCH_TOKEN, KIND_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
@@ -16,8 +16,15 @@ import { OpencodeTracker, locateOpencodeSession } from '../transcripts/opencode.
 import { CodexTracker, locateCodexRollout } from '../transcripts/codex.ts';
 import { DevinTracker, locateDevinSession } from '../transcripts/devin.ts';
 import { getRequest, remember, saveRequest } from './ledger.ts';
+import { CLOUD_FOOTER, type CloudSpawnInput, type CloudSpawned, spawnCloud } from '../cloud/session.ts';
+import { readInstaboxPrefs } from '../cloud/prefs.ts';
+import { originDefault, originRepo } from '../cloud/repo.ts';
+import { inPrimaryCheckout, refuseWorkspaceRoot } from '../worktrees/primary-guard.ts';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
 import { withWorktrees } from '../worktrees/retire.ts';
-import { acceptOwnWorktreeTrust, startWhenShellReady } from './sessions.ts';
+import { acceptOwnWorktreeTrust, briefFor, repoFolder, startWhenShellReady, worktreeDir } from './sessions.ts';
+import { deliverNote } from './outcomes.ts';
 
 /**
  * Closed Projects and Sessions, so closing is reversible. `closeSession` records one before it closes anything;
@@ -194,41 +201,170 @@ async function restoreWorktree(root: string, cwd: string, branch: string) {
   await run('git', ['-C', root, 'worktree', 'add', '-b', branch, cwd, `origin/${branch}`], { timeout: 60_000 });
 }
 
-export async function reopenSession(fleet: Fleet, id: string): Promise<{ tabId: string; paneId: string; resumed: boolean }> {
+/** The effects of a reopen (herdr, the box provider), so a test can run it against recorders and fakes. */
+export interface ReopenDeps {
+  createTab(workspaceId: string, cwd: string | null, label: string): Promise<{ tabId: string; paneId: string }>;
+  stampPane(paneId: string, tokens: Record<string, string>): Promise<void>;
+  agentName(kind: string): Promise<string>;
+  startAgent(paneId: string, kind: string, name: string, args: string[]): Promise<unknown>;
+  trustOwnWorktree(paneId: string, cwd: string): void;
+  /** A cloud Session's new box and ☁︎ tab (`cloud/session.ts spawnCloud`). Throws a `CloudError` over the caps. */
+  startBox(input: CloudSpawnInput): Promise<CloudSpawned>;
+  /** Settings → Instabox is on. */
+  cloudEnabled(): boolean;
+  /** The Workspace's GitHub `owner/repo` and default branch: what a box clones. */
+  originRepo(root: string): Promise<string | null>;
+  originDefault(root: string): Promise<string>;
+}
+
+const realReopenDeps: ReopenDeps = {
+  createTab,
+  stampPane,
+  agentName: async (kind) => freeAgentName(kind, await getSnapshot()),
+  startAgent: startWhenShellReady,
+  trustOwnWorktree: acceptOwnWorktreeTrust,
+  startBox: (input) => spawnCloud(input),
+  cloudEnabled: () => readInstaboxPrefs().enabled,
+  originRepo,
+  originDefault,
+};
+
+/** A Session that ran in a box: its record says so, or (older records) its tab was titled ☁︎. */
+const wasCloud = (cs: ClosedSession) => cs.runner === 'cloud' || cs.name.startsWith('☁︎');
+
+/** What a reopened cloud Session reads first: it starts a new box on its pushed branch, without the old conversation. */
+function reopenBrief(cs: ClosedSession, req: RequestRecord | null, outcome: SessionOutcome): string {
+  const kind: WorkKind = cs.kind ?? req?.kind ?? 'feature';
+  const note = `This Session was closed and has been reopened. Its earlier box and conversation are gone; this is a new box with branch \`${cs.branch}\` checked out as it was last pushed. Read \`git log\` and the branch's PR first, then carry on from where the work stopped.`;
+  const original = req?.prompt ? `\n\nThe original task:\n\n${req.prompt}` : req?.text ? `\n\nThe original request: ${req.text}` : '';
+  return `${briefFor(kind, outcome)}\n\n${note}${original}${CLOUD_FOOTER}${deliverNote(outcome)}`;
+}
+
+/** The worktree a Session's branch gets on this Mac (re-added if it was removed). */
+async function worktreeFor(ws: Workspace, branch: string): Promise<string> {
+  const root = ws.root;
+  if (!root) throw new Error(`${ws.name} has no folder to add the worktree in`);
+  const dir = worktreeDir(await repoFolder(root, ws.name), branch);
+  if (!existsSync(dir)) {
+    await mkdir(path.dirname(dir), { recursive: true });
+    await restoreWorktree(root, dir, branch).catch((err: Error) => {
+      throw new Error(`Couldn't put branch ${branch} in a worktree (${err.message.split('\n')[0]}); not reopening in ${root}, the primary checkout.`);
+    });
+  }
+  return dir;
+}
+
+export async function reopenSession(fleet: Fleet, id: string, deps: ReopenDeps = realReopenDeps): Promise<ReopenResult> {
   const cs = getClosed(id);
   if (!cs) throw new Error(`No closed session ${id}`);
   const ws = fleet.state.workspaces.find((w) => w.id === cs.workspaceId);
   if (!ws) throw new Error(`Its Workspace (${cs.workspaceId}) isn't open in herdr`);
-  // One at a time with worktree removals (worktrees/retire.ts): once the tab is in it, the sweep leaves it alone.
-  const { tab, cwd } = await withWorktrees(async () => {
-    if (cs.isWorktree && cs.branch && !existsSync(cs.cwd)) {
-      if (!ws.root) throw new Error(`${ws.name} has no folder to re-add the worktree in`);
-      await restoreWorktree(ws.root, cs.cwd, cs.branch);
-    }
-    const cwd = existsSync(cs.cwd) ? cs.cwd : (ws.root ?? cs.cwd);
-    return { tab: await createTab(ws.id, cwd, cs.name.slice(0, 48)), cwd };
-  });
-  if (cs.requestId || cs.branch) {
-    await stampPane(tab.paneId, {
-      [PARENT_TOKEN]: ws.id,
-      ...(cs.requestId ? { [REQUEST_TOKEN]: cs.requestId } : {}),
-      ...(cs.kind ? { [KIND_TOKEN]: cs.kind } : {}),
-      ...(cs.branch ? { [BRANCH_TOKEN]: cs.branch } : {}),
-    });
-  }
-  const args = resumeArgs(cs.agentKind, cs.agentSessionId);
-  const name = freeAgentName(cs.agentKind, await getSnapshot());
-  // A Session moved from another machine has no conversation to resume: its handoff is its first message, once.
-  await startWithHandoff(cs, tab.paneId, (first) => startWhenShellReady(tab.paneId, cs.agentKind, name, [...args, ...first]));
-  if (cs.isWorktree) acceptOwnWorktreeTrust(tab.paneId, cwd);
-  db.prepare(`UPDATE closed_sessions SET reopened_at = ?, reopened_as = ? WHERE id = ?`).run(Date.now(), tab.tabId, id);
   const req = cs.requestId ? getRequest(cs.requestId) : null;
+  let warning: string | null = null;
+  let tab!: { tabId: string; paneId: string };
+  let where: ReopenResult['where'];
+  let cwd: string | null = null;
+  let box: string | undefined;
+  let resumedArgs: string[] = [];
+
+  // A cloud Session's record has no checkout of its own: `cwd` is the mirror tab's folder, the Workspace root.
+  if (wasCloud(cs)) {
+    if (!cs.branch) throw new Error(`"${cs.name}" ran in a cloud box and has no branch recorded, so there is nothing to bring back; not reopening it in ${ws.root ?? 'the Workspace root'}.`);
+    const why = await boxBlocker(deps, ws);
+    let started: CloudSpawned | null = null;
+    if (!why) {
+      const outcome = req?.outcome ?? 'pr';
+      const repo = (await deps.originRepo(ws.root!))!;
+      started = await deps
+        .startBox({ ws, title: cs.name.replace(/^☁︎\s*/, ''), kind: cs.kind ?? req?.kind ?? 'feature', outcome, branch: cs.branch, base: await deps.originDefault(ws.root!), repo, requestId: cs.requestId ?? cs.id, brief: reopenBrief(cs, req, outcome) })
+        .catch((err: Error) => {
+          warning = err.message;
+          return null;
+        });
+    }
+    if (started) {
+      tab = started;
+      where = 'cloud';
+      box = started.box;
+      warning = started.warning;
+    } else {
+      // Over the caps, cloud off or no repo: its branch in a worktree on this Mac, said so, never the Workspace root.
+      const reason = why ?? `starting a box failed: ${warning}`;
+      ({ tab, cwd } = await withWorktrees(async () => {
+        const dir = await worktreeFor(ws, cs.branch!);
+        return { tab: await openLocal(deps, ws, cs, dir), cwd: dir };
+      }));
+      where = 'worktree';
+      warning = `It ran in a cloud box and could not get a new one (${reason}), so it is reopened here in a git worktree on ${cs.branch} (${cwd}). The earlier conversation is not available; read the branch and its PR to carry on.`;
+    }
+  } else {
+    // One at a time with worktree removals (worktrees/retire.ts): once the tab is in it, the sweep leaves it alone.
+    ({ tab, cwd } = await withWorktrees(async () => {
+      if (cs.isWorktree && cs.branch && !existsSync(cs.cwd)) {
+        if (!ws.root) throw new Error(`${ws.name} has no folder to re-add the worktree in`);
+        await restoreWorktree(ws.root, cs.cwd, cs.branch);
+      }
+      const dir = existsSync(cs.cwd) ? cs.cwd : (ws.root ?? cs.cwd);
+      // A Session on a branch that was recorded in the primary checkout still gets a worktree of its own.
+      const own = (await inPrimaryCheckout(dir, ws.root, cs.branch)) ? await worktreeFor(ws, cs.branch!) : dir;
+      return { tab: await openLocal(deps, ws, cs, own), cwd: own };
+    }));
+    where = cs.isWorktree || (cs.branch && cwd !== ws.root) ? 'worktree' : 'folder';
+    resumedArgs = resumeArgs(cs.agentKind, cs.agentSessionId);
+  }
+  return finishReopen(fleet, deps, cs, ws, req, tab, { where, cwd, box, warning, resumedArgs });
+}
+
+/** Why a new box can't be made (null: go ahead). */
+async function boxBlocker(deps: ReopenDeps, ws: Workspace): Promise<string | null> {
+  if (!deps.cloudEnabled()) return 'Instabox is off in Settings';
+  if (!ws.root) return `${ws.name} has no folder`;
+  if (!(await deps.originRepo(ws.root))) return `${ws.name} has no GitHub origin remote`;
+  return null;
+}
+
+/** A local tab for the closed Session at `cwd`, which the guard has checked is not the Workspace root of a branch. */
+async function openLocal(deps: ReopenDeps, ws: Workspace, cs: ClosedSession, cwd: string): Promise<{ tabId: string; paneId: string }> {
+  await refuseWorkspaceRoot(cwd, ws.root, cs.branch);
+  const tab = await deps.createTab(ws.id, cwd, cs.name.replace(/^☁︎\s*/, '').slice(0, 48));
+  await stampReopened(deps, ws, cs, tab.paneId);
+  return tab;
+}
+
+async function stampReopened(deps: ReopenDeps, ws: Workspace, cs: ClosedSession, paneId: string) {
+  if (!cs.requestId && !cs.branch) return;
+  await deps.stampPane(paneId, {
+    [PARENT_TOKEN]: ws.id,
+    ...(cs.requestId ? { [REQUEST_TOKEN]: cs.requestId } : {}),
+    ...(cs.kind ? { [KIND_TOKEN]: cs.kind } : {}),
+    ...(cs.branch ? { [BRANCH_TOKEN]: cs.branch } : {}),
+  });
+}
+
+async function finishReopen(
+  fleet: Fleet,
+  deps: ReopenDeps,
+  cs: ClosedSession,
+  ws: Workspace,
+  req: RequestRecord | null,
+  tab: { tabId: string; paneId: string },
+  r: { where: ReopenResult['where']; cwd: string | null; box?: string; warning: string | null; resumedArgs: string[] },
+): Promise<ReopenResult> {
+  if (r.where !== 'cloud') {
+    const name = await deps.agentName(cs.agentKind);
+    // A local worktree reopened from a cloud Session has no conversation of its own to resume (`resumedArgs` is empty).
+    // A Session moved from another machine has none either: its handoff is its first message, once.
+    await startWithHandoff(cs, tab.paneId, (first) => deps.startAgent(tab.paneId, cs.agentKind, name, [...r.resumedArgs, ...first]));
+    if (r.where === 'worktree' && r.cwd) deps.trustOwnWorktree(tab.paneId, r.cwd);
+  }
+  db.prepare(`UPDATE closed_sessions SET reopened_at = ?, reopened_as = ? WHERE id = ?`).run(Date.now(), tab.tabId, cs.id);
   if (req) {
     if (req.status === 'done') req.status = 'in-progress';
     req.sessions.push({ orchestratorId: tab.tabId, paneId: tab.paneId, label: cs.name });
     saveRequest(req);
   }
-  remember({ kind: 'note', ref: cs.id, workspaceId: cs.workspaceId, text: `Reopened "${cs.name}" as ${tab.tabId}${args.length ? ' (same conversation)' : ''}.` });
+  const resumed = r.resumedArgs.length > 0;
+  remember({ kind: 'note', ref: cs.id, workspaceId: cs.workspaceId, text: `Reopened "${cs.name}" as ${tab.tabId} ${r.where === 'cloud' ? `in a new box ${r.box}` : r.where === 'worktree' ? `in a worktree (${r.cwd})` : `in ${r.cwd}`}${resumed ? ' (same conversation)' : ' (a new conversation)'}.` });
   fleet.refreshNow?.();
-  return { ...tab, resumed: args.length > 0 };
+  return { ...tab, resumed, where: r.where, cwd: r.cwd, ...(r.box ? { box: r.box } : {}), branch: cs.branch, warning: r.warning };
 }

@@ -72,6 +72,10 @@ export function clearedLabel(reason: AttentionCleared['reason'], prs: readonly {
     const t = (by ?? '').trim();
     return `Resolved by the Workspace agent${t ? `: ${t.length > 80 ? `${t.slice(0, 79)}…` : t}` : ''}`;
   }
+  if (reason === 'approved' || reason === 'declined') {
+    const t = (by ?? '').trim().replace(/\s+/g, ' ');
+    return `${reason === 'approved' ? 'Approved by you' : 'Not now, by you'}${t ? `: ${t.length > 70 ? `${t.slice(0, 69)}…` : t}` : ''}`;
+  }
   const refs = prs.map((p) => (p.number != null ? `#${p.number}` : null)).filter((x): x is string => !!x);
   return `${reason === 'closed' ? 'Closed' : 'Merged'}${refs.length ? ` ${refs.join(', ')}` : ''} · auto-dismissed`;
 }
@@ -84,7 +88,7 @@ export function clearedEntry(item: AttentionItem, reason: AttentionCleared['reas
     workspaceId: item.workspaceId,
     kind: item.kind,
     title: item.title,
-    label: clearedLabel(reason, list, reason === 'resolved' ? note : by?.title),
+    label: clearedLabel(reason, list, reason === 'resolved' || reason === 'approved' || reason === 'declined' ? note : by?.title),
     reason,
     ...(by ? { supersededBy: by.card } : {}),
     ...(note ? { note } : {}),

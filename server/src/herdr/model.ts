@@ -309,7 +309,7 @@ export function ideaAgentPanes(snap: Pick<HerdrSnapshot, 'panes' | 'agents'>): M
 }
 
 const chosenByStamp = (v: string | undefined): RunnerChosenBy | null =>
-  v === 'workspace-agent' || v === 'workspace-default' || v === 'server-fallback' || v === 'global-default' ? v : null;
+  v === 'workspace-agent' || v === 'workspace-default' || v === 'server-fallback' || v === 'global-default' || v === 'user' ? v : null;
 const workKind = (v: string | undefined): WorkKind | null => (v === 'feature' || v === 'bug' ? v : null);
 const outcomeStamp = (v: string | undefined): SessionOutcome | null => (v === 'pr' || v === 'plan' || v === 'ops' || v === 'answer' ? v : null);
 

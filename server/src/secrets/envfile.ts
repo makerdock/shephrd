@@ -171,6 +171,28 @@ export function upsertText(text: string, name: string, value: string): string {
   return `${out.join('\n')}\n`;
 }
 
+/** The file's text with every `name` line dropped (other lines kept as they are). */
+export function removeText(text: string, name: string): string {
+  const re = lineFor(name);
+  const lines = text.split('\n');
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  const out = lines.filter((l) => !re.test(l));
+  return out.length ? `${out.join('\n')}\n` : '';
+}
+
+/** Replace `file` with `text`, atomically through a temp file in the same folder, mode 600. */
+function writeAtomic(file: string, text: string): void {
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(6).toString('hex')}.tmp`);
+  try {
+    fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
+  fs.chmodSync(file, 0o600);
+}
+
 /** Set `name=value` in `file` (created if missing), atomically, mode 600. */
 export function upsertEnv(file: string, name: string, value: string): void {
   let text = '';
@@ -179,13 +201,20 @@ export function upsertEnv(file: string, name: string, value: string): void {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
   }
-  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(6).toString('hex')}.tmp`);
+  writeAtomic(file, upsertText(text, name, value));
+}
+
+/** Drop `name` from `file`, atomically, mode 600. False when the file doesn't set it (nothing is written). */
+export function removeEnv(file: string, name: string): boolean {
+  let text: string;
   try {
-    fs.writeFileSync(tmp, upsertText(text, name, value), { mode: 0o600, flag: 'wx' });
-    fs.renameSync(tmp, file);
+    text = fs.readFileSync(file, 'utf8');
   } catch (err) {
-    fs.rmSync(tmp, { force: true });
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw err;
   }
-  fs.chmodSync(file, 0o600);
+  const next = removeText(text, name);
+  if (next === text) return false;
+  writeAtomic(file, next);
+  return true;
 }
