@@ -10,7 +10,7 @@ import { executionOf } from './execution.ts';
 import { nomacBoxes, nomacInfo, resetNomacSync, syncNomacSecret } from './nomac.ts';
 import { CloudBoxes, CloudError } from './lifecycle.ts';
 import { FakeProvider, type CreateBoxOptions } from './provider.ts';
-import { type MirrorHerdr, cloudWorkerFooter, cloudWorkerPanes, startCloudWorker } from './session.ts';
+import { type MirrorHerdr, attachLine, cloudWorkerFooter, cloudWorkerPanes, startCloudWorker } from './session.ts';
 
 // spawn_worker from a cloud Project, end to end against FakeProvider and a recording herdr: no real box, no herdr.
 
@@ -109,7 +109,7 @@ test('spawn_worker from a box: a second, sibling box labelled with its parent, i
   assert.equal(tab.label, '☁︎ Worker 1');
   assert.deepEqual(tab.tokens, { fleet_parent: parent.paneId, fleet_role: 'task', shephrd_branch: 'feat/worker-1', shephrd_runner: 'cloud', shephrd_box: out.box });
   assert.equal((tab.tokens as Record<string, string>).shephrd_parent, undefined, 'a Worker is not a Session of the Workspace');
-  assert.deepEqual(tab.typed, [`fake-ssh ${out.box} -- tmux new-session -A -s agent`]);
+  assert.deepEqual(tab.typed, [attachLine(new FakeProvider(), out.box)]);
 
   // The bridge tracks both boxes, each with its own pane.
   assert.deepEqual(

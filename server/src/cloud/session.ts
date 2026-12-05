@@ -322,8 +322,16 @@ export function mirrorPanes(snap: Pick<HerdrSnapshot, 'panes'> | null): MirrorPa
   return out;
 }
 
-/** The attach line a mirror pane runs: the provider's argv for `ATTACH_COMMAND`, shell-quoted. Only the box id varies. */
-export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: string) => shellLine(provider.attachArgv(boxId, ATTACH_COMMAND));
+/**
+ * Turns off the mouse and bracketed-paste modes (X10, button, any-motion, SGR, paste) that a remote tmux enabled and a
+ * dropped ssh left on in the pane's terminal: otherwise every mouse move types a report at the prompt.
+ */
+export const RESET_TERMINAL_MODES = String.raw`printf '\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l'`;
+/**
+ * The attach line a mirror pane runs: reset the terminal's modes, then the provider's argv for `ATTACH_COMMAND`,
+ * shell-quoted (through `instabox ssh`, which also renews an expired SSH cert). Only the box id varies.
+ */
+export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: string) => `${RESET_TERMINAL_MODES}; ${shellLine(provider.attachArgv(boxId, ATTACH_COMMAND))}`;
 
 let watch: MirrorReattach | null = null;
 

@@ -15,7 +15,7 @@
  *    (or our own failed attach line, its output, and the same prompt again), and must be unchanged for `settleMs`.
  *    Anything else, such as a command you ran or text on the prompt line, means the tab is yours: `detached`, with a
  *    Reconnect action (`reconnect`: Ctrl+C to clear the prompt line, then the attach line), and nothing typed.
- * 4. **Attach**: the foreground is read once more, then the fixed attach line (`attachLine(boxId)`: the provider's
+ * 4. **Attach**: the foreground is read once more, the prompt line is cleared (Ctrl+U), then the fixed attach line (`attachLine(boxId)`: the provider's
  *    argv for `ATTACH_COMMAND`, never anything from a pane, a box or a request) is typed with Enter.
  *
  * Backoff and cap: after attempt n the next waits `backoffMs[n-1]` (15 s … 5 min); after `maxAttempts` (6) the pane is
@@ -83,6 +83,13 @@ const skeleton = (s: string) => s.replace(/[^A-Za-z0-9]+/g, '');
  */
 const isPrompt = (line: string, prompt: string) => skeleton(line) === skeleton(prompt) && Math.abs(line.length - prompt.length) <= 1;
 
+/**
+ * Mouse reports (`65;60;20M`, SGR form) a terminal left in mouse-tracking mode types at the prompt on every mouse move:
+ * a dropped ssh doesn't undo the remote tmux's mouse mode. They are the terminal's noise, never something a person
+ * typed, so reading the screen leaves them out; `attachLine` resets the mode before ssh starts.
+ */
+export const stripMouseReports = (s: string) => s.replace(/(?:\x1b?\[<)?\d{1,4};\d{1,4};\d{1,4}[Mm]/g, '');
+
 export interface DropReading {
   /** The pane sits at the bare prompt a drop (or our own failed attach) left: typing the attach line is safe. */
   safe: boolean;
@@ -110,7 +117,7 @@ const YOURS = 'Something was typed or run in this tab after the connection dropp
 export function readDrop(screen: string, attachLine: string, prompts: string[]): DropReading {
   const lines = screen
     .split('\n')
-    .map((l) => l.trimEnd())
+    .map((l) => stripMouseReports(l).trimEnd())
     .filter((l) => l.trim());
   const no = (why: string, wait = false): DropReading => ({ safe: false, wait, why, tail: lines.slice(-4).join('\n'), prompt: null });
   if (!lines.length) return no('The tab is blank.', true);
@@ -152,7 +159,7 @@ export function readDrop(screen: string, attachLine: string, prompts: string[]):
 export async function promptBefore(readScreen: () => Promise<string>, typed: string, tries = 8, gapMs = 150): Promise<string | null> {
   const head = typed.slice(0, 40);
   for (let i = 0; i < tries; i++) {
-    const at = (await readScreen().catch(() => '')).split('\n').findLast((l) => l.includes(head));
+    const at = stripMouseReports(await readScreen().catch(() => '')).split('\n').findLast((l) => l.includes(head));
     if (at) {
       const bare = at.slice(0, at.indexOf(head)).trimEnd();
       return skeleton(bare) ? bare : null;
@@ -397,9 +404,10 @@ export class MirrorReattach {
     w.tail = null;
     w.typedAt = this.now();
     const line = this.deps.attachLine(p.boxId);
-    // Reconnect only (you asked): Ctrl+C at a shell prompt drops whatever is typed there, an open quote included, so
-    // the attach line runs as typed.
-    if (clearLine) await this.deps.herdr.sendKeys(p.paneId, ['ctrl+c']);
+    // Clear the prompt line first, so the attach line runs as typed even with mouse-report junk on it. Reconnect (you
+    // asked, and the line may hold anything) uses Ctrl+C, which also drops an open quote; a drop read as safe holds at
+    // most junk, so Ctrl+U will do.
+    await this.deps.herdr.sendKeys(p.paneId, [clearLine ? 'ctrl+c' : 'ctrl+u']);
     await this.deps.herdr.sendText(p.paneId, line);
     // The line now reads "<prompt> <attach line>": the text before ours is this shell's prompt, kept for the next drop.
     const bare = await promptBefore(() => this.deps.herdr.readScreen(p.paneId), line);
