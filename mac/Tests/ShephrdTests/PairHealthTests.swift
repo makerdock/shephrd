@@ -115,6 +115,15 @@ final class PairHealthTests: XCTestCase {
 
     // MARK: Connection problems (phone)
 
+    func testNetworkErrorsReadInPlainWords() {
+        XCTAssertEqual(ConnectionProblem.classify(URLError(.timedOut), unauthorized: false, expiresAt: nil, now: now),
+                       .unreachable(detail: "It didn't answer in time."))
+        // A bare NSError in the URL domain (what the phone's fixture and some stacks hand over) bridges the same way.
+        XCTAssertEqual(ConnectionProblem.classify(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost), unauthorized: false,
+                                                  expiresAt: nil, now: now),
+                       .unreachable(detail: "Nothing answered at that address."))
+    }
+
     func testUnauthorizedPastExpiryIsExpired() {
         XCTAssertEqual(ConnectionProblem.classify(URLError(.badServerResponse), unauthorized: true, expiresAt: ms(days: -1), now: now), .expired)
         XCTAssertEqual(ConnectionProblem.classify(URLError(.badServerResponse), unauthorized: true, expiresAt: ms(days: 5), now: now), .revoked)

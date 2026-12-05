@@ -87,8 +87,9 @@ struct MachinesView: View {
     private let scrollTo: String?
     private let now: Date
 
-    init(probe: MachinesProbeStore = MachinesProbeStore(), scrollTo: String? = nil, now: Date = Date()) {
-        _probe = State(initialValue: probe)
+    // `probe` is made inside the init, not as a default argument: a default argument is evaluated off the main actor.
+    init(probe: MachinesProbeStore? = nil, scrollTo: String? = nil, now: Date = Date()) {
+        _probe = State(initialValue: probe ?? MachinesProbeStore())
         self.scrollTo = scrollTo
         self.now = now
     }
