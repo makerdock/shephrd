@@ -183,6 +183,8 @@ final class AppStore {
     /// What each agent has of its MCP servers and skills, by lead pane id or `workspace-agent:<workspaceId>`
     /// (`GET /agents/:paneId/capabilities`, then SSE `capabilities`; the chat-header chip, `AgentToolsChip.swift`).
     var agentCapabilities: [String: AgentCapabilities] = [:]
+    /// The Skills registry (`GET /skills`, then SSE `skills`; `SkillsStore.swift`, Settings → Skills).
+    var skillsOverview: SkillsOverview?
     /// The Overview's Slack card (`GET /slack-summary`, then `slack-summary` events; `SlackSummaryStore.swift`).
     var slackSummary: SlackSummary?
     /// The Overview's subtab (`OverviewPage`); the Supervisor opens first.
@@ -536,6 +538,8 @@ final class AppStore {
         case .supervisor(let agent, let state):
             // Its chat arrives as ordinary `messages` events for pane `agent:supervisor`.
             applySupervisor(agent: agent, state: state)
+        case .skills(let o):
+            skillsOverview = o
         case .unknown:
             break
         }

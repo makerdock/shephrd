@@ -496,6 +496,16 @@ final class LanClient: @unchecked Sendable {
         return try JSONDecoder().decode(WorkspaceCapabilities.self, from: data)
     }
 
+    // MARK: Skills (docs/API.md "Skills"; SkillsView.swift). Both reads are on the phone's allowlist; there is no write here.
+
+    /// `GET /api/skills`: the registry overview (what is installed, its state and source).
+    func skillsOverview() async throws -> SkillsOverview { try await send(SkillsOverview.self, "GET", "api/skills") }
+
+    /// `GET /api/workspaces/:id/skills`: the Workspace's project skills and the user skills it sees.
+    func workspaceSkills(_ workspaceId: String) async throws -> WorkspaceSkills {
+        try await send(WorkspaceSkills.self, "GET", "api/workspaces/\(workspaceId)/skills")
+    }
+
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "api/workspaces/known") }
 
     /// `POST /api/workspaces`: opens a Workspace on an existing git repo inside the Mac user's home. The Mac checks the

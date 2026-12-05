@@ -58,6 +58,9 @@ struct RootView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-homeFixture") {
             // `-homeFixture`: the projects pager and bar on made-up projects with long chats (HomeFixtures.swift).
             HomeFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-skillsFixture") {
+            // `-skillsFixture [list|search|unavailable]`: the Workspace Skills page on made-up skills, phone scope (SkillsView.swift).
+            SkillsFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-agentToolsFixture") {
             // `-agentToolsFixture [list|policy]`: the Agent tools list or Workspace toggles on fixtures, phone scope (AgentTools.swift).
             AgentToolsFixtureScreen()

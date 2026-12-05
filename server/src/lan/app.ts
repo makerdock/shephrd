@@ -103,6 +103,9 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // server sends the action's own prompt to the artifact's owner, so the phone can only replay what the artifact offers.
   route('GET', '/api/artifact-actions/:id'),
   route('POST', '/api/artifact-actions/:id'),
+  // Skills, read-only: the registry overview and a Workspace's project skills. Every write stays on localhost.
+  route('GET', '/api/skills'),
+  route('GET', '/api/workspaces/:id/skills'),
   route('GET', '/api/lan/me'),
   route('GET', '/api/workspaces/known'),
   route('POST', '/api/workspaces'),

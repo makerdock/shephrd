@@ -24,6 +24,17 @@ const NUMBERED = /^(\d{1,2})(?:[.)]\s*|\s+)(\S.*)$/;
 const FOOTER = /(enter|↵)\s+(to\s+)?(confirm|continue|select)\b|\besc\s+to\s+cancel\b|↑\/?↓\s*(to\s+)?(navigate|select)/i;
 /** Rows that are chrome, not text: rules, box edges, "Security guide". */
 const CHROME = /^[\s─━╌┄═│┃╭╮╰╯┌┐└┘|·•-]*$/;
+/**
+ * Text a Session's own harness or Shephrd types into a pane (`[shephrd] The Mac is overloaded…`, `[from the Workspace
+ * agent] …`, `[from the Supervisor] …`). Claude Code echoes it on a `❯` row, which is not a menu cursor.
+ */
+const INJECTED = /^\[(shephrd|from the (workspace agent|supervisor|project agent))\]/i;
+/** A finished turn's footer: `✻ Worked for 13m 5s · done 1:49 PM`. The agent ended normally; it isn't blocked. */
+const TURN_DONE = /\bfor\s+(?:\d+h\s*)?(?:\d+m\s*)?\d+s\s*·\s*done\b/i;
+/** Signs an agent is mid-turn: Claude Code's `esc to interrupt`, its spinner (`✽ Herding… (1m 11s)`), a running tool row. */
+const BUSY = /\besc(?:ape)?\s+to\s+interrupt\b|^[✻✽✶✳✢·*]\s+\S.*…\s*\(\d|^(?:⎿\s+)?Running\b.*·\s*\d+[smh]\b/i;
+/** How many of the last non-blank rows the busy signs are looked for in. */
+const BUSY_ROWS = 10;
 const YESNO = /\s*[([]\s*(y\/n|y\/N|Y\/n|Y\/N|yes\/no|y|Y)\s*[)\]]\s*[:?]?\s*$/;
 
 /** How many rows of the screen's tail a prompt may sit in: a prompt is at the bottom, history above it isn't one. */
@@ -48,6 +59,8 @@ export interface ParsedScreen {
   fingerprint: string;
   /** Which known prompt this is, if any (`trust`, `hooks`, `permission`). */
   known: 'trust' | 'hooks' | 'permission' | null;
+  /** The screen shows an agent mid-turn (spinner, running tool, "esc to interrupt"): it is not waiting on anything. */
+  busy: boolean;
   /** The options' screen positions when the menu isn't a column (Devin's scope row), for `inputFor`. */
   grid?: Menu['grid'];
 }
@@ -137,7 +150,7 @@ function findMenu(rows: string[]): Menu | null {
   for (let i = rows.length - 1; i >= 0; i--) {
     if (!window.has(i)) continue;
     const o = optionText(rows[i]!);
-    if (o.marked && o.text && !CHROME.test(o.text)) {
+    if (o.marked && o.text && !CHROME.test(o.text) && !INJECTED.test(o.text)) {
       at = i;
       break;
     }
@@ -211,6 +224,8 @@ function findMenu(rows: string[]): Menu | null {
     break;
   }
   if (opts.length < 2) return null;
+  // A finished turn's footer under the cursor row: the turn ended, nothing is asking.
+  if (rows.slice(at + 1).some((r) => TURN_DONE.test(r))) return null;
   // Numbered menus count 1, 2, 3… in order.
   if (numbered && !opts.every((o, i) => Number(o.key) === i + 1)) return null;
   // The menu ends near the bottom: only a footer or hints below it.
@@ -348,11 +363,17 @@ const fingerprintOf = (kind: string, question: string | null, options: { label: 
     .digest('hex')
     .slice(0, 16);
 
+/** Whether the screen's last rows show an agent mid-turn (spinner, running tool, "esc to interrupt"): never a prompt. */
+function isBusy(rows: string[]): boolean {
+  return rows.filter((r) => r.trim()).slice(-BUSY_ROWS).some((r) => BUSY.test(r.trim()));
+}
+
 /** The prompt on a stuck agent's screen: a menu, a y/n question, or `unknown`. */
 export function parseScreen(screen: string): ParsedScreen {
   const rows = tailRows(screen);
   const tail = screenTail(screen);
-  const menu = findMenu(rows);
+  const busy = isBusy(rows);
+  const menu = busy ? null : findMenu(rows);
   if (menu) {
     const above = rows.slice(Math.max(0, menu.first - 30), menu.first).join('\n');
     let known: ParsedScreen['known'] = null;
@@ -398,13 +419,14 @@ export function parseScreen(screen: string): ParsedScreen {
       screen: tail,
       fingerprint: fingerprintOf('menu', question, menu.options, tail),
       known,
+      busy: false,
       ...(menu.grid ? { grid: menu.grid } : {}),
     };
   }
 
   // A y/n question on the last non-blank row.
   const lastRow = [...rows].reverse().find((r) => r.trim()) ?? '';
-  if (YESNO.test(lastRow)) {
+  if (!busy && YESNO.test(lastRow)) {
     const asked = flat(lastRow.replace(YESNO, ''));
     // Context from the rows just above it ("Need to install the following packages: cowsay@1.6.0").
     const idx = rows.lastIndexOf(lastRow);
@@ -416,11 +438,12 @@ export function parseScreen(screen: string): ParsedScreen {
       { key: 'n', label: 'No', description: null },
     ];
     const reason = dangerOf(`${asked}\n${detail ?? ''}`, null);
-    return { kind: 'yesno', question, detail, options, cursor: 0, freeText: false, destructive: !!reason, reason, screen: tail, fingerprint: fingerprintOf('yesno', question, options, tail), known: null };
+    return { kind: 'yesno', question, detail, options, cursor: 0, freeText: false, destructive: !!reason, reason, screen: tail, fingerprint: fingerprintOf('yesno', question, options, tail), known: null, busy: false };
   }
 
-  const reason = dangerOf(rows.slice(-6).join('\n'), null);
-  return { kind: 'unknown', question: null, detail: null, options: [], cursor: 0, freeText: true, destructive: !!reason, reason, screen: tail, fingerprint: fingerprintOf('unknown', null, [], tail), known: null };
+  // A busy screen's text is the agent's own work (a command it runs), not something to decide: never flagged.
+  const reason = busy ? null : dangerOf(rows.slice(-6).join('\n'), null);
+  return { kind: 'unknown', question: null, detail: null, options: [], cursor: 0, freeText: true, destructive: !!reason, reason, screen: tail, fingerprint: fingerprintOf('unknown', null, [], tail), known: null, busy };
 }
 
 /** The prompt's id: its pane and fingerprint, so one stuck prompt is one card. */

@@ -24,6 +24,9 @@ enum ChatItem: Hashable, Identifiable {
     case chip(SystemChip)
     /// One of the Workspace agent's own Session tools (`mcp__shephrd__spawn_session`, …), shown as a chip.
     case session(id: String, call: ToolCall, ts: Double)
+    /// Images a tool returned (a Read of a .png, a screenshot tool), drawn inline right after the block of steps that
+    /// produced them: a closed block would hide them.
+    case toolMedia(id: String, media: [ChatMedia], ts: Double)
 
     var id: String {
         switch self {
@@ -31,6 +34,7 @@ enum ChatItem: Hashable, Identifiable {
         case .chip(let c): return c.id
         case .work(let b): return b.id
         case .session(let id, _, _): return id
+        case .toolMedia(let id, _, _): return id
         }
     }
 
@@ -67,6 +71,10 @@ enum ChatItem: Hashable, Identifiable {
                 if block == nil { block = WorkBlock(id: "work-\(m.id)-\(i)", steps: [], start: m.ts, end: m.ts) }
                 block!.steps.append(t)
                 block!.end = max(block!.end, m.ts)
+                if !t.media.isEmpty {
+                    flush(next: m)
+                    items.append(.toolMedia(id: "toolmedia-\(m.id)-\(i)", media: t.media, ts: m.ts))
+                }
             }
         }
 
@@ -165,6 +173,8 @@ struct TranscriptRow: View {
             SystemChipView(chip: c)
         case .session(_, let call, _):
             SessionChip(call: call)
+        case .toolMedia(_, let media, _):
+            MediaGroupView(items: media, siblings: media)
         }
     }
 }

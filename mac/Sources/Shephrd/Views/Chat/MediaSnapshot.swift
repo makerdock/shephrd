@@ -8,6 +8,7 @@ import SwiftUI
 ///   an image the server stored (drawn from its copy, captioned with the original path) and one already gone (the small
 ///   "Image no longer available" line).
 /// - `media-viewer.png`: the full-size viewer on the first image.
+/// - `media-tool.png`: a tool result's image (a Read of a .png) inline after the work block that read it.
 @MainActor
 enum MediaSnapshot {
     static func renderAndExit(to dir: String) -> Never {
@@ -64,6 +65,24 @@ enum MediaSnapshot {
         for m in images { ChatMediaCache.shared.preload(m, maxPixel: 4096) }
         ok = write(ChatMediaViewer(state: ChatMediaViewerState(items: images, index: 0), close: {}, move: { _ in })
                     .frame(width: 1280, height: 800), store: store, to: url.appendingPathComponent("media-viewer.png"), width: 1280) && ok
+        // A tool result's image (a Read of a .png): the server stored it and put its URL on `ToolCall.images`; the
+        // chat draws it inline right after the block of steps (`ChatItem.toolMedia`).
+        let toolURL = "/api/media?path=" + (phone.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
+        let read = ToolCall(name: "Read", hint: "docs/screens/direction-a-phone.png", id: "t1", state: .ok,
+                            detail: .read(file: "docs/screens/direction-a-phone.png", line: nil),
+                            images: [ToolImage(url: toolURL, width: 1179, height: 2556)])
+        let grep = ToolCall(name: "Grep", hint: "OverviewHeader", id: "t0", state: .ok)
+        let toolThread = [
+            ChatMessage(id: "u1", role: .user, text: "Does the iPhone screenshot match the new header?", ts: now - 90_000, tools: nil, prUrl: nil),
+            ChatMessage(id: "w1", role: .tool, text: "", ts: now - 80_000, tools: [grep, read], prUrl: nil),
+            ChatMessage(id: "a1", role: .assistant, text: "Yes: the header in the screenshot is the new one, with the project count under the title.",
+                        ts: now - 70_000, tools: nil, prUrl: nil),
+        ]
+        for m in toolThread.flatMap(\.toolMedia) {
+            let s = MediaLayout.size(pixels: ChatMediaCache.shared.pixelSize(m))
+            ChatMediaCache.shared.preload(m, maxPixel: Int(max(s.width, s.height) * 2))
+        }
+        ok = write(Column { TranscriptView(messages: toolThread) }, store: store, to: url.appendingPathComponent("media-tool.png"), width: 840) && ok
         exit(ok ? 0 : 1)
     }
 
