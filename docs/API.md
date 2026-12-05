@@ -1925,7 +1925,8 @@ again: the link holds the address). macOS asks once whether node may accept inco
 
 ## Supervisor (wire shapes)
 
-Types in `packages/shared/src/supervisor.ts`; the routes arrive with later tickets of the Supervisor fleet (#257).
+Types in `packages/shared/src/supervisor.ts`; the routes (server core, #260) are below. All sit on the same localhost router as
+the Workspace agent's: loopback `Host`, `X-Shephrd: 1` on every write (no header → 403), own `Origin` only (`http/guard.ts`, unchanged).
 `GET /supervisor` → `SupervisorResponse`: `{agent, paneId: "agent:supervisor", content, state, settings}`, the Workspace
 agent's `GET /workspaces/:id/agent` shape (`content` pages the same way) plus `SupervisorState` (`turnsToday`,
 `dayStartedAt`, `unanswered` per workspace id, `lastTurnAt`) and `SupervisorSettings` (`mode`: `on` | `read-only` | `off`;
@@ -1933,3 +1934,24 @@ agent's `GET /workspaces/:id/agent` shape (`content` pages the same way) plus `S
 `supervisor` `{agent, state}` for status, and `messages` for pane `agent:supervisor` for the chat. `SUPERVISOR_ID`
 (`supervisor`) is the pseudo-workspace id its Needs-you cards group under. `PhoneSettings.supervisorWrites` (default
 true) is read-only for now. `ChatNotice.kind` gains `supervisor`.
+
+### Supervisor routes
+
+The Supervisor is headless (no herdr tab, no repo) and runs in `<dataDir>/supervisor` on the harness the orchestrator
+setting picks (Claude SDK, or acpx for Codex/Devin; a setting of eve runs it on Claude for now). Its state is in
+`supervisor_sessions` / `supervisor_kv`, never `workspace_agents`, so it is not in `GET /workspaces/known`, the Standups or
+a machine move. Every turn carries a `<shephrd-context>` block listing the ~12 most active Workspaces.
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/supervisor` | `SupervisorResponse` (above). `?limit=&before=` page `content` like `GET /workspaces/:id/agent`. |
+| POST | `/supervisor/messages` `{text, attachments?, clientId?}` | The body of `POST /workspaces/:id/agent/messages`, `attachments` from `/supervisor/uploads`; answers `{ok, agent}` (or `{ok, duplicate: true, agent}` on a retry). Starts the agent on first use and resumes its harness session after a restart. 400 without `text` or attachments; 409 when `mode` is `off` or `turnsPerDay` is reached (the message is not counted or sent). |
+| POST | `/supervisor/uploads` | Raw bytes with their `Content-Type` (image or `text/plain`), as `POST /workspaces/:id/uploads`: stored under `uploads/supervisor/`, answers `UploadedImage`. 415 / 413 / 429 as there. |
+| POST | `/supervisor/interrupt` | Interrupts the running turn. `{ok: true}`. |
+| POST | `/supervisor/approval` `{approvalId, key}` | Answers an approval the Supervisor asked (`agent.approval`), as `POST /workspaces/:id/agent/approval`. `{ok: true}`, 409 when no longer open. |
+| GET | `/supervisor/settings` | `SupervisorSettings`. |
+| PUT | `/supervisor/settings` `{mode?, caps?}` | A PATCH: `mode` and/or any of `caps` (whole numbers ≥ 0, ≤ 100000). Answers the new `SupervisorSettings`; 400 on anything else. `off` stops the running agent. Emits SSE `supervisor`. |
+| GET | `/supervisor/tools` | The tool catalog (`{tools}`) for the acpx stdio bridge (`mcp-stdio.ts` with `SHEPHRD_TOOLS_PATH`). Not a client route; empty until the read/write tools land. |
+| POST | `/supervisor/tools/call` `{name, arguments}` | One tool call for that bridge: `{result}`. 404 for an unknown tool. Same exposure as `/workspaces/:id/agent/tools/call`: loopback and `X-Shephrd` only. |
+
+Live: SSE `supervisor` `{agent, state}` and `messages` for pane `agent:supervisor`. Not on the phone allowlist yet.

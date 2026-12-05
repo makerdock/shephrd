@@ -16,7 +16,9 @@ import readline from 'node:readline';
 
 const PORT = Number(process.env.SHEPHRD_PORT ?? 4848);
 const WORKSPACE = process.env.SHEPHRD_WORKSPACE_ID ?? '';
-const BASE = `http://127.0.0.1:${PORT}/api/workspaces/${encodeURIComponent(WORKSPACE)}/agent/tools`;
+// An agent with no Workspace (the Supervisor) names its own tools route.
+const TOOLS_PATH = process.env.SHEPHRD_TOOLS_PATH ?? `/workspaces/${encodeURIComponent(WORKSPACE)}/agent/tools`;
+const BASE = `http://127.0.0.1:${PORT}/api${TOOLS_PATH}`;
 const PROTOCOL = '2025-06-18';
 
 interface ListedTool {

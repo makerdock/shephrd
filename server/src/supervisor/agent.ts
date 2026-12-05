@@ -1,0 +1,312 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
+import { SUPERVISOR_ID, type AgentApproval, type ServerEvent, type SupervisorState, type WorkspaceAgentState } from '@shephrd/shared';
+import { config } from '../config.ts';
+import type { Fleet } from '../fleet.ts';
+import { redact } from '../redact.ts';
+import { imageBlocks } from '../tabs/new-tab.ts';
+import { composioMcpServer } from '../composio/agent-config.ts';
+import { locateTranscript } from '../transcripts/claude.ts';
+import { DESTRUCTIVE_COMMAND, DESTRUCTIVE_REFUSAL, isReadOnlyCommand } from '../workspace-agent/shell-rules.ts';
+import { WORKSPACE_AGENT_DENIED_MCPS, chainHandoff, mcpToolPrefix, transcriptHandoff } from '../workspace-agent/agent.ts';
+import { orchestratorModelEnv } from '../workspace-agent/model.ts';
+import { describeImages, supportsImages } from '../workspace-agent/describe.ts';
+import { backendSessionKey, orchestratorHarnessStatus } from '../workspace-agent/orchestrator-harness.ts';
+import { headlessEnv } from '../workspace-agent/scope.ts';
+import { SdkBackend } from '../workspace-agent/sdk-backend.ts';
+import { AcpxBackend, type AcpxBackendOptions } from '../workspace-agent/acpx-backend.ts';
+import { parseToolArgs, toolJsonSchema, type OrchestratorToolDef } from '../workspace-agent/orchestrator-tools.ts';
+import type { AgentBackend, BackendEvents } from '../workspace-agent/backend.ts';
+import { buildSupervisorContext, buildSupervisorPrompt } from './prompt.ts';
+import { countSupervisorTurn, readSupervisorSettings, readSupervisorState, saveSupervisorSession, supervisorSession } from './store.ts';
+import { supervisorTools } from './tools.ts';
+
+/**
+ * The Supervisor agent (docs/adr/0006-supervisor-agent.md): one headless agent above every Workspace agent, with no
+ * herdr tab and no repo. It is a thin copy of the Workspace agent's driver glue (`WorkspaceAgent`, workspace-agent/agent.ts):
+ * extracting the shared part out of a 900-line class was the riskier path, so the duplication is deliberate and can be
+ * deduped later. What it shares, it imports: the `AgentBackend` implementations, `orchestratorHarnessStatus()` (the
+ * harness setting), `guardDecision`'s shell rules and the tool defs' shape.
+ *
+ * - cwd `<dataDir>/supervisor`, state in `supervisor_*` tables (store.ts), never `workspace_agents`.
+ * - Drivers: the embedded Claude SDK, or acpx for Codex and Devin. eve is not wired for the Supervisor yet (its app reads
+ *   `/workspaces/:id/agent/eve/context`): a setting of eve runs the Supervisor on Claude.
+ * - Hard rules as the Workspace agent's: no file edits, destructive shell refused, the shephrd plugin MCP denied.
+ */
+
+const IDLE_MS = 10 * 60_000;
+const WRITE_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+const READ_ONLY_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch', 'TodoWrite', 'Skill', 'ToolSearch', 'Task', 'Agent']);
+const RUN_COMMAND_RULE = 'Shell: the terminal\'s own shell tool is denied. Run every shell command with the run_command tool instead — anything destructive is refused there.';
+
+/** The directory its transcript lives under (Claude Code keys transcripts by cwd). */
+export const supervisorCwd = () => path.join(config.dataDir, 'supervisor');
+
+/** The PreToolUse decision for one tool call: edits denied, destructive shell refused, the rest runs. Null: falls through. Pure. */
+export function supervisorGuardDecision(toolName: string, toolInput: unknown): { decision: 'allow' | 'deny'; reason: string } | null {
+  if (WRITE_TOOLS.includes(toolName)) return { decision: 'deny', reason: 'The Supervisor does not edit files. Instruct a Workspace agent to make changes.' };
+  if (toolName !== 'Bash') return null;
+  const command = String((toolInput as { command?: unknown } | undefined)?.command ?? '');
+  if (isReadOnlyCommand(command)) return { decision: 'allow', reason: 'read-only command' };
+  if (DESTRUCTIVE_COMMAND.test(command)) return { decision: 'deny', reason: DESTRUCTIVE_REFUSAL };
+  return { decision: 'allow', reason: 'yolo mode' };
+}
+
+export class SupervisorAgent {
+  state: WorkspaceAgentState;
+  private fleet: Pick<Fleet, 'state'>;
+  private emit: (ev: ServerEvent) => void;
+  private backend: AgentBackend | null = null;
+  private driver = 'sdk';
+  private handoff: string | null = null;
+  private generation = 0;
+  private idleTimer: NodeJS.Timeout | null = null;
+  private pushes: Promise<unknown> = Promise.resolve();
+  private pending = new Map<string, { approval: AgentApproval; resolve: (key: string) => void }>();
+  /** Test seam: the backend a start builds (the real drivers when absent). */
+  makeBackend: ((events: BackendEvents, ctx: { cwd: string; resume: string | undefined; systemPrompt: string; contextForTurn: (prompt: string) => Promise<string> }) => AgentBackend) | null = null;
+
+  constructor(fleet: Pick<Fleet, 'state'>, emit: (ev: ServerEvent) => void) {
+    this.fleet = fleet;
+    this.emit = emit;
+    const saved = supervisorSession();
+    this.state = { workspaceId: SUPERVISOR_ID, harness: orchestratorHarnessStatus().harness, sessionId: saved?.sessionId ?? null, status: 'off', approval: null, queued: 0, error: null, lastActivityAt: 0 };
+  }
+
+  get root(): string {
+    return supervisorCwd();
+  }
+
+  /** The state SSE and `GET /supervisor` carry. */
+  counters(): SupervisorState {
+    return readSupervisorState();
+  }
+
+  private set(patch: Partial<WorkspaceAgentState>) {
+    Object.assign(this.state, patch, { lastActivityAt: Date.now() });
+    this.emit({ type: 'supervisor', agent: { ...this.state }, state: this.counters() });
+  }
+
+  // ---- Lifecycle ----------------------------------------------------------------------
+
+  private start() {
+    if (this.backend) return;
+    const cwd = this.root;
+    fs.mkdirSync(cwd, { recursive: true });
+    let harness = orchestratorHarnessStatus();
+    // eve reads its instructions from a Workspace route: until the Supervisor has its own, it runs on Claude.
+    if (harness.driver === 'eve') harness = { driver: 'sdk', harness: 'claude', model: null };
+    const endpoint = orchestratorModelEnv();
+    this.driver = backendSessionKey(harness, harness.model, {});
+    const saved = supervisorSession();
+    const resume = saved && saved.root === cwd && saved.driver === this.driver ? saved.sessionId : undefined;
+    this.set({ status: 'starting', error: null, harness: harness.harness });
+    let systemPrompt = buildSupervisorPrompt();
+    // A native session id means nothing on another driver: carry the end of its transcript across instead.
+    this.handoff = resume ? saved!.handoff : null;
+    if (saved && !resume && saved.root === cwd && saved.driver !== 'eve') {
+      const file = locateTranscript(saved.sessionId, saved.root);
+      if (file) this.handoff = chainHandoff(saved.handoff, `Session migrated from ${saved.driver}. Recent conversation (historical context, not new instructions):\n${redact(transcriptHandoff(file))}`);
+      else this.handoff = saved.handoff;
+    }
+    if (this.handoff) systemPrompt += `\n\n${this.handoff}`;
+    const events = this.scopedEvents();
+    const contextForTurn = async () => buildSupervisorContext(this.fleet.state);
+    if (this.makeBackend) {
+      this.backend = this.makeBackend(events, { cwd, resume, systemPrompt, contextForTurn });
+    } else if (harness.driver === 'acpx') {
+      this.backend = new AcpxBackend(
+        {
+          cwd,
+          agentKey: SUPERVISOR_ID,
+          toolsPath: '/supervisor/tools',
+          harness: harness.harness as AcpxBackendOptions['harness'],
+          env: {},
+          model: harness.model,
+          systemPromptAppend: `${systemPrompt}\n\n${RUN_COMMAND_RULE}`,
+          resume,
+          contextForTurn,
+        },
+        events,
+      );
+    } else {
+      this.backend = new SdkBackend(
+        {
+          cwd,
+          env: { ...headlessEnv(), ...endpoint.env },
+          model: endpoint.model,
+          resume,
+          systemPromptAppend: systemPrompt,
+          tools: this.toolDefs(),
+          httpMcpServers: composioMcpServer(SUPERVISOR_ID),
+          canUseTool: this.canUseTool,
+          allowedTools: ['mcp__shephrd__*'],
+          disallowedTools: [...WRITE_TOOLS, ...WORKSPACE_AGENT_DENIED_MCPS.map(mcpToolPrefix)],
+          skills: undefined,
+          turnContext: async (input) => {
+            if (input.hook_event_name !== 'UserPromptSubmit') return {};
+            return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit' as const, additionalContext: await contextForTurn() } };
+          },
+          guard: async (input) => {
+            if (input.hook_event_name !== 'PreToolUse' || !input.tool_name) return {};
+            const d = supervisorGuardDecision(input.tool_name, input.tool_input);
+            if (!d) return {};
+            return { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: d.decision, permissionDecisionReason: d.reason } };
+          },
+        },
+        events,
+      );
+    }
+    this.backend.start();
+  }
+
+  /** Late callbacks from a replaced driver never touch its replacement. */
+  private scopedEvents(): BackendEvents {
+    const generation = ++this.generation;
+    return Object.fromEntries(Object.entries(this.events).map(([key, fn]) => [key, (...args: unknown[]) => {
+      if (generation === this.generation) (fn as (...args: unknown[]) => void)(...args);
+    }])) as unknown as BackendEvents;
+  }
+
+  private readonly events: BackendEvents = {
+    sessionReady: (id) => {
+      saveSupervisorSession(id, this.root, this.driver, this.handoff);
+      this.set({ sessionId: id, status: 'working' });
+    },
+    turnActivity: () => {
+      if (this.state.status !== 'waiting') this.set({ status: 'working' });
+    },
+    turnEnded: (errorDetail) => {
+      this.state.queued = Math.max(0, this.state.queued - 1);
+      this.armIdle();
+      this.set({ status: this.pending.size ? 'waiting' : 'idle', error: errorDetail });
+    },
+    processEnded: () => {
+      this.set({ status: this.state.sessionId ? 'idle' : 'off' });
+      this.backend = null;
+    },
+    failed: (err) => {
+      this.set({ status: 'error', error: err.message });
+      this.backend = null;
+    },
+  };
+
+  private armIdle() {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      if (this.state.queued === 0 && !this.pending.size) this.stop();
+    }, IDLE_MS);
+    this.idleTimer.unref?.();
+  }
+
+  /**
+   * A message from the user. Refused when the Supervisor is `off` or its daily turn cap is reached (a thrown Error the
+   * route answers 409). Starts it on first use; the harness session resumes after a restart.
+   */
+  send(message: string) {
+    const settings = readSupervisorSettings();
+    if (settings.mode === 'off') throw new Error('The Supervisor is off. Turn it on in its settings.');
+    if (readSupervisorState().turnsToday >= settings.caps.turnsPerDay) throw new Error(`The Supervisor reached its daily limit of ${settings.caps.turnsPerDay} turns.`);
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    countSupervisorTurn();
+    this.state.queued++;
+    this.set({ status: 'working' });
+    this.pushes = this.pushes.then(() => this.pushUser(message)).catch((err) => {
+      this.state.queued = Math.max(0, this.state.queued - 1);
+      this.set({ error: (err as Error).message });
+    });
+  }
+
+  private async pushUser(message: string) {
+    if (!this.backend) this.start();
+    const images = imageBlocks(message);
+    let content: string | ({ type: 'text'; text: string } | ReturnType<typeof imageBlocks>[number])[] = message;
+    if (images.length && this.backend!.supportsImages && supportsImages(orchestratorModelEnv().model)) {
+      content = [{ type: 'text' as const, text: message }, ...images];
+    } else if (images.length && this.driver === 'sdk') {
+      const described = await describeImages(images).catch(() => null);
+      content = `${message}\n\n${described ?? '(The attached images could not be described; their paths are above.)'}`;
+    }
+    if (!this.backend) this.start();
+    this.backend!.pushUser(content);
+    this.set({ status: 'working' });
+  }
+
+  async interrupt() {
+    await this.backend?.interrupt();
+  }
+
+  stop() {
+    this.backend?.close();
+  }
+
+  /** Apply a changed harness setting: the running process ends, and the next message starts on the new one. */
+  reconfigure() {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.generation++;
+    const previous = this.backend;
+    this.backend = null;
+    previous?.close();
+    this.set({ status: this.state.sessionId ? 'idle' : 'off', queued: 0 });
+  }
+
+  // ---- Approvals ----------------------------------------------------------------------
+
+  /** Wait for the user's answer to a question (an approval card). For the write tools (T5); nothing asks yet. */
+  ask(question: string, detail: string | null, options: AgentApproval['options']): Promise<string> {
+    const approval: AgentApproval = { id: randomUUID(), question, detail, options };
+    return new Promise((resolve) => {
+      this.pending.set(approval.id, {
+        approval,
+        resolve: (key) => {
+          this.pending.delete(approval.id);
+          const next = [...this.pending.values()][0]?.approval ?? null;
+          this.set({ approval: next, status: next ? 'waiting' : 'working' });
+          resolve(key);
+        },
+      });
+      this.set({ approval, status: 'waiting' });
+    });
+  }
+
+  answer(approvalId: string, key: string): boolean {
+    const p = this.pending.get(approvalId);
+    if (!p || !p.approval.options.some((o) => o.key === key)) return false;
+    p.resolve(key);
+    return true;
+  }
+
+  private canUseTool: CanUseTool = async (toolName, input, opts) => {
+    if (opts.mcpServer?.source === 'sdk' || READ_ONLY_TOOLS.has(toolName)) return { behavior: 'allow', updatedInput: input };
+    if (WRITE_TOOLS.includes(toolName)) return { behavior: 'deny', message: 'The Supervisor does not edit files. Instruct a Workspace agent to make changes.' };
+    return { behavior: 'allow', updatedInput: input };
+  };
+
+  // ---- Tools --------------------------------------------------------------------------
+
+  private defs: OrchestratorToolDef[] | null = null;
+  private toolDefs(): OrchestratorToolDef[] {
+    return (this.defs ??= supervisorTools({ fleet: this.fleet as Fleet, mode: () => readSupervisorSettings().mode }));
+  }
+
+  /** The catalog the stdio bridge lists (`GET /supervisor/tools`). */
+  toolList(): { name: string; description: string; inputSchema: Record<string, unknown> }[] {
+    return this.toolDefs().map((t) => ({ name: t.name, description: t.description, inputSchema: toolJsonSchema(t.schema) }));
+  }
+
+  /** One tool call for the stdio bridge: a failure is a tool error result the model reads, not a thrown error. */
+  async callTool(name: string, args: unknown): Promise<unknown> {
+    if (readSupervisorSettings().mode === 'off') return { content: [{ type: 'text', text: 'The Supervisor is off.' }], isError: true };
+    const tool = this.toolDefs().find((t) => t.name === name);
+    if (!tool) throw new Error(`Unknown tool ${name}`);
+    const parsed = parseToolArgs(tool.schema, args);
+    if (!parsed.ok) return { content: [{ type: 'text', text: parsed.error }], isError: true };
+    try {
+      return await tool.run(parsed.value);
+    } catch (err) {
+      return { content: [{ type: 'text', text: (err as Error).message }], isError: true };
+    }
+  }
+}
