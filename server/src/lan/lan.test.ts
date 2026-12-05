@@ -194,6 +194,9 @@ const FORBIDDEN: [string, string][] = [
   ['GET', '/api/supervisor/uploads'],
   ['PUT', '/api/supervisor/messages'],
   ['GET', '/api/supervisor/messages/../settings'],
+  // Prod watch's settings are the Mac's: the phone has no route to them.
+  ['PUT', '/api/prodwatch/settings'],
+  ['GET', '/api/prodwatch/settings'],
   // Machines: read-only.
   ['POST', '/api/machines'],
   ['DELETE', '/api/machines'],

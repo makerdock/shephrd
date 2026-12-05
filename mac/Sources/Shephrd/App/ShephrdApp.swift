@@ -30,6 +30,8 @@ import SwiftUI
 /// `--render-mac-mode <dir>` renders onboarding's "How should this Mac run Shephrd?" and Settings' mode row (fixtures), then exits.
 /// `--render-updates <dir>` renders Settings → Updates in each state (fixtures), then exits.
 /// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
+/// `--render-prodwatch-settings <dir>` renders Settings → Prod watch (detect-only, empty, on) from fixtures, then exits.
+/// `--render-workspace-prodwatch <dir>` renders a Workspace page's Prod watch section (anomalies, detect-only, empty, off) from fixtures, then exits.
 /// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
 /// `--render-add-workspace-github <dir>` renders its GitHub tab from fixtures (no server), then exits.
 /// `--render-server-switcher <dir> [--pair <shephrd://pair link>]` pairs a scratch connection store with a remote server (or
@@ -128,6 +130,8 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-setup"), i + 1 < args.count { SetupSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
         if let i = args.firstIndex(of: "--render-machine-move"), i + 1 < args.count { MachineMoveSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-supervisor-settings"), i + 1 < args.count { SupervisorSettingsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-prodwatch-settings"), i + 1 < args.count { ProdWatchSettingsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-workspace-prodwatch"), i + 1 < args.count { WorkspaceProdWatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-mismatch"), i + 1 < args.count { VersionMismatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
@@ -335,6 +339,7 @@ struct SettingsView: View {
                     Tab("Agent tools", systemImage: "puzzlepiece.extension", value: SettingsTab.agentTools) { AgentToolsSettingsView() }
                     Tab("Skills", systemImage: "sparkles", value: SettingsTab.skills) { SkillsSettingsView() }
                     Tab("Supervisor", systemImage: "eye", value: SettingsTab.supervisor) { SupervisorSettingsView() }
+                    Tab("Prod watch", systemImage: "waveform.path.ecg", value: SettingsTab.prodwatch) { ProdWatchSettingsView() }
                     Tab("Orchestrator", systemImage: "cpu", value: SettingsTab.orchestrator) { OrchestratorSettingsView() }
                 }
             }
@@ -386,6 +391,10 @@ struct SettingsView: View {
                 SupervisorSettingsView()
                     .tabItem { Label("Supervisor", systemImage: "eye") }
                     .tag(SettingsTab.supervisor)
+
+                ProdWatchSettingsView()
+                    .tabItem { Label("Prod watch", systemImage: "waveform.path.ecg") }
+                    .tag(SettingsTab.prodwatch)
 
                 OrchestratorSettingsView()
                     .tabItem { Label("Orchestrator", systemImage: "cpu") }
