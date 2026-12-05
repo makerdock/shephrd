@@ -1543,7 +1543,7 @@ installed: it is always this checkout's `origin/main`. The Mac app is not update
 
 ## App releases
 
-The Mac app updates itself from GitHub Releases of `makerdock/shephrd` (`.github/workflows/mac-release.yml` (shipped as `scripts/ci/mac-release.yml` until moved), cut with
+The Mac app updates itself from GitHub Releases of `makerdock/shephrd` (`.github/workflows/mac-release.yml`, cut with
 `scripts/release.sh vX.Y.Z`; `VERSION` is the one source of the version). Wire types: `packages/shared/src/release.ts`
 (Swift mirror `mac/…/Models/Release.swift`). Code: `server/src/update/releases.ts`.
 
