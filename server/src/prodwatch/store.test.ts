@@ -1,3 +1,4 @@
+import './test-isolate.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PRODWATCH_DEFAULT_SETTINGS, type Anomaly, type DataSource } from '@shephrd/shared';
@@ -21,7 +22,7 @@ import {
   upsertSource,
 } from './store.ts';
 
-// The shared SHEPHRD_DATA_DIR is a temp dir (npm test); ids are unique to this file so parallel test files don't collide.
+// Own data dir per file (test-isolate.ts): the settings row and the budget are singletons.
 const WS = 'pw-test-ws';
 
 function source(over: Partial<DataSource> = {}): DataSource {
