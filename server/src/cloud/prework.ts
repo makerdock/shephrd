@@ -7,6 +7,7 @@
  * the branch) are base64-encoded or checked against a strict pattern before they are put into a script.
  */
 
+import fs from 'node:fs';
 import { ensureNomacScript } from './nomac.ts';
 
 /** Where the repo lives in the box. The snapshot (`scripts/cloud/build-snapshot.ts`) clones it here. */
@@ -40,6 +41,8 @@ export interface PreworkInput {
   context?: CloudContext;
   /** The box has NoMac's Secret: install its CLI (`nomac.ts`). */
   nomac?: boolean;
+  /** What the registry says every box gets (`skills/cloud-spec.ts enabledCloudSkills` plus the built-ins). Default: the built-ins. */
+  skills?: readonly BoxSkillSpec[];
 }
 
 // ---- context.json: the SessionStart level line without a herdr pane ---------------------------------------------
@@ -146,31 +149,89 @@ export const DENIED_SKILLS: readonly RegExp[] = [/^composio/, /^swift-lsp$/, /^s
 export const isDeniedSkill = (name: string) => DENIED_SKILLS.some((re) => re.test(name));
 
 const SHA_RE = /^[0-9a-f]{40}$/;
+const HASH_RE = /^[0-9a-f]{64}$/;
 const SKILL_PATH_RE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+/** The largest tarball a box gets inside its prework script (a skill from a workspace copy, not a git repo). */
+export const MAX_SKILL_TAR_BYTES = 1024 * 1024;
+
+/** What a box gets for one skill: a pin it fetches itself, or a tarball of the reviewed store folder (`skills/cloud-spec.ts`). */
+export type BoxSkill = PinnedSkill & { treeSha?: string };
+export type BoxSkillSpec = BoxSkill | { name: string; hash: string; tarPath: string };
+
+/** The built-ins as specs, the default for a caller (the snapshot build) that has no registry. */
+export const builtinSkillSpecs = (): BoxSkill[] => CLOUD_SKILLS.map((s) => ({ ...s }));
 
 /**
- * Bash that installs each pinned skill into `~/.claude/skills/<name>` unless it is already there at that pin (a
- * `.shephrd-pin` file), fetching only that commit. A skill that fails to install warns and the rest go on. Throws
- * before building anything for a denied or malformed entry.
+ * The hash check a box runs on an unpacked tarball: `skills/hash.ts computedHash` in node (sorted paths, SHA-256 over
+ * `path \0 length \0 content`, CRLF→LF in text files, same exclusions), refusing links and special files. Has no
+ * single quote: it travels inside bash's single quotes. `skills.test.ts`-style cross-check lives in prework.test.ts.
  */
-export function skillsInstallScript(skills: readonly PinnedSkill[] = CLOUD_SKILLS): string {
+const BOX_HASH_JS = `const fs=require("fs"),path=require("path"),c=require("crypto");
+const files=[];
+(function walk(d,p){for(const e of fs.readdirSync(d,{withFileTypes:true})){const a=path.join(d,e.name);
+if(e.isDirectory()){if([".git","__pycache__","__pypackages__"].includes(e.name))continue;walk(a,p+e.name+"/");}
+else if(e.isFile()){if(e.name==="metadata.json")continue;files.push({p:Buffer.from(p+e.name),b:fs.readFileSync(a)});}
+else throw new Error("not a plain file: "+a);}})(process.argv[1],"");
+files.sort((x,y)=>Buffer.compare(x.p,y.p));
+const h=c.createHash("sha256");
+for(const f of files){let b=f.b;if(!b.includes(0)&&b.includes("\\r\\n"))b=Buffer.from(b.toString("latin1").replaceAll("\\r\\n","\\n"),"latin1");
+h.update(f.p);h.update("\\0");h.update(String(b.length));h.update("\\0");h.update(b);}
+if(!fs.existsSync(path.join(process.argv[1],"SKILL.md"))||h.digest("hex")!==process.argv[2])process.exit(1);`;
+
+/**
+ * Bash that installs each skill into `~/.claude/skills/<name>` and mirrors it into `~/.agents/skills/<name>` (Codex,
+ * Devin and OpenCode read that root) unless it is already there at that pin (a `.shephrd-pin` file). A git skill is
+ * fetched by its full commit SHA and refused when `FETCH_HEAD:<path>` isn't the reviewed `treeSha`; a tarball skill
+ * arrives base64 on stdin and is refused unless it hashes to the reviewed content hash. A denied, malformed, oversized
+ * or failing skill warns and is skipped: nothing here ever fails prework, and no credential is in the script.
+ */
+export function skillsInstallScript(skills: readonly BoxSkillSpec[] = builtinSkillSpecs()): string {
   const lines = [
+    'sync_agents() {',
+    '  local name="$1"',
+    '  [ "$(cat "$HOME/.agents/skills/$name/.shephrd-pin" 2>/dev/null)" = "$(cat "$HOME/.claude/skills/$name/.shephrd-pin" 2>/dev/null)" ] && return 0',
+    '  mkdir -p "$HOME/.agents/skills" && rm -rf "$HOME/.agents/skills/${name:?}" && cp -a "$HOME/.claude/skills/$name" "$HOME/.agents/skills/$name"',
+    '}',
+    'place_skill() {',
+    '  local name="$1" src="$2" pin="$3"',
+    '  mkdir -p "$HOME/.claude/skills" && rm -rf "$HOME/.claude/skills/${name:?}" && mv "$src" "$HOME/.claude/skills/$name" && echo "$pin" > "$HOME/.claude/skills/$name/.shephrd-pin" && sync_agents "$name"',
+    '}',
     'install_skill() {',
-    '  local name="$1" repo="$2" ref="$3" path="$4" t',
-    '  [ "$(cat "$HOME/.claude/skills/$name/.shephrd-pin" 2>/dev/null)" = "$repo@$ref" ] && return 0',
+    '  local name="$1" repo="$2" ref="$3" path="$4" tree="$5" pin t ok',
+    '  pin="$repo@$ref"; [ -n "$tree" ] && pin="$pin#$tree"',
+    '  [ "$(cat "$HOME/.claude/skills/$name/.shephrd-pin" 2>/dev/null)" = "$pin" ] && { sync_agents "$name"; return $?; }',
     '  t=$(mktemp -d) || return 1',
-    '  git -C "$t" init --quiet && git -C "$t" fetch --quiet --depth 1 "https://github.com/$repo.git" "$ref" && mkdir "$t/x" && git -C "$t" archive FETCH_HEAD "$path" | tar -x -C "$t/x" && [ -f "$t/x/$path/SKILL.md" ] || { rm -rf "${t:?}"; return 1; }',
-    '  mkdir -p "$HOME/.claude/skills" && rm -rf "$HOME/.claude/skills/${name:?}" && mv "$t/x/$path" "$HOME/.claude/skills/$name" && echo "$repo@$ref" > "$HOME/.claude/skills/$name/.shephrd-pin"',
-    '  local ok=$?; rm -rf "${t:?}"; return $ok',
+    '  git -C "$t" init --quiet && git -C "$t" fetch --quiet --depth 1 "https://github.com/$repo.git" "$ref" </dev/null && { [ -z "$tree" ] || [ "$(git -C "$t" rev-parse "FETCH_HEAD:$path")" = "$tree" ]; } && mkdir "$t/x" && git -C "$t" archive FETCH_HEAD "$path" | tar -x -C "$t/x" && [ -f "$t/x/$path/SKILL.md" ] || { rm -rf "${t:?}"; return 1; }',
+    '  place_skill "$name" "$t/x/$path" "$pin"; ok=$?; rm -rf "${t:?}"; return $ok',
+    '}',
+    'install_tar_skill() {',
+    '  local name="$1" hash="$2" t ok',
+    '  [ "$(cat "$HOME/.claude/skills/$name/.shephrd-pin" 2>/dev/null)" = "tar@$hash" ] && { cat >/dev/null; sync_agents "$name"; return $?; }',
+    '  t=$(mktemp -d) || return 1',
+    `  mkdir "$t/x" && base64 -d | tar -x --no-same-owner -C "$t/x" && node -e '${BOX_HASH_JS}' "$t/x" "$hash" || { rm -rf "\${t:?}"; return 1; }`,
+    '  place_skill "$name" "$t/x" "tar@$hash"; ok=$?; rm -rf "${t:?}"; return $ok',
     '}',
   ];
+  const warn = (name: string, why: string) => lines.push(`echo 'warning: skill ${SKILL_NAME_RE.test(name) ? name : '(bad name)'} not installed: ${why}' >&2`);
   for (const s of skills) {
-    if (!SKILL_NAME_RE.test(s.name)) throw new PreworkInputError(`bad skill name ${JSON.stringify(s.name)}`);
-    if (isDeniedSkill(s.name)) throw new PreworkInputError(`skill ${s.name} is denied in cloud boxes`);
-    if (!REPO_RE.test(s.repo) || s.repo.split('/').some((x) => /^\.+$/.test(x))) throw new PreworkInputError(`bad skill repo ${JSON.stringify(s.repo)}`);
-    if (!SHA_RE.test(s.ref)) throw new PreworkInputError(`skill ${s.name}: ref must be a full commit SHA`);
-    if (!SKILL_PATH_RE.test(s.path) || s.path.split('/').some((x) => /^\.+$/.test(x))) throw new PreworkInputError(`bad skill path ${JSON.stringify(s.path)}`);
-    lines.push(`install_skill '${s.name}' '${s.repo}' '${s.ref}' '${s.path}' && echo 'skill: ${s.name}' >&2 || echo 'warning: skill ${s.name} did not install' >&2`);
+    const name = String(s.name);
+    if (!SKILL_NAME_RE.test(name)) { warn(name, 'bad name'); continue; }
+    if (isDeniedSkill(name)) { warn(name, 'denied in cloud boxes'); continue; }
+    if ('tarPath' in s) {
+      if (!HASH_RE.test(s.hash)) { warn(name, 'bad hash'); continue; }
+      let tar: Buffer;
+      try {
+        if (fs.statSync(s.tarPath).size > MAX_SKILL_TAR_BYTES) { warn(name, 'larger than 1 MB'); continue; }
+        tar = fs.readFileSync(s.tarPath);
+      } catch { warn(name, 'its content is not readable'); continue; }
+      lines.push(`printf %s '${tar.toString('base64')}' | install_tar_skill '${name}' '${s.hash}' && echo 'skill: ${name}' >&2 || echo 'warning: skill ${name} did not install' >&2`);
+      continue;
+    }
+    if (!REPO_RE.test(s.repo) || s.repo.split('/').some((x) => /^\.+$/.test(x))) { warn(name, 'bad repo'); continue; }
+    if (!SHA_RE.test(s.ref)) { warn(name, 'ref is not a full commit SHA'); continue; }
+    if (s.treeSha !== undefined && !SHA_RE.test(s.treeSha)) { warn(name, 'bad tree sha'); continue; }
+    if (!SKILL_PATH_RE.test(s.path) || s.path.split('/').some((x) => /^\.+$/.test(x))) { warn(name, 'bad path'); continue; }
+    lines.push(`install_skill '${name}' '${s.repo}' '${s.ref}' '${s.path}' '${s.treeSha ?? ''}' && echo 'skill: ${name}' >&2 || echo 'warning: skill ${name} did not install' >&2`);
   }
   return `${lines.join('\n')}\n`;
 }
@@ -245,7 +306,7 @@ echo '${b64(input.brief)}' | base64 -d > "$HOME/.shephrd/brief.md"
 echo '${b64(contextJson(input.context))}' | base64 -d > "$HOME/.shephrd/context.json"
 : > "$HOME/.shephrd/outbox.jsonl"
 rm -rf "$HOME/.shephrd/inbox" "$HOME/.shephrd/pending" && mkdir -p "$HOME/.shephrd/inbox"
-${pluginRefreshScript(input.base)}${skillsInstallScript()}node -e '
+${pluginRefreshScript(input.base)}${skillsInstallScript(input.skills)}node -e '
 const fs = require("fs"), p = require("os").homedir() + "/.claude.json";
 let j = {}; try { j = JSON.parse(fs.readFileSync(p, "utf8")); } catch {}
 j.hasCompletedOnboarding = true;

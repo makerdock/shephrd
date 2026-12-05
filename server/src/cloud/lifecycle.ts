@@ -12,7 +12,8 @@
  */
 import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from './caps.ts';
 import { type BoxPlan, readInstaboxPrefs } from './prefs.ts';
-import { type PreworkInput, describeUnpushed, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
+import { enabledCloudSkills } from '../skills/cloud-spec.ts';
+import { type BoxSkillSpec, type PreworkInput, builtinSkillSpecs, describeUnpushed, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
 import type { Box, BoxProvider } from './provider.ts';
 import { syncNomacSecret } from './nomac.ts';
 import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.ts';
@@ -79,15 +80,28 @@ export class CloudBoxes {
   private readonly settings: () => CloudSettings;
   private readonly secrets: () => CloudSecretNames;
   private readonly nomac: (name: string) => Promise<string | null>;
+  private readonly skills: () => readonly BoxSkillSpec[];
   private readonly gate = new CapGate();
 
-  constructor(provider: BoxProvider, opts: { caps?: () => CloudCaps; settings?: () => CloudSettings; secrets?: () => CloudSecretNames; nomac?: (name: string) => Promise<string | null> } = {}) {
+  constructor(provider: BoxProvider, opts: { caps?: () => CloudCaps; settings?: () => CloudSettings; secrets?: () => CloudSecretNames; nomac?: (name: string) => Promise<string | null>; skills?: () => readonly BoxSkillSpec[] } = {}) {
     this.provider = provider;
     this.caps = opts.caps ?? (() => readCaps(process.env, readInstaboxPrefs()));
     this.settings = opts.settings ?? (() => readSettings(process.env, readInstaboxPrefs().plan));
     this.secrets = opts.secrets ?? (() => secretNames());
     // Default: save NoMac's key as an Instabox Secret when this machine has one. Tests pass their own (or `async () => null`).
+    // Default: the built-ins plus every enabled, reviewed, cloud skill in the registry (Sessions and Workers alike).
+    this.skills = opts.skills ?? (() => [...builtinSkillSpecs(), ...enabledCloudSkills().filter((x) => !builtinSkillSpecs().some((b) => b.name === x.name))]);
     this.nomac = opts.nomac ?? ((name) => syncNomacSecret(provider, name));
+  }
+
+  /** The registry can't be read: the box still starts, with the built-ins. */
+  private safeSkills(): readonly BoxSkillSpec[] {
+    try {
+      return this.skills();
+    } catch (err) {
+      console.error('[cloud] skills registry unreadable; the box gets the built-ins only:', redact((err as Error).message));
+      return builtinSkillSpecs();
+    }
   }
 
   /** Shephrd's boxes that exist now (any state). */
@@ -138,7 +152,7 @@ export class CloudBoxes {
       return { box: created, warning: decision.warning, hasNomac: !!nomac };
     });
     try {
-      const out = await this.provider.exec(box.id, preworkScript({ ...input, nomac: hasNomac }), { timeoutMs: 10 * 60_000 });
+      const out = await this.provider.exec(box.id, preworkScript({ ...input, nomac: hasNomac, skills: this.safeSkills() }), { timeoutMs: 10 * 60_000 });
       if (out.code !== 0 || !out.stdout.includes('SHEPHRD_PREWORK_OK')) {
         throw new CloudError(502, `Setting up the box failed (exit ${out.code}): ${(out.stderr || out.stdout).trim().split('\n').slice(-6).join(' | ')}`);
       }
