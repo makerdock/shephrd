@@ -15,6 +15,7 @@ private struct UnpairDialogs: ViewModifier {
                 presenting: store.unpairRequest
             ) { c in
                 Button("Revoke and unpair", role: .destructive) { Task { await store.revokeAndUnpair(c) } }
+                Button("Cancel", role: .cancel) {}
             } message: { c in
                 Text(store.servers.connections.count > 1
                      ? "This asks \(c.displayName) to revoke this phone's token, then forgets the server here. Pair again with a new code to come back."
@@ -27,6 +28,7 @@ private struct UnpairDialogs: ViewModifier {
                 presenting: store.unpairProblem
             ) { p in
                 Button("Forget anyway", role: .destructive) { store.forgetAnyway(p) }
+                Button("Cancel", role: .cancel) { store.dismissUnpairProblem() }
             } message: { p in
                 Text(p.message)
             }

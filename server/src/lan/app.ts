@@ -393,9 +393,10 @@ export function createLanApp(opts: {
   app.delete('/api/lan/me', (_req, res) => {
     const d = res.locals.device as LanDevice;
     devices.revoke(d.id);
-    res.status(204).end();
-    // Closing the caller's own streams after the answer is sent: ending now would cut the 204 off.
+    // Closing the caller's own streams after the answer is sent: ending now would cut the 204 off. The listener goes on
+    // before `end()` so it can't miss the event.
     res.once('finish', () => queueMicrotask(() => endDeviceStreams(d.id)));
+    res.status(204).end();
   });
 
   const pushOf = (id: string): LanPush => ({ ...devices.push(id), configured: opts.pushConfigured?.() ?? false });
