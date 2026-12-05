@@ -20,7 +20,7 @@ import SwiftUI
 /// - `mac-switcher.png`: the sidebar header, the switcher showing the remote (cloud glyph, name, host:port), and the
 ///   remote's Workspaces.
 /// - `mac-switcher-menu.png`: the switcher's menu rows (This Mac + the remote, ✓ on the active one, Pair a Server…,
-///   Remove ▸), drawn from `ServerSwitcher.title`/`glyph` (an `NSMenu` can't be opened off screen).
+///   Revoke and forget ▸), drawn from `ServerSwitcher.title`/`glyph` (an `NSMenu` can't be opened off screen).
 /// - `mac-phone-access.png`: Settings → Phone on the remote with an open phone code (its QR code holds the
 ///   `shephrd-mobile://pair` link naming the remote's listener).
 /// - `mac-add-workspace.png`: "Reopen or add a Workspace" on the remote (path field, its known list).
@@ -33,6 +33,11 @@ import SwiftUI
 /// - `mac-repair-other.png`: the same sheet after the code turned out to be for another server: the warning and
 ///   "Add as Another Server".
 /// - `mac-load-remote.png`: the sidebar's load footer on the remote's window: "shephrd-standin overloaded".
+///
+/// Revoke and forget (M6), fixtures only:
+/// - `mac-revoke-confirm.png`: the "Revoke and forget <server>?" confirmation, and below it the "Couldn't reach" dialog
+///   with "Forget anyway" and the note that the token stays valid until its expiry (the real dialog strings, drawn as
+///   panels: a `confirmationDialog` can't be shown off screen).
 @MainActor
 enum ServerSwitcherSnapshot {
     static let suite = "dev.shephrd.render-server-switcher"
@@ -226,6 +231,16 @@ enum ServerSwitcherSnapshot {
         let load = LoadIndicator().padding(.horizontal, 14).padding(.vertical, 10)
             .frame(width: Theme.sidebarWidth, alignment: .leading).background(Theme.canvas)
         ok = write(load, width: Theme.sidebarWidth, store: store, to: out.appendingPathComponent("mac-load-remote.png")) && ok
+
+        let dialogs = VStack(spacing: 18) {
+            DialogPanel(title: "Revoke and forget \(remote.name)?", message: ServerSwitcher.removeMessage(remote, store.connections),
+                        buttons: [("Revoke and forget", true), ("Cancel", false)])
+            DialogPanel(title: "Couldn't reach \(remote.name)",
+                        message: ServerSwitcher.unreachableMessage(remote, reason: "Couldn't reach \(remote.hostLabel)", now: now),
+                        buttons: [("Forget anyway", true), ("Cancel", false)])
+        }
+        .padding(24).background(Theme.canvas)
+        ok = write(dialogs, width: 420, store: store, to: out.appendingPathComponent("mac-revoke-confirm.png")) && ok
         return ok
     }
 
@@ -320,7 +335,7 @@ enum ServerSwitcherSnapshot {
 }
 
 /// The rows `ServerSwitcher`'s menu shows, as a static panel: every connection (✓ on the active one), then the
-/// re-pair item when the active one needs it, "Pair a Server…", and "Remove ▸" when there are remotes.
+/// re-pair item when the active one needs it, "Pair a Server…", and "Revoke and forget ▸" when there are remotes.
 private struct SwitcherMenuRows: View {
     @Environment(AppStore.self) private var store
 
@@ -334,8 +349,32 @@ private struct SwitcherMenuRows: View {
             Rectangle().fill(Theme.line).frame(height: 1).padding(.vertical, 4).padding(.horizontal, 6)
             if ServerSwitcher.offersRepair(active) { MenuRow(title: "Re-pair \(active.name)…") }
             MenuRow(title: "Pair a Server…")
-            if !store.connections.remotes.isEmpty { MenuRow(title: "Remove", submenu: true) }
+            if !store.connections.remotes.isEmpty { MenuRow(title: "Revoke and forget", submenu: true) }
         }
+    }
+}
+
+/// A stand-in for a macOS confirmation dialog (title, message, stacked buttons; the destructive one first).
+private struct DialogPanel: View {
+    var title: String
+    var message: String
+    var buttons: [(label: String, destructive: Bool)]
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 30)).foregroundStyle(Theme.warning)
+            Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).multilineTextAlignment(.center)
+            Text(message).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(Array(buttons.enumerated()), id: \.offset) { _, b in
+                Text(b.label).font(Theme.font(12.5, .medium))
+                    .foregroundStyle(b.destructive ? Theme.destructive : Theme.textStrong)
+                    .frame(maxWidth: .infinity).padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Theme.surface))
+            }
+        }
+        .padding(20).frame(width: 300)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.canvas).overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line)))
     }
 }
 

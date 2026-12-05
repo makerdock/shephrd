@@ -478,7 +478,7 @@ struct ConnectionMenu: View {
 }
 
 /// The menu's "Servers": every paired server (the active one ticked; tap another to switch to it), re-pair or edit the
-/// address of the active one (ServerRepair.swift), pair another, and unpair one. Unpairing forgets it on this phone only; revoking it on the server is the Mac's job.
+/// address of the active one (ServerRepair.swift), pair another, and unpair one (the server revokes this phone's token first; unreachable → "Forget anyway", `UnpairDialogs`).
 private struct ServersSection: View {
     @Environment(MobileStore.self) private var store
 
@@ -501,7 +501,7 @@ private struct ServersSection: View {
             if list.count > 1 {
                 Menu("Unpair a server", systemImage: "minus.circle") {
                     ForEach(list, id: \.id) { c in
-                        Button(c.displayName, role: .destructive) { store.unpair(c.id) }
+                        Button(c.displayName, role: .destructive) { store.requestUnpair(c.id) }
                     }
                 }
             }

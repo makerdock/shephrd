@@ -282,14 +282,51 @@ final class MobileStore {
         connect()
     }
 
-    /// Forgets the active server's pairing (its Keychain entry); revoking it on the server is the Mac's job. Moves to
-    /// another paired server if there is one, else the pair screen.
+    /// The server "Unpair" is asking about (`UnpairDialogs`): the confirmation shows while it is set.
+    var unpairRequest: Connection?
+    /// A server the revoke couldn't reach: "Forget anyway" is offered, with why and when its token runs out.
+    var unpairProblem: UnpairProblem?
+    /// A revoke is on the wire (the dialogs wait for it).
+    private(set) var unpairing = false
+
+    /// Asks to unpair the active server: shows the confirmation.
     func unpair() {
-        guard let id = connection?.id else { return }
-        unpair(id)
+        unpairRequest = connection
     }
 
-    /// Forgets one server's pairing. The active one: as `unpair()`. Another: only the list changes.
+    /// Asks to unpair one server: shows the confirmation.
+    func requestUnpair(_ id: String) {
+        unpairRequest = servers.connections.first { $0.id == id }
+    }
+
+    /// Confirmed: the server revokes this phone's own token (`DELETE /api/lan/me`), then the pairing is forgotten. When the
+    /// server can't be asked nothing is forgotten: `unpairProblem` offers "Forget anyway" (`forgetAnyway`).
+    func revokeAndUnpair(_ c: Connection) async {
+        unpairRequest = nil
+        unpairing = true
+        defer { unpairing = false }
+        // Its own client: the active one may be mid-reconnect, and this one must not be cancelled by a switch.
+        let client = LanClient(c)
+        let outcome = await client.revokeSelf()
+        client.invalidate()
+        if outcome.tokenIsDead {
+            unpair(c.id)
+        } else if case .failed(let reason) = outcome {
+            unpairProblem = UnpairProblem(id: c.id, name: c.displayName, expiresAt: c.expiresAt, reason: reason)
+        }
+    }
+
+    /// "Forget anyway": forgets the pairing on this phone only; its token stays valid on the server until it expires.
+    func forgetAnyway(_ problem: UnpairProblem) {
+        unpairProblem = nil
+        unpair(problem.id)
+    }
+
+    func dismissUnpairProblem() { unpairProblem = nil }
+
+    /// Forgets one server's pairing locally, with no revoke (callers ask the server first: `revokeAndUnpair`; the server's copy of
+    /// the token stays valid until it expires). The active one: moves to another paired server if there is one, else the
+    /// pair screen. Another: only the list changes.
     func unpair(_ id: String) {
         let wasActive = id == connection?.id
         if wasActive { disconnect() }

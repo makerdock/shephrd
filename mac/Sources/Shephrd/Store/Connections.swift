@@ -248,6 +248,17 @@ enum ServerPairing {
     }
 }
 
+// MARK: - Revoking
+
+extension ServerRevoke {
+    /// `DELETE <baseURL>/lan/me` with `token`, over a session that pins the connection's certificate fingerprint.
+    static func revoke(_ c: ServerConnection, token: String?, session: URLSession? = nil) async -> RevokeOutcome {
+        let session = session ?? APIClient.makeSession(fingerprint: c.fingerprint, pinned: c.fingerprint != nil, configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        return await send(to: c.baseURL.appendingPathComponent("lan").appendingPathComponent("me"), token: token, host: c.hostLabel, session: session)
+    }
+}
+
 // MARK: - The list
 
 /// The connections and which one is active. Persists the list in `defaults` (`serverConnections`, no tokens), the
@@ -331,6 +342,13 @@ final class ConnectionStore {
     /// Removing `id` leaves client mode with no server: the window goes back to onboarding. The remove confirmation says so.
     func removingLeavesNoServer(_ id: String) -> Bool {
         mode == .client && remotes.count == 1 && remotes.first?.id == id
+    }
+
+    /// Asks the server of paired connection `id` to revoke this Mac's own token. Doesn't forget anything: the caller
+    /// forgets (`remove`) once `tokenIsDead`, or when the user chose "Forget anyway".
+    func revoke(_ id: String, session: URLSession? = nil) async -> RevokeOutcome {
+        guard id != ServerConnection.localId, let c = remotes.first(where: { $0.id == id }) else { return .alreadyGone }
+        return await ServerRevoke.revoke(c, token: vault.token(for: id), session: session)
     }
 
     /// Forgets a paired server and its token. This Mac can't be removed; removing the active one activates the fallback.

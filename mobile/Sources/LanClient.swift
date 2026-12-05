@@ -103,6 +103,12 @@ final class LanClient: @unchecked Sendable {
         streamSession.invalidateAndCancel()
     }
 
+    /// `DELETE /api/lan/me`: this device revokes its own token on the server (allowlisted; no id, so only itself). Before
+    /// "Unpair" forgets the server: 401 means it was already dead, anything else but 2xx leaves it valid.
+    func revokeSelf() async -> RevokeOutcome {
+        await ServerRevoke.send(to: base.appendingPathComponent("api/lan/me"), token: token, host: base.host ?? "the server", session: session)
+    }
+
     /// `POST /api/lan/push`: this phone's APNs token and mute switch (only what is set changes).
     func push(_ body: LanPushRequest) async throws -> LanPush { try await send(LanPush.self, "POST", "api/lan/push", body: body) }
 

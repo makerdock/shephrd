@@ -4,7 +4,7 @@ import SwiftUI
 /// The sidebar header's server switcher: this window's server name and host (a laptop glyph for This Mac, a cloud for a
 /// remote box, a warning when it needs pairing again or its pairing runs out within `PairExpiry.warnDays`). Its menu moves this window to another server (the other windows
 /// stay where they are, `WindowServerActions`), opens a server in a new window, pairs a new one (`PairServerSheet`) and
-/// removes paired ones. "Re-pair <name>…" opens the pair sheet bound to the active server (`PairServerSheet(replacing:)`).
+/// revokes and forgets paired ones ("Revoke and forget…": the server revokes this Mac's token first; unreachable → "Forget anyway"). "Re-pair <name>…" opens the pair sheet bound to the active server (`PairServerSheet(replacing:)`).
 /// Removing the last server in client mode says the window goes back to onboarding. Off a window (the harnesses) it swaps the store instead (`AppStore.switchServer(to:)`).
 struct ServerSwitcher: View {
     @Environment(AppStore.self) private var store
@@ -13,6 +13,8 @@ struct ServerSwitcher: View {
     /// The server "Re-pair…" is for; nil pairs a new one.
     @State private var repairing: ServerConnection?
     @State private var confirmRemove: ServerConnection?
+    /// A server the revoke couldn't reach: offered "Forget anyway", with why and how long its token stays valid.
+    @State private var unreachable: (server: ServerConnection, reason: String)?
 
     var body: some View {
         let active = store.server
@@ -36,7 +38,7 @@ struct ServerSwitcher: View {
             Button("Pair a Server…") { repairing = nil; showPair = true }
             let remotes = store.connections.remotes
             if !remotes.isEmpty {
-                Menu("Remove") {
+                Menu("Revoke and forget") {
                     ForEach(remotes) { c in Button(c.name) { confirmRemove = c } }
                 }
             }
@@ -50,13 +52,29 @@ struct ServerSwitcher: View {
         .accessibilityLabel("Server: \(active.name)")
         .sheet(isPresented: $showPair) { PairServerSheet(replacing: repairing) }
         .confirmationDialog(
-            "Remove \(confirmRemove?.name ?? "this server")?",
+            "Revoke and forget \(confirmRemove?.name ?? "this server")?",
             isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }),
             presenting: confirmRemove
         ) { c in
-            Button("Remove", role: .destructive) { store.removeServer(c.id) }
+            Button("Revoke and forget", role: .destructive) { revokeAndForget(c) }
         } message: { c in
             Text(Self.removeMessage(c, store.connections))
+        }
+        .confirmationDialog(
+            "Couldn't reach \(unreachable?.server.name ?? "the server")",
+            isPresented: Binding(get: { unreachable != nil }, set: { if !$0 { unreachable = nil } }),
+            presenting: unreachable
+        ) { u in
+            Button("Forget anyway", role: .destructive) { store.removeServer(u.server.id) }
+        } message: { u in
+            Text(Self.unreachableMessage(u.server, reason: u.reason))
+        }
+    }
+
+    private func revokeAndForget(_ c: ServerConnection) {
+        Task {
+            let outcome = await store.revokeAndForgetServer(c.id)
+            if case .failed(let reason) = outcome { unreachable = (c, reason) }
         }
     }
 
@@ -83,9 +101,14 @@ struct ServerSwitcher: View {
     @MainActor
     static func removeMessage(_ c: ServerConnection, _ connections: ConnectionStore) -> String {
         if connections.removingLeavesNoServer(c.id) {
-            return "\(c.name) is the only server this Mac connects to. Removing it forgets its token and takes this Mac back to the setup screen (pair a server or run one locally)."
+            return "\(c.name) is the only server this Mac connects to. This asks the server to revoke this Mac's token, forgets it, and takes this Mac back to the setup screen (pair a server or run one locally)."
         }
-        return "This Mac forgets the server and its token. Pair again with a new code to come back."
+        return "This asks the server to revoke this Mac's token, then this Mac forgets the server. Pair again with a new code to come back."
+    }
+
+    /// The dialog when the server can't be asked: forgetting anyway leaves the token valid on the server.
+    static func unreachableMessage(_ c: ServerConnection, reason: String, now: Date = Date()) -> String {
+        "\(reason), so its copy of this Mac's token wasn't revoked. \(ServerRevoke.staysValidNote(expiresAt: c.expiresAt)) Forget anyway removes it from this Mac only; revoke the device on the server later (Machines or Settings → Phone)."
     }
 }
 

@@ -46,6 +46,9 @@ struct RootView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-chatStreamFixture") {
             // `-chatStreamFixture -selectedWorkspace fx0`: a reply streaming into a fixture chat, then a reconnect (ChatStreamFixture.swift).
             ChatStreamFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-unpairFixture") {
+            // `-unpairFixture [confirm|unreachable]`: the Unpair confirmation, or "Forget anyway", on a fixture server (UnpairDialogs.swift).
+            UnpairFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-homeFixture") {
             // `-homeFixture`: the projects pager and bar on made-up projects with long chats (HomeFixtures.swift).
             HomeFixtureScreen()
@@ -69,7 +72,7 @@ struct RootView: View {
             PairView()
         } else {
             // Keyed on the connection: switching servers starts the home over (selection, stacks, sheets).
-            ProjectsHome().id(store.serverGeneration).modifier(ArtifactViewerPresenter()).modifier(CallPresenter())
+            ProjectsHome().id(store.serverGeneration).modifier(ArtifactViewerPresenter()).modifier(CallPresenter()).unpairDialogs()
         }
     }
 }
