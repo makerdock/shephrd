@@ -775,7 +775,10 @@ final class AppStore {
     var projectsNeedingYou: Int { workspaces.reduce(0) { $0 + projects(in: $1).filter(\.needsYou).count } }
 
     func messages(for paneId: String) -> [ChatMessage] {
-        (transcripts[paneId] ?? []) + (pending[paneId] ?? [])
+        // Nothing pending (nearly always): hand back the stored thread itself. `+` would copy it, and a copy never
+        // compares equal by identity, so every `==` on a long thread (the chat's `Equatable` rows) walked all of it.
+        guard let waiting = pending[paneId], !waiting.isEmpty else { return transcripts[paneId] ?? [] }
+        return (transcripts[paneId] ?? []) + waiting
     }
 
     var todayMeetings: [Meeting] {
