@@ -86,6 +86,9 @@ targets:
       # Agent tools (docs/API.md "Agent tools"): MCP servers and skills per harness, policy and agent status (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/Capabilities.swift
         group: Shared
+      # Skills (docs/API.md "Skills"): the registry, a Workspace's project skills (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/Skills.swift
+        group: Shared
       # How the Agent tools list is laid out (problems folded, skills grouped, search) and its switches over the policy
       # (Foundation only; tested in the Mac's test target as AgentToolsDigestTests).
       - path: ../mac/Sources/Shephrd/Models/AgentToolsDigest.swift
