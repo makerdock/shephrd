@@ -8,7 +8,9 @@ import { withAcks } from '../transcripts/ack.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { withReply } from '../transcripts/reply.ts';
 import { MAX_UPLOAD_BYTES, UPLOADS_PER_MINUTE, UploadError, attachmentPaths, declaredWorkspaceType, storeUpload, WORKSPACE_UPLOAD_TYPES, withAttachments } from '../uploads/uploads.ts';
+import { listActions } from '../audit.ts';
 import { SupervisorAgent } from './agent.ts';
+import type { SupervisorToolContext } from './tools.ts';
 import { parseSupervisorSettings, readSupervisorSettings, writeSupervisorSettings } from './store.ts';
 
 /**
@@ -21,10 +23,10 @@ import { parseSupervisorSettings, readSupervisorSettings, writeSupervisorSetting
 /** The upload folder name (`uploads/supervisor/`): the Supervisor is not a Workspace id, so it cannot collide with one. */
 const UPLOAD_KEY = 'supervisor';
 
-export function supervisorRouter(fleet: Pick<Fleet, 'state' | 'emit'>, opts: { agent?: SupervisorAgent; pollMs?: number } = {}) {
+export function supervisorRouter(fleet: Pick<Fleet, 'state' | 'emit'>, opts: { agent?: SupervisorAgent; pollMs?: number; agents?: SupervisorToolContext['agents'] } = {}) {
   const r = express.Router();
   const emit = (ev: ServerEvent) => fleet.emit('event', ev);
-  const agent = opts.agent ?? new SupervisorAgent(fleet, emit);
+  const agent = opts.agent ?? new SupervisorAgent(fleet, emit, opts.agents);
   const limiter = new RateLimiter(UPLOADS_PER_MINUTE, 60_000);
 
   const tracker = (): TranscriptTracker | null => (agent.state.sessionId ? getTracker(agent.state.sessionId, agent.root) : null);
@@ -171,6 +173,11 @@ export function supervisorRouter(fleet: Pick<Fleet, 'state' | 'emit'>, opts: { a
     } catch (err) {
       res.status(404).json({ error: (err as Error).message });
     }
+  });
+
+  /** The Supervisor's write audit (audit.ts `recordAction`): newest first, up to 100 rows. */
+  r.get('/supervisor/audit', async (_req, res) => {
+    res.json(await listActions(100));
   });
 
   return Object.assign(r, { agent, stopPolling: () => clearInterval(poll) });

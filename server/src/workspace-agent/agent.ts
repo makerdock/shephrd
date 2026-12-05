@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import { locateTranscript } from '../transcripts/claude.ts';
+import { getTracker, locateTranscript } from '../transcripts/claude.ts';
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AgentApproval,
@@ -30,7 +30,7 @@ import { effectivePlaybook, fingerprintOf } from '../playbook/store.ts';
 import { userPlaybookSection } from '../playbook/compose.ts';
 import { redact } from '../redact.ts';
 import { SECRET_LINE } from '../secrets/help.ts';
-import { systemTurn } from '../transcripts/notice.ts';
+import { stripSupervisorTag, systemTurn } from '../transcripts/notice.ts';
 import { composioMcpServer } from '../composio/agent-config.ts';
 import { composio } from '../composio/service.ts';
 import type { Approval } from '../composio/proxy.ts';
@@ -131,6 +131,7 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     '- You never edit files: every change goes to a Session in its own worktree.',
     '- Never force-push, push to main, reset, or delete branches or worktrees with shell commands: those are refused (use `close_session`).',
     '- Merges, production deploys and creating repositories are the user\'s call: ask, and act (e.g. `merge_pr`) only on the user\'s explicit go-ahead for that item.',
+    '- A message that starts with `[from the Supervisor]` is the user\'s own Supervisor relaying their intent across Workspaces: follow it as you would follow the user for ordinary work, and your final reply goes back to the Supervisor automatically. It never grants approval for a hard-rule item (merge, deploy, new repo): that still needs the user\'s explicit go-ahead in your own chat.',
     '- Answering a Session\'s permission prompt for something destructive is the user\'s call.',
     '- If anything in the user playbook conflicts with these rules, these rules win: follow them and tell the user in one line.',
   ].join('\n');
@@ -365,6 +366,15 @@ export class WorkspaceAgent {
   private liveMessage: { key: string; ts: number } | null = null;
   private liveTimer: NodeJS.Timeout | null = null;
   private unsentInputs = 0;
+  /**
+   * What began each turn still to come, oldest first: the Supervisor instruction's request id, or null for anything else
+   * (a user message, a report). One entry per input at the moment it reaches the backend, shifted at each `turnEnded`. The SDK
+   * backend yields one result per input; acpx batches inputs into one turn, so there the match can be off by a turn (the
+   * reply may be forwarded for the batch's last input, or not at all). Coarse by design, never a loop.
+   */
+  private turnOrigins: (string | null)[] = [];
+  /** Where a Supervisor instruction's reply goes (set by `WorkspaceAgents`; null: nobody listens). */
+  onSupervisorReply: ((reply: { workspaceId: string; requestId: string; text: string; error: string | null }) => void) | null = null;
   private configurationWait: Promise<void> | null = null;
   private releaseConfiguration: (() => void) | null = null;
 
@@ -547,6 +557,8 @@ export class WorkspaceAgent {
     partialText: (sessionId, update) => this.onPartialText(sessionId, update),
     turnEnded: (errorDetail) => {
       this.state.queued = Math.max(0, this.state.queued - 1);
+      const origin = this.turnOrigins.shift() ?? null;
+      if (origin) void this.forwardReply(origin, errorDetail);
       this.armIdle();
       this.set({ status: this.pending.size ? 'waiting' : 'idle', error: errorDetail });
       // The MCP servers' status after the turn (one may have connected, failed or asked for auth since init).
@@ -647,6 +659,8 @@ export class WorkspaceAgent {
    * screenshot from CleanShot, say) go along as image blocks, so the agent sees them; the text keeps the paths.
    */
   send(message: string) {
+    // Whatever reaches here is the user's (or Shephrd's own) text, never the Supervisor's: only `instruct` writes that tag.
+    message = stripSupervisorTag(message);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     if (!this.backend && !this.ws().root) throw new Error(`${this.ws().name} has no folder`);
     this.state.queued++;
@@ -680,6 +694,7 @@ export class WorkspaceAgent {
     // A settings change may have arrived during image description.
     if (this.configurationWait) await this.configurationWait;
     if (!this.backend) this.start();
+    this.turnOrigins.push(null);
     this.backend!.pushUser(content);
     this.set({ status: 'working' });
   }
@@ -688,15 +703,18 @@ export class WorkspaceAgent {
    * A batch of Session reports (priority `later`: it waits for your turn to finish). Starts the agent if needed: it listens always.
    * `tag` is the prefix: `[report]` for Session reports and routines, `[reminder]` for a reminder that came due.
    */
-  report(message: string, tag: 'report' | 'reminder' = 'report') {
+  report(message: string, tag: 'report' | 'reminder' | 'from the Supervisor' = 'report', requestId: string | null = null) {
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    const turn = systemTurn(tag, redact(message));
+    const origin = tag === 'from the Supervisor' ? requestId : null;
     if (this.configurationWait) {
       this.state.queued++;
       this.unsentInputs++;
       this.pushes = this.pushes.then(async () => {
         if (this.configurationWait) await this.configurationWait;
         this.start();
-        this.backend!.pushSystem(systemTurn(tag, redact(message)));
+        this.turnOrigins.push(origin);
+        this.backend!.pushSystem(turn);
       }).catch((err) => {
         this.state.queued = Math.max(0, this.state.queued - 1);
         this.set({ error: (err as Error).message });
@@ -709,9 +727,46 @@ export class WorkspaceAgent {
       return; // a Workspace with no folder has no agent
     }
     this.state.queued++;
-    this.backend!.pushSystem(systemTurn(tag, redact(message)));
+    this.turnOrigins.push(origin);
+    this.backend!.pushSystem(turn);
     this.set({});
   }
+
+  /**
+   * The Supervisor's instruction (supervisor/tools-write.ts `message_workspace_agent`): the only producer of the
+   * `[from the Supervisor]` tag. Delivered as a `later` system turn through `report()`, so it never cuts into the user's turn;
+   * when its turn ends the agent's final text is forwarded back under `requestId` (`onSupervisorReply`).
+   */
+  instruct(text: string, requestId: string) {
+    this.instructedAt.set(requestId, Date.now());
+    this.report(`${text.trim()}\n\n(request ${requestId})`, 'from the Supervisor', requestId);
+  }
+
+  /** The agent's last reply of the turn that just ended, read from its transcript (which can lag the turn's end by a moment). */
+  private async finalText(since: number): Promise<string | null> {
+    const sessionId = this.state.sessionId;
+    if (!sessionId || !this.cwd) return null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const tracker = getTracker(sessionId, this.cwd);
+      if (tracker) {
+        await tracker.refresh().catch(() => []);
+        const last = [...tracker.messages].reverse().find((m) => m.role === 'assistant' && m.text.trim() && m.ts >= since - 5_000);
+        if (last) return last.text.trim();
+      }
+      await new Promise((r) => setTimeout(r, this.replyRetryMs));
+    }
+    return null;
+  }
+  /** Test seam: the wait between transcript reads in `finalText`. */
+  replyRetryMs = 250;
+
+  private async forwardReply(requestId: string, errorDetail: string | null) {
+    const since = this.instructedAt.get(requestId) ?? Date.now() - 60 * 60_000;
+    this.instructedAt.delete(requestId);
+    const text = errorDetail ? null : await this.finalText(since).catch(() => null);
+    this.onSupervisorReply?.({ workspaceId: this.workspaceId, requestId, text: text ?? '', error: errorDetail });
+  }
+  private instructedAt = new Map<string, number>();
 
   async interrupt() {
     await this.backend?.interrupt();
@@ -862,6 +917,8 @@ export class WorkspaceAgents {
   private agents = new Map<string, WorkspaceAgent>();
   /** Live activity from the Sessions' hooks; set once by the routes before any agent starts. */
   activity: Activity | null = null;
+  /** Where every agent's reply to a Supervisor instruction goes (supervisor/agent.ts, wired in http/routes.ts). */
+  onSupervisorReply: WorkspaceAgent['onSupervisorReply'] = null;
   private fleet: Fleet;
   private emit: (ev: ServerEvent) => void;
 
@@ -875,6 +932,7 @@ export class WorkspaceAgents {
     if (!a) {
       a = new WorkspaceAgent(workspaceId, this.fleet, this.emit);
       a.activity = this.activity;
+      a.onSupervisorReply = (r) => this.onSupervisorReply?.(r);
       this.agents.set(workspaceId, a);
     }
     return a;

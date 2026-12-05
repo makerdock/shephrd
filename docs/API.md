@@ -1954,7 +1954,14 @@ a machine move. Every turn carries a `<shephrd-context>` block listing the ~12 m
 | POST | `/supervisor/approval` `{approvalId, key}` | Answers an approval the Supervisor asked (`agent.approval`), as `POST /workspaces/:id/agent/approval`. `{ok: true}`, 409 when no longer open. |
 | GET | `/supervisor/settings` | `SupervisorSettings`. |
 | PUT | `/supervisor/settings` `{mode?, caps?}` | A PATCH: `mode` and/or any of `caps` (whole numbers ≥ 0, ≤ 100000). Answers the new `SupervisorSettings`; 400 on anything else. `off` stops the running agent. Emits SSE `supervisor`. |
-| GET | `/supervisor/tools` | The tool catalog (`{tools}`) for the acpx stdio bridge (`mcp-stdio.ts` with `SHEPHRD_TOOLS_PATH`). Not a client route; empty until the read/write tools land. |
+| GET | `/supervisor/tools` | The tool catalog (`{tools}`) for the acpx stdio bridge (`mcp-stdio.ts` with `SHEPHRD_TOOLS_PATH`). Not a client route. Read tools (T4) and write tools (T5, below). |
 | POST | `/supervisor/tools/call` `{name, arguments}` | One tool call for that bridge: `{result}`. 404 for an unknown tool. Same exposure as `/workspaces/:id/agent/tools/call`: loopback and `X-Shephrd` only. |
+| GET | `/supervisor/audit` | The Supervisor's write audit, newest first (up to 100): `{id, at, who: "supervisor", what, target, outcome: ok\|refused\|error, detail}`. One row per write-tool call, including refusals (read-only, a declined clone, a failed path check). |
+
+#### Supervisor write tools and instruction channel (T5)
+
+Tools (`supervisor/tools-write.ts`): `create_workspace {root | fullName | repoUrl}` (an existing folder goes through the same `openWorkspaceRequest` / `checkRoot` as `POST /workspaces`; a GitHub repo clones into the code folder through the `POST /github/clone` job and opens; never creates a repo; a clone of a repo the user did not name in the turn waits for a yes/no approval card, answered at `POST /supervisor/approval`), `message_workspace_agent {id, text, requestId?}`, `recall`, `read_playbook` and `update_playbook` (global scope). Every write refuses in `read-only` mode and writes an audit row. `answer_question`, `ask_decision` and `add_reminder` are not in Supervisor scope: their Workspace-agent versions write cards, requests and reminders under a Workspace id.
+
+`message_workspace_agent` reaches the Workspace agent as `[from the Supervisor] <text> (request <id>)` (`WorkspaceAgent.instruct`, a `later` system turn; chat chip `ChatNotice.kind: "supervisor"`). `POST /workspaces/:id/agent/messages` strips a leading `[from the Supervisor]` from the user's text, as does `WorkspaceAgent.send`, so only the tool produces it. When that turn ends the server forwards the agent's final text to the Supervisor as `[report] <Workspace> replied: … (request <id>)`. Correlation is one turn per input; on acpx, which batches inputs into one turn, it can be off by a turn.
 
 Live: SSE `supervisor` `{agent, state}` and `messages` for pane `agent:supervisor`. Not on the phone allowlist yet.

@@ -32,6 +32,7 @@ import { mcpRouter } from './mcp-routes.ts';
 import { artifactRouter } from '../artifacts/routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
 import { supervisorRouter } from '../supervisor/routes.ts';
+import { supervisorReplyReport } from '../supervisor/reply.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
 import { fleetHost, githubRouter } from '../github/routes.ts';
@@ -452,9 +453,12 @@ export function apiRouter(fleet: Fleet) {
   // The load guard (system/): `GET /system/load`, Pause all / Resume all, the app's thermal relay, the `system` cards.
   // Before the Workspace agent router: it takes `POST /attention/dismiss` for `system:` ids and passes the rest on.
   r.use(systemRouter(loadGuard));
-  r.use(workspaceAgentRouter(fleet, prompts));
+  const workspaceAgents = workspaceAgentRouter(fleet, prompts);
+  r.use(workspaceAgents);
   // The Supervisor (supervisor/): one headless agent above every Workspace agent; its own tables, never `workspace_agents`.
-  const supervisor = supervisorRouter(fleet);
+  const supervisor = supervisorRouter(fleet, { agents: workspaceAgents.agents });
+  // A Workspace agent's reply to a Supervisor instruction goes back as `[report] <Workspace> replied: …` (workspace-agent/agent.ts `instruct`).
+  workspaceAgents.agents.onSupervisorReply = (reply) => supervisor.agent.report(supervisorReplyReport(fleet, reply));
   onHarnessSettingsChange((next, previous) => { if (next.orchestrator !== previous.orchestrator) supervisor.agent.reconfigure(); });
   r.use(supervisor);
   r.use(playbookRouter(fleet));
