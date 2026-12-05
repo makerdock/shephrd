@@ -119,6 +119,19 @@ test('end to end: burst → anomaly → [prodwatch] brief → research delivery 
   assert.match(stored.chat!.headline ?? '', /Cause found \(high confidence\), a small fix/);
   assert.match(stored.chat!.context ?? '', /Cause: Fleet\.refresh reads \.id/);
 
+  if (process.env.PRODWATCH_PROOF) {
+    const line = (title: string) => console.log(`\n=== ${title} ${'='.repeat(Math.max(3, 78 - title.length))}`);
+    line('[prodwatch] brief to the Workspace agent (redacted, evidence fenced as data)');
+    console.log(brief.text);
+    line('prodwatch_query: what the research Session read (redacted, fenced)');
+    console.log(JSON.stringify({ ...logs, data: undefined }, null, 2));
+    console.log(logs.data);
+    line('research delivery parsed (triage.ts)');
+    console.log(JSON.stringify(getResearch(a.id)!.triage, null, 2));
+    line('the anomaly card (recordDecision request: one card, updated in place)');
+    console.log(JSON.stringify({ card: done.cardId, state: done.state, headline: stored.chat!.headline, context: stored.chat!.context, choices: stored.chat!.choices!.map((c) => c.label + (c.recommended ? ' (recommended)' : '')) }, null, 2));
+  }
+
   // A rescan of the same anomaly never sends a second brief; Start work is not available yet.
   clock.now += 3 * 60_000;
   await scanner.tick(clock.now);

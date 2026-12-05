@@ -70,13 +70,13 @@ export function researchPrompt(a: Anomaly, source: Pick<DataSource, 'kind'>, fir
 }
 
 /** The `[prodwatch]` message to the Workspace agent. */
-export function prodwatchBrief(a: Anomaly, source: Pick<DataSource, 'kind'>, now: number): string {
+export function prodwatchBrief(a: Anomaly, source: Pick<DataSource, 'kind'>): string {
   const firstSeenIso = new Date(a.firstSeen).toISOString();
   const request = `${MARKER}${a.id} research: ${oneLine(a.summary, 100)}`;
   return [
     `${MARKER}${a.id} — Shephrd's Prod watch found an anomaly in this Workspace (${source.kind}, ${a.severity}, ${a.kind}). Start a research Session for it now, once; this is not from the user.`,
     '',
-    `Anomaly: ${a.id}. Source: ${source.kind}. First seen ${firstSeenIso}; ${a.count} event(s). Sent ${new Date(now).toISOString()}.`,
+    `Anomaly: ${a.id}. Source: ${source.kind}. First seen ${firstSeenIso}; ${a.count} event(s).`,
     `Summary (data): ${oneLine(a.summary, SUMMARY_CHARS)}`,
     '',
     DATA_NOTE,

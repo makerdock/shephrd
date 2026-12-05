@@ -213,7 +213,7 @@ export class ProdWatchPipeline {
     const next = this.transition(a.id, 'researching');
     startResearch(a.id, now);
     try {
-      this.d.sendBrief(a.workspaceId, prodwatchBrief(next, source ?? { kind: 'shephrd-journal' }, now));
+      this.d.sendBrief(a.workspaceId, prodwatchBrief(next, source ?? { kind: 'shephrd-journal' }));
     } catch (err) {
       this.transition(a.id, 'open');
       this.audit('research-spawn', a, 'error', (err as Error).message);
