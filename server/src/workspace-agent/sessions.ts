@@ -298,7 +298,7 @@ async function hasCommits(root: string): Promise<boolean> {
 }
 
 /** Where a Session's worktree goes: `<dataDir>/worktrees/<repo>/<branch>`, outside the repo so it stays clean. */
-const worktreeDir = (repo: string, branch: string) => path.join(config.dataDir, 'worktrees', slugify(repo), branch.replace(/\//g, '-'));
+export const worktreeDir = (repo: string, branch: string) => path.join(config.dataDir, 'worktrees', slugify(repo), branch.replace(/\//g, '-'));
 
 /**
  * The repo's folder name, from git: the main checkout is the parent of the common git dir, the same from the primary
