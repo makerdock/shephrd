@@ -1,0 +1,12 @@
+# Installed by scripts/harden-systemd.sh to /etc/systemd/system/. Agents (the herdr server and everything it starts:
+# Claude Code, cargo/rustc, headless Chromium…) live here, so when memory runs out the kernel reclaims, then kills,
+# inside this slice before it touches the Shephrd server (shephrd.service, OOMScoreAdjust=-900, MemoryLow).
+# The numbers fit an 8 GB box; harden-systemd.sh writes AGENTS_MEMORY_HIGH / AGENTS_MEMORY_MAX over them.
+[Unit]
+Description=Shephrd agents (herdr and the agents it runs)
+Before=slices.target
+
+[Slice]
+# Past High the kernel throttles and reclaims the agents' memory; past Max it OOM-kills an agent, never the server.
+MemoryHigh=@AGENTS_MEMORY_HIGH@
+MemoryMax=@AGENTS_MEMORY_MAX@
