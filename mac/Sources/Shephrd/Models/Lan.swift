@@ -104,6 +104,10 @@ struct ServerInfo: Codable, Hashable, Sendable {
     var herdrVersion: String?
     /// nil on a server from before API levels.
     var api: ApiCompat?
+    /// Hash of the host's machine id; nil on an older server.
+    var hostId: String?
+    /// Set when another Shephrd server runs on the same host; a warning, never a refusal.
+    var hostWarning: String?
 }
 
 /// What a server works with (packages/shared/src/server.ts); the app's side is `AppCompat`.
