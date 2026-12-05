@@ -144,7 +144,12 @@ your root branch first. Shephrd starts each Worker in its own **sibling** box, n
 in `hierarchy` (`workers`); its result's `paneId` is the todo's `paneId`. It can take minutes: on `pending: true`, don't
 call it again, check `hierarchy`. Past the cloud caps it fails with the reason; run fewer at once, never retry in a loop.
 Follow a Worker with `read_agent <paneId>`; it reports through `report_to_workspace` and delivers a PR against `base`.
-Outside a box `spawn_worker` works too (a herdr worktree under you), but the fleet skills' own spawn steps are fine there.
+Outside a box `spawn_worker` works too, and it is the default way to start a Worker: **Workers run on Instabox boxes
+whatever your own runner is**, so a local Session no longer loads this machine. If Instabox is off, over its caps or
+failing, or the task is Swift/Xcode work and boxes have no NoMac, the Worker runs locally and the result's `note` says
+why (the Session tab shows it). Pass `runner: "local"` only when the Worker needs this machine itself. For Swift work
+(`mac/`, `mobile/`: `swift build`, `swift test`, simulator screenshots) the brief says to use NoMac (`docs/nomac.md`);
+Shephrd adds that when it spots Apple work. The fleet skills' own herdr-worktree spawn steps bypass all this: use `spawn_worker`.
 
 ## Report the plan
 

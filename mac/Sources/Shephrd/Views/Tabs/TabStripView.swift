@@ -147,6 +147,7 @@ struct ProjectTab: View {
                         .lineLimit(1).truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     HarnessMark(harness: orchestrator.harnessId, size: 12)
+                    ExecutionMark(execution: orchestrator.execution, size: 10)
                     if let box = orchestrator.session?.cloud?.box {
                         // A tab that lost its connection to the box says so beside the ☁︎ (`CloudLink`), with the why on hover.
                         if let link = orchestrator.session?.cloud?.link {

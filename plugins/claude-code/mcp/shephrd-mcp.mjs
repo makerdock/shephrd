@@ -226,7 +226,7 @@ const TOOLS = [
   {
     name: 'spawn_worker',
     description:
-      "Project agent only: hand one slice of your work to a Worker, which Shephrd starts under you (it shows as your Worker in `hierarchy`; read it with `read_agent`). `brief` is its whole first message: the ticket or task, what done looks like, and the base branch its PR targets. In a cloud box the Worker gets its own sibling cloud box on its own branch (cloud caps apply: past them this fails with the reason, nothing is queued); locally a herdr worktree. Returns `{workerId, paneId, tabId, branch, base, runner, box?}`. Use it instead of creating worktrees or panes yourself when you are in a box.",
+      "Project agent only: hand one slice of your work to a Worker, which Shephrd starts under you (it shows as your Worker in `hierarchy`; read it with `read_agent`). `brief` is its whole first message: the ticket or task, what done looks like, and the base branch its PR targets. The Worker gets its own sibling Instabox box on its own branch by default, whether you run in a box or here (Instabox caps apply: past them, or when it is off or the box fails to start, it runs locally and the result's `note` says why). Pass `runner: local` to force this machine. Every box has NoMac (cloud Macs, docs/nomac.md) when the server is signed in to it, so Swift builds run there with no login; with no key, Swift work stays local. Returns `{workerId, paneId, tabId, branch, base, runner, box?, note?}`. Use it instead of creating worktrees or panes yourself when you are in a box.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -234,10 +234,11 @@ const TOOLS = [
         brief: { type: 'string', description: 'Its first message, in full (max 20,000 characters).' },
         branch: { type: 'string', description: 'Branch name to create. Default `feat/<title>-<id>`.' },
         base: { type: 'string', description: 'Branch to cut from (and open its PR against). Default your own branch when it is on origin, else the default branch.' },
+        runner: { type: 'string', enum: ['local', 'cloud'], description: "Where it runs. Default: an Instabox box when Instabox allows, else this machine. `local` forces this machine; `cloud` forces a box (an error, not a fallback, when it can't)." },
       },
       required: ['title', 'brief'],
     },
-    call: (a) => api('POST', '/workers', { title: a.title, brief: a.brief, ...(a.branch ? { branch: a.branch } : {}), ...(a.base ? { base: a.base } : {}) }),
+    call: (a) => api('POST', '/workers', { title: a.title, brief: a.brief, ...(a.branch ? { branch: a.branch } : {}), ...(a.base ? { base: a.base } : {}), ...(a.runner ? { runner: a.runner } : {}) }),
   },
   {
     name: 'start_idea_from_description',

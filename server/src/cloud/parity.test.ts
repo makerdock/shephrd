@@ -213,7 +213,7 @@ const FIXTURES: Record<string, Fixture> = {
   },
   spawn_worker: {
     caller: 'project',
-    args: (c) => ({ title: `Parity slice ${++c.n}`, brief: 'Do the parity slice.' }),
+    args: (c) => ({ title: `Parity slice ${++c.n}`, brief: 'Do the parity slice.', runner: 'cloud' }),
     expect: 'ok',
     withRoot: true,
     check: (r) => assert.match(String(r.box), /^box-\d+$/),

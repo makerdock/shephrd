@@ -40,6 +40,7 @@ test('the error never echoes the value it refused', () => {
 });
 
 test('secret names default to the documented ones and can be overridden', () => {
-  assert.deepEqual(secretNames({}), { claude: 'CLAUDE_CODE_OAUTH_TOKEN', github: 'GH_TOKEN' });
-  assert.deepEqual(secretNames({ SHEPHRD_CLOUD_GH_SECRET: 'GH_TOKEN_SHEPHRD' }), { claude: 'CLAUDE_CODE_OAUTH_TOKEN', github: 'GH_TOKEN_SHEPHRD' });
+  assert.deepEqual(secretNames({}), { claude: 'CLAUDE_CODE_OAUTH_TOKEN', github: 'GH_TOKEN', nomac: 'NOMAC_API_KEY' });
+  assert.deepEqual(secretNames({ SHEPHRD_CLOUD_GH_SECRET: 'GH_TOKEN_SHEPHRD' }), { claude: 'CLAUDE_CODE_OAUTH_TOKEN', github: 'GH_TOKEN_SHEPHRD', nomac: 'NOMAC_API_KEY' });
+  assert.equal(secretNames({ SHEPHRD_CLOUD_NOMAC_SECRET: 'NOMAC_KEY_2' }).nomac, 'NOMAC_KEY_2');
 });
