@@ -179,8 +179,12 @@ enum ServerSwitcherSnapshot {
     }
 
     /// The re-pair and expiry fixtures (M1): see the list at the top.
-    private static func renderRepair(store: AppStore, remote: ServerConnection, out: URL) -> Bool {
+    private static func renderRepair(store fixtureStore: AppStore, remote: ServerConnection, out: URL) -> Bool {
         let now = Date()
+        // A store on the remote, as a window on it has (`serverId` is fixed per store; `activate` doesn't move it).
+        // Nothing connects: only `start()`/`switchServer` would.
+        guard let prefs = UserDefaults(suiteName: suite) else { return false }
+        let store = AppStore(demo: false, connections: fixtureStore.connections, prefs: prefs, serverId: remote.id)
         // Runs out in 2 days: the same connection, re-added with that expiry.
         var soon = remote
         soon.expiresAt = (now.timeIntervalSince1970 + 2 * 86_400 + 600) * 1000
@@ -208,11 +212,12 @@ enum ServerSwitcherSnapshot {
         ok = writeHosted(banner, width: 960, store: store, to: out.appendingPathComponent("mac-offline-repair.png")) && ok
 
         let link = "shephrd://pair?url=https://shephrd-standin.tailnet.ts.net:4849&code=9QW4ERT7YU&fp=\(String(repeating: "cd", count: 32))&name=shephrd-standin"
-        ok = writeHosted(PairServerSheet(replacing: store.server, text: link), width: 480, store: store,
+        let sheetBackground = Color(nsColor: .windowBackgroundColor)
+        ok = writeHosted(PairServerSheet(replacing: store.server, text: link).background(sheetBackground), width: 480, store: store,
                          to: out.appendingPathComponent("mac-repair-sheet.png")) && ok
         let otherLink = "shephrd://pair?url=https://100.101.102.200:4849&code=2HJK8MNP3Q&fp=\(String(repeating: "ef", count: 32))&name=spare-box"
         let warning = RepairMatch.different(name: "spare-box").warning(replacing: store.server.name)
-        ok = writeHosted(PairServerSheet(replacing: store.server, text: otherLink, otherWarning: warning), width: 480, store: store,
+        ok = writeHosted(PairServerSheet(replacing: store.server, text: otherLink, otherWarning: warning).background(sheetBackground), width: 480, store: store,
                          to: out.appendingPathComponent("mac-repair-other.png")) && ok
 
         store.connections.setNeedsRepair(remote.id, false)
