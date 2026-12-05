@@ -162,7 +162,10 @@ struct NeedsYouCard: View {
     /// Details and the check line: not on a prompt, secret, screen-prompt or folded-answers card (they have their own body).
     private var showsShortText: Bool { item.prompt == nil && item.secret == nil && item.screenPrompt == nil && !(item.group.map { $0.count > 1 } ?? false) }
 
-    private var kindLabel: String {
+    /// The label over the card; "· New" when it came back from a snooze because something new happened on it.
+    private var kindLabel: String { item.woke == true ? "\(baseKindLabel) · New" : baseKindLabel }
+
+    private var baseKindLabel: String {
         if item.isIdeaCard { return "Idea · " + IdeaCards.itemLabel(item.ideaItem ?? "") }
         switch item.kind {
         case .approval:

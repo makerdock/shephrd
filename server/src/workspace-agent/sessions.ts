@@ -440,7 +440,7 @@ const CLOUD_DOC_NOTE = '\nIn a cloud box `publish_artifact` is not available: de
 /** Route a refined prompt to an existing Session (or any Project of the Workspace) and log it on the request. */
 export async function sendToSession(o: Orchestrator, prompt: string, request: { text: string; requestId?: string } | null): Promise<string | null> {
   await promptPane(o.leadPaneId, systemTurn('from the Workspace agent', prompt), { launchWaitMs: TOOL_LAUNCH_WAIT_MS });
-  markActed(o.id);
+  markActed(o.id, Date.now(), false);
   cloudActed(o.leadPaneId);
   if (!request) return null;
   const req = (request.requestId && getRequest(request.requestId)) || newRequest(o.workspaceId, request.text, prompt);

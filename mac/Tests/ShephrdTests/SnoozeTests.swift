@@ -36,4 +36,12 @@ final class SnoozeTests: XCTestCase {
         guard case .attention(_, _, let none, _, _) = try JSONDecoder().decode(ServerEvent.self, from: Data(without.utf8)) else { return XCTFail() }
         XCTAssertNil(none, "an older server sends no snoozed list: keep what we have")
     }
+
+    func testWokeFlagDecodes() throws {
+        let base = #"{"id":"pr:x","workspaceId":"w1","kind":"pr","title":"T","summary":"","at":1,"orchestratorId":null,"paneId":null,"requestId":null,"pr":null,"options":[],"actions":[]"#
+        let plain = try JSONDecoder().decode(AttentionItem.self, from: Data((base + "}").utf8))
+        XCTAssertNil(plain.woke)
+        let woke = try JSONDecoder().decode(AttentionItem.self, from: Data((base + #","woke":true}"#).utf8))
+        XCTAssertEqual(woke.woke, true)
+    }
 }

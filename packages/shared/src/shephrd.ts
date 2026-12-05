@@ -1000,6 +1000,8 @@ export interface AttentionItem {
   check?: string | null;
   /** Set only on a card in the snoozed list (SSE `attention` `snoozed`, `GET /workspaces/:id/attention/snoozed`). */
   snooze?: AttentionSnooze | null;
+  /** True on a visible card that came back from a snooze because something new happened on it: show it as "New". */
+  woke?: boolean;
   /** A failed card action being fixed by its Session, or handed back to you (server recovery.ts). Absent otherwise. */
   recovery?: AttentionRecovery | null;
   /**

@@ -246,6 +246,11 @@ struct AttentionCard: View {
 
     /// The Mac card's kind label, at phone length.
     static func kindLabel(_ item: AttentionItem) -> String {
+        let base = baseKindLabel(item)
+        return item.woke == true ? "\(base) · New" : base
+    }
+
+    private static func baseKindLabel(_ item: AttentionItem) -> String {
         switch item.kind {
         case .approval: return item.chat?.isDecision == true ? "Decide" : "Workspace agent asks"
         case .blocked:

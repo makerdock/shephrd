@@ -34,7 +34,7 @@ import { headlessEnv, spawnHeadless, prInScope, prRepo, reposResolved, workspace
 import { CardText, HEADLINE_MAX } from './card-text.ts';
 import { allSettled, clearedEntry, clearedFor, clearsOnMerge, endedRequest, saveCleared } from './cleared.ts';
 import { cardSink } from './chat-ask.ts';
-import { deleteSnooze, expireSnoozes, getSnooze, saveSnooze, snoozesFor, splitSnoozed, validUntil, wakeSession } from './snooze.ts';
+import { adoptSnooze, deleteSnooze, expireSnoozes, getSnooze, saveSnooze, snoozesFor, splitSnoozed, validUntil, wakeSession } from './snooze.ts';
 
 /**
  * "Needs you": the right column of the Workspace agent tab. Rebuilt whenever the fleet changes (debounced) and every
@@ -418,9 +418,10 @@ export class Attention {
       if (ev.type === 'messages' && ev.paneIds.some((p) => this.cardPanes.has(p))) this.soon();
     });
     // You (or the Workspace agent) sent a Session something: its cards wait for its next turn, now rather than later.
-    onActed((orchestratorId) => {
-      // Messaging a Session wakes its snoozed cards: they come back with its next turn.
-      wakeSession(orchestratorId);
+    onActed((orchestratorId, byUser) => {
+      // You messaging a Session wakes its snoozed cards: they come back with its next turn. The Workspace agent's or
+      // Shephrd's own nudges (recovery, liveness) don't: that would undo every snooze.
+      if (byUser) wakeSession(orchestratorId);
       this.soon();
     });
     fleet.on('agent-status', (e: { orchestrator: Orchestrator; agent: Agent; from: AgentStatus; to: AgentStatus }) => this.onStatus(e));
@@ -552,11 +553,12 @@ export class Attention {
     return had;
   }
 
-  /** A Session reported (`/mcp/report`): its snoozed cards wake, since what's behind them moved. */
+  /** A Session reported (`/mcp/report`). */
   reported(orchestratorId: string, status?: string) {
     // Done after your last prompt makes a Session you talked to closable again (`autoCloseReason`).
     if (status === 'done' || status === 'delivered' || status === 'pr-opened') this.reportedDone.set(orchestratorId, Date.now());
-    if (wakeSession(orchestratorId).length) this.soon();
+    // A report doesn't wake its snoozed cards: what it changed on a card (a PR, a delivery, a turn) wakes that card.
+    this.soon();
   }
 
   /** A Session reported: its recovery hears it (a `blocked` one hands the failure to you, recovery.ts). */
@@ -739,7 +741,12 @@ export class Attention {
   supersede(item: AttentionItem, by: { card: string; title: string }) {
     const live = this.find(item.id) ?? item;
     if (!this.dismissed(live)) saveCleared(clearedEntry(live, 'superseded', [], Date.now(), by));
+    const snoozed = getSnooze(live.id);
     this.drop(live);
+    // The card that covers it takes over its snooze: re-asking something you snoozed doesn't bring it back.
+    if (!snoozed) return;
+    adoptSnooze(snoozed, by.card);
+    this.snoozedItems.set(live.workspaceId, (this.snoozedItems.get(live.workspaceId) ?? []).filter((i) => i.id !== live.id));
   }
 
   /**
@@ -1797,7 +1804,7 @@ export class Attention {
         .sort((a, b) => order[a.kind] - order[b.kind] || b.at - a.at);
       // Snoozed cards (snooze.ts) leave the list until their time is up or they change; the rest show.
       expireSnoozes();
-      const { visible, snoozed } = splitSnoozed(listed, snoozesFor(ws.id));
+      const { visible, snoozed } = splitSnoozed(listed, snoozesFor(ws.id), ws.id);
       this.items.set(ws.id, visible);
       this.snoozedItems.set(ws.id, snoozed);
       this.recoveringItems.set(ws.id, split.recovering.map((i) => retarget(i, this.targetsFor(i))));
