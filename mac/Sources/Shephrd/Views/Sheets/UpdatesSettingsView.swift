@@ -61,6 +61,7 @@ struct UpdatesSettingsView: View {
     private var serverTooOld: Bool { store.missingRoutes.contains(.update) }
 
     private var appMissing: String? {
+        if AppUpdate.clientOnly { return AppUpdate.clientOnlyNote }
         if !rendering, !AppUpdate.isBundle || AppUpdate.commit == nil { return "This build doesn't say which commit it is, so it can't be updated from here." }
         if updater.status != nil { return nil }
         return "The server on this Mac builds app updates, and it \(updater.localServerTooOld ? "has to be updated first" : "isn't answering")."

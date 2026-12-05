@@ -28,6 +28,8 @@ enum ServerWindowsSnapshot {
             print("render-server-windows: bad --remote \(remote)"); exit(1)
         }
         let connections = ConnectionStore(defaults: defaults, vault: MemoryVault())
+        // Both servers at once is local mode (a fresh scratch store has no mode, which would show onboarding).
+        connections.setMode(.local)
         let box = ServerConnection(id: "render-remote", name: remoteName, baseURL: remoteURL, fingerprint: nil,
                                    deviceId: "render", expiresAt: nil)
         guard connections.add(box, token: "render-token") else { print("render-server-windows: couldn't add the remote"); exit(1) }

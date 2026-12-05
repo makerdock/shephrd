@@ -328,6 +328,12 @@ struct APIClient: Sendable {
     /// `POST /lan/pairing`: a fresh pairing code (the old one stops working). 409 while the listener is off.
     func startLanPairing() async throws -> LanStatus { try await send(LanStatus.self, "POST", "lan/pairing") }
 
+    /// A full-scope code (`shephrd://pair`), for another Mac to connect as a client (`MacMode.client`). The server opens
+    /// one only for localhost or an already-paired full-scope device.
+    func startMacPairing() async throws -> LanStatus {
+        try await send(LanStatus.self, "POST", "lan/pairing", body: LanPairingRequest(scope: LanScope.full))
+    }
+
     func cancelLanPairing() async throws -> LanStatus { try await send(LanStatus.self, "DELETE", "lan/pairing") }
 
     func revokeLanDevice(_ id: String) async throws -> LanStatus { try await send(LanStatus.self, "POST", "lan/devices/\(id)/revoke") }

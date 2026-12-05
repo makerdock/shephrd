@@ -50,6 +50,10 @@ These are the decisions from the plan (issue #31):
 3. **Pair your Mac.** On the box, run `shephrd pair --scope full`. It prints a terminal QR code and a
    `shephrd://pair?url=https://<ip>:4849&code=…&fp=<sha-256>&name=<server>` link. Open the link on the Mac, or paste it
    into the sidebar switcher → **Pair a Server…**. The code is single use and valid for 5 minutes.
+   A Mac that should only ever talk to the box (no server or herdr on the Mac) picks **Connect to a server** on its
+   first launch and pastes or opens the same link; Settings → General switches an existing Mac to client only (see
+   "Client-only Macs" below). A second Mac can also get its link from a Mac already connected: Settings → Phone →
+   **Pair a Mac…**.
 4. **Pair a phone.** In the Mac app, with the box selected, open Settings → Phone → **Pair a phone…**. That shows the
    box's phone QR code (`shephrd-mobile://pair?…`). You can also run `shephrd pair` (default `--scope phone`) on the
    box and scan its terminal QR code. The iPhone keeps several servers too: ⋯ → Servers.
@@ -85,6 +89,16 @@ single-server install migrates on first launch, so no re-pairing is needed.
 - ⋯ → **Servers**: tap one to switch, Pair another server, or Unpair one.
 - The Overview header names the active server.
 - The phone only ever keeps a `phone`-scope token. It refuses a `shephrd://` (full-scope) link.
+
+## Client-only Macs
+
+The Mac app has a mode (`mac/Sources/Shephrd/Store/MacMode.swift`): **local** (This Mac is a server, today's app) or
+**client** (no local server: every window is on a paired box). Onboarding asks on a fresh install; an existing install
+stays local without asking. In client mode the app makes no request to `127.0.0.1:4848`, hides This Mac in the switcher,
+and doesn't update itself through a local server. It pairs exactly like the switcher does: a full-scope device (D3), with
+the same pinned TLS, 14-day token, denylist and audit log. No new device kind or server route was needed; a client Mac
+is a `full` device in the box's device list and is revoked the same way. Local mode is only turned on explicitly
+(onboarding or a confirmed Settings button).
 
 ## Threat model
 
