@@ -374,6 +374,12 @@ struct ChatView: View {
                         .focused($focused)
                         .submitLabel(.send)
                         .padding(.vertical, 11)
+                        // A hardware keyboard: Return sends, ⇧Return / ⌥Return type a newline (`ShortcutCatalog`).
+                        .onKeyPress(.return, phases: .down) { press in
+                            guard ShortcutCatalog.returnSends(press.modifiers) else { return .ignored }
+                            if !blocked { submit() }
+                            return .handled
+                        }
                         // A multi-line field types a newline on Return instead of submitting, which left the message
                         // sitting in the field with the keyboard up. Return at the end of the text sends, as on the
                         // Mac (`ComposerSend.returnSends`); a newline typed mid-text or pasted stays.
@@ -393,6 +399,7 @@ struct ChatView: View {
                             .background(blocked ? Theme.surface3 : Theme.accent, in: Circle())
                     }
                     .disabled(blocked)
+                    .shortcut(.send)
                     .accessibilityLabel("Send")
                     .accessibilityHint(!empty && !tray.ready ? "Waits for the images to upload" : "")
                     .padding(.bottom, 4)
