@@ -1941,6 +1941,8 @@ The apps show "☁︎ Instabox · Workers ☁︎ ×2 · NoMac" (header) or "☁�
 
 **NoMac.** A local Worker or Session uses the CLI and key on this machine (`~/.nomac/credentials.json` from Settings / `nomac login`, or `NOMAC_API_KEY`; `docs/nomac.md`). **Every box gets it automatically**, Session or Worker: at box start the server saves the key as the Instabox Secret `NOMAC_API_KEY` (`SHEPHRD_CLOUD_NOMAC_SECRET` renames it; allowed only on `nomac.app`; piped to `instabox secrets set` on stdin, re-saved only when the key changes, only a fingerprint remembered), attaches it to the box by name like `GH_TOKEN` (the box sees a placeholder that Instabox's egress proxy swaps on requests to that host, so `nomac` works with no login and the key is in no script, env, repo or log), and prework installs `@nomac/cli`. No key on this server → no Secret, and Swift/Xcode Workers stay local, where they use NoMac per `docs/nomac.md`.
 
+**Skills in boxes.** At start every box (Session or Worker) gets the built-ins plus each registry skill that is enabled, `cloud: true`, reviewed at its current hash and not in `DENIED_SKILLS` (`skills/cloud-spec.ts`; quarantined or unreviewed skills never sync). Installed into `~/.claude/skills/<name>` and `~/.agents/skills/<name>` with a `.shephrd-pin` marker. Boxes start with a fresh home, so this happens at every start. NoMac installs nothing: it is an exec target and `nomac sync` carries the committed worktree.
+
 ## Skills
 
 Skills imported from skills.sh or GitHub into Shephrd's registry (`<dataDir>/skills/`), each Workspace's own project skills, and
