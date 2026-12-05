@@ -168,21 +168,39 @@ export async function focusAgent(paneId: string): Promise<void> {
   await request('agent.focus', { target: paneId });
 }
 
+/**
+ * The environment every pane Shephrd creates starts with: `SHEPHRD_PORT`, this server's own port. The agents in it
+ * reach Shephrd through the plugins (`shephrd-mcp.mjs`, the Claude Code hooks, the composio URL in `.mcp.json`), which
+ * read `SHEPHRD_PORT` and fall back to 4848. herdr starts a pane with its own server's environment, which has no
+ * `SHEPHRD_PORT`, so without this a Session spawned by a server on another port (a dev server beside the installed
+ * one) called :4848 and every tool answered 403 "not a known agent". herdr merges `env` into the pane's environment.
+ */
+export function paneEnv(): Record<string, string> {
+  return { SHEPHRD_PORT: String(config.port) };
+}
+
 /** `workspace.create`: a new herdr workspace rooted at `cwd` (one tab, one shell pane), not focused. */
 export async function createWorkspace(cwd: string, label: string | null): Promise<{ workspaceId: string }> {
-  const res = await request<{ workspace: { workspace_id: string } }>('workspace.create', { cwd, label, focus: false });
+  const res = await request<{ workspace: { workspace_id: string } }>('workspace.create', { cwd, label, focus: false, env: paneEnv() });
   return { workspaceId: res.workspace.workspace_id };
 }
 
 /** `tab.create`: a new tab in a workspace, holding one shell pane (its root pane). */
 export async function createTab(workspaceId: string, cwd: string | null, label: string | null): Promise<{ tabId: string; paneId: string }> {
-  const res = await request<{ tab: { tab_id: string }; root_pane: { pane_id: string } }>('tab.create', { workspace_id: workspaceId, cwd, label, focus: false });
+  const res = await request<{ tab: { tab_id: string }; root_pane: { pane_id: string } }>('tab.create', { workspace_id: workspaceId, cwd, label, focus: false, env: paneEnv() });
   return { tabId: res.tab.tab_id, paneId: res.root_pane.pane_id };
 }
 
 /** `tab.close`: closes the tab and every pane in it, agents included. */
 export async function closeTab(tabId: string): Promise<void> {
   await request('tab.close', { tab_id: tabId });
+}
+
+/** `pane.split`: a new shell pane beside `targetPaneId`, in `cwd`, with `paneEnv()`. */
+export async function splitPane(targetPaneId: string, cwd: string | null, direction: 'right' | 'down' = 'right'): Promise<string> {
+  const out = await request<{ pane: { pane_id: string } }>('pane.split', { target_pane_id: targetPaneId, direction, cwd, focus: false, env: paneEnv() });
+  if (!out.pane?.pane_id) throw new HerdrError('error', 'herdr did not return the new pane');
+  return out.pane.pane_id;
 }
 
 /** `pane.close`: closes one pane and ends the agent in it (a Worker, when its tab closes). */
@@ -483,6 +501,9 @@ export interface CreatedWorktree {
 /**
  * `worktree.create`: a git worktree on a new branch, opened as its own herdr workspace. `trust_repository` pre-trusts
  * it for the agent harness, so Claude Code starts without the folder-trust prompt.
+ *
+ * `worktree.create` takes no `env`, so the shell pane it opens has no `SHEPHRD_PORT` (`paneEnv`). It is swapped for a
+ * split that has one, in the same tab, and closed; the pane returned is the split, where the agent starts.
  */
 export async function createWorktree(opts: { workspaceId: string; branch: string; base: string; label: string }): Promise<CreatedWorktree> {
   const res = await request<{ workspace: { workspace_id: string }; worktree: { checkout_path: string; branch?: string | null } }>(
@@ -495,7 +516,11 @@ export async function createWorktree(opts: { workspaceId: string; branch: string
   for (let i = 0; i < 20; i++) {
     const snap = await getSnapshot();
     const pane = snap.panes.find((p) => p.workspace_id === workspaceId);
-    if (pane) return { workspaceId, path: res.worktree.checkout_path, branch: res.worktree.branch ?? opts.branch, paneId: pane.pane_id, tabId: pane.tab_id };
+    if (pane) {
+      const paneId = await splitPane(pane.pane_id, res.worktree.checkout_path);
+      await closePane(pane.pane_id);
+      return { workspaceId, path: res.worktree.checkout_path, branch: res.worktree.branch ?? opts.branch, paneId, tabId: pane.tab_id };
+    }
     await new Promise((r) => setTimeout(r, 250));
   }
   throw new HerdrError('timeout', `worktree workspace ${workspaceId} has no pane`);

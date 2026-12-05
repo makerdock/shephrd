@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { ChannelContent, Orchestrator } from '@shephrd/shared';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
-import { closePane, getSnapshot, promptAgent, readPane, request, sendKeys, sendText, stampPane, startupMenuShown } from '../herdr/client.ts';
+import { closePane, getSnapshot, promptAgent, readPane, request, sendKeys, sendText, splitPane, stampPane, startupMenuShown } from '../herdr/client.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { launchArgs, rolePreamble, trustWorktreeFolder, unattendedArgs, writePromptFile } from '../hierarchy/harness.ts';
 import { which } from '../pa/acpx.ts';
@@ -131,11 +131,7 @@ export async function waitForMigrationTarget(kind: string, deps: TargetReadiness
 function realDeps(fleet: Fleet): MigrationDeps {
   return {
     snapshot: getSnapshot, content: (id) => fleet.content(id), installed: (kind) => !!which(kind),
-    split: async (id, cwd) => {
-      const out = await request<{ pane: { pane_id: string } }>('pane.split', { target_pane_id: id, direction: 'right', cwd, focus: false });
-      if (!out.pane?.pane_id) throw new Error('herdr did not return the replacement pane');
-      return out.pane.pane_id;
-    },
+    split: (id, cwd) => splitPane(id, cwd),
     start: async (id, kind, cwd, workspaceId) => {
       trustWorktreeFolder(kind, cwd);
       // No task prompt until the source is closed: the two agents must never work on the checkout together.

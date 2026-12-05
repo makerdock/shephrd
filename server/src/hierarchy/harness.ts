@@ -132,8 +132,23 @@ const readText = (file: string) => {
   }
 };
 
-/** Where each harness's shephrd MCP entry lives, and whether it is there. Claude Code's comes with its plugin. */
-const CHECKS: Partial<Record<TabAgentKind, { file: () => string; has: (text: string) => boolean }>> = {
+/**
+ * Where each harness's shephrd MCP entry lives, whether it is there, and what to run when it isn't. Claude Code's
+ * comes with its plugin, so for it the check is the plugin's install record: a Claude Session spawned without the
+ * plugin had no `report_to_workspace` and nothing said so.
+ */
+const CHECKS: Partial<Record<TabAgentKind, { file: () => string; has: (text: string) => boolean; fix?: string }>> = {
+  claude: {
+    file: () => path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(home(), '.claude'), 'plugins', 'installed_plugins.json'),
+    has: (t) => {
+      try {
+        return Object.keys((JSON.parse(t) as { plugins?: Record<string, unknown> }).plugins ?? {}).some((k) => k.startsWith('shephrd@'));
+      } catch {
+        return false;
+      }
+    },
+    fix: 'run `claude plugin marketplace add <the shephrd repo>` then `claude plugin install shephrd@shephrd`',
+  },
   codex: {
     file: () => path.join(process.env.CODEX_HOME ?? path.join(home(), '.codex'), 'config.toml'),
     has: (t) => /^\s*\[mcp_servers\.(shephrd|"shephrd")\]/m.test(t),
@@ -166,7 +181,8 @@ export function setupWarning(kind: string): string | null {
   if (!check) return null;
   const text = readText(check.file());
   if (text && check.has(text)) return null;
-  return `${harnessName(kind)} has no shephrd MCP server in ${check.file()}, so this Session can't report back: run plugins/${kind}/install.sh in the shephrd repo.`;
+  const what = kind === 'claude' ? 'shephrd plugin' : 'shephrd MCP server';
+  return `${harnessName(kind)} has no ${what} in ${check.file()}, so this Session can't report back: ${check.fix ?? `run plugins/${kind}/install.sh in the shephrd repo`}.`;
 }
 
 /**
