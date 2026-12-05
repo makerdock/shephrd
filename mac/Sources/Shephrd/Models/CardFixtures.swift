@@ -148,7 +148,7 @@ enum CardFixtures {
             id: "sp_3d982b273a48", paneId: "w1:p2", kind: .unknown, question: nil, detail: nil, options: [],
             freeText: true, destructive: false, reason: nil,
             screen: "Waiting for the device to pair.\nType the 6-digit code shown on the TV:",
-            agent: "TV pairing · Kiln Apps", at: at)
+            agent: "TV pairing · Ember Apps", at: at)
         return AttentionItem(id: "blocked:w1:p2:\(sp.id)", workspaceId: "wA", kind: .blocked,
                              title: "TV pairing is stuck on its terminal",
                              summary: "It is waiting on something Shephrd can't read as a choice. Its screen is below; type a reply or open it.", at: at,

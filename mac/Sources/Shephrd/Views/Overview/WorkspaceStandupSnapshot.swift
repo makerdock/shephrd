@@ -4,7 +4,7 @@ import SwiftUI
 /// `--render-workspace-standup <dir>`: the Workspace tab's Standup quick action off screen with `ImageRenderer`, on the
 /// demo fixtures and the Overview's standup fixtures (`OverviewSnapshot.standups()`), then exits. No window, no server.
 /// A popover can't be rendered, so each image draws the Workspace header with the popover's content under its button.
-/// - `workspace-standup.png`: capacitr-app (needs you, three PRs) with its standup open.
+/// - `workspace-standup.png`: lumen-app (needs you, three PRs) with its standup open.
 /// - `workspace-standup-quiet.png`: levanto-sage, a facts-only standup with only Done and Next.
 /// - `workspace-standup-empty.png`: a Workspace with nothing to report.
 @MainActor

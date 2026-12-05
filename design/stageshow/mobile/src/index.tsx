@@ -16,8 +16,8 @@ const SCREENS: Record<Screen, () => JSX.Element> = {
   chat: () => <ChatScreen />,
   'chat-rich': ChatRichScreen,
   todo: TodoScreen,
-  // The bar scrolled to its end: YOLO (needs you), Kiln selected, "+" last
-  bar: () => <ChatScreen title="Kiln" selected="Kiln" offset={4} draft="Ship the release notes when CI is green" />,
+  // The bar scrolled to its end: Zephyr (needs you), Ember selected, "+" last
+  bar: () => <ChatScreen title="Ember" selected="Ember" offset={4} draft="Ship the release notes when CI is green" />,
   'add-sheet': AddSheetScreen,
 }
 

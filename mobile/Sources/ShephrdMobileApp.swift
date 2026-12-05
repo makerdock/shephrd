@@ -154,8 +154,8 @@ struct SlackFixtureScreen: View {
     /// `-slackFixture empty`: nothing to triage, between Needs you and the projects: the Slack section is left out.
     private var empty: Bool { ProcessInfo.processInfo.arguments.contains("empty") }
     private let projects = [
-        Workspace(id: "wA", name: "capacitr-app", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil),
-        Workspace(id: "wB", name: "capacitr-contracts", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil),
+        Workspace(id: "wA", name: "lumen-app", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil),
+        Workspace(id: "wB", name: "lumen-contracts", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil),
         Workspace(id: "wC", name: "simfleet", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil),
     ]
 

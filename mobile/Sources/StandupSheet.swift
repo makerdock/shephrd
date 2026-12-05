@@ -85,13 +85,13 @@ struct StandupButton: View {
 
 #if DEBUG
 /// `-standupFixture [full|quiet|empty|bar]`: a project page's header and bottom bar with its Standup sheet open, on
-/// `StandupFixtures` (no server), for screenshots. `full` (default) is capacitr-app, `quiet` the short facts-only
+/// `StandupFixtures` (no server), for screenshots. `full` (default) is lumen-app, `quiet` the short facts-only
 /// levanto-sage, `empty` a project with nothing to report; `bar` starts closed, so a long-press on a tile shows its menu.
 struct StandupFixtureScreen: View {
     @State private var open: StandupScope?
     @State private var selected = "wA"
 
-    private static let names = ["wA": "capacitr-app", "wB": "capacitr-contracts", "wC": "levanto-sage", "wE": "docs-site"]
+    private static let names = ["wA": "lumen-app", "wB": "lumen-contracts", "wC": "levanto-sage", "wE": "docs-site"]
 
     var body: some View {
         let tiles = ["wA", "wB", "wC"].map(Self.workspace)

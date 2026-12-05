@@ -151,7 +151,7 @@ function run(args: string[], opts: { stdin?: string; onLine?: (line: string) => 
     // Without the herdr pane identity (`headlessEnv`): these are the server's own Claude runs (Workspace profiles and
     // logo runs in each repo, the prompt parser, the PA). A server started inside a herdr pane passed `HERDR_PANE_ID`
     // on, and herdr's Claude hook then bound each run's headless session to that pane: the primary checkout's tab
-    // showed capacitr-app's profile run, its transcript was refused as headless, and the pane fell back to screen reads.
+    // showed lumen-app's profile run, its transcript was refused as headless, and the pane fell back to screen reads.
     const child = spawn('acpx', args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...acpxEnv(), ...opts.env } as NodeJS.ProcessEnv });
     let stderr = '';
     let buf = '';

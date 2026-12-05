@@ -169,7 +169,7 @@ final class CommandPaletteTests: XCTestCase {
         store.state?.workspaces = (0..<100).map { i in
             var ws = base
             ws.id = "w\(i)"
-            ws.name = "workspace-\(i)-\(["capacitr", "levanto", "simfleet", "shephrd"][i % 4])"
+            ws.name = "workspace-\(i)-\(["lumen", "levanto", "simfleet", "shephrd"][i % 4])"
             ws.root = "/tmp/ws\(i)"
             var o = template
             o.id = "w\(i):t1"

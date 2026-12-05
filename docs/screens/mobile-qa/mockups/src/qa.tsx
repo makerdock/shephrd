@@ -10,7 +10,7 @@ import './qa.css'
 // three-segment switch, and the Needs-you card in the Mac right panel's shape.
 
 type Tile = { name: string; color?: string; needs?: number }
-const TILES: Tile[] = [{ name: 'AgentVods', color: '#3550A8' }, { name: 'Sidequest', color: '#2A2550' }, { name: 'Moneta' }, { name: 'Shephrd', needs: 1 }]
+const TILES: Tile[] = [{ name: 'ReelBot', color: '#3550A8' }, { name: 'Sidetrack', color: '#2A2550' }, { name: 'Ledgerly' }, { name: 'Shephrd', needs: 1 }]
 
 /** The bottom bar at its natural height: the pinned Overview tile, a hairline, three project tiles to the width. */
 function Bar({ selected }: { selected: string }) {
@@ -70,7 +70,7 @@ function Header({ title, todo }: { title: string; todo: number }) {
 function ProjectScreen() {
   return (
     <div className="sm-app">
-      <Header title="Sidequest" todo={1} />
+      <Header title="Sidetrack" todo={1} />
       <div className="sm-scroll sm-scroll--chat">
         <div className="sm-thread">
           <div className="sm-agent">
@@ -95,7 +95,7 @@ function ProjectScreen() {
               <span className="sm-byline__time">12:41</span>
             </div>
             <p>
-              Yes. The latest main (<code>c0cf467</code>, the first TestFlight build) is on your iPhone 17, and Sidequest is
+              Yes. The latest main (<code>c0cf467</code>, the first TestFlight build) is on your iPhone 17, and Sidetrack is
               open on the phone.
             </p>
             <p className="qa-p">The tab is idle and waiting for your next instruction.</p>
@@ -103,7 +103,7 @@ function ProjectScreen() {
         </div>
       </div>
       <Composer />
-      <Bar selected="Sidequest" />
+      <Bar selected="Sidetrack" />
     </div>
   )
 }
@@ -133,12 +133,12 @@ function NeedsCard() {
 const STANDUPS: { name: string; doing: string; status: Status; ago: string; icon: string }[] = [
   { name: 'iPhone app QA', doing: 'Fixing the half-screen project bar.', status: 'working', ago: 'now', icon: 'Shephrd' },
   { name: 'Inline images in chat', doing: 'PR #27 is ready for review.', status: 'review', ago: '11 min', icon: 'Shephrd' },
-  { name: 'turborepo: Eve app', doing: 'Idle, waiting for your next instruction.', status: 'idle', ago: '5 min', icon: 'Sidequest' },
-  { name: 'Clip exporter', doing: 'Rendering the 9:16 preset in CI.', status: 'working', ago: '8 min', icon: 'AgentVods' },
-  { name: 'Weekly digest', doing: 'Merged #112; the digest ships Mondays.', status: 'done', ago: '22 min', icon: 'Moneta' },
+  { name: 'turborepo: Eve app', doing: 'Idle, waiting for your next instruction.', status: 'idle', ago: '5 min', icon: 'Sidetrack' },
+  { name: 'Clip exporter', doing: 'Rendering the 9:16 preset in CI.', status: 'working', ago: '8 min', icon: 'ReelBot' },
+  { name: 'Weekly digest', doing: 'Merged #112; the digest ships Mondays.', status: 'done', ago: '22 min', icon: 'Ledgerly' },
 ]
 
-const COLORS: Record<string, string | undefined> = { Shephrd: '#173F38', Sidequest: '#2A2550', AgentVods: '#3550A8' }
+const COLORS: Record<string, string | undefined> = { Shephrd: '#173F38', Sidetrack: '#2A2550', ReelBot: '#3550A8' }
 
 function OverviewScreen() {
   return (

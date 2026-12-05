@@ -13,10 +13,10 @@ import { WorkspaceAgent } from './agent.ts';
 import { config } from '../config.ts';
 import { getTracker, isHeadlessTranscript } from '../transcripts/claude.ts';
 
-// Regression for the shephrd tab (w13P:t1) that carried capacitr's (wH) PRs: the 2-hourly health check told the
+// Regression for the shephrd tab (w13P:t1) that carried lumen's (wH) PRs: the 2-hourly health check told the
 // shephrd Workspace agent to `merge_pr #2560`, a PR in another repo. No herdr, no gh, no model: everything is injected.
 
-const FOREIGN = 'https://github.com/Capacitr-Inc/capacitr-app/pull/2560';
+const FOREIGN = 'https://github.com/Lumen-Inc/lumen-app/pull/2560';
 const OWN = 'https://github.com/acme/shephrd/pull/12';
 const T0 = Date.parse('2026-11-23T12:00:00Z');
 
@@ -73,10 +73,10 @@ function leakySources(repos: Set<string>, prs: AttentionPr[]): FactSources {
 
 test('PRs are matched by owner/repo against the Workspace repo; an unknown repo owns no GitHub PR', () => {
   assert.equal(repoOfRemote('git@github.com:Acme/Shephrd.git'), 'acme/shephrd');
-  assert.equal(repoOfRemote('https://github.com/Capacitr-Inc/capacitr-app.git'), 'capacitr-inc/capacitr-app');
+  assert.equal(repoOfRemote('https://github.com/Lumen-Inc/lumen-app.git'), 'lumen-inc/lumen-app');
   assert.equal(repoOfRemote('ssh://git@github.com/acme/shephrd'), 'acme/shephrd');
   assert.equal(repoOfRemote('/Users/me/some/local/path'), null);
-  assert.equal(prRepo(FOREIGN), 'capacitr-inc/capacitr-app');
+  assert.equal(prRepo(FOREIGN), 'lumen-inc/lumen-app');
   const mine = new Set(['acme/shephrd']);
   assert.equal(prInScope(OWN, mine), true);
   assert.equal(prInScope(OWN.replace('acme', 'ACME'), mine), true);
@@ -147,7 +147,7 @@ test('context block and list_sessions for Workspace A leave out Workspace B\'s P
   setWorkspaceReposForTest(root, []); // no remote, like the shephrd repo
   const id = `w13P${randomUUID().slice(0, 6)}`;
   const o = tab(`${id}:t1`, id, {
-    plan: { title: 'Shephrd mac app', status: 'running', waves: [], pullRequests: [{ number: 2560, title: 'capacitr', url: FOREIGN }, { number: 2557, title: 'capacitr' }] } as unknown as Orchestrator['plan'],
+    plan: { title: 'Shephrd mac app', status: 'running', waves: [], pullRequests: [{ number: 2560, title: 'lumen', url: FOREIGN }, { number: 2557, title: 'lumen' }] } as unknown as Orchestrator['plan'],
   });
   const ws = { id, name: 'shephrd', root, orchestrators: [o] } as unknown as Workspace;
   const fleet = { state: { workspaces: [ws] } } as never;
@@ -160,9 +160,9 @@ test('context block and list_sessions for Workspace A leave out Workspace B\'s P
 // ---- merge_pr ----------------------------------------------------------------------------------
 
 test('merge_pr refuses a PR outside the Workspace repo, and any PR when the repo is unknown, before calling gh', async () => {
-  const capacitr = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-scope-'));
-  setWorkspaceReposForTest(capacitr, ['Capacitr-Inc/capacitr-app']);
-  const other = await mergePr('https://github.com/acme/shephrd/pull/12', capacitr);
+  const lumen = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-scope-'));
+  setWorkspaceReposForTest(lumen, ['Lumen-Inc/lumen-app']);
+  const other = await mergePr('https://github.com/acme/shephrd/pull/12', lumen);
   assert.equal(other.merged, false);
   assert.match(other.reason ?? '', /Refused: .* acme\/shephrd, not this Workspace's repo/);
 
@@ -170,7 +170,7 @@ test('merge_pr refuses a PR outside the Workspace repo, and any PR when the repo
   setWorkspaceReposForTest(shephrd, []);
   const foreign = await mergePr(FOREIGN, shephrd);
   assert.equal(foreign.merged, false);
-  assert.match(foreign.reason ?? '', /Refused: .*capacitr-inc\/capacitr-app.*unknown \(no GitHub remote\)/);
+  assert.match(foreign.reason ?? '', /Refused: .*lumen-inc\/lumen-app.*unknown \(no GitHub remote\)/);
 
   const noWs = await mergePr(FOREIGN);
   assert.equal(noWs.merged, false);
@@ -184,17 +184,17 @@ test('a pane is never given a headless (Agent SDK) transcript herdr bound to it'
   const prev = config.claudeProjectsDir;
   (config as { claudeProjectsDir: string }).claudeProjectsDir = dir;
   try {
-    const proj = path.join(dir, '-Users-me-capacitr-app');
+    const proj = path.join(dir, '-Users-me-lumen-app');
     fs.mkdirSync(proj);
     const sdk = randomUUID();
     const cli = randomUUID();
-    const line = (entrypoint: string) => `${JSON.stringify({ type: 'user', entrypoint, cwd: '/Users/me/capacitr-app', message: { role: 'user', content: 'hi' } })}\n`;
+    const line = (entrypoint: string) => `${JSON.stringify({ type: 'user', entrypoint, cwd: '/Users/me/lumen-app', message: { role: 'user', content: 'hi' } })}\n`;
     fs.writeFileSync(path.join(proj, `${sdk}.jsonl`), line('sdk-ts') + line('sdk-cli'));
     fs.writeFileSync(path.join(proj, `${cli}.jsonl`), line('cli'));
     assert.equal(isHeadlessTranscript(path.join(proj, `${sdk}.jsonl`)), true);
     assert.equal(isHeadlessTranscript(path.join(proj, `${cli}.jsonl`)), false);
     // The Workspace agent's own view still reads it; a pane (in another repo's cwd) does not.
-    assert.ok(getTracker(sdk, '/Users/me/capacitr-app'));
+    assert.ok(getTracker(sdk, '/Users/me/lumen-app'));
     assert.equal(getTracker(sdk, '/Users/me/shephrd', { pane: true }), null);
     assert.ok(getTracker(cli, '/Users/me/shephrd', { pane: true }));
   } finally {

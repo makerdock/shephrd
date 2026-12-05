@@ -62,7 +62,7 @@
 [01:49] PASS workspace · snooze_reminder — 2.0 s · {"id":"rm-a73e8b7a","title":"E2E reminder 2","task":"check e2e step 2","when":"4d","schedule":"once","timezone":"America/New_York","about":n…
 [01:49] PASS workspace · update_playbook — 2.0 s · {"changeId":"pbc_540bf9e4","op":"append-rule","scope":"global","section":"E2E","rule":"Cloud boxes report through the outbox","removed":[],"…
 [01:49] PASS workspace · start_project — 1.5 s · {"tabId":"wP:t11","paneId":"wP:p11"}
-[01:49] saved 2 card(s) and 2 artifact page(s) to /private/tmp/claude-502/-Users-utkarsh--shephrd-worktrees-shephrd-feat-cloud-sessions-full-shephrd-plugin-parit-a13a/ade1ce04-864c-4fed-8b07-cc82b92bb52c/scratchpad/e2e-run3
+[01:49] saved 2 card(s) and 2 artifact page(s) to /private/tmp/claude-501/-Users-example--shephrd-worktrees-shephrd-feat-cloud-sessions-full-shephrd-plugin-parit-a13a/ade1ce04-864c-4fed-8b07-cc82b92bb52c/scratchpad/e2e-run3
 [01:51] deleted box m_agrblxhrn5nzyk76ciuavap3wq
 [01:55] PASS cleanup · box deleted — no box labelled e2e-1126031829d6 remains
 [01:55] 57 of 57 checks passed in 01:55 (box m_agrblxhrn5nzyk76ciuavap3wq)

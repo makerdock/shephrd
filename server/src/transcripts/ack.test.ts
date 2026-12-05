@@ -9,7 +9,7 @@ import { type AckSources, deriveAcks, isOwnMessage, withAcks } from './ack.ts';
 
 // The bug: a message you sent while the Workspace agent was mid-turn was absorbed into that turn. Claude Code logs it
 // only as a `queued_command` attachment, so the chat never showed it, and the agent's tools-only handling of it
-// (`send_to_session`, no text) left nothing on screen. These lines mirror that transcript (2026-11-23, Capacitr).
+// (`send_to_session`, no text) left nothing on screen. These lines mirror that transcript (2026-11-23, Lumen).
 
 const line = (o: object) => JSON.stringify(o);
 const at = (s: number) => new Date(Date.UTC(2026, 10, 23, 21, 52, s)).toISOString();
