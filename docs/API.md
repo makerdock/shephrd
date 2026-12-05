@@ -1277,6 +1277,33 @@ another sampler).
 cores · disk X GB free`, followed by what to do (hold off spawning, how many are paused or queued, the warnings,
 including each orphan: `orphaned heavy work (…): <command> · running 22 h · <cwd> · 480 % CPU`).
 
+## Machines
+
+Every machine this server knows about, in one read-only list (`server/src/machines/`, types in
+`packages/shared/src/machines.ts`, Swift `mac/…/Models/Machines.swift`). Read on request; nothing is pushed over SSE.
+
+- `GET /machines` → `MachineList {serverId, serverName, generatedAt, machines, spend?, notes}`. Each `Machine` has
+  `id`, `kind` (`server` | `device` | `box` | `nomac`; `ssh` is reserved and never produced), `name`, `status`
+  (`ok` | `busy` | `overloaded` | `paused` | `needs-repair` | `unreachable`), a one-line `detail`, `sessions` (the
+  Orchestrator ids of the Sessions running there), `actions` (only ones with a route today: `revoke` on a device, which
+  is `POST /lan/devices/:id/revoke`), an optional `cost` (`{spentUsd?, perHourUsd?, capUsd?, estimated: true}`), and the
+  one block matching its kind:
+  - `server` (always first): `{herdrConnected, load {level, perCore, cores, manualPause}, disk {freeBytes, totalBytes}, memory}`
+    from the load guard. `unreachable` while herdr isn't connected; `paused` while Pause all is on; else the load level.
+  - `device`: a paired phone or full-scope Mac, `{scope, lastSeenAt, expiresAt}`. Revoked devices are left out; an
+    expired one is `needs-repair` (pair it again).
+  - `box`: one of Shephrd's Instabox boxes (`instabox ls --meta shephrd=1`), `{state, ownerSessionId, orphan, worker}`.
+    `orphan` is true when no live Session tab or cloud Worker pane uses it (the reaper deletes it once it pauses).
+  - `nomac`: `{running, creditUsd?}` from `nomac status --json` and the credit line of `nomac whoami` (nothing else it
+    prints is read). Absent when the `nomac` CLI isn't installed; `needs-repair` when it isn't signed in.
+- `spend`: `{instaboxAccountTodayUsd?, shephrdBoxesTodayUsd?, capUsd?}`, estimated, for the UTC day. The account total is
+  `instabox usage` (the whole account, as the cap is); Shephrd's boxes alone are absent until the provider reports per
+  box. Absent when Instabox is off and its CLI isn't installed.
+- Every source fails soft (10 s each): one that throws or times out leaves its machines out and adds a line to `notes`
+  (`"Instabox: not signed in"`), and the route still answers 200.
+
+Also on the phone's LAN allowlist (read-only).
+
 ## Cloud Sessions (`runner: 'cloud'`)
 
 One route of its own (`POST /agents/:paneId/reconnect`, below). A cloud Session is started by the Workspace agent's
@@ -1851,6 +1878,7 @@ and reports `tls: false`.
 | POST | `/api/slack-summary/items/:id/work` | The card's "Work on it" (long-press): a ledger request and a message to that Workspace's agent, as `/api/workspaces/:id/agent/messages` would. Nothing touches Slack. |
 | POST | `/api/slack-summary/items/:id/dismiss` | The card's Dismiss: hides an item for good. Nothing touches Slack. |
 | GET | `/api/server` | `ServerInfo`: which server this is (`id` stable across restarts and IP changes). Read-only. |
+| GET | `/api/machines` | `MachineList`: this server, paired devices, cloud boxes and NoMac ("Machines" above). Read-only; revoking a device stays on the Mac. |
 | GET/PUT | `/api/settings` | `HarnessSettings`: the primary harness — what a new agent starts on when the caller doesn't pick one ("The primary harness" above). PUT takes either field alone. Picking one changes what a later start launches; it starts nothing itself. |
 | GET/PUT | `/api/settings/phone` | `PhoneSettings`: the phone's Settings page ("Phone settings" above). Read: harness, model, Instabox switch and caps, with keys, tokens and Instabox Secrets only as set / not set. Write: those choices only, every value validated, unknown fields refused. No endpoint URL, token, Secret or Instabox sign-in: `/api/orchestrator/*` and `/api/instabox*` are not on the LAN. |
 | GET | `/api/composio` | Composio's connected apps (`ComposioStatus`), read-only: no key. |

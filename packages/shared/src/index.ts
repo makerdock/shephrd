@@ -27,6 +27,7 @@ export type * from './slack.ts';
 export type * from './system.ts';
 export type * from './migration.ts';
 export type * from './phone-settings.ts';
+export type * from './machines.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';
 import type { CapabilitiesEvent } from './capabilities.ts';

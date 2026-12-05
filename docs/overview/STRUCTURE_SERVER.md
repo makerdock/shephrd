@@ -270,6 +270,20 @@ wake from sleep with a fake monotonic clock (burst ignored, real signals and pan
 orphaned work from a stubbed `ps` of the 22 h incident: grouping, the pane-gone / launchd rules, the card with Stop, and
 Stop's SIGTERM to the group only, refused for a reused pid).
 
+## Machines (machines/)
+
+`GET /api/machines` → `MachineList` (docs/API.md "Machines"): this server, paired devices, Shephrd's cloud boxes and
+NoMac in one read-only list, read on request. On the phone's LAN allowlist.
+
+| File | What |
+|---|---|
+| `machines/assemble.ts` | Pure over `MachineDeps`: `assembleMachines(deps)` reads every source at once, each through `soft()` (a throw or a `timeoutMs` timeout, default 10 s, leaves that source's machines out and adds one line to `notes`). Server row first (load guard reading, herdr connected, local Sessions), then devices (revoked left out, expired → `needs-repair`, `revoke` action), boxes (`provider.list({shephrd: '1'})`, `gone` dropped; `orphan` = no live Session tab or Worker pane uses it), then NoMac. `spend` from `provider.spentToday()` and the daily cap, only while Instabox is on or listed. `relative(at, now)`. |
+| `machines/nomac.ts` | `NomacRunner` (injectable; `realNomac` runs `nomac` with an 8 s timeout), `parseCredit` (the `Mac credit:` line of `nomac whoami`, nothing else of it), `parseStatus` (`nomac status --json`), `nomacMachine(run)`: null when the CLI is missing (ENOENT), `needs-repair` when signed out. |
+| `machines/routes.ts` | `machinesRouter(fleet, deps?)` (mounted in `http/routes.ts`) and `liveMachineDeps(fleet)`: `serverIdentity()`, `fleet.state.herdrConnected`, `loadGuard.snapshot()`, `fleet.orchestrators()` with a `session`, `cloudWorkerPanes(fleet.snapshot)`, a read-only `LanDevices(db)` over the listener's table, `InstaboxProvider`, `readInstaboxPrefs` / `readCaps`. |
+
+Tests: `machines/machines.test.ts` (assembly with `FakeProvider` and a fake NoMac runner, the orphan flag, each source
+failing soft or hanging, Instabox off, NoMac missing / signed out / running elsewhere, the key id never passed on).
+
 ## Worktree sweep (worktrees/)
 
 Removes Session worktrees whose work is over, whatever left them behind (docs/API.md "Leftover worktrees"). It deletes

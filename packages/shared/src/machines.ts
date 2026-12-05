@@ -1,0 +1,107 @@
+/**
+ * The Machines page (`GET /api/machines`, server/src/machines/): every machine this server knows about, read-only, in one
+ * list. A machine is where Sessions run (this server, a cloud box, a NoMac Mac) or what reaches the server (a paired
+ * phone or Mac). Each source is read on request and fails soft: one that can't be read leaves its machines out and adds a
+ * line to `MachineList.notes`, never failing the route.
+ */
+
+/**
+ * - `server`: the Shephrd server answering (this Mac or a remote box). Always first, always present.
+ * - `device`: a paired phone (`phone` scope) or a Mac driving this server (`full` scope).
+ * - `box`: a cloud box Shephrd made on the Instabox account.
+ * - `nomac`: the NoMac cloud Mac the `nomac` CLI on this server can start; absent when the CLI isn't installed.
+ * - `ssh`: reserved for saved SSH machines; never produced today.
+ */
+export type MachineKind = 'server' | 'device' | 'box' | 'nomac' | 'ssh';
+
+/**
+ * One word for the row's dot:
+ * - `ok`: usable. `busy` / `overloaded`: the server's load level (system/ load guard).
+ * - `paused`: a paused or stopped box, or the server with Pause all on.
+ * - `needs-repair`: a device whose token expired (pair it again), or a CLI that isn't signed in.
+ * - `unreachable`: couldn't be read or reached (herdr not connected, a box in an unknown state, a CLI error).
+ */
+export type MachineStatus = 'ok' | 'busy' | 'overloaded' | 'paused' | 'needs-repair' | 'unreachable';
+
+/**
+ * What the client may do to this machine; only actions whose route exists are listed.
+ * - `revoke`: a device; `POST /api/lan/devices/:id/revoke` (Mac or full scope only, never the phone).
+ */
+export type MachineAction = 'revoke';
+
+/** Money, in USD. Always an estimate: Instabox reports spend per account per UTC day, not per box. */
+export interface MachineCost {
+  spentUsd?: number;
+  perHourUsd?: number;
+  capUsd?: number;
+  estimated: true;
+}
+
+export interface MachineServerInfo {
+  herdrConnected: boolean;
+  /** The load guard's level and its CPU / memory / disk reading (`SystemLoad`, abridged). */
+  load: { level: 'ok' | 'busy' | 'overloaded'; perCore: number; cores: number; manualPause: boolean };
+  disk: { freeBytes: number; totalBytes: number };
+  /** `normal`, `warn` or `critical` (macOS memory pressure); null when unread. */
+  memory: 'normal' | 'warn' | 'critical' | null;
+}
+
+export interface MachineDeviceInfo {
+  scope: 'phone' | 'full';
+  /** Epoch ms; null before its first request. */
+  lastSeenAt: number | null;
+  expiresAt: number;
+}
+
+export interface MachineBoxInfo {
+  /** The provider's state: `creating`, `running`, `paused`, `stopped`, `unknown`. */
+  state: string;
+  /** The Session (Orchestrator id) whose tab runs in this box; null for a Worker's box or an orphan. */
+  ownerSessionId: string | null;
+  /** No live Session or Worker owns it (its tab is gone). The 30-minute reaper deletes it once it pauses. */
+  orphan: boolean;
+  /** A cloud Worker's box (it belongs to a Session's Worker pane, not a Session tab). */
+  worker: boolean;
+}
+
+export interface MachineNomacInfo {
+  /** A NoMac Mac is running on the account (for this server's folder or another one). */
+  running: boolean;
+  /** Credit left on the account, from `nomac whoami`; absent when unread. */
+  creditUsd?: number;
+}
+
+export interface Machine {
+  /** Stable per machine: the server id, `device:<id>`, `box:<id>`, `nomac`. */
+  id: string;
+  kind: MachineKind;
+  name: string;
+  status: MachineStatus;
+  /** One plain line for the row: "load 0.4×/core · 120 GB free", "phone · seen 2 min ago", "orphan: no Session owns it". */
+  detail: string;
+  cost?: MachineCost;
+  /** Ids (Orchestrator ids) of the Sessions running there. */
+  sessions: string[];
+  actions: MachineAction[];
+  /** Exactly one of these, matching `kind`. */
+  server?: MachineServerInfo;
+  device?: MachineDeviceInfo;
+  box?: MachineBoxInfo;
+  nomac?: MachineNomacInfo;
+}
+
+/** `GET /api/machines`. */
+export interface MachineList {
+  serverId: string;
+  serverName: string;
+  generatedAt: number;
+  machines: Machine[];
+  /**
+   * Cloud spend today (UTC day), estimated. `instaboxAccountTodayUsd` is the whole Instabox account; the daily cap
+   * (`capUsd`, Settings → Instabox) applies to that total. `shephrdBoxesTodayUsd` is Shephrd's boxes alone, when the
+   * provider can split it out (Instabox can't today, so it is absent). Absent when Instabox isn't set up.
+   */
+  spend?: { instaboxAccountTodayUsd?: number; shephrdBoxesTodayUsd?: number; capUsd?: number };
+  /** One line per source that couldn't be read ("Instabox: not signed in"). Empty when every source answered. */
+  notes: string[];
+}

@@ -325,6 +325,15 @@ the SSE `load` event, added to `ShephrdEvent`), `LoadActionResult` (Pause all / 
 cards, scope `"system"`; an orphan card adds the action `stop`). Swift mirror: `mac/…/Models/SystemLoad.swift` (lenient decoding; compiled into
 `mobile/` too), `ServerEvent.load` and `AttentionKind.system` in `Wire.swift`. Tests: `mac/Tests/ShephrdTests/SystemLoadDecodingTests.swift`.
 
+## machines.ts
+
+The Machines page (docs/API.md "Machines", server `src/machines/`), re-exported from `index.ts`: `MachineKind` (`server` |
+`device` | `box` | `nomac` | `ssh`, the last reserved), `MachineStatus`, `MachineAction` (only actions with a route:
+`revoke`), `MachineCost` (always `estimated: true`), the per-kind blocks `MachineServerInfo`, `MachineDeviceInfo`,
+`MachineBoxInfo` (`orphan`, `ownerSessionId`, `worker`), `MachineNomacInfo`, `Machine` and `MachineList` (`GET
+/api/machines`: `machines`, `spend` for the whole Instabox account, `notes` for sources that couldn't be read). Swift mirror:
+`mac/…/Models/Machines.swift` (lenient decoding). Tests: `mac/Tests/ShephrdTests/MachinesDecodingTests.swift`.
+
 ## migration.ts
 
 Moving Workspaces between machines: `RepoIdentity`, `MigrationManifest` (format `shephrd-migration`, version 1: records per

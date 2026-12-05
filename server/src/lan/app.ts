@@ -212,6 +212,9 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // and Resume all type into every agent, so they stay on the Mac (loopback) only.
   route('GET', '/api/system/load'),
   route('GET', '/api/attention/system'),
+  // The Machines page (machines/), read-only: this server, paired devices, cloud boxes and NoMac. Revoking a device
+  // stays on the Mac (`/api/lan` management); nothing here starts, stops or deletes a machine.
+  route('GET', '/api/machines'),
   route('POST', '/api/ideas/:id/answer'),
   route('POST', '/api/ideas/:id/pipeline'),
   // Renaming (ideas/rename.ts): the display name only (IDEA.md's title, the tab labels); never a folder. A suggestion
