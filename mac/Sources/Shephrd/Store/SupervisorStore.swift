@@ -1,0 +1,55 @@
+import Foundation
+
+// The Supervisor: one headless agent per server, above the Workspace agents, whose chat is the Overview's Supervisor
+// subtab (docs/adr/0006-supervisor-agent.md). Its chat is an ordinary pane in `transcripts` under `agent:supervisor`
+// (`Supervisor.paneId`), and `AppStore.workspaceId(ofAgentPane:)` reads that as the pseudo-Workspace `Supervisor.id`, so
+// `ChatView`, `Composer`, `send`, uploads, interrupt and approvals are the Workspace agent's own code
+// (WorkspaceAgentStore.swift), routed to `/supervisor/...` by `APIClient.agentRoute`. What is its own is here: the
+// `GET /supervisor` read with its `state` and `settings`, and the SSE `supervisor` event.
+
+/// The Overview's subtabs. The Supervisor is the default.
+enum OverviewTab: String, CaseIterable, Identifiable, Sendable {
+    case supervisor, standup
+    var id: String { rawValue }
+    var title: String { self == .supervisor ? "Supervisor" : "Standup" }
+}
+
+extension APIClient {
+    /// `GET /supervisor`: the agent and one page of its chat, with its turn counters and settings.
+    func supervisor(limit: Int, before: String?) async throws -> SupervisorResponse {
+        try await send(SupervisorResponse.self, "GET", "supervisor", query: Self.pageQuery(limit: limit, before: before))
+    }
+}
+
+extension AppStore {
+    /// False when the chat couldn't be read (the server wasn't reachable, or it is older and has no Supervisor).
+    @discardableResult
+    func loadSupervisor() async -> Bool {
+        guard !demo else { return true }
+        do {
+            let r = try await api.supervisor(limit: Self.chatPageSize, before: nil)
+            recordSkipped(type: "GET /supervisor")
+            workspaceAgents[Supervisor.id] = r.agent
+            supervisorState = r.state
+            supervisorSettings = r.settings
+            if case .transcript(let sessionId, let messages)? = r.content {
+                applyNewestPage(messages, sessionId: sessionId, page: r.page, into: r.paneId)
+            }
+            return true
+        } catch {
+            report(error)
+            return false
+        }
+    }
+
+    /// The SSE `supervisor` event: the agent's status and its counters.
+    func applySupervisor(agent: WorkspaceAgentState, state: SupervisorState) {
+        workspaceAgents[Supervisor.id] = agent
+        supervisorState = state
+    }
+
+    func showOverviewTab(_ tab: OverviewTab) {
+        overviewTab = tab
+        if tab == .supervisor { Task { await loadSupervisor() } } else { Task { await loadStandups() } }
+    }
+}

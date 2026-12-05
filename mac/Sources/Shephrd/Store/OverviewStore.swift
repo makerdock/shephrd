@@ -23,6 +23,7 @@ extension AppStore {
         showOverview = true
         voice = nil
         Task { await loadStandups() }
+        Task { await loadSupervisor() }
     }
 
     /// Re-reads every Workspace's standup. Workspaces with nothing to report come back without one and are cleared.
