@@ -49,6 +49,10 @@ struct RootView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-agentToolsFixture") {
             // `-agentToolsFixture [list|policy]`: the Agent tools list or Workspace toggles on fixtures, phone scope (AgentTools.swift).
             AgentToolsFixtureScreen()
+        } else if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-settingsFixture") {
+            // `-settingsFixture [claude|eve|signed-out]`: the Settings page on made-up settings, no server (PhoneSettingsView.swift).
+            let args = ProcessInfo.processInfo.arguments
+            NavigationStack { PhoneSettingsView(fixture: PhoneSettingsFixtures.settings(i + 1 < args.count ? args[i + 1] : "claude")) }
         } else {
             home
         }

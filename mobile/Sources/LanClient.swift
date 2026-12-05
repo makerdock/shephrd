@@ -87,6 +87,15 @@ final class LanClient: @unchecked Sendable {
         try await send(HarnessSettings.self, "PUT", "api/settings", body: body)
     }
 
+    /// `GET /api/settings/phone`: the Settings page (harness, model, Instabox), secret-free. Allowlisted.
+    func phoneSettings() async throws -> PhoneSettings { try await send(PhoneSettings.self, "GET", "api/settings/phone") }
+
+    /// `PUT /api/settings/phone`: only the fields set; the server validates every value and answers the new settings.
+    /// Turning Instabox on reads its CLI, so it gets the longer timeout.
+    func setPhoneSettings(_ update: PhoneSettingsUpdate) async throws -> PhoneSettings {
+        try await send(PhoneSettings.self, "PUT", "api/settings/phone", body: update, timeout: 60)
+    }
+
     /// Cancels every request in flight, the event stream included, and retires the sessions: switching servers or
     /// unpairing leaves nothing of the old connection running. The client can't be used afterwards.
     func invalidate() {

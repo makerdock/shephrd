@@ -11,8 +11,10 @@ import { withAcks } from '../transcripts/ack.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { OrchestratorModelError, orchestratorModelStatus, parseOrchestratorModel, updateOrchestratorModel } from './model.ts';
-import { orchestratorHarnessStatus, parseOrchestratorHarness, updateOrchestratorHarness } from './orchestrator-harness.ts';
-import { onHarnessSettingsChange, readHarnessSettings, writeHarnessSettings } from '../settings.ts';
+import { applyOrchestratorHarness, orchestratorHarnessStatus, parseOrchestratorHarness, updateOrchestratorHarness } from './orchestrator-harness.ts';
+import { phoneSettingsRouter } from '../phone-settings.ts';
+import { instabox } from '../cloud/service.ts';
+import { onHarnessSettingsChange } from '../settings.ts';
 import { MigrationQueue } from './migration-queue.ts';
 import { migrationHarness, migrationsFor } from './migration.ts';
 import { setAgentApprover } from '../composio/routes.ts';
@@ -75,6 +77,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     for (const a of agents.all()) a.reconfigure();
     if (migrationHarness(next.orchestrator)) migrations.applyPrimary(next.orchestrator);
   });
+  // The iPhone's Settings page (phone-settings.ts): a narrow, secret-free view of the harness, model and Instabox settings.
+  r.use(phoneSettingsRouter({ instabox, reconfigure: () => { for (const a of agents.all()) a.reconfigure(); } }));
   r.get('/session-migrations', (_req, res) => res.json(migrations.list()));
   r.get('/sessions/:id/migrations', (req, res) => res.json(migrationsFor(String(req.params.id))));
   r.post('/sessions/:id/migrate', (req, res) => {
@@ -130,11 +134,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const patch = parseOrchestratorHarness(req.body);
     if (!patch) return void res.status(400).json({ error: 'expected {driver?: "sdk"|"acpx"|"eve"|null, harness?: "claude"|"codex"|"devin"|"eve"|null, model?: string|null}' });
     try {
-      const status = updateOrchestratorHarness(patch);
       // eve is an orchestrator-only driver: it never becomes the primary harness new Sessions start on.
-      if ((patch.driver !== undefined || patch.harness !== undefined) && status.harness !== 'eve') {
-        writeHarnessSettings({ ...readHarnessSettings(), orchestrator: status.harness }, 'orchestrator');
-      }
+      const status = applyOrchestratorHarness(patch);
       if (patch.driver !== undefined || patch.harness !== undefined || patch.model !== undefined) for (const a of agents.all()) a.reconfigure();
       res.json(status);
     } catch (err) {
