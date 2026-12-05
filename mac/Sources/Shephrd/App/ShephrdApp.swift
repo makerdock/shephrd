@@ -257,7 +257,7 @@ struct ShephrdCommands: Commands {
                 .shortcut(.nextSidebarTab)
                 .disabled(store?.adjacentSidebarTab(1) == nil)
             Button("Machines") { store?.openMachines() }
-                .keyboardShortcut("m", modifiers: [.command, .shift])
+                .shortcut(.machines)
                 .disabled(store == nil)
             Divider()
             Button("Jump to Workspace or Project…") { store?.showPalette.toggle() }
