@@ -42,4 +42,7 @@ test('nomac status: a running Mac is active; stopped or none is not', () => {
   assert.equal(parseNomacStatus('No Mac in this folder').active, false);
   assert.equal(parseNomacStatus('mac_abc stopped').active, false);
   assert.equal(parseNomacStatus('').active, false);
+  // Real CLI output (nomac 2026-12): Macs are `ses_…`, and another folder's Mac is not this folder's.
+  assert.deepEqual(parseNomacStatus('ses_87e94479edc64906ae1d8fd64ee3c4cc: ready'), { active: true, machine: 'ses_87e94479edc64906ae1d8fd64ee3c4cc' });
+  assert.equal(parseNomacStatus("No Mac in this folder, but your account's Mac ses_f86f780d is ready: run nomac in the project folder that started it").active, false);
 });

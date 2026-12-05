@@ -95,7 +95,7 @@ export const nomacSignedIn = (env: NodeJS.ProcessEnv = process.env, home = os.ho
 export function parseNomacStatus(out: string): { active: boolean; machine: string | null } {
   if (!out.trim() || /No Mac in this folder|stopped|not running/i.test(out)) return { active: false, machine: null };
   if (!/\brunning\b|\bready\b|\bactive\b/i.test(out)) return { active: false, machine: null };
-  return { active: true, machine: /\b(mac_[\w-]+|nm_[\w-]+)\b/.exec(out)?.[1] ?? null };
+  return { active: true, machine: /\b((?:ses|mac|nm)_[\w-]+)\b/.exec(out)?.[1] ?? null };
 }
 
 /**
