@@ -9,14 +9,48 @@ final class ShortcutCatalogTests: XCTestCase {
         }
     }
 
+    /// Two actions that can be on the same platform never share keys, except the pairs that live in different views.
     func testNoTwoActionsShareKeys() {
-        // Search (⌘F) and Find in Page are the same keys in different views, so they are the one allowed pair.
-        let allowed: Set<Set<ShortcutAction>> = [[.search, .find]]
         for (i, a) in ShortcutCatalog.all.enumerated() {
-            for b in ShortcutCatalog.all[(i + 1)...] where a.key == b.key && a.modifiers == b.modifiers {
-                XCTAssertTrue(allowed.contains([a.action, b.action]), "\(a.action) and \(b.action) share \(a.label)")
+            for b in ShortcutCatalog.all[(i + 1)...]
+            where a.key == b.key && a.modifiers == b.modifiers && a.platform.includes(b.platform) {
+                XCTAssertTrue(ShortcutCatalog.sharedKeys.contains([a.action, b.action]), "\(a.action) and \(b.action) share \(a.label)")
             }
         }
+    }
+
+    /// The Mac's menu reads every key from the catalog: no `.keyboardShortcut(` literal left in `ShephrdCommands`.
+    func testMacMenuHasNoLiteralKeys() throws {
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/Shephrd/App/ShephrdApp.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        let start = try XCTUnwrap(text.range(of: "struct ShephrdCommands"))
+        let end = text.range(of: "struct SettingsView", range: start.upperBound..<text.endIndex)?.lowerBound ?? text.endIndex
+        let commands = text[start.lowerBound..<end]
+        XCTAssertFalse(commands.contains(".keyboardShortcut("), "ShephrdCommands binds a key outside ShortcutCatalog")
+        XCTAssertTrue(commands.contains(".shortcut(.jumpTo)"))
+    }
+
+    /// Nothing the phone binds is one of the keys iOS keeps for itself.
+    func testPhoneAvoidsSystemKeys() {
+        let system: [(KeyEquivalent, EventModifiers)] = [("h", .command), (" ", .command), ("\t", .command),
+                                                        ("3", [.command, .shift]), ("4", [.command, .shift]),
+                                                        ("h", [.command, .shift]), ("d", [.command, .option])]
+        for s in ShortcutCatalog.on(.phone) {
+            XCTAssertFalse(system.contains { $0.0 == s.key && $0.1 == s.modifiers }, "\(s.action) uses a system key \(s.label)")
+        }
+    }
+
+    func testPlatforms() {
+        let phone = Set(ShortcutCatalog.on(.phone).map(\.action))
+        let mac = Set(ShortcutCatalog.on(.mac).map(\.action))
+        XCTAssertTrue(phone.contains(.jumpTo) && mac.contains(.jumpTo))
+        // Off the phone's LAN allowlist, so never bound there.
+        XCTAssertFalse(phone.contains(.closeTab))
+        XCTAssertFalse(phone.contains(.playbook))
+        XCTAssertFalse(phone.contains(.bookTime))
+        XCTAssertFalse(mac.contains(.find))
     }
 
     func testReturnRule() {
@@ -24,10 +58,23 @@ final class ShortcutCatalogTests: XCTestCase {
         XCTAssertTrue(ShortcutCatalog.returnSends(.command))
         XCTAssertFalse(ShortcutCatalog.returnSends(.shift))
         XCTAssertFalse(ShortcutCatalog.returnSends(.option))
+        XCTAssertEqual(Composer.returnAction(.shift), .newline)
+    }
+
+    func testAdjacent() {
+        let pages = ["overview", "a", "b"]
+        XCTAssertEqual(ShortcutCatalog.adjacent(pages, from: "a", by: 1), "b")
+        XCTAssertEqual(ShortcutCatalog.adjacent(pages, from: "a", by: -1), "overview")
+        XCTAssertNil(ShortcutCatalog.adjacent(pages, from: "b", by: 1))
+        XCTAssertNil(ShortcutCatalog.adjacent(pages, from: "overview", by: -1))
+        XCTAssertEqual(ShortcutCatalog.adjacent(pages, from: "gone", by: 1), "a")
+        XCTAssertNil(ShortcutCatalog.adjacent([String](), from: nil, by: 1))
     }
 
     func testLabels() {
         XCTAssertEqual(ShortcutCatalog.for(.nextWorkspaceTyping).label, "⌥⌘↓")
         XCTAssertEqual(ShortcutCatalog.for(.jumpTo).label, "⌘K")
+        XCTAssertEqual(ShortcutCatalog.for(.bookTime).label, "⇧⌘B")
+        XCTAssertEqual(ShortcutCatalog.for(.dismiss).label, "esc")
     }
 }

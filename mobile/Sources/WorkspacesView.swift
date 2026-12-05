@@ -1,11 +1,18 @@
 import SwiftUI
 
 /// "All projects" (⋯ menu): every Workspace as a list, busiest first, with its Workspace agent and how many Sessions are
-/// moving or need you. Tapping one switches the pager to it (`ProjectsHome`); a long-press offers its Standup.
+/// moving or need you. Tapping one switches the pager to it (`ProjectsHome`); a long-press offers its Standup. The search
+/// field filters by name with the Mac palette's fuzzy match (`PaletteSearch`); ⌘F on the home opens the list searching.
 struct WorkspacesView: View {
     @Environment(MobileStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    /// Open with the search field focused (⌘F).
+    var startSearching = false
+    /// Typed into the search field on open (`-homeFixture search <query>`).
+    var initialQuery = ""
     let onSelect: (String) -> Void
+    @State private var query = ""
+    @State private var searching = false
     @State private var composio: ComposioStatus?
     /// A row's long-press "Standup": that project's Standup sheet, over this list.
     @State private var standup: StandupScope?
@@ -15,7 +22,11 @@ struct WorkspacesView: View {
             if let error = store.error {
                 Section { Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Palette.warning).font(.footnote) }
             }
-            ForEach(sorted) { ws in
+            let shown = filtered
+            if shown.isEmpty, !query.isEmpty {
+                Text("No project matches “\(query)”").foregroundStyle(Theme.text3).listRowBackground(Theme.surface1)
+            }
+            ForEach(shown) { ws in
                 Button { onSelect(ws.id) } label: {
                     HStack(spacing: 12) {
                         ProjectIcon(name: ws.displayName, imageURL: ws.logoURL, ground: ws.logo?.ground, size: 34)
@@ -28,14 +39,22 @@ struct WorkspacesView: View {
                     Button("Standup", systemImage: "text.badge.checkmark") { standup = StandupScope(workspaceId: ws.id) }
                 }
             }
-            ConnectedAppsSection(status: composio) { await loadComposio() }
-            Section {
-                NavigationLink { PhoneSettingsView(closable: false) } label: { Label("Settings", systemImage: "gearshape") }
-                    .foregroundStyle(Theme.text)
-            } footer: {
-                Text("Which harness and model agents run on, and Instabox.")
+            if query.isEmpty {
+                ConnectedAppsSection(status: composio) { await loadComposio() }
+                Section {
+                    NavigationLink { PhoneSettingsView(closable: false) } label: { Label("Settings", systemImage: "gearshape") }
+                        .foregroundStyle(Theme.text)
+                } footer: {
+                    Text("Which harness and model agents run on, and Instabox.")
+                }
+                .listRowBackground(Theme.surface1)
             }
-            .listRowBackground(Theme.surface1)
+        }
+        .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search projects")
+        .onSubmit(of: .search) { if let first = filtered.first { onSelect(first.id) } }
+        .onAppear {
+            if startSearching { searching = true }
+            if !initialQuery.isEmpty { query = initialQuery }
         }
         .scrollContentBackground(.hidden)
         .background(Theme.sheet)
@@ -61,6 +80,15 @@ struct WorkspacesView: View {
     private func loadComposio() async {
         guard let client = store.client else { return }
         composio = try? await client.composio()
+    }
+
+    /// `sorted`, or with a query the ones whose name matches, best match first.
+    private var filtered: [Workspace] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return sorted }
+        return sorted.compactMap { ws in PaletteSearch.score(q, in: ws.displayName).map { (ws, $0) } }
+            .enumerated().sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }
+            .map(\.element.0)
     }
 
     /// Busy Workspaces first, then by name.

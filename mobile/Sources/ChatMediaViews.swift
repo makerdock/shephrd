@@ -284,6 +284,16 @@ struct ChatMediaViewer: View {
             .tabViewStyle(.page(indexDisplayMode: items.count > 1 ? .automatic : .never))
             .ignoresSafeArea()
         }
+        // A hardware keyboard: ← / → the previous / next image (esc closes, `FullScreenViewer`).
+        .keyCommands {
+            Button("Previous Image") { step(-1) }.shortcut(.previousItem, enabled: index > 0)
+            Button("Next Image") { step(1) }.shortcut(.nextItem, enabled: index < items.count - 1)
+        }
+    }
+
+    private func step(_ delta: Int) {
+        let ids = items.map(\.src)
+        if let next = ShortcutCatalog.adjacent(ids, from: selection, by: delta) { withAnimation(.snappy) { selection = next } }
     }
 }
 

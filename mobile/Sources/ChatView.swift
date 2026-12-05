@@ -17,6 +17,8 @@ struct ChatView: View {
     var footer: AnyView? = nil
     @State private var draft = ""
     @FocusState private var focused: Bool
+    /// A hardware ⇧Return / ⌥Return just typed a newline: not a send (see the composer's `onKeyPress`).
+    @State private var keyNewline = false
     /// Why the last send failed; its words are back in the field, and the composer shows this with Retry.
     @State private var sendFailure: String?
     /// The row the scroll position is kept on, so an older page loading above doesn't move what you're reading.
@@ -246,6 +248,8 @@ struct ChatView: View {
             .onChange(of: retap) {
                 if !atBottom { jumpToBottom(proxy, last: entries.last?.id) }
             }
+            // Gone with text still in it: not "typing" any more for the home's ⌘-arrows.
+            .onDisappear { store.setComposer(key, workspaceId: workspaceId, hasText: false) }
             .task(id: key) {
                 bottom.follow()
                 await store.loadChat(chat)
@@ -380,8 +384,13 @@ struct ChatView: View {
                         .submitLabel(.send)
                         .padding(.vertical, 11)
                         // A hardware keyboard: Return sends, ⇧Return / ⌥Return type a newline (`ShortcutCatalog`).
+                        // The newline is the field's own; `keyNewline` keeps the software-Return rule below from
+                        // reading it as a send.
                         .onKeyPress(.return, phases: .down) { press in
-                            guard ShortcutCatalog.returnSends(press.modifiers) else { return .ignored }
+                            guard ShortcutCatalog.returnSends(press.modifiers) else {
+                                keyNewline = true
+                                return .ignored
+                            }
                             if !blocked { submit() }
                             return .handled
                         }
@@ -389,7 +398,10 @@ struct ChatView: View {
                         // sitting in the field with the keyboard up. Return at the end of the text sends, as on the
                         // Mac (`ComposerSend.returnSends`); a newline typed mid-text or pasted stays.
                         .onChange(of: draft) { old, new in
-                            if ComposerSend.returnSends(old: old, new: new) {
+                            store.setComposer(key, workspaceId: workspaceId, hasText: !new.isEmpty)
+                            if keyNewline {
+                                keyNewline = false
+                            } else if ComposerSend.returnSends(old: old, new: new) {
                                 draft = old
                                 if !blocked { submit() }
                             } else {
@@ -404,7 +416,9 @@ struct ChatView: View {
                             .background(blocked ? Theme.surface3 : Theme.accent, in: Circle())
                     }
                     .disabled(blocked)
-                    .shortcut(.send)
+                    // ⌘Return, only from the composer being typed in (a pushed Session's chat sits over its
+                    // project's, and both are built).
+                    .shortcut(.send, enabled: focused)
                     .accessibilityLabel("Send")
                     .accessibilityHint(!empty && !tray.ready ? "Waits for the images to upload" : "")
                     .padding(.bottom, 4)

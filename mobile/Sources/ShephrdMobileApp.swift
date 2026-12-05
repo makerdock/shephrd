@@ -1,3 +1,4 @@
+import CoreSpotlight
 import SwiftUI
 
 @main
@@ -17,6 +18,11 @@ struct ShephrdMobileApp: App {
                 .task(id: store.connection?.deviceId) { if store.connection != nil { await Push.start() } }
                 // Siri's "Call Shephrd about ‹Workspace›" learns the Workspace names (CallIntents.swift).
                 .onChange(of: store.workspaces.map(\.id)) { ShephrdShortcuts.updateAppShortcutParameters() }
+                // Spotlight finds the Workspaces by name, and a tapped result opens one (OpenIntents.swift).
+                .onChange(of: store.workspaces.map(\.displayName), initial: true) {
+                    if store.state != nil { WorkspaceSpotlight.index(store.workspaces) }
+                }
+                .onContinueUserActivity(CSSearchableItemActionType) { WorkspaceSpotlight.open($0, store: store) }
         }
     }
 }
