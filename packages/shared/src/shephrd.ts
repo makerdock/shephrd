@@ -3,6 +3,7 @@
 // Type-only, like the rest of this package.
 
 import type { SupervisorEvent } from './supervisor.ts';
+import type { ProdWatchEvent } from './prodwatch.ts';
 import type { AgentStatus, ChatMessage } from './index.ts';
 import type { Artifact } from './artifacts.ts';
 import type { OrchestratorHarness } from './orchestrator-harness.ts';
@@ -204,6 +205,8 @@ export type ShephrdEvent =
   | { type: 'workspace-agent'; agent: WorkspaceAgentState }
   /** The Supervisor's status or state changed (supervisor.ts); its chat is on `messages` for pane `agent:supervisor`. */
   | SupervisorEvent
+  /** Prod watch's sources or anomalies changed (prodwatch.ts). */
+  | ProdWatchEvent
   /**
    * `items` is the visible list (badges and pushes count it). `snoozed` is the Workspace's snoozed cards, each with
    * `snooze` set, for the "Snoozed (n)" row; absent from older servers. `quiet` names cards that came back because you

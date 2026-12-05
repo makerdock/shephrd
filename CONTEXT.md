@@ -79,6 +79,24 @@ A Needs-you card's failed action (a merge that conflicts, failing checks, a PR i
 Session it came from, once, before it reaches you. The card waits under "Agents fixing" and comes back when GitHub shows
 it fixed, or with what was tried and the one thing only you can do.
 
+**Data source**:
+A production signal a Workspace's code reports to (Sentry, Vercel, PostHog, Shephrd's own journal, …), found by the
+detector in the repo and then connected (Composio, a key, or local) or declined ("Not this one", per Workspace and kind).
+Never holds a secret (docs/adr/0007-prod-watch.md).
+_Avoid_: integration, monitor
+
+**Anomaly**:
+Something a **Data source** shows going wrong in production: a new error group, an error-rate spike, a crash-free drop, a
+latency regression, a failed deploy or a volume drop. Deduped by fingerprint; it moves open → researching → triaged →
+fix-ready or issue-opened, and the user decides on the card. Nothing it triggers ever merges or deploys by itself.
+_Avoid_: incident, alert
+
+**Prod watch**:
+The server-owned scanner over a Workspace's **Data sources** that raises **Anomalies**, with its own switch (Off /
+Detect-only / On, default Detect-only), separate from the **Supervisor**'s. The Workspace agent runs the follow-up
+(research Session, fix Session or issue) from a `[prodwatch]` brief.
+_Avoid_: monitoring, observability
+
 **Feedback**:
 A problem a Session or Worker flags to the Workspace agent with `submit_feedback` — stuck in a loop, repeated failures,
 or something weird in the tooling, environment or setup that doesn't work as it expects. Stored (`feedback_reports`),
