@@ -50,9 +50,16 @@ final class ChatSubmitScrollTests: XCTestCase {
 
     private func allSubviews(_ v: NSView) -> [NSView] { v.subviews + v.subviews.flatMap(allSubviews) }
 
-    func testSubmittingKeepsTheChatAtItsNewestMessage() throws {
+    func testSubmittingKeepsTheChatAtItsNewestMessage() throws { try submitKeepsEnd(count: 90) }
+
+    /// Past the chat's render window (`ChatWindow`): only the newest messages are rows, and the end is still pinned.
+    func testSubmittingInAThreadLongerThanTheRenderWindowKeepsTheEnd() throws { try submitKeepsEnd(count: 400) }
+
+    func testSubmittingJustPastTheRenderWindowKeepsTheEnd() throws { try submitKeepsEnd(count: ChatWindow.initialSize + 10) }
+
+    private func submitKeepsEnd(count: Int) throws {
         let store = AppStore(demo: true)
-        store.merge(transcript("submit-chat", count: 90), into: "submit-chat")
+        store.merge(transcript("submit-chat", count: count), into: "submit-chat")
         struct Host: View {
             var body: some View { ChatView(paneId: "submit-chat", orchestrator: nil, placeholder: "Ask", hint: "") }
         }

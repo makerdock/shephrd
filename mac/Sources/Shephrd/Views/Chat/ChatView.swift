@@ -265,8 +265,18 @@ private struct ChatTranscriptRows: View, Equatable {
     /// `ChatItem.build(messages)` walks the whole thread; the body also runs for what it reads of the store (a status, a
     /// prompt, a patch of the fleet state) with the messages unchanged, so the last build is kept per thread.
     @State private var builtItems = ChatItemsCache()
+    /// Only the newest messages are rows (`ChatWindow`); scrolling to the top grows it, a jump to an older one widens it.
+    @State private var window = ChatWindow()
 
-    private var items: [ChatItem] { builtItems.items(for: messages) }
+    private var items: [ChatItem] { builtItems.items(for: window.slice(messages)) }
+
+    /// The row a "Show in chat" focus lands on, widening the window first when the message is above it.
+    private func revealFocus(_ focus: ChatFocus) -> String? {
+        var w = window
+        if let i = ChatWindow.index(of: focus, in: messages), i < messages.count - w.size { w.reveal(index: i, of: messages.count) }
+        window = w
+        return ChatItem.scrollTarget(builtItems.items(for: w.slice(messages)), messages: messages, focus: focus)
+    }
 
     nonisolated static func == (a: ChatTranscriptRows, b: ChatTranscriptRows) -> Bool {
         a.messages == b.messages && a.paneId == b.paneId && a.orchestrator == b.orchestrator && a.trailingCards == b.trailingCards
@@ -305,7 +315,13 @@ private struct ChatTranscriptRows: View, Equatable {
                 // Lazy, rows straight in the stack (no wrapper view around them): only the rows on screen are built
                 // and laid out. The Workspace agent's thread runs to hundreds of reports, tool cards and UI blocks.
                 LazyVStack(alignment: .leading, spacing: style.rowSpacing) {
-                    if store.hasOlder(paneId) {
+                    if window.hiddenCount(of: messages.count) > 0 {
+                        EarlierInWindowRow(hidden: window.hiddenCount(of: messages.count)) {
+                            // Only once you've scrolled up: the row can be built while the chat is still landing on
+                            // its end, and a page loading then would move the end it is landing on.
+                            if !bottom.following { window.loadEarlier() }
+                        }
+                    } else if store.hasOlder(paneId) {
                         OlderMessagesRow(paneId: paneId)
                     }
                     if messages.isEmpty, let ws = agentWorkspaceId {
@@ -398,17 +414,31 @@ private struct ChatTranscriptRows: View, Equatable {
             .onChange(of: approval?.id) { if bottom.following { jumpToBottom(proxy, last: items.last?.id) } }
             // A chat card's "Show in chat": scroll to its message (ChatCardViews.swift).
             .onChange(of: store.chatFocus[paneId]) { _, focus in
-                guard let focus, let id = ChatItem.scrollTarget(items, messages: messages, focus: focus) else { return }
+                guard let focus, let id = revealFocus(focus) else { return }
                 bottom.stopFollowing()
-                withAnimation { proxy.scrollTo(id, anchor: .center) }
+                DispatchQueue.main.async { withAnimation { proxy.scrollTo(id, anchor: .center) } }
             }
             .onAppear {
                 // Opened by "Show in chat": land on the message, not the bottom.
-                guard let focus = store.chatFocus[paneId], let id = ChatItem.scrollTarget(items, messages: messages, focus: focus) else { return }
+                guard let focus = store.chatFocus[paneId], let id = revealFocus(focus) else { return }
                 bottom.stopFollowing()
                 DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
             }
         }
+    }
+}
+
+/// The top of a windowed chat (`ChatWindow`): messages already loaded but not rendered. Reaching it renders a page more.
+struct EarlierInWindowRow: View {
+    var hidden: Int
+    var load: () -> Void
+
+    var body: some View {
+        Text("\(hidden) earlier messages")
+            .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .onAppear(perform: load)
     }
 }
 
