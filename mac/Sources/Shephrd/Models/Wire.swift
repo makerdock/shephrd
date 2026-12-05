@@ -1369,6 +1369,8 @@ struct ClosedSession: Codable, Hashable, Identifiable, Sendable {
     var agentKind: String
     var agentSessionId: String?
     var cwd: String
+    /// `cloud`: it ran in its own box, so `cwd` is only the mirror tab's folder (the Workspace root).
+    var runner: String?
     var branch: String?
     var isWorktree: Bool
     /// The worktree stayed on disk (it had unsaved work).

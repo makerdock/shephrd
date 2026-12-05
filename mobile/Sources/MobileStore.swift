@@ -478,6 +478,12 @@ final class MobileStore {
         systemLoad = l
     }
 
+    /// Cancel a queued local launch, or move it to the cloud (`action`: `cancel` / `move-to-cloud`).
+    func slotQueueAction(_ action: String, _ item: SlotQueueItem) async {
+        guard let client else { return }
+        if let r = try? await client.slotAction(action, id: item.id), isCurrent(client) { systemLoad?.slots = r.slots }
+    }
+
     func loadIdeaCards() async {
         guard let client else { return }
         // An older server has no idea cards (404): leave the scope empty.

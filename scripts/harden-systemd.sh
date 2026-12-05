@@ -6,7 +6,7 @@
 #      with the same command and environment as the user unit, plus OOMScoreAdjust=-900, MemoryLow, Restart=always,
 #      RestartSec=5. On 2026-12-05 the OOM killer took the server *and* user@0 (root's user manager), so nothing restarted
 #      it for 29 min; a system unit doesn't depend on the user manager. The user unit is disabled and stopped.
-#      This restarts the server (a few seconds down).
+#      This restarts the server (a few seconds down) the first time, or when its unit changed; a re-run leaves it be.
 #   2. Installs shephrd-agents.slice (MemoryHigh / MemoryMax), and moves the running herdr server and everything under it
 #      (the agents) into a scope in that slice, with oom_score_adj 300, so agents are reclaimed and killed first. Nothing
 #      is restarted: processes are moved, and agents herdr starts later land there too (children inherit the cgroup).
@@ -66,7 +66,8 @@ WantedBy=multi-user.target
 UNIT
 )"
 say "== 1. $SYS_UNIT"
-if [ -f "$SYS_UNIT" ] && [ "$(cat "$SYS_UNIT")" = "$want" ]; then say "unchanged"; else
+unit_changed=1
+if [ -f "$SYS_UNIT" ] && [ "$(cat "$SYS_UNIT")" = "$want" ]; then say "unchanged"; unit_changed=0; else
   if [ -f "$SYS_UNIT" ]; then diff -u "$SYS_UNIT" <(printf '%s\n' "$want") || true; else printf '%s\n' "$want" | sed 's/^/  + /'; fi
   if [ $APPLY = 1 ]; then printf '%s\n' "$want" > "$SYS_UNIT"; say "+ wrote $SYS_UNIT"; else say "would: write $SYS_UNIT"; fi
 fi
@@ -80,12 +81,13 @@ fi
 do_ systemctl daemon-reload
 
 # ---- 3. switch the server over (the only step that restarts it) ---------------------------------------------------
-say "== 3. switch the server to the system unit (restarts it)"
+say "== 3. switch the server to the system unit (restarts it when the unit changed)"
 if systemctl --user is-enabled shephrd >/dev/null 2>&1 || systemctl --user is-active shephrd >/dev/null 2>&1; then
   do_ systemctl --user disable --now shephrd
 fi
 do_ systemctl enable shephrd
-do_ systemctl restart shephrd
+if [ "$unit_changed" = 1 ] || ! systemctl is-active shephrd >/dev/null 2>&1; then do_ systemctl restart shephrd
+else say "the system unit is unchanged and running: not restarting it"; fi
 
 # ---- 4. move herdr and the agents into the slice (no restart) -----------------------------------------------------
 say "== 4. herdr and its agents → $SCOPE in shephrd-agents.slice, oom_score_adj 300"
@@ -95,21 +97,26 @@ if [ -z "$herdr_pid" ]; then say "no root 'herdr server' running: nothing to mov
   pids="$(tree "$herdr_pid" | sort -un)"
   n="$(printf '%s\n' $pids | wc -l)"
   say "herdr server $herdr_pid and $((n - 1)) processes under it (now in $(cut -d: -f3 /proc/$herdr_pid/cgroup))"
-  if systemctl is-active "$SCOPE" >/dev/null 2>&1; then
-    say "$SCOPE exists: adding any processes not in it yet"
-    if [ $APPLY = 1 ]; then
-      for p in $pids; do echo "$p" > "/sys/fs/cgroup/shephrd.slice/shephrd-agents.slice/$SCOPE/cgroup.procs" 2>/dev/null || true; done
-      say "+ moved them into $SCOPE"
-    else say "would: move those $n processes into $SCOPE"; fi
-  else
-    # A scope adopting running processes (as logind does for a login): StartTransientUnit with their PIDs.
-    # shellcheck disable=SC2086
+  # The scope is started with herdr's PID alone: StartTransientUnit with the whole tree failed on the box ("No such
+  # process", every time, not a race). Its descendants then move by writing cgroup.procs, one at a time.
+  dir="/sys/fs/cgroup/shephrd.slice/shephrd-agents.slice/$SCOPE"
+  if ! systemctl is-active "$SCOPE" >/dev/null 2>&1; then
     do_ busctl call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager StartTransientUnit \
       'ssa(sv)a(sa(sv))' "$SCOPE" fail 3 \
       Description s "herdr and the agents it runs (scripts/harden-systemd.sh)" \
       Slice s shephrd-agents.slice \
-      PIDs au "$n" $pids 0
+      PIDs au 1 "$herdr_pid" 0
   fi
+  if [ $APPLY = 1 ]; then
+    sleep 1
+    moved=0; failed=""
+    for p in $(tree "$herdr_pid"); do
+      [ -d "/proc/$p" ] || continue
+      grep -q "$SCOPE" "/proc/$p/cgroup" && { moved=$((moved + 1)); continue; }
+      if echo "$p" > "$dir/cgroup.procs" 2>/dev/null; then moved=$((moved + 1)); else failed="$failed $p"; fi
+    done
+    say "+ $moved processes in $SCOPE${failed:+ (could not move:$failed)}"
+  else say "would: move herdr and the other $((n - 1)) into $SCOPE (started with herdr alone first, if it is not running)"; fi
   if [ $APPLY = 1 ]; then
     for p in $pids; do echo 300 > "/proc/$p/oom_score_adj" 2>/dev/null || true; done
     say "+ oom_score_adj 300 on $n processes (new agents inherit it from herdr)"

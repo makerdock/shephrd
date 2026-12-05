@@ -32,10 +32,15 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Shephrd: 1' http://127.0.0.1:4848
 ```
 
 Settings: `AGENTS_MEMORY_HIGH` (5G), `AGENTS_MEMORY_MAX` (5800M), `SERVER_MEMORY_LOW` (512M). Re-run with `--apply`
-after changing them. It is idempotent.
+after changing them. It is idempotent: a re-run restarts the server only when its unit changed, so it is also how to
+put a restarted herdr back in the slice.
 
 Step 4 moves the **running** herdr server and every process under it into `herdr-agents.scope` without restarting
 anything: no agent pane is lost. Agents herdr starts later land there too, because a child starts in its parent's cgroup.
+The scope is started with herdr's PID alone and the rest are moved through `cgroup.procs`: `StartTransientUnit` with the
+whole tree failed on the box with "No such process" every time. Memory the agents had already allocated stays charged
+to the cgroup they were in (cgroup v2 doesn't move it), so the slice's limits cover new allocations and every agent
+started from then on: right after applying, `MemoryCurrent` of the slice reads a few MB.
 
 ## After it is applied
 

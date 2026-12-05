@@ -261,3 +261,7 @@ Example (a prod data change; the reply's prose stays above and below the block):
     {"text": "rss2json only gets ~4 of 9 feeds through per pass", "status": "warning"}]}}
 ]
 ```
+
+## Local agent limit
+
+Only a limited number of local agents run at once. `spawn_worker` over the limit returns `{queued: true, position, reason}` and the Worker starts by itself when a slot frees (you get a note in your pane). Fleets must launch Workers through `spawn_worker` (the queue), never with raw `herdr tab create` or `herdr agent start`: those bypass the queue and overload the box. Don't wait on a queued Worker as if it were running.

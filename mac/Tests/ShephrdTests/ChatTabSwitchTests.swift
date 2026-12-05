@@ -61,6 +61,9 @@ final class ChatTabSwitchTests: XCTestCase {
         scroll.reflectScrolledClipView(scroll.contentView)
         settle(host, 0.3)
         XCTAssertGreaterThan(distanceFromEnd(scroll), 1_000, "chat A scrolled up")
+        // And it stays there: nothing queued (a pin, the bottom anchor) pulls the reader back down (#312).
+        settle(host, 1)
+        XCTAssertGreaterThan(distanceFromEnd(scroll), 1_000, "chat A stays scrolled up")
 
         tab.pane = "tab-b"
         settle(host, 1)

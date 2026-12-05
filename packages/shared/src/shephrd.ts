@@ -844,6 +844,8 @@ export interface ClosedSession {
   /** The agent's own session id, resumed on reopen. */
   agentSessionId: string | null;
   cwd: string;
+  /** `cloud`: it ran in its own box, so `cwd` is only the mirror tab's folder (the Workspace root), never a checkout to reopen in. */
+  runner?: SessionRunner;
   branch: string | null;
   /** A git worktree (not the primary checkout). */
   isWorktree: boolean;
@@ -863,6 +865,21 @@ export interface ClosedSession {
   archivedAt?: number | null;
   progress?: { done: number; total: number };
   plan?: ProjectPlan | null;
+}
+
+/** Where `POST /closed-sessions/:id/reopen` / `reopen_session` brought a Session back: its own new box, a git worktree on its branch, or its folder (a Project, or a repo with no commits). Never the primary checkout of a repo with commits. */
+export interface ReopenResult {
+  tabId: string;
+  paneId: string;
+  /** The agent's own conversation was resumed. False for a cloud Session (its box, and the conversation in it, went when it closed) and when none was saved. */
+  resumed: boolean;
+  where: 'cloud' | 'worktree' | 'folder';
+  /** The folder it runs in; null in a box. */
+  cwd: string | null;
+  box?: string;
+  branch: string | null;
+  /** Why it did not come back where it was, or what is lost (a cloud Session reopened locally; no conversation). */
+  warning: string | null;
 }
 
 /**

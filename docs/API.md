@@ -975,7 +975,7 @@ Closing never asks and never loses work. Before anything is closed, `closeSessio
 |---|---|---|---|
 | GET | `/api/workspaces/:id/closed-sessions?limit=` | | `ClosedSession[]` |
 | GET | `/api/closed-sessions/:id/content?limit=&before=` | | `ChannelContent`, read-only: its agent's own transcript (it outlives the tab and the worktree), paged as above. 404 for an unknown id, no agent session id, or a harness with no transcript (OpenCode, Codex and Devin are read by their session id only; for Codex and Devin it is the one their tracker found when herdr reported none). Also on the LAN. The apps open it when you tap a closed todo. |
-| POST | `/api/closed-sessions/:id/reopen` | | `{ ok, tabId, paneId, resumed }`. Opens a new tab in the same folder, re-adding the worktree from its branch if needed, and runs `claude --resume <id>` / `opencode --session <id>` / `codex resume <id>` / `devin --resume <id>`. |
+| POST | `/api/closed-sessions/:id/reopen` | | `{ ok, ...ReopenResult }` = `{ ok, tabId, paneId, resumed, where, cwd, box?, branch, warning }`. `where`: `cloud` (a Session that ran in a box gets a new box on its branch, under the Instabox caps; `resumed` is false: the old box and its conversation went when it closed), `worktree` (a cloud Session when no box can be made — caps, Instabox off, no GitHub origin — or any Session recorded on a branch in the primary checkout: a git worktree on its branch, `warning` says why) or `folder` (a Project, or a repo with no commits). It never opens an agent for a branch in the Workspace root (`worktrees/primary-guard.ts`); with no way onto the branch it fails (400). Otherwise opens a new tab in the same folder, re-adding the worktree from its branch if needed, and runs `claude --resume <id>` / `opencode --session <id>` / `codex resume <id>` / `devin --resume <id>`. |
 
 The Workspace agent's tools are `close_session` (no approval) and `reopen_session`. Its context lists "Recently closed".
 
@@ -1268,7 +1268,27 @@ minute. The Mac app relays `ProcessInfo.thermalState`, which wins while it is fr
 - `GET /attention/system` → the open `system` cards. `POST /attention/dismiss {id}` with a `system:` id dismisses one
   until its condition changes.
 
-**Levels** (policy.ts, hysteresis): `busy` at ≥ 0.75 load per core (leaves under 0.55), memory pressure warn or thermal
+**Local agent limit** (`server/src/system/slots.ts`; the hard count that blocks starts, the load guard above stays the
+softer signal and still pauses builds):
+- Default `min(cores − 1, memory ÷ 1.2 GB)`, at least 1 (3 on 4 cores / 7.7 GB); Settings → "Local agents at once" sets it
+  (`<dataDir>/local-agents.json`). It counts every local herdr agent across all Workspaces: Sessions, Projects, Workers,
+  idea agents, fleet tabs, and agents or tabs Shephrd did not start. Not Workspace agents (in-process), not cloud/Instabox
+  mirror panes.
+- `spawn_session` (local runner), `start_project` and `spawn_worker` (local) over the limit return
+  `SlotQueuedResult {queued: true, id, position, reason, limit, used}` instead of starting; FIFO, persisted in
+  `<dataDir>/local-queue.json` and restored on restart; a queued launch starts by itself when a slot frees (a [report] to the
+  Workspace agent, or a note in the Project's pane). With Instabox on and no explicit `runner: 'local'`, a Session or a Claude
+  Project goes to a cloud box instead of queueing (if the cloud caps refuse, it queues). An explicit `runner: 'local'`
+  stays local and queued. A start the limit admits still passes the load guard.
+- `GET /system/slots` → `LocalSlots {limit, defaultLimit, custom, used, agents[], queue[]}` (also `SystemLoad.slots`, SSE
+  `load`). `PUT /system/slots/limit {limit: 1…64 | null}` (Mac only). `POST /system/slots/cancel {id}` and
+  `/system/slots/move-to-cloud {id}` → `SlotActionResult {ok, error, result?, slots}` (409 when refused; both also on the
+  phone's allowlist).
+- The Workspace agent's context has a `## Local agents: N of M slots used` block listing the queue.
+- Fleets must launch through `spawn_worker` / `start_project` (the queue), never raw `herdr tab create`: raw tabs bypass the
+  queue, although their agents still count against the limit.
+
+**Levels** (policy.ts, hysteresis)**Levels** (policy.ts, hysteresis): `busy` at ≥ 0.75 load per core (leaves under 0.55), memory pressure warn or thermal
 fair; `overloaded` at ≥ 1.25 per core (leaves under 0.9), memory critical, thermal serious/critical, or free disk under
 3 GB. Going up takes 2 samples in a row; going down takes 3 in a row under the exit line, then drops to what the exit
 test says. Override any threshold in `<dataDir>/load-guard.json` (`LoadThresholds` keys; `"enabled": false`, or
