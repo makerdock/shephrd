@@ -6,7 +6,7 @@ import SwiftUI
 ///   Let go past `SwipeDismiss.distance` (or flick faster than `SwipeDismiss.velocity`) and it closes; otherwise it springs
 ///   back. Drags that start sideways stay with the pages (swipe between images); an upward drag does nothing.
 /// - Not while zoomed in: then a drag pans the image.
-/// - Done in the top bar still closes it.
+/// - Done in the top bar still closes it, and so does Esc on a hardware keyboard.
 /// Present it with `.fullScreenCover`; the cover's own background is cleared so the fade shows what is underneath.
 ///
 /// SwiftUI content is dragged by this view's own gesture. A UIKit view that has gestures of its own (the zoomable
@@ -77,7 +77,8 @@ struct FullScreenViewer<Content: View, Bottom: View>: View {
                 if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.white.opacity(0.6)) }
             }
             Spacer()
-            Button("Done") { dismiss() }.font(.body.weight(.semibold))
+            // Esc on a hardware keyboard (iPad keyboard, Mac-style keyboards) closes it too, back to the chat as it was.
+            Button("Done") { dismiss() }.font(.body.weight(.semibold)).keyboardShortcut(.cancelAction)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 18).padding(.vertical, 10)
