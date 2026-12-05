@@ -81,7 +81,7 @@ struct MoveIdentities: Codable, Hashable, Sendable {
     var destination: String
 
     static func read(source: APIClient, destination: APIClient) async throws -> (source: ServerInfo, destination: ServerInfo) {
-        (try await source.serverInfo(), try await destination.serverInfo())
+        (try await source.moveServerInfo(), try await destination.moveServerInfo())
     }
 }
 

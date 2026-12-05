@@ -60,8 +60,8 @@ extension APIClient {
 
     // MARK: Identity
 
-    /// `GET /server`: which server this is.
-    func serverInfo() async throws -> ServerInfo { try await move("GET", "server") }
+    /// `GET /server`: which server this is, through the move relay's redirect and token checks (`serverInfo()` is the plain one).
+    func moveServerInfo() async throws -> ServerInfo { try await move("GET", "server") }
 
     // MARK: Either side
 
