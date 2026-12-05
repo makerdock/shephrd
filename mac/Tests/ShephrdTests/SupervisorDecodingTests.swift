@@ -50,4 +50,10 @@ final class SupervisorDecodingTests: XCTestCase {
         XCTAssertEqual(try decode(PhoneSettings.self, "{" + base + #", "supervisorWrites": false}"#).supervisorWrites, false)
         XCTAssertNil(try decode(PhoneSettings.self, "{" + base + "}").supervisorWrites)
     }
+
+    func testSupervisorSettingsPhoneWritesDefaultsToTrue() throws {
+        let caps = #""caps": {"perTurn": 5, "perWorkspacePerHour": 6, "unansweredPerWorkspace": 1, "turnsPerDay": 60}"#
+        XCTAssertEqual(try decode(SupervisorSettings.self, "{\"mode\": \"on\", " + caps + #", "phoneWrites": false}"#).phoneWrites, false)
+        XCTAssertEqual(try decode(SupervisorSettings.self, "{\"mode\": \"read-only\", " + caps + "}").phoneWrites, true)
+    }
 }

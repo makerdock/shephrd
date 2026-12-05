@@ -25,10 +25,32 @@ struct SupervisorCaps: Codable, Hashable, Sendable {
 struct SupervisorSettings: Codable, Hashable, Sendable {
     var mode: SupervisorMode
     var caps: SupervisorCaps
+    /// A turn the phone starts may use the write tools. Absent from an older server = true.
+    var phoneWrites: Bool
+
+    init(mode: SupervisorMode, caps: SupervisorCaps, phoneWrites: Bool = true) {
+        self.mode = mode
+        self.caps = caps
+        self.phoneWrites = phoneWrites
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try c.decode(SupervisorMode.self, forKey: .mode)
+        caps = try c.decode(SupervisorCaps.self, forKey: .caps)
+        phoneWrites = try c.decodeIfPresent(Bool.self, forKey: .phoneWrites) ?? true
+    }
 
     /// `SUPERVISOR_DEFAULT_SETTINGS`.
     static let defaults = SupervisorSettings(
-        mode: .on, caps: SupervisorCaps(perTurn: 5, perWorkspacePerHour: 6, unansweredPerWorkspace: 1, turnsPerDay: 60))
+        mode: .on, caps: SupervisorCaps(perTurn: 5, perWorkspacePerHour: 6, unansweredPerWorkspace: 1, turnsPerDay: 60), phoneWrites: true)
+}
+
+/// `PUT /supervisor/settings`: a PATCH, so each field is sent only when set.
+struct SupervisorSettingsUpdate: Encodable, Sendable {
+    var mode: SupervisorMode?
+    var caps: SupervisorCaps?
+    var phoneWrites: Bool?
 }
 
 struct SupervisorState: Codable, Hashable, Sendable {

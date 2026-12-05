@@ -18,6 +18,7 @@ test('supervisor defaults and ids', () => {
   assert.deepEqual(SUPERVISOR_DEFAULT_SETTINGS, {
     mode: 'on',
     caps: { perTurn: 5, perWorkspacePerHour: 6, unansweredPerWorkspace: 1, turnsPerDay: 60 },
+    phoneWrites: true,
   });
 });
 

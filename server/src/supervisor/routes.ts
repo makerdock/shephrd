@@ -92,7 +92,7 @@ export function supervisorRouter(fleet: Pick<Fleet, 'state' | 'emit'>, opts: { a
     releaseClientId(SUPERVISOR_PANE_ID, clientId);
     claimClientId(SUPERVISOR_PANE_ID, clientId);
     try {
-      agent.send(message);
+      agent.send(message, { phone: !!res.locals.device });
       res.json({ ok: true, agent: { ...agent.state } });
     } catch (err) {
       releaseClientId(SUPERVISOR_PANE_ID, clientId);
@@ -152,7 +152,7 @@ export function supervisorRouter(fleet: Pick<Fleet, 'state' | 'emit'>, opts: { a
 
   r.put('/supervisor/settings', (req, res) => {
     const patch = parseSupervisorSettings(req.body);
-    if (!patch) return void res.status(400).json({ error: 'expected {mode?: "on"|"read-only"|"off", caps?: {perTurn?, perWorkspacePerHour?, unansweredPerWorkspace?, turnsPerDay?}} with whole numbers' });
+    if (!patch) return void res.status(400).json({ error: 'expected {mode?: "on"|"read-only"|"off", phoneWrites?: boolean, caps?: {perTurn?, perWorkspacePerHour?, unansweredPerWorkspace?, turnsPerDay?}} with whole numbers' });
     const settings = writeSupervisorSettings(patch);
     // Off ends the running process; the next message is refused until it is turned on again.
     if (settings.mode === 'off') agent.stop();

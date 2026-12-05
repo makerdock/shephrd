@@ -21,6 +21,16 @@ extension APIClient {
     }
 }
 
+extension APIClient {
+    /// `GET /supervisor/settings`.
+    func supervisorSettings() async throws -> SupervisorSettings { try await send(SupervisorSettings.self, "GET", "supervisor/settings") }
+
+    /// `PUT /supervisor/settings`: the mode, the caps and the phone's write switch; answers the whole stored object.
+    func setSupervisorSettings(_ update: SupervisorSettingsUpdate) async throws -> SupervisorSettings {
+        try await send(SupervisorSettings.self, "PUT", "supervisor/settings", body: update)
+    }
+}
+
 extension AppStore {
     /// False when the chat couldn't be read (the server wasn't reachable, or it is older and has no Supervisor).
     @discardableResult

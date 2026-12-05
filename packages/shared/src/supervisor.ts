@@ -34,11 +34,14 @@ export interface SupervisorCaps {
 export interface SupervisorSettings {
   mode: SupervisorMode;
   caps: SupervisorCaps;
+  /** A turn the phone starts may use the write tools (default true). False: it runs read-only. Mac-only to change; the phone reads it as `PhoneSettings.supervisorWrites`. */
+  phoneWrites: boolean;
 }
 
 export const SUPERVISOR_DEFAULT_SETTINGS: SupervisorSettings = {
   mode: 'on',
   caps: { perTurn: 5, perWorkspacePerHour: 6, unansweredPerWorkspace: 1, turnsPerDay: 60 },
+  phoneWrites: true,
 };
 
 /** What the Supervisor has done lately, against its caps. */
