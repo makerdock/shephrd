@@ -153,3 +153,14 @@ function unansweredCounts(now: number): Record<string, number> {
   }
   return out;
 }
+
+// ---- Prod watch digest (prodwatch-digest.ts) ----------------------------------------------
+
+/** When the last prod watch digest turn was sent and what it covered (a signature of the anomalies and nudged sources), so the same pile is not digested twice. */
+export interface DigestState {
+  at: number;
+  signature: string;
+}
+
+export const readDigestState = (): DigestState | null => readKv<DigestState>('prodwatch-digest');
+export const writeDigestState = (s: DigestState) => writeKv('prodwatch-digest', s);
