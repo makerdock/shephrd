@@ -7,7 +7,7 @@ name: TestFlight
 
 on:
   push:
-    branches: [main, ci/testflight-github]
+    branches: [main]
     paths:
       - "mobile/**"
       # The Mac files mobile/project.yml compiles into the iPhone app.
