@@ -69,6 +69,15 @@ enum DroppedImages {
         return png(data).map { ($0, "image/png") }
     }
 
+    /// The file a dropped item is, if it is one (not image data, not a promise).
+    static func fileURL(_ provider: NSItemProvider) async -> URL? {
+        guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else { return nil }
+        let url = await withCheckedContinuation { (c: CheckedContinuation<URL?, Never>) in
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in c.resume(returning: url) }
+        }
+        return url?.isFileURL == true ? url : nil
+    }
+
     /// An image file's bytes and type (png, jpeg, heic, webp as they are; anything else image-like as PNG), or nil.
     static func file(_ url: URL) -> (Data, String)? {
         guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),

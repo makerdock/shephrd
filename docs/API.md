@@ -332,7 +332,7 @@ Not on the phone's allowlist; full-scope devices (a paired Mac) can use them, wi
 |---|---|---|
 | GET | `/workspaces/:id/agent` | `{agent: WorkspaceAgentState, paneId: "agent:<id>", content: ChannelContent}`. `content` pages like `/agents/:paneId/content` (`?limit=&before=`, `content.page`); acks are worked out on the whole thread, then paged. |
 | POST | `/workspaces/:id/agent/messages` `{text, attachments?, clientId?}` | Sends your message (starts the agent on first use). `clientId` (`WorkspaceAgentMessageRequest`): the app's own id for the message, sent again on Retry; a repeat answers `{ok, duplicate: true, agent}` without sending when the message is in the agent's chat or the agent still has messages queued, and is sent again when it never arrived (Claude Code can drop a prompt its `UserPromptSubmit` hook timed out on). Ids are kept an hour, in memory. `attachments` (`WorkspaceAgentMessageRequest`, at most 5) are `UploadedImage.path`s from this Workspace's uploads (below); the agent gets the text, a blank line, then each absolute path on its own line, which Claude Code reads and the chats draw inline. Any other path → 400. `text` may be empty when there are attachments. Live: SSE `workspace-agent` and `messages` for pane `agent:<id>`. A message that answers one of the agent's decision cards (a quick reply `Re: … (approval ask:<id>) — <choice>`, or exactly one choice typed out) also resolves that card (see "Chat cards"). |
-| POST | `/workspaces/:id/uploads` | An image, or a large text paste, for a message (see "Chat attachments"). Raw body, `Content-Type` `image/png`, `image/jpeg`, `image/heic`, `image/webp` or `text/plain` → `UploadedImage` `{id, path, url, contentType, bytes, width, height}`. Also on the LAN. |
+| POST | `/workspaces/:id/uploads` | An image, or a large text paste, for a message (see "Chat attachments"). Raw body, `Content-Type` `image/png`, `image/jpeg`, `image/heic`, `image/webp`, `application/pdf` or `text/plain` → `UploadedImage` `{id, path, url, contentType, bytes, width, height}`. Also on the LAN. |
 | POST | `/workspaces/:id/agent/approval` `{approvalId, key}` | Answers `agent.approval`. 409 when no longer open. |
 | POST | `/workspaces/:id/agent/interrupt` | Stops the current turn. |
 | GET | `/orchestrator/model` | `OrchestratorModelStatus`: which Anthropic Messages-compatible endpoint and model every Workspace agent runs on (see "Orchestrator model" below), plus `tokenSource` and `envOverrides` — never the token itself. |
@@ -1055,7 +1055,7 @@ expected) and decides what done means (`server/src/workspace-agent/outcomes.ts`)
 composer uses it, and so does a drop on the Mac composer. It is on the LAN allowlist as a write, so it is narrow:
 
 - **Type:** the `Content-Type` must be `image/png`, `image/jpeg` (`image/jpg`), `image/heic` (`image/heif`) or
-  `image/webp`, and the bytes must have that type's magic number; or `text/plain`, whose bytes must be valid UTF-8 (a `charset` other than UTF-8 or ASCII is refused).
+  `image/webp`, and the bytes must have that type's magic number; or `application/pdf` (`%PDF-` magic, stored as `<id>.pdf`; not accepted as an image `attachments` entry), or `text/plain`, whose bytes must be valid UTF-8 (a `charset` other than UTF-8 or ASCII is refused).
   Anything else → 415. `POST /ideas/uploads` takes the image types only.
 - **Size:** at most 15 MB (413, checked on `Content-Length` before reading). An empty body → 400.
 - **Rate:** 30 per minute per caller (a paired phone's device id, or the Mac) → 429 with `Retry-After: 60`.

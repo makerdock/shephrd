@@ -87,7 +87,7 @@ enum LocalFiles {
         return FileManager.default.fileExists(atPath: path, isDirectory: &dir) && !dir.boolValue
     }
 
-    /// What uploads for one file: an image (png, jpeg, heic, webp as they are; other images as PNG), or a UTF-8 text
+    /// What uploads for one file: an image (png, jpeg, heic, webp as they are; other images as PNG), a PDF, or a UTF-8 text
     /// file as `text/plain`. Anything else can't go: the server takes images and text only.
     static func payload(_ path: String) -> Result<(Data, String), PayloadError> {
         let url = URL(fileURLWithPath: path)
@@ -95,6 +95,7 @@ enum LocalFiles {
         guard let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int else { return .failure(.unreadable) }
         guard size <= maxBytes else { return .failure(.tooLarge) }
         guard let data = try? Data(contentsOf: url) else { return .failure(.unreadable) }
+        if data.starts(with: Data("%PDF-".utf8)) { return .success((data, "application/pdf")) }
         guard !data.isEmpty, String(data: data, encoding: .utf8) != nil else { return .failure(.notImageOrText) }
         return .success((data, "text/plain"))
     }
@@ -108,7 +109,7 @@ enum LocalFiles {
             switch self {
             case .unreadable: return "this Mac can't read it"
             case .tooLarge: return "it's over 15 MB"
-            case .notImageOrText: return "only images and text files can go to a remote server"
+            case .notImageOrText: return "only images, PDFs and text files can be attached"
             }
         }
     }
@@ -128,13 +129,4 @@ enum LocalFiles {
             .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
-}
-
-/// One local file in the composer on its way to the server.
-struct LocalUpload: Identifiable, Equatable {
-    let id = UUID()
-    let found: LocalFiles.Found
-    /// Why it didn't upload; nil while uploading.
-    var failure: String?
-    var name: String { (found.path as NSString).lastPathComponent }
 }

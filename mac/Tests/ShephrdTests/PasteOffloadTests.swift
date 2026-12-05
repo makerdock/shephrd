@@ -392,15 +392,16 @@ final class PasteOffloadTests: XCTestCase {
         XCTAssertEqual(DroppedImages.onPasteboard(files).map(\.1), ["image/png"], "Finder copy: the image file only")
     }
 
-    /// The bug: ⌘V of a screenshot in the chat did nothing. Now it uploads as an image and its path goes into the box.
+    /// ⌘V of a screenshot uploads it as an attachment (a thumbnail above the box); the box keeps only the words.
     func testAPastedScreenshotIsAttached() throws {
         let c = try compose()
         c.catcher.pasteboard = imagePasteboard(.png)
         c.type("look at this")
         XCTAssertNil(c.catcher.handle(key("v", .command, in: c.window)), "swallowed")
-        wait { c.string.contains("stub-1") }
-        XCTAssertEqual(UploadStub.contentTypes, ["image/png"])
-        XCTAssertEqual(c.string, "look at this\n/uploads/wA/stub-1.txt")
+        wait { UploadStub.contentTypes == ["image/png"] }
+        wait(0.3)
+        XCTAssertEqual(c.string, "look at this", "no path in the box")
+        shot(c, "pasted-attachment")
         XCTAssertNil(c.catcher.handle(key("v", .command, in: c.window, isRepeat: true)), "held down: once")
         wait(0.2)
         XCTAssertEqual(UploadStub.contentTypes.count, 1)
@@ -418,27 +419,28 @@ final class PasteOffloadTests: XCTestCase {
 
     // MARK: Local files on a remote server (LocalFiles.swift)
 
-    /// The bug: on a remote server a dropped or pasted screenshot went as this Mac's path, which the server can't read.
-    /// Now it uploads, its server path takes the local one's place, and only then can the message go.
+    /// A path typed or pasted that names a screenshot on this Mac leaves the box and becomes an attachment; the message
+    /// waits for its upload and goes with the server's path, never this Mac's.
     func testOnARemoteServerALocalScreenshotUploadsBeforeItIsSent() throws {
         UploadStub.held = true
         let file = try localScreenshot()
         let c = try compose(remote: true)
         c.type("look at this \(file)")
         wait { UploadStub.contentTypes == ["image/png"] }
+        wait { c.string == "look at this" }
         shot(c, "remote-uploading")
         c.pressReturn()
         wait(0.2)
-        XCTAssertEqual(sends, [], "not sent with this Mac's path in it")
+        XCTAssertEqual(sends, [], "not sent while it uploads")
         UploadStub.release()
-        wait { c.string == "look at this /uploads/wA/stub-1.txt" }
+        wait(0.3)
         shot(c, "remote-uploaded")
         c.pressReturn()
         wait { !self.sends.isEmpty }
-        XCTAssertEqual(sends, ["look at this /uploads/wA/stub-1.txt"])
+        XCTAssertEqual(sends, ["look at this\n/uploads/wA/stub-1.txt"])
     }
 
-    func testOnARemoteServerAFailedUploadHoldsTheMessage() throws {
+    func testOnARemoteServerAFailedUploadHoldsTheMessageUntilRetry() throws {
         UploadStub.status = 500
         let file = try localScreenshot()
         let c = try compose(remote: true)
@@ -448,19 +450,35 @@ final class PasteOffloadTests: XCTestCase {
         c.pressReturn()
         wait(0.2)
         XCTAssertEqual(sends, [])
-        XCTAssertTrue(c.string.contains(file), "the text is kept for Retry or Remove")
+        XCTAssertEqual(c.string, "look", "the raw path is never in the text")
     }
 
-    /// With the server on this Mac a local path is readable as it is: nothing uploads.
-    func testOnThisMacsServerALocalPathStays() throws {
+    /// With the server on this Mac an image path still becomes an attachment, and it uploads like any other.
+    func testOnThisMacsServerALocalImagePathIsAnAttachmentToo() throws {
         let file = try localScreenshot()
         let c = try compose(remote: false)
         c.type("look \(file)")
+        wait { UploadStub.contentTypes == ["image/png"] }
+        wait(0.3)
+        c.pressReturn()
+        wait { !self.sends.isEmpty }
+        XCTAssertEqual(sends, ["look\n/uploads/wA/stub-1.txt"])
+    }
+
+    /// A text file path stays words with the server on this Mac (nothing to upload for it).
+    func testOnThisMacsServerATextFilePathStaysWords() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("notes.md").path
+        try Data("hi".utf8).write(to: URL(fileURLWithPath: file))
+        let c = try compose(remote: false)
+        c.type("see \(file)")
         wait(0.3)
         XCTAssertEqual(UploadStub.contentTypes, [])
         c.pressReturn()
         wait { !self.sends.isEmpty }
-        XCTAssertEqual(sends, ["look \(file)"])
+        XCTAssertEqual(sends, ["see \(file)"])
     }
 
     /// A CleanShot-like screenshot on this Mac's disk, spaces in its name.
