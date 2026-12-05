@@ -11,9 +11,20 @@ struct MachinesView: View {
     @State private var showPair = false
     @State private var repairing: ServerConnection?
     @State private var sheet: Sheet?
+    /// A box stop / delete, or NoMac's Stop, waiting for the first confirm (the server may still refuse and ask again).
+    @State private var confirming: Confirm?
     /// Off-screen renders draw plain stacks (no ScrollView, Menu or `.task`).
     private let snapshot: Bool
     private let now: Date
+
+    struct Confirm: Identifiable {
+        var machine: Machine
+        var action: MachineAction
+        var id: String { "\(machine.id):\(action.rawValue)" }
+    }
+
+    /// Where today's spend stands against the daily cap (80% warns, the cap is at 100%).
+    enum CapLevel: Equatable { case ok, warn, over }
 
     enum Sheet: String, Identifiable {
         case instabox, nomac
@@ -39,6 +50,19 @@ struct MachinesView: View {
             machines.start()
         }
         .onDisappear { if !snapshot { machines.stop() } }
+        .confirmationDialog(Self.confirmTitle(confirming), isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { c in
+            Button(Self.confirmButton(c), role: .destructive) { run(c.machine, c.action) }
+            Button("Cancel", role: .cancel) {}
+        } message: { c in
+            Text(Self.confirmMessage(c))
+        }
+        .confirmationDialog(machines.prompt.map { "\($0.action == .delete ? "Delete" : "Stop") \($0.name) anyway?" } ?? "",
+                            isPresented: Binding(get: { machines.prompt != nil }, set: { if !$0 { machines.prompt = nil } }), presenting: machines.prompt) { p in
+            Button(p.action == .delete ? "Delete anyway" : "Stop anyway", role: .destructive) { force(p) }
+            Button("Cancel", role: .cancel) {}
+        } message: { p in
+            Text(Self.refusalMessage(p))
+        }
         .sheet(isPresented: $showPair) { PairServerSheet(replacing: repairing) }
         .sheet(item: $sheet) { which in
             VStack(spacing: 0) {
@@ -168,7 +192,8 @@ struct MachinesView: View {
 
     private func instaboxSection(serverName: String, list: MachineList?) -> some View {
         let boxes = list?.machines.filter { $0.kind == .box } ?? []
-        return MachinesSection(title: Self.instaboxTitle(list: list, boxes: boxes.count), subtitle: serverName) {
+        let level = Self.capLevel(list: list)
+        return MachinesSection(title: Self.instaboxTitle(list: list, boxes: boxes.count), subtitle: serverName, tone: level == .ok ? nil : Theme.warning, tag: Self.capTag(level)) {
             if boxes.isEmpty {
                 Text(list == nil ? "Not read from this server." : "No boxes.").font(Theme.font(12.5)).foregroundStyle(Theme.text)
             }
@@ -184,9 +209,60 @@ struct MachinesView: View {
                     }
                 } actions: {
                     if let owner = b.box?.ownerSessionId { Button("Open Session") { store.openSession(owner) } }
+                    if b.actions.contains(.resume) { Button("Resume") { run(b, .resume) } }
+                    if b.actions.contains(.stop) { Button("Stop") { confirming = Confirm(machine: b, action: .stop) } }
+                    if b.actions.contains(.delete) { Button("Delete…", role: .destructive) { confirming = Confirm(machine: b, action: .delete) } }
                 }
+                .disabled(machines.busy.contains(b.id))
             }
+            if let error = machines.actionError { Text(error).font(Theme.font(12)).foregroundStyle(Theme.destructive) }
         }
+    }
+
+    /// The account's spend against the daily cap (decision D5: the cap stays on the account total).
+    static func capLevel(list: MachineList?) -> CapLevel {
+        guard let spend = list?.spend, let spent = spend.instaboxAccountTodayUsd, let cap = spend.capUsd, cap > 0 else { return .ok }
+        return spent >= cap ? .over : spent >= cap * 0.8 ? .warn : .ok
+    }
+
+    static func capTag(_ level: CapLevel) -> String? {
+        switch level {
+        case .ok: nil
+        case .warn: "80% of the daily cap"
+        case .over: "at the daily cap"
+        }
+    }
+
+    // MARK: Confirm text
+
+    static func confirmTitle(_ c: Confirm?) -> String {
+        guard let c else { return "" }
+        switch (c.machine.kind, c.action) {
+        case (.nomac, _): return "Stop the NoMac Mac?"
+        case (_, .delete): return "Delete \(c.machine.name)?"
+        default: return "Stop \(c.machine.name)?"
+        }
+    }
+
+    static func confirmButton(_ c: Confirm) -> String {
+        c.machine.kind == .nomac ? "Stop the Mac" : c.action == .delete ? "Delete box" : "Stop box"
+    }
+
+    /// Names the box and its Session, and says what would be lost; the server checks and says exactly what it found.
+    static func confirmMessage(_ c: Confirm) -> String {
+        if c.machine.kind == .nomac { return "Billing stops. Anything running on the Mac, such as a build or a simulator, ends." }
+        let who = c.machine.box?.ownerSessionId.map { "It runs Session \($0)." }
+            ?? (c.machine.box?.worker == true ? "It is a Session's Worker." : "No Session owns it.")
+        let loss = c.action == .delete
+            ? "Deleting it loses its disk, including anything not pushed to GitHub."
+            : "Stopping it ends the agent running in it (its disk stays)."
+        return "\(who) \(loss) Shephrd checks for unpushed work first and tells you what it finds."
+    }
+
+    static func refusalMessage(_ p: BoxActionPrompt) -> String {
+        let who = p.session.map { " (Session \($0))" } ?? ""
+        let what = p.lost.isEmpty ? p.message : p.lost.joined(separator: ", ")
+        return "\(p.name)\(who) has: \(what). \(p.action == .delete ? "Deleting" : "Stopping") it anyway can lose that work."
     }
 
     /// "Instabox · $1.20 of $5.00 today (estimated, Shephrd's boxes $0.80) · 3 boxes". The cap applies to the account total
@@ -229,14 +305,26 @@ struct MachinesView: View {
         let mac = list?.machines.first { $0.kind == .nomac }
         return MachinesSection(title: "NoMac", subtitle: serverName) {
             if let mac {
-                MachinesRow(warn: mac.status != .ok) {
-                    Text(mac.detail).font(Theme.font(12.5)).foregroundStyle(mac.status == .ok ? Theme.text : Theme.warning)
-                } actions: { EmptyView() }
+                let over = Self.nomacOverCap(mac)
+                MachinesRow(warn: mac.status != .ok || over) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(mac.detail).font(Theme.font(12.5)).foregroundStyle(mac.status == .ok && !over ? Theme.text : Theme.warning)
+                        if over { Text("At today's NoMac cap: new boxes don't get NoMac until tomorrow (UTC).").font(Theme.font(12)).foregroundStyle(Theme.warning) }
+                    }
+                } actions: {
+                    if mac.actions.contains(.stop) { Button("Stop", role: .destructive) { confirming = Confirm(machine: mac, action: .stop) } }
+                }
+                .disabled(machines.busy.contains("nomac"))
             } else {
                 Text(list == nil ? "Not read from this server." : "NoMac isn't installed on this server.")
                     .font(Theme.font(12.5)).foregroundStyle(Theme.text)
             }
         }
+    }
+
+    static func nomacOverCap(_ m: Machine) -> Bool {
+        guard let cap = m.nomac?.capUsd, let spent = m.nomac?.spentTodayUsd else { return false }
+        return spent >= cap
     }
 
     // MARK: Footer
@@ -263,6 +351,18 @@ struct MachinesView: View {
         Task { await machines.refresh() }
     }
 
+    private func run(_ m: Machine, _ action: MachineAction) {
+        let server = machines.activeId
+        if m.kind == .nomac { Task { await machines.stopNomac(on: server) } }
+        else { Task { await machines.boxAction(m, action, on: server) } }
+    }
+
+    private func force(_ p: BoxActionPrompt) {
+        let server = machines.activeId
+        guard let m = machines.activeList?.machines.first(where: { $0.id == p.machineId }) else { return }
+        Task { await machines.boxAction(m, p.action, force: true, on: server) }
+    }
+
     private func revoke(_ d: Machine) {
         let server = machines.activeId
         Task { await machines.revoke(machineId: d.id, on: server) }
@@ -274,12 +374,16 @@ struct MachinesView: View {
 struct MachinesSection<Content: View>: View {
     var title: String
     var subtitle: String?
+    /// The heading's warning tone (Instabox at 80% of its daily cap), and the tag beside it.
+    var tone: Color?
+    var tag: String?
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text(title).font(Theme.font(13, .semibold)).foregroundStyle(tone ?? Theme.textStrong)
+                if let tag { MachinesTag(tag, warn: true) }
                 if let subtitle { Text("on \(subtitle)").font(Theme.font(12)).foregroundStyle(Theme.text) }
             }
             VStack(alignment: .leading, spacing: 6) { content }

@@ -1279,14 +1279,15 @@ including each orphan: `orphaned heavy work (…): <command> · running 22 h · 
 
 ## Machines
 
-Every machine this server knows about, in one read-only list (`server/src/machines/`, types in
+Every machine this server knows about, in one list (`server/src/machines/`, types in
 `packages/shared/src/machines.ts`, Swift `mac/…/Models/Machines.swift`). Read on request; nothing is pushed over SSE.
 
 - `GET /machines` → `MachineList {serverId, serverName, generatedAt, machines, spend?, notes}`. Each `Machine` has
   `id`, `kind` (`server` | `device` | `box` | `nomac`; `ssh` is reserved and never produced), `name`, `status`
   (`ok` | `busy` | `overloaded` | `paused` | `needs-repair` | `unreachable`), a one-line `detail`, `sessions` (the
-  Orchestrator ids of the Sessions running there), `actions` (only ones with a route today: `revoke` on a device, which
-  is `POST /lan/devices/:id/revoke`), an optional `cost` (`{spentUsd?, perHourUsd?, capUsd?, estimated: true}`), and the
+  Orchestrator ids of the Sessions running there), `actions` (only ones with a route: `revoke` on a device, which is
+  `POST /lan/devices/:id/revoke`; on a box `stop` + `delete` while it runs, `resume` + `delete` while it is paused or
+  stopped; `stop` on the NoMac row while a Mac this server started runs), an optional `cost` (`{spentUsd?, perHourUsd?, capUsd?, estimated: true}`), and the
   one block matching its kind:
   - `server` (always first): `{herdrConnected, load {level, perCore, cores, manualPause}, disk {freeBytes, totalBytes}, memory}`
     from the load guard. `unreachable` while herdr isn't connected; `paused` while Pause all is on; else the load level.
@@ -1294,15 +1295,38 @@ Every machine this server knows about, in one read-only list (`server/src/machin
     expired one is `needs-repair` (pair it again).
   - `box`: one of Shephrd's Instabox boxes (`instabox ls --meta shephrd=1`), `{state, ownerSessionId, orphan, worker}`.
     `orphan` is true when no live Session tab or cloud Worker pane uses it (the reaper deletes it once it pauses).
-  - `nomac`: `{running, creditUsd?}` from `nomac status --json` and the credit line of `nomac whoami` (nothing else it
-    prints is read). Absent when the `nomac` CLI isn't installed; `needs-repair` when it isn't signed in.
+  - `nomac`: `{running, creditUsd?, capUsd?, spentTodayUsd?, elsewhere?}` from `nomac status --json` and the credit line
+    of `nomac whoami` (nothing else it prints is read). `capUsd` is NoMac's daily cap (`SHEPHRD_NOMAC_DAILY_USD`, or
+    `PUT /machines/nomac/cap`; default $3) and `spentTodayUsd` the credit used since the UTC day's first reading
+    (estimated). `elsewhere`: the running Mac was started from another folder, so no `stop` is offered. Absent when the `nomac` CLI isn't installed; `needs-repair` when it isn't signed in.
+- A box's `cost` is `{spentUsd, perHourUsd?, estimated: true}`: a running box's hours since 00:00 UTC (or its creation)
+  × `SHEPHRD_CLOUD_BOX_HOURLY_USD` (default $0.05, not a published rate); a paused or stopped box is 0; a box whose
+  creation time the provider didn't give has no `cost`.
 - `spend`: `{instaboxAccountTodayUsd?, shephrdBoxesTodayUsd?, capUsd?}`, estimated, for the UTC day. The account total is
-  `instabox usage` (the whole account, as the cap is); Shephrd's boxes alone are absent until the provider reports per
-  box. Absent when Instabox is off and its CLI isn't installed.
+  `instabox usage` (the whole account, as the cap is: decision D5, the cap stays on it); `shephrdBoxesTodayUsd` is the
+  sum of the box estimates (absent when any box couldn't be estimated). Absent when Instabox is off and its CLI isn't
+  installed. At 80% of the daily cap a `system:cloud-spend` card is raised on Needs you (`system` scope, dismissable),
+  once per UTC day: a dismissal lasts until the next day.
 - Every source fails soft (10 s each): one that throws or times out leaves its machines out and adds a line to `notes`
   (`"Instabox: not signed in"`), and the route still answers 200.
 
-Also on the phone's LAN allowlist (read-only).
+`GET /machines` is also on the phone's LAN allowlist (read-only). The control routes below are **full scope only: none
+is on `LAN_ALLOWLIST`, so a paired phone gets 404 on every one**.
+
+- `POST /machines/boxes/:id/stop` `{force?}`, `POST /machines/boxes/:id/resume`, `DELETE /machines/boxes/:id` `{force?}`
+  (`:id` is the provider's box id, without the list's `box:` prefix). Only boxes Shephrd made (the `shephrd=1` label)
+  can be acted on; any other id is `404 {reason: 'not-shephrd'}` and never reaches the provider. Stop (of a running box)
+  and delete run the same unpushed-work check as closing a Session and refuse with
+  `409 {error, reason: 'unpushed' | 'unreadable', lost?: ["2 uncommitted files", "1 unpushed commit"]}` while the box
+  has uncommitted or unpushed work, can't be read, or its repo can't be worked out. The Mac asks the user, then sends
+  `force: true`. A paused or stopped box isn't woken to be read for a stop. A provider failure is `502 {reason: 'failed'}`.
+  → `200 {ok: true}`.
+- `POST /machines/nomac/stop` → `200 {ok: true, wasRunning}`: `nomac stop` for the Mac this server started
+  (`409 {error}` for one another folder started, a missing or failing CLI).
+- `PUT /machines/nomac/cap` `{dailyUsd: number | null}` → `{dailyUsd, overCap?}`: NoMac's daily cap (≤ $500; null returns
+  to `SHEPHRD_NOMAC_DAILY_USD` / $3). At or over it a new box no longer gets the NoMac key (`CloudBoxes.start`); running
+  boxes and local Workers keep theirs. The NoMac key itself is stored by Settings → NoMac (`nomac login`) and reaches
+  boxes as an Instabox Secret, never an env var Shephrd writes.
 
 ## Cloud Sessions (`runner: 'cloud'`)
 

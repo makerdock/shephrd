@@ -16,10 +16,37 @@ protocol MachinesSource: Sendable {
     func machines() async throws -> MachineList
     /// `POST /lan/devices/:id/revoke` (the route Settings → Phone uses).
     func revokeDevice(_ id: String) async throws
+    /// `POST /machines/boxes/:id/stop|resume` or `DELETE /machines/boxes/:id` (full scope; docs/API.md "Machines").
+    func boxAction(_ boxId: String, _ action: MachineAction, force: Bool) async throws
+    /// `POST /machines/nomac/stop`.
+    func stopNomac() async throws
 }
 
 extension APIClient: MachinesSource {
     func revokeDevice(_ id: String) async throws { _ = try await revokeLanDevice(id) }
+
+    func boxAction(_ boxId: String, _ action: MachineAction, force: Bool) async throws {
+        let path = "machines/boxes/\(boxId)"
+        switch action {
+        case .stop: try await raw("POST", path + "/stop", body: MachineActionRequest(force: force))
+        case .resume: try await raw("POST", path + "/resume", body: MachineActionRequest())
+        case .delete: try await raw("DELETE", path, body: MachineActionRequest(force: force))
+        default: break
+        }
+    }
+
+    func stopNomac() async throws { try await raw("POST", "machines/nomac/stop", body: MachineActionRequest()) }
+}
+
+/// A box stop / delete the server refused because work would be lost: the page shows it and, if the user confirms, sends again with `force`.
+struct BoxActionPrompt: Identifiable, Equatable {
+    var id: String { "\(machineId):\(action.rawValue)" }
+    var machineId: String
+    var name: String
+    var session: String?
+    var action: MachineAction
+    var lost: [String]
+    var message: String
 }
 
 /// One server in the page's first section.
@@ -60,6 +87,11 @@ final class MachinesStore {
     var activeId: String = ServerConnection.localId
     /// A failed revoke, for the page to show.
     var revokeError: String?
+    /// A refused stop / delete waiting for "…anyway"; a failed box or NoMac action.
+    var prompt: BoxActionPrompt?
+    var actionError: String?
+    /// Machine ids with a request in flight (their buttons are disabled).
+    private(set) var busy: Set<String> = []
 
     @ObservationIgnored private let connections: ConnectionStore
     @ObservationIgnored private let source: (ServerConnection) -> MachinesSource
@@ -180,6 +212,44 @@ final class MachinesStore {
             revokeError = nil
         } catch {
             revokeError = error.localizedDescription
+        }
+        await refresh()
+    }
+
+    /// Stop / resume / delete a box on `serverId`. A 409 about unpushed or unreadable work becomes `prompt` (nothing was
+    /// changed); `force` is sent only after the user confirmed that.
+    func boxAction(_ machine: Machine, _ action: MachineAction, force: Bool = false, on serverId: String) async {
+        guard let c = connections.connection(serverId), machine.id.hasPrefix("box:") else { return }
+        busy.insert(machine.id)
+        defer { busy.remove(machine.id) }
+        do {
+            try await source(c).boxAction(String(machine.id.dropFirst("box:".count)), action, force: force)
+            actionError = nil
+            prompt = nil
+        } catch APIClient.APIError.http(let status, let body) where status == 409 {
+            let refusal = (try? JSONDecoder().decode(MachineActionRefusal.self, from: Data(body.utf8))) ?? MachineActionRefusal()
+            if refusal.canForce {
+                prompt = BoxActionPrompt(machineId: machine.id, name: machine.name, session: machine.box?.ownerSessionId, action: action,
+                                         lost: refusal.lost, message: refusal.error)
+            } else {
+                actionError = refusal.error.isEmpty ? "The server refused that." : refusal.error
+            }
+        } catch {
+            actionError = error.localizedDescription
+        }
+        await refresh()
+    }
+
+    /// `nomac stop` for the Mac the active server started.
+    func stopNomac(on serverId: String) async {
+        guard let c = connections.connection(serverId) else { return }
+        busy.insert("nomac")
+        defer { busy.remove("nomac") }
+        do {
+            try await source(c).stopNomac()
+            actionError = nil
+        } catch {
+            actionError = error.localizedDescription
         }
         await refresh()
     }

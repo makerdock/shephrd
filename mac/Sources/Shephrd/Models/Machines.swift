@@ -15,9 +15,11 @@ enum MachineStatus: String, LenientEnum {
     static let unknownCase = MachineStatus.unknown
 }
 
-/// Only actions whose route exists: `revoke` is `POST /api/lan/devices/:id/revoke` on a device.
+/// Only actions whose route exists: `revoke` is `POST /api/lan/devices/:id/revoke` on a device; `stop` / `resume` /
+/// `delete` are the box routes (`/api/machines/boxes/:id/…`, full scope only) and `stop` on the NoMac row is
+/// `POST /api/machines/nomac/stop`.
 enum MachineAction: String, LenientEnum {
-    case revoke, unknown
+    case revoke, stop, resume, delete, unknown
     static let unknownCase = MachineAction.unknown
 }
 
@@ -68,6 +70,62 @@ struct MachineBoxInfo: Codable, Hashable, Sendable {
 struct MachineNomacInfo: Codable, Hashable, Sendable {
     var running: Bool = false
     var creditUsd: Double?
+    /// NoMac's daily spend cap and the credit used today (UTC, estimated).
+    var capUsd: Double?
+    var spentTodayUsd: Double?
+    /// The running Mac was started from another folder: listed, never stopped by Shephrd.
+    var elsewhere: Bool = false
+
+    enum CodingKeys: String, CodingKey { case running, creditUsd, capUsd, spentTodayUsd, elsewhere }
+
+    init() {}
+    init(running: Bool = false, creditUsd: Double? = nil, capUsd: Double? = nil, spentTodayUsd: Double? = nil, elsewhere: Bool = false) {
+        self.running = running
+        self.creditUsd = creditUsd
+        self.capUsd = capUsd
+        self.spentTodayUsd = spentTodayUsd
+        self.elsewhere = elsewhere
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        running = (try? c.decodeIfPresent(Bool.self, forKey: .running)) ?? false
+        creditUsd = try? c.decodeIfPresent(Double.self, forKey: .creditUsd)
+        capUsd = try? c.decodeIfPresent(Double.self, forKey: .capUsd)
+        spentTodayUsd = try? c.decodeIfPresent(Double.self, forKey: .spentTodayUsd)
+        elsewhere = (try? c.decodeIfPresent(Bool.self, forKey: .elsewhere)) ?? false
+    }
+}
+
+/// `MachineActionRefusal` (packages/shared/src/machines.ts): a box stop / delete the server refused. `reason` `unpushed`
+/// or `unreadable` means work would be lost: the page asks again and sends `force: true` if the user confirms.
+struct MachineActionRefusal: Codable, Hashable, Sendable {
+    var error: String = ""
+    var reason: String = "failed"
+    var lost: [String] = []
+
+    enum CodingKeys: String, CodingKey { case error, reason, lost }
+
+    init(error: String = "", reason: String = "failed", lost: [String] = []) {
+        self.error = error
+        self.reason = reason
+        self.lost = lost
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        error = (try? c.decodeIfPresent(String.self, forKey: .error)) ?? ""
+        reason = (try? c.decodeIfPresent(String.self, forKey: .reason)) ?? "failed"
+        lost = (try? c.decodeIfPresent([String].self, forKey: .lost)) ?? []
+    }
+
+    /// Work would be lost (the user can still go ahead).
+    var canForce: Bool { reason == "unpushed" || reason == "unreadable" }
+}
+
+/// Body of a box stop / delete.
+struct MachineActionRequest: Codable, Hashable, Sendable {
+    var force: Bool = false
 }
 
 struct Machine: Codable, Hashable, Sendable, Identifiable {
