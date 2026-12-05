@@ -50,7 +50,7 @@ struct RootView: View {
                 HStack(spacing: 0) {
                     // Collapsed, the traffic lights sit over the header row: it makes room for them, then the toggle.
                     if layout.sidebarCollapsed { CollapsedSidebarControls() }
-                    if let idea = store.selectedIdea { IdeaHeader(idea: idea) } else if store.showOverview { OverviewHeader() } else { TabStripView() }
+                    if let idea = store.selectedIdea { IdeaHeader(idea: idea) } else if store.showMachines { OverviewHeader(title: "Machines") } else if store.showOverview { OverviewHeader() } else { TabStripView() }
                     SideChatHeaderSlot()
                 }
                 if case .offline(let reason) = store.connection { OfflineBanner(reason: reason) }
@@ -108,6 +108,8 @@ struct RootView: View {
         // An idea's page (the sidebar's Ideas section) covers the Overview and the selected Workspace.
         if let idea = store.selectedIdea {
             IdeaView(idea: idea).id(idea.id)
+        } else if store.showMachines {
+            MachinesPage()
         } else if store.showOverview && store.state != nil {
             OverviewView()
         } else if let ws = store.selectedWorkspace {
@@ -151,9 +153,12 @@ private struct SideChatOpenRouting: ViewModifier {
 
 /// The Overview page's chrome, in place of the tab strip: its title, draggable like the strip.
 struct OverviewHeader: View {
+    /// "Machines" on the Machines page, which shares the header.
+    var title = "Overview"
+
     var body: some View {
         HStack(spacing: 8) {
-            Text("Overview").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+            Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                 .padding(.bottom, 12)
             WindowDragArea().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
