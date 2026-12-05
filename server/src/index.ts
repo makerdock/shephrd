@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { config } from './config.ts';
+import { registerServer } from './host-servers.ts';
+import { serverIdentity } from './server-info.ts';
 import { Fleet } from './fleet.ts';
 import { HerdrAutostart } from './herdr/autostart.ts';
 import { localOnly } from './http/guard.ts';
@@ -127,6 +129,7 @@ if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
 app.listen(config.port, config.host, () => {
   console.log(`[shephrd] listening on http://localhost:${config.port}  (herdr socket: ${config.herdrSocket})`);
   void lan.init();
+  registerServer({ id: serverIdentity().id, pid: process.pid, port: config.port, dataDir: config.dataDir, startedAt: Date.now() });
   // The first launch of a new Claude CLI binary is slow; pay it now, not on the first unnamed idea (ideas/naming.ts).
   void warmCheapModel().then((ms) => ms !== null && console.log(`[shephrd] cheap model warmed in ${ms} ms`));
 });

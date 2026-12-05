@@ -14,7 +14,7 @@
  * stripping, like the server. The QR code comes from `qrcode-terminal` (root dependency); without it the link is still
  * printed.
  */
-import type { LanPairing, LanScope, LanStatus } from '@shephrd/shared';
+import type { LanPairing, LanScope, LanStatus, ServerInfo } from '@shephrd/shared';
 import { withName } from '../server/src/lan/link.ts';
 
 type Args = { scope: LanScope; name: string | null; port: number; json: boolean };
@@ -27,7 +27,7 @@ Opens a pairing code on the Shephrd server running on this machine and prints a 
   --scope full    the Mac app, full control of this server: shephrd://pair?…
   --name          the name the app shows for this server (default: SHEPHRD_SERVER_NAME or the hostname)
   --port          the server's API port (default: SHEPHRD_PORT or 4848)
-  --json          print {link, code, expiresAt, scope} as JSON, no QR code`;
+  --json          print {link, code, expiresAt, scope, warning?} as JSON, no QR code`;
 
 function fail(message: string): never {
   console.error(`shephrd pair: ${message}`);
@@ -112,10 +112,11 @@ async function main() {
   if (opened.status !== 200) fail(`the server refused (${opened.status}): ${opened.json?.error ?? 'no details'}`);
   const pairing = (opened.json as LanStatus).pairing as LanPairing | null;
   if (!pairing) fail('the server opened no pairing (is it an older version?)');
+  const warning = ((await call(args.port, 'GET', '/api/server')).json as ServerInfo | null)?.hostWarning ?? null;
   const link = args.name ? withName(pairing.link, args.name) : pairing.link;
 
   if (args.json) {
-    console.log(JSON.stringify({ link, code: pairing.code, expiresAt: pairing.expiresAt, scope: pairing.scope }, null, 2));
+    console.log(JSON.stringify({ link, code: pairing.code, expiresAt: pairing.expiresAt, scope: pairing.scope, ...(warning ? { warning } : {}) }, null, 2));
     return;
   }
   const code = await qr(link);
@@ -128,6 +129,7 @@ async function main() {
   );
   console.log(`\n  ${link}\n`);
   console.log(`  Code ${pretty(pairing.code)} · single use · expires in ${minutes} min`);
+  if (warning) console.log(`\n  Warning: ${warning}`);
 }
 
 // Run only as a script (`node scripts/pair.ts`), so the argument parser can be imported.

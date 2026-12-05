@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import express from 'express';
 import { API_COMPAT, loadServerId, parseHerdrVersion, ServerIdentity, serverName, serverRoute } from './server-info.ts';
+import { hostFingerprint } from './host-servers.ts';
 import { PAIR_SCHEME, pairLink, withName } from './lan/link.ts';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-server-info-'));
@@ -59,11 +60,13 @@ describe('server name and herdr version', () => {
       version: '1.2.3',
       env: {},
       herdrVersion: () => new Promise((r) => (answer = r)),
+      machineId: () => 'mid',
+      hostWarning: () => null,
     });
     assert.equal(id.current().herdrVersion, null);
     const pending = id.info();
     answer('0.9.5');
-    assert.deepEqual(await pending, { id: id.id, name: 'box', hostname: 'box', os: process.platform, version: '1.2.3', herdrVersion: '0.9.5', api: API_COMPAT });
+    assert.deepEqual(await pending, { id: id.id, name: 'box', hostname: 'box', os: process.platform, version: '1.2.3', herdrVersion: '0.9.5', api: API_COMPAT, hostId: hostFingerprint('box', () => 'mid') });
   });
 
   it('a failing herdr probe reads as null, not an error', async () => {
@@ -74,7 +77,7 @@ describe('server name and herdr version', () => {
 
 describe('GET /api/server', () => {
   it('serves ServerInfo with the same id on every request', async () => {
-    const identity = new ServerIdentity({ dataDir: path.join(tmp, 'f'), hostname: 'box', env: { SHEPHRD_SERVER_NAME: 'my box' }, herdrVersion: async () => '0.9.5' });
+    const identity = new ServerIdentity({ dataDir: path.join(tmp, 'f'), hostname: 'box', env: { SHEPHRD_SERVER_NAME: 'my box' }, herdrVersion: async () => '0.9.5', machineId: () => 'mid', hostWarning: () => null });
     const app = express();
     app.get('/api/server', serverRoute(identity));
     const server = http.createServer(app);
@@ -83,7 +86,7 @@ describe('GET /api/server', () => {
     try {
       const get = async () => (await fetch(`http://127.0.0.1:${port}/api/server`)).json();
       const one = await get();
-      assert.deepEqual(one, { id: identity.id, name: 'my box', hostname: 'box', os: process.platform, version: identity.current().version, herdrVersion: '0.9.5', api: API_COMPAT });
+      assert.deepEqual(one, { id: identity.id, name: 'my box', hostname: 'box', os: process.platform, version: identity.current().version, herdrVersion: '0.9.5', api: API_COMPAT, hostId: hostFingerprint('box', () => 'mid') });
       assert.match(one.version, /^\d+\.\d+\.\d+/, 'the root package.json version');
       assert.deepEqual(await get(), one);
     } finally {

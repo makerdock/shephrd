@@ -11,7 +11,9 @@ const run = promisify(execFile);
  * One cheap reading of this Mac. No sampler here may add load of its own:
  * - CPU: `os.loadavg()` / `os.availableParallelism()` (no process).
  * - Disk: `fs.statfs` on the data dir's volume (no process).
- * - Memory pressure: `sysctl -n kern.memorystatus_vm_pressure_level` (1 normal, 2 warn, 4 critical).
+ * - Memory pressure: `sysctl -n kern.memorystatus_vm_pressure_level` (1 normal, 2 warn, 4 critical). On Linux, two file
+ *   reads instead (no process): `/proc/meminfo` (MemAvailable / MemTotal) and, when the kernel has it, `/proc/pressure/memory`
+ *   (PSI); see `linuxMemory` for the thresholds.
  * - Heavy processes: one `ps -axo pid=,ppid=,pgid=,etime=,pcpu=,rss=,comm=`, then `ps -ww -E -p <heavy pids>` (args + environment) for the
  *   few heavy ones, to read the `HERDR_PANE_ID` each inherited from its agent's pane and tell `node --test` from a server.
  * - Thermal: `pmset -g therm`, at most once a minute (`THERMAL_EVERY_MS`); the Mac app's relayed
@@ -151,6 +153,53 @@ export function pressureLevel(raw: string): MemoryPressure | null {
   return null;
 }
 
+/** Linux memory thresholds: warn below 15 % available or PSI `some avg10` over 10; critical below 7 % or PSI `full avg10` over 5. */
+export const LINUX_MEM = { warnAvailPct: 15, criticalAvailPct: 7, warnSome: 10, criticalFull: 5 } as const;
+
+/** `/proc/meminfo` → percent of memory available (MemAvailable / MemTotal × 100); null when either line is missing. */
+export function parseMeminfo(text: string): number | null {
+  const kb = (k: string) => {
+    const m = new RegExp(`^${k}:\\s+(\\d+)`, 'm').exec(text);
+    return m ? Number(m[1]) : null;
+  };
+  const total = kb('MemTotal');
+  const avail = kb('MemAvailable');
+  return total && avail !== null ? (avail / total) * 100 : null;
+}
+
+/** `/proc/pressure/memory` (`some avg10=… …` / `full avg10=… …`) → the avg10 of each line; null for a line that's missing. */
+export function parsePsi(text: string): { some: number | null; full: number | null } {
+  const avg = (kind: string) => {
+    const m = new RegExp(`^${kind}\\s.*?\\bavg10=([\\d.]+)`, 'm').exec(text);
+    return m ? Number(m[1]) : null;
+  };
+  return { some: avg('some'), full: avg('full') };
+}
+
+/** Memory level from the two Linux readings (either may be null); null when neither was readable. */
+export function linuxMemory(availPct: number | null, psi: { some: number | null; full: number | null } | null): MemoryPressure | null {
+  if (availPct === null && !psi) return null;
+  const t = LINUX_MEM;
+  if ((availPct !== null && availPct < t.criticalAvailPct) || (psi?.full ?? 0) > t.criticalFull) return 'critical';
+  if ((availPct !== null && availPct < t.warnAvailPct) || (psi?.some ?? 0) > t.warnSome) return 'warn';
+  return 'normal';
+}
+
+/** Reads Linux memory through `read(path)` (a file's text, or null) so tests don't touch /proc. */
+export function readLinuxMemory(read: (file: string) => string | null): MemoryPressure | null {
+  const meminfo = read('/proc/meminfo');
+  const psi = read('/proc/pressure/memory');
+  return linuxMemory(meminfo === null ? null : parseMeminfo(meminfo), psi === null ? null : parsePsi(psi));
+}
+
+const readProc = (file: string): string | null => {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+};
+
 /**
  * `pmset -g therm` → a thermal state from `CPU_Speed_Limit` (100 = not throttled): < 100 fair, < 80 serious, < 50
  * critical. "No thermal warning level has been recorded" (and no speed limit line) is nominal. `speedLimit` is the raw value.
@@ -206,7 +255,8 @@ export async function sampleSystem(diskPath: string, now = Date.now()): Promise<
   } catch {
     // Unknown: 0 never trips the disk thresholds (classify skips 0).
   }
-  const memory = pressureLevel(await quiet('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level']));
+  const memory =
+    process.platform === 'linux' ? readLinuxMemory(readProc) : pressureLevel(await quiet('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level']));
   const rows = parsePs(await quiet('ps', ['-axo', PS_COLUMNS]));
   const cand = candidates(rows)
     .sort((a, b) => b.cpu - a.cpu)

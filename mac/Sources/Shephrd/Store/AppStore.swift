@@ -192,12 +192,17 @@ final class AppStore {
     /// The main area shows the Overview page (the sidebar's first entry) instead of the selected Workspace.
     /// Every assignment is a navigation (the Overview, or back to a Workspace), so it also leaves an open idea page.
     var showOverview = false {
-        didSet { selectedIdeaId = nil }
+        didSet { selectedIdeaId = nil; showMachines = false }
     }
+    /// The main area shows the Machines page (the sidebar's entry above the footer, ⌘⇧M). Any navigation assigns
+    /// `showOverview` or `selectedIdeaId`, which leaves it; `openMachines()` sets it last.
+    var showMachines = false
     /// Every idea (`GET /ideas`, then the SSE `ideas` event re-sends the whole list; `IdeasStore.swift`).
     var ideas: [Idea] = []
     /// The idea whose page the main area shows (the sidebar's Ideas section), over the Overview and the Workspace.
-    var selectedIdeaId: String?
+    var selectedIdeaId: String? {
+        didSet { if selectedIdeaId != nil { showMachines = false } }
+    }
     /// The sidebar's tab (Workspaces | Ideas). Set it through `showSidebarTab(_:)`, which remembers it
     /// (`SidebarTabStore.swift`).
     var sidebarTab: SidebarTab = .workspaces
@@ -1172,6 +1177,15 @@ extension AppStore {
         let wasActive = id == serverId
         connections.remove(id)
         if wasActive { switchServer(to: connections.fallbackId) }
+    }
+
+    /// "Revoke and forget…": the server revokes this Mac's token, then it is forgotten here. When the server can't be
+    /// asked (`.failed`) nothing is forgotten: the caller offers `removeServer` as "Forget anyway".
+    @discardableResult
+    func revokeAndForgetServer(_ id: String, session: URLSession? = nil) async -> RevokeOutcome {
+        let outcome = await connections.revoke(id, session: session)
+        if outcome.tokenIsDead { removeServer(id) }
+        return outcome
     }
 
     /// Everything that came from a server, back to how a fresh launch starts. UI preferences kept in UserDefaults

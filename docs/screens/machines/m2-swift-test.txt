@@ -1,0 +1,16 @@
+$ swift test --filter MachinesDecodingTests      # on a NoMac Mac, mac/
+Test Suite 'Selected tests' started at 2026-12-05 15:52:06.563.
+Test Suite 'ShephrdTests.xctest' started at 2026-12-05 15:52:06.563.
+Test Suite 'MachinesDecodingTests' started at 2026-12-05 15:52:06.563.
+Test Case '-[ShephrdTests.MachinesDecodingTests testLenient]' started.
+Test Case '-[ShephrdTests.MachinesDecodingTests testLenient]' passed (0.001 seconds).
+Test Case '-[ShephrdTests.MachinesDecodingTests testListDecodes]' started.
+Test Case '-[ShephrdTests.MachinesDecodingTests testListDecodes]' passed (0.000 seconds).
+Test Case '-[ShephrdTests.MachinesDecodingTests testRoundTrip]' started.
+Test Case '-[ShephrdTests.MachinesDecodingTests testRoundTrip]' passed (0.000 seconds).
+Test Suite 'MachinesDecodingTests' passed at 2026-12-05 15:52:06.565.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'ShephrdTests.xctest' passed at 2026-12-05 15:52:06.565.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'Selected tests' passed at 2026-12-05 15:52:06.565.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds

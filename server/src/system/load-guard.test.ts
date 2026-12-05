@@ -7,7 +7,7 @@ import path from 'node:path';
 import { LoadGuard, RESUME_HOLD_MS, SAMPLE_MS, WAKE_WINDOW_MS, type GuardAgent, type GuardDeps } from './load-guard.ts';
 import { toldStore } from './told-store.ts';
 import { classify, DEFAULT_THRESHOLDS, initialPolicy, pickPause, readSettings, step, type LoadSample } from './policy.ts';
-import { groupByPane, heavyLabel, parseEnvPs, parseEtime, parsePs, parseTherm, pressureLevel, type RawSample } from './sample.ts';
+import { groupByPane, heavyLabel, linuxMemory, parseMeminfo, parsePsi, readLinuxMemory, parseEnvPs, parseEtime, parsePs, parseTherm, pressureLevel, type RawSample } from './sample.ts';
 import { duration, findOrphans, heavyGroups, parseDescribe, type OrphanProcs } from './orphans.ts';
 import { parseDu } from './disk.ts';
 
@@ -720,4 +720,35 @@ test('wake: after the window the normal rules resume, and a genuinely busy Mac g
   calm.set(raw(3));
   await calm.tick(WAKE_WINDOW_MS / SAMPLE_MS);
   assert.equal(calm.guard.level, 'ok');
+});
+
+const MEMINFO = (availKb: number) => `MemTotal:       16000000 kB\nMemFree:          200000 kB\nMemAvailable:   ${availKb} kB\nBuffers:           1000 kB\n`;
+const PSI = (some: number, full: number) => `some avg10=${some.toFixed(2)} avg60=0.00 avg300=0.00 total=123\nfull avg10=${full.toFixed(2)} avg60=0.00 avg300=0.00 total=45\n`;
+
+test('Linux: /proc/meminfo and PSI parse', () => {
+  assert.equal(parseMeminfo(MEMINFO(8000000)), 50);
+  assert.equal(parseMeminfo('MemTotal: 100 kB\n'), null);
+  assert.deepEqual(parsePsi(PSI(12.5, 3.25)), { some: 12.5, full: 3.25 });
+  assert.deepEqual(parsePsi('some avg10=1.00 avg60=0 avg300=0 total=1\n'), { some: 1, full: null });
+});
+
+test('Linux: memory level from available % and PSI', () => {
+  assert.equal(linuxMemory(50, { some: 0, full: 0 }), 'normal');
+  assert.equal(linuxMemory(14, null), 'warn');
+  assert.equal(linuxMemory(50, { some: 11, full: 0 }), 'warn');
+  assert.equal(linuxMemory(6, null), 'critical');
+  assert.equal(linuxMemory(50, { some: 30, full: 6 }), 'critical');
+  assert.equal(linuxMemory(null, null), null);
+  const files = (m: string | null, p: string | null) => (f: string) => (f === '/proc/meminfo' ? m : f === '/proc/pressure/memory' ? p : null);
+  assert.equal(readLinuxMemory(files(MEMINFO(1000000), null)), 'critical'); // 6.25 %, no PSI on this kernel
+  assert.equal(readLinuxMemory(files(MEMINFO(12000000), PSI(0, 0))), 'normal');
+  assert.equal(readLinuxMemory(files(null, null)), null);
+});
+
+test('Linux: memory fixtures drive busy / overloaded, same as macOS pressure', () => {
+  const t = DEFAULT_THRESHOLDS;
+  const at = (memory: ReturnType<typeof linuxMemory>): LoadSample => ({ load1: 0.1, cores: 4, memory, thermal: null, diskFreeBytes: 0 });
+  assert.equal(classify(at(readLinuxMemory((f) => (f === '/proc/meminfo' ? MEMINFO(12000000) : null))), t, 'enter').level, 'ok');
+  assert.equal(classify(at(readLinuxMemory((f) => (f === '/proc/meminfo' ? MEMINFO(2000000) : null))), t, 'enter').level, 'busy');
+  assert.equal(classify(at(readLinuxMemory((f) => (f === '/proc/meminfo' ? MEMINFO(500000) : null))), t, 'enter').level, 'overloaded');
 });

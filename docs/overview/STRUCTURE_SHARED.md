@@ -7,6 +7,7 @@ PA's `send_revive_request` tool both send it, so it lives here once. Keep its te
 | Type | Meaning |
 |---|---|
 | `AgentStatus` | herdr lifecycle: `idle`, `working`, `blocked`, `done`, `unknown`. |
+| `RunnerPin` / `RunnerChosenBy`, `Workspace.runnerDefault` | The Workspace's pinned runner and who decided a Session's/Worker's runner; `ExecutionInfo.reason/chosenBy` and `SessionInfo.runnerReason/runnerBy` carry the one-line why (additive, M7). |
 | `ExecutionInfo` / `NomacInfo` | `Orchestrator.execution` (docs/API.md "Where Sessions and Workers run"): where a Session and its Workers run (Instabox box ids, local count, the local-fallback reason, NoMac active/machine/inBoxes); `SpawnedAgent` gained `runner` / `box` / `note`; `SpawnWorkerResult.note`. Swift: `ExecutionInfo`, `ExecutionWorkers`, `NomacInfo` in `Wire.swift`. |
 | `HarnessId` | `Agent.harness`, `SpawnedAgent.harness`, `Orchestrator.harness` (its Lead's): the harness an agent runs on, for the apps' harness mark. `claude`, `codex`, `opencode`, `devin`, `eve`, any other herdr kind as is, or `unknown`. Set from launch (the `shephrd_harness` pane stamp), so it is known while `kind` is still `unknown`. `WorkspaceAgentState.harness` is an `OrchestratorHarness`. Swift: optional `harness` on each mirror plus `harnessId` (falls back to `kind`) and the `Harness` enum in `Wire.swift`. |
 | `Agent` | One unstamped agent pane (a Lead or Co-located agent). `paneId` addresses it for content, prompts and keys. `handle` is what you type after `@` to message it in its channel. `kind` is always set: `unknown` while herdr has not detected the agent (a tab that is starting). |
@@ -343,6 +344,15 @@ the SSE `load` event, added to `ShephrdEvent`), `LoadActionResult` (Pause all / 
 (what `spawn_session` / `start_project` return while overloaded). `AttentionItem.kind` gains `system` (the guard's
 cards, scope `"system"`; an orphan card adds the action `stop`). Swift mirror: `mac/…/Models/SystemLoad.swift` (lenient decoding; compiled into
 `mobile/` too), `ServerEvent.load` and `AttentionKind.system` in `Wire.swift`. Tests: `mac/Tests/ShephrdTests/SystemLoadDecodingTests.swift`.
+
+## machines.ts
+
+The Machines page (docs/API.md "Machines", server `src/machines/`), re-exported from `index.ts`: `MachineKind` (`server` |
+`device` | `box` | `nomac` | `ssh`, the last reserved), `MachineStatus`, `MachineAction` (only actions with a route:
+`revoke`, `stop`, `resume`, `delete`), `MachineActionRequest` / `MachineActionRefusal` (box stop / delete), `MachineCost` (always `estimated: true`), the per-kind blocks `MachineServerInfo`, `MachineDeviceInfo`,
+`MachineBoxInfo` (`orphan`, `ownerSessionId`, `worker`), `MachineNomacInfo`, `Machine` and `MachineList` (`GET
+/api/machines`: `machines`, `spend` for the whole Instabox account, `notes` for sources that couldn't be read). Swift mirror:
+`mac/…/Models/Machines.swift` (lenient decoding). Tests: `mac/Tests/ShephrdTests/MachinesDecodingTests.swift`.
 
 ## migration.ts
 

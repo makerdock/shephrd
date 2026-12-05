@@ -18,6 +18,10 @@ export interface ServerInfo {
   herdrVersion: string | null;
   /** What it works with; absent on a server from before API levels. */
   api?: ApiCompat;
+  /** Hash of /etc/machine-id (else the hostname): two servers with the same `hostId` run on one host. Absent on an older server. */
+  hostId?: string;
+  /** Set when another Shephrd server is running on this host (server/src/host-servers.ts); a warning only, never a refusal. */
+  hostWarning?: string;
 }
 
 /**

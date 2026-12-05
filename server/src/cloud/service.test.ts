@@ -148,14 +148,48 @@ test('spend: leased Macs do not count against the cap', () => {
 
 test('default runner: a box when on and possible; an explicit choice wins; otherwise local, with the reason', () => {
   const on = { enabled: true, repo: 'o/r', committed: true };
-  assert.deepEqual(chooseRunner(on), { runner: 'cloud', note: null });
-  assert.deepEqual(chooseRunner({ ...on, harness: 'claude' }), { runner: 'cloud', note: null });
-  assert.deepEqual(chooseRunner({ ...on, runner: 'local' }), { runner: 'local', note: null });
-  assert.deepEqual(chooseRunner({ ...on, enabled: false }), { runner: 'local', note: null });
-  assert.deepEqual(chooseRunner({ ...on, enabled: false, runner: 'cloud' }), { runner: 'cloud', note: null });
+  const pick = (f: Parameters<typeof chooseRunner>[0]) => {
+    const c = chooseRunner(f);
+    return `${c.runner}/${c.chosenBy}`;
+  };
+  assert.equal(pick(on), 'cloud/global-default');
+  assert.equal(pick({ ...on, harness: 'claude' }), 'cloud/global-default');
+  assert.equal(pick({ ...on, runner: 'local' }), 'local/workspace-agent');
+  assert.equal(pick({ ...on, enabled: false }), 'local/global-default');
+  assert.equal(pick({ ...on, enabled: false, runner: 'cloud' }), 'cloud/workspace-agent');
   assert.match(chooseRunner({ ...on, harness: 'codex' }).note!, /codex/);
   assert.match(chooseRunner({ ...on, repo: null }).note!, /GitHub origin/);
   assert.match(chooseRunner({ ...on, committed: false }).note!, /no commits/);
+});
+
+test('default runner: agent → Workspace pin → auto, and the server fallbacks keep their own reason', () => {
+  const on = { enabled: true, repo: 'o/r', committed: true };
+  const reason = 'needs this machine: uses the Simulator';
+  // The agent's explicit runner and reason beat any pin.
+  assert.deepEqual(chooseRunner({ ...on, pin: 'cloud', runner: 'local', reason }), { runner: 'local', note: null, reason, chosenBy: 'workspace-agent' });
+  assert.equal(chooseRunner({ ...on, pin: 'local', runner: 'cloud', reason: 'no local state' }).runner, 'cloud');
+  // A pin beats auto, in both directions, even with Instabox on/off.
+  const local = chooseRunner({ ...on, pin: 'local' });
+  assert.deepEqual([local.runner, local.chosenBy, local.note], ['local', 'workspace-default', null]);
+  assert.match(local.reason, /this machine/);
+  const cloud = chooseRunner({ ...on, pin: 'cloud' });
+  assert.deepEqual([cloud.runner, cloud.chosenBy], ['cloud', 'workspace-default']);
+  // A cloud pin still falls back where a box can't work, saying why.
+  for (const [facts, why] of [
+    [{ ...on, pin: 'cloud' as const, repo: null }, /GitHub origin/],
+    [{ ...on, pin: 'cloud' as const, committed: false }, /no commits/],
+    [{ ...on, pin: 'cloud' as const, harness: 'codex' as const }, /codex/],
+    [{ ...on, pin: 'cloud' as const, enabled: false }, /Instabox is off/],
+  ] as const) {
+    const c = chooseRunner(facts);
+    assert.deepEqual([c.runner, c.chosenBy], ['local', 'server-fallback']);
+    assert.match(c.reason, why);
+  }
+  // Auto fallbacks are the server's.
+  assert.equal(chooseRunner({ ...on, pin: 'auto', repo: null }).chosenBy, 'server-fallback');
+  assert.equal(chooseRunner({ ...on, pin: 'auto' }).chosenBy, 'global-default');
+  // An agent's runner with no reason still records one.
+  assert.match(chooseRunner({ ...on, runner: 'local' }).reason, /Workspace agent/);
 });
 
 // ---- Sign-in -----------------------------------------------------------------------------------------------------

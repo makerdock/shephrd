@@ -61,6 +61,10 @@ struct PhoneAccessView: View {
 
                 if let s = status, s.listening {
                     section("Pair a phone") {
+                        if s.devices.contains(where: { $0.isActive() && $0.needsRepair }) {
+                            Label("The address or certificate changed: phones paired before it have to pair again. Make a code and scan it on each phone; it updates the \(store.serverName) entry in place.", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                                .foregroundStyle(.orange).font(.caption).fixedSize(horizontal: false, vertical: true)
+                        }
                         if let p = s.pairing, p.scope != LanScope.full {
                             HStack(alignment: .top, spacing: 16) {
                                 if let qr = QRCode.image(p.link) {
@@ -79,6 +83,7 @@ struct PhoneAccessView: View {
                                             NSPasteboard.general.clearContents()
                                             NSPasteboard.general.setString(p.link, forType: .string)
                                         }
+                                        Button("New code") { run { try await api.startLanPairing() } }.disabled(busy)
                                         Button("Cancel") { run { try await api.cancelLanPairing() } }
                                     }
                                 }
@@ -89,7 +94,7 @@ struct PhoneAccessView: View {
                                 Text("A code for pairing a Mac is open. Pairing a phone replaces it.")
                                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
-                            Button("Pair a phone…") { run { try await api.startLanPairing() } }.disabled(busy)
+                            Button(s.devices.contains(where: { $0.isActive() && $0.needsRepair }) ? "Re-pair phones…" : "Pair a phone…") { run { try await api.startLanPairing() } }.disabled(busy)
                         }
                     }
                 }
@@ -186,6 +191,7 @@ struct PhoneAccessView: View {
         let date = { (ms: Double) in f.localizedString(for: Date(timeIntervalSince1970: ms / 1000), relativeTo: Date()) }
         if let r = d.revokedAt { return "Revoked \(date(r))" }
         if !d.isActive() { return "Expired \(date(d.expiresAt))" }
+        if d.needsRepair { return "Address changed: re-pair" }
         let seen = d.lastSeenAt.map { "last seen \(date($0))" } ?? "not seen yet"
         return "Paired \(date(d.createdAt)) · \(seen) · expires \(date(d.expiresAt))"
     }

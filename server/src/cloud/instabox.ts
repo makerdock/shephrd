@@ -149,12 +149,15 @@ interface MachineJson {
   state?: string;
   desiredState?: string;
   metadata?: Record<string, unknown>;
+  createdAt?: unknown;
+  created_at?: unknown;
 }
 
 export function toBox(m: MachineJson): Box {
   const meta: Record<string, string> = {};
   for (const [k, v] of Object.entries(m.metadata ?? {})) if (typeof v === 'string') meta[k] = v;
-  return { id: m.id, name: m.name, state: boxState(m.state), meta };
+  const made = Date.parse(String(m.createdAt ?? m.created_at ?? ''));
+  return { id: m.id, name: m.name, state: boxState(m.state), meta, ...(Number.isFinite(made) ? { createdAt: made } : {}) };
 }
 
 /** `create` argv for these options; exported so the test can check nothing secret lands in it. */
@@ -250,6 +253,17 @@ export class InstaboxProvider implements BoxProvider {
 
   async remove(boxId: string): Promise<void> {
     await cliJson(['rm', checkId(boxId), '--yes'], { timeoutMs: 120_000 });
+  }
+
+  async stop(boxId: string): Promise<void> {
+    await cliJson(['stop', checkId(boxId)], { timeoutMs: 120_000 });
+  }
+
+  /** `resume` picks up a paused box; a stopped one needs `start`. */
+  async resume(boxId: string): Promise<void> {
+    const r = await runCli(['resume', checkId(boxId), '--json'], { timeoutMs: 120_000 });
+    if (r.code === 0) return;
+    await cliJson(['start', checkId(boxId)], { timeoutMs: 120_000 });
   }
 
   /**
