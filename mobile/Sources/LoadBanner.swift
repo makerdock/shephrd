@@ -1,19 +1,20 @@
 import SwiftUI
 
 /// The Overview's banner when the Mac is overloaded or every agent is paused (the load guard, `MobileStore.systemLoad`):
-/// "Mac overloaded · load 4.0×/core, disk 2.3 GB free", and what Shephrd is doing about it. Nothing when it is fine.
+/// "<server> overloaded · load 4.0×/core, disk 2.3 GB free", and what Shephrd is doing about it. Nothing when it is fine.
 /// Read-only: Pause all / Resume all stay on the Mac.
 struct LoadBanner: View {
     @Environment(MobileStore.self) private var store
 
     var body: some View {
         if let l = store.systemLoad, l.level == .overloaded || l.manualPause || l.slots.isFull || !l.slots.queue.isEmpty {
+            let server = store.connection?.displayName ?? "The server"
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: l.manualPause ? "pause.circle.fill" : "flame.fill")
                     .foregroundStyle(Theme.needs)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(l.manualPause ? "Agents paused on the Mac" : l.level == .overloaded ? "Mac overloaded" : "Local agents: \(l.slots.label)")
+                    Text(l.manualPause ? "Agents paused on \(server)" : l.level == .overloaded ? "\(server) overloaded" : "Local agents: \(l.slots.label)")
                         .font(.subheadline.weight(.semibold))
                     Text(detail(l))
                         .font(.footnote)

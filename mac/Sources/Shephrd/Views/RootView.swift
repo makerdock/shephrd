@@ -50,7 +50,7 @@ struct RootView: View {
                 HStack(spacing: 0) {
                     // Collapsed, the traffic lights sit over the header row: it makes room for them, then the toggle.
                     if layout.sidebarCollapsed { CollapsedSidebarControls() }
-                    if let idea = store.selectedIdea { IdeaHeader(idea: idea) } else if store.showOverview { OverviewHeader() } else { TabStripView() }
+                    if let idea = store.selectedIdea { IdeaHeader(idea: idea) } else if store.showMachines { OverviewHeader(title: "Machines") } else if store.showOverview { OverviewHeader() } else { TabStripView() }
                     SideChatHeaderSlot()
                 }
                 if case .offline(let reason) = store.connection { OfflineBanner(reason: reason) }
@@ -108,6 +108,8 @@ struct RootView: View {
         // An idea's page (the sidebar's Ideas section) covers the Overview and the selected Workspace.
         if let idea = store.selectedIdea {
             IdeaView(idea: idea).id(idea.id)
+        } else if store.showMachines {
+            MachinesPage()
         } else if store.showOverview && store.state != nil {
             OverviewPage()
         } else if let ws = store.selectedWorkspace {
@@ -151,9 +153,12 @@ private struct SideChatOpenRouting: ViewModifier {
 
 /// The Overview page's chrome, in place of the tab strip: its title, draggable like the strip.
 struct OverviewHeader: View {
+    /// "Machines" on the Machines page, which shares the header.
+    var title = "Overview"
+
     var body: some View {
         HStack(spacing: 8) {
-            Text("Overview").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+            Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                 .padding(.bottom, 12)
             OverviewTabPicker().padding(.bottom, 7).padding(.leading, 6)
             WindowDragArea().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -188,19 +193,24 @@ struct EmptyFleetView: View {
 }
 
 /// "Server offline" with the command that starts it; for a remote server, that the box is unreachable (it can't be
-/// started from here).
+/// started from here) or refused this Mac's token (expired or revoked), with "Re-pair…": the pair sheet bound to this
+/// server (`PairServerSheet(replacing:)`), which keeps the connection and swaps its address, certificate and token.
 struct OfflineBanner: View {
     @Environment(AppStore.self) private var store
     var reason: String
+    @State private var showRepair = false
+
     var body: some View {
         HStack(spacing: 10) {
             Circle().fill(Theme.warning).frame(width: 7, height: 7)
             if store.isRemote && store.server.needsRepair {
-                Text("\(store.serverName) refused this Mac").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-                Text("Pair it again from the server switcher.").font(Theme.font(13)).foregroundStyle(Theme.text)
+                Text(store.server.isExpired() ? "\(store.serverName)'s pairing expired" : "\(store.serverName) refused this Mac")
+                    .font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Re-pair it with a new code from the server.").font(Theme.font(13)).foregroundStyle(Theme.text)
             } else if store.isRemote {
                 Text("\(store.serverName) is unreachable").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                 Text("Check that the box is up and this Mac is on its Tailscale network. Retrying…").font(Theme.font(13)).foregroundStyle(Theme.text)
+                    .lineLimit(1).truncationMode(.tail)
             } else {
                 Text("Server offline").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                 Text("Start it with").font(Theme.font(13)).foregroundStyle(Theme.text)
@@ -213,11 +223,19 @@ struct OfflineBanner: View {
             Spacer()
             Text(reason).font(Theme.font(11)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: 280, alignment: .trailing)
+            // A moved box (new address) or a reinstalled one (new certificate) needs a new code as much as a dead token.
+            if store.isRemote {
+                Button("Re-pair…") { showRepair = true }
+                    .controlSize(.small)
+                    .disabled(store.demo)
+                    .help("Pair \(store.serverName) again with a new code; its Workspaces and windows stay")
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
         .background(Theme.warning.opacity(0.08))
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+        .sheet(isPresented: $showRepair) { PairServerSheet(replacing: store.server) }
     }
 }
 

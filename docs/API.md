@@ -245,6 +245,7 @@ model on a pinned endpoint, Instabox not ready) also run before the first write,
 | GET | `/workspaces/:id/feed?before=` | The Workspace's Group chat (`FeedPost[]`). |
 | GET | `/workspaces/:id/logo` | The Workspace's logo (`Workspace.logo.url`): a 256 px PNG, or `?original=1` the file as found in the repo. Sandboxing CSP, `nosniff`, immutable (the URL carries `?v=<foundAt>`). 404 without one. Also on the LAN allowlist. |
 | POST | `/workspaces/:id/logo/refetch` | "Refetch logo": run the Workspace's logo run again now (a headless read-only Claude Code run over its repo, plus a scan of the usual places). 202 `{ok}`; the result arrives in `Workspace.logo` with the next `state`. 404 for an unknown Workspace, 400 when it has no repo folder. |
+| GET/PUT | `/workspaces/:id/runner-default` `{runner: 'auto' \| 'local' \| 'cloud'}` | Where new Sessions run (`RunnerPin`; `Workspace.runnerDefault`, also in `state` for the phone to read). Precedence in `chooseRunner`: the Workspace agent's `spawn_session {runner, runnerReason}` → this pin → auto (Instabox on: a box when the repo can run in one). A `cloud` pin still falls back to this machine where a box can't work (no GitHub origin, no commits, a non-Claude harness, Instabox off), with its own reason. Every Session records `{reason, chosenBy}` (`shephrd_runner_reason` / `shephrd_runner_by` pane stamps → `SessionInfo.runnerReason/runnerBy`, `ExecutionInfo.reason/chosenBy`; `chosenBy` is `workspace-agent`, `workspace-default`, `server-fallback` or `global-default`); Workers record `chosenBy` (`SpawnedAgent.chosenBy`). `spawn_session` refuses a `runner` without a `runnerReason`. Not on the LAN allowlist (full scope writes). Code: `server/src/workspaces/runner-pin*.ts`. |
 | GET | `/workspaces/known` | `KnownWorkspaces` `{known: KnownWorkspace[], home}`: repos a Workspace agent has run in (`workspace_agents`), newest first, that have no Workspace open now and still pass the checks below. `KnownWorkspace` = `{root, name, lastSeenAt}`. Also on the LAN. |
 | POST | `/workspaces/refresh` | The app was opened: syncs every Workspace's checkout with its remote and re-profiles what moved (throttled). `{ok}` at once. |
 | POST | `/workspaces` `{root}` or `{repoUrl, parentDir}` | `OpenWorkspaceRequest` → `OpenWorkspaceResult` `{workspaceId, root}`: opens a herdr workspace (`workspace.create`, unfocused, labelled with the folder name) on an **existing** git repo and returns once it is in `state`. `root` is absolute or `~/…`. Refused with `{error}`: 400 not a path, relative, or containing `..` (checked before `~` is expanded); 403 outside home after resolving symlinks (home itself too); 404 no such folder; 422 not a git repo or a linked worktree (`.git` is a file); 409 already open (`workspaceId` of the open one) or being opened. For `{repoUrl, parentDir}`, first clones an HTTPS, `ssh://`, or scp-style SSH URL into `parentDir/<repo-name>` (one trailing `.git` removed). `parentDir` must be an existing absolute directory inside home (home itself is allowed), resolved through symlinks, with no `..`. A pre-existing destination, including an empty folder or symlink, is 409. Mixed request forms, unsafe URLs, local paths and helper protocols are 400. Clone failures/timeouts are 502 and remove only the newly reserved partial checkout; opening failures retain the completed checkout and return its path for retry with `{root}`. Git runs with argv (no shell), a five-minute timeout, no prompts, hooks, templates, submodules, inherited Git configuration or HTTPS redirects. SSH uses existing keys/agent and known hosts; HTTPS is anonymous (use SSH for private repos). Nothing in the repository is executed during cloning. The original `{root}` behavior is unchanged. The herdr plugin's `workspace.created` hook then starts its Workspace agent as for any new workspace. Code: `server/src/workspaces/open.ts`. Also on the LAN. |
@@ -1341,6 +1342,57 @@ another sampler).
 cores · disk X GB free`, followed by what to do (hold off spawning, how many are paused or queued, the warnings,
 including each orphan: `orphaned heavy work (…): <command> · running 22 h · <cwd> · 480 % CPU`).
 
+## Machines
+
+Every machine this server knows about, in one list (`server/src/machines/`, types in
+`packages/shared/src/machines.ts`, Swift `mac/…/Models/Machines.swift`). Read on request; nothing is pushed over SSE.
+
+- `GET /machines` → `MachineList {serverId, serverName, generatedAt, machines, spend?, notes}`. Each `Machine` has
+  `id`, `kind` (`server` | `device` | `box` | `nomac`; `ssh` is reserved and never produced), `name`, `status`
+  (`ok` | `busy` | `overloaded` | `paused` | `needs-repair` | `unreachable`), a one-line `detail`, `sessions` (the
+  Orchestrator ids of the Sessions running there), `actions` (only ones with a route: `revoke` on a device, which is
+  `POST /lan/devices/:id/revoke`; on a box `stop` + `delete` while it runs, `resume` + `delete` while it is paused or
+  stopped; `stop` on the NoMac row while a Mac this server started runs), an optional `cost` (`{spentUsd?, perHourUsd?, capUsd?, estimated: true}`), and the
+  one block matching its kind:
+  - `server` (always first): `{herdrConnected, load {level, perCore, cores, manualPause}, disk {freeBytes, totalBytes}, memory}`
+    from the load guard. `unreachable` while herdr isn't connected; `paused` while Pause all is on; else the load level.
+  - `device`: a paired phone or full-scope Mac, `{scope, lastSeenAt, expiresAt}`. Revoked devices are left out; an
+    expired one is `needs-repair` (pair it again), and so is a phone marked `needsRepairAt` (detail "address changed: re-pair"; it clears when that phone gets through again).
+  - `box`: one of Shephrd's Instabox boxes (`instabox ls --meta shephrd=1`), `{state, ownerSessionId, orphan, worker}`.
+    `orphan` is true when no live Session tab or cloud Worker pane uses it (the reaper deletes it once it pauses).
+  - `nomac`: `{running, creditUsd?, capUsd?, spentTodayUsd?, elsewhere?}` from `nomac status --json` and the credit line
+    of `nomac whoami` (nothing else it prints is read). `capUsd` is NoMac's daily cap (`SHEPHRD_NOMAC_DAILY_USD`, or
+    `PUT /machines/nomac/cap`; default $3) and `spentTodayUsd` the credit used since the UTC day's first reading
+    (estimated). `elsewhere`: the running Mac was started from another folder, so no `stop` is offered. Absent when the `nomac` CLI isn't installed; `needs-repair` when it isn't signed in.
+- A box's `cost` is `{spentUsd, perHourUsd?, estimated: true}`: a running box's hours since 00:00 UTC (or its creation)
+  × `SHEPHRD_CLOUD_BOX_HOURLY_USD` (default $0.05, not a published rate); a paused or stopped box is 0; a box whose
+  creation time the provider didn't give has no `cost`.
+- `spend`: `{instaboxAccountTodayUsd?, shephrdBoxesTodayUsd?, capUsd?}`, estimated, for the UTC day. The account total is
+  `instabox usage` (the whole account, as the cap is: decision D5, the cap stays on it); `shephrdBoxesTodayUsd` is the
+  sum of the box estimates (absent when any box couldn't be estimated). Absent when Instabox is off and its CLI isn't
+  installed. At 80% of the daily cap a `system:cloud-spend` card is raised on Needs you (`system` scope, dismissable),
+  once per UTC day: a dismissal lasts until the next day.
+- Every source fails soft (10 s each): one that throws or times out leaves its machines out and adds a line to `notes`
+  (`"Instabox: not signed in"`), and the route still answers 200.
+
+`GET /machines` is also on the phone's LAN allowlist (read-only). The control routes below are **full scope only: none
+is on `LAN_ALLOWLIST`, so a paired phone gets 404 on every one**.
+
+- `POST /machines/boxes/:id/stop` `{force?}`, `POST /machines/boxes/:id/resume`, `DELETE /machines/boxes/:id` `{force?}`
+  (`:id` is the provider's box id, without the list's `box:` prefix). Only boxes Shephrd made (the `shephrd=1` label)
+  can be acted on; any other id is `404 {reason: 'not-shephrd'}` and never reaches the provider. Stop (of a running box)
+  and delete run the same unpushed-work check as closing a Session and refuse with
+  `409 {error, reason: 'unpushed' | 'unreadable', lost?: ["2 uncommitted files", "1 unpushed commit"]}` while the box
+  has uncommitted or unpushed work, can't be read, or its repo can't be worked out. The Mac asks the user, then sends
+  `force: true`. A paused or stopped box isn't woken to be read for a stop. A provider failure is `502 {reason: 'failed'}`.
+  → `200 {ok: true}`.
+- `POST /machines/nomac/stop` → `200 {ok: true, wasRunning}`: `nomac stop` for the Mac this server started
+  (`409 {error}` for one another folder started, a missing or failing CLI).
+- `PUT /machines/nomac/cap` `{dailyUsd: number | null}` → `{dailyUsd, overCap?}`: NoMac's daily cap (≤ $500; null returns
+  to `SHEPHRD_NOMAC_DAILY_USD` / $3). At or over it a new box no longer gets the NoMac key (`CloudBoxes.start`); running
+  boxes and local Workers keep theirs. The NoMac key itself is stored by Settings → NoMac (`nomac login`) and reaches
+  boxes as an Instabox Secret, never an env var Shephrd writes.
+
 ## Cloud Sessions (`runner: 'cloud'`)
 
 One route of its own (`POST /agents/:paneId/reconnect`, below). A cloud Session is started by the Workspace agent's
@@ -1894,8 +1946,11 @@ and reports `tls: false`.
 | GET | `/api/workspaces/:id/logo` | The Workspace's logo PNG (the row icon in the phone's Workspace list) |
 | GET | `/api/artifacts?workspace=` | `Artifact[]` |
 | GET | `/api/artifacts/:id` and `/api/artifacts/:id/<file>` | An artifact's page and files, under its CSP. The file part is plain segments only: no `.`/`..`, no dotfile, no encoded `.`, `/` or `\` (else 404 before the API). |
+| GET | `/api/artifact-actions/:id` | An artifact's quick actions (`ArtifactActions`), as on localhost. Read-only. |
+| POST | `/api/artifact-actions/:id` `{index, version}` | Runs one of the artifact's own quick actions by index (the body carries no text, so the phone can only replay what the artifact offers). |
 | GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt, scope, push}` for the calling token |
 | POST | `/api/lan/push` `LanPushRequest` `{token?, environment?, muted?}` | LAN only, answered by the LAN app (never the API router), about the calling device only: its APNs device token (hex; `null` forgets it), which gateway it is for (`sandbox` / `production`), and its mute switch. Only the fields sent change. → `LanPush` `{registered, muted, configured}`; 400 on a malformed field. A token another pairing of the same phone had moves to this one. |
+| DELETE | `/api/lan/me` | LAN only, answered by the LAN app (never the API router), about the calling device only: revokes the bearer token that made the request and answers `204`; any later request with it gets `401`. No id parameter, so a device can never revoke another. It is the one `DELETE` besides the note-idea one on `LAN_ALLOWLIST` (phone scope can call it); a full-scope call is written to the audit log like any full-scope write. The Mac's "Revoke and forget…" and the iPhone's Unpair call it before forgetting the server. |
 | GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
 | POST | `/api/workspaces` `{root}` | Opens a Workspace on an existing git repo under home (checks above; never clones or creates) |
 | GET | `/api/workspaces/:id/attention` | "Needs you" for one Workspace: `AttentionItem[]` (404 for an unknown id). Live through the SSE `attention` event. Its general Dismiss (`/api/attention/dismiss`) and raw keys to a pane are not on the LAN; a stuck agent's screen prompt is answered by id with `/api/screen-prompts/:id/answer`; Merge, the live PR status, Fix conflicts / Fix checks, and dismissing a merged or closed PR's card are (below); a hook-held prompt is answered with `/api/prompts/:id/answer`. |
@@ -1911,19 +1966,48 @@ and reports `tls: false`.
 | POST | `/api/attention/unsnooze` `{id}` | Bring a snoozed card back now, as on the Mac. |
 | GET | `/api/workspaces/:id/attention/snoozed` | The snoozed cards for the "Snoozed (n)" row. |
 | GET | `/api/workspaces/:id/attention/cleared` | The cards that cleared themselves, for the "Cleared (n)" row. Read-only. |
+| GET | `/api/workspaces/:id/attention/recovering` | The cards an agent is fixing, for the "Agents fixing (n)" row. Read-only. |
 | GET | `/api/media?path=` | A local image or video, under the same rule as on localhost (data dir, `/tmp/claude-*`, or an image under the worktree and screenshot roots). Read-only. |
 | GET | `/api/standups[?workspaceId=]` | The projects' standups (`Standup[]`, one per Workspace, the Overview page). Read-only; live through the SSE `standups` event. |
 | GET | `/api/slack-summary` | The Overview's Slack card (`SlackSummary`, see "Slack summary"). Read-only. |
 | POST | `/api/slack-summary/refresh` | Reads Slack again for that card (at most once a minute; Composio's Slack read tools only). Nothing is posted, reacted to or marked read in Slack. |
 | POST | `/api/slack-summary/items/:id/work` | The card's "Work on it" (long-press): a ledger request and a message to that Workspace's agent, as `/api/workspaces/:id/agent/messages` would. Nothing touches Slack. |
 | POST | `/api/slack-summary/items/:id/dismiss` | The card's Dismiss: hides an item for good. Nothing touches Slack. |
-| GET | `/api/server` | `ServerInfo`: which server this is (`id` stable across restarts and IP changes). Read-only. |
+| GET | `/api/server` | `ServerInfo`: which server this is (`id` stable across restarts and IP changes; `hostId` hashes /etc/machine-id; `hostWarning` is set when another Shephrd server runs on this host, found through `/tmp/shephrd-servers/<id>.json` entries of live pids, and `shephrd pair` prints it: a warning, never a refusal). Read-only. |
+| GET | `/api/machines` | `MachineList`: this server, paired devices, cloud boxes and NoMac ("Machines" above). Read-only; revoking a device stays on the Mac. |
 | GET/PUT | `/api/settings` | `HarnessSettings`: the primary harness — what a new agent starts on when the caller doesn't pick one ("The primary harness" above). PUT takes either field alone. Picking one changes what a later start launches; it starts nothing itself. |
 | GET/PUT | `/api/settings/phone` | `PhoneSettings`: the phone's Settings page ("Phone settings" above). Read: harness, model, Instabox switch and caps, with keys, tokens and Instabox Secrets only as set / not set. Write: those choices only, every value validated, unknown fields refused. No endpoint URL, token, Secret or Instabox sign-in: `/api/orchestrator/*` and `/api/instabox*` are not on the LAN. |
 | GET | `/api/composio` | Composio's connected apps (`ComposioStatus`), read-only: no key. |
 | GET | `/api/composio/toolkits` | Composio's catalog, searched (`ComposioToolkitPage`). Read-only. |
 | POST | `/api/composio/connect` | A sign-in link for one app (`{redirectUrl}`), which the phone opens in Safari. It changes nothing until the user signs in on Composio's page. Disconnecting, the key and the switches stay on the Mac. |
 | GET | `/api/capabilities`, `/api/workspaces/:id/capabilities`, `/api/agents/:paneId/capabilities`, `/api/capabilities/skills-link` | Agent tools, read-only (see "Agent tools"): names only. Changing a policy and linking or unlinking skills need a `full`-scope token or the Mac. |
+| POST | `/api/calls` `CallStartRequest` | Starts a voice call with a Workspace's agent ("Voice calls" above). |
+| GET | `/api/calls/:id` | The call (`CallSession`, never its client secret). |
+| POST | `/api/calls/:id/tool` `CallToolRequest` | Runs one of the call's tools for the model, as above. |
+| POST | `/api/calls/:id/resume` `CallResumeRequest` | Resumes the same call after a dropped socket (a fresh client secret). |
+| POST | `/api/calls/:id/end` `CallEndRequest` | Ends the call and posts its summary. |
+| GET | `/api/ideas` | Every idea (`Idea[]`, see "Ideas"). |
+| POST | `/api/ideas` `NewIdeaRequest` | Starts an idea from a description. |
+| POST | `/api/ideas/uploads` | An image for a new idea's description: the same limits as a Workspace's uploads. |
+| GET | `/api/ideas/:id` | One idea. |
+| POST | `/api/ideas/notes` `NewIdeaNoteRequest` | Jots a note idea (no folder, no agent). |
+| PATCH | `/api/ideas/:id` | Edits a note idea, as on localhost. |
+| DELETE | `/api/ideas/:id` | Deletes a note idea (never a folder), as on localhost. |
+| POST | `/api/ideas/:id/start` | Starts a note idea's planning agent. |
+| GET | `/api/ideas/:id/files/<path>` | An image or Markdown file in the idea folder, under the same rules as on localhost. Read-only. |
+| POST | `/api/ideas/:id/agent` | Starts (or restarts) the idea's planning agent, as on localhost. |
+| GET | `/api/ideas/:id/chat` | The idea's planning-agent chat. |
+| POST | `/api/ideas/:id/messages` | A message to the idea's planning agent. |
+| GET | `/api/attention/ideas` | The open idea cards (`AttentionItem[]`). |
+| GET | `/api/system/load` | `SystemLoad` (the load guard's reading, the Overview's banner). Read-only. |
+| GET | `/api/attention/system` | The open `system` cards. Read-only. |
+| POST | `/api/ideas/:id/answer` `{item, choice, note?}` | An action on an idea checklist item (start, retry, rerun, …), as on localhost. |
+| POST | `/api/ideas/:id/pipeline` | Starts the idea checklist's next item. |
+| POST | `/api/ideas/:id/rename` | Renames an idea. |
+| POST | `/api/ideas/:id/suggest-name` | A suggested name for the idea; saves nothing. |
+| POST | `/api/ideas/:id/archive` | Archives an idea (or brings it back), as on localhost. |
+| GET | `/api/ideas/:id/graduate` | `GraduateIdeaPreview`: where the idea would move and why it can't yet. Read-only. |
+| POST | `/api/ideas/:id/graduate` | Graduates the idea into a Workspace, as on localhost. |
 
 The eight writes are a message to the Workspace agent, an image for a message (one new file under the data dir, nothing else), a message to a Session's Lead agent (approved by the user for the
 todo list's Session page; scoped to a Session or Project tab's Lead pane), opening a Workspace on a repo that already
@@ -1968,9 +2052,9 @@ full-scope devices only (minus `PUT /api/lan`, see "Device scopes"):
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/api/lan` | | `LanStatus`: `enabled`, `listening`, `url`, `host`, `port`, `tls`, `fingerprint`, `error`, `pairing` (`{code, expiresAt, link, scope}` or null), `devices[]` (`LanDevice` with `scope`, newest first, revoked/expired included), `allowlist[]` (the phone scope's), `remote` (`LanRemote` `{host, hostnames}`: the bound address when it came from `SHEPHRD_REMOTE_HOST` or Tailscale, else null; the `SHEPHRD_REMOTE_HOSTNAMES`) |
+| GET | `/api/lan` | | `LanStatus`: `enabled`, `listening`, `url`, `host`, `port`, `tls`, `fingerprint`, `error`, `pairing` (`{code, expiresAt, link, scope}` or null), `devices[]` (`LanDevice` with `scope`, and `needsRepairAt` when the listener's address or certificate changed after the phone paired; newest first, revoked/expired included), `allowlist[]` (the phone scope's), `remote` (`LanRemote` `{host, hostnames}`: the bound address when it came from `SHEPHRD_REMOTE_HOST` or Tailscale, else null; the `SHEPHRD_REMOTE_HOSTNAMES`) |
 | PUT | `/api/lan` | `{enabled}` | `LanStatus`. Persisted in `<dataDir>/lan/settings.json`; turning it off closes every LAN connection. |
-| POST | `/api/lan/pairing` | `LanPairingRequest` `{scope?: 'phone'\|'full'}` (default `phone`; anything else → 400) | `LanStatus` with a fresh `pairing` of that scope (the old code stops working). 409 while not listening. `link`, the QR code's content, follows the scope: `shephrd-mobile://pair?url=<https://ip:port>&code=<code>&fp=<sha-256 hex>&name=<server name>` for `phone` (the iPhone app), `shephrd://pair?…` with the same parameters for `full` (the Mac app). `fp` is absent without TLS; `name` is `ServerInfo.name`, spaces as `%20`. Built in `server/src/lan/link.ts`. |
+| POST | `/api/lan/pairing` | `LanPairingRequest` `{scope?: 'phone'\|'full'}` (default `phone`; anything else → 400) | `LanStatus` with a fresh `pairing` of that scope (the old code stops working). 409 while not listening. `link`, the QR code's content, follows the scope: `shephrd-mobile://pair?url=<https://ip:port>&code=<code>&fp=<sha-256 hex>&name=<server name>&sid=<ServerInfo.id>` for `phone` (the iPhone app), `shephrd://pair?…` with the same parameters for `full` (the Mac app). `fp` is absent without TLS; `name` is `ServerInfo.name`, spaces as `%20`; `sid` is `ServerInfo.id`: a phone that already holds that server updates its entry in place (it matches on the id the pairing answers with), so "Re-pair phones" never adds a second entry. Built in `server/src/lan/link.ts`. |
 | DELETE | `/api/lan/pairing` | | `LanStatus`; cancels the open code. |
 | POST | `/api/lan/devices/:id/revoke` | | `LanStatus`; 404 for an unknown device. Revoking also ends that device's open responses (`LanApp.endDevice`), so a full-scope device revoking **itself** over the LAN gets `200` with an empty body (the response it is waiting on is one of them); its next request gets 401. |
 

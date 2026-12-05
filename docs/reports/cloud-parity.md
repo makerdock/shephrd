@@ -45,7 +45,7 @@ A tool is ✓ when, called from a cloud box (plugin with `SHEPHRD_CLOUD=1` → o
 | --- | --- | --- | --- | --- |
 | `SessionStart` | `POST /api/hooks/claude` | hook | ✓ | Ran session-start.mjs, activity.mjs. Locally it asks GET /api/mcp/hierarchy; the box prints the same level line from context.json. |
 | `UserPromptSubmit` | `POST /api/hooks/claude` | hook | ✓ | Ran activity.mjs, late-notes.mjs. Local pane reaches the same routes. |
-| `PreToolUse` | `POST /api/hooks/claude/prompt, POST /api/hooks/claude, POST /api/hooks/claude/prompt/:id/poll` | hook | ✓ | Ran activity.mjs, prompt.mjs. Local pane reaches the same 2 of them (the rest go up from a box only). prompt.mjs printed the same decision as locally. AskUserQuestion card answered from the app; the answer came back through the inbox. |
+| `PreToolUse` | `POST /api/hooks/claude, POST /api/hooks/claude/prompt, POST /api/hooks/claude/prompt/:id/poll` | hook | ✓ | Ran activity.mjs, prompt.mjs. Local pane reaches the same 2 of them (the rest go up from a box only). prompt.mjs printed the same decision as locally. AskUserQuestion card answered from the app; the answer came back through the inbox. |
 | `PostToolUse` | `POST /api/hooks/claude` | hook | ✓ | Ran activity.mjs. Local pane reaches the same routes. |
 | `Notification` | `POST /api/hooks/claude` | hook | ✓ | Ran activity.mjs. Local pane reaches the same routes. |
 | `PreCompact` | `POST /api/hooks/claude` | hook | ✓ | Ran activity.mjs. A local pane posts nothing for it (box-only upstream). |

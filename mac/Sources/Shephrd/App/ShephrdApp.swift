@@ -24,6 +24,8 @@ import SwiftUI
 /// `--render-keys <dir> [--json <file>]` renders Settings → Keys & secrets from a saved `GET /api/keys` body (else the live one), then exits.
 /// `--render-instabox <dir> [--live]` renders Settings → Instabox in each state (fixtures, or the live server's), then exits.
 /// `--render-setup <dir> [--live]` renders the server setup screen in each state (fixtures, or the live server's), then exits.
+/// `--render-repair-phones <dir>` renders the "Re-pair phones" QR sheet from a fixture link to repair-phones.png, then exits.
+/// `--render-machines <dir>` renders the Machines page from fixtures to machines.png, then exits.
 /// `--render-mac-mode <dir>` renders onboarding's "How should this Mac run Shephrd?" and Settings' mode row (fixtures), then exits.
 /// `--render-updates <dir>` renders Settings → Updates in each state (fixtures), then exits.
 /// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
@@ -119,6 +121,8 @@ struct ShephrdApp: App {
             ComposioSnapshot.renderAndExit(to: args[i + 1], demo: args.contains("--demo"), search: search)
         }
         if let i = args.firstIndex(of: "--render-instabox"), i + 1 < args.count { InstaboxSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
+        if let i = args.firstIndex(of: "--render-repair-phones"), i + 1 < args.count { RepairPhonesSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-machines"), i + 1 < args.count { MachinesSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-mac-mode"), i + 1 < args.count { MacModeSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-setup"), i + 1 < args.count { SetupSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
         if let i = args.firstIndex(of: "--render-machine-move"), i + 1 < args.count { MachineMoveSnapshot.renderAndExit(to: args[i + 1]) }
@@ -249,6 +253,9 @@ struct ShephrdCommands: Commands {
             Button("Next Sidebar Tab") { if let t = store?.adjacentSidebarTab(1) { store?.showSidebarTab(t) } }
                 .keyboardShortcut(.rightArrow, modifiers: [.control, .command])
                 .disabled(store?.adjacentSidebarTab(1) == nil)
+            Button("Machines") { store?.openMachines() }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+                .disabled(store == nil)
             Divider()
             Button("Jump to Workspace or Project…") { store?.showPalette.toggle() }
                 .keyboardShortcut("k", modifiers: .command)

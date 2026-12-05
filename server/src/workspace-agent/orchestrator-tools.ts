@@ -163,19 +163,27 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
             runner: z
               .enum(['local', 'cloud'])
               .optional()
-              .describe('Where it runs. Leave it out: Shephrd picks, an Instabox box when the user turned that on (Settings → Instabox), else this Mac (`runnerNote` in the result says why when a box was on but not used). Pass `local` only when the user asked for it, the work needs this Mac itself (its own files or hardware), or a box was refused. Swift/Xcode builds do not need a local Session: use NoMac (docs/nomac.md), a cloud Mac. Whatever runner the Session has, its Workers (`spawn_worker`) start on Instabox boxes by default, and fall back to this Mac with a reason shown in the Session tab. `local`: a git worktree on this Mac. `cloud`: its own Instabox sandbox box (Claude Code only; the repo needs a GitHub origin), shown as a ☁︎ tab; it delivers through a pushed branch and PR. Refused past the cloud caps (boxes at once, daily spend); then run it locally.'),
+              .describe('Where it runs. Leave it out and Shephrd picks: this Workspace\'s pinned runner (Auto / This machine / Instabox), else an Instabox box when the user turned that on (Settings → Instabox), else this Mac (`runnerNote` in the result says why when a box was on but not used). Pass `local` when the work needs this machine: the iOS/macOS Simulator, local services or ports, uncommitted work, files outside the repo, or a repo with no GitHub origin; or when the user asked for it, or a box was refused. Pass `cloud` when a box is the right place. Whenever you pass `runner` you must also pass `runnerReason`. Swift/Xcode builds do not need a local Session: use NoMac (docs/nomac.md), a cloud Mac. Whatever runner the Session has, its Workers (`spawn_worker`) start on Instabox boxes by default, and fall back to this Mac with a reason shown in the Session tab. `local`: a git worktree on this Mac. `cloud`: its own Instabox sandbox box (Claude Code only; the repo needs a GitHub origin), shown as a ☁︎ tab; it delivers through a pushed branch and PR. Refused past the cloud caps (boxes at once, daily spend); then run it locally.'),
+            runnerReason: z.string().max(200).optional().describe('Required with `runner`: one line on why, shown in the Session tab ("needs this machine: uses the Simulator", "no local state needed, a box is fine").'),
           },
           async (a) => {
+            if (a.runner && !a.runnerReason?.trim()) throw new Error('runnerReason is required whenever you pass runner: give one line on why (e.g. "needs this machine: uses the Simulator").');
             // A cloud box doesn't load this Mac. A local one waits in the load guard's queue while the Mac is overloaded
             // (system/load-guard.ts): `{queued: true, …}` now, and a [report] here once it has started.
-            const { runner, note } = await resolveRunner(ctx.ws(), a);
-            if (runner === 'cloud') return text(JSON.stringify(await spawnSession(ctx.ws(), { ...a, runner })));
+            const { runner, note, reason: runnerReason, chosenBy: runnerBy } = await resolveRunner(ctx.ws(), a);
+            const placed = { ...a, runner, runnerReason, runnerBy };
+            if (runner === 'cloud') return text(JSON.stringify(await spawnSession(ctx.ws(), placed)));
+            // Local on purpose (the agent asked, or the Workspace is pinned to this machine) never moves to a box, and neither
+            // does a Session that fell back here because a box can't run it (no GitHub origin, no commit, another harness).
+            const deliberate = a.runner === 'local' || runnerBy === 'workspace-default' || runnerBy === 'server-fallback';
             const out = await admitLocal(
-              { kind: 'session', label: a.title, workspaceId: ctx.workspaceId, payload: a, callerPaneId: null, explicitLocal: a.runner === 'local' },
-              () => spawnSession(ctx.ws(), a),
+              { kind: 'session', label: a.title, workspaceId: ctx.workspaceId, payload: placed, callerPaneId: null, explicitLocal: deliberate },
+              () => spawnSession(ctx.ws(), placed),
               (s, err) => ctx.report(err ? `Queued Session "${a.title}" could not start: ${err.message}` : `Queued Session "${a.title}" started now that a local slot is free: ${JSON.stringify(s)}`),
-              // The limit is full and Instabox is on: a box instead of waiting, unless `runner: 'local'` was asked for.
-              readInstaboxPrefs().enabled && a.runner !== 'local' && (a.harness ?? 'claude') === 'claude' ? () => spawnSession(ctx.ws(), { ...a, runner: 'cloud' }) : undefined,
+              // The limit is full and Instabox is on: a box instead of waiting, unless it is local on purpose (above).
+              readInstaboxPrefs().enabled && !deliberate && (a.harness ?? 'claude') === 'claude'
+                ? () => spawnSession(ctx.ws(), { ...a, runner: 'cloud', runnerReason: 'the local-agent limit was full, so a box instead of waiting', runnerBy: 'server-fallback' })
+                : undefined,
             );
             return text(JSON.stringify({ ...(out.queued ? out : out.result), ...(note ? { runnerNote: note } : {}) }));
           },

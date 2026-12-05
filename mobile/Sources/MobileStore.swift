@@ -15,6 +15,17 @@ final class MobileStore {
     var connection: Connection? { servers.active }
     /// The Servers menu's "Pair another server": the pair screen over a paired phone, with a Cancel.
     var addingServer = false
+    /// "Re-pair" (the connection error's, or ⋯ → Servers): the pair screen (`addingServer` too) bound to this server's
+    /// id; the new pairing replaces that entry in place (`repair`) instead of adding one.
+    private(set) var repairingId: String?
+    /// A re-pair whose code was for another server (`RepairMatch`): nothing was replaced; the pair screen offers to keep
+    /// it as a server of its own (`adoptOtherServer`).
+    private(set) var otherServer: Connection?
+    /// "Edit address" (the connection error's, or ⋯ → Servers): the sheet for the active server's address.
+    var editingAddress = false
+    /// Why the active server can't be used, sorted (`ConnectionProblem`): the error banner names it and offers Re-pair
+    /// or Edit address. Nil while it answers. `error` still carries the words for the views that show only text.
+    private(set) var problem: ConnectionProblem?
     /// Bumped on every connect to a server: the home view is keyed on it, so switching servers rebuilds the whole UI
     /// (selection, navigation stacks, sheets) rather than carrying any of it over.
     private(set) var serverGeneration = 0
@@ -122,10 +133,31 @@ final class MobileStore {
     var push: LanPush?
 
     init() {
+        #if DEBUG
+        // `-connectionProblemFixture [expired|revoked|cert|offline|repair]`: a made-up pairing in that state, no Keychain,
+        // no server (ServerRepair.swift).
+        if let fixture = ConnectionProblemFixture.launchArgument() {
+            fixture.seed(self)
+            return
+        }
+        #endif
         // An install from before several servers has its one pairing moved into the list here (no re-pair).
         servers = ConnectionStore.load()
         connect()
     }
+
+    #if DEBUG
+    /// `ConnectionProblemFixture`: the list and the problem as a real failure would leave them, without connecting.
+    func seedProblemFixture(_ list: ConnectionList, problem: ConnectionProblem?, repairing: Bool) {
+        servers = list
+        self.problem = problem
+        error = problem.map { "\($0.title(list.active?.displayName ?? "the server")). \($0.detail)" }
+        if repairing {
+            repairingId = list.active?.id
+            addingServer = true
+        }
+    }
+    #endif
 
     /// Whether `client` is still the active server's: a request that started before a switch lands after it, and its
     /// answer belongs to the old server, so it is dropped rather than shown.
@@ -186,6 +218,8 @@ final class MobileStore {
                            expiresAt: reply.expiresAt, server: reply.server, name: link.name)
         pendingLink = nil
         addingServer = false
+        repairingId = nil
+        otherServer = nil
         disconnect()
         servers.add(c)
         let saved = ConnectionStore.save(servers)
@@ -195,14 +229,145 @@ final class MobileStore {
         if !saved { error = "Couldn't save the pairing in the Keychain; you'll need to pair again after quitting." }
     }
 
-    /// Forgets the active server's pairing (its Keychain entry); revoking it on the server is the Mac's job. Moves to
-    /// another paired server if there is one, else the pair screen.
-    func unpair() {
+    // MARK: Re-pair and Edit address
+
+    /// Opens the pair screen to re-pair the active server (`repair`).
+    func startRepair() {
         guard let id = connection?.id else { return }
-        unpair(id)
+        repairingId = id
+        otherServer = nil
+        addingServer = true
     }
 
-    /// Forgets one server's pairing. The active one: as `unpair()`. Another: only the list changes.
+#if DEBUG
+    /// `MachinesFixtureScreen`: a pairing list with `activeId` active, no Keychain, no connect.
+    func seedMachinesFixture(activeId: String) {
+        let info = ServerInfo(id: activeId, name: "studio", hostname: "studio", os: "darwin", version: "0.1.0", herdrVersion: "0.9.5")
+        let c = Connection(url: URL(string: "https://100.64.0.8:4849")!, fingerprint: String(repeating: "ab", count: 32), token: "fixture",
+                           deviceId: "fixture", expiresAt: (Date().timeIntervalSince1970 + 21 * 86_400) * 1000, server: info, name: "studio")
+        servers = ConnectionList(connections: [c], activeId: c.id)
+    }
+#endif
+
+    /// Opens the pair screen to re-pair the server `id` (the Machines page's row), active or not.
+    func startRepair(_ id: String) {
+        guard servers.connections.contains(where: { $0.id == id }) else { return }
+        repairingId = id
+        otherServer = nil
+        addingServer = true
+    }
+
+    /// "Edit address" on the Machines page's row: the sheet edits the active server, so make `id` the active one first.
+    func startEditAddress(_ id: String) {
+        switchServer(to: id)
+        guard connection?.id == id else { return }
+        editingAddress = true
+    }
+
+    /// Leaves the pair screen without re-pairing.
+    func cancelRepair() {
+        repairingId = nil
+        otherServer = nil
+        addingServer = false
+    }
+
+    /// Redeems `link` and swaps it into the server `repairingId` names: same entry, new address, certificate, token and
+    /// expiry (`ConnectionList.replace`). When both sides know their server id and they differ, nothing is replaced: the
+    /// pairing waits in `otherServer` and this throws the warning (`RepairMatch`).
+    func repair(_ link: PairLink, deviceName: String) async throws {
+        guard let id = repairingId, let target = servers.connections.first(where: { $0.id == id }) else {
+            return try await pair(link, deviceName: deviceName)
+        }
+        let unpaired = LanClient(base: link.url, fingerprint: link.fingerprint, token: nil)
+        defer { unpaired.invalidate() }
+        let reply = try await unpaired.pair(code: link.code, deviceName: deviceName)
+        if reply.scope == LanScope.full { throw PairRefused(errorDescription: PairLink.fullScopeRefusal) }
+        let fresh = Connection(url: link.url, fingerprint: link.fingerprint, token: reply.token, deviceId: reply.deviceId,
+                               expiresAt: reply.expiresAt, server: reply.server, name: link.name)
+        // An older server (or pairing) without an id can't be told apart: the person chose to re-pair this one.
+        if let expected = target.server?.id, let paired = reply.server?.id,
+           let warning = RepairMatch.check(expectedId: expected, pairedId: paired, pairedName: fresh.displayName)
+               .warning(replacing: target.displayName) {
+            otherServer = fresh
+            throw PairRefused(errorDescription: warning)
+        }
+        let wasActive = id == connection?.id
+        if wasActive { disconnect() }
+        servers.replace(id, with: fresh)
+        let saved = ConnectionStore.save(servers)
+        pendingLink = nil
+        cancelRepair()
+        if wasActive { connect() }
+        if !saved { error = "Couldn't save the pairing in the Keychain; you'll need to pair again after quitting." }
+    }
+
+    /// Keeps the pairing a re-pair turned out to be for another server, as a server of its own (made active).
+    func adoptOtherServer() {
+        guard let c = otherServer else { return }
+        disconnect()
+        servers.add(c)
+        let saved = ConnectionStore.save(servers)
+        pendingLink = nil
+        cancelRepair()
+        connect()
+        if !saved { error = "Couldn't save the pairing in the Keychain; you'll need to pair again after quitting." }
+    }
+
+    /// "Edit address": the active server's pairing at `url` (the box moved). Reconnects at once.
+    func setAddress(_ url: URL) {
+        guard let id = connection?.id else { return }
+        disconnect()
+        servers.setAddress(url, for: id)
+        ConnectionStore.save(servers)
+        editingAddress = false
+        connect()
+    }
+
+    /// The server "Unpair" is asking about (`UnpairDialogs`): the confirmation shows while it is set.
+    var unpairRequest: Connection?
+    /// A server the revoke couldn't reach: "Forget anyway" is offered, with why and when its token runs out.
+    var unpairProblem: UnpairProblem?
+    /// A revoke is on the wire (the dialogs wait for it).
+    private(set) var unpairing = false
+
+    /// Asks to unpair the active server: shows the confirmation.
+    func unpair() {
+        unpairRequest = connection
+    }
+
+    /// Asks to unpair one server: shows the confirmation.
+    func requestUnpair(_ id: String) {
+        unpairRequest = servers.connections.first { $0.id == id }
+    }
+
+    /// Confirmed: the server revokes this phone's own token (`DELETE /api/lan/me`), then the pairing is forgotten. When the
+    /// server can't be asked nothing is forgotten: `unpairProblem` offers "Forget anyway" (`forgetAnyway`).
+    func revokeAndUnpair(_ c: Connection) async {
+        unpairRequest = nil
+        unpairing = true
+        defer { unpairing = false }
+        // Its own client: the active one may be mid-reconnect, and this one must not be cancelled by a switch.
+        let client = LanClient(c)
+        let outcome = await client.revokeSelf()
+        client.invalidate()
+        if outcome.tokenIsDead {
+            unpair(c.id)
+        } else if case .failed(let reason) = outcome {
+            unpairProblem = UnpairProblem(id: c.id, name: c.displayName, expiresAt: c.expiresAt, reason: reason)
+        }
+    }
+
+    /// "Forget anyway": forgets the pairing on this phone only; its token stays valid on the server until it expires.
+    func forgetAnyway(_ problem: UnpairProblem) {
+        unpairProblem = nil
+        unpair(problem.id)
+    }
+
+    func dismissUnpairProblem() { unpairProblem = nil }
+
+    /// Forgets one server's pairing locally, with no revoke (callers ask the server first: `revokeAndUnpair`; the server's copy of
+    /// the token stays valid until it expires). The active one: moves to another paired server if there is one, else the
+    /// pair screen. Another: only the list changes.
     func unpair(_ id: String) {
         let wasActive = id == connection?.id
         if wasActive { disconnect() }
@@ -264,6 +429,7 @@ final class MobileStore {
         push = nil
         live = false
         error = nil
+        problem = nil
     }
 
     // MARK: Live state
@@ -283,6 +449,7 @@ final class MobileStore {
                     guard self?.isCurrent(client) == true else { return }
                     self?.state = s
                     self?.error = nil
+                    self?.problem = nil
                     // Every (re)connect re-reads "Needs you": `attention` events only say what changed while the stream was up.
                     self?.loadAttention(s.workspaces.map(\.id))
                     // And the idea cards (#90): they arrive as `attention` events for the "ideas" scope.
@@ -306,19 +473,27 @@ final class MobileStore {
                 } catch LanClient.Failure.unauthorized {
                     guard self?.isCurrent(client) == true else { return }
                     self?.live = false
-                    self?.error = LanClient.Failure.unauthorized.errorDescription
+                    // Expired (past `expiresAt`) or revoked: both need a new code, and nothing retries meanwhile.
+                    self?.report(.classify(LanClient.Failure.unauthorized, unauthorized: true, expiresAt: connection.expiresAt), on: connection)
                     return
                 } catch is CancellationError {
                     return
                 } catch {
                     guard self?.isCurrent(client) == true else { return }
-                    self?.error = "Can't reach your Mac: \(error.localizedDescription)"
+                    // Still the current client, so a cancelled request here is the certificate pin, not a switch.
+                    self?.report(.classify(error, unauthorized: false, expiresAt: connection.expiresAt), on: connection)
                 }
                 self?.live = false
                 try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
                 delay = min(delay * 2, 15)
             }
         }
+    }
+
+    /// Shows why `c` can't be used: the sorted problem, and its words in `error` for the views that only show text.
+    private func report(_ p: ConnectionProblem, on c: Connection) {
+        problem = p
+        error = "\(p.title(c.displayName)). \(p.detail)"
     }
 
     /// A pairing from before servers had an id (an older install's, or an older server's): ask the server which it is,

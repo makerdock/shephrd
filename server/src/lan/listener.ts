@@ -12,6 +12,7 @@ import type { LanPairing, LanScope, LanStatus } from '@shephrd/shared';
 import { createLanApp, LAN_ALLOWLIST, type LanApp } from './app.ts';
 import { LanDevices } from './devices.ts';
 import { Pairing } from './pairing.ts';
+import { noteEndpoint } from './endpoint.ts';
 import { pairLink } from './link.ts';
 import { serverIdentity } from '../server-info.ts';
 
@@ -226,6 +227,7 @@ export class LanListener {
       code: p.code,
       fingerprint: this.tls?.fingerprint,
       name: serverIdentity().name,
+      serverId: serverIdentity().id,
     });
     return { code: p.code, expiresAt: p.expiresAt, link, scope: p.scope };
   }
@@ -262,6 +264,8 @@ export class LanListener {
       });
       server.listen(this.port, this.host!, () => {
         this.server = server;
+        const marked = noteEndpoint(this.dir, { url: this.url(), fingerprint: this.tls?.fingerprint ?? null }, this.devices);
+        if (marked) console.log(`[shephrd] phone access: the address or certificate changed; ${marked} phone(s) need to re-pair`);
         console.log(`[shephrd] phone access on ${this.url()} (paired devices only)`);
         resolve();
       });

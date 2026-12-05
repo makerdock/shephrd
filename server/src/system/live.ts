@@ -1,6 +1,7 @@
 import type { Fleet } from '../fleet.ts';
 import { config } from '../config.ts';
 import { promptAgent } from '../herdr/client.ts';
+import { spendWatch } from '../cloud/spend.ts';
 import { biggestRegenerable } from './disk.ts';
 import { LoadGuard } from './load-guard.ts';
 import { LocalSlotQueue, defaultLimit } from './slots.ts';
@@ -30,6 +31,10 @@ export const loadGuard = new LoadGuard({
   now: Date.now,
   mono: () => performance.now(),
   procs: liveProcs,
+  extraCards: (now) => {
+    const c = spendWatch.card(now);
+    return c ? [c] : [];
+  },
   store: toldStore(),
   slots: () => localSlots.snapshot(),
 });

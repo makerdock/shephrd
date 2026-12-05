@@ -14,7 +14,8 @@ import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from '
 import { type BoxPlan, readInstaboxPrefs } from './prefs.ts';
 import { type PreworkInput, describeUnpushed, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
 import type { Box, BoxProvider } from './provider.ts';
-import { syncNomacSecret } from './nomac.ts';
+import { nomacWithinCap, syncNomacSecret } from './nomac.ts';
+import { spendWatch } from './spend.ts';
 import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.ts';
 
 /** The label every Shephrd box carries, so caps and the reaper find them in the provider's own list. */
@@ -87,7 +88,8 @@ export class CloudBoxes {
     this.settings = opts.settings ?? (() => readSettings(process.env, readInstaboxPrefs().plan));
     this.secrets = opts.secrets ?? (() => secretNames());
     // Default: save NoMac's key as an Instabox Secret when this machine has one. Tests pass their own (or `async () => null`).
-    this.nomac = opts.nomac ?? ((name) => syncNomacSecret(provider, name));
+    // Over NoMac's daily cap, a new box doesn't get the key (the Machines page shows why).
+    this.nomac = opts.nomac ?? (async (name) => ((await nomacWithinCap()).ok ? syncNomacSecret(provider, name) : null));
   }
 
   /** Shephrd's boxes that exist now (any state). */
@@ -98,6 +100,7 @@ export class CloudBoxes {
   /** The cap decision for one more box, without starting it. */
   async check(): Promise<CapDecision> {
     const [alive, spent] = await Promise.all([this.alive(), this.provider.spentToday().catch(() => null)]);
+    spendWatch.note(spent, this.caps().dailyUsd, Date.now());
     return checkCaps(this.caps(), alive.length, spent);
   }
 
