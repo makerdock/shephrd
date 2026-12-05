@@ -3,6 +3,10 @@ import { config } from '../config.ts';
 import { promptAgent } from '../herdr/client.ts';
 import { biggestRegenerable } from './disk.ts';
 import { LoadGuard } from './load-guard.ts';
+import { LocalSlotQueue, defaultLimit } from './slots.ts';
+import { limitStore, queueStore } from './slots-store.ts';
+import { RUNNER_TOKEN, BOX_TOKEN, HARNESS_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
+import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { toldStore } from './told-store.ts';
 import { liveProcs } from './orphans.ts';
 import { settingsReader } from './policy.ts';
@@ -27,9 +31,41 @@ export const loadGuard = new LoadGuard({
   mono: () => performance.now(),
   procs: liveProcs,
   store: toldStore(),
+  slots: () => localSlots.snapshot(),
+});
+
+/** Local agents now: every herdr agent that is not a cloud mirror pane (Workspace agents run in-process, so herdr has none). */
+export function localAgents() {
+  const snap = fleetRef?.snapshot;
+  if (!snap) return [];
+  const tokens = new Map(snap.panes.map((p) => [p.pane_id, p.tokens ?? {}]));
+  return snap.agents
+    .filter((a) => {
+      const t = tokens.get(a.pane_id) ?? {};
+      return !(t[RUNNER_TOKEN] === 'cloud' && t[BOX_TOKEN]);
+    })
+    .map((a) => {
+      const t = tokens.get(a.pane_id) ?? {};
+      const mine = !!(t[HARNESS_TOKEN] || t[PARENT_TOKEN] || t[REQUEST_TOKEN]);
+      return { paneId: a.pane_id, name: a.name || a.agent, workspaceId: a.workspace_id, source: mine ? ('shephrd' as const) : ('seen' as const) };
+    });
+}
+
+export const userLimit = limitStore();
+/** The hard local-agent limit and its persisted FIFO queue (slots.ts). */
+export const localSlots: LocalSlotQueue = new LocalSlotQueue({
+  agents: localAgents,
+  limit: () => userLimit.read(),
+  defaultLimit: () => defaultLimit(),
+  held: () => loadGuard.queued,
+  now: Date.now,
+  cloudOn: () => readInstaboxPrefs().enabled,
+  store: queueStore(),
+  emit: () => void fleetRef?.emit('event', { type: 'load', load: loadGuard.snapshot() }),
 });
 
 export function startLoadGuard(fleet: Fleet) {
   fleetRef = fleet;
   loadGuard.start();
+  localSlots.watch();
 }

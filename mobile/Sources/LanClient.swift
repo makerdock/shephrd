@@ -265,6 +265,11 @@ final class LanClient: @unchecked Sendable {
         try await send(SystemLoad.self, "GET", "api/system/load")
     }
 
+    /// `POST /api/system/slots/cancel` or `/move-to-cloud` (on the phone's allowlist): a queued local launch.
+    func slotAction(_ action: String, id: String) async throws -> SlotActionResult {
+        try await send(SlotActionResult.self, "POST", "api/system/slots/\(action)", body: ["id": id])
+    }
+
     /// `GET /api/attention/ideas`: the idea checklist's open cards (#90), newest first.
     func ideaAttention() async throws -> [AttentionItem] {
         try await send([AttentionItem].self, "GET", "api/attention/ideas")

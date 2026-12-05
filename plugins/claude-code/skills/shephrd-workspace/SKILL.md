@@ -216,3 +216,7 @@ Example (a prod data change; the reply's prose stays above and below the block):
     {"text": "rss2json only gets ~4 of 9 feeds through per pass", "status": "warning"}]}}
 ]
 ```
+
+## Local agent limit
+
+This Mac runs a limited number of agents at once (the `## Local agents` line in your context, Settings → Local agents at once). `spawn_session` and `start_project` over the limit return `{queued: true, position, reason}` and start by themselves when an agent closes (with Instabox on they go to a box instead): tell the user it is queued and why; do not retry or work around it. Queued launches are listed in your context; the user can cancel them or move them to the cloud.

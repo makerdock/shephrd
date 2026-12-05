@@ -19,7 +19,8 @@ import { composio } from '../composio/service.ts';
 import { IDEA_TOOL_HELP, newIdea } from '../ideas/agent.ts';
 import { GRADUATE_TOOL_HELP, graduateDeps, graduateIdea } from '../ideas/graduate.ts';
 import { JOT_IDEA_HELP, jotIdea } from '../ideas/notes.ts';
-import { loadGuard } from '../system/live.ts';
+import { admitLocal } from '../system/launchers.ts';
+import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { FeedbackError, triageFeedback } from './feedback.ts';
 import { addRoutine, cancelRoutine, describeCheck, listRoutines } from './routines.ts';
 import { listReminders } from './reminders.ts';
@@ -145,7 +146,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
         }),
         def(
           'spawn_session',
-          'Start a new Session for a new feature, bug, plan, ops task or question: a new herdr tab in this Workspace running Claude Code (or another harness) in its own git worktree on a `feat/…` or `fix/…` branch from origin\'s default branch, given your refined prompt and its `outcome`. In a repo with no commits it runs in the primary checkout instead (`worktree: false`). Returns its id, branch, outcome and request id. While the Mac is overloaded (the `## Mac load` line in your context) a local Session is not started: it returns `{queued: true, id, position, reason}` and starts by itself when load drops, with a [report] to you then; tell the user it is queued.',
+          'Start a new Session for a new feature, bug, plan, ops task or question: a new herdr tab in this Workspace running Claude Code (or another harness) in its own git worktree on a `feat/…` or `fix/…` branch from origin\'s default branch, given your refined prompt and its `outcome`. In a repo with no commits it runs in the primary checkout instead (`worktree: false`). Returns its id, branch, outcome and request id. While the Mac is overloaded (the `## Mac load` line in your context) or when the local agent limit is full (the `## Local agents` line), a local Session is not started (with Instabox on and no explicit local runner it goes to a box instead): it returns `{queued: true, id, position, reason}` and starts by itself when a slot frees or load drops, with a [report] to you then; tell the user it is queued.',
           {
             title: z.string().describe('Short name for the Session tab, e.g. "Share links staging".'),
             kind: z.enum(['feature', 'bug']).describe('Your call: `bug` when something is broken or wrong, `feature` for new or changed behaviour. Sets the branch prefix (fix/ or feat/) and how the Session approaches it.'),
@@ -169,8 +170,12 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
             // (system/load-guard.ts): `{queued: true, …}` now, and a [report] here once it has started.
             const { runner, note } = await resolveRunner(ctx.ws(), a);
             if (runner === 'cloud') return text(JSON.stringify(await spawnSession(ctx.ws(), { ...a, runner })));
-            const out = await loadGuard.admit({ kind: 'session', label: a.title, workspaceId: ctx.workspaceId }, () => spawnSession(ctx.ws(), a), (s, err) =>
-              ctx.report(err ? `Queued Session "${a.title}" could not start once load dropped: ${err.message}` : `Queued Session "${a.title}" started now that load dropped: ${JSON.stringify(s)}`),
+            const out = await admitLocal(
+              { kind: 'session', label: a.title, workspaceId: ctx.workspaceId, payload: a, callerPaneId: null, explicitLocal: a.runner === 'local' },
+              () => spawnSession(ctx.ws(), a),
+              (s, err) => ctx.report(err ? `Queued Session "${a.title}" could not start: ${err.message}` : `Queued Session "${a.title}" started now that a local slot is free: ${JSON.stringify(s)}`),
+              // The limit is full and Instabox is on: a box instead of waiting, unless `runner: 'local'` was asked for.
+              readInstaboxPrefs().enabled && a.runner !== 'local' && (a.harness ?? 'claude') === 'claude' ? () => spawnSession(ctx.ws(), { ...a, runner: 'cloud' }) : undefined,
             );
             return text(JSON.stringify({ ...(out.queued ? out : out.result), ...(note ? { runnerNote: note } : {}) }));
           },

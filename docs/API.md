@@ -1268,7 +1268,27 @@ minute. The Mac app relays `ProcessInfo.thermalState`, which wins while it is fr
 - `GET /attention/system` → the open `system` cards. `POST /attention/dismiss {id}` with a `system:` id dismisses one
   until its condition changes.
 
-**Levels** (policy.ts, hysteresis): `busy` at ≥ 0.75 load per core (leaves under 0.55), memory pressure warn or thermal
+**Local agent limit** (`server/src/system/slots.ts`; the hard count that blocks starts, the load guard above stays the
+softer signal and still pauses builds):
+- Default `min(cores − 1, memory ÷ 1.2 GB)`, at least 1 (3 on 4 cores / 7.7 GB); Settings → "Local agents at once" sets it
+  (`<dataDir>/local-agents.json`). It counts every local herdr agent across all Workspaces: Sessions, Projects, Workers,
+  idea agents, fleet tabs, and agents or tabs Shephrd did not start. Not Workspace agents (in-process), not cloud/Instabox
+  mirror panes.
+- `spawn_session` (local runner), `start_project` and `spawn_worker` (local) over the limit return
+  `SlotQueuedResult {queued: true, id, position, reason, limit, used}` instead of starting; FIFO, persisted in
+  `<dataDir>/local-queue.json` and restored on restart; a queued launch starts by itself when a slot frees (a [report] to the
+  Workspace agent, or a note in the Project's pane). With Instabox on and no explicit `runner: 'local'`, a Session or a Claude
+  Project goes to a cloud box instead of queueing (if the cloud caps refuse, it queues). An explicit `runner: 'local'`
+  stays local and queued. A start the limit admits still passes the load guard.
+- `GET /system/slots` → `LocalSlots {limit, defaultLimit, custom, used, agents[], queue[]}` (also `SystemLoad.slots`, SSE
+  `load`). `PUT /system/slots/limit {limit: 1…64 | null}` (Mac only). `POST /system/slots/cancel {id}` and
+  `/system/slots/move-to-cloud {id}` → `SlotActionResult {ok, error, result?, slots}` (409 when refused; both also on the
+  phone's allowlist).
+- The Workspace agent's context has a `## Local agents: N of M slots used` block listing the queue.
+- Fleets must launch through `spawn_worker` / `start_project` (the queue), never raw `herdr tab create`: raw tabs bypass the
+  queue, although their agents still count against the limit.
+
+**Levels** (policy.ts, hysteresis)**Levels** (policy.ts, hysteresis): `busy` at ≥ 0.75 load per core (leaves under 0.55), memory pressure warn or thermal
 fair; `overloaded` at ≥ 1.25 per core (leaves under 0.9), memory critical, thermal serious/critical, or free disk under
 3 GB. Going up takes 2 samples in a row; going down takes 3 in a row under the exit line, then drops to what the exit
 test says. Override any threshold in `<dataDir>/load-guard.json` (`LoadThresholds` keys; `"enabled": false`, or

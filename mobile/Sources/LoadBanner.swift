@@ -7,18 +7,27 @@ struct LoadBanner: View {
     @Environment(MobileStore.self) private var store
 
     var body: some View {
-        if let l = store.systemLoad, l.level == .overloaded || l.manualPause {
+        if let l = store.systemLoad, l.level == .overloaded || l.manualPause || l.slots.isFull || !l.slots.queue.isEmpty {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: l.manualPause ? "pause.circle.fill" : "flame.fill")
                     .foregroundStyle(Theme.needs)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(l.manualPause ? "Agents paused on the Mac" : "Mac overloaded")
+                    Text(l.manualPause ? "Agents paused on the Mac" : l.level == .overloaded ? "Mac overloaded" : "Local agents: \(l.slots.label)")
                         .font(.subheadline.weight(.semibold))
                     Text(detail(l))
                         .font(.footnote)
                         .foregroundStyle(Theme.text2)
                         .fixedSize(horizontal: false, vertical: true)
+                    ForEach(l.slots.queue) { q in
+                        HStack {
+                            Text("#\(q.position) \(q.label)").font(.footnote).lineLimit(1)
+                            Spacer(minLength: 0)
+                            if q.canMoveToCloud { Button("Cloud") { Task { await store.slotQueueAction("move-to-cloud", q) } } }
+                            Button("Cancel", role: .destructive) { Task { await store.slotQueueAction("cancel", q) } }
+                        }
+                        .buttonStyle(.borderless)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -30,7 +39,9 @@ struct LoadBanner: View {
     }
 
     private func detail(_ l: SystemLoad) -> String {
-        var parts = [l.reasons.isEmpty ? "CPU \(l.cpuLabel) per core · disk \(l.diskLabel) free" : l.reasons.joined(separator: ", ")]
+        var parts: [String] = []
+        if !l.slots.queue.isEmpty { parts.append("\(l.slots.queue.count) waiting for a local slot; they start by themselves") }
+        parts += [l.reasons.isEmpty ? "CPU \(l.cpuLabel) per core · disk \(l.diskLabel) free" : l.reasons.joined(separator: ", ")]
         if !l.paused.isEmpty { parts.append("\(l.paused.count) \(l.paused.count == 1 ? "agent" : "agents") asked to pause heavy work") }
         if !l.queue.isEmpty { parts.append("\(l.queue.count) queued until load drops") }
         return parts.joined(separator: ". ") + "."

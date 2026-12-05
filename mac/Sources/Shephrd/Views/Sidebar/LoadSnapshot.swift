@@ -1,12 +1,13 @@
 import AppKit
 import SwiftUI
 
-/// `--render-load <dir>`: the load guard's UI off screen with `ImageRenderer`, from JSON fixtures shaped like the
-/// server's `GET /api/system/load` (decoded the same way the app decodes it), then exits. No window, no server.
+/// `--render-load <dir>`: the load guard's UI off screen (a never-shown window), from JSON fixtures shaped like the
+/// server's `GET /api/system/load` (decoded the same way the app decodes it), then exits. Nothing on screen, no server.
 /// - `load-indicator.png`: the sidebar footer's load line at ok, busy, overloaded, and with Pause all on.
 /// - `load-footer.png`: the whole sidebar footer (`FleetSummary`) while overloaded.
 /// - `load-details.png`: the popover while overloaded: why, the stats, the heaviest agents, the queue, the warnings,
 ///   Pause all / Resume all.
+/// - `load-slots.png`: the popover's "Local agents" section with the limit full (3 of 3, custom) and two launches queued.
 /// - `card-disk.png`, `card-simulators.png`: the report-only system cards as Needs you shows them.
 /// - `orphan-before.png`: the 22 h orphaned `node --test` as the guard showed it before orphans were flagged (480 % CPU
 ///   under a pane that is gone, nothing to act on); `orphan-after.png`: its `system:orphan:<pgid>` card with Stop, and
@@ -45,6 +46,18 @@ enum LoadSnapshot {
     }
 
     /// The incident: load 67 on 12 cores, a full `node --test` run orphaned in a closed Session's scratch copy for 22 h.
+    /// The hard local-agent limit full (3 of 3, a custom limit) with two launches waiting: one can move to the cloud.
+    static func slotsFixture() -> LocalSlots {
+        let t0 = Date().timeIntervalSince1970 * 1000
+        let json = #"""
+        {"limit":3,"defaultLimit":4,"custom":true,"used":3,
+         "agents":[{"paneId":"w1:p1","name":"Share links","workspaceId":"w1","source":"shephrd"},{"paneId":"w1:p2","name":"Fix login","workspaceId":"w1","source":"shephrd"},{"paneId":"w2:p1","name":"vim","workspaceId":"w2","source":"seen"}],
+         "queue":[{"id":"q_1","kind":"session","label":"Onboarding copy pass","queuedAt":\#(t0),"position":1,"reason":"3 of 3 local agents are running","canMoveToCloud":true},
+                  {"id":"q_2","kind":"worker","label":"T4 · Swift settings row","queuedAt":\#(t0),"position":2,"reason":"3 of 3 local agents are running; Swift work stays local","canMoveToCloud":false,"explicitLocal":true}]}
+        """#
+        return (try? JSONDecoder().decode(LocalSlots.self, from: Data(json.utf8))) ?? LocalSlots()
+    }
+
     static func orphanFixture(flagged: Bool) -> SystemLoad {
         var l = fixture("overloaded", perCore: 5.6, thermal: "fair", freeGB: 25.6)
         l.cpu.load1 = 67.2
@@ -113,6 +126,9 @@ enum LoadSnapshot {
         store.systemLoad = overloaded
         ok = write(FleetSummary().frame(width: Theme.sidebarWidth).background(Theme.canvas), width: Theme.sidebarWidth, store: store, to: out.appendingPathComponent("load-footer.png")) && ok
         ok = write(LoadDetailsView(load: overloaded), width: 340, store: store, to: out.appendingPathComponent("load-details.png")) && ok
+        var full = states[0].1
+        full.slots = slotsFixture()
+        ok = write(LoadDetailsView(load: full).frame(width: 340).background(Theme.canvas), width: 340, store: store, to: out.appendingPathComponent("load-slots.png")) && ok
 
         let cards = cards()
         store.setAttention(cards, for: SystemCards.scope)
@@ -148,17 +164,30 @@ enum LoadSnapshot {
         return s
     }
 
+    /// Drawn in a never-shown borderless window with `cacheDisplay` (as `ProjectHeaderSnapshot`): `ImageRenderer` can't
+    /// draw AppKit controls, so the Stepper and buttons came out as yellow placeholders.
     private static func write<V: View>(_ view: V, width: CGFloat, store: AppStore, to file: URL) -> Bool {
-        let r = ImageRenderer(content: view
+        let root = view
+            .frame(width: width, alignment: .topLeading)
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
-        r.scale = 2
-        r.proposedSize = ProposedViewSize(width: width, height: nil)
-        guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else { return false }
+            .environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: root)
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame = NSRect(origin: .zero, size: NSSize(width: width, height: max(host.fittingSize.height, 1)))
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        host.frame.size.height = host.fittingSize.height
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
         try? png.write(to: file)
-        print("\(file.path)  \(Int(img.size.width))×\(Int(img.size.height)) pt")
+        print("\(file.path)  \(Int(host.bounds.width))×\(Int(host.bounds.height)) pt")
         return true
     }
 }

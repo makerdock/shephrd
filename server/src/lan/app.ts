@@ -215,6 +215,11 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // and Resume all type into every agent, so they stay on the Mac (loopback) only.
   route('GET', '/api/system/load'),
   route('GET', '/api/attention/system'),
+  // The local-agent limit's queue (system/slots.ts): read it, cancel a queued launch, or move one to a cloud box. The limit itself
+  // (`PUT /api/system/slots/limit`) stays on the Mac.
+  route('GET', '/api/system/slots'),
+  route('POST', '/api/system/slots/cancel'),
+  route('POST', '/api/system/slots/move-to-cloud'),
   route('POST', '/api/ideas/:id/answer'),
   route('POST', '/api/ideas/:id/pipeline'),
   // Renaming (ideas/rename.ts): the display name only (IDEA.md's title, the tab labels); never a folder. A suggestion

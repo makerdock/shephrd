@@ -1,21 +1,46 @@
 import express from 'express';
 import type { LoadActionResult, ThermalState } from '@shephrd/shared';
 import type { LoadGuard } from './load-guard.ts';
+import type { SlotActionResult } from '@shephrd/shared';
+import type { LocalSlotQueue } from './slots.ts';
 
 /**
  * Load guard routes (docs/API.md "Load guard"):
  * - `GET /system/load` → `SystemLoad`.
  * - `POST /system/load/pause-all`, `POST /system/load/resume-all` → `LoadActionResult`.
+ * - `GET /system/slots` → `LocalSlots`; `PUT /system/slots/limit` `{limit|null}`; `POST /system/slots/cancel` and `/move-to-cloud` `{id}` → `SlotActionResult` (the hard local-agent limit, slots.ts).
  * - `POST /system/orphans/stop` `{pgid}` → `OrphanStopResult`: the orphan card's Stop, the user's click only (SIGTERM to
  *   that process group, after checking it is still the orphan the card showed). Mac only: not on the phone's allowlist.
  * - `POST /system/thermal` `{state}`: the Mac app relays `ProcessInfo.thermalState` (nominal|fair|serious|critical).
  * - `GET /attention/system` → the open `system` cards; `POST /attention/dismiss` with a `system:` id dismisses one
  *   (any other id falls through to the Workspace cards' route).
  */
-export function systemRouter(guard: LoadGuard) {
+export function systemRouter(guard: LoadGuard, slots: LocalSlotQueue, limit: { write(n: number | null): void }) {
   const r = express.Router();
   r.get('/system/load', (_req, res) => {
     res.json(guard.snapshot());
+  });
+  r.get('/system/slots', (_req, res) => {
+    res.json(slots.snapshot());
+  });
+  r.put('/system/slots/limit', (req, res) => {
+    const v = req.body?.limit;
+    if (v !== null && !(Number.isInteger(v) && v >= 1 && v <= 64)) return void res.status(400).json({ error: 'limit must be a whole number from 1 to 64, or null for the default' });
+    limit.write(v);
+    void slots.kick();
+    res.json(slots.snapshot());
+  });
+  r.post('/system/slots/cancel', (req, res) => {
+    const ok = slots.cancel(String(req.body?.id ?? ''));
+    res.status(ok ? 200 : 404).json({ ok, error: ok ? null : 'not queued (it may have started)', slots: slots.snapshot() } satisfies SlotActionResult);
+  });
+  r.post('/system/slots/move-to-cloud', async (req, res) => {
+    try {
+      const result = await slots.moveToCloud(String(req.body?.id ?? ''));
+      res.json({ ok: true, error: null, result, slots: slots.snapshot() } satisfies SlotActionResult);
+    } catch (err) {
+      res.status(409).json({ ok: false, error: (err as Error).message, slots: slots.snapshot() } satisfies SlotActionResult);
+    }
   });
   r.post('/system/load/pause-all', async (_req, res) => {
     const sent = await guard.pauseAll();

@@ -327,7 +327,7 @@ image URLs under `/api/ideas/:id/files/`, `preview?` the step's visual-proof ima
 The load guard (docs/API.md "Load guard", server `src/system/`), re-exported from `index.ts`: `LoadLevel` (`ok` |
 `busy` | `overloaded`), `MemoryPressure`, `ThermalState` (`ProcessInfo.thermalState` names), `LoadThresholds` (the
 policy's numbers; overridable in `<dataDir>/load-guard.json`), `PaneLoad` (heavy processes of one agent pane: `paneId`
-from `HERDR_PANE_ID`, `agent`, `cpu`, `rssBytes`, `processes`), `QueuedSpawn`, `OrphanProcess` (heavy work no live pane owns, `SystemLoad.orphans` and the
+from `HERDR_PANE_ID`, `agent`, `cpu`, `rssBytes`, `processes`), `QueuedSpawn`, `LocalSlots` / `SlotAgent` / `SlotQueueItem` / `SlotActionResult` / `SlotQueuedResult` (the hard local-agent limit, `SystemLoad.slots`, `GET /api/system/slots`), `OrphanProcess` (heavy work no live pane owns, `SystemLoad.orphans` and the
 `system:orphan:<pgid>` card's `AttentionItem.orphan`), `OrphanStopResult` (`POST /api/system/orphans/stop`), `SystemLoad` (`GET /api/system/load` and
 the SSE `load` event, added to `ShephrdEvent`), `LoadActionResult` (Pause all / Resume all) and `QueuedSpawnResult`
 (what `spawn_session` / `start_project` return while overloaded). `AttentionItem.kind` gains `system` (the guard's
