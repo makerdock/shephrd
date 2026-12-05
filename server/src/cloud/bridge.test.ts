@@ -200,3 +200,21 @@ test('a hook whose delivery times out is retried with backoff; an HTTP error sta
   await bridge.tick();
   assert.deepEqual(calls, ['Stop', 'Stop', 'Stop', 'Bad'], 'two timeouts then success; the 500 is final');
 });
+
+test('a failure that repeats every tick is logged once per box per 10 minutes', () => {
+  const h = harness();
+  const lines: string[] = [];
+  const orig = console.error;
+  console.error = (...a: unknown[]) => void lines.push(a.join(' '));
+  try {
+    const log = (box: string) => h.bridge.logFailure(box, 'no Instabox credential for activity leases');
+    for (let i = 0; i < 30; i++) log('box_a');
+    log('box_b');
+    assert.equal(lines.length, 2);
+    h.advance(10 * 60_000 + 1);
+    log('box_a');
+    assert.equal(lines.length, 3);
+  } finally {
+    console.error = orig;
+  }
+});

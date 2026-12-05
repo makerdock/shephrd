@@ -82,6 +82,13 @@ describe('machines: assembly', () => {
     assert.match(m.detail, /address changed: re-pair/);
   });
 
+  it('says once that box activity leases have no credential, and nothing when they do', async () => {
+    const { deps } = setup();
+    const missing = await assembleMachines({ ...deps, leaseCredential: () => false });
+    assert.equal(missing.notes.filter((n) => n.includes('activity leases')).length, 1);
+    assert.deepEqual((await assembleMachines({ ...deps, leaseCredential: () => true })).notes, []);
+  });
+
   it('lists the server first, then devices, boxes and NoMac, with Sessions where they run', async () => {
     const { deps } = setup();
     const list = await assembleMachines(deps);

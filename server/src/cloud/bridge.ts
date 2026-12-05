@@ -29,6 +29,8 @@ import { inboxWriteScript, outboxReadScript, parseOutboxRead } from './prework.t
 import type { BoxProvider } from './provider.ts';
 import { redact } from './secrets.ts';
 
+const LOG_EVERY_MS = 10 * 60_000;
+
 export type PaneAgentState = 'working' | 'blocked' | 'idle' | 'unknown';
 
 export interface BridgeDeps {
@@ -186,10 +188,23 @@ export class CloudBridge {
       if (t.state === 'working' || t.state === 'blocked') await this.holdLease(t);
       else if (t.leasedUntil) await this.dropLease(t);
     } catch (err) {
-      console.error(`[cloud] bridge ${t.boxId}:`, redact((err as Error).message));
+      this.logFailure(t.boxId, redact((err as Error).message));
     } finally {
       t.busy = false;
     }
+  }
+
+  private loggedAt = new Map<string, Map<string, number>>();
+
+  /** One line per box and message per `LOG_EVERY_MS`: a failure that repeats every tick (a missing credential) doesn't fill the journal. */
+  logFailure(boxId: string, message: string) {
+    const now = this.now();
+    const seen = this.loggedAt.get(boxId) ?? new Map<string, number>();
+    this.loggedAt.set(boxId, seen);
+    const last = seen.get(message);
+    if (last !== undefined && now - last < LOG_EVERY_MS) return;
+    seen.set(message, now);
+    console.error(`[cloud] bridge ${boxId}:`, message);
   }
 
   /** Read and deliver everything new in the box's outbox. */
