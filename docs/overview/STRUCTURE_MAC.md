@@ -516,6 +516,6 @@ Set `SHEPHRD_URL` to the server under test; its preferences and connection vault
 ## Releases
 
 `VERSION` (repo root) is the version. `scripts/release.sh vX.Y.Z` (checks VERSION, main clean and up to date) tags and pushes; the tag runs
-`.github/workflows/mac-release.yml` (shipped as `scripts/ci/mac-release.yml` until moved) (macos runner: `bundle.sh`, optional Developer ID sign + notarize + staple, `Shephrd-<v>.zip`, `.sha256`, `.dSYM.zip`,
+`.github/workflows/mac-release.yml` (macos runner: `bundle.sh`, optional Developer ID sign + notarize + staple, `Shephrd-<v>.zip`, `.sha256`, `.dSYM.zip`,
 a GitHub Release with notes from merged PRs). Signing secrets (all optional; without them the app is ad hoc signed): `APPLE_DEVELOPER_ID_P12`,
 `APPLE_DEVELOPER_ID_P12_PASSWORD`, `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID`, `NOTARY_KEY_P8`. Actions needs working billing on the account.
