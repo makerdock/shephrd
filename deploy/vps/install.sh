@@ -2,6 +2,9 @@
 # Shephrd + herdr on a VPS: turns a fresh Ubuntu 24.04 box (Debian 12 best effort) into a Shephrd server that your Mac
 # and iPhone reach over Tailscale. Idempotent: re-run it to upgrade; a run with nothing to do changes nothing.
 #
+# Everything runs as root (herdr, the server, every agent), so agents reach everything on the box. Treat a paired
+# device like a root shell. A box set up before that, with a `shephrd` user, is moved over on the next run (step 3).
+#
 #   sudo bash install.sh              # install or upgrade; asks for any secret it doesn't have yet
 #   sudo bash install.sh --secrets    # ask for every secret again and rotate the ones you give (empty answer = keep)
 #   sudo bash install.sh --pair       # also print a new Mac pairing code (the first full install always does)
@@ -16,9 +19,9 @@
 # Without a terminal and without stdin (cloud-init), the steps that need a missing secret are skipped and named at the end.
 #
 # Settings (environment, all optional):
-#   REPOS="owner/a owner/b"     repos cloned with `gh repo clone` into ~shephrd/code/
+#   REPOS="owner/a owner/b"     repos cloned with `gh repo clone` into /root/code/
 #   SHEPHRD_REPO=makerdock/shephrd, SHEPHRD_REF=main
-#                               where the Shephrd repo comes from, cloned to ~shephrd/shephrd after `gh auth`
+#                               where the Shephrd repo comes from, cloned to /root/shephrd after `gh auth`
 #   SHEPHRD_SRC=/path/to/shephrd
 #                               clone from a local checkout instead (tests); a GitHub token is then optional
 #   SHEPHRD_NO_TAILSCALE=1      test mode for a box without Tailscale; needs SHEPHRD_REMOTE_HOST=<an address of this box>
@@ -28,7 +31,8 @@
 set -euo pipefail
 umask 022
 
-SH_USER=shephrd
+SH_USER=root
+OLD_USER=shephrd # the user boxes installed before root ran it all; migrated away in step 3
 SHEPHRD_REPO="${SHEPHRD_REPO:-makerdock/shephrd}"
 SHEPHRD_REF="${SHEPHRD_REF:-main}"
 SHEPHRD_SRC="${SHEPHRD_SRC:-}"
@@ -169,21 +173,15 @@ else
   ok "node $(node -v)"
 fi
 
-# ---- 3. the shephrd user -----------------------------------------------------------------------------------------------
-step "User $SH_USER"
-if ! id -u "$SH_USER" >/dev/null 2>&1; then
-  useradd --create-home --shell /bin/bash --comment "Shephrd server" "$SH_USER"
-  passwd --lock "$SH_USER" >/dev/null
-  did "created $SH_USER (password login locked)"
-else
-  ok "$SH_USER exists"
-fi
+# ---- 3. root's user manager, and moving off the old `shephrd` user ---------------------------------------------------
+step "Running as $SH_USER"
 SH_UID="$(id -u "$SH_USER")"
 SH_HOME="$(getent passwd "$SH_USER" | cut -d: -f6)"
 SH_PATH="$SH_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 REPO="$SH_HOME/shephrd"
 ENV_FILE="$SH_HOME/.config/shephrd/env"
 STATE_DIR="$SH_HOME/.local/state/shephrd"
+# The units are user units in root's own user manager (not system units), so the layout matches a desktop install.
 if [ ! -e "/var/lib/systemd/linger/$SH_USER" ]; then
   loginctl enable-linger "$SH_USER"
   did "lingering on (its user units run without a login)"
@@ -196,7 +194,38 @@ fi
 for _ in $(seq 1 50); do [ -S "/run/user/$SH_UID/bus" ] && break; sleep 0.2; done
 [ -S "/run/user/$SH_UID/bus" ] || die "the systemd user manager for $SH_USER didn't start"
 
-# Runs a command as the shephrd user, with a clean environment that reaches its systemd user manager.
+# A box installed when a `shephrd` user ran everything: stop its server (the ports move to root's), keep its herdr
+# running (stopping it ends every pane) but off at boot, and bring its data and token over when root has none yet.
+if id -u "$OLD_USER" >/dev/null 2>&1; then
+  OLD_UID="$(id -u "$OLD_USER")"
+  OLD_HOME="$(getent passwd "$OLD_USER" | cut -d: -f6)"
+  old_uctl() { runuser -u "$OLD_USER" -- env XDG_RUNTIME_DIR="/run/user/$OLD_UID" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$OLD_UID/bus" systemctl --user "$@"; }
+  if [ -S "/run/user/$OLD_UID/bus" ]; then
+    if old_uctl is-enabled --quiet shephrd.service 2>/dev/null || old_uctl is-active --quiet shephrd.service 2>/dev/null; then
+      old_uctl disable --now --quiet shephrd.service
+      did "stopped and disabled $OLD_USER's shephrd.service (root's takes its ports)"
+    fi
+    if old_uctl is-enabled --quiet herdr.service 2>/dev/null; then
+      old_uctl disable --quiet herdr.service
+      did "disabled $OLD_USER's herdr.service at boot"
+    fi
+    if old_uctl is-active --quiet herdr.service 2>/dev/null; then
+      warn "$OLD_USER's herdr is still running so its panes live on; stop it when you choose: runuser -u $OLD_USER -- env XDG_RUNTIME_DIR=/run/user/$OLD_UID systemctl --user stop herdr"
+    fi
+  fi
+  if [ -d "$OLD_HOME/.shephrd" ] && [ ! -e "$SH_HOME/.shephrd" ]; then
+    cp -a "$OLD_HOME/.shephrd" "$SH_HOME/.shephrd"
+    chown -R "$SH_USER:$SH_USER" "$SH_HOME/.shephrd"
+    did "copied $OLD_HOME/.shephrd to $SH_HOME/.shephrd (paired devices and history come along)"
+  fi
+  if [ -f "$OLD_HOME/.config/shephrd/env" ] && [ ! -e "$ENV_FILE" ]; then
+    install -D -m 600 -o "$SH_USER" -g "$SH_USER" "$OLD_HOME/.config/shephrd/env" "$ENV_FILE"
+    did "copied the Claude token from $OLD_HOME/.config/shephrd/env"
+  fi
+  [ -d "$OLD_HOME/code" ] && ok "repos under $OLD_HOME/code stay there; root can open them as Workspaces"
+fi
+
+# Runs a command as $SH_USER, with a clean environment that reaches its systemd user manager.
 as_user() {
   (cd "$SH_HOME" && runuser -u "$SH_USER" -- env -i \
     HOME="$SH_HOME" USER="$SH_USER" LOGNAME="$SH_USER" SHELL=/bin/bash LANG=C.UTF-8 PATH="$SH_PATH" \
@@ -422,7 +451,10 @@ if ! cmp -s "$REPO/deploy/vps/herdr.service" "$HERDR_UNIT"; then
   fi
 fi
 uctl is-enabled --quiet herdr.service || { uctl enable --quiet herdr.service; did "enabled herdr.service"; }
-if ! uctl is-active --quiet herdr.service; then
+herdr_answers() { pgrep -u "$SH_USER" -f "herdr server$" >/dev/null; }
+if ! uctl is-active --quiet herdr.service && herdr_answers; then
+  ok "herdr already running outside herdr.service (started by hand): using it; the unit takes over after a reboot"
+elif ! uctl is-active --quiet herdr.service; then
   uctl start herdr.service
   did "started herdr.service"
 elif [ "$ENV_CHANGED" -eq 1 ]; then
@@ -564,7 +596,7 @@ fi
 
 step "Pair your Mac"
 # A pairing code is new server state, so a plain re-run doesn't open one: only the first full install and --pair do.
-pair_cmd="sudo -iu $SH_USER shephrd pair --scope full"
+pair_cmd="shephrd pair --scope full"
 if grep -q '"pair"' "$REPO/package.json"; then
   if [ "$up" -eq 1 ] && { [ "$PAIR" -eq 1 ] || [ ! -e "$STATE_DIR/paired-once" ]; }; then
     if as_user bash -c "cd '$REPO' && npm run --silent pair -- --scope full"; then

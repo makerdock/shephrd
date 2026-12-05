@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run the Shephrd server as a systemd user unit (shephrd.service): the Linux twin of scripts/install-launchd.sh.
-# Run it as the user who owns the agents (never root). Re-run after pulling changes. Remove with scripts/uninstall-systemd.sh.
+# Run it as the user who owns the agents: you on a desktop, root on a hosted box (deploy/vps/install.sh), so agents reach
+# everything on it. Re-run after pulling changes. Remove with scripts/uninstall-systemd.sh.
 #
 #   scripts/install-systemd.sh               # write the unit, enable it, (re)start the server
 #   scripts/install-systemd.sh --if-changed  # restart only when the unit file changed, else just make sure it runs
@@ -9,7 +10,8 @@
 #   SHEPHRD_PORT (4848), SHEPHRD_LAN, SHEPHRD_LAN_PORT, SHEPHRD_REMOTE, SHEPHRD_REMOTE_HOST, SHEPHRD_REMOTE_HOSTNAMES,
 #   SHEPHRD_DATA_DIR, HERDR_SOCKET_PATH.
 # Secrets never go in the unit: it reads them from %h/.config/shephrd/env (KEY=VALUE, 0600), if that file exists.
-# On a box with no login session (a VPS), the user needs `loginctl enable-linger <user>` so the unit runs without one.
+# On a box with no login session (a VPS), the user needs `loginctl enable-linger <user>` so the unit runs without one
+# (root too: it is a user unit in root's own user manager, not a system unit).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,10 +21,6 @@ PORT="${SHEPHRD_PORT:-4848}"
 IF_CHANGED=0
 [ "${1:-}" = "--if-changed" ] && IF_CHANGED=1
 
-if [ "$(id -u)" -eq 0 ]; then
-  echo "run scripts/install-systemd.sh as the user that owns the agents, not root" >&2
-  exit 1
-fi
 NODE_BIN="$(command -v node || true)"
 if [ -z "$NODE_BIN" ]; then
   echo "shephrd needs Node 24+ on PATH" >&2

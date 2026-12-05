@@ -109,7 +109,7 @@ final class VersionMismatchTests: XCTestCase {
         XCTAssertTrue(local.hasPrefix("cd \"$(plutil -extract WorkingDirectory raw ~/Library/LaunchAgents/dev.shephrd.server.plist)/..\""))
         XCTAssertTrue(local.hasSuffix("launchctl kickstart -k gui/$(id -u)/dev.shephrd.server"))
         let box = UpdateCommand.text(host: "box.tail1234.ts.net", os: "linux")
-        XCTAssertTrue(box.hasPrefix("ssh root@box.tail1234.ts.net 'runuser -l shephrd -c \""))
+        XCTAssertTrue(box.hasPrefix("ssh root@box.tail1234.ts.net 'u=root; [ -e ~shephrd/.config/systemd/user/default.target.wants/shephrd.service ] && u=shephrd; runuser -l $u -c \""))
         XCTAssertTrue(box.contains("\\$(systemctl --user show shephrd -p WorkingDirectory --value)/.."))
         XCTAssertTrue(box.hasSuffix("systemctl --user restart shephrd\"'"))
         for evil in ["-oProxyCommand=sh", "box;rm -rf ~", "box'$(x)", "a b", ""] {
