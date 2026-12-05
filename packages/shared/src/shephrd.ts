@@ -305,9 +305,10 @@ export interface OutcomeDelivery {
 /**
  * What the user said about a delivery, from its "Needs you" card (`POST /attention/outcome`).
  * `approve` / `request-changes` (plan), `done` / `retry` (ops), `acknowledge` (answer: "Got it"); which ones each
- * outcome offers is `OUTCOME_DECISIONS` (outcomes.ts).
+ * outcome offers is `OUTCOME_DECISIONS` (outcomes.ts). An ops delivery that hands the user a step (`command`) offers
+ * `approve-step` (go ahead and do it: an explicit, logged approval) / `not-now` instead (`opsDecisions`).
  */
-export type OutcomeDecisionKind = 'approve' | 'request-changes' | 'done' | 'retry' | 'acknowledge';
+export type OutcomeDecisionKind = 'approve' | 'request-changes' | 'done' | 'retry' | 'acknowledge' | 'approve-step' | 'not-now';
 
 
 export interface OutcomeDecision {
@@ -315,6 +316,8 @@ export interface OutcomeDecision {
   /** Request changes / retry: what to change, in the user's words. */
   note: string | null;
   at: number;
+  /** Who decided: always the signed-in user (`user`); a button press, never an agent. Logged with `at` for `approve-step`. */
+  by?: 'user';
 }
 
 /**
@@ -364,8 +367,8 @@ export interface AttentionCleared {
   title: string;
   /** One short line for the history row: "Merged #155 · auto-dismissed", "Request cancelled · auto-dismissed". */
   label: string;
-  reason: 'merged' | 'closed' | 'request-done' | 'request-cancelled' | 'superseded' | 'triaged' | 'resolved';
-  /** `resolved`: the Workspace agent's reason, in full (the label carries a short version). */
+  reason: 'merged' | 'closed' | 'request-done' | 'request-cancelled' | 'superseded' | 'triaged' | 'resolved' | 'approved' | 'declined';
+  /** `resolved`: the Workspace agent's reason, in full (the label carries a short version). `approved` / `declined`: the step's exact command. */
   note?: string | null;
   /** `superseded`: the card that replaced it (server card-dedupe.ts), e.g. `ask:req_…`. */
   supersededBy?: string | null;
