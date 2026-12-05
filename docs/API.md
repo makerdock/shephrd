@@ -1820,6 +1820,9 @@ and reports `tls: false`.
 | GET | `/api/workspaces/:id/agent` | Workspace agent state + chat |
 | POST | `/api/workspaces/:id/agent/messages` `{text, attachments?}` | Message to the Workspace agent, with images uploaded first |
 | POST | `/api/workspaces/:id/uploads` | An image for that message: raw bytes, png/jpeg/heic/webp, 15 MB, 30 a minute per device, stored cleaned under the data dir ("Chat attachments"); or UTF-8 `text/plain` under the same limits, stored as it is. Write-only: images are read back through `/api/media`, text is not served at all. |
+| GET | `/api/supervisor` | The Supervisor's state + chat (Overview), as `GET /supervisor` |
+| POST | `/api/supervisor/messages` `{text, attachments?, clientId?}` | Message to the Supervisor, as `POST /supervisor/messages` |
+| POST | `/api/supervisor/uploads` | An image for that message, as `POST /supervisor/uploads` (same limits as the Workspace agent's: raw bytes, 15 MB, 30 a minute per device). Exactly these three Supervisor routes are phone-scope; `/supervisor/interrupt`, `/approval`, `/settings` and `/tools*` are 404 over Wi-Fi |
 | GET | `/api/orchestrators/:id/plan` | `ProjectPlan` |
 | GET | `/api/sessions/:id/chat` | A live Session's Lead chat (`SessionChat`), the iPhone's Session page |
 | POST | `/api/sessions/:id/messages` `{text, attachments?}` | Message to that Session's Lead agent (a Session or Project tab only, never the Workspace agent's tab, a Worker or a raw pane) |
