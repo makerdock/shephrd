@@ -21,6 +21,7 @@ import { SdkBackend } from '../workspace-agent/sdk-backend.ts';
 import { AcpxBackend, type AcpxBackendOptions } from '../workspace-agent/acpx-backend.ts';
 import { parseToolArgs, toolJsonSchema, type OrchestratorToolDef } from '../workspace-agent/orchestrator-tools.ts';
 import type { AgentBackend, BackendEvents } from '../workspace-agent/backend.ts';
+import { TurnBudget, markAnswered } from './limits.ts';
 import { buildSupervisorContext, buildSupervisorPrompt } from './prompt.ts';
 import { countSupervisorTurn, readSupervisorSettings, readSupervisorState, saveSupervisorSession, supervisorSession } from './store.ts';
 import { supervisorTools, type SupervisorToolContext } from './tools.ts';
@@ -62,6 +63,10 @@ export class SupervisorAgent {
   private agents: SupervisorToolContext['agents'];
   /** The user's message the running turn answers; null when the turn began with a `[report]`. Consent for a clone reads it. */
   private lastUser: string | null = null;
+  /** This turn's instructions against `caps.perTurn` (limits.ts); reset when a turn starts. */
+  private readonly turn = new TurnBudget();
+  /** The turn chain began with a message from the phone: its write tools follow `settings.phoneWrites`. Only a Mac message clears it. */
+  private phoneTurn = false;
   /** Test seam: the clone job's dependencies, passed to the write tools. */
   cloneDeps: Partial<CloneDeps> | undefined;
   private emit: (ev: ServerEvent) => void;
@@ -213,12 +218,14 @@ export class SupervisorAgent {
    * A message from the user. Refused when the Supervisor is `off` or its daily turn cap is reached (a thrown Error the
    * route answers 409). Starts it on first use; the harness session resumes after a restart.
    */
-  send(message: string) {
+  send(message: string, opts: { phone?: boolean } = {}) {
     const settings = readSupervisorSettings();
     if (settings.mode === 'off') throw new Error('The Supervisor is off. Turn it on in its settings.');
     if (readSupervisorState().turnsToday >= settings.caps.turnsPerDay) throw new Error(`The Supervisor reached its daily limit of ${settings.caps.turnsPerDay} turns.`);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     countSupervisorTurn();
+    this.turn.reset();
+    this.phoneTurn = !!opts.phone;
     this.lastUser = message;
     this.state.queued++;
     this.set({ status: 'working' });
@@ -232,11 +239,12 @@ export class SupervisorAgent {
    * A Workspace agent's reply to a Supervisor instruction, forwarded by the server as `[report] <Workspace> replied: …`
    * (a system turn: the Workspace agent's `report()` queueing). Never counted as a user turn and never an instruction itself:
    * the server sends nothing on from it, so an instruct → reply → instruct chain only continues if the model itself calls the
-   * tool again (the per-turn and per-Workspace caps are T10's). Dropped while the Supervisor is off.
+   * tool again, and its calls count against the same caps (limits.ts). Dropped while the Supervisor is off.
    */
   report(message: string) {
     if (readSupervisorSettings().mode === 'off') return;
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.turn.reset();
     this.state.queued++;
     this.pushes = this.pushes.then(async () => {
       if (!this.backend) this.start();
@@ -247,6 +255,18 @@ export class SupervisorAgent {
       this.state.queued = Math.max(0, this.state.queued - 1);
       this.set({ error: (err as Error).message });
     });
+  }
+
+  /** A Workspace agent's reply to an instruction (or its failed turn): it stops counting as unanswered, then the Supervisor is told. */
+  replied(reply: { workspaceId: string; requestId: string }, report: string) {
+    markAnswered(reply.workspaceId, reply.requestId);
+    this.report(report);
+  }
+
+  /** The mode the tools see: a turn that began on the phone is read-only while Settings → Supervisor says the phone may not write. */
+  private effectiveMode() {
+    const s = readSupervisorSettings();
+    return s.mode === 'on' && this.phoneTurn && !s.phoneWrites ? 'read-only' : s.mode;
   }
 
   private async pushUser(message: string) {
@@ -320,7 +340,8 @@ export class SupervisorAgent {
   private toolDefs(): OrchestratorToolDef[] {
     return (this.defs ??= supervisorTools({
       fleet: this.fleet as Fleet,
-      mode: () => readSupervisorSettings().mode,
+      mode: () => this.effectiveMode(),
+      turn: this.turn,
       agents: this.agents,
       userTurn: () => this.lastUser,
       confirm: async (question, detail) => (await this.ask(question, detail, [{ key: 'yes', label: 'Clone it', description: null }, { key: 'no', label: 'Not now', description: null }])) === 'yes',

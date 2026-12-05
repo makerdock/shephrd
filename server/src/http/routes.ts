@@ -458,7 +458,7 @@ export function apiRouter(fleet: Fleet) {
   // The Supervisor (supervisor/): one headless agent above every Workspace agent; its own tables, never `workspace_agents`.
   const supervisor = supervisorRouter(fleet, { agents: workspaceAgents.agents });
   // A Workspace agent's reply to a Supervisor instruction goes back as `[report] <Workspace> replied: …` (workspace-agent/agent.ts `instruct`).
-  workspaceAgents.agents.onSupervisorReply = (reply) => supervisor.agent.report(supervisorReplyReport(fleet, reply));
+  workspaceAgents.agents.onSupervisorReply = (reply) => supervisor.agent.replied(reply, supervisorReplyReport(fleet, reply));
   onHarnessSettingsChange((next, previous) => { if (next.orchestrator !== previous.orchestrator) supervisor.agent.reconfigure(); });
   r.use(supervisor);
   r.use(playbookRouter(fleet));

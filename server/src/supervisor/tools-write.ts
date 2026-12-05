@@ -10,6 +10,8 @@ import { which } from '../pa/acpx.ts';
 import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
 import { RootError, checkRepoUrl, openWorkspaceRequest } from '../workspaces/open.ts';
 import { def, text, type OrchestratorToolDef } from '../workspace-agent/orchestrator-tools.ts';
+import { checkInstruction, recordInstruction } from './limits.ts';
+import { readSupervisorSettings } from './store.ts';
 import type { SupervisorToolBuilder, SupervisorToolContext } from './tools.ts';
 
 /**
@@ -83,6 +85,7 @@ function needed<T>(dep: T | undefined, name: string): T {
 }
 
 export const writeTools: SupervisorToolBuilder = (ctx) => {
+  const caps = () => ctx.caps?.() ?? readSupervisorSettings().caps;
   const readOnly = (what: string) => (ctx.mode() === 'read-only' ? refuseReadOnly(what) : null);
   const tools: OrchestratorToolDef[] = [
     def(
@@ -100,9 +103,13 @@ export const writeTools: SupervisorToolBuilder = (ctx) => {
         if (refused) return audited('create_workspace', target, async () => ({ outcome: 'refused', detail: 'read-only', result: refused }));
         return audited('create_workspace', target, async () => {
           if (given !== 1) throw new RootError(400, 'Give exactly one of root, fullName or repoUrl.');
+          if (ctx.turn && ctx.turn.used >= caps().perTurn) {
+            return { outcome: 'refused', detail: 'per-turn cap', result: `cap reached: ${caps().perTurn} instructions in one turn. Tell the user what is left and let them decide.` };
+          }
           if (a.root !== undefined) {
             // The same call, and so the same checks, as POST /workspaces (http/routes.ts).
             const out: OpenWorkspaceResult = await openWorkspaceRequest({ root: a.root }, (root) => ctx.fleet.openWorkspace(root));
+            if (ctx.turn) ctx.turn.used++;
             return { outcome: 'ok', detail: `opened ${out.workspaceId}`, result: JSON.stringify({ workspaceId: out.workspaceId }) };
           }
           const fullName = repoFullName(a);
@@ -111,6 +118,7 @@ export const writeTools: SupervisorToolBuilder = (ctx) => {
             if (!yes) return { outcome: 'refused', detail: 'the user declined the clone', result: `The user declined cloning ${fullName}. Do not ask again unless they bring it up.` };
           }
           const { workspaceId, dest } = await cloneAndOpen(ctx, fullName);
+          if (ctx.turn) ctx.turn.used++;
           return { outcome: 'ok', detail: `cloned ${fullName} to ${dest}`, result: JSON.stringify({ workspaceId }) };
         });
       },
@@ -134,7 +142,13 @@ export const writeTools: SupervisorToolBuilder = (ctx) => {
           const ws = ctx.fleet.state.workspaces.find((w) => w.id === a.id);
           if (!ws) throw new Error(`No Workspace ${a.id}.`);
           if (!ws.root) throw new Error(`${ws.name} has no folder, so it has no Workspace agent.`);
-          needed(ctx.agents, 'agents').get(ws.id).instruct(body, requestId);
+          const agents = needed(ctx.agents, 'agents');
+          if (ctx.turn) {
+            const why = checkInstruction(ws.id, ws.profile?.name ?? ws.name, caps(), ctx.turn);
+            if (why) return { outcome: 'refused', detail: why, result: why };
+          }
+          agents.get(ws.id).instruct(body, requestId);
+          if (ctx.turn) recordInstruction(ws.id, requestId, ctx.turn);
           return { outcome: 'ok', detail: `request ${requestId}: ${body.slice(0, 200)}`, result: JSON.stringify({ ok: true, requestId, workspace: ws.name }) };
         });
       },

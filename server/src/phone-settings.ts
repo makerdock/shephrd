@@ -17,6 +17,7 @@ import { envValue } from './secrets/env.ts';
 import { readHarnessSettings, writeHarnessSettings } from './settings.ts';
 import { applyOrchestratorHarness, orchestratorHarnessStatus } from './workspace-agent/orchestrator-harness.ts';
 import { OrchestratorModelError, orchestratorModelStatus, updateOrchestratorModel } from './workspace-agent/model.ts';
+import { readSupervisorSettings } from './supervisor/store.ts';
 
 /**
  * The iPhone's Settings page (docs/API.md "Phone settings"): `GET`/`PUT /api/settings/phone`, both on the phone's LAN
@@ -168,7 +169,7 @@ export function phoneSettings(sandbox: InstaboxStatus | null, env: NodeJS.Proces
       },
     },
     sandbox: sandbox ? sandboxView(sandbox) : null,
-    supervisorWrites: true,
+    supervisorWrites: readSupervisorSettings().phoneWrites,
   };
 }
 

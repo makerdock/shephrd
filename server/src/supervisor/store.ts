@@ -59,14 +59,24 @@ export function readSupervisorSettings(): SupervisorSettings {
     const v = saved?.caps?.[k];
     if (typeof v === 'number' && Number.isInteger(v) && v >= 0) caps[k] = v;
   }
-  return { mode: MODES.includes(saved?.mode as SupervisorMode) ? (saved!.mode as SupervisorMode) : d.mode, caps };
+  return { mode: MODES.includes(saved?.mode as SupervisorMode) ? (saved!.mode as SupervisorMode) : d.mode, caps, phoneWrites: typeof saved?.phoneWrites === 'boolean' ? saved.phoneWrites : d.phoneWrites };
 }
 
-/** A PUT body: a PATCH of `mode` and/or any of `caps` (whole non-negative integers). Null when it is not one. */
-export function parseSupervisorSettings(raw: unknown): { mode?: SupervisorMode; caps?: Partial<SupervisorCaps> } | null {
+export interface SupervisorSettingsPatch {
+  mode?: SupervisorMode;
+  caps?: Partial<SupervisorCaps>;
+  phoneWrites?: boolean;
+}
+
+/** A PUT body: a PATCH of `mode`, `phoneWrites` and/or any of `caps` (whole non-negative integers). Null when it is not one. */
+export function parseSupervisorSettings(raw: unknown): SupervisorSettingsPatch | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const { mode, caps } = raw as { mode?: unknown; caps?: unknown };
-  const out: { mode?: SupervisorMode; caps?: Partial<SupervisorCaps> } = {};
+  const { mode, caps, phoneWrites } = raw as { mode?: unknown; caps?: unknown; phoneWrites?: unknown };
+  const out: SupervisorSettingsPatch = {};
+  if (phoneWrites !== undefined) {
+    if (typeof phoneWrites !== 'boolean') return null;
+    out.phoneWrites = phoneWrites;
+  }
   if (mode !== undefined) {
     if (!MODES.includes(mode as SupervisorMode)) return null;
     out.mode = mode as SupervisorMode;
@@ -83,9 +93,9 @@ export function parseSupervisorSettings(raw: unknown): { mode?: SupervisorMode; 
   return out;
 }
 
-export function writeSupervisorSettings(patch: { mode?: SupervisorMode; caps?: Partial<SupervisorCaps> }): SupervisorSettings {
+export function writeSupervisorSettings(patch: SupervisorSettingsPatch): SupervisorSettings {
   const cur = readSupervisorSettings();
-  const next: SupervisorSettings = { mode: patch.mode ?? cur.mode, caps: { ...cur.caps, ...patch.caps } };
+  const next: SupervisorSettings = { mode: patch.mode ?? cur.mode, caps: { ...cur.caps, ...patch.caps }, phoneWrites: patch.phoneWrites ?? cur.phoneWrites };
   writeKv('settings', next);
   return next;
 }
@@ -99,7 +109,7 @@ export function readSupervisorState(now = Date.now()): SupervisorState {
   const state: SupervisorState = {
     turnsToday: saved?.turnsToday ?? 0,
     dayStartedAt: saved?.dayStartedAt ?? now,
-    unanswered: saved?.unanswered ?? {},
+    unanswered: unansweredCounts(now),
     lastTurnAt: saved?.lastTurnAt ?? null,
   };
   // The day rolls over 24 h after it started: the counter starts again.
@@ -113,4 +123,33 @@ export function countSupervisorTurn(now = Date.now()): SupervisorState {
   const next = { ...s, turnsToday: s.turnsToday + 1, lastTurnAt: now };
   writeKv('state', next);
   return next;
+}
+
+// ---- Instruction ledger (limits.ts) -----------------------------------------------------
+
+/** What the caps count, persisted so a restart does not reset them: when each Workspace was last instructed, and which instructions still wait for a reply. */
+export interface InstructionLedger {
+  sent: Record<string, number[]>;
+  open: Record<string, { requestId: string; at: number }[]>;
+}
+
+/** An instruction with no reply after this long counts as answered, so a lost reply cannot block a Workspace forever. */
+export const UNANSWERED_TIMEOUT_MS = 2 * 60 * 60_000;
+
+export function readLedger(): InstructionLedger {
+  const saved = readKv<Partial<InstructionLedger>>('ledger');
+  return { sent: saved?.sent ?? {}, open: saved?.open ?? {} };
+}
+
+export function writeLedger(ledger: InstructionLedger) {
+  writeKv('ledger', ledger);
+}
+
+function unansweredCounts(now: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [id, list] of Object.entries(readLedger().open)) {
+    const n = list.filter((o) => now - o.at < UNANSWERED_TIMEOUT_MS).length;
+    if (n) out[id] = n;
+  }
+  return out;
 }

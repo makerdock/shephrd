@@ -1,6 +1,7 @@
 import type { Fleet } from '../fleet.ts';
 import type { OrchestratorToolDef } from '../workspace-agent/orchestrator-tools.ts';
-import type { SupervisorMode } from '@shephrd/shared';
+import type { SupervisorCaps, SupervisorMode } from '@shephrd/shared';
+import type { TurnBudget } from './limits.ts';
 import { readTools } from './tools-read.ts';
 import type { CloneDeps } from '../github/clone.ts';
 import { cardTools } from './tools-cards.ts';
@@ -27,6 +28,10 @@ export interface SupervisorToolContext {
   userTurn?(): string | null;
   /** Ask the user to confirm on a card and wait for the answer (`SupervisorAgent.ask`): true when they said yes. */
   confirm?(question: string, detail: string): Promise<boolean>;
+  /** The turn's instruction count (limits.ts); the write tools refuse past the caps. Absent: no caps (the read tools' context). */
+  readonly turn?: TurnBudget;
+  /** The caps in force now; defaults to the saved settings. */
+  caps?(): SupervisorCaps;
   /** Test seam: overrides for the clone job's dependencies (github/clone.ts). */
   readonly cloneDeps?: Partial<CloneDeps>;
 }

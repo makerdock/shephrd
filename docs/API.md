@@ -1942,7 +1942,7 @@ agent's `GET /workspaces/:id/agent` shape (`content` pages the same way) plus `S
 `caps`: `perTurn` 5, `perWorkspacePerHour` 6, `unansweredPerWorkspace` 1, `turnsPerDay` 60 by default). Live: SSE
 `supervisor` `{agent, state}` for status, and `messages` for pane `agent:supervisor` for the chat. `SUPERVISOR_ID`
 (`supervisor`) is the pseudo-workspace id its Needs-you cards group under. `PhoneSettings.supervisorWrites` (default
-true) is read-only for now. `ChatNotice.kind` gains `supervisor`.
+true) mirrors `SupervisorSettings.phoneWrites`, which only the Mac sets (`PUT /supervisor/settings`). The caps are enforced server-side (`supervisor/limits.ts`): a tool over a cap refuses with the reason, audited as `refused`; `SupervisorState.unanswered` counts instructions still awaiting a reply. `ChatNotice.kind` gains `supervisor`.
 
 ### Supervisor routes
 
@@ -1959,7 +1959,7 @@ a machine move. Every turn carries a `<shephrd-context>` block listing the ~12 m
 | POST | `/supervisor/interrupt` | Interrupts the running turn. `{ok: true}`. |
 | POST | `/supervisor/approval` `{approvalId, key}` | Answers an approval the Supervisor asked (`agent.approval`), as `POST /workspaces/:id/agent/approval`. `{ok: true}`, 409 when no longer open. |
 | GET | `/supervisor/settings` | `SupervisorSettings`. |
-| PUT | `/supervisor/settings` `{mode?, caps?}` | A PATCH: `mode` and/or any of `caps` (whole numbers ≥ 0, ≤ 100000). Answers the new `SupervisorSettings`; 400 on anything else. `off` stops the running agent. Emits SSE `supervisor`. |
+| PUT | `/supervisor/settings` `{mode?, caps?, phoneWrites?}` | A PATCH: `mode`, `phoneWrites` (boolean; default true: false makes a turn started from the phone read-only) and/or any of `caps` (whole numbers ≥ 0, ≤ 100000). Mac only: not on the phone's allowlist; the phone reads `phoneWrites` as `PhoneSettings.supervisorWrites`. Answers the new `SupervisorSettings`; 400 on anything else. `off` stops the running agent. Emits SSE `supervisor`. |
 | GET | `/supervisor/tools` | The tool catalog (`{tools}`) for the acpx stdio bridge (`mcp-stdio.ts` with `SHEPHRD_TOOLS_PATH`). Not a client route. Read tools (T4) and write tools (T5, below). |
 | POST | `/supervisor/tools/call` `{name, arguments}` | One tool call for that bridge: `{result}`. 404 for an unknown tool. Same exposure as `/workspaces/:id/agent/tools/call`: loopback and `X-Shephrd` only. |
 | GET | `/supervisor/audit` | The Supervisor's write audit, newest first (up to 100): `{id, at, who: "supervisor", what, target, outcome: ok\|refused\|error, detail}`. One row per write-tool call, including refusals (read-only, a declined clone, a failed path check). |
