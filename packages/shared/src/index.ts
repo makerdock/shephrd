@@ -27,6 +27,8 @@ export type * from './slack.ts';
 export type * from './system.ts';
 export type * from './migration.ts';
 export type * from './phone-settings.ts';
+export type * from './supervisor.ts';
+export { SUPERVISOR_ID, SUPERVISOR_PANE_ID, SUPERVISOR_DEFAULT_SETTINGS } from './supervisor.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';
 import type { CapabilitiesEvent } from './capabilities.ts';
@@ -441,7 +443,7 @@ export interface ReplyRef {
  * Session or Project it is about, when the text names one. `title` is a reminder's title ("Session health check").
  */
 export interface ChatNotice {
-  kind: 'report' | 'reminder' | 'compaction' | 'shephrd';
+  kind: 'report' | 'reminder' | 'compaction' | 'shephrd' | 'supervisor';
   summary: string;
   body: string;
   name?: string;

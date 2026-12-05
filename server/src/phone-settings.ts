@@ -168,6 +168,7 @@ export function phoneSettings(sandbox: InstaboxStatus | null, env: NodeJS.Proces
       },
     },
     sandbox: sandbox ? sandboxView(sandbox) : null,
+    supervisorWrites: true,
   };
 }
 

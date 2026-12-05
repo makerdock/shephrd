@@ -521,7 +521,8 @@ final class AppStore {
             agentCapabilities[caps.paneId] = caps
         case .load(let l):
             systemLoad = l
-        case .unknown:
+        case .supervisor, .unknown:
+            // `.supervisor` has no reader until the Supervisor's store lands.
             break
         }
     }

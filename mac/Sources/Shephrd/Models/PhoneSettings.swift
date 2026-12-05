@@ -12,6 +12,8 @@ struct PhoneSettings: Codable, Sendable {
     var orchestrator: Orchestrator
     /// Instabox; nil when the server couldn't read it.
     var sandbox: Sandbox?
+    /// The Supervisor may write (instruct agents, open Workspaces). nil from an older server = true.
+    var supervisorWrites: Bool?
 
     struct Orchestrator: Codable, Sendable, Equatable {
         /// `claude`, `codex`, `devin` or `eve` (strings, so a newer server's harness still decodes).
