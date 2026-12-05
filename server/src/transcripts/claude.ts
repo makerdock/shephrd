@@ -9,7 +9,7 @@ import { withReply } from './reply.ts';
 import { withNotice } from './notice.ts';
 import { resultText, toolDetail, trimOutput } from './tool-detail.ts';
 import { stats } from './stats.ts';
-import { streamMessageId, wasStreamed } from './streamed.ts';
+import { streamMessageId, streamStart, wasStreamed } from './streamed.ts';
 
 /**
  * Reads Claude Code session transcripts (`~/.claude/projects/<cwd-slug>/<session>.jsonl`)
@@ -259,15 +259,18 @@ export class TranscriptTracker {
   }
 
   /**
-   * A new assistant text message's id: the line's uuid, or for a reply whose text was streamed to viewers (streamed.ts)
-   * the id it streamed under, so the finished message replaces the streamed one in the apps instead of joining it.
+   * A new assistant text message's id and time: the line's uuid and timestamp, or for a reply whose text was streamed to
+   * viewers (streamed.ts) the id and start time it streamed under, so the finished message replaces the streamed one in
+   * place in the apps instead of joining it or moving.
    */
-  private textId(line: TranscriptLine, id: string): string {
+  private textId(line: TranscriptLine, id: string, ts: number): { id: string; ts: number } {
     const msgId = line.message?.id;
-    if (!msgId) return id;
+    if (!msgId) return { id, ts };
     const n = this.segmentOf?.msgId === msgId ? this.segmentOf.count : 0;
     this.segmentOf = { msgId, count: n + 1 };
-    return wasStreamed(this.sessionId, msgId) ? streamMessageId(msgId, n) : id;
+    if (!wasStreamed(this.sessionId, msgId)) return { id, ts };
+    // And the time it started streaming, the `ts` the apps sorted it by: it keeps its place when it is finalized.
+    return { id: streamMessageId(msgId, n), ts: streamStart(this.sessionId, msgId, n) ?? ts };
   }
 
   private push(msg: ChatMessage): ChatMessage {
@@ -344,7 +347,7 @@ export class TranscriptTracker {
             // Each JSONL line holds a complete text block, so the message is never mid-block here (not streaming).
             out.push(withRich(last));
           } else {
-            out.push(this.push(withRich({ id: this.textId(line, id), role: 'assistant', text: part.text, ts })));
+            out.push(this.push(withRich({ ...this.textId(line, id, ts), role: 'assistant', text: part.text })));
           }
           if (line.isApiErrorMessage) this.apiErrors.add(this.messages.at(-1)!.id);
           this.lastAssistantMsgId = msgId;

@@ -18,6 +18,7 @@ import { deleteNote, editNote, jotIdea, startNote } from './notes.ts';
 import { getIdeaNote } from './store.ts';
 import { type RenameDeps, renameDeps, renameIdea, suggestIdeaName } from './rename.ts';
 import type { IdeaNamer } from './naming.ts';
+import { claimClientId, clientIdOf, releaseClientId } from '../http/client-ids.ts';
 
 /**
  * Ideas over HTTP (docs/API.md "Ideas"). Every route is also on the phone's LAN allowlist (lan/app.ts), so ids and paths
@@ -222,19 +223,24 @@ export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?:
 
   /** `{text, attachments?}` → `{ok}`: a message to the idea's planning agent; attachments from `POST /ideas/uploads`. */
   r.post('/ideas/:id/messages', async (req, res) => {
+    const clientId = clientIdOf(req.body);
+    const scope = `idea:${req.params.id}`;
     try {
       const raw = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
       const paths = attachmentPaths(IDEAS_UPLOAD_KEY, req.body?.attachments);
       const text = withAttachments(raw, paths);
       if (!text) return void res.status(400).json({ error: 'text is required' });
+      // Retry of a message that did go through: answer as sent, don't send it twice (http/client-ids.ts).
+      if (!claimClientId(scope, clientId)) return void res.json({ ok: true, duplicate: true });
       // A quick reply to one of this idea's cards answers the card (the reply format the apps send for a choice).
       const answered = await pipeline.replyToCard(String(req.params.id), raw);
       if (answered) return void res.json({ ok: true, answered });
       const pane = agentPane(req, res);
-      if (!pane) return;
+      if (!pane) return void releaseClientId(scope, clientId);
       await promptPane(pane, text);
       res.json({ ok: true });
     } catch (err) {
+      releaseClientId(scope, clientId);
       fail(res, err);
     }
   });

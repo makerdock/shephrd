@@ -14,9 +14,13 @@ extension APIClient {
         try await send(WorkspaceAgentContent.self, "GET", "workspaces/\(workspaceId)/agent", query: Self.pageQuery(limit: limit, before: before))
     }
 
-    /// The first message starts the agent; there is no separate start.
-    func sendToWorkspaceAgent(_ workspaceId: String, text: String) async throws {
-        try await raw("POST", "workspaces/\(workspaceId)/agent/messages", body: ["text": text], timeout: APIClient.slowTimeout)
+    /// The first message starts the agent; there is no separate start. `clientId`: the message's own id, the same on
+    /// Retry. True when the server already had it (`duplicate`: not sent twice).
+    @discardableResult
+    func sendToWorkspaceAgent(_ workspaceId: String, text: String, clientId: String? = nil) async throws -> Bool {
+        let body = WorkspaceAgentMessageRequest(text: text, attachments: nil, clientId: clientId)
+        let data = try await raw("POST", "workspaces/\(workspaceId)/agent/messages", body: body, timeout: APIClient.slowTimeout)
+        return (try? JSONDecoder().decode(MessageSendResult.self, from: data))?.duplicate == true
     }
 
     func interruptWorkspaceAgent(_ workspaceId: String) async throws {
@@ -106,8 +110,10 @@ extension AppStore {
 
     // MARK: Chat
 
-    func loadAgent(workspaceId: String) async {
-        guard !demo else { return }
+    /// False when the chat couldn't be read (the server wasn't reachable).
+    @discardableResult
+    func loadAgent(workspaceId: String) async -> Bool {
+        guard !demo else { return true }
         do {
             let r = try await api.workspaceAgent(workspaceId, limit: Self.chatPageSize, before: nil)
             recordSkipped(type: "GET /workspaces/\(workspaceId)/agent")
@@ -116,7 +122,11 @@ extension AppStore {
             if case .transcript(let sessionId, let messages)? = r.content {
                 applyNewestPage(messages, sessionId: sessionId, page: r.page, into: pane)
             }
-        } catch { report(error) }
+            return true
+        } catch {
+            report(error)
+            return false
+        }
     }
 
     /// Called by `send` for `agent:` panes: the pending bubble is already shown.
@@ -129,12 +139,74 @@ extension AppStore {
             DemoData.reply(to: text, in: pane, store: self)
             return
         }
+        pendingWire[pendingId] = text
         Task {
-            do { try await api.sendToWorkspaceAgent(workspaceId, text: text) } catch {
+            do {
+                try await api.sendToWorkspaceAgent(workspaceId, text: text, clientId: pendingId)
+                scheduleConfirm(pendingId, workspaceId: workspaceId)
+            } catch {
                 pending[pane]?.removeAll { $0.id == pendingId }
+                pendingWire[pendingId] = nil
                 report(error)
             }
         }
+    }
+
+    // MARK: Pending messages
+
+    /// How long a message to the Workspace agent may go without coming back in its chat before it shows as not delivered.
+    static let confirmTimeout: Duration = .seconds(25)
+
+    private func isPending(_ id: String, workspaceId: String) -> Bool {
+        pending[AppStore.agentPane(workspaceId)]?.contains { $0.id == id } == true
+    }
+
+    private func scheduleConfirm(_ id: String, workspaceId: String) {
+        Task { [weak self] in
+            try? await Task.sleep(for: AppStore.confirmTimeout)
+            await self?.confirm(id, workspaceId: workspaceId)
+        }
+    }
+
+    /// Still pending after `confirmTimeout`: read the chat again (the echo may have come while the event stream was
+    /// down). Still missing, it waits on while the agent is busy (it takes messages between steps), else, or when the
+    /// server can't be reached to tell, it shows as not delivered, with Retry and Dismiss.
+    private func confirm(_ id: String, workspaceId: String) async {
+        guard isPending(id, workspaceId: workspaceId), !pendingFailed.contains(id) else { return }
+        let reached = await loadAgent(workspaceId: workspaceId)
+        guard isPending(id, workspaceId: workspaceId) else { pendingWire[id] = nil; return }
+        let status = agentState(workspaceId).status
+        if reached && (status == .working || status == .starting || status == .waiting) { return scheduleConfirm(id, workspaceId: workspaceId) }
+        pendingFailed.insert(id)
+    }
+
+    /// Retry on a message not delivered: sent again under the same id, so the server doesn't take it twice if it did
+    /// arrive (then the chat is read again for its echo).
+    func retryPending(_ id: String, paneId: String) {
+        guard let workspaceId = AppStore.workspaceId(ofAgentPane: paneId), let text = pendingWire[id] else { return }
+        pendingFailed.remove(id)
+        Task {
+            do {
+                let duplicate = try await api.sendToWorkspaceAgent(workspaceId, text: text, clientId: id)
+                scheduleConfirm(id, workspaceId: workspaceId)
+                if duplicate { await loadAgent(workspaceId: workspaceId) }
+            } catch {
+                if isPending(id, workspaceId: workspaceId) { pendingFailed.insert(id) }
+                report(error)
+            }
+        }
+    }
+
+    /// Dismiss on a message not delivered: the bubble goes away (nothing is sent).
+    func dismissPending(_ id: String, paneId: String) {
+        pending[paneId]?.removeAll { $0.id == id }
+        pendingFailed.remove(id)
+        pendingWire[id] = nil
+    }
+
+    /// The chats with a message still waiting for its echo, read again (an event stream reconnect).
+    func reloadPendingChats() async {
+        for (pane, list) in pending where !list.isEmpty { await loadContent(paneId: pane) }
     }
 
     func interruptAgent(workspaceId: String) {

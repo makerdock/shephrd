@@ -1016,9 +1016,17 @@ struct UploadedImage: Codable, Hashable, Sendable {
 /// `POST /api/workspaces/:id/agent/messages` and `POST /api/sessions/:id/messages` (`WorkspaceAgentMessageRequest`):
 /// `attachments` are `UploadedImage.path`s from that Workspace's uploads (at most 5); the agent gets each on its own line
 /// after the text.
+/// `clientId`: the app's own id for the message, sent again on Retry; the server doesn't send a repeat twice.
 struct WorkspaceAgentMessageRequest: Codable, Hashable, Sendable {
     var text: String
     var attachments: [String]?
+    var clientId: String?
+}
+
+/// What a message route answers (`MessageSendResult`): `duplicate` when `clientId` was already sent.
+struct MessageSendResult: Codable, Hashable, Sendable {
+    var ok: Bool?
+    var duplicate: Bool?
 }
 
 struct OutcomeDelivery: Codable, Hashable, Sendable {

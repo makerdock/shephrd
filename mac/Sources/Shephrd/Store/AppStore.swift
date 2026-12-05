@@ -257,6 +257,11 @@ final class AppStore {
     @ObservationIgnored var prStatusAskedAt: [String: Date] = [:]
     /// Messages you sent that the transcript hasn't echoed yet, by pane.
     var pending: [String: [ChatMessage]] = [:]
+    /// Pending messages to the Workspace agent that never came back in time (`confirmTimeout`): they show Retry and
+    /// Dismiss (`PendingFailedRow`). By pending message id.
+    var pendingFailed: Set<String> = []
+    /// What a pending message to the Workspace agent sent (with any reply header), for Retry, by pending message id.
+    @ObservationIgnored var pendingWire: [String: String] = [:]
     /// Workspaces archived from the sidebar, by `archiveKey` (the root path, which outlives herdr's ids). Kept in
     /// UserDefaults; sending a message to an archived Workspace's agent unarchives it.
     var archivedWorkspaceKeys: Set<String> = []
@@ -373,6 +378,8 @@ final class AppStore {
             Task { await loadIdeaCards() }
             // The load guard (`LoadStore.swift`): its reading and system cards, and this Mac's thermal state.
             Task { await loadSystemLoad() }
+            // Chats with a message still waiting for its echo: a `messages` event sent while the stream was down is gone.
+            Task { await reloadPendingChats() }
         case .offline(let reason, _):
             connection = .offline(reason: reason)
         }
@@ -566,8 +573,13 @@ final class AppStore {
         // Drop optimistic user messages the transcript now shows.
         if var p = pending[paneId] {
             let echoed = Set(messages.filter { $0.role == .user }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) })
-            p.removeAll { echoed.contains($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            let gone = p.filter { echoed.contains($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }.map(\.id)
+            p.removeAll { gone.contains($0.id) }
             pending[paneId] = p
+            for id in gone {
+                if pendingFailed.contains(id) { pendingFailed.remove(id) }
+                pendingWire[id] = nil
+            }
         }
     }
 

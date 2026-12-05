@@ -38,6 +38,7 @@ import { dedupeResult, planCard, prKeys } from './card-dedupe.ts';
 import { decorate, watchDecisions } from './chat-decisions.ts';
 import { mergeMedia, readMedia } from '../media/media.ts';
 import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
+import { withReply } from '../transcripts/reply.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
 import { closeFromApp, closePreview, readAgentText, sendToSession } from './sessions.ts';
@@ -52,6 +53,7 @@ import { Calls } from '../calls/calls.ts';
 import { callsRouter } from '../calls/routes.ts';
 import { openaiKey, openaiProvider } from '../calls/openai.ts';
 import { Standups, byPriority, projectFacts, summarizeWithHaiku, workspaceAgentActive, workspaceAgentFacts, workspaceRequests } from './standups.ts';
+import { claimClientId, claimedAt, clientIdOf, releaseClientId } from '../http/client-ids.ts';
 
 /**
  * Routes for the headless Workspace agent, the ledger, local recall and the "Needs you" feed (docs/API.md), plus the
@@ -291,7 +293,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     res.json({ agent: agents.state(w.id), paneId: agentPane(w.id), content: await content(w.id, pageQuery(req.query)) });
   });
 
-  r.post('/workspaces/:id/agent/messages', (req, res) => {
+  r.post('/workspaces/:id/agent/messages', async (req, res) => {
     const w = ws(req, res);
     if (!w) return;
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
@@ -303,15 +305,37 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       return void res.status(err instanceof UploadError ? err.status : 400).json({ error: (err as Error).message });
     }
     if (!text && !images.length) return void res.status(400).json({ error: 'text is required' });
+    const message = withAttachments(text, images);
+    // Retry of a message that did go through: answer as sent, don't send it twice (http/client-ids.ts). Through means
+    // in the chat, or still waiting in the agent's queue; one the agent dropped is sent again.
+    const clientId = clientIdOf(req.body);
+    const scope = agentPane(w.id);
+    const first = claimedAt(scope, clientId);
+    if (first !== null && (agents.state(w.id).queued || (await arrived(w.id, message, first)))) {
+      return void res.json({ ok: true, duplicate: true, agent: agents.state(w.id) });
+    }
+    releaseClientId(scope, clientId);
+    claimClientId(scope, clientId);
     try {
-      agents.get(w.id).send(withAttachments(text, images));
+      agents.get(w.id).send(message);
       // A quick reply (or a typed choice) answers one of the agent's decision cards: the card goes away (chat-ask.ts).
       replyToDecision(fleet, w.id, text, agentPane(w.id));
       res.json({ ok: true, agent: agents.state(w.id) });
     } catch (err) {
+      releaseClientId(scope, clientId);
       res.status(409).json({ error: (err as Error).message });
     }
   });
+
+  /** Whether the agent's chat has `message` as one of yours since `since` (ms epoch, a little slack for the clocks). */
+  const arrived = async (workspaceId: string, message: string, since: number): Promise<boolean> => {
+    const tracker = trackerOf(agents.get(workspaceId));
+    if (!tracker) return false;
+    await tracker.refresh().catch(() => []);
+    // As the chat shows it: a reply's words without its header (reply.ts).
+    const words = withReply({ id: '', role: 'user', text: message, ts: 0 }).text.trim();
+    return tracker.messages.some((m) => m.role === 'user' && m.ts >= since - 5_000 && m.text.includes(words));
+  };
 
   r.post('/workspaces/:id/agent/approval', (req, res) => {
     const w = ws(req, res);

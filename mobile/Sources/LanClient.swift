@@ -119,9 +119,11 @@ final class LanClient: @unchecked Sendable {
     }
 
     /// `attachments`: `UploadedImage.path`s from `upload` (at most 5); the Mac puts them after the text for the agent.
-    func sendToWorkspaceAgent(_ workspaceId: String, text: String, attachments: [String] = []) async throws {
-        let body = WorkspaceAgentMessageRequest(text: text, attachments: attachments.isEmpty ? nil : attachments)
-        _ = try await send(Ok.self, "POST", "api/workspaces/\(workspaceId)/agent/messages", body: body)
+    /// `clientId`: the message's own id, the same on Retry; true when the Mac already had it (`duplicate`, not sent twice).
+    @discardableResult
+    func sendToWorkspaceAgent(_ workspaceId: String, text: String, attachments: [String] = [], clientId: String? = nil) async throws -> Bool {
+        let body = WorkspaceAgentMessageRequest(text: text, attachments: attachments.isEmpty ? nil : attachments, clientId: clientId)
+        return try await send(MessageSendResult.self, "POST", "api/workspaces/\(workspaceId)/agent/messages", body: body).duplicate == true
     }
 
     /// `POST /api/workspaces/:id/uploads`: one image (raw bytes, `image/jpeg` or `image/png`), with upload progress 0…1.
@@ -217,9 +219,11 @@ final class LanClient: @unchecked Sendable {
     }
 
     /// `POST /api/ideas/:id/messages`: a message to its planning agent; `attachments` from `uploadIdeaImage`.
-    func sendToIdea(_ id: String, text: String, attachments: [String] = []) async throws {
-        let body = WorkspaceAgentMessageRequest(text: text, attachments: attachments.isEmpty ? nil : attachments)
-        _ = try await send(Ok.self, "POST", "api/ideas/\(id)/messages", body: body)
+    /// `clientId`: the message's own id, the same on Retry; true when the Mac already had it (`duplicate`, not sent twice).
+    @discardableResult
+    func sendToIdea(_ id: String, text: String, attachments: [String] = [], clientId: String? = nil) async throws -> Bool {
+        let body = WorkspaceAgentMessageRequest(text: text, attachments: attachments.isEmpty ? nil : attachments, clientId: clientId)
+        return try await send(MessageSendResult.self, "POST", "api/ideas/\(id)/messages", body: body).duplicate == true
     }
 
     /// `GET /api/sessions/:id/chat`: a live Session's Lead chat, one page (`SessionChat`: its pane id, content, page).
@@ -228,9 +232,11 @@ final class LanClient: @unchecked Sendable {
     }
 
     /// `POST /api/sessions/:id/messages`: a message to the Session's Lead agent.
-    func sendToSession(_ tabId: String, text: String, attachments: [String] = []) async throws {
-        let body = WorkspaceAgentMessageRequest(text: text, attachments: attachments.isEmpty ? nil : attachments)
-        _ = try await send(Ok.self, "POST", "api/sessions/\(tabId)/messages", body: body)
+    /// `clientId`: the message's own id, the same on Retry; true when the Mac already had it (`duplicate`, not sent twice).
+    @discardableResult
+    func sendToSession(_ tabId: String, text: String, attachments: [String] = [], clientId: String? = nil) async throws -> Bool {
+        let body = WorkspaceAgentMessageRequest(text: text, attachments: attachments.isEmpty ? nil : attachments, clientId: clientId)
+        return try await send(MessageSendResult.self, "POST", "api/sessions/\(tabId)/messages", body: body).duplicate == true
     }
 
     /// `GET /api/closed-sessions/:id/content`: a closed Session's transcript, read-only, one page.

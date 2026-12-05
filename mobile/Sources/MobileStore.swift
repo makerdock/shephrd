@@ -28,14 +28,18 @@ final class MobileStore {
     /// Workspace agent chats by Workspace id, oldest first.
     private(set) var chats: [String: [ChatMessage]] = [:]
     private(set) var agents: [String: WorkspaceAgentState] = [:]
-    /// Messages sent from this phone that haven't come back in the transcript yet.
-    private(set) var sending: [String: [String]] = [:]
+    /// Messages sent from this phone that haven't come back in the transcript yet, by `ChatTarget.key` (PendingSend.swift).
+    private(set) var sending: [String: [PendingSend]] = [:]
+    /// The chats opened on the phone, by `ChatTarget.key`: read again when the event stream reconnects, since `messages`
+    /// sent while it was down never arrive (a message you sent then stayed "sending" forever, below newer replies).
+    @ObservationIgnored private var openChats: [String: ChatTarget] = [:]
+    /// Chats whose last read failed (the Mac wasn't reachable), by `ChatTarget.key`: a pending message there can't be
+    /// confirmed, so `confirm` shows it as not delivered instead of trusting the agent's last known status.
+    @ObservationIgnored private var chatReadFailed: Set<String> = []
     /// A Session chat whose agent has no transcript (`ChannelContent.terminal`), by `ChatTarget.key`: its screen text.
     private(set) var terminals: [String: String] = [:]
     /// Which open Session chat (`ChatTarget.key`) a pane's `messages` events go to: its Lead pane, from `SessionChat`.
     @ObservationIgnored private var sessionPanes: [String: String] = [:]
-    /// A pending message's quote, by chat (`ChatTarget.key`) and its text (the words after the reply header), so its bubble shows it.
-    private(set) var sendingQuotes: [String: [String: ReplyRef]] = [:]
     /// Why a chat's last send failed, by `ChatTarget.key` (the composer shows it with Retry); cleared by the next send.
     private(set) var sendFailures: [String: String] = [:]
     /// Per chat (`ChatTarget.key`; a Workspace agent's is its Workspace id): the message or Needs-you card the composer is replying to (swipe or long-press → Reply).
@@ -207,7 +211,8 @@ final class MobileStore {
         agents = [:]
         capabilities = [:]
         sending = [:]
-        sendingQuotes = [:]
+        openChats = [:]
+        chatReadFailed = []
         answeringPrompts = []
         answeredPrompts = []
         savingSecrets = []
@@ -266,6 +271,8 @@ final class MobileStore {
                     Task { await self?.loadIdeas() }
                     // The Mac may have forgotten the token (a new pairing, a dead token): tell it again.
                     Task { await self?.registerPush() }
+                    // And the open chats: `messages` sent while the stream was down are gone (your own message's echo too).
+                    Task { await self?.reloadOpenChats() }
                     for try await ev in client.events() {
                         guard self?.isCurrent(client) == true else { return }
                         self?.live = true
@@ -388,14 +395,22 @@ final class MobileStore {
         var list = chats[workspaceId] ?? []
         for m in incoming {
             if let i = list.firstIndex(where: { $0.id == m.id }) { list[i] = m } else { list.append(m) }
-            if m.role == .user, var pending = sending[workspaceId], let i = pending.firstIndex(where: { m.text.contains($0) }) {
-                let echoed = pending.remove(at: i)
-                sending[workspaceId] = pending
-                if !pending.contains(echoed) { sendingQuotes[workspaceId]?[echoed] = nil }
-            }
         }
         list.sort { $0.ts < $1.ts }
         if list != chats[workspaceId] { chats[workspaceId] = list }
+        resolveEchoes(workspaceId, incoming)
+    }
+
+    /// Your pending messages that `messages` (from the stream or a page read) show back: they leave the pending list.
+    private func resolveEchoes(_ key: String, _ messages: [ChatMessage]) {
+        guard let pending = sending[key], !pending.isEmpty else { return }
+        let left = PendingSend.unechoed(pending, by: messages)
+        if left != pending { sending[key] = left }
+    }
+
+    /// Every open chat read again (a stream reconnect): what was missed comes in, and your echoes with it.
+    private func reloadOpenChats() async {
+        for target in openChats.values { await loadChat(target) }
     }
 
     // MARK: Needs you
@@ -935,9 +950,11 @@ final class MobileStore {
     /// the newest page in, unless that page doesn't meet it (a gap), which replaces it.
     func loadChat(_ workspaceId: String) async {
         guard let client else { return }
+        openChats[workspaceId] = .workspaceAgent(workspaceId)
         do {
             let reply = try await client.workspaceAgent(workspaceId, limit: Self.chatPageSize, before: nil)
             guard isCurrent(client) else { return }
+            chatReadFailed.remove(workspaceId)
             agents[workspaceId] = reply.agent
             guard case .transcript(_, let messages) = reply.content else {
                 chats[workspaceId] = []
@@ -948,10 +965,12 @@ final class MobileStore {
             if cached.isEmpty || !meets {
                 chats[workspaceId] = messages.sorted { $0.ts < $1.ts }
                 chatPages[workspaceId] = reply.page ?? TranscriptPage(cursor: nil, hasMore: false)
+                resolveEchoes(workspaceId, messages)
             } else {
                 upsert(workspaceId, messages)
             }
         } catch {
+            chatReadFailed.insert(workspaceId)
             if isCurrent(client) { fail(error) }
         }
     }
@@ -984,8 +1003,10 @@ final class MobileStore {
         if case .workspaceAgent(let ws) = target { return await loadChat(ws) }
         guard let client else { return }
         let key = target.key
+        openChats[key] = target
         do {
             guard let (content, page) = try await sessionPage(target, client: client, before: nil), isCurrent(client) else { return }
+            chatReadFailed.remove(key)
             guard case .transcript(_, let messages) = content else {
                 if case .terminal(let text) = content, terminals[key] != text { terminals[key] = text }
                 if chats[key] == nil { chats[key] = [] }
@@ -997,6 +1018,7 @@ final class MobileStore {
             if cached.isEmpty || !meets {
                 chats[key] = messages.sorted { $0.ts < $1.ts }
                 chatPages[key] = page ?? TranscriptPage(cursor: nil, hasMore: false)
+                resolveEchoes(key, messages)
             } else {
                 upsert(key, messages)
             }
@@ -1004,6 +1026,7 @@ final class MobileStore {
             // No transcript was kept for it, or the idea has no planning agent running: the page says so.
             if isCurrent(client) { chats[key] = [] }
         } catch {
+            chatReadFailed.insert(key)
             if isCurrent(client) { fail(error) }
         }
     }
@@ -1056,26 +1079,7 @@ final class MobileStore {
             guard let client, !text.isEmpty || !attachments.isEmpty else { return false }
             // What the Lead gets (as the server's `withAttachments` writes it), so the pending bubble shows the images.
             // As for the Workspace agent: a reply's echo is its words plus `replyTo`, so wait for those words.
-            let reply = ReplyRef.parse(text)
-            let shown = [reply?.text ?? text, attachments.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
-            sending[target.key, default: []].append(shown)
-            if let reply { sendingQuotes[target.key, default: [:]][shown] = reply.ref }
-            sendFailures[target.key] = nil
-            do {
-                switch target {
-                case .idea(let id): try await client.sendToIdea(id, text: text, attachments: attachments)
-                case .session(let tabId): try await client.sendToSession(tabId, text: text, attachments: attachments)
-                default: return false
-                }
-                return true
-            } catch {
-                // A failure from the server we just switched away from: its state is gone, nothing to undo.
-                guard isCurrent(client) else { return false }
-                sending[target.key]?.removeAll { $0 == shown }
-                sendFailures[target.key] = Self.sendFailure(error)
-                fail(error)
-                return false
-            }
+            return await post(PendingSend(text: text, attachments: attachments, existing: chats[target.key] ?? []), to: target, client: client)
         case .closed:
             return false
         }
@@ -1145,22 +1149,99 @@ final class MobileStore {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let client, !text.isEmpty || !attachments.isEmpty else { return false }
         // A reply (or a card's `Re:` quick reply) comes back as its words plus `replyTo`: wait for those words.
-        let reply = ReplyRef.parse(text)
-        let shown = [reply?.text ?? text, attachments.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
-        sending[workspaceId, default: []].append(shown)
-        if let reply { sendingQuotes[workspaceId, default: [:]][shown] = reply.ref }
-        sendFailures[workspaceId] = nil
+        return await post(PendingSend(text: text, attachments: attachments, existing: chats[workspaceId] ?? []), to: .workspaceAgent(workspaceId), client: client)
+    }
+
+    // MARK: Pending messages (PendingSend.swift)
+
+    /// How long a sent message may go without coming back in the chat before it shows as not delivered.
+    static let confirmTimeout: TimeInterval = 25
+
+    /// Shows `p` as a pending bubble and sends it. A request that fails takes the bubble away and gives the composer its
+    /// words back (false). One that goes through waits for its echo: `confirmTimeout` later it is checked (`confirm`).
+    private func post(_ p: PendingSend, to target: ChatTarget, client: LanClient) async -> Bool {
+        let key = target.key
+        sending[key, default: []].append(p)
+        sendFailures[key] = nil
         do {
-            try await client.sendToWorkspaceAgent(workspaceId, text: text, attachments: attachments)
+            try await deliver(p, to: target, client: client)
             return true
         } catch {
             // A failure from the server we just switched away from: its state is gone, nothing to undo.
             guard isCurrent(client) else { return false }
-            sending[workspaceId]?.removeAll { $0 == shown }
-            sendFailures[workspaceId] = Self.sendFailure(error)
+            sending[key]?.removeAll { $0.id == p.id }
+            sendFailures[key] = Self.sendFailure(error)
             fail(error)
             return false
         }
+    }
+
+    /// The request itself, under the message's `clientId`, then the check for its echo. True when the Mac already had it.
+    @discardableResult
+    private func deliver(_ p: PendingSend, to target: ChatTarget, client: LanClient) async throws -> Bool {
+        let duplicate: Bool
+        switch target {
+        case .workspaceAgent(let ws): duplicate = try await client.sendToWorkspaceAgent(ws, text: p.text, attachments: p.attachments, clientId: p.id)
+        case .idea(let id): duplicate = try await client.sendToIdea(id, text: p.text, attachments: p.attachments, clientId: p.id)
+        case .session(let tabId): duplicate = try await client.sendToSession(tabId, text: p.text, attachments: p.attachments, clientId: p.id)
+        case .closed: throw LanClient.Failure.http(0, "This Session is closed.")
+        }
+        scheduleConfirm(p.id, target)
+        return duplicate
+    }
+
+    private func scheduleConfirm(_ id: String, _ target: ChatTarget) {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.confirmTimeout * 1_000_000_000))
+            await self?.confirm(id, target)
+        }
+    }
+
+    /// A sent message still pending after `confirmTimeout`: read the chat again (its echo may have come while the stream
+    /// was down). Still missing, it waits on while its agent is busy (a busy agent takes it between steps), else, or
+    /// when the Mac can't be reached to tell, it shows as not delivered, with Retry and Dismiss.
+    private func confirm(_ id: String, _ target: ChatTarget) async {
+        let key = target.key
+        guard sending[key]?.contains(where: { $0.id == id && !$0.failed }) == true else { return }
+        await loadChat(target)
+        guard let i = sending[key]?.firstIndex(where: { $0.id == id && !$0.failed }) else { return }
+        if !chatReadFailed.contains(key) && agentBusy(target) { return scheduleConfirm(id, target) }
+        sending[key]?[i].failed = true
+    }
+
+    /// Whether the agent a chat talks to is mid-turn: a message sent to it may only show once it takes it.
+    private func agentBusy(_ target: ChatTarget) -> Bool {
+        switch target {
+        case .workspaceAgent(let ws):
+            guard let a = agents[ws] else { return false }
+            return a.status == .working || a.status == .starting || a.status == .waiting
+        case .session(let tabId):
+            let o = state?.workspaces.lazy.flatMap(\.orchestrators).first { $0.id == tabId }
+            return o?.status == .working || o?.status == .blocked
+        case .idea, .closed:
+            return false
+        }
+    }
+
+    /// Retry on a message not delivered: sent again under the same `clientId`, so the Mac doesn't take it twice if it
+    /// did arrive (then the chat is read again for its echo).
+    func retry(_ id: String, in target: ChatTarget) async {
+        let key = target.key
+        guard let client, let i = sending[key]?.firstIndex(where: { $0.id == id }) else { return }
+        sending[key]?[i].failed = false
+        guard let p = sending[key]?[i] else { return }
+        do {
+            if try await deliver(p, to: target, client: client) { await loadChat(target) }
+        } catch {
+            guard isCurrent(client) else { return }
+            if let j = sending[key]?.firstIndex(where: { $0.id == id }) { sending[key]?[j].failed = true }
+            fail(error)
+        }
+    }
+
+    /// Dismiss on a message not delivered: it goes away (nothing is sent).
+    func dismissPending(_ id: String, in target: ChatTarget) {
+        sending[target.key]?.removeAll { $0.id == id }
     }
 
     /// Uploads one composer image (`POST /api/workspaces/:id/uploads`). An idea's chat or the new idea sheet passes an

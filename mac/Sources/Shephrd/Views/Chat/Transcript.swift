@@ -148,6 +148,14 @@ struct TranscriptRow: View {
 
     var body: some View {
         switch item {
+        case .text(let m) where m.id.hasPrefix("local-"):
+            // Yours, not back in the chat yet: one that never came back says so, with Retry and Dismiss.
+            VStack(alignment: .trailing, spacing: 6) {
+                MessageView(message: m, orchestratorId: orchestratorId, workspaceId: workspaceId, paneId: paneId)
+                    .equatable()
+                if let paneId { PendingFailedRow(messageId: m.id, paneId: paneId) }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         case .text(let m):
             MessageView(message: m, orchestratorId: orchestratorId, workspaceId: workspaceId, paneId: paneId)
                 .equatable()

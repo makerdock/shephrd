@@ -240,7 +240,8 @@ button order) and `sessionOutcome(v)` (anything unknown or absent is `pr`). Swif
 
 Chat attachments (docs/API.md "Chat attachments"): `UploadedImage` (`POST /api/workspaces/:id/uploads`: `id`, `path`,
 `url`, `contentType`, `bytes`, `width`, `height`; also a `text/plain` paste, with an empty `url` and no size) and
-`WorkspaceAgentMessageRequest` (`{text, attachments?}`). Swift
+`WorkspaceAgentMessageRequest` (`{text, attachments?, clientId?}`: `clientId` is the app's id for the message, the
+same on Retry) and `MessageSendResult` (`{ok, duplicate?}`: the server already had that `clientId`). Swift
 mirrors in `Wire.swift`.
 
 Media (docs/API.md "Media on cards"): `AttentionMedia` (`kind` image | video, `url` remote or same-origin, `caption`,

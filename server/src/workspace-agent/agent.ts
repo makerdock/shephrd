@@ -613,9 +613,11 @@ export class WorkspaceAgent {
     const key = streamMessageId(update.msgId, update.segment);
     if (this.liveMessage?.key !== key) {
       this.flushLiveText();
-      // Before the first event: the transcript names this message after its API message id from now on.
-      markStreamed(sessionId, update.msgId);
-      this.liveMessage = { key, ts: Date.now() };
+      // Before the first event: the transcript names this message after its API message id from now on, and gives the
+      // finished copy this start time, so it keeps its place in the chat (streamed.ts).
+      const ts = Date.now();
+      markStreamed(sessionId, update.msgId, update.segment, ts);
+      this.liveMessage = { key, ts };
     }
     this.liveDraft = { sessionId, update };
     if (update.done) this.flushLiveText();
