@@ -133,8 +133,8 @@ agent `cat`s the file) it is redacted like a typed token.
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/mcp/secret` `{name, why, target?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, pollMs}`. Errors as above. |
-| POST | `/mcp/secret/:id/poll` | Waits up to 20 s: `{pending: true}`, or `{result}` (the tool result above). A request not polled for 60 s is dropped with its card. |
+| POST | `/mcp/secret` `{name, why, target?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, expiresAt, pollMs}`. Errors as above. |
+| POST | `/mcp/secret/:id/poll` | Waits up to 20 s: `{pending: true}`, or `{result}` (the tool result above). A request not polled for 60 s is dropped with its card, except one restored after a server restart: open requests persist (metadata only) in `<dataDir>/secret-requests.json`, keep their card until `expiresAt`, and the MCP tool re-polls with backoff while the server is down. |
 | POST | `/mcp/secret/:id/close` | The tool call was interrupted: the card goes. |
 | POST | `/secrets/:id/answer` `SecretAnswer` | The app's answer: `{value}` or `{cancel: true}`. Returns `SecretAnswerResult {ok, saved?, cancelled?, name, path?}` (never the value) once the file is written. 409 when it is no longer open (answered, timed out, the agent stopped), 400 a bad value, 403 when the file stopped being safe. On the LAN too (below). |
 
