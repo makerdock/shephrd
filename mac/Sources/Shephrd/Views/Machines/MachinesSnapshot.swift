@@ -12,7 +12,7 @@ enum MachinesSnapshot {
     static func fixtureList() -> MachineList {
         let json = """
         {"serverId":"studio","serverName":"studio","generatedAt":\(now.timeIntervalSince1970 * 1000),
-         "spend":{"instaboxAccountTodayUsd":1.2,"shephrdBoxesTodayUsd":0.8,"capUsd":5},
+         "spend":{"instaboxAccountTodayUsd":4.1,"shephrdBoxesTodayUsd":0.8,"capUsd":5},
          "machines":[
           {"id":"studio","kind":"server","name":"studio","status":"ok","detail":"load 0.4×/core","sessions":["wA:t1","wA:t3","wB:t1"],
            "server":{"herdrConnected":true,"load":{"level":"ok","perCore":0.4,"cores":8,"manualPause":false},"disk":{"freeBytes":1e11,"totalBytes":5e11}}},
@@ -20,13 +20,14 @@ enum MachinesSnapshot {
            "device":{"scope":"phone","lastSeenAt":\(ms(days: -0.1)),"expiresAt":\(ms(days: 12))}},
           {"id":"device:d2","kind":"device","name":"Laptop","status":"ok","detail":"","actions":["revoke"],
            "device":{"scope":"full","lastSeenAt":\(ms(days: -2)),"expiresAt":\(ms(days: 25))}},
-          {"id":"box:b1a2c3d4e5","kind":"box","name":"shephrd-share-links","status":"ok","detail":"","sessions":["wA:t2"],
-           "cost":{"perHourUsd":0.12,"estimated":true},"box":{"state":"running","ownerSessionId":"wA:t2","orphan":false,"worker":false}},
-          {"id":"box:f6a7b8c9d0","kind":"box","name":"shephrd-w1","status":"ok","detail":"","sessions":["wB:t1"],
-           "cost":{"perHourUsd":0.12,"estimated":true},"box":{"state":"running","ownerSessionId":"wB:t1","orphan":false,"worker":true}},
-          {"id":"box:0e1f2a3b4c","kind":"box","name":"shephrd-old","status":"paused","detail":"","sessions":[],
-           "box":{"state":"paused","orphan":true,"worker":false}},
-          {"id":"nomac","kind":"nomac","name":"NoMac","status":"ok","detail":"A Mac is running · $6.40 credit left","nomac":{"running":true,"creditUsd":6.4}}
+          {"id":"box:b1a2c3d4e5","kind":"box","name":"shephrd-share-links","status":"ok","detail":"","sessions":["wA:t2"],"actions":["stop","delete"],
+           "cost":{"spentUsd":0.36,"perHourUsd":0.12,"estimated":true},"box":{"state":"running","ownerSessionId":"wA:t2","orphan":false,"worker":false}},
+          {"id":"box:f6a7b8c9d0","kind":"box","name":"shephrd-w1","status":"ok","detail":"","sessions":["wB:t1"],"actions":["stop","delete"],
+           "cost":{"spentUsd":0.44,"perHourUsd":0.12,"estimated":true},"box":{"state":"running","ownerSessionId":"wB:t1","orphan":false,"worker":true}},
+          {"id":"box:0e1f2a3b4c","kind":"box","name":"shephrd-old","status":"paused","detail":"","sessions":[],"actions":["resume","delete"],
+           "cost":{"spentUsd":0,"estimated":true},"box":{"state":"paused","orphan":true,"worker":false}},
+          {"id":"nomac","kind":"nomac","name":"NoMac","status":"ok","detail":"A Mac is running · $6.40 credit left · ~$2.10 of $3.00/day used (estimated)","actions":["stop"],
+           "nomac":{"running":true,"creditUsd":6.4,"capUsd":3,"spentTodayUsd":2.1}}
          ],"notes":[]}
         """
         return (try? JSONDecoder().decode(MachineList.self, from: Data(json.utf8))) ?? MachineList()
