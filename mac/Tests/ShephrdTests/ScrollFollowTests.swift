@@ -126,4 +126,39 @@ final class ScrollFollowTests: XCTestCase {
         s.markerMoved()
         XCTAssertTrue(s.following)
     }
+
+    // MARK: Pinning to the end (`pinsToEnd`): the blank chat until a scroll
+
+    /// The bug: following, the content grew (a reply streaming in, its finished copy, a reload) and nothing scrolled, so
+    /// the offset stayed where it was: the reply grew out of sight, or the offset ended up past the rows the lazy stack
+    /// had built and the chat showed blank until a scroll by hand.
+    func testFollowingPinsToTheEndWhenTheContentGrows() {
+        var s = atEnd()
+        // As measured on iOS 18: 4241 → 4708pt of content in a 515pt viewport while a reply streamed in.
+        XCTAssertTrue(s.pinsToEnd(heightFrom: 4241 - 515, to: 4708 - 515))
+        s.phaseChanged(userScrolling: false)
+        XCTAssertTrue(s.pinsToEnd(heightFrom: 4708, to: 4600), "re-estimated rows shrinking the content pin it too")
+    }
+
+    func testScrolledUpToReadNothingPins() {
+        var s = atEnd()
+        s.phaseChanged(userScrolling: true)
+        s.scrolled(from: 15_000, to: 14_700)
+        s.markerTop = 931 // 300pt up: the end is below the edge
+        s.markerMoved()
+        s.phaseChanged(userScrolling: false)
+        XCTAssertFalse(s.following)
+        XCTAssertFalse(s.pinsToEnd(heightFrom: 15_000, to: 15_400), "what you scrolled up to read must not move")
+    }
+
+    func testMidScrollNothingPins() {
+        var s = atEnd()
+        s.phaseChanged(userScrolling: true)
+        XCTAssertTrue(s.following)
+        XCTAssertFalse(s.pinsToEnd(heightFrom: 15_000, to: 15_400), "a finger on the chat wins")
+    }
+
+    func testAnUnchangedHeightDoesNotPin() {
+        XCTAssertFalse(atEnd().pinsToEnd(heightFrom: 15_000, to: 15_000.2))
+    }
 }

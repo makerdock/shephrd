@@ -135,6 +135,12 @@ final class MobileStore {
         self.state = state
         self.chats = chats
     }
+
+    /// `-chatStreamFixture` (ChatStreamFixture.swift): `messages` arriving for a chat, as from the event stream.
+    func fixtureReceive(_ key: String, _ messages: [ChatMessage]) { upsert(key, messages) }
+
+    /// `-chatStreamFixture`: the chat read again after a reconnect and replaced whole (`loadChat`'s gap path).
+    func fixtureReload(_ key: String) { chats[key] = (chats[key] ?? []).map { $0 }.sorted { $0.ts < $1.ts } }
     #endif
 
     func workspace(_ id: String) -> Workspace? { workspaces.first { $0.id == id } }
