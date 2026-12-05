@@ -3,6 +3,7 @@ import type { AgentBackend, BackendEvents, BackendUserContent } from './backend.
 import type { LiveInit, LiveMcp } from './backend.ts';
 import type { OrchestratorToolDef } from './orchestrator-tools.ts';
 import { spawnHeadless } from './scope.ts';
+import { LiveText, type StreamEventLike } from './live-text.ts';
 
 /**
  * The embedded Claude Code backend: one headless Claude Agent SDK session per Workspace, exactly what
@@ -97,6 +98,8 @@ export class SdkBackend implements AgentBackend {
         spawnClaudeCodeProcess: spawnHeadless,
         ...(o.model ? { model: o.model } : {}),
         resume: o.resume,
+        // The reply's text as it is written (`stream_event`s), so the chat can show it growing (consume → partialText).
+        includePartialMessages: true,
         systemPrompt: { type: 'preset', preset: 'claude_code', append: o.systemPromptAppend },
         settingSources: ['user', 'project'],
         // Composio (composio/): its session MCP server through Shephrd's proxy, which adds the key and holds outward calls
@@ -158,9 +161,15 @@ export class SdkBackend implements AgentBackend {
   }
 
   private async consume(q: Query) {
+    const live = new LiveText();
     try {
       for await (const m of q) {
-        if (m.type === 'system' && m.subtype === 'init') {
+        if (m.type === 'stream_event') {
+          // The main thread's reply only: a subagent's text never reaches the chat (sidechains are dropped there too).
+          if (m.parent_tool_use_id) continue;
+          const update = live.feed(m.event as StreamEventLike);
+          if (update) this.events.partialText?.(m.session_id, update);
+        } else if (m.type === 'system' && m.subtype === 'init') {
           this.events.sessionReady(m.session_id);
           this.events.init?.(liveInit(m as SDKSystemMessage));
         } else if (m.type === 'assistant' || m.type === 'user') {

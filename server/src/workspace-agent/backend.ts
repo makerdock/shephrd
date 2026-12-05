@@ -1,3 +1,5 @@
+import type { LiveTextUpdate } from './live-text.ts';
+
 /** One MCP server as a harness reports it: the `init` handshake's server list, or the SDK's `mcpServerStatus()`. Names only. */
 export interface LiveMcp {
   name: string;
@@ -57,6 +59,11 @@ export interface BackendEvents {
   init?(live: LiveInit): void;
   /** Mid-turn noise (an assistant or tool message): the agent is visibly working. */
   turnActivity(): void;
+  /**
+   * A reply's text so far, while it streams (live-text.ts): the SDK backend only. The finished text still reaches the
+   * chat through the transcript; this only shows it sooner. `sessionId` is the harness session it belongs to.
+   */
+  partialText?(sessionId: string, update: LiveTextUpdate): void;
   /** One turn ended; `errorDetail` null on success. The agent counts one queued message down. */
   turnEnded(errorDetail: string | null): void;
   /** The harness process exited cleanly (idle shutdown or close()); the session resumes on the next message. */

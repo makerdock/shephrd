@@ -32,6 +32,7 @@ Several servers, one active (`MobileStore.servers`): the ⋯ menu's Servers sect
         `serverGeneration` so no view state carries over.
 MobileStore.connect(): GET /api/server (only while the connection has no `ServerInfo`), GET /api/state, then GET /api/events (SSE, reconnect 1 s → 15 s)
         state → workspaces · workspace-agent → agents[ws] · messages for pane agent:<ws> → chats[ws] (upsert by id)
+        (a streaming reply is the same message re-sent with more text, then its finished copy under the same id: no client code of its own)
 Needs you: GET /api/workspaces/:id/attention per Workspace on every (re)connect and for a new one → attention[ws];
         then SSE `attention` {workspaceId, items} replaces it. Inbox Open/Reply → MobileStore.focus (+ replySeed)
 Overview: GET /api/standups on appear and pull-to-refresh → standups[ws] (one per project); SSE `standups`

@@ -45,6 +45,9 @@ import { eveRuntime } from '../eve/runtime.ts';
 import { peekEveTracker } from '../transcripts/eve.ts';
 import { backendSessionKey, orchestratorHarnessStatus } from './orchestrator-harness.ts';
 import type { AgentBackend, BackendEvents, LiveInit, LiveMcp } from './backend.ts';
+import type { LiveTextUpdate } from './live-text.ts';
+import { markStreamed, streamMessageId } from '../transcripts/streamed.ts';
+import { withRich } from '../rich-ui/attach.ts';
 export type { LiveMcp, LiveInit } from './backend.ts';
 export { liveInit } from './sdk-backend.ts';
 
@@ -69,6 +72,8 @@ export { liveInit } from './sdk-backend.ts';
 
 /** A Workspace agent's Claude Code process stops after this long without a turn (its session resumes on demand). */
 const IDLE_MS = 10 * 60_000;
+/** How often a streaming reply's text goes out at most (`onPartialText`): smooth on a phone, a few events a second. */
+const LIVE_TEXT_MS = 150;
 
 const READ_ONLY_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch', 'TodoWrite', 'Skill', 'ToolSearch', 'Task', 'Agent']);
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
@@ -354,6 +359,10 @@ export class WorkspaceAgent {
   private skillsAllowed: string[] | undefined;
   private reconfigurePending = false;
   private backendGeneration = 0;
+  /** The streaming reply's newest text not sent yet (`partialText`), and when its message started (its `ts`). */
+  private liveDraft: { sessionId: string; update: LiveTextUpdate } | null = null;
+  private liveMessage: { key: string; ts: number } | null = null;
+  private liveTimer: NodeJS.Timeout | null = null;
   private unsentInputs = 0;
   private configurationWait: Promise<void> | null = null;
   private releaseConfiguration: (() => void) | null = null;
@@ -534,6 +543,7 @@ export class WorkspaceAgent {
     turnActivity: () => {
       if (this.state.status !== 'waiting') this.set({ status: 'working' });
     },
+    partialText: (sessionId, update) => this.onPartialText(sessionId, update),
     turnEnded: (errorDetail) => {
       this.state.queued = Math.max(0, this.state.queued - 1);
       this.armIdle();
@@ -591,6 +601,35 @@ export class WorkspaceAgent {
     // A turn's result always follows its init; with none yet there are no skills to report.
     const init = this.lastInit ?? { skills: [], pluginErrors: [] };
     setAgentCapabilities(liveCapabilities(this.workspaceId, servers, init, this.toolPolicy.resolved, this.toolPolicy.inventory, Date.now(), this.skillsAllowed));
+  }
+
+  /**
+   * A reply streaming in (SDK backend, live-text.ts): its text goes to the apps as the same `messages` event the
+   * transcript sends, under the id the transcript will give the finished message (transcripts/streamed.ts), so the
+   * finished one replaces it in place. At most one event every `LIVE_TEXT_MS`, and at once when a text block ends.
+   */
+  private onPartialText(sessionId: string, update: LiveTextUpdate) {
+    const key = streamMessageId(update.msgId, update.segment);
+    if (this.liveMessage?.key !== key) {
+      this.flushLiveText();
+      // Before the first event: the transcript names this message after its API message id from now on.
+      markStreamed(sessionId, update.msgId);
+      this.liveMessage = { key, ts: Date.now() };
+    }
+    this.liveDraft = { sessionId, update };
+    if (update.done) this.flushLiveText();
+    else this.liveTimer ??= setTimeout(() => this.flushLiveText(), LIVE_TEXT_MS);
+  }
+
+  private flushLiveText() {
+    if (this.liveTimer) clearTimeout(this.liveTimer);
+    this.liveTimer = null;
+    const draft = this.liveDraft;
+    this.liveDraft = null;
+    if (!draft || !this.liveMessage) return;
+    const message = withRich({ id: this.liveMessage.key, role: 'assistant', text: draft.update.text, ts: this.liveMessage.ts }, { streaming: !draft.update.done });
+    // The Workspace agent chat's pane id (`agentPane` in routes.ts), as the transcript poll sends it.
+    this.emit({ type: 'messages', paneIds: [`agent:${this.workspaceId}`], sessionId: draft.sessionId, messages: [message] });
   }
 
   private armIdle() {
