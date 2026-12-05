@@ -345,7 +345,7 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   // Spawning (#190). The route decides: scope (Workspace agent for start_project, Project agent for spawn_worker), and a
   // caller in a box gets a cloud Session / a sibling Worker box. Over the brief cap the route refuses (400).
   start_project: detachedPost(`${MCP}/projects`, (a) => pick(a, { prompt: 20_001, label: 200, kind: 20 })),
-  spawn_worker: detachedPost(`${MCP}/workers`, (a) => pick(a, { title: 200, brief: 20_001, branch: 120, base: 120 })),
+  spawn_worker: detachedPost(`${MCP}/workers`, (a) => pick(a, { title: 200, brief: 20_001, branch: 120, base: 120, runner: 10 })),
 
   // The prompt hook (plugins/claude-code/hooks/prompt.mjs in a box): AskUserQuestion / PermissionRequest cards, the
   // same three routes the local hook calls (server/src/prompts/routes.ts). Not MCP tools; only the hook calls them.

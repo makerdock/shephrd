@@ -15,6 +15,7 @@ struct ProjectHeaderMeta: View {
                     .help("Pull request #\(pr)")
             }
             HarnessChip(harness: facts.harness, size: 14, font: Theme.font(13.5)).frame(minHeight: 22)
+            ExecutionChip(execution: facts.execution, font: Theme.font(13.5)).frame(minHeight: 22)
             if let box = facts.cloudBox {
                 Pill(text: "☁︎ cloud", fill: .clear, color: Theme.text, size: 11.5).fixedSize().frame(minHeight: 22)
                     .help("Runs in cloud box \(box); its work is delivered as a pushed branch and PR")

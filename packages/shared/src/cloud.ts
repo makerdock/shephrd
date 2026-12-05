@@ -56,4 +56,6 @@ export interface SpawnWorkerResult {
   box?: string;
   /** A cost note from the cloud caps (spend near the daily cap). */
   warning?: string | null;
+  /** Why it runs locally although Instabox is the default (off, over the caps, a failed start, Swift work, forced); absent on a box. Also `shephrd_runner_note`, shown in the Session tab. */
+  note?: string;
 }

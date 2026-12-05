@@ -139,6 +139,7 @@ test('no box script ever rm -rf an empty variable, $HOME, ~ or /', async () => {
     pluginRefreshScript: ['main'],
     skillsInstallScript: [],
     ensureToolsScript: [],
+    ensureNomacScript: [],
     envWriteScript: ['SOME_KEY', 'value'],
     manifestScript: ['/data/work/shephrd/out.png', '/data/work/shephrd', 200],
     boxPromptScript: ['hello'],
@@ -234,4 +235,11 @@ test('the tool check runs before anything in prework uses tmux or claude', () =>
   assert.ok(ensure < s.indexOf('tmux has-session'));
   assert.ok(ensure < s.indexOf('claude plugin'));
   assert.ok(ensure < s.indexOf('git clone'));
+});
+
+test('prework installs the NoMac CLI only for a box that was given its Secret', () => {
+  assert.ok(!preworkScript(ok).includes('nomac'));
+  const script = preworkScript({ ...ok, nomac: true });
+  assert.match(script, /command -v nomac/);
+  assert.ok(!/NOMAC_API_KEY/.test(script));
 });

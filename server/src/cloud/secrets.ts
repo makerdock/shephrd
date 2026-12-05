@@ -16,12 +16,15 @@ import { redact } from '../redact.ts';
 export interface CloudSecretNames {
   claude: string;
   github: string;
+  /** The Secret holding the NoMac key (`SHEPHRD_CLOUD_NOMAC_SECRET`, default `NOMAC_API_KEY`, the variable the `nomac` CLI reads). */
+  nomac: string;
 }
 
 export function secretNames(env: NodeJS.ProcessEnv = process.env): CloudSecretNames {
   return {
     claude: env.SHEPHRD_CLOUD_CLAUDE_SECRET || 'CLAUDE_CODE_OAUTH_TOKEN',
     github: env.SHEPHRD_CLOUD_GH_SECRET || 'GH_TOKEN',
+    nomac: env.SHEPHRD_CLOUD_NOMAC_SECRET || 'NOMAC_API_KEY',
   };
 }
 

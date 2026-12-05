@@ -15,6 +15,8 @@ struct ProjectHeaderFacts: Equatable {
     var cloudBox: String?
     /// The harness its Lead runs on (`Orchestrator.harnessId`), shown as a mark and name beside the ☁︎.
     var harness: String = AgentKind.unknown
+    /// Where it and its Workers run (`ExecutionChip`).
+    var execution: ExecutionInfo?
     /// The tab label's `[tag]`, unless it only repeats the status ("[idle]").
     var tag: String?
     var wave: String?
@@ -29,6 +31,7 @@ struct ProjectHeaderFacts: Equatable {
         branch = o.session?.branch ?? plan?.branch
         cloudBox = o.session?.cloud?.box
         harness = o.harnessId
+        execution = o.execution
         let word = Self.statusWord(mark)
         tag = o.labelTag.flatMap { $0.lowercased() == word ? nil : $0 }
         wave = plan.flatMap { p in p.currentWave.map { "Wave \($0.n) of \(p.waves.count)" } }
