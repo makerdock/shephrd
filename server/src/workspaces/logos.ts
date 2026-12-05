@@ -6,8 +6,8 @@ import { config } from '../config.ts';
 import { db, parseJson } from '../store/db.ts';
 import { SEARCH_PATH, execPrompt, which } from '../pa/acpx.ts';
 import { backgroundHarness } from '../pa/settings.ts';
-import { LOGO_TYPES, MAX_LOGO_BYTES, discoverLogos, insideRoot } from './logo-discovery.ts';
-import { type LogoGround, logoGround } from './logo-ground.ts';
+import { LOGO_TYPES, MAX_LOGO_BYTES, discoverLogos, icnsPng, insideRoot, repoTop } from './logo-discovery.ts';
+import { type LogoGround, logoGround, trimMargin } from './logo-ground.ts';
 import { remoteRepo } from './profile.ts';
 
 /**
@@ -19,10 +19,12 @@ import { remoteRepo } from './profile.ts';
  * `none`, and clients draw a monogram. The target repo is never written to.
  *
  * Idempotent: a Workspace with a logo, or with an attempt in the last `RETRY_MS`, is never run again, except by
- * `refetch` (the app's "Refetch logo") or when its root changes. One run at a time, never on the snapshot path.
+ * `refetch` (the app's "Refetch logo"), when its root changes, or (once) when it is a GitHub avatar from a search older
+ * than `SCAN_VERSION`. One run at a time, never on the snapshot path.
  *
  * Scoping: a run for Workspace A is started in A's root and every path it names is checked to be inside that root
- * (real paths, symlinks resolved) before anything is read; the scan never follows a symlinked folder.
+ * (real paths, symlinks resolved) before anything is read; the scan never follows a symlinked folder. When A's root is
+ * a folder inside a git repo (`<repo>/server`) and has no logo of its own, the repo's top folder is searched the same way.
  */
 
 /** A `none` or `failed` attempt is retried by the trigger at most this often. */
@@ -87,7 +89,15 @@ export interface LogoRecord {
   foundAt: number | null;
   attemptedAt: number | null;
   error: string | null;
+  /** `SCAN_VERSION` of the run that wrote it; absent on records from before the repo-top search. */
+  scan?: number;
 }
+
+/**
+ * Bumped when the search finds more than it used to. A GitHub-avatar logo from an older run is fetched once more, since
+ * the repo may hold a real one the old search missed (2: a Workspace rooted in `<repo>/server` searches the repo's top).
+ */
+export const SCAN_VERSION = 2;
 
 db.exec(`CREATE TABLE IF NOT EXISTS workspace_logos (
   workspace_id TEXT PRIMARY KEY,
@@ -116,7 +126,7 @@ function writeRecord(workspaceId: string, rec: LogoRecord) {
  */
 export function shouldFetch(rec: LogoRecord | null, root: string, now: number, fileExists: (name: string) => boolean): boolean {
   if (!rec || rec.root !== root) return true;
-  if (rec.status === 'found') return !(rec.file && fileExists(rec.file));
+  if (rec.status === 'found') return !(rec.file && fileExists(rec.file)) || (rec.kind === 'github' && (rec.scan ?? 1) < SCAN_VERSION);
   return now - (rec.attemptedAt ?? 0) > RETRY_MS;
 }
 
@@ -132,6 +142,8 @@ export interface LogoDeps {
   avatar(github: string): Promise<{ bytes: Buffer; ext: string } | null>;
   /** Write a PNG of at most 256 px a side from `src` to `dest`; false when it can't. */
   normalize(src: string, dest: string): Promise<boolean>;
+  /** The repository `root` is in (its top folder), or null; searched when `root` itself has no logo. */
+  repoTop(root: string): string | null;
   now(): number;
   /** `process.platform`: off macOS only a small PNG/JPEG is kept when it can't be normalised (`keepOriginal`). */
   platform: NodeJS.Platform;
@@ -249,14 +261,14 @@ export class LogoFetcher {
       this.onChange();
       let rec: LogoRecord;
       try {
-        rec = { ...(await this.fetch(id, root)), attemptedAt };
+        rec = { ...(await this.fetch(id, root)), attemptedAt, scan: SCAN_VERSION };
       } catch (err) {
         console.error(`[logo] ${id} ${root}:`, (err as Error).message);
         rec = { ...emptyRecord(root), status: 'failed', attemptedAt, error: (err as Error).message };
       }
       // A refetch that finds nothing keeps the logo it had: a flaky run never blanks a Workspace.
       if (rec.status !== 'found' && prev?.status === 'found' && prev.root === root && prev.file && fs.existsSync(path.join(this.dir, prev.file))) {
-        rec = { ...prev, attemptedAt, error: rec.error };
+        rec = { ...prev, attemptedAt, error: rec.error, scan: SCAN_VERSION };
       }
       writeRecord(id, rec);
       this.jobs.delete(id);
@@ -277,11 +289,18 @@ export class LogoFetcher {
       agentError = (err as Error).message;
       console.error(`[logo] ${id}: the agent run failed, using the scan alone:`, agentError);
     }
-    for (const c of discoverLogos(root, agentPaths, this.names.get(id) ?? [])) {
-      const real = insideRoot(root, c.rel);
-      if (!real) continue;
-      const saved = await this.store(id, real, c.ext);
-      if (saved) return { root, status: 'found', kind: c.kind, source: c.rel, ...saved, foundAt: this.deps.now(), attemptedAt: null, error: null };
+    // The Workspace's own folder first; then, for a Workspace rooted inside a repo (`<repo>/server`), the repo's top,
+    // where its app icon and logo live. Only then the GitHub organisation's avatar, which is the owner's, not the project's.
+    const top = this.deps.repoTop(root);
+    const scopes: [string, string[]][] = [[root, agentPaths]];
+    if (top && path.resolve(top) !== path.resolve(root)) scopes.push([top, agentPaths.map((p) => path.resolve(root, p))]);
+    for (const [scope, paths] of scopes) {
+      for (const c of discoverLogos(scope, paths, this.names.get(id) ?? [])) {
+        const real = insideRoot(scope, c.rel);
+        if (!real) continue;
+        const saved = await this.store(id, real, c.ext, c.kind === 'app-icon' && !c.layer);
+        if (saved) return { root, status: 'found', kind: c.kind, source: c.rel, ...saved, foundAt: this.deps.now(), attemptedAt: null, error: null };
+      }
     }
     if (github) {
       const avatar = await this.deps.avatar(github).catch(() => null);
@@ -297,11 +316,12 @@ export class LogoFetcher {
   }
 
   /**
-   * Copy `src` in as `<id><ext>` and make `<id>-256.png`. A raster that can't be normalised is still kept (served as
+   * Copy `src` in as `<id><ext>` and make `<id>-256.png` (an `.icns` with no converter: its own PNG; a full app icon:
+   * without its clear margin). A raster that can't be normalised is still kept (served as
    * is); an SVG or ICNS that can't be is skipped, since clients can't draw those reliably. Off macOS, only a small
    * PNG/JPEG is kept that way (`keepOriginal`).
    */
-  private async store(id: string, src: string, ext: string): Promise<{ file: string; png: string | null; ground: LogoGround } | null> {
+  private async store(id: string, src: string, ext: string, appIcon = false): Promise<{ file: string; png: string | null; ground: LogoGround } | null> {
     const file = `${id}${ext}`;
     const png = `${id}-256.png`;
     // Temp names keep the extension: sips (and ImageMagick) read the format from it.
@@ -309,7 +329,16 @@ export class LogoFetcher {
     const tmpPng = path.join(this.dir, `.${id}-256.tmp.png`);
     try {
       fs.copyFileSync(src, tmpFile);
-      const ok = await this.deps.normalize(tmpFile, tmpPng);
+      let ok = await this.deps.normalize(tmpFile, tmpPng);
+      // No converter (Linux without ImageMagick): an .icns still carries its PNGs; take the one nearest 256 px.
+      if (!ok && ext === '.icns') {
+        const inner = icnsPng(fs.readFileSync(tmpFile), NORMALIZED_PX);
+        if (inner) (fs.writeFileSync(tmpPng, inner), (ok = true));
+      }
+      // A full app icon fills the client's tile: its clear margin (the macOS icon grid) is cropped off.
+      const shown = ok ? tmpPng : ext === '.png' ? tmpFile : null;
+      const trimmed = appIcon && shown ? trimMargin(fs.readFileSync(shown)) : null;
+      if (trimmed) (fs.writeFileSync(tmpPng, trimmed), (ok = true));
       if (!ok && !keepOriginal(ext, fs.statSync(tmpFile).size, this.deps.platform)) {
         fs.rmSync(tmpFile, { force: true });
         return null;
@@ -394,6 +423,7 @@ const defaultDeps: LogoDeps = {
     const out = await run(cmd[0]!, cmd.slice(1), 20_000);
     return out !== null && fs.existsSync(dest) && fs.statSync(dest).size > 0;
   },
+  repoTop,
   now: () => Date.now(),
   platform: process.platform,
 };

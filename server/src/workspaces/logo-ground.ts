@@ -1,4 +1,4 @@
-import { inflateSync } from 'node:zlib';
+import { crc32, deflateSync, inflateSync } from 'node:zlib';
 
 /**
  * Which ground a logo needs. A transparent logo whose marks are white disappears on a light tile, and a black one on a
@@ -84,4 +84,62 @@ export function logoGround(png: Buffer): LogoGround {
   if (clear / pixels < 0.15 || !marks) return null;
   const mean = lum / marks;
   return mean > 0.62 ? 'dark' : mean < 0.38 ? 'light' : null;
+}
+
+/** Raw 8-bit pixels (`decodePng`'s shape) as a PNG, unfiltered. */
+export function encodePng(img: { width: number; height: number; channels: number; data: Buffer }): Buffer {
+  const chunk = (type: string, body: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(body.length);
+    const tb = Buffer.concat([Buffer.from(type, 'ascii'), body]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(tb));
+    return Buffer.concat([len, tb, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(img.width, 0);
+  ihdr.writeUInt32BE(img.height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = ({ 1: 0, 2: 4, 3: 2, 4: 6 } as Record<number, number>)[img.channels]!;
+  const stride = img.width * img.channels;
+  const raw = Buffer.alloc(img.height * (stride + 1));
+  for (let y = 0; y < img.height; y++) img.data.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/**
+ * An app icon without its clear margin: a macOS icon is drawn on the system grid (an 824 px tile in a 1024 px canvas),
+ * and clients clip a logo to their own rounded square, so the margin would show as a small tile inside a tile (and make
+ * `logoGround` read the tile as a glyph on transparent). Crops to the square around the opaque pixels; null when the
+ * PNG can't be read, has no alpha, or has no margin worth trimming.
+ */
+export function trimMargin(png: Buffer): Buffer | null {
+  const img = decodePng(png);
+  if (!img || (img.channels !== 4 && img.channels !== 2)) return null;
+  const { width, height, channels, data } = img;
+  let x0 = width;
+  let y0 = height;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (data[(y * width + x) * channels + channels - 1]! < 16) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  if (x1 < 0) return null;
+  const side = Math.max(x1 - x0 + 1, y1 - y0 + 1);
+  if (side >= Math.min(width, height) * 0.96) return null;
+  // Square, centred on the marks, inside the canvas.
+  const left = Math.max(0, Math.min(width - side, Math.round((x0 + x1 + 1 - side) / 2)));
+  const top = Math.max(0, Math.min(height - side, Math.round((y0 + y1 + 1 - side) / 2)));
+  const w = Math.min(side, width);
+  const h = Math.min(side, height);
+  const out = Buffer.alloc(w * h * channels);
+  for (let y = 0; y < h; y++) data.copy(out, y * w * channels, ((top + y) * width + left) * channels, ((top + y) * width + left + w) * channels);
+  return encodePng({ width: w, height: h, channels, data: out });
 }

@@ -10,10 +10,10 @@ import { localOnly } from '../http/guard.ts';
 import { isAllowed } from '../lan/app.ts';
 import { deflateSync, crc32 } from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { TEMPLATE_DEFAULTS, classify, discoverLogos, imageSize } from './logo-discovery.ts';
-import { decodePng, logoGround } from './logo-ground.ts';
+import { TEMPLATE_DEFAULTS, classify, discoverLogos, icnsPng, imageSize, repoTop } from './logo-discovery.ts';
+import { decodePng, logoGround, trimMargin } from './logo-ground.ts';
 import { logoRouter } from './logo-routes.ts';
-import { LogoFetcher, ORIGINAL_FALLBACK_BYTES, RETRY_MS, type LogoDeps, keepOriginal, normalizeCommand, readCandidates, readRecord, shouldFetch } from './logos.ts';
+import { LogoFetcher, ORIGINAL_FALLBACK_BYTES, RETRY_MS, SCAN_VERSION, type LogoDeps, keepOriginal, normalizeCommand, readCandidates, readRecord, shouldFetch } from './logos.ts';
 
 // Fixture repos are built in a temp dir per test, so nothing logo-shaped is ever committed to this repo (the scan of
 // shephrd itself must not find them).
@@ -41,6 +41,20 @@ function png(width: number, height: number): Buffer {
   b.writeUInt32BE(width, 16);
   b.writeUInt32BE(height, 20);
   return b;
+}
+/** An `.icns` holding a PNG of each `[size, type]`, plus a legacy ARGB entry. */
+function icns(entries: [number, string][]): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const head = Buffer.alloc(8);
+    head.write(type, 0, 'ascii');
+    head.writeUInt32BE(data.length + 8, 4);
+    return Buffer.concat([head, data]);
+  };
+  const body = Buffer.concat([chunk('ic04', Buffer.from('ARGB....')), ...entries.map(([px, t]) => chunk(t, png(px, px)))]);
+  const head = Buffer.alloc(8);
+  head.write('icns', 0, 'ascii');
+  head.writeUInt32BE(body.length + 8, 4);
+  return Buffer.concat([head, body]);
 }
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
 
@@ -238,6 +252,17 @@ describe('logo ground', () => {
     assert.equal(logoGround(rgba(32, (x, y) => ((x < 2 || x > 29) && (y < 2 || y > 29) ? [0, 0, 0, 0] : [1, 255, 170, 255]))), null);
     assert.equal(logoGround(png(8, 8)), null, 'unreadable → no opinion');
   });
+  it('trims a macOS-grid app icon to its tile, which then brings its own ground (shephrd mac/Resources/AppIcon.icns)', () => {
+    // A dark tile in the middle 24 px of a 32 px canvas, like the 824-in-1024 macOS grid.
+    const padded = rgba(32, (x, y) => (x >= 4 && x < 28 && y >= 3 && y < 27 ? [22, 64, 56, 255] : [0, 0, 0, 0]));
+    assert.equal(logoGround(padded), 'light', 'untrimmed, the tile reads as a dark glyph on transparent');
+    const img = decodePng(trimMargin(padded)!)!;
+    assert.deepEqual([img.width, img.height], [24, 24]);
+    assert.equal(img.data[3], 255, 'the corner is the tile');
+    assert.equal(logoGround(trimMargin(padded)!), null);
+    assert.equal(trimMargin(rgba(32, () => [1, 2, 3, 255])), null, 'nothing to trim');
+    assert.equal(trimMargin(png(8, 8)), null, 'unreadable');
+  });
 });
 
 describe('logo trigger', () => {
@@ -256,6 +281,7 @@ describe('logo trigger', () => {
         github: async () => null,
         avatar: async () => null,
         normalize: async (src, dest) => (fs.copyFileSync(src, dest), true),
+        repoTop,
         now: () => clock,
         ...over,
       },
@@ -385,6 +411,45 @@ describe('logo trigger', () => {
     assert.equal(logo.source, 'github:acme');
   });
 
+  it('a Workspace rooted in a package of a repo gets the repo\'s app icon, not the GitHub avatar (shephrd-dev: <repo>/server)', async () => {
+    const top = repo({ '.git/HEAD': 'ref: refs/heads/main\n', 'mac/Resources/AppIcon.icns': icns([[256, 'ic08'], [1024, 'ic10']]), 'server/src/index.ts': 'export {}' });
+    const { f } = fetcher({ github: async () => 'acme/rockets', avatar: async () => ({ bytes: png(256, 256), ext: '.png' }) });
+    const w = { id: id(), root: path.join(top, 'server') };
+    f.observe([w], notProfilable);
+    await f.idle();
+    const logo = f.logo(w.id, w.root)!;
+    assert.equal(logo.kind, 'app-icon');
+    assert.equal(logo.source, 'mac/Resources/AppIcon.icns');
+  });
+
+  it('stores a full app icon without its clear margin, so it fills the tile; a plain logo is left as is', async () => {
+    const padded = rgba(32, (x, y) => (x >= 4 && x < 28 && y >= 4 && y < 28 ? [22, 64, 56, 255] : [0, 0, 0, 0]));
+    const { f } = fetcher();
+    const app = { id: id(), root: repo({ 'ios/App/Assets.xcassets/AppIcon.appiconset/icon.png': padded }) };
+    const logo = { id: id(), root: repo({ 'public/logo.png': padded }) };
+    f.observe([app, logo], notProfilable);
+    await f.idle();
+    assert.equal(decodePng(fs.readFileSync(f.file(app.id, app.root)!.file))!.width, 24);
+    assert.equal(f.logo(app.id, app.root)!.ground, null);
+    assert.equal(decodePng(fs.readFileSync(f.file(logo.id, logo.root)!.file))!.width, 32);
+  });
+
+  it("a package's own logo still beats the repo's", async () => {
+    const top = repo({ '.git/HEAD': 'x', 'mac/Resources/AppIcon.icns': icns([[256, 'ic08']]), 'apps/web/public/logo.svg': SVG });
+    const { f } = fetcher();
+    const w = { id: id(), root: path.join(top, 'apps/web') };
+    f.observe([w], notProfilable);
+    await f.idle();
+    assert.equal(f.logo(w.id, w.root)?.source, 'public/logo.svg');
+  });
+
+  it('a GitHub avatar from an older search is fetched once more; a repo logo is not', () => {
+    const base = { root: '/r', status: 'found' as const, source: 'x', file: 'w.png', png: null, foundAt: 1, attemptedAt: 1, error: null };
+    assert.equal(shouldFetch({ ...base, kind: 'github' }, '/r', 2, () => true), true);
+    assert.equal(shouldFetch({ ...base, kind: 'github', scan: SCAN_VERSION }, '/r', 2, () => true), false);
+    assert.equal(shouldFetch({ ...base, kind: 'logo' }, '/r', 2, () => true), false);
+  });
+
   it('shouldFetch', () => {
     const exists = () => true;
     const base = { root: '/r', kind: null, source: null, file: null, png: null, foundAt: null, error: null };
@@ -446,6 +511,26 @@ describe('logo normalising off macOS', () => {
     for (const ext of ['.png', '.jpg', '.jpeg']) assert.equal(keepOriginal(ext, ORIGINAL_FALLBACK_BYTES, 'linux'), true, ext);
     assert.equal(keepOriginal('.png', ORIGINAL_FALLBACK_BYTES + 1, 'linux'), false);
     for (const ext of ['.ico', '.webp', '.gif']) assert.equal(keepOriginal(ext, 100, 'linux'), false, ext);
+  });
+
+  it('on Linux without ImageMagick: an .icns app icon is served as its embedded 256 px PNG', async () => {
+    const dir = path.join(tmp, `logos-${++n}`);
+    const f = new LogoFetcher(() => {}, { agent: async () => [], github: async () => null, avatar: async () => null, normalize: async () => false, now: () => 1, platform: 'linux' }, dir);
+    const w = { id: 'wLinuxIcns', root: repo({ 'mac/Resources/AppIcon.icns': icns([[32, 'ic11'], [1024, 'ic10'], [256, 'ic08'], [512, 'ic09']]) }) };
+    f.observe([w], () => true);
+    await f.idle();
+    assert.equal(f.logo(w.id, w.root)!.status, 'found');
+    const served = f.file(w.id, w.root)!;
+    assert.equal(served.type, 'image/png');
+    assert.deepEqual(imageSize(fs.readFileSync(served.file)), { width: 256, height: 256 });
+    assert.equal(f.file(w.id, w.root, true)!.type, 'image/icns');
+  });
+
+  it('icnsPng: the smallest PNG of at least 256 px, else the largest; null for no PNG or not an icns', () => {
+    assert.equal(imageSize(icnsPng(icns([[1024, 'ic10'], [512, 'ic09']]))!)!.width, 512);
+    assert.equal(imageSize(icnsPng(icns([[32, 'ic11'], [64, 'ic12']]))!)!.width, 64);
+    assert.equal(icnsPng(icns([])), null);
+    assert.equal(icnsPng(png(10, 10)), null);
   });
 
   it('on Linux without ImageMagick: a small PNG is kept as found, an SVG or a large PNG gives no logo, nothing throws', async () => {
