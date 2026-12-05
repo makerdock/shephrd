@@ -263,3 +263,43 @@ describe('StuckPrompts: answering from a card', () => {
     assert.equal(stuck.current('p'), null);
   });
 });
+
+describe('parseScreen: a working or finished Claude Code pane is not a prompt (liveness false alarms)', () => {
+  for (const name of ['claude-working-after-notice.txt', 'claude-working-after-workspace-msg.txt', 'claude-turn-done.txt']) {
+    it(`${name} parses as no prompt`, () => {
+      const p = parseScreen(screen(name));
+      assert.equal(p.kind, 'unknown');
+      assert.deepEqual(p.options, []);
+      assert.equal(p.known, null);
+      assert.equal(p.destructive, false, 'a command the agent is running is not a risk to decide');
+    });
+  }
+
+  it('the working screens are busy; the finished turn is not', () => {
+    assert.equal(parseScreen(screen('claude-working-after-notice.txt')).busy, true);
+    assert.equal(parseScreen(screen('claude-working-after-workspace-msg.txt')).busy, true);
+    assert.equal(parseScreen(screen('claude-turn-done.txt')).busy, false);
+  });
+
+  it('an injected input line is never a menu row, even above real-looking rows', () => {
+    for (const lead of ['[shephrd] The Mac is overloaded', '[from the Workspace agent] go on', '[from the Supervisor] go on']) {
+      const p = parseScreen(`❯ ${lead}\n  Opened the PR\n  Next step\n\n  ⏵⏵ auto mode on (shift+tab to cycle)\n`);
+      assert.equal(p.kind, 'unknown', lead);
+    }
+  });
+
+  it('real prompts are still found: a permission menu and a numbered choice', () => {
+    const perm = parseScreen(screen('claude-permission-bash.txt'));
+    assert.equal(perm.kind, 'menu');
+    assert.equal(perm.known, 'permission');
+    assert.equal(perm.busy, false);
+    const choice = parseScreen('Which database should I use?\n\n ❯ 1. Postgres\n   2. SQLite\n   3. Type something else\n\n Enter to select · Esc to cancel\n');
+    assert.equal(choice.kind, 'menu');
+    assert.deepEqual(choice.options.map((o) => o.label), ['Postgres', 'SQLite', 'Type something else']);
+  });
+
+  it('a typed [shephrd] line above a real permission menu does not hide the menu', () => {
+    const p = parseScreen(`❯ [shephrd] heads up\n${screen('claude-permission-bash.txt')}`);
+    assert.equal(p.known, 'permission');
+  });
+});

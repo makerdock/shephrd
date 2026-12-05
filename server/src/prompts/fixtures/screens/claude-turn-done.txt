@@ -1,0 +1,5 @@
+❯ [from the Supervisor] Wrap up and open the PR.
+  Opened the PR: https://github.com/acme/app/pull/12
+  ✻ Worked for 13m 5s · done 1:49 PM
+
+  ⏵⏵ auto mode on (shift+tab to cycle)

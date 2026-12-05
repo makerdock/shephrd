@@ -205,3 +205,20 @@ test('disarmSession removes the row', async () => {
   disarmSession(pane);
   assert.equal(armedRows().some((r) => r.pane_id === pane), false);
 });
+
+for (const name of ['claude-working-after-notice.txt', 'claude-working-after-workspace-msg.txt', 'claude-turn-done.txt']) {
+  test(`regression: ${name} never raises a "sitting on a prompt" alert`, async () => {
+    const pane = `p-${name}`;
+    arm(pane, 'claude');
+    const fake: Fake = { paneId: pane, status: 'working', screen: screen(name), output: 5 };
+    const { liveness, alerts } = harness([fake]);
+    await liveness.tick(T0);
+    await liveness.tick(T0 + DWELL_MS + 1);
+    await liveness.tick(T0 + 3 * MIN);
+    // herdr's own `blocked` is stale next to a screen that is plainly mid-turn.
+    if (name !== 'claude-turn-done.txt') fake.status = 'blocked';
+    await liveness.tick(T0 + 4 * MIN);
+    await liveness.tick(T0 + 5 * MIN);
+    assert.equal(alerts.length, 0);
+  });
+}
