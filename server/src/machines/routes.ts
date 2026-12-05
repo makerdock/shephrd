@@ -1,7 +1,7 @@
 import express from 'express';
 import type { Fleet } from '../fleet.ts';
 import { readCaps } from '../cloud/caps.ts';
-import { InstaboxProvider } from '../cloud/instabox.ts';
+import { InstaboxProvider, hasLeaseCredential } from '../cloud/instabox.ts';
 import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { cloudWorkerPanes } from '../cloud/session.ts';
 import { LanDevices } from '../lan/devices.ts';
@@ -37,6 +37,7 @@ export function liveMachineDeps(fleet: Fleet): MachineDeps {
       capUsd: () => readCaps(process.env, readInstaboxPrefs()).dailyUsd,
     },
     nomac: realNomac,
+    leaseCredential: hasLeaseCredential,
     nomacSpend: liveNomacSpend,
     now: Date.now,
   };

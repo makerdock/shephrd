@@ -181,18 +181,29 @@ export const envFile = (env: Record<string, string>) =>
     .map(([k, v]) => `${k}=${v}`)
     .join('\n') + '\n';
 
-/** The REST credential for leases: an API key, else the CLI's sign-in. Never logged, never cached past the call. */
-async function apiAuth(): Promise<Record<string, string> | null> {
+/**
+ * The REST credential for leases, in order: the `instabox-api-key` Secret (INSTABOX_API_KEY), the `apiKey` of the CLI's
+ * credentials file (a CLI signed in with an API key has no access token), then its `accessToken` while it hasn't expired.
+ * Never logged, never cached past the call.
+ */
+export function apiAuth(now = Date.now(), env: NodeJS.ProcessEnv = process.env): Record<string, string> | null {
   // Both through the secrets registry (`secrets/registry.ts`: `instabox-api-key`, then the `instabox-login` file).
-  const key = keyValue('instabox-api-key');
+  const key = keyValue('instabox-api-key', env);
   if (key) return { 'X-API-Key': key };
   try {
-    const j = JSON.parse(loginFileText('instabox-login') ?? '') as { accessToken?: unknown };
-    return typeof j.accessToken === 'string' && j.accessToken ? { Authorization: `Bearer ${j.accessToken}` } : null;
+    const j = JSON.parse(loginFileText('instabox-login', env) ?? '') as { apiKey?: unknown; accessToken?: unknown; accessExpiresAt?: unknown };
+    if (typeof j.apiKey === 'string' && j.apiKey) return { 'X-API-Key': j.apiKey };
+    if (typeof j.accessToken !== 'string' || !j.accessToken) return null;
+    const exp = typeof j.accessExpiresAt === 'string' ? Date.parse(j.accessExpiresAt) : NaN;
+    // An unreadable expiry counts as unexpired (the API refuses it if it was); a past one never goes out.
+    return Number.isFinite(exp) && exp <= now ? null : { Authorization: `Bearer ${j.accessToken}` };
   } catch {
     return null;
   }
 }
+
+/** Whether activity leases have a REST credential (for the Machines page note). */
+export const hasLeaseCredential = (env: NodeJS.ProcessEnv = process.env) => apiAuth(Date.now(), env) !== null;
 
 const ID_RE = /^[A-Za-z0-9_.-]{1,80}$/;
 const checkId = (id: string) => {
@@ -286,8 +297,8 @@ export class InstaboxProvider implements BoxProvider {
   }
 
   private async leaseCall(method: 'PUT' | 'DELETE', boxId: string, task: string, body?: unknown) {
-    const auth = await apiAuth();
-    if (!auth) throw new Error('no Instabox credential for activity leases (set INSTABOX_API_KEY or sign in with `instabox login`)');
+    const auth = apiAuth();
+    if (!auth) throw new Error('no Instabox credential for activity leases (set INSTABOX_API_KEY or run `instabox login`)');
     const res = await fetch(`${API}/v1/machines/${encodeURIComponent(checkId(boxId))}/activity-leases/${encodeURIComponent(task)}`, {
       method,
       headers: { ...auth, 'Content-Type': 'application/json' },

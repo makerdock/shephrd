@@ -240,7 +240,7 @@ export const CATALOG: readonly Spec[] = [
     writeName: 'INSTABOX_API_KEY',
     home: 'env-file',
     usedBy: ['Instabox'],
-    breaks: 'Box activity leases fall back to the Instabox CLI sign-in; without either, idle boxes may pause under a working Session.',
+    breaks: 'Box activity leases fall back to the API key or access token in the Instabox CLI sign-in; without any of them, idle boxes may pause under a working Session.',
     note: 'Revoke it at the source on Instabox\'s API keys page (dashboard.instabox.sh/api-keys).',
   },
   {
@@ -253,7 +253,7 @@ export const CATALOG: readonly Spec[] = [
     revoke: 'instabox-logout',
     revokeNote: 'Signs this server out of Instabox and revokes the sign-in (instabox logout).',
     usedBy: ['Instabox', 'Sessions in boxes'],
-    breaks: 'Sessions can\'t start in Instabox boxes and running boxes can\'t be reached until you sign in again (Settings → Instabox).',
+    breaks: 'Sessions can\'t start in Instabox boxes and running boxes can\'t be reached until you sign in again (Settings → Instabox). A sign-in with an API key also serves box activity leases.',
   },
   {
     kind: 'instabox-secret',

@@ -28,6 +28,8 @@ export interface MachineDeps {
     capUsd: () => number;
   };
   nomac: NomacRunner;
+  /** Whether box activity leases have an Instabox REST credential; absent: not checked. */
+  leaseCredential?: () => boolean;
   /** NoMac's daily cap and credit used today; absent: the row shows credit only. */
   nomacSpend?: NomacSpendDeps;
   now: () => number;
@@ -174,6 +176,10 @@ export async function assembleMachines(deps: MachineDeps): Promise<MachineList> 
     }
   } else if (deps.cloud.enabled() || !cliMissing) {
     notes.push(`Instabox: ${why(boxesR.error)}`);
+  }
+
+  if (cloudOn && deps.leaseCredential && !deps.leaseCredential()) {
+    notes.push('Instabox: no API key for box activity leases, so idle boxes may pause under a working Session (set INSTABOX_API_KEY or sign the CLI in with an API key)');
   }
 
   let spend: MachineList['spend'];
