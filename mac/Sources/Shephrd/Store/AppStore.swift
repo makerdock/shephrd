@@ -504,7 +504,7 @@ final class AppStore {
             alignments[a.id] = a
             if voice?.alignmentId == nil, voice?.orchestratorId == a.orchestratorId { voice?.alignmentId = a.id }
         case .workspaceAgent(let a):
-            workspaceAgents[a.workspaceId] = a
+            if workspaceAgents[a.workspaceId] != a { workspaceAgents[a.workspaceId] = a }
             if a.status == .idle || a.status == .waiting { scheduleRequests(workspaceId: a.workspaceId) }
         case .attention(let wsId, let items, let snoozed, let cleared, let recovering):
             setAttention(items, for: wsId)
@@ -534,7 +534,7 @@ final class AppStore {
             // the event replaces that agent's capabilities whole.
             agentCapabilities[caps.paneId] = caps
         case .load(let l):
-            systemLoad = l
+            if systemLoad != l { systemLoad = l }
         case .supervisor(let agent, let state):
             // Its chat arrives as ordinary `messages` events for pane `agent:supervisor`.
             applySupervisor(agent: agent, state: state)
@@ -594,7 +594,8 @@ final class AppStore {
             let echoed = Set(messages.filter { $0.role == .user }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) })
             let gone = p.filter { echoed.contains($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }.map(\.id)
             p.removeAll { gone.contains($0.id) }
-            pending[paneId] = p
+            // Only when something went: assigning a dictionary property invalidates every chat reading `pending`.
+            if !gone.isEmpty { pending[paneId] = p }
             for id in gone {
                 if pendingFailed.contains(id) { pendingFailed.remove(id) }
                 pendingWire[id] = nil
