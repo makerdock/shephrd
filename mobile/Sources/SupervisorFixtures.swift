@@ -35,7 +35,7 @@ enum SupervisorFixtures {
         let cards = CardFixtures.items(shortText: true)
         return Seed(
             state: FleetState(herdrConnected: true, herdrVersion: nil, workspaces: workspaces, updatedAt: nil),
-            attention: ["wA": cards],
+            attention: ["wA": cards, Supervisor.id: [CardFixtures.supervisorDecision(now * 1000 - 3 * 60_000)]],
             standups: Dictionary(uniqueKeysWithValues: StandupFixtures.standups().map { ($0.workspaceId, $0) }),
             chat: chat(now: now),
             agent: WorkspaceAgentState(workspaceId: Supervisor.id, sessionId: nil, status: .idle, approval: nil, queued: 0, error: nil,

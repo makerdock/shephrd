@@ -1,5 +1,5 @@
 import express from 'express';
-import { SUPERVISOR_PANE_ID, type ChannelContent, type LanDevice, type ServerEvent, type SupervisorResponse } from '@shephrd/shared';
+import { SUPERVISOR_ID, SUPERVISOR_PANE_ID, type ChannelContent, type LanDevice, type ServerEvent, type SupervisorResponse } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { RateLimiter } from '../lan/pairing.ts';
 import { claimClientId, claimedAt, clientIdOf, releaseClientId } from '../http/client-ids.ts';
@@ -9,6 +9,7 @@ import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { withReply } from '../transcripts/reply.ts';
 import { MAX_UPLOAD_BYTES, UPLOADS_PER_MINUTE, UploadError, attachmentPaths, declaredWorkspaceType, storeUpload, WORKSPACE_UPLOAD_TYPES, withAttachments } from '../uploads/uploads.ts';
 import { listActions } from '../audit.ts';
+import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { SupervisorAgent } from './agent.ts';
 import type { SupervisorToolContext } from './tools.ts';
 import { parseSupervisorSettings, readSupervisorSettings, writeSupervisorSettings } from './store.ts';
@@ -93,6 +94,8 @@ export function supervisorRouter(fleet: Pick<Fleet, 'state' | 'emit'>, opts: { a
     claimClientId(SUPERVISOR_PANE_ID, clientId);
     try {
       agent.send(message);
+      // A quick reply (or a typed choice) answers one of its Needs-you cards: the card goes away (chat-ask.ts).
+      replyToDecision(fleet as Fleet, SUPERVISOR_ID, text, SUPERVISOR_PANE_ID);
       res.json({ ok: true, agent: { ...agent.state } });
     } catch (err) {
       releaseClientId(SUPERVISOR_PANE_ID, clientId);

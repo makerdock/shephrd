@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Agent, AgentStatus, AttentionCleared, AttentionFailureCode, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent } from '@shephrd/shared';
+import { SUPERVISOR_ID } from '@shephrd/shared';
 import { cloudLinkCard, screenIsStale } from '../cloud/link-card.ts';
 import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
@@ -1396,11 +1397,34 @@ export class Attention {
         console.error(`[attention] rebuild ${ws.id} failed:`, (err as Error).message);
       }
     }
+    try {
+      await this.rebuildSupervisor();
+    } catch (err) {
+      console.error('[attention] rebuild supervisor failed:', (err as Error).message);
+    }
     if (this.fleet.state.workspaces.length) await this.recovery.sweep(new Set(this.fleet.state.workspaces.map((w) => w.id)));
     // A pane no longer stuck (answered, moved on, closed): its prompt goes, so its id can't be answered any more.
     for (const p of this.stuckShown) if (!this.stuckNow.has(p)) stuckPrompts.forget(p);
     this.stuckShown = this.stuckNow;
     if (phasesChanged) this.fleet.publishStateSoon();
+  }
+
+  /**
+   * The Supervisor's cards (`ask_decision` / `answer_question` from supervisor/tools-cards.ts): the pseudo-workspace
+   * `supervisor`, which is in no `fleet.state.workspaces`. Only its chat cards (chat-ask.ts, panes `agent:supervisor`):
+   * no Sessions, repo, PRs, recovery or snoozing. A pick returns to the Supervisor as a chat message (supervisor/routes.ts).
+   */
+  private async rebuildSupervisor() {
+    const chat = await this.chatCards(SUPERVISOR_ID, []);
+    for (const item of chat) this.cardText.apply(item, { generate: false });
+    const order = { approval: 0, answer: 4 } as const;
+    const listed = chat
+      .filter((i) => !this.dismissed(i))
+      .sort((a, b) => (order[a.kind as keyof typeof order] ?? 5) - (order[b.kind as keyof typeof order] ?? 5) || b.at - a.at);
+    // Nothing to say about an empty feed that was always empty: no `attention` event for it on every server start.
+    if (!listed.length && !this.items.get(SUPERVISOR_ID)?.length) return;
+    this.items.set(SUPERVISOR_ID, listed);
+    this.publish(SUPERVISOR_ID, listed);
   }
 
   /** One Workspace's cards. Returns whether any of its Projects changed phase. */

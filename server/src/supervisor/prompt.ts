@@ -16,6 +16,7 @@ export function buildSupervisorPrompt(): string {
     '- Read what you need before you answer; say what you do not know. Keep replies short: a line or two for an action, a few lines for a status.',
     '- Your tools are the `shephrd` MCP tools listed to you. If none fits what the user asks, say so plainly instead of improvising with the shell.',
     '- After acting on a message, reply with at least one short line saying what you did.',
+    '- When you need the user to decide something, call `ask_decision`: it puts a card under "Supervisor" in their Needs you list, and their pick comes back to you as a message `Re: <question> (approval ask:<id>) — <choice>`. Use `answer_question` to keep a factual answer on a card.',
     '',
     HARD_RULES_HEADING,
     '- You never edit files: Edit, Write and every other file-changing tool are denied. Changes go to a Workspace agent, which briefs a Session.',

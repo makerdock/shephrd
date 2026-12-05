@@ -1930,6 +1930,12 @@ again: the link holds the address). macOS asks once whether node may accept inco
 
 Types in `packages/shared/src/supervisor.ts`; the routes (server core, #260) are below. All sit on the same localhost router as
 the Workspace agent's: loopback `Host`, `X-Shephrd: 1` on every write (no header → 403), own `Origin` only (`http/guard.ts`, unchanged).
+**Needs-you cards.** The Supervisor's `ask_decision` / `answer_question` (supervisor/tools-cards.ts) are cards in the
+pseudo-workspace `supervisor`: `GET /workspaces/supervisor/attention` (also on the LAN, the existing `:id` route) and SSE
+`attention` `{workspaceId: "supervisor", items}`. Its `snoozed`, `cleared` and `recovering` feeds do not exist (404). The user's
+pick is an ordinary `POST /supervisor/messages` of `Re: <question> (approval ask:<id>) — <choice>`; the server resolves the card
+as it delivers the message to the Supervisor. No new route, no new LAN entry.
+
 `GET /supervisor` → `SupervisorResponse`: `{agent, paneId: "agent:supervisor", content, state, settings}`, the Workspace
 agent's `GET /workspaces/:id/agent` shape (`content` pages the same way) plus `SupervisorState` (`turnsToday`,
 `dayStartedAt`, `unanswered` per workspace id, `lastTurnAt`) and `SupervisorSettings` (`mode`: `on` | `read-only` | `off`;

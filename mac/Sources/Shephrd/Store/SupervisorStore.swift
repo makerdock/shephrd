@@ -48,6 +48,23 @@ extension AppStore {
         supervisorState = state
     }
 
+    /// The Supervisor's open Needs-you cards (`ask_decision`, `answer_question`): the pseudo-workspace `Supervisor.id` in
+    /// `attention`, newest first. The SSE `attention` event keeps it current; `loadSupervisorCards` reads it on (re)connect.
+    var supervisorCards: [AttentionItem] { attentionItems(Supervisor.id).sorted { $0.at > $1.at } }
+
+    func loadSupervisorCards() async {
+        guard !demo else { return }
+        let generation = serverGeneration
+        do {
+            let items = try await api.attention(Supervisor.id)
+            guard generation == serverGeneration else { return }
+            setAttention(items, for: Supervisor.id)
+        } catch {
+            // An older server has no Supervisor feed (404), or it is offline: nothing to show.
+            if attention[Supervisor.id] == nil { attention[Supervisor.id] = [] }
+        }
+    }
+
     func showOverviewTab(_ tab: OverviewTab) {
         overviewTab = tab
         if tab == .supervisor { Task { await loadSupervisor() } } else { Task { await loadStandups() } }

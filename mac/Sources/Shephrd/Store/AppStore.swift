@@ -381,6 +381,8 @@ final class AppStore {
             Task { await loadIdeas() }
             // And the idea cards (#90): they come as `attention` events for the "ideas" scope, only on a change.
             Task { await loadIdeaCards() }
+            // The Supervisor's Needs-you cards: the `attention` event for `supervisor` only fires on a change.
+            Task { await loadSupervisorCards() }
             // The load guard (`LoadStore.swift`): its reading and system cards, and this Mac's thermal state.
             Task { await loadSystemLoad() }
             // Chats with a message still waiting for its echo: a `messages` event sent while the stream was down is gone.

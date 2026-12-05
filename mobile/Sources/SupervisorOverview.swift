@@ -28,7 +28,7 @@ struct SupervisorSegment: View {
     @State private var deckShown = true
 
     var body: some View {
-        let items = InboxView.groups(store, only: nil).flatMap(\.items) + store.ideaCards
+        let items = store.supervisorCards + InboxView.groups(store, only: nil).flatMap(\.items) + store.ideaCards
         VStack(alignment: .leading, spacing: 10) {
             statusLine
             deck(items)
