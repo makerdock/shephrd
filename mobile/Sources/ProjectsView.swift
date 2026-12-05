@@ -40,8 +40,9 @@ struct ProjectsHome: View {
             if list.isEmpty {
                 NavigationStack {
                     VStack(spacing: 12) {
-                        if let error = store.error {
-                            Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Palette.warning).font(.footnote)
+                        if store.error != nil {
+                            // Why (expired, revoked, certificate changed, unreachable) and the fix (ServerRepair.swift).
+                            ConnectionErrorView()
                         } else if store.state == nil {
                             ProgressView("Connecting to your Mac…")
                         } else {
@@ -124,6 +125,10 @@ struct ProjectsHome: View {
             inbox = nil
             overviewPath = [.ideas, .idea(f.ideaId)]
             withAnimation(.snappy) { selection = OverviewPage.id }
+        }
+        // The connection error's or the Servers menu's "Edit address" (ServerRepair.swift).
+        .sheet(isPresented: Binding(get: { store.editingAddress }, set: { store.editingAddress = $0 })) {
+            EditAddressSheet().presentationBackground(Theme.sheet).presentationDetents([.medium])
         }
         .sheet(item: $inbox) { scope in
             NavigationStack {
@@ -314,10 +319,7 @@ struct ProjectPage: View {
                 let needs = store.needsYou(workspaceId).count
                 if needs > 0 { NeedsYouStrip(count: needs, action: showInbox) }
                 ModeSwitch(mode: $mode, badge: todoBadge, artifactCount: store.artifacts[workspaceId]?.count ?? 0)
-                if let error = store.error {
-                    Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Theme.needs).font(.caption)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                if store.error != nil { ConnectionErrorView(compact: true) }
             }
             .padding(.horizontal, Theme.Space.margin).padding(.top, 2).padding(.bottom, 10)
             .background(Theme.bg)
@@ -447,7 +449,12 @@ struct ConnectionMenu: View {
             if let c = store.connection {
                 Section {
                     Text(c.url.host ?? "")
-                    Text("Paired until \(Date(timeIntervalSince1970: c.expiresAt / 1000).formatted(date: .abbreviated, time: .omitted))")
+                    // Within three days of the end (or past it) the warning replaces the date: re-pair before it runs out.
+                    if let expiry = PairExpiry.of(c.expiresAt) {
+                        Label(expiry.text, systemImage: "exclamationmark.triangle")
+                    } else {
+                        Text("Paired until \(Date(timeIntervalSince1970: c.expiresAt / 1000).formatted(date: .abbreviated, time: .omitted))")
+                    }
                 }
             }
             ServersSection()
@@ -470,8 +477,8 @@ struct ConnectionMenu: View {
     }
 }
 
-/// The menu's "Servers": every paired server (the active one ticked; tap another to switch to it), pair another, and
-/// unpair one. Unpairing forgets it on this phone only; revoking it on the server is the Mac's job.
+/// The menu's "Servers": every paired server (the active one ticked; tap another to switch to it), re-pair or edit the
+/// address of the active one (ServerRepair.swift), pair another, and unpair one. Unpairing forgets it on this phone only; revoking it on the server is the Mac's job.
 private struct ServersSection: View {
     @Environment(MobileStore.self) private var store
 
@@ -485,6 +492,10 @@ private struct ServersSection: View {
                 } label: {
                     if c.id == activeId { Label(c.displayName, systemImage: "checkmark") } else { Text(c.displayName) }
                 }
+            }
+            if let active = store.connection {
+                Button("Re-pair \(active.displayName)", systemImage: "arrow.triangle.2.circlepath") { store.startRepair() }
+                Button("Edit address", systemImage: "pencil") { store.editingAddress = true }
             }
             Button("Pair another server", systemImage: "plus") { store.addingServer = true }
             if list.count > 1 {

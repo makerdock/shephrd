@@ -1854,6 +1854,8 @@ and reports `tls: false`.
 | GET | `/api/workspaces/:id/logo` | The Workspace's logo PNG (the row icon in the phone's Workspace list) |
 | GET | `/api/artifacts?workspace=` | `Artifact[]` |
 | GET | `/api/artifacts/:id` and `/api/artifacts/:id/<file>` | An artifact's page and files, under its CSP. The file part is plain segments only: no `.`/`..`, no dotfile, no encoded `.`, `/` or `\` (else 404 before the API). |
+| GET | `/api/artifact-actions/:id` | An artifact's quick actions (`ArtifactActions`), as on localhost. Read-only. |
+| POST | `/api/artifact-actions/:id` `{index, version}` | Runs one of the artifact's own quick actions by index (the body carries no text, so the phone can only replay what the artifact offers). |
 | GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt, scope, push}` for the calling token |
 | POST | `/api/lan/push` `LanPushRequest` `{token?, environment?, muted?}` | LAN only, answered by the LAN app (never the API router), about the calling device only: its APNs device token (hex; `null` forgets it), which gateway it is for (`sandbox` / `production`), and its mute switch. Only the fields sent change. → `LanPush` `{registered, muted, configured}`; 400 on a malformed field. A token another pairing of the same phone had moves to this one. |
 | GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
@@ -1871,6 +1873,7 @@ and reports `tls: false`.
 | POST | `/api/attention/unsnooze` `{id}` | Bring a snoozed card back now, as on the Mac. |
 | GET | `/api/workspaces/:id/attention/snoozed` | The snoozed cards for the "Snoozed (n)" row. |
 | GET | `/api/workspaces/:id/attention/cleared` | The cards that cleared themselves, for the "Cleared (n)" row. Read-only. |
+| GET | `/api/workspaces/:id/attention/recovering` | The cards an agent is fixing, for the "Agents fixing (n)" row. Read-only. |
 | GET | `/api/media?path=` | A local image or video, under the same rule as on localhost (data dir, `/tmp/claude-*`, or an image under the worktree and screenshot roots). Read-only. |
 | GET | `/api/standups[?workspaceId=]` | The projects' standups (`Standup[]`, one per Workspace, the Overview page). Read-only; live through the SSE `standups` event. |
 | GET | `/api/slack-summary` | The Overview's Slack card (`SlackSummary`, see "Slack summary"). Read-only. |
@@ -1885,6 +1888,33 @@ and reports `tls: false`.
 | GET | `/api/composio/toolkits` | Composio's catalog, searched (`ComposioToolkitPage`). Read-only. |
 | POST | `/api/composio/connect` | A sign-in link for one app (`{redirectUrl}`), which the phone opens in Safari. It changes nothing until the user signs in on Composio's page. Disconnecting, the key and the switches stay on the Mac. |
 | GET | `/api/capabilities`, `/api/workspaces/:id/capabilities`, `/api/agents/:paneId/capabilities`, `/api/capabilities/skills-link` | Agent tools, read-only (see "Agent tools"): names only. Changing a policy and linking or unlinking skills need a `full`-scope token or the Mac. |
+| POST | `/api/calls` `CallStartRequest` | Starts a voice call with a Workspace's agent ("Voice calls" above). |
+| GET | `/api/calls/:id` | The call (`CallSession`, never its client secret). |
+| POST | `/api/calls/:id/tool` `CallToolRequest` | Runs one of the call's tools for the model, as above. |
+| POST | `/api/calls/:id/resume` `CallResumeRequest` | Resumes the same call after a dropped socket (a fresh client secret). |
+| POST | `/api/calls/:id/end` `CallEndRequest` | Ends the call and posts its summary. |
+| GET | `/api/ideas` | Every idea (`Idea[]`, see "Ideas"). |
+| POST | `/api/ideas` `NewIdeaRequest` | Starts an idea from a description. |
+| POST | `/api/ideas/uploads` | An image for a new idea's description: the same limits as a Workspace's uploads. |
+| GET | `/api/ideas/:id` | One idea. |
+| POST | `/api/ideas/notes` `NewIdeaNoteRequest` | Jots a note idea (no folder, no agent). |
+| PATCH | `/api/ideas/:id` | Edits a note idea, as on localhost. |
+| DELETE | `/api/ideas/:id` | Deletes a note idea (never a folder), as on localhost. |
+| POST | `/api/ideas/:id/start` | Starts a note idea's planning agent. |
+| GET | `/api/ideas/:id/files/<path>` | An image or Markdown file in the idea folder, under the same rules as on localhost. Read-only. |
+| POST | `/api/ideas/:id/agent` | Starts (or restarts) the idea's planning agent, as on localhost. |
+| GET | `/api/ideas/:id/chat` | The idea's planning-agent chat. |
+| POST | `/api/ideas/:id/messages` | A message to the idea's planning agent. |
+| GET | `/api/attention/ideas` | The open idea cards (`AttentionItem[]`). |
+| GET | `/api/system/load` | `SystemLoad` (the load guard's reading, the Overview's banner). Read-only. |
+| GET | `/api/attention/system` | The open `system` cards. Read-only. |
+| POST | `/api/ideas/:id/answer` `{item, choice, note?}` | An action on an idea checklist item (start, retry, rerun, …), as on localhost. |
+| POST | `/api/ideas/:id/pipeline` | Starts the idea checklist's next item. |
+| POST | `/api/ideas/:id/rename` | Renames an idea. |
+| POST | `/api/ideas/:id/suggest-name` | A suggested name for the idea; saves nothing. |
+| POST | `/api/ideas/:id/archive` | Archives an idea (or brings it back), as on localhost. |
+| GET | `/api/ideas/:id/graduate` | `GraduateIdeaPreview`: where the idea would move and why it can't yet. Read-only. |
+| POST | `/api/ideas/:id/graduate` | Graduates the idea into a Workspace, as on localhost. |
 
 The eight writes are a message to the Workspace agent, an image for a message (one new file under the data dir, nothing else), a message to a Session's Lead agent (approved by the user for the
 todo list's Session page; scoped to a Session or Project tab's Lead pane), opening a Workspace on a repo that already
