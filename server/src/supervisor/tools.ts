@@ -1,6 +1,7 @@
 import type { Fleet } from '../fleet.ts';
 import type { OrchestratorToolDef } from '../workspace-agent/orchestrator-tools.ts';
 import type { SupervisorMode } from '@shephrd/shared';
+import { readTools } from './tools-read.ts';
 
 /**
  * The Supervisor's tool registry: the one place its `def()` tools (workspace-agent/orchestrator-tools.ts) are listed,
@@ -21,7 +22,7 @@ export interface SupervisorToolContext {
 export type SupervisorToolBuilder = (ctx: SupervisorToolContext) => OrchestratorToolDef[];
 
 /** Append T4's and T5's builders here. */
-export const TOOL_BUILDERS: SupervisorToolBuilder[] = [];
+export const TOOL_BUILDERS: SupervisorToolBuilder[] = [readTools];
 
 export function supervisorTools(ctx: SupervisorToolContext): OrchestratorToolDef[] {
   return TOOL_BUILDERS.flatMap((build) => build(ctx));

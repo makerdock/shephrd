@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import express from 'express';
-import { SUPERVISOR_DEFAULT_SETTINGS, SUPERVISOR_PANE_ID, type ServerEvent, type SupervisorResponse, type Workspace } from '@shephrd/shared';
+import { SUPERVISOR_DEFAULT_SETTINGS, SUPERVISOR_ID, SUPERVISOR_PANE_ID, type ServerEvent, type SupervisorResponse, type Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { localOnly } from '../http/guard.ts';
 import { db } from '../store/db.ts';
@@ -160,7 +160,8 @@ describe('Supervisor server core', () => {
   });
 
   it('never writes workspace_agents, so it is not in /workspaces/known', () => {
-    const n = (db.prepare(`SELECT COUNT(*) AS n FROM workspace_agents`).get() as { n: number }).n;
+    // Only the Supervisor's own row matters: other test files share this data dir and may write Workspace rows.
+    const n = (db.prepare(`SELECT COUNT(*) AS n FROM workspace_agents WHERE workspace_id = ? OR root = ?`).get(SUPERVISOR_ID, supervisorCwd()) as { n: number }).n;
     assert.equal(n, 0);
     assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM supervisor_sessions`).get() as { n: number }).n, 1);
   });
@@ -184,10 +185,10 @@ describe('Supervisor server core', () => {
     assert.equal((await call(port, 'POST', '/api/supervisor/messages', { headers: WRITE, body: {} })).status, 400);
   });
 
-  it('approval and interrupt answer; an unknown approval is 409; the tools bridge lists an empty registry', async () => {
+  it('approval and interrupt answer; an unknown approval is 409; the tools bridge lists the registry', async () => {
     assert.equal((await call(port, 'POST', '/api/supervisor/interrupt', { headers: WRITE, body: {} })).status, 200);
     assert.equal((await call(port, 'POST', '/api/supervisor/approval', { headers: WRITE, body: { approvalId: 'nope', key: 'allow' } })).status, 409);
-    assert.deepEqual((await call(port, 'GET', '/api/supervisor/tools')).body, { tools: [] });
+    assert.deepEqual(((await call(port, 'GET', '/api/supervisor/tools')).body.tools as { name: string }[]).map((t) => t.name), ['list_workspaces', 'read_workspace', 'read_workspace_agent', 'standup', 'list_open_cards', 'list_known_workspaces', 'list_repos']);
     assert.equal((await call(port, 'POST', '/api/supervisor/tools/call', { headers: WRITE, body: { name: 'nope' } })).status, 404);
     assert.equal((await call(port, 'POST', '/api/supervisor/tools/call', { headers: WRITE, body: {} })).status, 400);
   });
@@ -251,10 +252,10 @@ describe('Supervisor hard rules and context', () => {
     assert.ok(!/\bw0 "/.test(ctx), 'the least active is left out');
   });
 
-  it('the tool registry starts empty and appends builders', () => {
-    assert.equal(supervisorTools({ fleet: {} as never, mode: () => 'on' }).length, 0);
+  it('the tool registry holds the builders and appends more', () => {
+    const before = supervisorTools({ fleet: {} as never, mode: () => 'on' }).length;
     TOOL_BUILDERS.push(() => [{ name: 'x', description: 'd', schema: {}, run: async () => ({ content: [] }) }]);
-    assert.equal(supervisorTools({ fleet: {} as never, mode: () => 'on' }).length, 1);
+    assert.equal(supervisorTools({ fleet: {} as never, mode: () => 'on' }).length, before + 1);
     TOOL_BUILDERS.pop();
   });
 
