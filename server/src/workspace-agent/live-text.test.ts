@@ -6,7 +6,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { LiveText, type LiveTextUpdate, type StreamEventLike } from './live-text.ts';
 import { TranscriptTracker } from '../transcripts/claude.ts';
-import { markStreamed, resetStreamedCache, streamMessageId, wasStreamed } from '../transcripts/streamed.ts';
+import { config } from '../config.ts';
+import { markStreamed, resetStreamedCache, streamMessageId, streamStart, wasStreamed } from '../transcripts/streamed.ts';
 
 // Regression: the Workspace agent's replies reached the apps (the iPhone app over the LAN listener, and the Mac) only
 // once Claude Code had written each finished text block to its JSONL, so a reply showed up all at once. The SDK backend
@@ -138,5 +139,63 @@ describe('a streamed reply and its transcript', () => {
     await tracker.refresh();
     const [id] = assistantText(tracker).keys();
     assert.match(id!, /^[0-9a-f-]{36}$/);
+  });
+});
+
+// Regression: the finished copy of a streamed reply took its JSONL line's timestamp (when the text block ended), not the
+// time it started streaming, which both apps had sorted it by. A message you sent while it streamed (a `queued_command`
+// attachment, stamped when you sent it) then sat above it once it was finalized: the reply jumped down the chat.
+describe('a streamed reply keeps its place in the chat', () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 11, 5, 4, 24, s)).toISOString();
+  const line = (o: Record<string, unknown>) => `${JSON.stringify({ uuid: randomUUID(), ...o })}\n`;
+  // As both apps show a chat: sorted by `ts`. (The file's first prompt, `transcriptFile`, is today's: left out.)
+  const order = (t: TranscriptTracker) => [...t.messages].filter((m) => m.text !== 'tell me about sheep').sort((a, b) => a.ts - b.ts).map((m) => m.text);
+
+  function chat(streamedAt: number | null) {
+    const { sessionId, file } = transcriptFile();
+    const msgId = `msg_${randomUUID()}`;
+    if (streamedAt !== null) markStreamed(sessionId, msgId, 0, Date.parse(at(streamedAt)));
+    fs.appendFileSync(
+      file,
+      line({ type: 'user', timestamp: at(28), message: { content: 'I need a settings page on the iPhone' } }) +
+        // Sent at :31 while the reply was streaming (from :30); Claude Code logs it after the reply's block ends (:40).
+        line({ type: 'attachment', timestamp: at(41), attachment: { type: 'queued_command', prompt: '??', commandMode: 'prompt', timestamp: at(31) } }) +
+        line({ type: 'assistant', timestamp: at(40), message: { id: msgId, role: 'assistant', content: [{ type: 'text', text: 'Started a Session for it.' }] } }),
+    );
+    return { sessionId, file, msgId };
+  }
+
+  it('the finished message takes the time it started streaming, not when its block ended', async () => {
+    const { sessionId, file, msgId } = chat(30);
+    const tracker = new TranscriptTracker(sessionId, file);
+    await tracker.refresh();
+    const reply = tracker.messages.find((m) => m.role === 'assistant')!;
+    assert.equal(reply.id, streamMessageId(msgId, 0));
+    assert.equal(reply.ts, Date.parse(at(30)));
+    // You, the reply, then your message sent while it streamed.
+    assert.deepEqual(order(tracker), ['I need a settings page on the iPhone', 'Started a Session for it.', '??']);
+  });
+
+  it('keeps that time after a restart', async () => {
+    const { sessionId, file } = chat(30);
+    resetStreamedCache();
+    const tracker = new TranscriptTracker(sessionId, file);
+    await tracker.refresh();
+    assert.equal(tracker.messages.find((m) => m.role === 'assistant')!.ts, Date.parse(at(30)));
+  });
+
+  it('a reply that was not streamed keeps its line time', async () => {
+    const { sessionId, file } = chat(null);
+    const tracker = new TranscriptTracker(sessionId, file);
+    await tracker.refresh();
+    assert.equal(tracker.messages.find((m) => m.role === 'assistant')!.ts, Date.parse(at(40)));
+  });
+
+  it('reads the record from before start times (ids only) as streamed, with no start', () => {
+    const sessionId = randomUUID();
+    fs.writeFileSync(path.join(config.dataDir, 'streamed-messages.json'), JSON.stringify({ [sessionId]: ['msg_old'] }));
+    resetStreamedCache();
+    assert.equal(wasStreamed(sessionId, 'msg_old'), true);
+    assert.equal(streamStart(sessionId, 'msg_old', 0), undefined);
   });
 });

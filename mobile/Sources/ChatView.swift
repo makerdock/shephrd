@@ -143,8 +143,16 @@ struct ChatView: View {
                                 .id(m.id)
                         }
                     }
-                    ForEach(Array(pending.enumerated()), id: \.offset) { _, text in
-                        UserBubble(text: text, pending: true, replyTo: store.sendingQuotes[key]?[text])
+                    // Yours not back in the chat yet; one that never came back says so, with Retry and Dismiss.
+                    ForEach(pending) { p in
+                        VStack(alignment: .trailing, spacing: 6) {
+                            UserBubble(text: p.shown, pending: true, replyTo: p.replyTo)
+                            if p.failed {
+                                PendingFailedRow(retry: { Task { await store.retry(p.id, in: chat) } },
+                                                 dismiss: { store.dismissPending(p.id, in: chat) })
+                            }
+                        }
+                        .id(p.id)
                     }
                     // A Session's AskUserQuestion or permission prompt, held by the plugin's hook: answer it here.
                     if let prompt = heldPrompt {

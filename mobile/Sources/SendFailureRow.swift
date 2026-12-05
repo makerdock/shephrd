@@ -32,3 +32,29 @@ struct SendFailureRow: View {
         .accessibilityElement(children: .contain)
     }
 }
+
+/// Under a sent message that never came back in the chat (`PendingSend.failed`, after `MobileStore.confirmTimeout`):
+/// Retry sends it again under the same id (the Mac doesn't take it twice), Dismiss drops the bubble.
+struct PendingFailedRow: View {
+    let retry: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Spacer(minLength: 0)
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundStyle(Theme.destructive)
+                .accessibilityHidden(true)
+            Text("Not delivered")
+                .font(.footnote)
+                .foregroundStyle(Theme.text2)
+            Button("Retry", action: retry)
+                .font(.footnote.weight(.semibold))
+                .tint(Theme.accent)
+            Button("Dismiss", action: dismiss)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.text3)
+        }
+        .accessibilityElement(children: .contain)
+    }
+}

@@ -9,6 +9,7 @@ import { closedContent } from '../workspace-agent/archive.ts';
 import { markActed } from '../workspace-agent/phase.ts';
 import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
+import { claimClientId, clientIdOf, releaseClientId } from './client-ids.ts';
 
 /**
  * A Session's own chat, for the todo list's "open the Session" on the Mac and the iPhone: read its Lead agent's
@@ -75,10 +76,15 @@ export function sessionChatRouter(fleet: Fleet) {
     } catch (err) {
       return void res.status(err instanceof UploadError ? err.status : 400).json({ error: (err as Error).message });
     }
+    // Retry of a message that did go through: answer as sent, don't send it twice (client-ids.ts).
+    const clientId = clientIdOf(req.body);
+    const scope = `session:${o.id}`;
+    if (!claimClientId(scope, clientId)) return void res.json({ ok: true, duplicate: true });
     try {
       await messageLead(fleet, o, withAttachments(text, images));
       res.json({ ok: true });
     } catch (err) {
+      releaseClientId(scope, clientId);
       fail(res, err);
     }
   });
