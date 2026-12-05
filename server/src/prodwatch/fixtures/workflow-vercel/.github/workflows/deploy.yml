@@ -1,0 +1,5 @@
+jobs:
+  d:
+    steps:
+      - run: npx vercel deploy --prod
+
