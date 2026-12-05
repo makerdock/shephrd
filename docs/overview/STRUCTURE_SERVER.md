@@ -520,6 +520,35 @@ here runs a harness CLI or starts an MCP server.
 
 Codex and Devin findings (which skills roots each reads, `-c mcp_servers.<n>.enabled=false`, Devin has no per-launch MCP file): `docs/plans/agent-tools-spikes.md`.
 
+## Skills (skills/)
+
+Third-party skills are code that runs with bypassed permissions, so the registry is a quarantine: import fetches and stores, only a review of the
+exact hash enables, nothing updates by itself, and no agent can reach any of it (never under `/api/mcp`). Routes: docs/API.md "Skills".
+
+```
+POST /skills/import ──resolveRef──▶ 40-hex SHA ──git fetch --depth 1 <sha>──▶ tree limits ──▶ extract ──▶ computedHash
+   ──▶ store/<hash>/ (immutable) + skills.json entry `pending-review`          (nothing linked)
+POST /skills/:id/enable {reviewedHash} ──409 unless == hash──▶ syncSkills: verify store == reviewedHash ──▶ symlinks
+   ~/.claude/skills/<name> and ~/.agents/skills/<name> ──▶ links.json (ownership) · audit line · SSE `skills`
+```
+
+| File | Purpose |
+|---|---|
+| `skills/paths.ts` | `skillsPaths(home, dataDir)`: store, `skills.json`, `links.json`, `skills-audit.jsonl`, tar cache, the user-level target folders. Injectable for tests. |
+| `skills/hash.ts` | `computedHash`, the skills CLI's algorithm (test vector from the CLI itself). `listFiles` never follows links. |
+| `skills/fetch.ts` | `resolveRef`, `fetchSkill`: github.com https only (a `file://` base in tests), only the pinned commit, limits (200 files, 2 MB, no symlinks, no `..`) checked on the tree listing and again after extraction. Repo/path/SHA/name regexes mirror `cloud/prework.ts`. |
+| `skills/store.ts` | Content store `<dataDir>/skills/store/<hash>/`: `putStore`, `verifyStore` (re-hash), `gcStore` (unreferenced folders). |
+| `skills/registry.ts` | `skills.json` (0600, atomic); invalid entries dropped. |
+| `skills/audit.ts` | `skills-audit.jsonl` (0600): `at, by, id, action, hash`, never contents. |
+| `skills/flags.ts` | Static scan for the reviewer (non-markdown, executable, script, shebang, allowed-tools, inline-command, large). Never executes. |
+| `skills/materialize.ts` | `syncSkills`: link enabled skills, unlink the rest, disable one whose store no longer matches `reviewedHash`. Ownership manifest as in `capabilities/skills-link.ts`: a foreign name is skipped, reported as `collision`, never overwritten or removed. `SHEPHRD_SKILLS_COPY=1` is the one switch for copies instead of symlinks. |
+| `skills/service.ts` | `SkillsService`: import, review (`toRef` diff), enable, disable, update, remove; serialized; each change audited, synced and sent as a `skills` event. |
+| `skills/routes.ts` | `skillsRouter` (the aggregator T3, T4, T6 add one line to). Write routes need `X-Shephrd`; a device may only disable/remove, and only with `full` scope (handler-side, not just the LAN allowlist). |
+| `skills/cloud-spec.ts` | `enabledCloudSkills()` for T5: enabled, `cloud`, not `DENIED_SKILLS`, store verified; a pin for repo skills, else a tarball. |
+| `skills/fixture.test-util.ts` | Test helper: temp HOME and a local bare-repo "GitHub". |
+
+Machine move (`machine-move/`) carries Workspace records and git, not data-dir files, so the skills store does not travel; a new machine re-imports (and re-reviews) its skills.
+
 ## Calls (calls/)
 
 Live voice calls with a Workspace's agent (OpenAI Realtime), started from its standup card. Routes and rules: docs/API.md

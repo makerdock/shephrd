@@ -20,6 +20,7 @@ import { instaboxRouter } from '../cloud/routes.ts';
 import { setupRouter } from '../setup/routes.ts';
 import { updateRouter } from '../update/routes.ts';
 import { capabilitiesRouter, forwardCapabilities } from '../capabilities/routes.ts';
+import { skillsRouter } from '../skills/routes.ts';
 import { slackSummaryRouter } from '../slack/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
 import { RootError, openWorkspaceRequest } from '../workspaces/open.ts';
@@ -447,6 +448,8 @@ export function apiRouter(fleet: Fleet) {
   r.use(capabilitiesRouter(fleet));
   // An agent's capabilities changed (status.ts): out over SSE as a `capabilities` event, like every ServerEvent.
   forwardCapabilities(emit);
+  // Skills: the registry (import → review → enable), the content store, the harness folders (skills/). Never under `/mcp`.
+  r.use(skillsRouter(fleet, { emit }));
   r.use(slackSummaryRouter(fleet));
   // The load guard (system/): `GET /system/load`, Pause all / Resume all, the app's thermal relay, the `system` cards.
   // Before the Workspace agent router: it takes `POST /attention/dismiss` for `system:` ids and passes the rest on.
