@@ -12,7 +12,9 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'harness-test-'));
 
 test('unattendedArgs: the verified non-interactive launch mode per harness', () => {
   assert.deepEqual(unattendedArgs('devin'), ['--respect-workspace-trust', 'false', '--permission-mode', 'dangerous']);
-  assert.deepEqual(unattendedArgs('claude'), ['--permission-mode', 'bypassPermissions']);
+  assert.deepEqual(unattendedArgs('claude', 501), ['--permission-mode', 'bypassPermissions']);
+  // Claude Code refuses its bypass as root and exits, so every spawn timed out: root gets `auto`, which runs.
+  assert.deepEqual(unattendedArgs('claude', 0), ['--permission-mode', 'auto']);
   assert.deepEqual(unattendedArgs('codex'), ['--dangerously-bypass-approvals-and-sandbox']);
   // OpenCode and anything unknown: no lever — the liveness check is their backstop.
   assert.deepEqual(unattendedArgs('opencode'), []);

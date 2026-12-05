@@ -29,7 +29,7 @@ import { artifactMedia, mergeMedia, prBodyMedia, type PrMedia } from '../media/m
 import { cardPrMedia, persistCardMedia } from '../media/chat-media.ts';
 import { cacheGithubImages, githubCardImage, githubMediaEvents } from '../media/github-media.ts';
 import { artifactDir, getArtifact } from '../artifacts/store.ts';
-import { headlessEnv, prInScope, prRepo, reposResolved, workspaceRepos } from './scope.ts';
+import { headlessEnv, spawnHeadless, prInScope, prRepo, reposResolved, workspaceRepos } from './scope.ts';
 import { CardText, HEADLINE_MAX } from './card-text.ts';
 import { allMerged, clearedEntry, clearedFor, clearsOnMerge, endedRequest, saveCleared } from './cleared.ts';
 import { cardSink } from './chat-ask.ts';
@@ -140,7 +140,7 @@ function situation(kind: keyof typeof ASK, key: string, context: string, onReady
         prompt:
           `Write the situation for a "Needs you" card about a coding agent, read by a busy person deciding what to do. One or two short sentences in plain words, ${HEADLINE_MAX} characters at most in all, like texting a smart friend: ${ASK[kind]} Name a PR by its number; no commit hashes, branch names, file paths, IDs or tool names unless the user needs them to decide. Use only what the context says. No preamble, no markdown, no lists.\n\n` +
           context,
-        options: { model: 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [], env: headlessEnv() },
+        options: { model: 'haiku', maxTurns: 1, tools: [], persistSession: false, settingSources: [], env: headlessEnv(), spawnClaudeCodeProcess: spawnHeadless },
       });
       for await (const m of q) {
         if (m.type === 'result' && m.subtype === 'success') out = m.result.trim();

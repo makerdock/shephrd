@@ -40,18 +40,22 @@ export function launchArgs(kind: string, workspaceId?: string, opts: SessionLaun
  * - Devin: `--respect-workspace-trust false` skips its workspace-trust check and `--permission-mode dangerous` runs
  *   its bypass mode, so mid-run allow/deny prompts (`Allow Exec(…)`) don't stall it either.
  * - Claude Code: `--permission-mode bypassPermissions` (its documented bypass; deny rules from `launchArgs`'s
- *   `--settings` file still hold in it). Folder trust is not a CLI flag — `--trust-workspace` exists only on the
+ *   `--settings` file still hold in it). As root it is `auto` instead: Claude Code refuses the bypass under root
+ *   ("--dangerously-skip-permissions cannot be used with root/sudo privileges") and exits at once, so the pane went
+ *   back to its shell and every spawn timed out ("claude didn't become ready in 60 s"). `auto` is stricter than the
+ *   bypass (a classifier reviews each action) and still runs unattended; a server should run as a normal user
+ *   (deploy/vps/install.sh's `shephrd`), this only keeps one started as root (a dev box) working. Folder trust is not a CLI flag — `--trust-workspace` exists only on the
  *   `ultrareview` subcommand — so `trustWorktreeFolder` seeds its persisted trust record instead.
  * - Codex: `--dangerously-bypass-approvals-and-sandbox` (documented; `-a never -s danger-full-access` spelled out).
  * - OpenCode: nothing — permissions come from its `permission` config, not launch flags, and it has no folder-trust
  *   prompt. It relies on the liveness alert.
  */
-export function unattendedArgs(kind: string): string[] {
+export function unattendedArgs(kind: string, uid: number | undefined = process.getuid?.()): string[] {
   switch (kind) {
     case 'devin':
       return ['--respect-workspace-trust', 'false', '--permission-mode', 'dangerous'];
     case 'claude':
-      return ['--permission-mode', 'bypassPermissions'];
+      return ['--permission-mode', uid === 0 ? 'auto' : 'bypassPermissions'];
     case 'codex':
       return ['--dangerously-bypass-approvals-and-sandbox'];
     default:
