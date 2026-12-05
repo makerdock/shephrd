@@ -118,7 +118,8 @@ struct WorkspaceQuery: EntityStringQuery {
 /// opens on its pair screen.
 struct CallWorkspaceIntent: AppIntent {
     static let title: LocalizedStringResource = "Call a Workspace agent"
-    static let description = IntentDescription("Starts a voice call with a Workspace's agent on your Mac.")
+    // No "Mac" in this string: App Store Connect refuses an App Intent description that contains it (error 90626).
+    static let description = IntentDescription("Starts a voice call with a Workspace's agent on your computer.")
     static let openAppWhenRun = true
 
     @Parameter(title: "Workspace")
