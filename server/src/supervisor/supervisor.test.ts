@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import express from 'express';
-import { SUPERVISOR_DEFAULT_SETTINGS, SUPERVISOR_PANE_ID, type ServerEvent, type SupervisorResponse, type Workspace } from '@shephrd/shared';
+import { SUPERVISOR_DEFAULT_SETTINGS, SUPERVISOR_ID, SUPERVISOR_PANE_ID, type ServerEvent, type SupervisorResponse, type Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { localOnly } from '../http/guard.ts';
 import { db } from '../store/db.ts';
@@ -160,7 +160,8 @@ describe('Supervisor server core', () => {
   });
 
   it('never writes workspace_agents, so it is not in /workspaces/known', () => {
-    const n = (db.prepare(`SELECT COUNT(*) AS n FROM workspace_agents`).get() as { n: number }).n;
+    // Only the Supervisor's own row matters: other test files share this data dir and may write Workspace rows.
+    const n = (db.prepare(`SELECT COUNT(*) AS n FROM workspace_agents WHERE workspace_id = ? OR root = ?`).get(SUPERVISOR_ID, supervisorCwd()) as { n: number }).n;
     assert.equal(n, 0);
     assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM supervisor_sessions`).get() as { n: number }).n, 1);
   });
