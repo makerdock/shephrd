@@ -1,0 +1,40 @@
+{"MESSAGE": "[fleet] refresh ok", "PRIORITY": "6", "__CURSOR": "s=abc;i=1", "__REALTIME_TIMESTAMP": "1790000001000000"}
+{"MESSAGE": "[herdr] connected", "PRIORITY": "6", "__CURSOR": "s=abc;i=2", "__REALTIME_TIMESTAMP": "1790000002000000"}
+{"MESSAGE": "Error: upstream request 4000 failed for ws-9f3a0x OPENAI_API_KEY=sk-test-123 Authorization: Bearer abcDEF123456tokenvalue", "PRIORITY": "3", "__CURSOR": "s=abc;i=3", "__REALTIME_TIMESTAMP": "1790000003000000"}
+{"MESSAGE": "    at fetchUpstream (/srv/shephrd/server/src/x/client.ts:40:7)", "PRIORITY": "3", "__CURSOR": "s=abc;i=4", "__REALTIME_TIMESTAMP": "1790000004000000"}
+{"MESSAGE": "    at async run (/srv/shephrd/server/src/y.ts:9:1)", "PRIORITY": "3", "__CURSOR": "s=abc;i=5", "__REALTIME_TIMESTAMP": "1790000005000000"}
+{"MESSAGE": "Error: upstream request 4011 failed for ws-9f3a1x OPENAI_API_KEY=sk-test-123 Authorization: Bearer abcDEF123456tokenvalue", "PRIORITY": "3", "__CURSOR": "s=abc;i=6", "__REALTIME_TIMESTAMP": "1790000006000000"}
+{"MESSAGE": "    at fetchUpstream (/srv/shephrd/server/src/x/client.ts:41:8)", "PRIORITY": "3", "__CURSOR": "s=abc;i=7", "__REALTIME_TIMESTAMP": "1790000007000000"}
+{"MESSAGE": "    at async run (/srv/shephrd/server/src/y.ts:9:1)", "PRIORITY": "3", "__CURSOR": "s=abc;i=8", "__REALTIME_TIMESTAMP": "1790000008000000"}
+{"MESSAGE": "Error: upstream request 4022 failed for ws-9f3a2x OPENAI_API_KEY=sk-test-123 Authorization: Bearer abcDEF123456tokenvalue", "PRIORITY": "3", "__CURSOR": "s=abc;i=9", "__REALTIME_TIMESTAMP": "1790000009000000"}
+{"MESSAGE": "    at fetchUpstream (/srv/shephrd/server/src/x/client.ts:42:9)", "PRIORITY": "3", "__CURSOR": "s=abc;i=10", "__REALTIME_TIMESTAMP": "1790000010000000"}
+{"MESSAGE": "    at async run (/srv/shephrd/server/src/y.ts:9:1)", "PRIORITY": "3", "__CURSOR": "s=abc;i=11", "__REALTIME_TIMESTAMP": "1790000011000000"}
+{"MESSAGE": "Error: upstream request 4033 failed for ws-9f3a3x OPENAI_API_KEY=sk-test-123 Authorization: Bearer abcDEF123456tokenvalue", "PRIORITY": "3", "__CURSOR": "s=abc;i=12", "__REALTIME_TIMESTAMP": "1790000012000000"}
+{"MESSAGE": "    at fetchUpstream (/srv/shephrd/server/src/x/client.ts:43:10)", "PRIORITY": "3", "__CURSOR": "s=abc;i=13", "__REALTIME_TIMESTAMP": "1790000013000000"}
+{"MESSAGE": "    at async run (/srv/shephrd/server/src/y.ts:9:1)", "PRIORITY": "3", "__CURSOR": "s=abc;i=14", "__REALTIME_TIMESTAMP": "1790000014000000"}
+{"MESSAGE": "Error: upstream request 4044 failed for ws-9f3a4x OPENAI_API_KEY=sk-test-123 Authorization: Bearer abcDEF123456tokenvalue", "PRIORITY": "3", "__CURSOR": "s=abc;i=15", "__REALTIME_TIMESTAMP": "1790000015000000"}
+{"MESSAGE": "    at fetchUpstream (/srv/shephrd/server/src/x/client.ts:44:11)", "PRIORITY": "3", "__CURSOR": "s=abc;i=16", "__REALTIME_TIMESTAMP": "1790000016000000"}
+{"MESSAGE": "    at async run (/srv/shephrd/server/src/y.ts:9:1)", "PRIORITY": "3", "__CURSOR": "s=abc;i=17", "__REALTIME_TIMESTAMP": "1790000017000000"}
+{"MESSAGE": "Error: upstream request 4055 failed for ws-9f3a5x OPENAI_API_KEY=sk-test-123 Authorization: Bearer abcDEF123456tokenvalue", "PRIORITY": "3", "__CURSOR": "s=abc;i=18", "__REALTIME_TIMESTAMP": "1790000018000000"}
+{"MESSAGE": "    at fetchUpstream (/srv/shephrd/server/src/x/client.ts:45:12)", "PRIORITY": "3", "__CURSOR": "s=abc;i=19", "__REALTIME_TIMESTAMP": "1790000019000000"}
+{"MESSAGE": "    at async run (/srv/shephrd/server/src/y.ts:9:1)", "PRIORITY": "3", "__CURSOR": "s=abc;i=20", "__REALTIME_TIMESTAMP": "1790000020000000"}
+{"MESSAGE": "Error: upstream request 4066 failed for ws-9f3a6x OPENAI_API_KEY=sk-test-123 Authorization: Bearer abcDEF123456tokenvalue", "PRIORITY": "3", "__CURSOR": "s=abc;i=21", "__REALTIME_TIMESTAMP": "1790000021000000"}
+{"MESSAGE": "    at fetchUpstream (/srv/shephrd/server/src/x/client.ts:46:13)", "PRIORITY": "3", "__CURSOR": "s=abc;i=22", "__REALTIME_TIMESTAMP": "1790000022000000"}
+{"MESSAGE": "    at async run (/srv/shephrd/server/src/y.ts:9:1)", "PRIORITY": "3", "__CURSOR": "s=abc;i=23", "__REALTIME_TIMESTAMP": "1790000023000000"}
+{"MESSAGE": "Error: upstream request 4077 failed for ws-9f3a7x OPENAI_API_KEY=sk-test-123 Authorization: Bearer abcDEF123456tokenvalue", "PRIORITY": "3", "__CURSOR": "s=abc;i=24", "__REALTIME_TIMESTAMP": "1790000024000000"}
+{"MESSAGE": "    at fetchUpstream (/srv/shephrd/server/src/x/client.ts:47:14)", "PRIORITY": "3", "__CURSOR": "s=abc;i=25", "__REALTIME_TIMESTAMP": "1790000025000000"}
+{"MESSAGE": "    at async run (/srv/shephrd/server/src/y.ts:9:1)", "PRIORITY": "3", "__CURSOR": "s=abc;i=26", "__REALTIME_TIMESTAMP": "1790000026000000"}
+{"MESSAGE": "Error: upstream request 4088 failed for ws-9f3a8x OPENAI_API_KEY=sk-test-123 Authorization: Bearer abcDEF123456tokenvalue", "PRIORITY": "3", "__CURSOR": "s=abc;i=27", "__REALTIME_TIMESTAMP": "1790000027000000"}
+{"MESSAGE": "    at fetchUpstream (/srv/shephrd/server/src/x/client.ts:48:15)", "PRIORITY": "3", "__CURSOR": "s=abc;i=28", "__REALTIME_TIMESTAMP": "1790000028000000"}
+{"MESSAGE": "    at async run (/srv/shephrd/server/src/y.ts:9:1)", "PRIORITY": "3", "__CURSOR": "s=abc;i=29", "__REALTIME_TIMESTAMP": "1790000029000000"}
+{"MESSAGE": "Error: upstream request 4099 failed for ws-9f3a9x OPENAI_API_KEY=sk-test-123 Authorization: Bearer abcDEF123456tokenvalue", "PRIORITY": "3", "__CURSOR": "s=abc;i=30", "__REALTIME_TIMESTAMP": "1790000030000000"}
+{"MESSAGE": "    at fetchUpstream (/srv/shephrd/server/src/x/client.ts:49:16)", "PRIORITY": "3", "__CURSOR": "s=abc;i=31", "__REALTIME_TIMESTAMP": "1790000031000000"}
+{"MESSAGE": "    at async run (/srv/shephrd/server/src/y.ts:9:1)", "PRIORITY": "3", "__CURSOR": "s=abc;i=32", "__REALTIME_TIMESTAMP": "1790000032000000"}
+{"MESSAGE": "Error: upstream request 41010 failed for ws-9f3a10x OPENAI_API_KEY=sk-test-123 Authorization: Bearer abcDEF123456tokenvalue", "PRIORITY": "3", "__CURSOR": "s=abc;i=33", "__REALTIME_TIMESTAMP": "1790000033000000"}
+{"MESSAGE": "    at fetchUpstream (/srv/shephrd/server/src/x/client.ts:50:17)", "PRIORITY": "3", "__CURSOR": "s=abc;i=34", "__REALTIME_TIMESTAMP": "1790000034000000"}
+{"MESSAGE": "    at async run (/srv/shephrd/server/src/y.ts:9:1)", "PRIORITY": "3", "__CURSOR": "s=abc;i=35", "__REALTIME_TIMESTAMP": "1790000035000000"}
+{"MESSAGE": "Error: upstream request 41111 failed for ws-9f3a11x OPENAI_API_KEY=sk-test-123 Authorization: Bearer abcDEF123456tokenvalue", "PRIORITY": "3", "__CURSOR": "s=abc;i=36", "__REALTIME_TIMESTAMP": "1790000036000000"}
+{"MESSAGE": "    at fetchUpstream (/srv/shephrd/server/src/x/client.ts:51:18)", "PRIORITY": "3", "__CURSOR": "s=abc;i=37", "__REALTIME_TIMESTAMP": "1790000037000000"}
+{"MESSAGE": "    at async run (/srv/shephrd/server/src/y.ts:9:1)", "PRIORITY": "3", "__CURSOR": "s=abc;i=38", "__REALTIME_TIMESTAMP": "1790000038000000"}
+{"MESSAGE": "Uncaught exception: TypeError: cannot read properties of undefined (reading 'id')\n    at Fleet.refresh (/srv/shephrd/server/src/fleet.ts:210:9)", "PRIORITY": "3", "__CURSOR": "s=abc;i=39", "__REALTIME_TIMESTAMP": "1790000039000000"}
+{"MESSAGE": "[fleet] refresh ok", "PRIORITY": "6", "__CURSOR": "s=abc;i=40", "__REALTIME_TIMESTAMP": "1790000040000000"}
