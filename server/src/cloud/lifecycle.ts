@@ -14,6 +14,7 @@ import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from '
 import { type BoxPlan, readInstaboxPrefs } from './prefs.ts';
 import { type PreworkInput, describeUnpushed, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
 import type { Box, BoxProvider } from './provider.ts';
+import { syncNomacSecret } from './nomac.ts';
 import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.ts';
 
 /** The label every Shephrd box carries, so caps and the reaper find them in the provider's own list. */
@@ -77,13 +78,16 @@ export class CloudBoxes {
   private readonly caps: () => CloudCaps;
   private readonly settings: () => CloudSettings;
   private readonly secrets: () => CloudSecretNames;
+  private readonly nomac: (name: string) => Promise<string | null>;
   private readonly gate = new CapGate();
 
-  constructor(provider: BoxProvider, opts: { caps?: () => CloudCaps; settings?: () => CloudSettings; secrets?: () => CloudSecretNames } = {}) {
+  constructor(provider: BoxProvider, opts: { caps?: () => CloudCaps; settings?: () => CloudSettings; secrets?: () => CloudSecretNames; nomac?: (name: string) => Promise<string | null> } = {}) {
     this.provider = provider;
     this.caps = opts.caps ?? (() => readCaps(process.env, readInstaboxPrefs()));
     this.settings = opts.settings ?? (() => readSettings(process.env, readInstaboxPrefs().plan));
     this.secrets = opts.secrets ?? (() => secretNames());
+    // Default: save NoMac's key as an Instabox Secret when this machine has one. Tests pass their own (or `async () => null`).
+    this.nomac = opts.nomac ?? ((name) => syncNomacSecret(provider, name));
   }
 
   /** Shephrd's boxes that exist now (any state). */
@@ -99,11 +103,13 @@ export class CloudBoxes {
 
   async start(input: StartInput): Promise<Started> {
     // The check and the create share one slot, so concurrent spawns can't overshoot the cap.
-    const { box, warning } = await this.gate.run(async () => {
+    const { box, warning, hasNomac } = await this.gate.run(async () => {
       const decision = await this.check();
       if (!decision.ok) throw new CloudError(429, decision.reason);
       const s = this.settings();
       const names = this.secrets();
+      // NoMac's key (from Settings / `nomac login`) goes to every box as a Secret, so `nomac` works there with no login.
+      const nomac = await this.nomac(names.nomac);
       const env = plainEnv({
         SHEPHRD_CLOUD: '1',
         SHEPHRD_SESSION: input.sessionId,
@@ -119,7 +125,7 @@ export class CloudBoxes {
         vcpus: s.vcpus,
         memMib: s.memMib,
         env,
-        secrets: [names.claude, names.github],
+        secrets: [names.claude, names.github, ...(nomac ? [nomac] : [])],
         meta: {
           [APP_META]: '1',
           [SESSION_META]: input.sessionId,
@@ -129,10 +135,10 @@ export class CloudBoxes {
         autoSuspendMin: s.autoSuspendMin,
         deleteAfterHours: s.deleteAfterHours,
       });
-      return { box: created, warning: decision.warning };
+      return { box: created, warning: decision.warning, hasNomac: !!nomac };
     });
     try {
-      const out = await this.provider.exec(box.id, preworkScript(input), { timeoutMs: 10 * 60_000 });
+      const out = await this.provider.exec(box.id, preworkScript({ ...input, nomac: hasNomac }), { timeoutMs: 10 * 60_000 });
       if (out.code !== 0 || !out.stdout.includes('SHEPHRD_PREWORK_OK')) {
         throw new CloudError(502, `Setting up the box failed (exit ${out.code}): ${(out.stderr || out.stdout).trim().split('\n').slice(-6).join(' | ')}`);
       }

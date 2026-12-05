@@ -46,6 +46,14 @@ nomac screenshot --simulator -o shot.jpg       # or plain `nomac screenshot` for
 
 `nomac record --simulator` / `nomac record stop` captures a video. `nomac desktop` opens the Mac's screen in a browser.
 
+## Workers and boxes
+
+Workers start on Instabox boxes by default (docs/API.md, "Where Sessions and Workers run"), and **every box, Session or
+Worker, is given NoMac automatically** when this machine is signed in: Shephrd saves the key as an Instabox Secret
+(`NOMAC_API_KEY`, only for `nomac.app`) and attaches it by name, so `nomac` works in the box with no login (the variable
+holds a placeholder: never print or write it). Do not ask the user for the key. The Session tab shows "NoMac" while a
+cloud Mac is running.
+
 ## Before you finish
 
 Run `nomac status`. It should say `No Mac in this folder` or `stopped`. Check `nomac credits` before long runs, and ask the

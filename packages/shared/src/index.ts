@@ -31,7 +31,7 @@ export type * from './machines.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';
 import type { CapabilitiesEvent } from './capabilities.ts';
-import type { AgentLevel, ClosedSession, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
+import type { AgentLevel, ClosedSession, ExecutionInfo, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, SessionRunner, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 
@@ -93,6 +93,11 @@ export interface SpawnedAgent {
   role: 'planner' | 'task';
   status: AgentStatus;
   topic: string;
+  /** Where it runs: `cloud` is an Instabox box (`box`), `local` a worktree on this machine. */
+  runner: SessionRunner;
+  box?: string;
+  /** Why a Worker runs locally although Instabox is the default (`shephrd_runner_note` stamp). */
+  note?: string;
 }
 
 export interface Orchestrator extends ListItemFields {
@@ -132,6 +137,8 @@ export interface Orchestrator extends ListItemFields {
   level: Exclude<AgentLevel, 'worker'>;
   /** The latest plan its Lead agent reported through `report_plan`; null before the first report. */
   plan: ProjectPlan | null;
+  /** Where it and its Workers run (Instabox box, local, NoMac): drawn beside the harness mark in the Session tab. */
+  execution?: ExecutionInfo;
   /** Set when this Project is a Session the Workspace agent spawned in its own worktree workspace. */
   session?: SessionInfo;
   /**

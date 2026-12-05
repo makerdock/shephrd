@@ -8,7 +8,7 @@ import SwiftUI
 /// `--render-chat <paneId> <dir>` loads that pane's live content and renders its chat off screen to PNGs, then exits.
 /// `--render-tab-close <dir>` renders the tab close button and its confirmation sheet off screen (demo fixtures).
 /// `--render-todo-open <dir>` renders what clicking a closed todo and a sub-todo opens (demo fixtures).
-/// `--render-project-header <dir>` renders the Session/Project tab header at a normal and a narrow width (own fixture), then exits.
+/// `--render-project-header <dir>` renders the Session/Project tab header at a normal and a narrow width, plus the execution indicator in each state (own fixture), then exits.
 /// `--render-workspace-header <dir>` renders the Workspace agent tab header at 840, 600 and 420 pt (demo fixtures), then exits.
 /// `--test-notification` posts one sample Needs-you notification locally, with Shephrd's sound (bundled app only).
 /// `--render-notification-open <dir>` renders where clicking a Needs-you notification lands (demo fixtures).
