@@ -111,8 +111,13 @@ export class ProdWatchPipeline {
   }
 
   /** Resolves when everything queued so far has run (tests, and shutdown). */
-  idle(): Promise<void> {
-    return this.chain;
+  async idle(): Promise<void> {
+    // Work queued by work already in the chain (a card sync after an issue opened) extends it while we wait.
+    let c: Promise<void>;
+    do {
+      c = this.chain;
+      await c;
+    } while (c !== this.chain);
   }
 
   private enqueue(fn: () => Promise<void>) {
@@ -305,7 +310,9 @@ export class ProdWatchPipeline {
       // Re-read: the anomaly may have moved while gh ran.
       const cur = this.need(a.id);
       if (cur.state === 'issue-opened' && cur.issueUrl) return cur;
-      const next = this.markIssueOpened(a.id, r.url);
+      const next = this.transition(a.id, 'issue-opened', { issueUrl: r.url });
+      if (auto) await this.sync(a.id, { kind: 'issue-opened', issueUrl: r.url });
+      else this.enqueue(() => this.sync(a.id, { kind: 'issue-opened', issueUrl: r.url }));
       this.audit('issue-open', a, 'ok', `${r.kind} ${r.repo} ${r.url}${auto ? ' (auto)' : ''}`);
       this.publish();
       return next;
