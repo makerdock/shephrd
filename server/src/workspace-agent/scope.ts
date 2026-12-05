@@ -1,4 +1,5 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import type { SpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
 import { promisify } from 'node:util';
 import type { Orchestrator } from '@shephrd/shared';
 
@@ -18,6 +19,9 @@ import type { Orchestrator } from '@shephrd/shared';
  *   turns). herdr's Claude hook binds a session to the pane named by `HERDR_PANE_ID`, so a server started inside a herdr
  *   pane would otherwise hand that pane every headless session: the pane's transcript, PRs and reports would then be
  *   another Workspace's. This was the cause of the shephrd tab carrying capacitr's PRs.
+ * - `spawnHeadless()`: how the SDK starts those Claude processes: in their own process group. herdr detects an agent
+ *   from a pane's foreground process group, so a server started inside a herdr pane otherwise made that pane a
+ *   "claude" agent whenever its Workspace agent ran, and "closed" it when the agent idled out (the tab flapping).
  */
 
 const run = promisify(execFile);
@@ -32,6 +36,15 @@ export function headlessEnv(env: NodeJS.ProcessEnv = process.env): Record<string
   const out: Record<string, string | undefined> = { ...env };
   for (const k of HERDR_IDENTITY_ENV) delete out[k];
   return out;
+}
+
+/**
+ * The SDK's `spawnClaudeCodeProcess` for every Claude process the server starts itself: the default spawn, but
+ * `detached` (a process group of its own), so it is never in the foreground group of the terminal the server runs in.
+ * It still ends with the server: the SDK kills it on close, and it exits when its stdin (the server's pipe) closes.
+ */
+export function spawnHeadless(o: SpawnOptions): SpawnedProcess {
+  return spawn(o.command, o.args, { cwd: o.cwd, env: o.env, signal: o.signal, stdio: ['pipe', 'pipe', 'ignore'], detached: true, windowsHide: true });
 }
 
 /** `owner/repo` (lowercased) of a GitHub remote URL (https, ssh or scp-style), or null for anything else. */

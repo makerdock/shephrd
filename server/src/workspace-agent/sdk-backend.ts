@@ -2,6 +2,7 @@ import { createSdkMcpServer, query, tool, type CanUseTool, type McpServerConfig,
 import type { AgentBackend, BackendEvents, BackendUserContent } from './backend.ts';
 import type { LiveInit, LiveMcp } from './backend.ts';
 import type { OrchestratorToolDef } from './orchestrator-tools.ts';
+import { spawnHeadless } from './scope.ts';
 
 /**
  * The embedded Claude Code backend: one headless Claude Agent SDK session per Workspace, exactly what
@@ -92,6 +93,8 @@ export class SdkBackend implements AgentBackend {
       options: {
         cwd: o.cwd,
         env: o.env,
+        // Its own process group: herdr must not see this Claude as an agent in the server's pane (scope.ts).
+        spawnClaudeCodeProcess: spawnHeadless,
         ...(o.model ? { model: o.model } : {}),
         resume: o.resume,
         systemPrompt: { type: 'preset', preset: 'claude_code', append: o.systemPromptAppend },

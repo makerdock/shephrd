@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import type { AttentionPr, Orchestrator, Workspace } from '@shephrd/shared';
-import { headlessEnv, planPrInScope, prInScope, prRepo, refWorkspace, repoOfRemote, scopePrs, setWorkspaceReposForTest } from './scope.ts';
+import { headlessEnv, spawnHeadless, planPrInScope, prInScope, prRepo, refWorkspace, repoOfRemote, scopePrs, setWorkspaceReposForTest } from './scope.ts';
 import { type Classifier, type FactSources, gatherFacts, runHealthCheck, scopeAction } from './health.ts';
 import { mergePr } from './attention.ts';
 import { WorkspaceAgent } from './agent.ts';
@@ -199,4 +200,19 @@ test('a pane is never given a headless (Agent SDK) transcript herdr bound to it'
   } finally {
     (config as { claudeProjectsDir: string }).claudeProjectsDir = prev;
   }
+});
+
+test('spawnHeadless: the SDK Claude runs in a process group of its own, never the server terminal\'s (herdr detects agents by it)', async () => {
+  const child = spawnHeadless({ command: process.execPath, args: ['-e', 'process.stdin.resume(); process.stdin.on("end", () => process.exit(0))'], cwd: os.tmpdir(), env: headlessEnv(), signal: new AbortController().signal });
+  const pid = (child as unknown as { pid: number }).pid;
+  // `ps`, not /proc: the same on macOS and Linux.
+  const pgidOf = (p: number) => Number(execFileSync('ps', ['-o', 'pgid=', '-p', String(p)], { encoding: 'utf8' }).trim());
+  const pgid = pgidOf(pid);
+  const own = pgidOf(process.pid);
+  assert.equal(pgid, pid, 'it leads its own process group');
+  assert.notEqual(pgid, own);
+  // It still ends when the server's pipe closes.
+  const exited = new Promise<number | null>((r) => child.once('exit', (code) => r(code)));
+  child.stdin.end();
+  assert.equal(await exited, 0);
 });
