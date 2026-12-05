@@ -87,6 +87,8 @@ struct OutcomeRowDetail: View {
         case .done: return "Done"
         case .retry: return "Retry"
         case .acknowledge: return "Got it"
+        case .approveStep: return "Approve"
+        case .notNow: return "Not now"
         case .unknown: return "OK"
         }
     }

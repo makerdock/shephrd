@@ -10,6 +10,12 @@ export const OUTCOME_DECISIONS: Record<Exclude<SessionOutcome, 'pr'>, readonly O
   answer: ['acknowledge'],
 };
 
+/** Every decision kind `POST /attention/outcome` takes. */
+export const OUTCOME_DECISION_KINDS: readonly OutcomeDecisionKind[] = ['approve', 'request-changes', 'done', 'retry', 'acknowledge', 'approve-step', 'not-now'];
+
+/** An ops delivery that hands the user a step (`command`): Approve (primary) sends the go-ahead, Not now declines; Done is "I ran it myself". */
+export const OPS_STEP_DECISIONS: readonly OutcomeDecisionKind[] = ['approve-step', 'not-now', 'done'];
+
 /** A stamp or a stored value as an outcome; anything else (absent, an old Session) is `pr`. */
 export function sessionOutcome(v: unknown): SessionOutcome {
   return v === 'plan' || v === 'ops' || v === 'answer' ? v : 'pr';
