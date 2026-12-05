@@ -10,6 +10,7 @@ enum RenderProbe {
     private(set) static var counts: [String: Int] = [:]
 
     static func hit(_ key: String) {
+        if HangWatchdog.isEnabled { HangWatchdog.lastView = key }
         guard enabled else { return }
         counts[key, default: 0] += 1
     }

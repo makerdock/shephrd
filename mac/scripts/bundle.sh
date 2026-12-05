@@ -12,8 +12,10 @@ VERSION="${SHEPHRD_VERSION:-$(tr -d '[:space:]' < ../VERSION)}"
 BUILD="${SHEPHRD_BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION must be MAJOR.MINOR.PATCH, got '$VERSION'" >&2; exit 1; }
 
-swift build -c release
-BIN="$(swift build -c release --show-bin-path)/Shephrd"
+# Symbols stay: `-g` keeps DWARF, nothing is stripped, and a dSYM is written next to the bundle (build/Shephrd.app.dSYM),
+# so a spindump or hang report names Shephrd's own frames instead of bare addresses.
+swift build -c release -Xswiftc -g
+BIN="$(swift build -c release -Xswiftc -g --show-bin-path)/Shephrd"
 
 APP=build/Shephrd.app
 rm -rf "$APP"
@@ -72,6 +74,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+dsymutil "$BIN" -o build/Shephrd.app.dSYM 2>/dev/null || echo "dsymutil failed: no dSYM"
 if [ -n "${SIGN_IDENTITY:-}" ]; then
   codesign --force --options runtime --timestamp --entitlements Resources/Shephrd.entitlements --sign "$SIGN_IDENTITY" "$APP"
 else
