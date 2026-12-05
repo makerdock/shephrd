@@ -1122,6 +1122,15 @@ final class MobileStore {
         return result.workspaceId
     }
 
+    /// Clones a repo URL into `parentDir` on the Mac and opens it, then reloads `state` like `openWorkspace`.
+    func cloneWorkspace(repoUrl: String, parentDir: String) async throws -> String {
+        guard let client else { throw LanClient.Failure.http(0, "Not connected") }
+        let result = try await client.cloneWorkspace(repoUrl: repoUrl, parentDir: parentDir)
+        let s = try await client.state()
+        if isCurrent(client) { state = s }
+        return result.workspaceId
+    }
+
     /// Bytes for an image the Mac serves (`ProjectIcon`'s logo seam); nil when unavailable, so the caller keeps its fallback.
     func imageData(_ url: URL) async -> Data? {
         try? await client?.data(url)

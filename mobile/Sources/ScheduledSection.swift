@@ -1,0 +1,185 @@
+import SwiftUI
+
+/// The project's reminders and routines on the Todo page, as a folded group like "Closed": `Workspace.scheduled`,
+/// live with every `state` event (nil on an older server, which reads as nothing). Read-only: snooze, cancel and
+/// reschedule stay on the Mac (those routes aren't on the phone's allowlist); the next `state` refreshes the list.
+struct ScheduledSection: View {
+    let workspace: Workspace
+    @State private var open = false
+
+    var body: some View {
+        let items = workspace.scheduled ?? ScheduledItems()
+        let reminders = items.reminders
+        let routines = items.routines
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(.snappy) { open.toggle() }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "clock").foregroundStyle(Theme.working)
+                    Text("Scheduled").font(.callout.weight(.medium)).foregroundStyle(Theme.text)
+                    Text("\(reminders.count + routines.count)").font(.callout).foregroundStyle(Theme.text3)
+                    Spacer()
+                    Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                }
+                .padding(.horizontal, 16).frame(minHeight: 48)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                ForEach(reminders) { r in
+                    Divider().overlay(Theme.line).padding(.leading, 44)
+                    ScheduledReminderRow(reminder: r, session: sessionName(r.orchestratorId))
+                }
+                ForEach(routines) { r in
+                    Divider().overlay(Theme.line).padding(.leading, 44)
+                    ScheduledRoutineRow(routine: r, session: sessionName(r.orchestratorId))
+                }
+            }
+        }
+        .card(radius: Theme.Radius.group)
+    }
+
+    /// The row's trailing "· <Session>" — the Session the reminder or routine watches, by orchestrator id.
+    private func sessionName(_ orchestratorId: String?) -> String? {
+        orchestratorId.flatMap { id in workspace.orchestrators.first { $0.id == id }?.displayName }
+    }
+}
+
+/// One reminder: icon, title (plus the health check's last result), "every 2h · <Session>", and the next run on the
+/// right ("Paused" for the paused built-in).
+private struct ScheduledReminderRow: View {
+    let reminder: Reminder
+    let session: String?
+
+    var body: some View {
+        let paused = !reminder.enabled
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(paused ? Theme.text3 : Theme.working)
+                .frame(width: 14).padding(.top, 3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(reminder.title).font(.subheadline.weight(.medium)).foregroundStyle(paused ? Theme.text2 : Theme.text).lineLimit(2)
+                if reminder.isHealthCheck, let last = reminder.lastResult, !last.isEmpty {
+                    Text(last).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+                }
+                Text(subtitle).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            Text(paused ? "Paused" : PhoneScheduleText.next(reminder.nextAt))
+                .font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 9)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var icon: String {
+        if reminder.isHealthCheck { return "waveform.path.ecg" }
+        return reminder.isRecurring ? "repeat" : "bell"
+    }
+
+    /// "every 2h · Coinbase schema fix" (as on the Mac); empty when there's no schedule words and no Session.
+    private var subtitle: String {
+        var parts: [String] = []
+        if let words = PhoneScheduleText.words(reminder) { parts.append(words) }
+        if let session { parts.append(session) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// One routine: a checklist icon, its title, "checks every 10m · <last answer> · <Session>", next run on the right.
+private struct ScheduledRoutineRow: View {
+    let routine: Routine
+    let session: String?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "checklist").font(.system(size: 12)).foregroundStyle(Theme.working)
+                .frame(width: 14).padding(.top, 3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(routine.title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text).lineLimit(2)
+                Text(subtitle).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            Text(PhoneScheduleText.next(routine.nextAt)).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 9)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var subtitle: String {
+        var parts = ["checks every \(PhoneScheduleText.interval(routine.everyMs))"]
+        if let why = routine.last?.why, !why.isEmpty { parts.append(why) }
+        if let session { parts.append(session) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// The Scheduled rows' words, ported from the Mac's `ScheduleText` (ScheduledList.swift; `phone`-prefixed so it can
+/// never collide if that file is compiled in later). Nothing here computes a fire time: the next run is always the
+/// server's `nextAt`.
+enum PhoneScheduleText {
+    /// "now", "in 45m", "in 2h", "in 3h 20m", "Tue 10:00", "Mar 3 10:00"; "—" with no next run.
+    static func next(_ ms: Double?, now: Date = Date()) -> String {
+        guard let ms else { return "—" }
+        let date = Date(timeIntervalSince1970: ms / 1000)
+        let s = date.timeIntervalSince(now)
+        if s < 60 { return "now" }
+        if s < 3600 { return "in \(Int(s / 60))m" }
+        if s < 6 * 3600 {
+            let m = Int(s) % 3600 / 60
+            return "in \(Int(s / 3600))h" + (m >= 5 ? " \(m)m" : "")
+        }
+        let f = DateFormatter()
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { f.dateFormat = "HH:mm" }
+        else if cal.isDateInTomorrow(date) { return "tomorrow " + clock(date) }
+        else if s < 6 * 86400 { f.dateFormat = "EEE HH:mm" }
+        else { f.dateFormat = "MMM d HH:mm" }
+        return f.string(from: date)
+    }
+
+    private static func clock(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f.string(from: d)
+    }
+
+    /// "30m", "2h", "1d", "90m".
+    static func interval(_ ms: Double) -> String {
+        let m = Int((ms / 60_000).rounded())
+        if m >= 1440, m % 1440 == 0 { return "\(m / 1440)d" }
+        if m >= 60, m % 60 == 0 { return "\(m / 60)h" }
+        return "\(max(1, m))m"
+    }
+
+    /// The schedule in words: "every 2h", "weekdays 10:00", "daily 09:30", or the `when` as written. nil for a one-off
+    /// (its next run already says when).
+    static func words(_ r: Reminder) -> String? {
+        switch r.schedule {
+        case .once: return nil
+        case .every(let ms): return ms > 0 ? "every \(interval(ms))" : r.when
+        case .cron(let expr): return cron(expr) ?? r.when
+        case .unknown: return r.when.isEmpty ? nil : r.when
+        }
+    }
+
+    /// The common cron shapes ("M H * * D") in words; nil for anything else.
+    static func cron(_ expr: String) -> String? {
+        let f = expr.split(separator: " ").map(String.init)
+        guard f.count == 5, let m = Int(f[0]), let h = Int(f[1]), (0..<60).contains(m), (0..<24).contains(h),
+              f[2] == "*", f[3] == "*" else { return nil }
+        let time = String(format: "%02d:%02d", h, m)
+        let days = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"]
+        switch f[4] {
+        case "*": return "daily \(time)"
+        case "1-5": return "weekdays \(time)"
+        case "0,6", "6,0": return "weekends \(time)"
+        default:
+            if let d = Int(f[4]), (0...7).contains(d) { return "\(days[d]) \(time)" }
+            return nil
+        }
+    }
+}

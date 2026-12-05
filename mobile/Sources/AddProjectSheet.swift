@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The bottom bar's "+": bring back a project (a repo that had a Workspace on the Mac and isn't open now) or start a new
 /// one on another repo on the Mac. Both go through the Mac's own routes (`GET /api/workspaces/known`,
-/// `POST /api/workspaces`), which open a Workspace only on an existing git repo inside the Mac user's home: nothing is
-/// cloned or created from the phone.
+/// `POST /api/workspaces`), which open a Workspace only on an existing git repo inside the Mac user's home — or clone an
+/// HTTPS or SSH git URL into a folder inside it (the same route, `repoUrl` + `parentDir`; the server checks both).
 struct AddProjectSheet: View {
     @Environment(MobileStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -11,12 +11,22 @@ struct AddProjectSheet: View {
     @State private var known: KnownWorkspaces?
     @State private var loadError: String?
     @State private var path = ""
+    /// Where a repo URL is cloned, an absolute folder on the Mac (default: its home; the field shows whenever the
+    /// input is a URL). The phone can't stat the Mac's disk, so the server's refusal is what a bad folder gets.
+    @State private var parent = ""
     @State private var busy: String?
     @State private var error: String?
     @FocusState private var pathFocused: Bool
     /// The sheet opens at content height; typing a path takes it to full height, so the keyboard doesn't cover the
     /// field and its "Open on my Mac" button (at 560pt the keyboard would cover most of the sheet).
     @State private var detent: PresentationDetent = .height(560)
+
+    /// The input as a git URL (the Mac's `WorkspaceOpenFlow.isRepoURL`, same rule): `scheme://…` or the SSH
+    /// `git@host:owner/repo` shape — anything else is read as a folder path.
+    private var isRepoURL: Bool {
+        let value = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.contains("://") || (!value.hasPrefix("/") && !value.hasPrefix("~") && value.contains(":"))
+    }
 
     var body: some View {
         NavigationStack {
@@ -67,11 +77,12 @@ struct AddProjectSheet: View {
 
                     Section {
                         HStack(spacing: 10) {
-                            Image(systemName: "folder").font(.system(size: 17)).foregroundStyle(Theme.text3)
-                            TextField("~/code/my-repo", text: $path)
+                            Image(systemName: isRepoURL ? "link" : "folder").font(.system(size: 17)).foregroundStyle(Theme.text3)
+                            TextField("~/code/my-repo or a git URL", text: $path)
                                 .font(.callout.monospaced())
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
+                                .keyboardType(.asciiCapable)
                                 .submitLabel(.go)
                                 .onSubmit { open(path) }
                                 .focused($pathFocused)
@@ -79,22 +90,41 @@ struct AddProjectSheet: View {
                         .frame(minHeight: 50)
                         .id("path")
                         .listRowBackground(Theme.surface1)
+                        if isRepoURL {
+                            HStack(spacing: 10) {
+                                Image(systemName: "arrow.down.doc").font(.system(size: 17)).foregroundStyle(Theme.text3)
+                                TextField("Clone into (folder on your Mac)", text: $parent)
+                                    .font(.callout.monospaced())
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .submitLabel(.go)
+                                    .onSubmit { open(path) }
+                                    .focused($pathFocused)
+                            }
+                            .frame(minHeight: 50)
+                            .listRowBackground(Theme.surface1)
+                        }
                     } header: {
-                        Text("New project")
+                        Text(isRepoURL ? "Clone a repository" : "New project")
                     } footer: {
                         VStack(alignment: .leading, spacing: 18) {
-                            Text("The path of a git repo that already exists on your Mac, inside your home folder. Shephrd doesn't clone or create repos from your phone.")
+                            if isRepoURL {
+                                Text("Your Mac clones the repo — from GitHub or any git host — into the folder above and opens it as a project. To pick from your GitHub repos, use the Mac's GitHub tab.")
+                            } else {
+                                Text("The path of a git repo that already exists on your Mac, inside your home folder — or a GitHub (or any git) URL to clone, like https://github.com/owner/repo.")
+                            }
                             // The primary action, full width under its field (it used to sit in the field's card and look disabled).
                             Button {
                                 open(path)
                             } label: {
                                 HStack(spacing: 8) {
-                                    Text("Open on my Mac")
+                                    Text(isRepoURL ? "Clone & open on my Mac" : "Open on my Mac")
                                     if busy != nil && busy == path.trimmingCharacters(in: .whitespaces) { ProgressView().tint(Theme.onAccent) }
                                 }
                             }
                             .buttonStyle(PrimaryButtonStyle())
-                            .disabled(path.trimmingCharacters(in: .whitespaces).isEmpty || busy != nil)
+                            .disabled(path.trimmingCharacters(in: .whitespaces).isEmpty || busy != nil ||
+                                      (isRepoURL && parent.trimmingCharacters(in: .whitespaces).isEmpty))
                         }
                         .padding(.top, 4)
                     }
@@ -127,19 +157,29 @@ struct AddProjectSheet: View {
         do {
             known = try await store.knownWorkspaces()
             loadError = nil
+            if parent.isEmpty, let home = known?.home { parent = home }
         } catch {
             loadError = error.localizedDescription
         }
     }
 
     private func open(_ input: String) {
-        let root = input.trimmingCharacters(in: .whitespaces)
-        guard !root.isEmpty, busy == nil else { return }
-        busy = root
+        let source = input.trimmingCharacters(in: .whitespaces)
+        guard !source.isEmpty, busy == nil else { return }
+        let parentDir = parent.trimmingCharacters(in: .whitespaces)
+        guard !isRepoURL || !parentDir.isEmpty else {
+            error = "Choose a folder on your Mac to clone into."
+            return
+        }
+        busy = source
         error = nil
         Task {
             do {
-                onOpened(try await store.openWorkspace(root: root))
+                if isRepoURL {
+                    onOpened(try await store.cloneWorkspace(repoUrl: source, parentDir: parentDir))
+                } else {
+                    onOpened(try await store.openWorkspace(root: source))
+                }
             } catch {
                 self.error = error.localizedDescription
             }
