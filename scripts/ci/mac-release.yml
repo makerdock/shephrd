@@ -1,3 +1,5 @@
+# NOTE: lives in scripts/ci/ only because the agent that wrote it had no `workflow` token scope. Install it with:
+#   git mv scripts/ci/mac-release.yml .github/workflows/mac-release.yml   (then push with a credential that may edit workflows)
 # Shephrd for macOS → a GitHub Release the app installs itself from (docs/API.md "App releases", mac/README or
 # docs/overview/STRUCTURE_MAC.md "Releases"). Cut one with scripts/release.sh vX.Y.Z; the tag is the version.
 #
