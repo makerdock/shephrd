@@ -100,8 +100,9 @@ describe('skills routes', () => {
     assert.equal((await request('GET', '/api/skills')).body.installed.some((s: any) => s.id === id), false);
   });
 
-  it('is not on the phone allowlist, and not mounted under /api/mcp', () => {
-    assert.deepEqual(LAN_ALLOWLIST.filter((r) => /^\/api\/skills/.test(r.path)), []);
+  it('is on the phone allowlist only as a GET of the overview, and not mounted under /api/mcp', () => {
+    // T3 opens exactly one read for the phone (`GET /api/workspaces/:id/skills` is in lan.test.ts); every write stays off.
+    assert.deepEqual(LAN_ALLOWLIST.filter((r) => /^\/api\/skills/.test(r.path)).map((r) => `${r.method} ${r.path}`), ['GET /api/skills']);
     const paths = (router: any): string[] => {
       const out: string[] = [];
       for (const layer of router.stack ?? []) {

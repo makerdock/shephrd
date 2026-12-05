@@ -16,10 +16,12 @@ const run = promisify(execFile);
 
 export const DIRS: { dir: ProjectSkillDir; harnesses: CapabilityHarness[] }[] = [
   { dir: '.claude/skills', harnesses: ['claude'] },
-  { dir: '.agents/skills', harnesses: ['codex', 'devin', 'opencode'] },
+  { dir: '.agents/skills', harnesses: ['codex', 'devin'] },
   { dir: '.devin/skills', harnesses: ['devin'] },
   { dir: '.cognition/skills', harnesses: ['devin'] },
-  { dir: '.opencode/skills', harnesses: ['opencode'] },
+  // OpenCode reads `.opencode/skills` and `.agents/skills` (S1), but `CapabilityHarness` has no `opencode` (widening it is a
+  // wire change with a Swift mirror), so its folder lists no harness yet. TODO(skills): add 'opencode' when the contract does.
+  { dir: '.opencode/skills', harnesses: [] },
 ];
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;

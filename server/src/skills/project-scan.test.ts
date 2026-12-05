@@ -40,6 +40,7 @@ describe('scanProjectSkills', () => {
     fs.symlinkSync(path.join(root, '.claude/skills/inner-target'), path.join(root, '.claude/skills/inner-link'));
     write(outside, 'evil/SKILL.md', skill('evil', 'SECRET OUTSIDE'));
     fs.symlinkSync(path.join(outside, 'evil'), path.join(root, '.claude/skills/evil'));
+    write(root, '.opencode/skills/oc/SKILL.md', skill('oc', 'For OpenCode'));
     write(root, 'skills-lock.json', JSON.stringify({ version: 2, skills: { tracked: { source: 'acme/skills', commit: 'a'.repeat(40), skillPath: 'skills/tracked' }, loose: { source: 'not a repo' } } }));
     result = await scanProjectSkills(root);
   });
@@ -48,9 +49,14 @@ describe('scanProjectSkills', () => {
     const t = get('tracked');
     assert.deepEqual(t.dirs.map((d) => d.dir), ['.claude/skills', '.agents/skills']);
     assert.deepEqual(t.dirs[0]!.harnesses, ['claude']);
-    assert.deepEqual(t.dirs[1]!.harnesses, ['codex', 'devin', 'opencode']);
+    assert.deepEqual(t.dirs[1]!.harnesses, ['codex', 'devin']);
     assert.equal(t.description, 'A tracked one');
     assert.equal(result.skills.filter((s) => s.name === 'tracked').length, 1);
+  });
+
+  it('scans .opencode/skills', () => {
+    assert.equal(get('oc').dirs[0]!.dir, '.opencode/skills');
+    assert.equal(get('oc').description, 'For OpenCode');
   });
 
   it('reports git state: tracked, untracked, ignored', () => {
@@ -83,6 +89,7 @@ describe('scanProjectSkills', () => {
   it('lists symlinks, flagged, and never follows one out of the repo', () => {
     assert.ok(get('inner-link').flags.some((f) => f.note.startsWith('A symlinked folder inside')));
     assert.ok(get('inner-link').hash);
+    assert.ok(get('inner-link').flags.some((f) => f.kind === 'symlink'));
     const evil = get('evil');
     assert.equal(evil.hash, '');
     assert.equal(evil.description, '');
