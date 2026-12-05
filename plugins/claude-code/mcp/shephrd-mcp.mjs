@@ -241,6 +241,31 @@ const TOOLS = [
     call: (a) => api('POST', '/workers', { title: a.title, brief: a.brief, ...(a.branch ? { branch: a.branch } : {}), ...(a.base ? { base: a.base } : {}), ...(a.runner ? { runner: a.runner } : {}) }),
   },
   {
+    name: 'close_worker',
+    description:
+      "Project agent only: close a Worker you spawned (by its pane id, from `hierarchy`) once it is done, and release its Instabox box so it stops counting toward the cloud cap. Refuses while the Worker has uncommitted or unpushed work (the error names it): have it commit, push and open its PR first, or pass `discard: true` to drop that work. A Worker whose pane closes by itself has its box deleted too, once its work is pushed.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        worker: { type: 'string', description: 'The Worker\'s herdr pane id, e.g. `wH:p36`.' },
+        discard: { type: 'boolean', description: 'Close it even though it has unpushed work (that work is lost). Default false.' },
+      },
+      required: ['worker'],
+    },
+    call: (a) => api('POST', '/workers/close', { worker: a.worker, ...(a.discard === true ? { discard: true } : {}) }),
+  },
+  {
+    name: 'message_worker',
+    description:
+      'Project agent only: send text to a Worker you spawned, local or in a cloud box, typed into its pane as a message from you (it also wakes an idle Worker). Use it instead of `herdr pane send-text`.',
+    inputSchema: {
+      type: 'object',
+      properties: { worker: { type: 'string', description: 'The Worker\'s herdr pane id, e.g. `wH:p36`.' }, text: { type: 'string' } },
+      required: ['worker', 'text'],
+    },
+    call: (a) => api('POST', '/workers/message', { worker: a.worker, text: a.text }),
+  },
+  {
     name: 'start_idea_from_description',
     // Server: `IDEA_TOOL_HELP` in server/src/ideas/agent.ts says the same.
     description:

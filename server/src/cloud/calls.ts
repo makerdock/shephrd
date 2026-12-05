@@ -347,6 +347,10 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   start_project: detachedPost(`${MCP}/projects`, (a) => pick(a, { prompt: 20_001, label: 200, kind: 20 })),
   spawn_worker: detachedPost(`${MCP}/workers`, (a) => pick(a, { title: 200, brief: 20_001, branch: 120, base: 120, runner: 10 })),
 
+  // Closing and messaging the Workers the caller spawned (hierarchy/worker-control.ts). Fixed routes, scope by the route.
+  close_worker: post(`${MCP}/workers/close`, { body: (a) => ({ ...pick(a, { worker: 40 }), discard: a.discard === true }) }),
+  message_worker: post(`${MCP}/workers/message`, { body: (a) => pick(a, { worker: 40, text: 20_001 }) }),
+
   // The prompt hook (plugins/claude-code/hooks/prompt.mjs in a box): AskUserQuestion / PermissionRequest cards, the
   // same three routes the local hook calls (server/src/prompts/routes.ts). Not MCP tools; only the hook calls them.
   ...promptCalls(),

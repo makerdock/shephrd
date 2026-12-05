@@ -219,6 +219,8 @@ const FIXTURES: Record<string, Fixture> = {
     check: (r) => assert.match(String(r.box), /^box-\d+$/),
     note: 'From a cloud Project both ways: a sibling Worker box (FakeProvider) and its ☁︎ tab. Detached handler.',
   },
+  close_worker: { caller: 'project', args: () => ({ worker: 'wP:p99' }), expect: { error: /no Worker wP:p99 under you/ }, note: "Same refusal both ways: the fixture's herdr has no Worker (the real close is in worker-control.test.ts)." },
+  message_worker: { caller: 'project', args: () => ({ worker: 'wP:p99', text: 'Parity check.' }), expect: { error: /no Worker wP:p99 under you/ }, note: 'Same refusal both ways (delivery is in worker-control.test.ts).' },
   start_idea_from_description: {
     caller: 'project',
     args: (c) => ({ description: 'A parity idea: check every tool from a box.', name: `parity-idea-${++c.n}` }),
