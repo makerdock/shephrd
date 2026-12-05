@@ -330,10 +330,13 @@ struct SettingsView: View {
                 Tab("Apps", systemImage: "square.grid.2x2", value: SettingsTab.apps) { ComposioSettingsView() }
                 Tab("Instabox", systemImage: "shippingbox", value: SettingsTab.instabox) { InstaboxSettingsView() }
                 Tab("Keys", systemImage: "key", value: SettingsTab.keys) { KeysSettingsView() }
-                Tab("Agent tools", systemImage: "puzzlepiece.extension", value: SettingsTab.agentTools) { AgentToolsSettingsView() }
-                Tab("Supervisor", systemImage: "eye", value: SettingsTab.supervisor) { SupervisorSettingsView() }
-                Tab("Skills", systemImage: "sparkles", value: SettingsTab.skills) { SkillsSettingsView() }
-                Tab("Orchestrator", systemImage: "cpu", value: SettingsTab.orchestrator) { OrchestratorSettingsView() }
+                // A builder takes 10 children at most: the last tabs go in a `Group` (it adds no tab of its own).
+                Group {
+                    Tab("Agent tools", systemImage: "puzzlepiece.extension", value: SettingsTab.agentTools) { AgentToolsSettingsView() }
+                    Tab("Skills", systemImage: "sparkles", value: SettingsTab.skills) { SkillsSettingsView() }
+                    Tab("Supervisor", systemImage: "eye", value: SettingsTab.supervisor) { SupervisorSettingsView() }
+                    Tab("Orchestrator", systemImage: "cpu", value: SettingsTab.orchestrator) { OrchestratorSettingsView() }
+                }
             }
         } else {
             legacyTabs(selection: $updater.settingsTab)
@@ -370,24 +373,28 @@ struct SettingsView: View {
                 .tabItem { Label("Keys", systemImage: "key") }
                 .tag(SettingsTab.keys)
 
-            AgentToolsSettingsView()
-                .tabItem { Label("Agent tools", systemImage: "puzzlepiece.extension") }
-                .tag(SettingsTab.agentTools)
+            // A builder takes 10 children at most: the last tabs go in a `Group`.
+            Group {
+                AgentToolsSettingsView()
+                    .tabItem { Label("Agent tools", systemImage: "puzzlepiece.extension") }
+                    .tag(SettingsTab.agentTools)
 
-            SupervisorSettingsView()
-                .tabItem { Label("Supervisor", systemImage: "eye") }
-                .tag(SettingsTab.supervisor)
-            SkillsSettingsView()
-                .tabItem { Label("Skills", systemImage: "sparkles") }
-                .tag(SettingsTab.skills)
+                SkillsSettingsView()
+                    .tabItem { Label("Skills", systemImage: "sparkles") }
+                    .tag(SettingsTab.skills)
 
-            OrchestratorSettingsView()
-                .tabItem { Label("Orchestrator", systemImage: "cpu") }
-                .tag(SettingsTab.orchestrator)
+                SupervisorSettingsView()
+                    .tabItem { Label("Supervisor", systemImage: "eye") }
+                    .tag(SettingsTab.supervisor)
 
-            MachineMoveView()
-                .tabItem { Label("Move", systemImage: "arrow.left.arrow.right") }
-                .tag(SettingsTab.move)
+                OrchestratorSettingsView()
+                    .tabItem { Label("Orchestrator", systemImage: "cpu") }
+                    .tag(SettingsTab.orchestrator)
+
+                MachineMoveView()
+                    .tabItem { Label("Move", systemImage: "arrow.left.arrow.right") }
+                    .tag(SettingsTab.move)
+            }
         }
     }
 
