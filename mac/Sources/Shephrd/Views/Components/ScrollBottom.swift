@@ -78,6 +78,16 @@ struct ScrollBottomState {
         if userScrolling, abs(dy) > 0.5 { userScrolled(up: dy < 0) }
     }
 
+    /// The content or the viewport changed height (`old` → `new`): whether to scroll to the end again. While following
+    /// and nobody is scrolling, yes. Nothing else keeps the end in view as the content grows: `scrollPosition(id:)` holds
+    /// its row in place, which beats `defaultScrollAnchor(.bottom, for: .sizeChanges)` (measured on iOS 18: a reply
+    /// streaming in grew the content 4241 → 4708pt while the offset stayed at 3540). And when the lazy stack's estimate
+    /// of unbuilt rows shrinks under the offset, the offset is left past the end with no rows built there: the chat showed
+    /// blank until a scroll by hand made it lay out again. Scrolling to the bottom marker builds the end and lands on it.
+    func pinsToEnd(heightFrom old: CGFloat, to new: CGFloat) -> Bool {
+        following && !userScrolling && abs(new - old) > 0.5
+    }
+
     /// The scroll phase changed: whether a finger or trackpad is moving it. When that ends near the end after a scroll
     /// down, following resumes.
     mutating func phaseChanged(userScrolling now: Bool) {
@@ -112,13 +122,17 @@ extension View {
     /// a new row) with a bottom anchor for size changes. Paused, there is no anchor: growth below leaves what you're
     /// reading where it is. Before iOS 18 / macOS 15 there is no scroll phase or geometry to read: following is then the
     /// position alone (`markerMoved`).
-    func followsScrollBottom(_ state: Binding<ScrollBottomState>) -> some View {
-        modifier(FollowsScrollBottom(state: state))
+    ///
+    /// `toEnd` scrolls to the bottom marker (`ScrollViewProxy.scrollTo(marker, anchor: .bottom)`, not animated): called
+    /// while following whenever the content or the viewport changes height (`ScrollBottomState.pinsToEnd`).
+    func followsScrollBottom(_ state: Binding<ScrollBottomState>, toEnd: @escaping () -> Void) -> some View {
+        modifier(FollowsScrollBottom(state: state, toEnd: toEnd))
     }
 }
 
 private struct FollowsScrollBottom: ViewModifier {
     @Binding var state: ScrollBottomState
+    var toEnd: () -> Void
 
     func body(content: Content) -> some View {
         if #available(iOS 18, macOS 15, *) {
@@ -129,6 +143,10 @@ private struct FollowsScrollBottom: ViewModifier {
                 }
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { old, new in
                     state.scrolled(from: old, to: new)
+                }
+                // A streamed reply growing, its finished copy replacing it, a reload, rows re-measured: back to the end.
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.containerSize.height } action: { old, new in
+                    if state.pinsToEnd(heightFrom: old, to: new) { toEnd() }
                 }
         } else {
             content
