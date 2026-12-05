@@ -169,6 +169,10 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/calls/c1/key'],
   ['GET', '/api/calls/c1/resume'],
   ['POST', '/api/calls/c1/resume/x'],
+  // Machines: read-only.
+  ['POST', '/api/machines'],
+  ['DELETE', '/api/machines'],
+  ['GET', '/api/machines/x'],
 ];
 
 const ALLOWED: [string, string][] = [
@@ -196,6 +200,7 @@ const ALLOWED: [string, string][] = [
   ['POST', '/api/calls/call_1a2b3c4d/tool'],
   ['POST', '/api/calls/call_1a2b3c4d/end'],
   ['POST', '/api/calls/call_1a2b3c4d/resume'],
+  ['GET', '/api/machines'],
 ];
 
 /** A stand-in `ServerInfo` for the pairing answer. */
@@ -278,7 +283,7 @@ describe('LAN listener', () => {
       const r = await request(port, method, path, { ...auth(token), ...(method === 'POST' ? { body: { text: 'hi' } } : {}) });
       assert.equal(r.status, 200, `${method} ${path}`);
     }
-    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'POST /api/workspaces/w1/uploads', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'POST /api/attention/merge', 'GET /api/attention/pr-status?id=pr%3Ahttps%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1', 'POST /api/attention/fix', 'POST /api/attention/pr-dismiss', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server', 'POST /api/calls', 'GET /api/calls/call_1a2b3c4d', 'POST /api/calls/call_1a2b3c4d/tool', 'POST /api/calls/call_1a2b3c4d/end', 'POST /api/calls/call_1a2b3c4d/resume']);
+    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'POST /api/workspaces/w1/uploads', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/workspaces/w1/attention', 'POST /api/attention/merge', 'GET /api/attention/pr-status?id=pr%3Ahttps%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1', 'POST /api/attention/fix', 'POST /api/attention/pr-dismiss', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server', 'POST /api/calls', 'GET /api/calls/call_1a2b3c4d', 'POST /api/calls/call_1a2b3c4d/tool', 'POST /api/calls/call_1a2b3c4d/end', 'POST /api/calls/call_1a2b3c4d/resume', 'GET /api/machines']);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
     assert.deepEqual(me.body, {
       deviceId,
