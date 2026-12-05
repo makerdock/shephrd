@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The client-only Mac's path against a throwaway server: full-scope pairing link → pinned TLS → token → full routes.
 set -u
-cd /root/.shephrd/worktrees/shephrd/feat-mac-client-only-mode-e05a
+cd "$(dirname "$0")/../../.."   # repo root. The server under test: API on 127.0.0.1:4891 (SHEPHRD_LAN=1)
 S=${SRV:?set SRV to the throwaway server dir}
 say() { printf '\n\033[1;36m$ %s\033[0m\n' "$*"; }
 say "shephrd pair --scope full --json   # on the box"
