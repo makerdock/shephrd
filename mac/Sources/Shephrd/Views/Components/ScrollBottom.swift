@@ -78,6 +78,19 @@ struct ScrollBottomState {
         if userScrolling, abs(dy) > 0.5 { userScrolled(up: dy < 0) }
     }
 
+    /// The offset moved from `old` to `new` while the scrollable extent (content less viewport) changed by `extentDelta`,
+    /// with no hand on it: a jump away from the end (code scrolled it up: "Show in chat", a test, an accessibility
+    /// scroll) stops following, so nothing pulls the reader back down. Told apart from the lazy stack re-estimating rows,
+    /// which moves the offset by less than it changes the content (measured: −538pt while the content grew 11k), and from
+    /// the viewport growing (the offset and the extent move together). Returns whether it stopped following.
+    @discardableResult
+    mutating func jumped(from old: CGFloat, to new: CGFloat, extentDelta: CGFloat) -> Bool {
+        let up = old - new
+        guard following, !userScrolling, up > Self.followSlack, up > abs(extentDelta) + Self.followSlack else { return false }
+        stopFollowing()
+        return true
+    }
+
     /// The content or the viewport changed height (`old` → `new`): whether to scroll to the end again. While following
     /// and nobody is scrolling, yes. Nothing else keeps the end in view as the content grows: `scrollPosition(id:)` holds
     /// its row in place, which beats `defaultScrollAnchor(.bottom, for: .sizeChanges)` (measured on iOS 18: a reply
@@ -141,18 +154,31 @@ private struct FollowsScrollBottom: ViewModifier {
                 .defaultScrollAnchor(state.following ? .bottom : nil, for: .sizeChanges)
                 .onScrollPhaseChange { _, phase in
                     state.phaseChanged(userScrolling: phase == .interacting || phase == .decelerating || phase == .tracking)
+                    if state.userScrolling { pin.cancel() }
                 }
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { old, new in
-                    state.scrolled(from: old, to: new)
-                }
-                // A streamed reply growing, its finished copy replacing it, a reload, rows re-measured: back to the end.
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.containerSize.height } action: { old, new in
-                    if state.pinsToEnd(heightFrom: old, to: new) { pin.request(toEnd) }
+                // Offset and extent in one reading, so a jump away can be told from content growing under it.
+                .onScrollGeometryChange(for: ScrollSpot.self) { ScrollSpot(offset: $0.contentOffset.y, extent: $0.contentSize.height - $0.containerSize.height) } action: { old, new in
+                    state.scrolled(from: old.offset, to: new.offset)
+                    if state.jumped(from: old.offset, to: new.offset, extentDelta: new.extent - old.extent) || !state.following {
+                        pin.cancel()
+                        return
+                    }
+                    // A streamed reply growing, its finished copy replacing it, a reload, rows re-measured: back to the end.
+                    if state.pinsToEnd(heightFrom: old.extent, to: new.extent) {
+                        // Checked again when it runs: a scroll up (or away) since then cancels it.
+                        pin.request { [state = $state] in if state.wrappedValue.following && !state.wrappedValue.userScrolling { toEnd() } }
+                    }
                 }
         } else {
             content
         }
     }
+}
+
+/// Where the scroll view is: its offset and how far it can scroll (content height less the viewport).
+struct ScrollSpot: Equatable {
+    var offset: CGFloat
+    var extent: CGFloat
 }
 
 /// Runs the scroll to the end off the layout pass, once per turn, and gives up after a few in a row. Called inline from
@@ -164,12 +190,22 @@ final class PinToEnd {
     static let maxStreak = 4
     private var scheduled = false
     private var streak = 0
+    /// Bumped by `cancel`: a pin queued before it doesn't run.
+    private var generation = 0
+
+    /// Drop a queued pin: the reader scrolled away (by hand or a jump) before it ran.
+    func cancel() {
+        generation += 1
+        scheduled = false
+    }
 
     func request(_ toEnd: @escaping () -> Void) {
         guard !scheduled, streak < Self.maxStreak else { return }
         scheduled = true
         streak += 1
+        let queued = generation
         DispatchQueue.main.async { [self] in
+            guard queued == generation else { return }
             scheduled = false
             toEnd()
             // A quiet moment (no further size change asked for a pin) ends the streak.

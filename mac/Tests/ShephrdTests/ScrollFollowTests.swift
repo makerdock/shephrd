@@ -161,6 +161,28 @@ final class ScrollFollowTests: XCTestCase {
     func testAnUnchangedHeightDoesNotPin() {
         XCTAssertFalse(atEnd().pinsToEnd(heightFrom: 15_000, to: 15_000.2))
     }
+
+    /// #312: code scrolling the chat up (no hand on it) stops following, so no pin or bottom anchor pulls it back; the
+    /// lazy stack re-estimating rows and the viewport growing do not.
+    func testAJumpAwayStopsFollowingButReestimatesAndResizesDoNot() {
+        var s = atEnd()
+        XCTAssertTrue(s.jumped(from: 6_000, to: 0, extentDelta: 400), "scrolled to the top in code")
+        XCTAssertFalse(s.following)
+        XCTAssertFalse(s.pinsToEnd(heightFrom: 6_000, to: 6_400), "and growth no longer pins")
+
+        var r = atEnd()
+        XCTAssertFalse(r.jumped(from: 15_000, to: 14_462, extentDelta: 11_000), "rows re-estimated (measured: −538 while +11k)")
+        XCTAssertTrue(r.following)
+
+        var v = atEnd()
+        XCTAssertFalse(v.jumped(from: 6_000, to: 5_700, extentDelta: -300), "the viewport grew 300pt")
+        XCTAssertFalse(v.jumped(from: 6_000, to: 5_980, extentDelta: 0), "a nudge within the slack")
+        XCTAssertTrue(v.following)
+
+        var h = atEnd()
+        h.userScrolling = true
+        XCTAssertFalse(h.jumped(from: 6_000, to: 0, extentDelta: 0), "a hand scroll is userScrolled's to judge")
+    }
 }
 
 @MainActor
@@ -174,5 +196,18 @@ final class PinToEndTests: XCTestCase {
         XCTAssertEqual(runs, 0, "never inline")
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         XCTAssertEqual(runs, PinToEnd.maxStreak)
+    }
+
+    /// A pin queued before the reader scrolls away never runs, and the next request after it does.
+    func testACancelledPinNeverRuns() {
+        let pin = PinToEnd()
+        var runs = 0
+        pin.request { runs += 1 }
+        pin.cancel()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(runs, 0)
+        pin.request { runs += 1 }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(runs, 1)
     }
 }
