@@ -223,6 +223,31 @@ final class MobileStore {
         addingServer = true
     }
 
+#if DEBUG
+    /// `MachinesFixtureScreen`: a pairing list with `activeId` active, no Keychain, no connect.
+    func seedMachinesFixture(activeId: String) {
+        let info = ServerInfo(id: activeId, name: "studio", hostname: "studio", os: "darwin", version: "0.1.0", herdrVersion: "0.9.5")
+        let c = Connection(url: URL(string: "https://100.64.0.8:4849")!, fingerprint: String(repeating: "ab", count: 32), token: "fixture",
+                           deviceId: "fixture", expiresAt: (Date().timeIntervalSince1970 + 21 * 86_400) * 1000, server: info, name: "studio")
+        servers = ConnectionList(connections: [c], activeId: c.id)
+    }
+#endif
+
+    /// Opens the pair screen to re-pair the server `id` (the Machines page's row), active or not.
+    func startRepair(_ id: String) {
+        guard servers.connections.contains(where: { $0.id == id }) else { return }
+        repairingId = id
+        otherServer = nil
+        addingServer = true
+    }
+
+    /// "Edit address" on the Machines page's row: the sheet edits the active server, so make `id` the active one first.
+    func startEditAddress(_ id: String) {
+        switchServer(to: id)
+        guard connection?.id == id else { return }
+        editingAddress = true
+    }
+
     /// Leaves the pair screen without re-pairing.
     func cancelRepair() {
         repairingId = nil

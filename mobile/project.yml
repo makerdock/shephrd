@@ -105,6 +105,12 @@ targets:
       # unreachable) (Foundation only; tested in the Mac's test target as PairHealthTests).
       - path: ../mac/Sources/Shephrd/Models/PairHealth.swift
         group: Shared
+      # The Machines page's list (`MachineList`) and the probe's rows (`ServerProbe`: reachable / expired / revoked / certificate
+      # changed / unreachable) (Foundation only; tested in the Mac's test target as MachinesDecodingTests and ServerProbeTests).
+      - path: ../mac/Sources/Shephrd/Models/Machines.swift
+        group: Shared
+      - path: ../mac/Sources/Shephrd/Models/ServerProbe.swift
+        group: Shared
       # The wordy Needs-you fixture cards, for `-cardFixtures` screenshots (Foundation only; the Mac renders them too).
       - path: ../mac/Sources/Shephrd/Models/CardFixtures.swift
         group: Shared

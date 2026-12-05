@@ -84,6 +84,12 @@ enum ConnectionProblem: Equatable, Sendable {
             case .cancelled, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate,
                  .serverCertificateNotYetValid:
                 return .certificateChanged
+            case .timedOut:
+                return .unreachable(detail: "It didn't answer in time.")
+            case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
+                return .unreachable(detail: "Nothing answered at that address.")
+            case .notConnectedToInternet, .networkConnectionLost:
+                return .unreachable(detail: "This device lost its network connection.")
             default:
                 break
             }

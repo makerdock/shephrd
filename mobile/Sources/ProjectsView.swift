@@ -436,6 +436,8 @@ struct ConnectionMenu: View {
     var inToolbar = false
     /// ⋯ → Settings: harness, model and Instabox (PhoneSettingsView.swift).
     @State private var showSettings = false
+    /// ⋯ → Machines: the servers, devices, boxes and NoMac, read-only (MachinesView.swift).
+    @State private var showMachines = false
 
     private var drawsCircle: Bool {
         if #available(iOS 26, *) { return !inToolbar }
@@ -446,6 +448,7 @@ struct ConnectionMenu: View {
         Menu {
             if let showAll { Button("All projects", systemImage: "list.bullet") { showAll.wrappedValue = true } }
             Button("Settings", systemImage: "gearshape") { showSettings = true }
+            Button("Machines", systemImage: "server.rack") { showMachines = true }
             if let c = store.connection {
                 Section {
                     Text(c.url.host ?? "")
@@ -472,6 +475,10 @@ struct ConnectionMenu: View {
         }
         .sheet(isPresented: $showSettings) {
             NavigationStack { PhoneSettingsView() }
+                .presentationBackground(Theme.sheet)
+        }
+        .sheet(isPresented: $showMachines) {
+            NavigationStack { MachinesView() }
                 .presentationBackground(Theme.sheet)
         }
     }

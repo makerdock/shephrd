@@ -79,6 +79,9 @@ final class LanClient: @unchecked Sendable {
     /// `GET /api/server`: which server this is (on the phone's allowlist), for a pairing made before servers had an id.
     func server() async throws -> ServerInfo { try await send(ServerInfo.self, "GET", "api/server") }
 
+    /// `GET /api/machines`: this server, its paired devices, cloud boxes and NoMac (read-only, on the phone's allowlist).
+    func machines() async throws -> MachineList { try await send(MachineList.self, "GET", "api/machines") }
+
     /// `GET /api/settings`: the primary harness per level (`HarnessSettings`), edited in "All projects". Allowlisted.
     func harnessSettings() async throws -> HarnessSettings { try await send(HarnessSettings.self, "GET", "api/settings") }
 
