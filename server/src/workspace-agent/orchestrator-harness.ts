@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { OrchestratorHarness, OrchestratorHarnessStatus, OrchestratorHarnessUpdate } from '@shephrd/shared';
 import { config } from '../config.ts';
-import { readHarnessSettings } from '../settings.ts';
+import { readHarnessSettings, writeHarnessSettings } from '../settings.ts';
 
 /**
  * Which driver and harness the headless Workspace agent runs on (docs/plans/orchestrator-harness.md): the embedded
@@ -98,6 +98,19 @@ export function updateOrchestratorHarness(patch: OrchestratorHarnessUpdate): Orc
     });
   }
   return orchestratorHarnessStatus();
+}
+
+/**
+ * `updateOrchestratorHarness` plus what a harness switch means elsewhere: picking Claude, Codex or Devin also makes it
+ * the primary harness new Sessions start on (eve is orchestrator-only and never does). The caller reconfigures the
+ * running agents. Shared by `PUT /api/orchestrator/harness` (the Mac) and `PUT /api/settings/phone` (phone-settings.ts).
+ */
+export function applyOrchestratorHarness(patch: OrchestratorHarnessUpdate): OrchestratorHarnessStatus {
+  const status = updateOrchestratorHarness(patch);
+  if ((patch.driver !== undefined || patch.harness !== undefined) && status.harness !== 'eve') {
+    writeHarnessSettings({ ...readHarnessSettings(), orchestrator: status.harness }, 'orchestrator');
+  }
+  return status;
 }
 
 /** The ledger driver key of a running backend: sessions never port across these. */

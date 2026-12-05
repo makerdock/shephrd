@@ -107,6 +107,15 @@ file pins, so a PUT can't change them). The token is never returned. The Swift m
 `mac/…/Models/OrchestratorModel.swift`; `OrchestratorModelUpdate` there encodes each field as keep/clear/set with a
 custom `encode(to:)`, so `.clear` writes an explicit JSON `null`.
 
+## phone-settings.ts
+
+The iPhone's Settings page (docs/API.md "Phone settings"), re-exported from `index.ts`: `PhoneSettings` (`agents`,
+`agentKinds`, `orchestrator`: `PhoneOrchestratorSettings` with the Claude `endpoint` as host + model + `tokenSet` and
+`eve` as default model + host + `keySet`; `sandbox`: `PhoneSandboxSettings`, Instabox's switch and caps with their
+limits) and `PhoneSettingsUpdate` (every part optional; the server refuses unknown fields). A projection of the
+orchestrator and Instabox types above: never a token, key, endpoint URL path, sign-in code or account. Swift mirror:
+`mac/…/Models/PhoneSettings.swift`, compiled into the phone too.
+
 ## capabilities.ts
 
 Agent tools: the MCP servers and skills each harness gives an orchestrator (docs/API.md "Agent tools"), re-exported from

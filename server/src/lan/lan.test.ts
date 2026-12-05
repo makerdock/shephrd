@@ -381,6 +381,34 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('POST', '/api/workspaces/w1/uploads/x'));
   });
 
+  it('settings: the phone page and the primary harness, never the endpoint, tokens or Instabox sign-in', () => {
+    assert.deepEqual(
+      LAN_ALLOWLIST.filter((r) => r.method === 'PUT').map((r) => r.path),
+      ['/api/settings', '/api/settings/phone'],
+      'the only PUTs over Wi-Fi: the primary harness and the phone Settings page (phone-settings.ts validates both)',
+    );
+    assert.ok(isAllowed('GET', '/api/settings/phone'));
+    assert.ok(isAllowed('PUT', '/api/settings/phone'));
+    assert.ok(!isAllowed('POST', '/api/settings/phone'));
+    assert.ok(!isAllowed('PUT', '/api/settings/phone/x'));
+    assert.ok(!isAllowed('PUT', '/api/Settings/phone'));
+    for (const [m, p] of [
+      ['GET', '/api/orchestrator/model'],
+      ['PUT', '/api/orchestrator/model'],
+      ['GET', '/api/orchestrator/harness'],
+      ['PUT', '/api/orchestrator/harness'],
+      ['GET', '/api/instabox'],
+      ['POST', '/api/instabox/login'],
+      ['PUT', '/api/instabox/github'],
+      ['POST', '/api/instabox/github/cli'],
+      ['PUT', '/api/instabox/claude'],
+      ['PUT', '/api/instabox/settings'],
+      ['PUT', '/api/composio'],
+    ] as const) {
+      assert.ok(!isAllowed(m, p), `${m} ${p} stays on the Mac`);
+    }
+  });
+
   it('artifacts: the list and pages need a token, and only plain paths under an artifact get through', async () => {
     const ok: string[] = [
       '/api/artifacts?workspace=w1',

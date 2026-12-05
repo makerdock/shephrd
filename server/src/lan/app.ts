@@ -61,6 +61,8 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * Answer a terminal prompt a stuck agent is waiting on (`/screen-prompts/:id/answer`: a menu option, y/n or a reply, by the
  * card's prompt id, while that prompt is still on screen).
  * Paste an API key an agent asked for (`/secrets/:id/answer`: by id, while it waits, into the file it already names).
+ * The Settings page (`/settings/phone`): read and change the harness, model and Instabox switch and caps; never a key,
+ * token, endpoint URL or Instabox sign-in.
  * Start, read, use, resume (after a dropped socket) and end a voice call with a Workspace's agent (`/calls`, `/calls/:id`,
  * `/calls/:id/tool`, `/calls/:id/resume`, `/calls/:id/end`).
  * Squash-merge a card's PR after an explicit confirm on the phone (`/attention/merge`: that card's PR only, gated like
@@ -164,6 +166,13 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // later start launches; it starts nothing itself.
   route('GET', '/api/settings'),
   route('PUT', '/api/settings'),
+  // The phone's Settings page (phone-settings.ts): a secret-free projection of the harness, model and Instabox settings.
+  // Read: the primary harness, the Workspace agent's harness and model, Claude's endpoint host and model, eve's default
+  // model, Instabox's switch and caps; keys, tokens and Instabox Secrets only as set / not set, no sign-in code or account.
+  // Write: only those choices, each validated (known harnesses, the model-id grammar, the caps' ranges, no unknown
+  // field). No endpoint URL, token, Secret or Instabox sign-in: `/api/orchestrator/*` and `/api/instabox*` stay off this list.
+  route('GET', '/api/settings/phone'),
+  route('PUT', '/api/settings/phone'),
   // Voice calls with a Workspace's agent (calls/): start one (the reply carries a short-lived OpenAI client secret for
   // that call only, never the API key), read it, run one of its tools, end it. The tools do only what this list already
   // allows (a message to a Session or the Workspace agent, a hook-held prompt's answer, an outcome decision); every write

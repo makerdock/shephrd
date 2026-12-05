@@ -196,7 +196,43 @@ When the caller doesn't pick a harness the server's primary harness decides (`se
 (`/workspaces/:id/workspace-agent`, `/hooks/workspace-created`), a Project (`/workspaces/:id/tabs` or `start_project`
 without `kind`), a Session (`spawn_session` without `harness`) and an idea's planning agent; `worker` covers a local
 `spawn_worker`. Both default to `claude`. Cloud Sessions always run Claude Code; the headless
-Workspace agent follows `orchestrator` (Claude on the Agent SDK, Codex and Devin on acpx). The apps edit it in the Mac's Settings → General and the phone's "All projects" (both routes are on the LAN allowlist).
+Workspace agent follows `orchestrator` (Claude on the Agent SDK, Codex and Devin on acpx). The Mac edits it in Settings → General; the phone in its Settings page (`/api/settings/phone`, below). Both routes are on the LAN allowlist.
+
+### Phone settings (`GET`/`PUT /api/settings/phone`)
+
+The iPhone's Settings page (`server/src/phone-settings.ts`, wire types `packages/shared/src/phone-settings.ts`, Swift
+`mac/…/Models/PhoneSettings.swift`). A narrow projection of the Mac's settings routes, which stay off the LAN allowlist
+(`/api/orchestrator/model`, `/api/orchestrator/harness`, `/api/instabox*`): the same files are read and written, with the
+same side effects (a harness switch reconfigures the Workspace agents and moves the primary, a primary change queues
+open local sessions for migration), but only these fields.
+
+`GET` → `PhoneSettings`:
+
+- `agents` (`HarnessSettings`) and `agentKinds`: the primary harness for new agents and new Workers.
+- `orchestrator`: `harness` (`claude` | `codex` | `devin` | `eve`), `driver`, `harnesses`, `model` (Codex/Devin
+  `--model` or eve's model; null = default, always null on Claude); `endpoint` `{provider, model, tokenSet, modelPinned}`
+  (Claude's Anthropic-compatible endpoint: `provider` is `"Anthropic"` or the endpoint URL's **host only**, never its
+  path or the token); `eve` `{defaultModel, provider, keySet}` (host only; the key as a boolean).
+- `sandbox` (Instabox; null when it couldn't be read): `installed`, `signedIn`, `githubSet`, `claudeSet`, `ready`,
+  `enabled`, `maxBoxes`, `dailyUsd`, `maxBoxesLimit` (50), `dailyUsdLimit` (500), `boxes`, `error` (redacted). No account
+  login, sign-in code or Secret name.
+
+`PUT` with `PhoneSettingsUpdate` (every part optional) → the new `PhoneSettings`:
+
+| Field | Accepts | Effect |
+|---|---|---|
+| `agents.orchestrator`, `agents.worker` | a `TabAgentKind` | as `PUT /api/settings` |
+| `orchestrator.harness` | `claude`, `codex`, `devin`, `eve` | as `PUT /api/orchestrator/harness` with the harness's own driver (sdk / acpx / acpx / eve); a switch clears `model` unless one is sent |
+| `orchestrator.model` | a model id (the `/api/orchestrator/*` grammar: `^[A-Za-z0-9][A-Za-z0-9._:/@+[\]-]{0,199}$`) or null | the acpx / eve model; 400 while the harness is Claude |
+| `orchestrator.endpointModel` | a model id or null | Claude's model on its endpoint (`orchestrator-model.json`); 409 when `SHEPHRD_ORCHESTRATOR_MODEL` pins it. The endpoint URL and token are not writable here |
+| `sandbox.enabled` | boolean | Instabox's "Run every Session in Instabox"; turning it on before `ready` is 409 |
+| `sandbox.maxBoxes` | whole number 1…50 | boxes alive at once |
+| `sandbox.dailyUsd` | number above 0, at most 500 | daily spend limit |
+
+Anything else is refused with 400 before a write: an unknown field at any level (`baseUrl`, `token`, `github`…), a wrong
+type, an unknown harness or kind, a model id outside the grammar, a cap out of range, and `agents.orchestrator` with a
+different non-eve `orchestrator.harness` in the same body (the two are one setting). The checks that need state (a Claude
+model on a pinned endpoint, Instabox not ready) also run before the first write, so a refused body changes nothing.
 
 ## Workspaces and Projects
 
@@ -1481,7 +1517,8 @@ Destination:
 
 Settings → Instabox: connect the account cloud Sessions run on, and send the orchestrator's Sessions there by default.
 Wire types: `packages/shared/src/instabox.ts`. Code: `server/src/cloud/{service,routes,prefs,default-runner}.ts`. Localhost
-and full-scope devices; not on the phone's allowlist. No route returns a token.
+and full-scope devices; not on the phone's allowlist (the phone changes only the switch and caps, through
+`/api/settings/phone`, "Phone settings"). No route returns a token.
 
 | Method | Path | What |
 |---|---|---|
@@ -1811,6 +1848,7 @@ and reports `tls: false`.
 | POST | `/api/slack-summary/items/:id/dismiss` | The card's Dismiss: hides an item for good. Nothing touches Slack. |
 | GET | `/api/server` | `ServerInfo`: which server this is (`id` stable across restarts and IP changes). Read-only. |
 | GET/PUT | `/api/settings` | `HarnessSettings`: the primary harness — what a new agent starts on when the caller doesn't pick one ("The primary harness" above). PUT takes either field alone. Picking one changes what a later start launches; it starts nothing itself. |
+| GET/PUT | `/api/settings/phone` | `PhoneSettings`: the phone's Settings page ("Phone settings" above). Read: harness, model, Instabox switch and caps, with keys, tokens and Instabox Secrets only as set / not set. Write: those choices only, every value validated, unknown fields refused. No endpoint URL, token, Secret or Instabox sign-in: `/api/orchestrator/*` and `/api/instabox*` are not on the LAN. |
 | GET | `/api/composio` | Composio's connected apps (`ComposioStatus`), read-only: no key. |
 | GET | `/api/composio/toolkits` | Composio's catalog, searched (`ComposioToolkitPage`). Read-only. |
 | POST | `/api/composio/connect` | A sign-in link for one app (`{redirectUrl}`), which the phone opens in Safari. It changes nothing until the user signs in on Composio's page. Disconnecting, the key and the switches stay on the Mac. |

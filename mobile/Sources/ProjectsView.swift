@@ -426,6 +426,8 @@ struct ConnectionMenu: View {
     /// In a navigation bar. iOS 26 puts every toolbar item on its own glass circle, so drawing ours as well showed two
     /// rings (the project pages' ⋯); there the glass is the circle. Elsewhere (the Overview's own header) we draw it.
     var inToolbar = false
+    /// ⋯ → Settings: harness, model and Instabox (PhoneSettingsView.swift).
+    @State private var showSettings = false
 
     private var drawsCircle: Bool {
         if #available(iOS 26, *) { return !inToolbar }
@@ -435,6 +437,7 @@ struct ConnectionMenu: View {
     var body: some View {
         Menu {
             if let showAll { Button("All projects", systemImage: "list.bullet") { showAll.wrappedValue = true } }
+            Button("Settings", systemImage: "gearshape") { showSettings = true }
             if let c = store.connection {
                 Section {
                     Text(c.url.host ?? "")
@@ -453,6 +456,10 @@ struct ConnectionMenu: View {
                 .frame(width: 36, height: 36)
                 .background(drawsCircle ? Theme.surface2 : .clear, in: Circle())
                 .accessibilityLabel("More")
+        }
+        .sheet(isPresented: $showSettings) {
+            NavigationStack { PhoneSettingsView() }
+                .presentationBackground(Theme.sheet)
         }
     }
 }

@@ -99,6 +99,9 @@ export function runCli(args: string[], opts: { stdin?: string; timeoutMs?: numbe
       clearTimeout(timer);
       resolve({ code: code ?? 1, stdout, stderr });
     });
+    // A CLI that exits without reading stdin makes this write fail (EPIPE). Unhandled, that error took the whole server
+    // down; the exit code (`close` above) is what decides the result.
+    child.stdin.on('error', () => {});
     child.stdin.end(opts.stdin ?? '');
   });
 }
