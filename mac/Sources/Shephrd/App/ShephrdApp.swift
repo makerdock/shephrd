@@ -23,7 +23,7 @@ import SwiftUI
 /// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
 /// `--render-instabox <dir> [--live]` renders Settings → Instabox in each state (fixtures, or the live server's), then exits.
 /// `--render-setup <dir> [--live]` renders the server setup screen in each state (fixtures, or the live server's), then exits.
-/// `--render-machines <dir>` renders the Machines page from fixtures (light and dark schemes), then exits.
+/// `--render-machines <dir>` renders the Machines page from fixtures to machines.png, then exits.
 /// `--render-mac-mode <dir>` renders onboarding's "How should this Mac run Shephrd?" and Settings' mode row (fixtures), then exits.
 /// `--render-updates <dir>` renders Settings → Updates in each state (fixtures), then exits.
 /// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.

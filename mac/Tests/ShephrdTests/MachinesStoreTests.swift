@@ -57,7 +57,7 @@ final class MachinesStoreTests: XCTestCase {
         let local = Stub(info: .success(info("studio")), list: .success(list(json: """
             {"serverId":"studio","serverName":"studio","machines":[
               {"id":"studio","kind":"server","name":"studio","status":"ok","sessions":["a","b","c"],
-               "server":{"herdrConnected":true,"load":{"level":"busy","perCore":1.2,"cores":8,"manualPause":false}}}]}
+               "server":{"herdrConnected":true,"load":{"level":"busy","perCore":1.2,"cores":8,"manualPause":false},"disk":{"freeBytes":1,"totalBytes":2},"memory":null}}]}
             """)))
         let remote = Stub(info: .success(info("shephrd-core")))
         let s = store([ServerConnection.localId: local, "box-1": remote])
@@ -134,6 +134,11 @@ final class MachinesStoreTests: XCTestCase {
             {"spend":{"instaboxAccountTodayUsd":1.2,"capUsd":5},"machines":[]}
             """)
         XCTAssertEqual(MachinesView.instaboxTitle(list: l, boxes: 3), "Instabox · $1.20 of $5.00 today (estimated) · 3 boxes")
+        let both = list(json: """
+            {"spend":{"instaboxAccountTodayUsd":1.2,"shephrdBoxesTodayUsd":0.8,"capUsd":5},"machines":[]}
+            """)
+        XCTAssertEqual(MachinesView.instaboxTitle(list: both, boxes: 1),
+                       "Instabox · $1.20 of $5.00 today (estimated, Shephrd's boxes $0.80) · 1 box")
         XCTAssertEqual(MachinesView.shortId("box:b1a2c3d4e5"), "b1a2c3d4")
         let row = MachineServerRow(id: "x", name: "x", address: "h:1", isRemote: true, reason: "Can't reach x", needsRepair: false)
         XCTAssertEqual(MachinesView.serverDetail(row), "h:1 · Can't reach x")

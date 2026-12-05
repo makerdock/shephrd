@@ -1,10 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// `--render-machines <dir>`: the Machines page off screen from fixtures, to `machines-dark.png` and `machines-light.png`,
+/// `--render-machines <dir>`: the Machines page off screen from fixtures, to `machines.png` (the app's palette is dark),
 /// then exits. Two servers (the second needs re-pairing), two paired devices, three Instabox boxes (one an orphan) and
 /// NoMac running. A scratch UserDefaults suite and an in-memory token vault: nothing the real app reads, no server called.
-/// The app's palette is dark; "light" renders the same page under the light colour scheme to show it reads either way.
 @MainActor
 enum MachinesSnapshot {
     private static let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -52,22 +51,31 @@ enum MachinesSnapshot {
         let defaults = UserDefaults(suiteName: suite)!
         let connections = ConnectionStore(defaults: defaults, vault: MemoryVault())
         let store = AppStore(demo: true)
-        var ok = true
-        for (scheme, name) in [(ColorScheme.dark, "machines-dark"), (.light, "machines-light")] {
-            let machines = MachinesStore(connections: connections, fixtureRows: fixtureRows(), activeId: ServerConnection.localId)
-            let view = MachinesView(machines: machines, snapshot: true, now: now)
-                .environment(store)
-                .environment(\.renderingSnapshot, true)
-                .environment(\.colorScheme, scheme)
-                .frame(width: 820)
-            let r = ImageRenderer(content: view)
-            r.scale = 2
-            r.proposedSize = ProposedViewSize(width: 820, height: nil)
-            guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-                  let png = rep.representation(using: .png, properties: [:]) else { ok = false; continue }
-            let file = out.appendingPathComponent("\(name).png")
-            try? png.write(to: file)
-            print("\(file.path)  \(Int(img.size.width))×\(Int(img.size.height)) pt")
+        let machines = MachinesStore(connections: connections, fixtureRows: fixtureRows(), activeId: ServerConnection.localId)
+        let view = MachinesView(machines: machines, snapshot: true, now: now)
+            .environment(store)
+            .environment(\.renderingSnapshot, true)
+            .environment(\.colorScheme, .dark)
+            .frame(width: 820)
+            .background(Color(nsColor: .windowBackgroundColor))
+        // NSHostingView + cacheDisplay, not ImageRenderer: ImageRenderer draws AppKit-backed controls (Button, Menu) as
+        // placeholders.
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: .darkAqua)
+        let size = host.fittingSize
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        var ok = false
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                let file = out.appendingPathComponent("machines.png")
+                ok = (try? png.write(to: file)) != nil
+                print("\(file.path)  \(Int(size.width))×\(Int(size.height)) pt")
+            }
         }
         UserDefaults().removePersistentDomain(forName: suite)
         exit(ok ? 0 : 1)

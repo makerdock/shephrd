@@ -50,7 +50,7 @@ struct MachineServerRow: Identifiable, Equatable {
 @Observable
 @MainActor
 final class MachinesStore {
-    static let interval: Duration = .seconds(15)
+    nonisolated static let interval: Duration = .seconds(15)
 
     private(set) var rows: [MachineServerRow] = []
     private(set) var loaded = false

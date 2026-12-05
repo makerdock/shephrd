@@ -189,15 +189,17 @@ struct MachinesView: View {
         }
     }
 
-    /// "Instabox · $1.20 of $5.00 today (estimated) · 3 boxes".
+    /// "Instabox · $1.20 of $5.00 today (estimated, Shephrd's boxes $0.80) · 3 boxes". The cap applies to the account total
+    /// (decision D5); Shephrd's own share shows beside it when the provider can split it out.
     static func instaboxTitle(list: MachineList?, boxes: Int) -> String {
         var title = "Instabox"
         if let spend = list?.spend {
             let spent = spend.instaboxAccountTodayUsd.map { "$" + String(format: "%.2f", $0) }
             let cap = spend.capUsd.map { "$" + String(format: "%.2f", $0) }
+            let ours = spend.shephrdBoxesTodayUsd.map { ", Shephrd's boxes $" + String(format: "%.2f", $0) } ?? ""
             switch (spent, cap) {
-            case let (s?, c?): title += " · \(s) of \(c) today (estimated)"
-            case let (s?, nil): title += " · \(s) today (estimated)"
+            case let (s?, c?): title += " · \(s) of \(c) today (estimated\(ours))"
+            case let (s?, nil): title += " · \(s) today (estimated\(ours))"
             case let (nil, c?): title += " · cap \(c) a day"
             default: break
             }
