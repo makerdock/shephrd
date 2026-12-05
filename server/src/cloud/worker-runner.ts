@@ -23,7 +23,7 @@ export interface WorkerRunnerFacts {
   harness: TabAgentKind;
   /** The task touches Swift/Xcode/simulator work. */
   apple: boolean;
-  /** Boxes get NoMac: this machine has a key to save as a Secret. */
+  /** Boxes get NoMac: this machine's key is saved as an Instabox Secret (`nomac.ts` `syncNomacSecret`). */
   nomacInBoxes: boolean;
 }
 
@@ -39,7 +39,7 @@ export function chooseWorkerRunner(f: WorkerRunnerFacts): WorkerRunnerChoice {
   if (!f.enabled) return local('Instabox is off (Settings → Instabox)');
   if (!f.repo) return local('the Workspace has no GitHub origin for a box to clone');
   if (f.harness !== 'claude') return local(`a box runs Claude Code only, and the Worker harness is ${f.harness}`);
-  if (f.apple && !f.nomacInBoxes) return local('Swift/Xcode work needs NoMac, and NoMac is not signed in on this machine, so a box has no key');
+  if (f.apple && !f.nomacInBoxes) return local('Swift/Xcode work needs NoMac, and boxes have no NoMac key (not signed in here, or its Instabox Secret could not be saved)');
   return { runner: 'cloud', note: null };
 }
 

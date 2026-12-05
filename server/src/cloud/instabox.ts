@@ -242,6 +242,12 @@ export class InstaboxProvider implements BoxProvider {
     if (r.code !== 0) throw new Error(`instabox secrets set failed (exit ${r.code})`);
   }
 
+  async hasSecret(name: string, hosts: string[]): Promise<boolean> {
+    const out = await cliJson<{ items?: { name?: string; delivery?: string; hosts?: string[] }[] }>(['secrets', 'ls'], { timeoutMs: 30_000 });
+    const s = (out.items ?? []).find((i) => i.name === name && i.delivery === 'proxy');
+    return !!s && hosts.every((h) => s.hosts?.includes(h));
+  }
+
   async remove(boxId: string): Promise<void> {
     await cliJson(['rm', checkId(boxId), '--yes'], { timeoutMs: 120_000 });
   }
