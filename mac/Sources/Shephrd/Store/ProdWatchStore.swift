@@ -144,7 +144,7 @@ extension ProdWatchMode {
     }
 }
 
-/// Fixtures for `--demo` and the `--render-prodwatch-*` flags (demo Workspace ids `wA`, `wC`, `wE`). Times are relative to `now`.
+/// Fixtures for `--demo` and the `--render-prodwatch-*` flags (demo Workspace ids `wA`, `wB`, `wC`). Times are relative to `now`.
 enum ProdWatchFixtures {
     static let hour = 3_600_000.0
 

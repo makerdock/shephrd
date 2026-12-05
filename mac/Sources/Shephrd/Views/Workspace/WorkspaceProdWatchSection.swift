@@ -103,7 +103,7 @@ enum WorkspaceProdWatchSnapshot {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let store = AppStore(demo: true)
         DemoData.load(into: store)
-        guard let ws = store.workspaces.first(where: { $0.id == "wA" }), let quiet = store.workspaces.first(where: { $0.id == "wE" }) else { exit(1) }
+        guard let ws = store.workspaces.first(where: { $0.id == "wA" }), let quiet = store.workspaces.first(where: { $0.id == "wB" }) else { exit(1) }
         var off = ProdWatchFixtures.detectOnly()
         off.settings.mode = .off
         draw("1-anomalies", ws, ProdWatchFixtures.withAnomalies(), store, out)
