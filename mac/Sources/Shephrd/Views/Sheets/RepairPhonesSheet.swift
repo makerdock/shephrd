@@ -78,11 +78,20 @@ enum RepairPhonesSnapshot {
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         let link = "shephrd-mobile://pair?url=https%3A%2F%2F100.64.0.12%3A4849&code=K7Q2M9XT4B&fp=\(String(repeating: "ab12", count: 16))&name=Core%20box&sid=4f0e7c1a-5a9b-4a55-9d3e-0c2f6f1d2b77"
         let p = LanPairing(code: "K7Q2M9XT4B", expiresAt: Date().timeIntervalSince1970 * 1000 + 300_000, link: link, scope: "phone")
-        let r = ImageRenderer(content: RepairPhonesSheet(serverName: "Core box", pairing: p).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
-        r.scale = 2
+        // NSHostingView + cacheDisplay, not ImageRenderer: ImageRenderer draws AppKit-backed buttons as placeholders.
+        let host = NSHostingView(rootView: RepairPhonesSheet(serverName: "Core box", pairing: p)
+            .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
+        host.appearance = NSAppearance(named: .darkAqua)
+        let size = host.fittingSize
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
         let file = url.appendingPathComponent("repair-phones.png")
-        guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else { exit(1) }
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { exit(1) }
         try? png.write(to: file)
         print(file.path)
         exit(0)
