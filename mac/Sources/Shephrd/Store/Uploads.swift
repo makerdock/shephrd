@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import UniformTypeIdentifiers
 
-// Images dropped on the composer (Composer.swift): uploaded through `POST /api/workspaces/:id/uploads`, the same route
+// Images dropped on, pasted into or attached in the composer (Composer.swift): uploaded through `POST /api/workspaces/:id/uploads`, the same route
 // the iPhone's composer uses, which stores a cleaned copy (no Exif/GPS, HEIC as JPEG) under `<dataDir>/uploads/`. The
 // returned path goes into the message text on its own line: Claude Code reads it, and the chat draws it inline.
 
@@ -34,9 +34,7 @@ enum DroppedImages {
            let url = await withCheckedContinuation({ (c: CheckedContinuation<URL?, Never>) in
                _ = provider.loadObject(ofClass: URL.self) { url, _ in c.resume(returning: url) }
            }) {
-            guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
-                  let data = try? Data(contentsOf: url) else { return nil }
-            return passThrough(data, type) ?? png(data).map { ($0, "image/png") }
+            return file(url)
         }
         for type in [UTType.png, .jpeg, .heic, .tiff, .image] where provider.hasItemConformingToTypeIdentifier(type.identifier) {
             let data = await withCheckedContinuation { (c: CheckedContinuation<Data?, Never>) in
@@ -46,6 +44,29 @@ enum DroppedImages {
             return passThrough(data, type) ?? png(data).map { ($0, "image/png") }
         }
         return nil
+    }
+
+    /// An image file's bytes and type (png, jpeg, heic, webp as they are; anything else image-like as PNG), or nil.
+    static func file(_ url: URL) -> (Data, String)? {
+        guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return passThrough(data, type) ?? png(data).map { ($0, "image/png") }
+    }
+
+    /// The images ⌘V would paste into the composer (PasteCatcherView): image files copied in Finder (at most
+    /// `maxCount`), else one image put there as data (a screenshot taken with ⌃⇧⌘4, a browser's Copy Image). None while
+    /// the pasteboard also has text, so a rich-text selection with a picture in it still pastes as words.
+    static func onPasteboard(_ pb: NSPasteboard) -> [(Data, String)] {
+        let urls = (pb.readObjects(forClasses: [NSURL.self], options: [
+            .urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier],
+        ]) as? [URL]) ?? []
+        if !urls.isEmpty { return urls.prefix(maxCount).compactMap(file) }
+        guard pb.string(forType: .string) == nil else { return [] }
+        for type in [UTType.png, .jpeg, .heic, .tiff] {
+            guard let data = pb.data(forType: NSPasteboard.PasteboardType(type.identifier)) else { continue }
+            if let image = passThrough(data, type) ?? png(data).map({ ($0, "image/png") }) { return [image] }
+        }
+        return []
     }
 
     private static func passThrough(_ data: Data, _ type: UTType) -> (Data, String)? {

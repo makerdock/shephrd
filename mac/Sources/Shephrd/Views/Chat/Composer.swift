@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Message box with a mic and a send button. Typing `@` lists `mentionables`; picking one makes the next send go to
 /// that agent's pane (a Worker, or another Project's agent) instead of the chat's own agent.
@@ -18,7 +19,7 @@ struct Composer: View {
     var accessory: AnyView? = nil
     var onSend: (String, Mentionable?) -> Void
     var onMic: (() -> Void)?
-    /// Set to take dropped images: each is uploaded to this Workspace (Store/Uploads.swift) and its stored path goes into
+    /// Set to take images (dropped, pasted with ⌘V, or picked with the paperclip): each is uploaded to this Workspace (Store/Uploads.swift) and its stored path goes into
     /// the text on its own line, which is how the agent reads it and how the chat draws it inline. A large paste goes the
     /// same way, as a text file (PasteOffload.swift).
     var uploadWorkspaceId: String? = nil
@@ -33,6 +34,8 @@ struct Composer: View {
     /// focus from the main chat's composer. It also leaves `AppStore.composerFocused` (the main composer's mirror)
     /// alone. Nil: the main composer, as it has always been.
     var focusRequest: Binding<Bool>? = nil
+    /// Whether the server is on another machine; nil reads the store's (`AppStore.isRemote`). Set by tests.
+    var serverIsRemote: Bool? = nil
 
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var renderingSnapshot
@@ -45,6 +48,8 @@ struct Composer: View {
     @State private var uploading = 0
     /// This composer, as the holder of the pastes in it (`PasteUploads`).
     @State private var composerId = UUID()
+    /// Files on this Mac named in the text, uploading or failed, while the server is remote (LocalFiles.swift).
+    @State private var localUploads: [LocalUpload] = []
 
     /// The `@word` being typed at the end of the text, if any.
     private var mentionQuery: String? {
@@ -64,13 +69,14 @@ struct Composer: View {
         VStack(alignment: .leading, spacing: 10) {
             if let accessory { accessory }
             if !pasteErrors.isEmpty { failedPasteBar }
+            ForEach(localUploads.filter { $0.failure != nil }) { failedLocalBar($0) }
             ZStack(alignment: .bottomLeading) {
                 box
                 if !matches.isEmpty {
                     mentionList.offset(y: -64).zIndex(1)
                 }
             }
-            if !compact || uploading > 0 || pasting > 0 {
+            if !compact || uploading > 0 || pasting > 0 || localUploading > 0 {
                 Text(uploadingLabel ?? hint)
                     .font(Theme.font(compact ? 11.5 : 12)).foregroundStyle(Theme.textFaint).padding(.leading, compact ? 12 : 16)
             }
@@ -92,6 +98,7 @@ struct Composer: View {
             if new.count > old.count, let why = new.last { store.toast = "Couldn't attach the paste: \(why)" }
         }
         .onDisappear { leavePastes(of: pasteChat) }
+        .onChange(of: text) { uploadLocalFiles() }
     }
 
     var body: some View {
@@ -131,6 +138,10 @@ struct Composer: View {
             guard !PasteOffload.isCloud(paneId: target?.paneId ?? pasteChat, in: store) else { return false }
             pastes.add(pasted, chat: pasteChat, workspaceId: ws, owner: composerId, api: store.api)
             return true
+        } onImages: { images in
+            guard let ws else { return false }
+            attach(images, workspaceId: ws)
+            return true
         }
     }
 
@@ -152,6 +163,9 @@ struct Composer: View {
 
     private var uploadingLabel: String? {
         if uploading > 0 { return "Uploading \(uploading == 1 ? "image" : "\(uploading) images")…" }
+        if localUploading > 0 {
+            return "Uploading \(localUploading == 1 ? "a file" : "\(localUploading) files") from this Mac to \(store.serverName)…"
+        }
         if pasting > 0 { return "Uploading \(pasting == 1 ? "paste" : "\(pasting) pastes") as a file…" }
         return nil
     }
@@ -169,6 +183,69 @@ struct Composer: View {
             .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
             Button("Discard") {
                 if let pasteChat { pastes.discardFailed(owner: composerId, chat: pasteChat) }
+            }
+            .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.textFaint)
+        }
+        .padding(.horizontal, compact ? 12 : 16)
+    }
+
+    // MARK: - Local files, for a remote server (LocalFiles.swift)
+
+    private var remote: Bool { serverIsRemote ?? store.isRemote }
+    private var localUploading: Int { localUploads.filter { $0.failure == nil }.count }
+
+    /// New local paths in the text start uploading; failed ones whose path you deleted are let go.
+    private func uploadLocalFiles() {
+        guard remote, !renderingSnapshot, let ws = uploadWorkspaceId else { return }
+        localUploads.removeAll { $0.failure != nil && !text.contains($0.found.raw) }
+        for found in LocalFiles.find(in: text) where !localUploads.contains(where: { $0.found.raw == found.raw }) {
+            let item = LocalUpload(found: found)
+            localUploads.append(item)
+            startLocalUpload(item.id, workspaceId: ws)
+        }
+    }
+
+    /// Uploads one, then puts the server's path where the local one was.
+    private func startLocalUpload(_ id: UUID, workspaceId: String) {
+        guard let item = localUploads.first(where: { $0.id == id }) else { return }
+        let path = item.found.path
+        Task {
+            let payload = await Task.detached { LocalFiles.payload(path) }.value
+            /// The server's path, or why not.
+            var serverPath: String?, why = ""
+            switch payload {
+            case .failure(let error): why = error.message
+            case .success(let (data, type)):
+                do { serverPath = try await store.api.upload(workspaceId: workspaceId, data: data, contentType: type).path }
+                catch { why = error.localizedDescription }
+            }
+            guard let i = localUploads.firstIndex(where: { $0.id == id }) else { return }
+            if let serverPath {
+                let raw = localUploads[i].found.raw
+                localUploads.remove(at: i)
+                if let next = LocalFiles.replacing(raw, with: serverPath, in: text) { text = next }
+            } else {
+                localUploads[i].failure = why
+                store.toast = "Couldn't upload \(localUploads[i].name): \(why)"
+            }
+        }
+    }
+
+    private func failedLocalBar(_ item: LocalUpload) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle").font(.system(size: 11)).foregroundStyle(Theme.text)
+            Text("Couldn't upload \(item.name): \(item.failure ?? "")")
+                .font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(2)
+            Spacer(minLength: 8)
+            Button("Retry") {
+                guard let ws = uploadWorkspaceId, let i = localUploads.firstIndex(where: { $0.id == item.id }) else { return }
+                localUploads[i].failure = nil
+                startLocalUpload(item.id, workspaceId: ws)
+            }
+            .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
+            Button("Remove") {
+                localUploads.removeAll { $0.id == item.id }
+                text = LocalFiles.removing(item.found.raw, from: text)
             }
             .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.textFaint)
         }
@@ -235,6 +312,16 @@ struct Composer: View {
                 .onKeyPress(.downArrow) { moveHighlight(1) }
                 .onKeyPress(.tab) { pickHighlighted() }
                 .onChange(of: mentionQuery) { highlighted = 0 }
+            if let ws = uploadWorkspaceId, !disabled {
+                Button { chooseImages(workspaceId: ws) } label: {
+                    Image(systemName: "paperclip").font(.system(size: 12)).foregroundStyle(Theme.text)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Theme.ink3))
+                }
+                .buttonStyle(.plain)
+                .help("Attach images (you can also drop or paste them)")
+                .accessibilityLabel("Attach images")
+            }
             if let onMic {
                 Button(action: onMic) {
                     Image(systemName: "mic").font(.system(size: 12)).foregroundStyle(Theme.text)
@@ -287,15 +374,47 @@ struct Composer: View {
                     store.toast = "Only images can be attached"
                     continue
                 }
-                do {
-                    let img = try await store.api.upload(workspaceId: workspaceId, data: data, contentType: type)
-                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    text = trimmed.isEmpty ? img.path : trimmed + "\n" + img.path
-                } catch {
-                    store.toast = "Couldn't attach the image: \(error.localizedDescription)"
-                }
+                await upload(data, type, workspaceId: workspaceId)
             }
             focused = true
+        }
+    }
+
+    /// Pasted or picked images: uploaded in order, each path into the text like a dropped image's.
+    private func attach(_ images: [(Data, String)], workspaceId: String) {
+        let batch = Array(images.prefix(DroppedImages.maxCount))
+        uploading += batch.count
+        Task {
+            for (data, type) in batch {
+                defer { uploading -= 1 }
+                await upload(data, type, workspaceId: workspaceId)
+            }
+            focused = true
+        }
+    }
+
+    /// The paperclip: pick image files to attach.
+    private func chooseImages(workspaceId: String) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "Attach"
+        guard panel.runModal() == .OK else { return }
+        let images = panel.urls.prefix(DroppedImages.maxCount).compactMap(DroppedImages.file)
+        if images.count < min(panel.urls.count, DroppedImages.maxCount) { store.toast = "Only images can be attached" }
+        attach(images, workspaceId: workspaceId)
+    }
+
+    /// One image to the server (Store/Uploads.swift); its stored path goes into the text on its own line.
+    private func upload(_ data: Data, _ type: String, workspaceId: String) async {
+        do {
+            let img = try await store.api.upload(workspaceId: workspaceId, data: data, contentType: type)
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            text = trimmed.isEmpty ? img.path : trimmed + "\n" + img.path
+        } catch {
+            store.toast = "Couldn't attach the image: \(error.localizedDescription)"
         }
     }
 
@@ -371,6 +490,15 @@ struct Composer: View {
         }
         guard pasteErrors.isEmpty else {
             store.toast = "A paste didn't upload. Retry or discard it, then send."
+            return
+        }
+        // A remote server can't read this Mac's files: never send a local path before its upload is in the text.
+        guard uploading == 0, localUploading == 0 else {
+            store.toast = "Still uploading. Send again in a moment."
+            return
+        }
+        guard !localUploads.contains(where: { $0.failure != nil }) else {
+            store.toast = "A file didn't upload to \(store.serverName). Retry or remove it, then send."
             return
         }
         guard !t.isEmpty else { return }

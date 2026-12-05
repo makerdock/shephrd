@@ -198,16 +198,22 @@ struct PasteCatcher: NSViewRepresentable, Equatable {
     var chat: String?
     /// Takes a large paste; false lets it through to the field.
     var onPaste: (String) -> Bool
+    /// Takes pasted images (`DroppedImages.onPasteboard`); false lets the paste through.
+    var onImages: (([(Data, String)]) -> Bool)? = nil
 
     static func == (a: PasteCatcher, b: PasteCatcher) -> Bool { a.workspaceId == b.workspaceId && a.store == b.store && a.chat == b.chat }
 
     func makeNSView(context: Context) -> PasteCatcherView { PasteCatcherView() }
 
     // Whenever the key changes, so the view never acts on an old workspace, chat, store or disabled state.
-    func updateNSView(_ view: PasteCatcherView, context: Context) { view.onPaste = workspaceId == nil ? nil : onPaste }
+    func updateNSView(_ view: PasteCatcherView, context: Context) {
+        view.onPaste = workspaceId == nil ? nil : onPaste
+        view.onImages = workspaceId == nil ? nil : onImages
+    }
 
     static func dismantleNSView(_ view: PasteCatcherView, coordinator: ()) {
         view.onPaste = nil
+        view.onImages = nil
         view.stopWatching()
     }
 }
@@ -217,6 +223,9 @@ struct PasteCatcher: NSViewRepresentable, Equatable {
 /// the key press, so with several windows or composers exactly one can match.
 final class PasteCatcherView: NSView {
     var onPaste: ((String) -> Bool)?
+    /// Pasted images (a screenshot, image files copied in Finder): uploaded like dropped ones. Without this a ⌘V of an
+    /// image did nothing at all, as the text field takes only text.
+    var onImages: (([(Data, String)]) -> Bool)?
     /// A private pasteboard in tests, so they never touch the user's clipboard.
     var pasteboard = NSPasteboard.general
     private var monitor: Any?
@@ -246,14 +255,16 @@ final class PasteCatcherView: NSView {
         if let monitor { NSEvent.removeMonitor(monitor) }
     }
 
-    /// Nil when the event was a large paste into this composer (swallowed), else the event.
+    /// Nil when the event was an image paste or a large paste into this composer (swallowed), else the event.
     func handle(_ event: NSEvent) -> NSEvent? {
-        guard let onPaste, PasteOffload.isPasteKey(event),
-              let window, event.window === window, editorIsFocused(in: window),
-              let text = PasteOffload.textToOffload(on: pasteboard) else { return event }
+        guard onPaste != nil || onImages != nil, PasteOffload.isPasteKey(event),
+              let window, event.window === window, editorIsFocused(in: window) else { return event }
+        let images = onImages == nil ? [] : DroppedImages.onPasteboard(pasteboard)
+        let text = images.isEmpty && onPaste != nil ? PasteOffload.textToOffload(on: pasteboard) : nil
+        guard !images.isEmpty || text != nil else { return event }
         // Holding ⌘V down pastes once.
         if event.isARepeat { return tookLast ? nil : event }
-        tookLast = onPaste(text)
+        if let text, let onPaste { tookLast = onPaste(text) } else if let onImages { tookLast = onImages(images) }
         return tookLast ? nil : event
     }
 
