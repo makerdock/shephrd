@@ -33,6 +33,7 @@ import { artifactRouter } from '../artifacts/routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
+import { runnerPinRouter } from '../workspaces/runner-pin-routes.ts';
 import { fleetHost, githubRouter } from '../github/routes.ts';
 import { mediaRouter } from '../media/media.ts';
 import { messageLead, sessionChatRouter } from './session-chat.ts';
@@ -49,6 +50,7 @@ import { serverIdentity, serverRoute } from '../server-info.ts';
 import { migrationRouter } from '../machine-move/routes.ts';
 import { loadGuard, localSlots, userLimit } from '../system/live.ts';
 import { systemRouter } from '../system/routes.ts';
+import { machinesRouter } from '../machines/routes.ts';
 
 /** Keys the UI may send to a blocked agent (approval menus, interrupts). */
 /** Harnesses a tab opened from the app can start. */
@@ -133,6 +135,8 @@ export function apiRouter(fleet: Fleet) {
 
   // A Workspace's logo and "Refetch logo" (`workspaces/logo-routes.ts`).
   r.use(logoRouter(fleet));
+  // Where a Workspace's new Sessions run: auto / this machine / Instabox (`workspaces/runner-pin-routes.ts`).
+  r.use(runnerPinRouter(fleet));
   // "Add a Workspace from GitHub": owners, repos, clone + open (`github/routes.ts`). Not on the phone's
   // allowlist; full-scope devices can use them.
   r.use(githubRouter(fleetHost(fleet)));
@@ -451,6 +455,8 @@ export function apiRouter(fleet: Fleet) {
   // The load guard (system/): `GET /system/load`, Pause all / Resume all, the app's thermal relay, the `system` cards.
   // Before the Workspace agent router: it takes `POST /attention/dismiss` for `system:` ids and passes the rest on.
   r.use(systemRouter(loadGuard, localSlots, userLimit));
+  // The Machines page (machines/): this server, paired devices, cloud boxes and NoMac in one read-only list.
+  r.use(machinesRouter(fleet));
   r.use(workspaceAgentRouter(fleet, prompts));
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));

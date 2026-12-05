@@ -173,6 +173,8 @@ try {
     // This box runs no Claude Code to take a Message (prompt.ts), so a Message is answered as taken.
     exec: async (id, s, o) => (s.includes('SHEPHRD_PROMPT') ? { code: 0, stdout: 'SHEPHRD_PROMPT {"ok":true,"how":"transcript"}\n', stderr: '' } : id === NONE ? { code: 1, stdout: '', stderr: 'no box' } : (await realProvider()).exec(id, s, o)),
     remove: async (id) => (await realProvider()).remove(id),
+    stop: async (id) => (await realProvider()).stop(id),
+    resume: async (id) => (await realProvider()).resume(id),
     spentToday: async () => (await realProvider()).spentToday(),
     lease: async (id, t, ttl) => (id === NONE ? undefined : (await realProvider()).lease(id, t, ttl)),
     releaseLease: async (id, t) => (id === NONE ? undefined : (await realProvider()).releaseLease(id, t)),

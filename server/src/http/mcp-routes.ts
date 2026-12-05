@@ -103,9 +103,10 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       const name = typeof label === 'string' ? label : undefined;
       // A caller in a cloud box starts a cloud Session (startProjectAs): no Mac load to admit, the cloud caps refuse instead.
       // Settings → Instabox on: a Project is a cloud Session wherever its Workspace agent runs.
-      const preferCloud = (await resolveRunner(c.workspace, { harness: kind as TabAgentKind | undefined })).runner === 'cloud';
+      const choice = await resolveRunner(c.workspace, { harness: kind as TabAgentKind | undefined });
+      const preferCloud = choice.runner === 'cloud';
       const out = await startProjectAs(c, kind as TabAgentKind | undefined, prompt.trim(), name, {
-        cloud: (ws, p) => spawnSession(ws, { ...p, kind: 'feature', runner: 'cloud' }),
+        cloud: (ws, p) => spawnSession(ws, { ...p, kind: 'feature', runner: 'cloud', runnerReason: choice.reason, runnerBy: choice.chosenBy }),
         // Queued while the Mac is overloaded (system/load-guard.ts): `{queued: true, …}`, and a note in your pane once it starts.
         local: (ws, k, p, l) =>
           admitLocal(

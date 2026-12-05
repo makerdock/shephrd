@@ -59,7 +59,9 @@ export function registerLaunchers(fleet: Fleet) {
   };
 
   type SessionPayload = Parameters<typeof spawnSession>[1];
-  const sessionCloud = (rec: QueueRecord) => spawnSession(ws(rec.workspaceId), { ...(rec.payload as SessionPayload), runner: 'cloud' });
+  // Moved to a box from the queue: the reason it was local no longer applies, so it says what happened instead.
+  const sessionCloud = (rec: QueueRecord) =>
+    spawnSession(ws(rec.workspaceId), { ...(rec.payload as SessionPayload), runner: 'cloud', runnerReason: 'moved to a box from the local-agent queue', runnerBy: 'user' });
   localSlots.register('session', { start: (rec) => run(rec, () => spawnSession(ws(rec.workspaceId), rec.payload as SessionPayload)), notify: after, toCloud: sessionCloud });
 
   type ProjectPayload = { kind: TabAgentKind; prompt: string; label?: string };

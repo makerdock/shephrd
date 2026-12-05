@@ -30,6 +30,7 @@ type Row = {
   push_token: string | null;
   push_env: string | null;
   push_muted: number | null;
+  needs_repair_at: number | null;
 };
 
 /** A device that should get pushes: paired, not revoked or expired, registered, not muted. */
@@ -70,6 +71,8 @@ export class LanDevices {
     if (!cols.has('push_token')) db.exec(`ALTER TABLE lan_devices ADD COLUMN push_token TEXT`);
     if (!cols.has('push_env')) db.exec(`ALTER TABLE lan_devices ADD COLUMN push_env TEXT`);
     if (!cols.has('push_muted')) db.exec(`ALTER TABLE lan_devices ADD COLUMN push_muted INTEGER NOT NULL DEFAULT 0`);
+    // The server's address or certificate changed under this phone (`markNeedsRepair`).
+    if (!cols.has('needs_repair_at')) db.exec(`ALTER TABLE lan_devices ADD COLUMN needs_repair_at INTEGER`);
   }
 
   /** A new device and its token. The token is returned once and never stored. */
@@ -100,6 +103,11 @@ export class LanDevices {
     if (!row || !match) return null;
     const at = this.now();
     if (row.revoked_at != null || at >= row.expires_at) return null;
+    // A phone that got through (it was pointed at the new address, say) no longer needs re-pairing.
+    if (row.needs_repair_at != null) {
+      this.db.prepare(`UPDATE lan_devices SET needs_repair_at = NULL WHERE id = ?`).run(id);
+      row.needs_repair_at = null;
+    }
     if (row.last_seen_at == null || at - row.last_seen_at >= SEEN_WRITE_MS) {
       this.db.prepare(`UPDATE lan_devices SET last_seen_at = ? WHERE id = ?`).run(at, id);
       row.last_seen_at = at;
@@ -112,6 +120,18 @@ export class LanDevices {
     if (!row) return null;
     if (row.revoked_at == null) this.db.prepare(`UPDATE lan_devices SET revoked_at = ? WHERE id = ?`).run(this.now(), id);
     return this.get(id);
+  }
+
+  /**
+   * The server's address or certificate changed: every live phone paired before now has to pair again. Returns how many
+   * were marked; one already marked keeps its first time, so a second change doesn't count it again.
+   */
+  markNeedsRepair(): number {
+    const at = this.now();
+    const r = this.db
+      .prepare(`UPDATE lan_devices SET needs_repair_at = ? WHERE scope = 'phone' AND revoked_at IS NULL AND expires_at > ? AND needs_repair_at IS NULL`)
+      .run(at, at);
+    return Number(r.changes);
   }
 
   get(id: string): LanDevice | null {
@@ -164,5 +184,6 @@ function toDevice(r: Row): LanDevice {
     revokedAt: r.revoked_at,
     // Anything but an explicit 'full' is a phone: the narrow scope is the safe reading of an odd value.
     scope: r.scope === 'full' ? 'full' : 'phone',
+    ...(r.needs_repair_at != null ? { needsRepairAt: r.needs_repair_at } : {}),
   };
 }
