@@ -12,7 +12,7 @@ import { getRequest, newRequest, saveRequest } from '../workspace-agent/ledger.t
 import { openCardSummaries } from '../workspace-agent/chat-ask.ts';
 import { createJournalAdapter } from './adapters/shephrd-journal.ts';
 import { MARKER_RE } from './research-brief.ts';
-import { deliveryTap } from './pipeline.ts';
+import { deliveryTap, reportTap } from './pipeline.ts';
 import { livePipeline } from './pipeline-wire.ts';
 import { getResearch } from './pipeline-store.ts';
 import { ProdwatchQuery } from './query.ts';
@@ -132,19 +132,49 @@ test('end to end: burst → anomaly → [prodwatch] brief → research delivery 
     console.log(JSON.stringify({ card: done.cardId, state: done.state, headline: stored.chat!.headline, context: stored.chat!.context, choices: stored.chat!.choices!.map((c) => c.label + (c.recommended ? ' (recommended)' : '')) }, null, 2));
   }
 
-  // A rescan of the same anomaly never sends a second brief; Start work is not available yet.
+  // A rescan of the same anomaly never sends a second brief. The small triage did send ONE fix brief (fix-brief.ts, fix.test.ts).
   clock.now += 3 * 60_000;
   await scanner.tick(clock.now);
   await pipeline.idle();
-  assert.equal(briefs.length, 1);
+  assert.equal(briefs.length, 2);
+  assert.match(briefs[1]!.text, / fix: /);
   assert.equal(listSources(WS).length, 1);
+
+  // The small triage sent ONE fix brief (outcome pr); the fix Session's `pr-opened` report (through the same tap
+  // `report_to_workspace` uses) moves the anomaly to fix-ready and the SAME card to "Fix ready: review / merge".
+  const fixBrief = briefs[1]!.text;
+  assert.match(fixBrief, /outcome: "pr"/);
+  assert.ok(!fixBrief.includes(FAKE_KEY) && !fixBrief.includes('sk-test-123'));
+  const fixRequestText = JSON.parse(fixBrief.match(/`request: ("[^`]*")`/)![1]!) as string;
+  const before = getRequest(done.cardId!.slice(4))!;
+  const cardBefore = { headline: before.chat!.headline, context: before.chat!.context, choices: before.chat!.choices!.map((c) => c.label) };
+  await pipeline.idle();
+  const fixing = getRequest(done.cardId!.slice(4))!;
+  reportTap.reported!({ status: 'pr-opened', requestText: fixRequestText, summary: 'PR #77: https://github.com/acme/shephrd/pull/77 (test fails before, passes after)', needs: '' });
+  await pipeline.idle();
+  const fixed = getAnomaly(a.id)!;
+  assert.deepEqual([fixed.state, fixed.prUrl, fixed.cardId], ['fix-ready', 'https://github.com/acme/shephrd/pull/77', done.cardId]);
+  const after = getRequest(done.cardId!.slice(4))!;
+  assert.match(after.chat!.headline ?? '', /^Fix ready: review \/ merge/);
+  assert.match(after.chat!.context ?? '', /PR: https:\/\/github\.com\/acme\/shephrd\/pull\/77/);
+  if (process.env.PRODWATCH_PROOF) {
+    const line = (title: string) => console.log(`\n=== ${title} ${'='.repeat(Math.max(3, 78 - title.length))}`);
+    line('fix brief to the Workspace agent (prompt: failing test first, PR with proof, no merge/deploy/revert)');
+    console.log(fixBrief);
+    line('card JSON once the fix brief is sent (triaged small; the PR is not there yet)');
+    console.log(JSON.stringify({ state: 'triaged', ...cardBefore }, null, 2));
+    line('card JSON while the fix Session works');
+    console.log(JSON.stringify({ state: 'triaged', headline: fixing.chat!.headline, choices: fixing.chat!.choices!.map((c) => c.label) }, null, 2));
+    line('fix Session reports pr-opened -> card JSON AFTER');
+    console.log(JSON.stringify({ state: fixed.state, prUrl: fixed.prUrl, card: fixed.cardId, headline: after.chat!.headline, context: after.chat!.context, choices: after.chat!.choices!.map((c) => c.label) }, null, 2));
+  }
 
   // Audit: the auto-spawn, and the delivery.
   const audit = (await listActions(50)).filter((x) => x.who === 'prodwatch').map((x) => x.what);
-  assert.ok(audit.includes('research-spawn') && audit.includes('research-delivered'), audit.join());
+  assert.ok(audit.includes('research-spawn') && audit.includes('research-delivered') && audit.includes('fix-spawn') && audit.includes('fix-pr'), audit.join());
 
   // Security: the fake secrets (the fixture's and ours) are in no brief, card, SSE event, stored row or audit row.
-  const everything = JSON.stringify([briefs, events, listAnomalies(), listSources(), getRequest(request.id), stored, await listActions(100), logs]);
+  const everything = JSON.stringify([briefs, events, after, listAnomalies(), listSources(), getRequest(request.id), stored, await listActions(100), logs]);
   for (const bad of ['sk-test-123', 'abcDEF123456tokenvalue', FAKE_KEY]) assert.ok(!everything.includes(bad), `${bad} leaked`);
   assert.ok(events.some((e) => e.type === 'prodwatch'), 'the prodwatch SSE event fired');
 });

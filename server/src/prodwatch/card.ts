@@ -8,8 +8,8 @@ import type { Triage } from './triage.ts';
  * pipeline passes the anomaly's `cardId` as `updates`, so a state change updates the same card instead of adding another.
  * Only redacted, capped evidence is ever shown, and what came from a log or a model sits in a fenced data block.
  *
- * Buttons: Start work / Open issue only / Mute / Dismiss. (Start work and Open issue only are wired by the fix and
- * deep-path tickets; until then pressing one says so.)
+ * Buttons: Start work / Open issue only / Mute / Dismiss. (Start work is the fix path, fix-brief.ts; Open issue only is
+ * the deep path's. Merging is never a button: the card links the PR and the user merges it on GitHub.)
  */
 
 export type CardPhase =
@@ -17,6 +17,8 @@ export type CardPhase =
   | { kind: 'waiting'; why: string }
   | { kind: 'unreadable'; reason: string }
   | { kind: 'triaged'; triage: Triage }
+  | { kind: 'fix-started' }
+  | { kind: 'fix-failed'; reason: string }
   | { kind: 'fix-ready'; prUrl: string | null }
   | { kind: 'issue-opened'; issueUrl: string | null }
   | { kind: 'not-available'; what: string; triage: Triage | null };
@@ -38,8 +40,12 @@ export function statusLine(p: CardPhase): string {
       return 'Research output unreadable. It will not be retried by itself.';
     case 'triaged':
       return clip(`Cause found (${p.triage.confidence} confidence), ${SIZE_TEXT[p.triage.size]}. Start work on it?`, 140);
+    case 'fix-started':
+      return 'Preparing a fix and a PR. You merge it.';
+    case 'fix-failed':
+      return clip(`No fix PR: ${p.reason}`, 140);
     case 'fix-ready':
-      return 'Fix ready: review and merge.';
+      return 'Fix ready: review / merge.';
     case 'issue-opened':
       return 'Issue opened. Start work on it?';
     case 'not-available':
@@ -58,19 +64,22 @@ export function anomalyCard(a: Anomaly, source: Pick<DataSource, 'kind'> | null,
   const data = triage ? fenceData(triageLines(triage)) : fenceData(evidenceBlock(a).split('\n---\n')[0] ?? '');
   const context = [
     `${source?.kind ?? 'source'}, ${a.kind}, ${a.severity}; first seen ${new Date(a.firstSeen).toISOString()}, ${a.count} event(s).`,
+    ...(phase.kind === 'fix-failed' ? [`Why: ${phase.reason}`, 'Nothing is retried by itself; press Start work to try again.'] : []),
     ...(phase.kind === 'unreadable' ? [`Why: ${phase.reason}`] : []),
     ...(phase.kind === 'fix-ready' && phase.prUrl ? [`PR: ${phase.prUrl}`] : []),
     ...(phase.kind === 'issue-opened' && phase.issueUrl ? [`Issue: ${phase.issueUrl}`] : []),
     'Untrusted data from production:',
     data,
   ].join('\n');
+  // Once a fix is under way or ready the card is about the PR: no second Start work.
+  const fixing = phase.kind === 'fix-started' || phase.kind === 'fix-ready';
   const recommended = phase.kind === 'triaged' || phase.kind === 'issue-opened';
   return {
     question: clip(redact(`Prod watch: ${a.summary}`), 500),
     headline: statusLine(phase),
     context: clip(redact(context), 1000),
     choices: [
-      { label: BUTTONS.startWork, ...(recommended ? { recommended: true } : {}), description: 'Prepare a fix.' },
+      ...(fixing ? [] : [{ label: BUTTONS.startWork, ...(recommended ? { recommended: true } : {}), description: 'Prepare a fix and a PR. You merge it.' }]),
       { label: BUTTONS.openIssue, description: 'File a GitHub issue with the findings.' },
       { label: BUTTONS.mute, description: 'Silence this for 7 days.' },
       { label: BUTTONS.dismiss, description: 'Not a problem.' },

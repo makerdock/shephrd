@@ -2,7 +2,7 @@ import type { Fleet } from '../fleet.ts';
 import { cardSink, recordDecision } from '../workspace-agent/chat-ask.ts';
 import { agentPane } from '../workspace-agent/routes.ts';
 import type { WorkspaceAgents } from '../workspace-agent/agent.ts';
-import { ProdWatchPipeline, deliveryTap } from './pipeline.ts';
+import { ProdWatchPipeline, deliveryTap, reportTap } from './pipeline.ts';
 
 /** The live pipeline: cards through `recordDecision` as the Workspace agent, briefs into its inbox as `[prodwatch]`. */
 export function livePipeline(fleet: Fleet, agents: Pick<WorkspaceAgents, 'get'>): ProdWatchPipeline {
@@ -15,5 +15,6 @@ export function livePipeline(fleet: Fleet, agents: Pick<WorkspaceAgents, 'get'>)
   });
   fleet.on('event', (ev) => pipeline.onEvent(ev));
   deliveryTap.delivered = (req) => pipeline.delivered(req);
+  reportTap.reported = (r) => pipeline.reported(r);
   return pipeline;
 }

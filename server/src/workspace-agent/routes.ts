@@ -37,7 +37,7 @@ import { askHaiku } from './cheap-model.ts';
 import { wireReports } from './reports.ts';
 import { FeedbackError, feedbackReportText, readFeedbackBody, submitFeedback } from './feedback.ts';
 import { mediaWarning } from './visual-proof.ts';
-import { deliveryTap } from '../prodwatch/pipeline.ts';
+import { deliveryTap, reportTap } from '../prodwatch/pipeline.ts';
 import { applySupersedes, openCardFacts, openCardSummaries, readExplicit, recordAnswer, recordDecision, replyToDecision, resolveCard, ResolveCardError } from './chat-ask.ts';
 import { dedupeResult, planCard, prKeys } from './card-dedupe.ts';
 import { decorate, watchDecisions } from './chat-decisions.ts';
@@ -1005,6 +1005,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         attention.soon();
         delivered = ` Delivered ${d.outcome}${d.artifactId ? ` ${d.artifactId}` : ''}${d.link ? ` ${d.link}` : ''}${d.details ? ` (${d.details.slice(0, 200)})` : ''}${d.command ? `; the user must run: ${d.command.slice(0, 300)}` : ''}. It is on the user's "Needs you" card.`;
       }
+      // A Prod watch fix Session's PR (or its failure) moves its anomaly's card (prodwatch/pipeline.ts).
+      if (typeof status === 'string') reportTap.reported?.({ status, requestText: reqRec?.text ?? '', summary, needs: typeof needs === 'string' ? needs : '' });
       // Visual proof (visual-proof.ts): a feature/bug PR report with no media anywhere on its request is recorded, but
       // the result asks for media. Plan, ops and answer Sessions are exempt.
       const mediaMissing = mediaWarning(status, outcomeOf(reqRec, o.session?.outcome), media.length, earlierMedia);
