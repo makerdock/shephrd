@@ -765,7 +765,7 @@ Steps 1–4 happen together or not at all. A failure after the move (herdr down)
 `ChatMessage.tools[]` carry `id`, `state` (`pending` → `ok`/`error` once the result is read) and `detail` (`ToolDetail`:
 shell command + trimmed output, edit before/after, write, read, search, todos, agent, web, mcp), built in
 `server/src/transcripts/tool-detail.ts` for Claude Code, OpenCode, Codex and Devin tool names. A `messages` event re-sends any message whose
-calls changed state.
+calls changed state. A call whose result held images (a Read of a .png, a screenshot tool) also carries `images: [{url, width?, height?}]`: the server stores each (png/jpeg/gif/webp, ≤ 10 MB, at most 4) in the media store and `url` is the same read-only `/api/media?path=` URL chat images use, so no route changed.
 
 A message you send while the agent is mid-turn is absorbed into that turn, and Claude Code logs it only as a
 `queued_command` attachment, never as a `user` line. The tracker reads that attachment as a `user` message at the point it
@@ -1071,7 +1071,7 @@ composer uses it, and so does a drop on the Mac composer. It is on the LAN allow
 
 A message names uploads through `attachments` on `/workspaces/:id/agent/messages` or `/sessions/:id/messages`. Only
 files in that Workspace's (the Session's Workspace's) uploads folder are accepted, so a phone can't point the agent at any other file. The phone shrinks each photo to
-2048 px on its longest side and re-encodes it (no metadata) before uploading. The Mac composer puts a dropped image's
+2000 px on its longest side (aspect kept; a PNG stays PNG, JPEG and HEIC become JPEG) and re-encodes it (no metadata) before uploading. The Mac composer puts a dropped image's
 path straight into the text, for the Workspace agent and Sessions alike.
 
 **Paste offloading (the Mac composer).** A ⌘V, ⇧⌘V or ⌥⇧⌘V of 1,500+ characters or 30+ lines never enters the text box,

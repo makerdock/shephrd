@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { ChatMessage, ToolCall } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { withChatMedia } from '../media/chat-media.ts';
+import { toolResultImages } from '../media/tool-images.ts';
 import { withRich } from '../rich-ui/attach.ts';
 import { withReply } from './reply.ts';
 import { withNotice } from './notice.ts';
@@ -246,6 +247,8 @@ export class TranscriptTracker {
         const call = m.tools?.find((t) => t.id === r.tool_use_id);
         if (!call) continue;
         call.state = r.is_error === true ? 'error' : 'ok';
+        const images = toolResultImages(r.content);
+        if (images.length) call.images = images;
         if (call.detail?.kind === 'shell') call.detail.output = trimOutput(resultText(r.content));
         if (call.state === 'ok' && SESSION_TARGET_TOOLS.test(call.name)) {
           const target = sessionTargetOf(resultText(r.content));

@@ -47,6 +47,7 @@ extension ChatItem {
         case .chip(let c): return c.ts
         case .work(let b): return b.start
         case .session(_, _, let ts): return ts
+        case .toolMedia(_, _, let ts): return ts
         }
     }
 

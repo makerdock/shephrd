@@ -389,6 +389,16 @@ export interface ToolCall {
   state?: 'pending' | 'ok' | 'error';
   /** What the chat renders for this call beyond the hint: a command, a diff, a todo list, a file link (ovis-style). */
   detail?: ToolDetail;
+  /** Images the tool returned (a Read of a .png, a screenshot tool), stored server-side; at most 4. */
+  images?: ToolImage[];
+}
+
+/** One image in a tool result. `url` is same-origin `/api/media?path=<stored copy>` (read-only; the LAN already serves it). */
+export interface ToolImage {
+  url: string;
+  /** Pixel size when known; null otherwise. */
+  width?: number | null;
+  height?: number | null;
 }
 
 /** Structured detail of one tool call, by kind. Large text is trimmed on the server. */

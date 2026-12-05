@@ -100,7 +100,7 @@ struct ChatView: View {
     }
 
     var body: some View {
-        let all = (store.chats[key] ?? []).filter { $0.role == .user || $0.role == .assistant }
+        let all = (store.chats[key] ?? []).filter(\.showsOnPhone)
         // Everything loaded: the chat loads from the server a page at a time (`MobileStore.loadChat` / `loadOlder`).
         let shown = all
         let pending = store.sending[key] ?? []
@@ -251,7 +251,7 @@ struct ChatView: View {
                 await store.loadChat(chat)
                 // Open on the newest message. `proxy.scrollTo("bottom")` alone left a long transcript part-way up (the
                 // lazy stack hadn't built its end); the ↓ button made that visible. Same route as the button.
-                let last = ChatEntry.build((store.chats[key] ?? []).filter { $0.role == .user || $0.role == .assistant }).last?.id
+                let last = ChatEntry.build((store.chats[key] ?? []).filter(\.showsOnPhone)).last?.id
                 if let last { scrollAnchor = last }
                 try? await Task.sleep(for: .milliseconds(200))
                 proxy.scrollTo("bottom", anchor: .bottom)
@@ -556,6 +556,10 @@ struct MessageView: View {
             // Shephrd's `[report]` / `[reminder]` turns fold to one row, from the server's parse (`ChatMessage.notice`),
             // as on the Mac: never your bubble with the raw text.
             ReportRow(message: message, notice: notice)
+        } else if message.role == .tool {
+            // A tool result's images (a Read of a .png, a screenshot tool), under the same viewer as a reply's.
+            let media = message.toolMedia
+            MediaGroup(items: media, siblings: media)
         } else if message.role == .user {
             UserBubble(text: message.text, pending: false, ack: message.ack, replyTo: message.replyTo, onQuote: onQuote,
                        time: showsTime ? message.ts : nil)
