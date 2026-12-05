@@ -57,6 +57,7 @@ struct ProjectsHome: View {
                 }
             } else {
                 pager(list)
+                    .background { pageShortcuts(list) }
                     // In reorder mode a tap anywhere above the bar ends it (and does nothing else).
                     .overlay {
                         if reordering {
@@ -745,6 +746,23 @@ struct ProjectBar: View {
             held = nil
             live = nil
         }
+    }
+
+    /// Hardware keyboard: ⌥⌘↑/↓ (and ⌘[ / ⌘]) move to the previous / next page (the Overview, then each project), as the
+    /// Mac's "While Typing in the Composer" navigation does. The plain ⌘-arrows stay the text field's.
+    private func pageShortcuts(_ list: [Workspace]) -> some View {
+        let pages = [OverviewPage.id] + list.map(\.id)
+        func go(_ delta: Int) {
+            guard let i = pages.firstIndex(of: selection ?? OverviewPage.id), pages.indices.contains(i + delta) else { return }
+            withAnimation(.snappy) { selection = pages[i + delta] }
+        }
+        return ZStack {
+            Button("Previous Workspace") { go(-1) }.shortcut(.previousWorkspaceTyping)
+            Button("Next Workspace") { go(1) }.shortcut(.nextWorkspaceTyping)
+            Button("Previous Workspace") { go(-1) }.keyboardShortcut("[", modifiers: .command)
+            Button("Next Workspace") { go(1) }.keyboardShortcut("]", modifiers: .command)
+        }
+        .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
     }
 
     /// VoiceOver's Move left / Move right.

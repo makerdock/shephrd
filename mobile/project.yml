@@ -100,6 +100,9 @@ targets:
       # the Mac's test target).
       - path: ../mac/Sources/Shephrd/Models/ComposerSend.swift
         group: Shared
+      # Every keyboard shortcut in one table, read by the Mac's menu bar and the phone (SwiftUI only).
+      - path: ../mac/Sources/Shephrd/Models/ShortcutCatalog.swift
+        group: Shared
       # Where a tapped notification lands (Foundation only; tested in the Mac's test target).
       - path: ../mac/Sources/Shephrd/Models/CardFocus.swift
         group: Shared
