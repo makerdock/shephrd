@@ -156,8 +156,13 @@ export function buildSystemPrompt(ws: Pick<Workspace, 'name' | 'root'>, effectiv
  * command is allowed, a destructive one is refused, any other shell command runs (YOLO mode). Null for every other tool:
  * it falls through to `canUseTool`. Never consults the playbook. Pure, for tests.
  */
+const SHEPHRD_TOOL_PREFIX = 'mcp__shephrd__';
+
 export function guardDecision(toolName: string, toolInput: unknown): { decision: 'allow' | 'deny'; reason: string } | null {
   if (WRITE_TOOLS.has(toolName)) return { decision: 'deny', reason: 'The Workspace agent does not edit files. Spawn or brief a Session to make changes.' };
+  // Its own in-process tools are auto-approved here, not by a bare `allowedTools` entry (which the SDK warns shadows
+  // `canUseTool`): a PreToolUse allow also keeps them clear of the auto-mode classifier.
+  if (toolName.startsWith(SHEPHRD_TOOL_PREFIX)) return { decision: 'allow', reason: "Shephrd's own tool" };
   if (toolName !== 'Bash') return null;
   const command = String((toolInput as { command?: unknown } | undefined)?.command ?? '');
   if (isReadOnlyCommand(command)) return { decision: 'allow', reason: 'read-only command' };
@@ -219,7 +224,7 @@ export function deniedMcpNames(resolved: ResolvedCapabilities): string[] {
  *   restart can miss them; every later start has the full list.
  */
 export function workspaceAgentToolOptions(resolved: ResolvedCapabilities, knownSkills: Iterable<string>): { allowedTools: string[]; disallowedTools: string[]; skills?: string[] } {
-  const allowedTools = ['mcp__shephrd__*'];
+  const allowedTools: string[] = [];
   const disallowedTools = [...WRITE_TOOLS, ...deniedMcpNames(resolved).map(mcpToolPrefix)];
   if (!resolved.deniedSkills.length) return { allowedTools, disallowedTools };
   const denied = new Set(resolved.deniedSkills);

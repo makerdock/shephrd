@@ -23,6 +23,16 @@ export class HerdrError extends Error {
   }
 }
 
+/**
+ * Whether a failure is herdr going away mid-request (it restarted, or closed the socket before reading our line): a
+ * write `EPIPE`, `ECONNRESET`, or a connection `closed` with no reply. Expected and transient; the next refresh retries.
+ */
+export function isHerdrDisconnect(err: unknown): boolean {
+  if (!(err instanceof HerdrError)) return false;
+  if (err.code === 'closed') return true;
+  return err.code === 'socket' && (err.errno === 'EPIPE' || err.errno === 'ECONNRESET');
+}
+
 let seq = 0;
 
 export function request<T = unknown>(

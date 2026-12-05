@@ -5,6 +5,7 @@ import { resolve } from '../capabilities/policy.ts';
 import {
   claudeSkillNames,
   deniedMcpNames,
+  guardDecision,
   knownSkills,
   liveCapabilities,
   liveInit,
@@ -119,7 +120,9 @@ describe('Workspace agent tool options from the policy', () => {
     const opts = workspaceAgentToolOptions(resolved, []);
     assert.ok(!deniedMcpNames(resolved).includes('shephrd'));
     assert.ok(!opts.disallowedTools.includes('mcp__shephrd'));
-    assert.ok(opts.allowedTools?.includes('mcp__shephrd__*'));
+    assert.deepEqual(opts.allowedTools, [], 'a bare allowedTools entry shadows canUseTool (SDK warning); guardDecision approves instead');
+    assert.equal(guardDecision('mcp__shephrd__merge_pr', {})?.decision, 'allow');
+    assert.equal(guardDecision('mcp__figma__x', {}), null);
   });
 
   it('mcpToolPrefix matches Claude Code tool names', () => {
