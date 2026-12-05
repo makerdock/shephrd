@@ -150,6 +150,33 @@ final class MacModeTests: XCTestCase {
         XCTAssertTrue(r.liveServers.isEmpty, "no store made for the link")
     }
 
+    func testAPairLinkAfterTheLastServerIsRemovedWaitsForTheScreen() {
+        let d = defaults()
+        let c = store(d)
+        XCTAssertTrue(c.add(box, token: "t"))
+        c.setMode(.client)
+        let r = registry(c, d: d)
+        r.register(UUID(), server: box.id)
+        r.removeServer(box.id)
+        XCTAssertTrue(r.needsOnboarding, "client mode, nothing paired: onboarding again")
+        r.openExternal(URL(string: "shephrd://pair?url=https://10.0.0.2:4849&code=XYZ&fp=AB:CD")!, arrivedAt: UUID())
+        XCTAssertEqual(r.pendingPairLink?.code, "XYZ")
+        XCTAssertEqual(r.pendingPairLink?.fingerprint, "abcd")
+        XCTAssertFalse(r.liveServers.contains(ServerConnection.localId), "nothing reaches localhost")
+    }
+
+    func testOtherLinksDuringOnboardingKeepAWaitingPairLink() {
+        let d = defaults()
+        let r = registry(store(d), d: d)
+        r.openExternal(URL(string: "shephrd://pair?url=http://10.0.0.2:4859&code=ABC")!, arrivedAt: UUID())
+        // A non-pairing link (no server to show it on yet) and an unusable pairing link (https without a pin) are
+        // ignored; neither clears the link onboarding is about to redeem.
+        r.openExternal(URL(string: "shephrd://workspace/w1?server=box-1")!, arrivedAt: UUID())
+        r.openExternal(URL(string: "shephrd://pair?url=https://10.0.0.3:4849&code=NOPIN")!, arrivedAt: UUID())
+        XCTAssertEqual(r.pendingPairLink?.code, "ABC")
+        XCTAssertTrue(r.liveServers.isEmpty)
+    }
+
     func testRunLocallyLeavesOnboarding() {
         let d = defaults()
         let r = registry(store(d), d: d)
