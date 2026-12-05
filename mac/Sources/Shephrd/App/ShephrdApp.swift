@@ -23,6 +23,7 @@ import SwiftUI
 /// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
 /// `--render-instabox <dir> [--live]` renders Settings → Instabox in each state (fixtures, or the live server's), then exits.
 /// `--render-setup <dir> [--live]` renders the server setup screen in each state (fixtures, or the live server's), then exits.
+/// `--render-repair-phones <dir>` renders the "Re-pair phones" QR sheet from a fixture link to repair-phones.png, then exits.
 /// `--render-machines <dir>` renders the Machines page from fixtures to machines.png, then exits.
 /// `--render-mac-mode <dir>` renders onboarding's "How should this Mac run Shephrd?" and Settings' mode row (fixtures), then exits.
 /// `--render-updates <dir>` renders Settings → Updates in each state (fixtures), then exits.
@@ -113,6 +114,7 @@ struct ShephrdApp: App {
             ComposioSnapshot.renderAndExit(to: args[i + 1], demo: args.contains("--demo"), search: search)
         }
         if let i = args.firstIndex(of: "--render-instabox"), i + 1 < args.count { InstaboxSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
+        if let i = args.firstIndex(of: "--render-repair-phones"), i + 1 < args.count { RepairPhonesSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-machines"), i + 1 < args.count { MachinesSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-mac-mode"), i + 1 < args.count { MacModeSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-setup"), i + 1 < args.count { SetupSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }

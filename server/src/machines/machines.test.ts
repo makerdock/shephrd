@@ -75,6 +75,13 @@ function setup(over: Partial<MachineDeps> = {}) {
 }
 
 describe('machines: assembly', () => {
+  it('a phone whose server address changed reads needs-repair with the reason', async () => {
+    const { deps } = setup({ devices: () => [device('aa', { needsRepairAt: NOW - 5 })] });
+    const m = (await assembleMachines(deps)).machines.find((x) => x.id === 'device:aa')!;
+    assert.equal(m.status, 'needs-repair');
+    assert.match(m.detail, /address changed: re-pair/);
+  });
+
   it('lists the server first, then devices, boxes and NoMac, with Sessions where they run', async () => {
     const { deps } = setup();
     const list = await assembleMachines(deps);

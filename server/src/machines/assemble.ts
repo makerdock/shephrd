@@ -92,14 +92,15 @@ function serverMachine(deps: MachineDeps, load: SystemLoad | null, sessions: str
 
 function deviceMachine(d: LanDevice, now: number): Machine {
   const expired = now >= d.expiresAt;
+  const moved = !expired && d.needsRepairAt != null;
   const kind = d.scope === 'full' ? 'Mac' : 'phone';
   const seen = d.lastSeenAt == null ? 'never connected' : `seen ${relative(d.lastSeenAt, now)}`;
   return {
     id: `device:${d.id}`,
     kind: 'device',
     name: d.name,
-    status: expired ? 'needs-repair' : 'ok',
-    detail: expired ? `${kind} · pairing expired ${relative(d.expiresAt, now)}: pair it again` : `${kind} · ${seen} · expires ${relative(d.expiresAt, now)}`,
+    status: expired || moved ? 'needs-repair' : 'ok',
+    detail: moved ? `${kind} · address changed: re-pair` : expired ? `${kind} · pairing expired ${relative(d.expiresAt, now)}: pair it again` : `${kind} · ${seen} · expires ${relative(d.expiresAt, now)}`,
     sessions: [],
     actions: expired ? [] : ['revoke'],
     device: { scope: d.scope, lastSeenAt: d.lastSeenAt, expiresAt: d.expiresAt },

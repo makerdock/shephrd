@@ -27,6 +27,8 @@ export interface LanDevice {
   revokedAt: number | null;
   /** Devices paired before scopes existed read as `phone`. */
   scope: LanScope;
+  /** Set when the server's address or certificate changed after this phone paired: it must pair again (epoch ms). */
+  needsRepairAt?: number;
 }
 
 /** The pairing secret the Mac shows (as a QR code and as text). Single use; expires after 5 minutes. */

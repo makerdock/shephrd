@@ -216,6 +216,13 @@ final class MachinesStore {
         await refresh()
     }
 
+    /// A fresh phone-scope pairing on `serverId` (`POST /lan/pairing`), for "Re-pair phones": its link names the server and
+    /// carries its id, so a phone that holds the server updates that entry in place. Nil when the server answered none.
+    func startPhonePairing(on serverId: String) async throws -> LanPairing? {
+        guard let c = connections.connection(serverId) else { return nil }
+        return try await connections.api(for: c).startLanPairing().pairing
+    }
+
     /// Stop / resume / delete a box on `serverId`. A 409 about unpushed or unreadable work becomes `prompt` (nothing was
     /// changed); `force` is sent only after the user confirmed that.
     func boxAction(_ machine: Machine, _ action: MachineAction, force: Bool = false, on serverId: String) async {
