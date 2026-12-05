@@ -729,12 +729,14 @@ struct ToolCall: Decodable, Hashable, Sendable {
     var id: String?
     var state: ToolState?
     var detail: ToolDetail?
+    /// Images the tool returned (a Read of a .png, a screenshot tool): the server's stored copies.
+    var images: [ToolImage]?
 
-    init(name: String, hint: String?, id: String? = nil, state: ToolState? = nil, detail: ToolDetail? = nil) {
-        self.name = name; self.hint = hint; self.id = id; self.state = state; self.detail = detail
+    init(name: String, hint: String?, id: String? = nil, state: ToolState? = nil, detail: ToolDetail? = nil, images: [ToolImage]? = nil) {
+        self.name = name; self.hint = hint; self.id = id; self.state = state; self.detail = detail; self.images = images
     }
 
-    private enum Keys: String, CodingKey { case name, hint, id, state, detail }
+    private enum Keys: String, CodingKey { case name, hint, id, state, detail, images }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -743,7 +745,35 @@ struct ToolCall: Decodable, Hashable, Sendable {
         id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? nil
         state = (try? c.decodeIfPresent(ToolState.self, forKey: .state)) ?? nil
         detail = (try? c.decodeIfPresent(ToolDetail.self, forKey: .detail)) ?? nil
+        images = (try? c.decodeIfPresent([ToolImage].self, forKey: .images)) ?? nil
     }
+
+    /// The tool's images as chat media (the same tiles and viewer as a screenshot in a reply), captioned with the file a
+    /// Read opened, else the tool's name.
+    var media: [ChatMedia] {
+        let caption: String
+        if case .read(let file, _)? = detail { caption = (file as NSString).lastPathComponent } else { caption = name }
+        return (images ?? []).map {
+            var m = ChatMedia(src: $0.url, alt: caption, kind: .image)
+            m.pixelWidth = $0.width; m.pixelHeight = $0.height
+            return m
+        }
+    }
+}
+
+extension ChatMessage {
+    /// The images its tool calls returned, as chat media (see `ToolCall.media`).
+    var toolMedia: [ChatMedia] { (tools ?? []).flatMap(\.media) }
+    /// What the iPhone chat keeps of a transcript: your and the agent's turns, and a tool turn only for its images
+    /// (the phone shows no tool-call names).
+    var showsOnPhone: Bool { role == .user || role == .assistant || (role == .tool && !toolMedia.isEmpty) }
+}
+
+/// One image in a tool result (`ToolImage` in packages/shared): a same-origin `/api/media?path=` URL.
+struct ToolImage: Decodable, Hashable, Sendable {
+    var url: String
+    var width: Double?
+    var height: Double?
 }
 
 struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
@@ -805,7 +835,7 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
 /// `[report]`, a `[reminder]`, a context compaction's summary or a `[shephrd]` prompt. Both apps draw it as a chip
 /// (SystemChips.swift), never as your bubble. `summary` is one line; `body` the whole text without its tag.
 struct ChatNotice: Codable, Hashable, Sendable {
-    enum Kind: String, LenientEnum { case report, reminder, compaction, shephrd, unknown; static let unknownCase = Kind.unknown }
+    enum Kind: String, LenientEnum { case report, reminder, compaction, shephrd, supervisor, unknown; static let unknownCase = Kind.unknown }
     var kind: Kind
     var summary: String
     var body: String
@@ -2602,6 +2632,8 @@ enum ServerEvent: Decodable, Sendable {
     case meetings([Meeting])
     case alignment(Alignment)
     case workspaceAgent(WorkspaceAgentState)
+    /// The Supervisor's status or state changed (`SupervisorEvent`, Supervisor.swift); its chat comes on `messages`.
+    case supervisor(agent: WorkspaceAgentState, state: SupervisorState)
     /// `items` is the visible list; `snoozed` the Workspace's snoozed cards (nil from a server without snooze);
     /// `cleared` the cards the server took off by itself, newest first (nil from a server without it); `recovering` the
     /// cards an agent is fixing (nil from a server without it).
@@ -2623,10 +2655,12 @@ enum ServerEvent: Decodable, Sendable {
     case capabilities(AgentCapabilities)
     /// The load guard's reading changed (`SystemLoad.swift`): replaces `AppStore.systemLoad` whole.
     case load(SystemLoad)
+    /// The Skills registry changed (`Skills.swift`, docs/API.md "Skills"): it replaces `AppStore.skillsOverview` whole.
+    case skills(SkillsOverview)
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, cleared, recovering, request, artifact, standups, notification, ideas, summary, load }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, cleared, recovering, request, artifact, standups, notification, ideas, summary, load, skills }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -2647,6 +2681,7 @@ enum ServerEvent: Decodable, Sendable {
         case "meetings": self = .meetings(DecodeIssues.list(c, .meetings))
         case "alignment": self = .alignment(try c.decode(Alignment.self, forKey: .alignment))
         case "workspace-agent": self = .workspaceAgent(try c.decode(WorkspaceAgentState.self, forKey: .agent))
+        case "supervisor": self = .supervisor(agent: try c.decode(WorkspaceAgentState.self, forKey: .agent), state: try c.decode(SupervisorState.self, forKey: .state))
         case "attention":
             self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items),
                               snoozed: c.contains(.snoozed) ? DecodeIssues.list(c, .snoozed) : nil,
@@ -2662,6 +2697,7 @@ enum ServerEvent: Decodable, Sendable {
         case "ideas": self = .ideas(DecodeIssues.list(c, .ideas))
         case "capabilities": self = .capabilities(try c.decode(AgentCapabilities.self, forKey: .agent))
         case "load": self = .load(try c.decode(SystemLoad.self, forKey: .load))
+        case "skills": self = .skills(try c.decode(SkillsOverview.self, forKey: .skills))
         default: self = .unknown(type)
         }
     }

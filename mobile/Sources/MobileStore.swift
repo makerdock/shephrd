@@ -39,6 +39,10 @@ final class MobileStore {
     /// Workspace agent chats by Workspace id, oldest first.
     private(set) var chats: [String: [ChatMessage]] = [:]
     private(set) var agents: [String: WorkspaceAgentState] = [:]
+    /// The Supervisor's counters and settings (`GET /api/supervisor`, then SSE `supervisor`); its agent status is
+    /// `agents[Supervisor.id]` and its chat `chats[Supervisor.id]` (`ChatTarget.supervisor`). Nil until first read.
+    private(set) var supervisorState: SupervisorState?
+    private(set) var supervisorSettings: SupervisorSettings?
     /// Messages sent from this phone that haven't come back in the transcript yet, by `ChatTarget.key` (PendingSend.swift).
     private(set) var sending: [String: [PendingSend]] = [:]
     /// The chats opened on the phone, by `ChatTarget.key`: read again when the event stream reconnects, since `messages`
@@ -171,6 +175,18 @@ final class MobileStore {
         self.chats = chats
     }
 
+    /// `-supervisorFixture` (SupervisorFixtures.swift): projects, their Needs-you cards and standups, and the Supervisor's
+    /// chat, agent, counters and settings, with no server.
+    func seedSupervisorFixture(_ fixture: SupervisorFixtures.Seed) {
+        state = fixture.state
+        attention = fixture.attention
+        standups = fixture.standups
+        chats[Supervisor.id] = fixture.chat
+        chatPages[Supervisor.id] = TranscriptPage(cursor: nil, hasMore: false)
+        agents[Supervisor.id] = fixture.agent
+        supervisorState = fixture.supervisorState
+        supervisorSettings = fixture.settings
+    }
     /// `-chatStreamFixture` (ChatStreamFixture.swift): `messages` arriving for a chat, as from the event stream.
     func fixtureReceive(_ key: String, _ messages: [ChatMessage]) { upsert(key, messages) }
 
@@ -454,6 +470,8 @@ final class MobileStore {
                     self?.loadAttention(s.workspaces.map(\.id))
                     // And the idea cards (#90): they arrive as `attention` events for the "ideas" scope.
                     Task { await self?.loadIdeaCards() }
+                    // And the Supervisor's cards: the `attention` event for `supervisor` only fires on a change.
+                    Task { await self?.loadSupervisorCards() }
                     // And the Mac's load: `load` events only come when it changes.
                     Task { await self?.loadSystemLoad() }
                     // And the ideas: `ideas` events only come when one changes.
@@ -553,6 +571,9 @@ final class MobileStore {
             slackSummary = summary
         case .workspaceAgent(let a):
             agents[a.workspaceId] = a
+        case .supervisor(let agent, let state):
+            agents[Supervisor.id] = agent
+            if supervisorState != state { supervisorState = state }
         case .messages(let paneIds, _, let messages):
             for pane in paneIds {
                 if pane.hasPrefix("agent:") {
@@ -618,8 +639,19 @@ final class MobileStore {
         return (attention[workspaceId] ?? []).sorted { $0.at > $1.at }
     }
 
-    /// Everything waiting on the user, across every open Workspace, and the idea cards.
-    var needsYouCount: Int { workspaces.reduce(0) { $0 + needsYou($1.id).count } + ideaCards.count }
+    /// Everything waiting on the user, across every open Workspace, the idea cards and the Supervisor's.
+    var needsYouCount: Int { workspaces.reduce(0) { $0 + needsYou($1.id).count } + ideaCards.count + supervisorCards.count }
+
+    /// The Supervisor's own open cards (`ask_decision`): `Supervisor.id` in `attention`, from `GET /api/workspaces/supervisor/attention`
+    /// (the allowlisted `:id` route) and the `attention` event, newest first. A pick goes to its chat (`send`).
+    var supervisorCards: [AttentionItem] { (attention[Supervisor.id] ?? []).sorted { $0.at > $1.at } }
+
+    func loadSupervisorCards() async {
+        guard let client else { return }
+        // An older server has no Supervisor feed (404): leave it empty.
+        guard let items = try? await client.attention(Supervisor.id), isCurrent(client) else { return }
+        attention[Supervisor.id] = items
+    }
 
     // MARK: Idea cards (#90)
 
@@ -969,6 +1001,8 @@ final class MobileStore {
 
     /// Open: go to the item's project, in the view that shows it (Chat for the Workspace agent, Todo for a Session).
     func jump(to item: AttentionItem) {
+        // The Supervisor's card has no project to go to: its chat is on the Overview.
+        guard item.workspaceId != Supervisor.id else { return }
         focus = InboxFocus(item)
     }
 
@@ -1225,8 +1259,8 @@ final class MobileStore {
             } else {
                 upsert(key, messages)
             }
-        } catch LanClient.Failure.http(404, _) where target.isClosed || target.isIdea {
-            // No transcript was kept for it, or the idea has no planning agent running: the page says so.
+        } catch LanClient.Failure.http(404, _) where target.isClosed || target.isIdea || target.isSupervisor {
+            // No transcript was kept for it, the idea has no planning agent running, or this server has no Supervisor yet: the page says so.
             if isCurrent(client) { chats[key] = [] }
         } catch {
             chatReadFailed.insert(key)
@@ -1266,6 +1300,15 @@ final class MobileStore {
             let chat = try await client.ideaChat(id, limit: Self.chatPageSize, before: before)
             if isCurrent(client) { sessionPanes[chat.paneId] = target.key }
             return (chat.content, chat.page)
+        case .supervisor:
+            // Its chat stays live through `messages` for `agent:supervisor` (the Workspace agent's id scheme, key "supervisor").
+            let r = try await client.supervisor(limit: Self.chatPageSize, before: before)
+            if isCurrent(client) {
+                agents[Supervisor.id] = r.agent
+                if supervisorState != r.state { supervisorState = r.state }
+                if supervisorSettings != r.settings { supervisorSettings = r.settings }
+            }
+            return (r.content ?? .transcript(sessionId: "", messages: []), r.page)
         }
     }
 
@@ -1277,7 +1320,7 @@ final class MobileStore {
         switch target {
         case .workspaceAgent(let ws):
             return await send(ws, text: text, attachments: attachments)
-        case .session, .idea:
+        case .session, .idea, .supervisor:
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let client, !text.isEmpty || !attachments.isEmpty else { return false }
             // What the Lead gets (as the server's `withAttachments` writes it), so the pending bubble shows the images.
@@ -1352,7 +1395,8 @@ final class MobileStore {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let client, !text.isEmpty || !attachments.isEmpty else { return false }
         // A reply (or a card's `Re:` quick reply) comes back as its words plus `replyTo`: wait for those words.
-        return await post(PendingSend(text: text, attachments: attachments, existing: chats[workspaceId] ?? []), to: .workspaceAgent(workspaceId), client: client)
+        // The Supervisor's chat (a pick on its card comes here too) has its own allowlisted route.
+        return await post(PendingSend(text: text, attachments: attachments, existing: chats[workspaceId] ?? []), to: workspaceId == Supervisor.id ? .supervisor : .workspaceAgent(workspaceId), client: client)
     }
 
     // MARK: Pending messages (PendingSend.swift)
@@ -1386,6 +1430,7 @@ final class MobileStore {
         switch target {
         case .workspaceAgent(let ws): duplicate = try await client.sendToWorkspaceAgent(ws, text: p.text, attachments: p.attachments, clientId: p.id)
         case .idea(let id): duplicate = try await client.sendToIdea(id, text: p.text, attachments: p.attachments, clientId: p.id)
+        case .supervisor: duplicate = try await client.sendToSupervisor(text: p.text, attachments: p.attachments, clientId: p.id)
         case .session(let tabId): duplicate = try await client.sendToSession(tabId, text: p.text, attachments: p.attachments, clientId: p.id)
         case .closed: throw LanClient.Failure.http(0, "This Session is closed.")
         }
@@ -1421,6 +1466,9 @@ final class MobileStore {
         case .session(let tabId):
             let o = state?.workspaces.lazy.flatMap(\.orchestrators).first { $0.id == tabId }
             return o?.status == .working || o?.status == .blocked
+        case .supervisor:
+            guard let a = agents[Supervisor.id] else { return false }
+            return a.status == .working || a.status == .starting || a.status == .waiting
         case .idea, .closed:
             return false
         }
@@ -1451,6 +1499,9 @@ final class MobileStore {
     /// `idea:` key (`ChatTarget.ideaUploads`, never a Workspace id) and goes to `POST /api/ideas/uploads` instead.
     func upload(_ workspaceId: String, data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedImage {
         guard let client else { throw LanClient.Failure.http(0, "Not connected") }
+        if workspaceId == Supervisor.id {
+            return try await client.uploadSupervisorImage(data: data, contentType: contentType, progress: progress)
+        }
         if ChatTarget.isIdeaKey(workspaceId) {
             return try await client.uploadIdeaImage(data: data, contentType: contentType, progress: progress)
         }
@@ -1667,6 +1718,9 @@ enum ChatTarget: Hashable {
     case closed(String)
     /// An idea's planning agent, by idea id (`GET /api/ideas/:id/chat`, `POST …/messages`).
     case idea(String)
+    /// The Supervisor (`GET /api/supervisor`, `POST …/messages`); its key is `Supervisor.id`, which `agent:supervisor`
+    /// `messages` events land on like a Workspace agent's.
+    case supervisor
 
     var key: String {
         switch self {
@@ -1674,11 +1728,13 @@ enum ChatTarget: Hashable {
         case .session(let tabId): return "session:\(tabId)"
         case .closed(let id): return "closed:\(id)"
         case .idea(let id): return "idea:\(id)"
+        case .supervisor: return Supervisor.id
         }
     }
 
     var isClosed: Bool { if case .closed = self { return true } else { return false } }
     var isIdea: Bool { if case .idea = self { return true } else { return false } }
+    var isSupervisor: Bool { if case .supervisor = self { return true } else { return false } }
 
     /// The key an idea's uploads go under (`MobileStore.upload`): `idea:` is never the start of a Workspace id.
     static func ideaUploads(_ ideaId: String) -> String { "idea:\(ideaId)" }

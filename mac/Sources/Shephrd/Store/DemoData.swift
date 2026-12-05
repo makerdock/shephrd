@@ -18,6 +18,10 @@ enum DemoData {
         store.state = FleetState(herdrConnected: true, herdrVersion: "demo", workspaces: workspaces(), updatedAt: now)
         store.selectedWorkspaceId = "wA"
         store.transcripts = transcripts()
+        store.transcripts[Supervisor.paneId] = supervisorTranscript()
+        store.workspaceAgents[Supervisor.id] = WorkspaceAgentState(workspaceId: Supervisor.id, sessionId: "demo-supervisor", status: .idle, approval: nil,
+                                                                   queued: 0, error: nil, lastActivityAt: now - 60_000, harness: "claude")
+        store.supervisorState = SupervisorState(turnsToday: 14, dayStartedAt: now - 6 * 3_600_000, unanswered: ["wA": 1], lastTurnAt: now - 60_000)
         store.meetings = meetings()
         store.alignments = Dictionary(uniqueKeysWithValues: alignments().map { ($0.id, $0) })
         store.prompts["wA:coinbase.lead"] = .ready(ParsedPrompt(
@@ -304,6 +308,20 @@ enum DemoData {
 
     private static func msg(_ id: String, _ role: ChatRole, _ text: String, _ minutesAgo: Double, prUrl: String? = nil, tools: [ToolCall]? = nil) -> ChatMessage {
         ChatMessage(id: id, role: role, text: text, ts: ago(minutes: minutesAgo), tools: tools, prUrl: prUrl)
+    }
+
+    /// The Supervisor's chat (Overview → Supervisor): it looks across the Workspaces, opens a repo as a new one and
+    /// instructs a Workspace agent.
+    private static func supervisorTranscript() -> [ChatMessage] {
+        [
+            msg("s0", .user, "What's in flight across everything?", 12),
+            msg("s0t", .tool, "", 11.8, tools: [shephrdTool("list_workspaces", [:]), shephrdTool("list_sessions", [:])]),
+            msg("s1", .assistant, "3 Workspaces have live work. **capacitr-app** has 6 agents on 3 projects; the Coinbase schema fix is waiting on you (backfill the 41,208 old rows, or only new writes). **docs-site** and **billing-service** are quiet.", 11),
+            msg("s2", .user, "Open makerdock/shephrd-site as a Workspace and have its agent audit the landing page copy.", 6),
+            msg("s3", .tool, "", 5.5, tools: [ToolCall(name: "Bash", hint: "git clone makerdock/shephrd-site"), shephrdTool("open_workspace", ["path": "~/code/shephrd-site"]),
+                                                shephrdTool("instruct_workspace_agent", ["workspace": "shephrd-site", "text": "Audit the landing page copy and list what to tighten."])]),
+            msg("s4", .assistant, "Cloned and opened **shephrd-site** as a Workspace, and asked its agent to audit the landing page copy. I'll tell you when it answers.", 5),
+        ]
     }
 
     private static func transcripts() -> [String: [ChatMessage]] {

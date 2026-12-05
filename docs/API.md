@@ -447,7 +447,7 @@ emits `meetings`; the app shows it as "Now" and offers to join (voice mode).
 | POST | `/alignments/:id/answer` `{questionId, answer}` | Records the answer and sends it to the agent. |
 | POST | `/alignments/:id/pause` / `/resume` / `/end` | Mic muted, resumed, "End and save" (the agent writes the answers where `outcome` says). |
 
-## Supervisor tools (used by the shephrd MCP server, `plugins/claude-code`)
+## Agent tools (used by the shephrd MCP server, `plugins/claude-code`)
 
 Under `/mcp`. The caller names itself with header `X-Shephrd-Pane: <its herdr pane id>` (from `$HERDR_PANE_ID`);
 the server derives its level and scope from the herdr snapshot. A Workspace agent can reach every Orchestrator and
@@ -765,7 +765,7 @@ Steps 1–4 happen together or not at all. A failure after the move (herdr down)
 `ChatMessage.tools[]` carry `id`, `state` (`pending` → `ok`/`error` once the result is read) and `detail` (`ToolDetail`:
 shell command + trimmed output, edit before/after, write, read, search, todos, agent, web, mcp), built in
 `server/src/transcripts/tool-detail.ts` for Claude Code, OpenCode, Codex and Devin tool names. A `messages` event re-sends any message whose
-calls changed state.
+calls changed state. A call whose result held images (a Read of a .png, a screenshot tool) also carries `images: [{url, width?, height?}]`: the server stores each (png/jpeg/gif/webp, ≤ 10 MB, at most 4) in the media store and `url` is the same read-only `/api/media?path=` URL chat images use, so no route changed.
 
 A message you send while the agent is mid-turn is absorbed into that turn, and Claude Code logs it only as a
 `queued_command` attachment, never as a `user` line. The tracker reads that attachment as a `user` message at the point it
@@ -1071,7 +1071,7 @@ composer uses it, and so does a drop on the Mac composer. It is on the LAN allow
 
 A message names uploads through `attachments` on `/workspaces/:id/agent/messages` or `/sessions/:id/messages`. Only
 files in that Workspace's (the Session's Workspace's) uploads folder are accepted, so a phone can't point the agent at any other file. The phone shrinks each photo to
-2048 px on its longest side and re-encodes it (no metadata) before uploading. The Mac composer puts a dropped image's
+2000 px on its longest side (aspect kept; a PNG stays PNG, JPEG and HEIC become JPEG) and re-encodes it (no metadata) before uploading. The Mac composer puts a dropped image's
 path straight into the text, for the Workspace agent and Sessions alike.
 
 **Paste offloading (the Mac composer).** A ⌘V, ⇧⌘V or ⌥⇧⌘V of 1,500+ characters or 30+ lines never enters the text box,
@@ -1821,7 +1821,7 @@ SSE `capabilities` `{type: 'capabilities', agent: AgentCapabilities}` (`Capabili
 or skills changed. It replaces that agent's capabilities whole.
 
 **Agents can't change their own policy.** `PUT /api/workspaces/:id/capabilities` and the skills-link writes are **not**
-reachable through `/api/mcp` (the supervisor tools), so an agent can't grant itself an MCP server or a skill. On the LAN
+reachable through `/api/mcp` (the agent tools), so an agent can't grant itself an MCP server or a skill. On the LAN
 listener the policy PUT and the skills-link writes need a `full`-scope token (see "Device scopes"); a `phone` token never
 reaches them.
 
@@ -1936,6 +1936,9 @@ and reports `tls: false`.
 | GET | `/api/workspaces/:id/agent` | Workspace agent state + chat |
 | POST | `/api/workspaces/:id/agent/messages` `{text, attachments?}` | Message to the Workspace agent, with images uploaded first |
 | POST | `/api/workspaces/:id/uploads` | An image for that message: raw bytes, png/jpeg/heic/webp, 15 MB, 30 a minute per device, stored cleaned under the data dir ("Chat attachments"); or UTF-8 `text/plain` under the same limits, stored as it is. Write-only: images are read back through `/api/media`, text is not served at all. |
+| GET | `/api/supervisor` | The Supervisor's state + chat (Overview), as `GET /supervisor` |
+| POST | `/api/supervisor/messages` `{text, attachments?, clientId?}` | Message to the Supervisor, as `POST /supervisor/messages` |
+| POST | `/api/supervisor/uploads` | An image for that message, as `POST /supervisor/uploads` (same limits as the Workspace agent's: raw bytes, 15 MB, 30 a minute per device). Exactly these three Supervisor routes are phone-scope; `/supervisor/interrupt`, `/approval`, `/settings` and `/tools*` are 404 over Wi-Fi |
 | GET | `/api/orchestrators/:id/plan` | `ProjectPlan` |
 | GET | `/api/sessions/:id/chat` | A live Session's Lead chat (`SessionChat`), the iPhone's Session page |
 | POST | `/api/sessions/:id/messages` `{text, attachments?}` | Message to that Session's Lead agent (a Session or Project tab only, never the Workspace agent's tab, a Worker or a raw pane) |
@@ -1978,6 +1981,7 @@ and reports `tls: false`.
 | GET | `/api/composio/toolkits` | Composio's catalog, searched (`ComposioToolkitPage`). Read-only. |
 | POST | `/api/composio/connect` | A sign-in link for one app (`{redirectUrl}`), which the phone opens in Safari. It changes nothing until the user signs in on Composio's page. Disconnecting, the key and the switches stay on the Mac. |
 | GET | `/api/capabilities`, `/api/workspaces/:id/capabilities`, `/api/agents/:paneId/capabilities`, `/api/capabilities/skills-link` | Agent tools, read-only (see "Agent tools"): names only. Changing a policy and linking or unlinking skills need a `full`-scope token or the Mac. |
+| GET | `/api/skills`, `/api/workspaces/:id/skills` | Skills, read-only (see "Skills"): the registry overview and a Workspace's project skills. Every skills write is 404 for a phone token. |
 | POST | `/api/calls` `CallStartRequest` | Starts a voice call with a Workspace's agent ("Voice calls" above). |
 | GET | `/api/calls/:id` | The call (`CallSession`, never its client secret). |
 | POST | `/api/calls/:id/tool` `CallToolRequest` | Runs one of the call's tools for the model, as above. |
@@ -2071,6 +2075,52 @@ Wi-Fi; on the `tls: false` fallback, anyone on the network can sniff the token, 
 The address is read when the listener starts, so after the Mac's IP changes, toggle phone access off and on (and pair
 again: the link holds the address). macOS asks once whether node may accept incoming connections (Application Firewall).
 
+## Supervisor (wire shapes)
+
+Types in `packages/shared/src/supervisor.ts`; the routes are below. All sit on the same localhost router as
+the Workspace agent's: loopback `Host`, `X-Shephrd: 1` on every write (no header → 403), own `Origin` only (`http/guard.ts`, unchanged).
+**Needs-you cards.** The Supervisor's `ask_decision` / `answer_question` (supervisor/tools-cards.ts) are cards in the
+pseudo-workspace `supervisor`: `GET /workspaces/supervisor/attention` (also on the LAN, the existing `:id` route) and SSE
+`attention` `{workspaceId: "supervisor", items}`. Its `snoozed`, `cleared` and `recovering` feeds answer for `supervisor` too
+(`/workspaces/supervisor/attention/snoozed` and so on, usually empty; workspace-agent/routes.ts `attentionFeedId`). The user's
+pick is an ordinary `POST /supervisor/messages` of `Re: <question> (approval ask:<id>) — <choice>`; the server resolves the card
+as it delivers the message to the Supervisor. No new route, no new LAN entry.
+
+`GET /supervisor` → `SupervisorResponse`: `{agent, paneId: "agent:supervisor", content, state, settings}`, the Workspace
+agent's `GET /workspaces/:id/agent` shape (`content` pages the same way) plus `SupervisorState` (`turnsToday`,
+`dayStartedAt`, `unanswered` per workspace id, `lastTurnAt`) and `SupervisorSettings` (`mode`: `on` | `read-only` | `off`;
+`caps`: `perTurn` 5, `perWorkspacePerHour` 6, `unansweredPerWorkspace` 1, `turnsPerDay` 60 by default). Live: SSE
+`supervisor` `{agent, state}` for status, and `messages` for pane `agent:supervisor` for the chat. `SUPERVISOR_ID`
+(`supervisor`) is the pseudo-workspace id its Needs-you cards group under. `PhoneSettings.supervisorWrites` (default
+true) mirrors `SupervisorSettings.phoneWrites`, which only the Mac sets (`PUT /supervisor/settings`). The caps are enforced server-side (`supervisor/limits.ts`): a tool over a cap refuses with the reason, audited as `refused`; `SupervisorState.unanswered` counts instructions still awaiting a reply. `ChatNotice.kind` gains `supervisor`.
+
+### Supervisor routes
+
+The Supervisor is headless (no herdr tab, no repo) and runs in `<dataDir>/supervisor` on the harness the orchestrator
+setting picks (Claude SDK, or acpx for Codex/Devin; a setting of eve runs it on Claude for now). Its state is in
+`supervisor_sessions` / `supervisor_kv`, never `workspace_agents`, so it is not in `GET /workspaces/known`, the Standups or
+a machine move. Every turn carries a `<shephrd-context>` block listing the ~12 most active Workspaces.
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/supervisor` | `SupervisorResponse` (above). `?limit=&before=` page `content` like `GET /workspaces/:id/agent`. |
+| POST | `/supervisor/messages` `{text, attachments?, clientId?}` | The body of `POST /workspaces/:id/agent/messages`, `attachments` from `/supervisor/uploads`; answers `{ok, agent}` (or `{ok, duplicate: true, agent}` on a retry). Starts the agent on first use and resumes its harness session after a restart. 400 without `text` or attachments; 409 when `mode` is `off` or `turnsPerDay` is reached (the message is not counted or sent). |
+| POST | `/supervisor/uploads` | Raw bytes with their `Content-Type` (image or `text/plain`), as `POST /workspaces/:id/uploads`: stored under `uploads/supervisor/`, answers `UploadedImage`. 415 / 413 / 429 as there. |
+| POST | `/supervisor/interrupt` | Interrupts the running turn. `{ok: true}`. |
+| POST | `/supervisor/approval` `{approvalId, key}` | Answers an approval the Supervisor asked (`agent.approval`), as `POST /workspaces/:id/agent/approval`. `{ok: true}`, 409 when no longer open. |
+| GET | `/supervisor/settings` | `SupervisorSettings`. |
+| PUT | `/supervisor/settings` `{mode?, caps?, phoneWrites?}` | A PATCH: `mode`, `phoneWrites` (boolean; default true: false makes a turn started from the phone read-only) and/or any of `caps` (whole numbers ≥ 0, ≤ 100000). Mac only: not on the phone's allowlist; the phone reads `phoneWrites` as `PhoneSettings.supervisorWrites`. Answers the new `SupervisorSettings`; 400 on anything else. `off` stops the running agent. Emits SSE `supervisor`. |
+| GET | `/supervisor/tools` | The tool catalog (`{tools}`) for the acpx stdio bridge (`mcp-stdio.ts` with `SHEPHRD_TOOLS_PATH`). Not a client route. Read tools, write tools (below) and the Needs-you tools. |
+| POST | `/supervisor/tools/call` `{name, arguments}` | One tool call for that bridge: `{result}`. 404 for an unknown tool. Same exposure as `/workspaces/:id/agent/tools/call`: loopback and `X-Shephrd` only. |
+| GET | `/supervisor/audit` | The Supervisor's write audit, newest first (up to 100): `{id, at, who: "supervisor", what, target, outcome: ok\|refused\|error, detail}`. One row per write-tool call, including refusals (read-only, a declined clone, a failed path check). |
+
+#### Supervisor write tools and instruction channel
+
+Tools (`supervisor/tools-write.ts`): `create_workspace {root | fullName | repoUrl}` (an existing folder goes through the same `openWorkspaceRequest` / `checkRoot` as `POST /workspaces`; a GitHub repo clones into the code folder through the `POST /github/clone` job and opens; never creates a repo; a clone of a repo the user did not name in the turn waits for a yes/no approval card, answered at `POST /supervisor/approval`), `message_workspace_agent {id, text, requestId?}`, `recall`, `read_playbook` and `update_playbook` (global scope). Every write refuses in `read-only` mode and writes an audit row. `answer_question`, `ask_decision` and `add_reminder` are not in Supervisor scope: their Workspace-agent versions write cards, requests and reminders under a Workspace id.
+
+`message_workspace_agent` reaches the Workspace agent as `[from the Supervisor] <text> (request <id>)` (`WorkspaceAgent.instruct`, a `later` system turn; chat chip `ChatNotice.kind: "supervisor"`). `POST /workspaces/:id/agent/messages` strips a leading `[from the Supervisor]` from the user's text, as does `WorkspaceAgent.send`, so only the tool produces it. When that turn ends the server forwards the agent's final text to the Supervisor as `[report] <Workspace> replied: … (request <id>)`. Correlation is one turn per input; on acpx, which batches inputs into one turn, it can be off by a turn.
+
+Live: SSE `supervisor` `{agent, state}` and `messages` for pane `agent:supervisor`. Not on the phone allowlist yet.
 ## Where Sessions and Workers run (`Orchestrator.execution`)
 
 Every Orchestrator in `/state` carries `execution?: ExecutionInfo`, the Session tab's indicator (Mac tab strip and header chip, iPhone Session list), drawn beside the harness mark:
@@ -2087,3 +2137,64 @@ SpawnedAgent += { runner: 'local' | 'cloud'; box?: string; note?: string } // fr
 The apps show "☁︎ Instabox · Workers ☁︎ ×2 · NoMac" (header) or "☁︎ ×2 · local ×1 · NoMac" (tab); the tooltip and VoiceOver label list the box ids, the cloud Mac's id and the local fallback reason. `nomac.active` is read from `nomac status` in the Workspace folder (cached 30 s, refreshed in the background); `inBoxes` is whether boxes get NoMac.
 
 **NoMac.** A local Worker or Session uses the CLI and key on this machine (`~/.nomac/credentials.json` from Settings / `nomac login`, or `NOMAC_API_KEY`; `docs/nomac.md`). **Every box gets it automatically**, Session or Worker: at box start the server saves the key as the Instabox Secret `NOMAC_API_KEY` (`SHEPHRD_CLOUD_NOMAC_SECRET` renames it; allowed only on `nomac.app`; piped to `instabox secrets set` on stdin, re-saved only when the key changes, only a fingerprint remembered), attaches it to the box by name like `GH_TOKEN` (the box sees a placeholder that Instabox's egress proxy swaps on requests to that host, so `nomac` works with no login and the key is in no script, env, repo or log), and prework installs `@nomac/cli`. No key on this server → no Secret, and Swift/Xcode Workers stay local, where they use NoMac per `docs/nomac.md`.
+
+**Skills in boxes.** At start every box (Session or Worker) gets the built-ins plus each registry skill that is enabled, `cloud: true`, reviewed at its current hash and not in `DENIED_SKILLS` (`skills/cloud-spec.ts`; quarantined or unreviewed skills never sync). Installed into `~/.claude/skills/<name>` and `~/.agents/skills/<name>` with a `.shephrd-pin` marker. Boxes start with a fresh home, so this happens at every start. NoMac installs nothing: it is an exec target and `nomac sync` carries the committed worktree.
+
+## Skills
+
+Skills imported from skills.sh or GitHub into Shephrd's registry (`<dataDir>/skills/`), each Workspace's own project skills, and
+how both reach every harness and cloud box. Types: `packages/shared/src/skills.ts` (Swift: `Models/Skills.swift`). Skill content and
+skills.sh responses are untrusted: shapes are validated, sizes capped, nothing is executed, no file content is logged.
+
+**Who may call what (D3).** Import, enable, update and copy work **only from the Mac on localhost**. A remote `full`-scope device
+may only **disable** and **remove**. A `phone` token gets the two read-only GETs for a Workspace's skills. None of these is mounted
+under `/api/mcp`: an agent can never import or enable a skill. Every skill needs a review of its current hash before it is enabled
+(D7, no bypass for audited ones); `DENIED_SKILLS` always wins over `cloud`.
+
+Routes marked "ticket Tn" are not built yet. The T2 routes answer `400` for bad input (repo, path, ref, a symlink, over 200 files or 2 MB, no
+`SKILL.md`, a name that is not lowercase letters, digits and dashes), `404` for an unknown id, `409` when `reviewedHash` is not the current
+hash (re-review), and `403` for a device that may not do it (or a write without `X-Shephrd`). A built-in skill (the `CLOUD_SKILLS` pins) is
+listed with `source.kind: 'builtin'` and cannot be disabled, updated or removed. `import` also accepts a skills.sh id as `repo` (`owner/repo/skillId`).
+`skillId` is looked up as `<skillId>/SKILL.md` or `<dir>/<skillId>/SKILL.md` in the pinned commit.
+
+**Where an enabled skill goes.** A symlink `~/.claude/skills/<name>` and `~/.agents/skills/<name>` to its immutable store folder
+(`<dataDir>/skills/store/<hash>/`); OpenCode reads both, Codex and Devin read `~/.agents/skills` (spike S1). `SHEPHRD_SKILLS_COPY=1` makes real
+copies instead. Shephrd never overwrites or removes a name it did not make: the skill's `collision` says which path was skipped. Every
+sync re-hashes the store folder against `reviewedHash`; a mismatch disables the skill (`collision` says so) and writes a `tamper-disabled`
+audit line. Every change appends `{at, by, id, action, hash}` to `<dataDir>/skills-audit.jsonl` (0600; never file contents).
+
+| Method | Path | Body | Returns · scope |
+|---|---|---|---|
+| GET | `/api/skills` | | `SkillsOverview` · localhost |
+| GET | `/api/skills/catalog?q&limit` | | `CatalogResult`: skills.sh search behind an adapter; `stale` when served from cache · localhost (ticket T4, built) |
+| GET | `/api/skills/catalog/:owner/:repo/:skillId` | | `CatalogDetail`: stars, first seen, the three audits · localhost (ticket T4, built) |
+| POST | `/api/skills/import` | `SkillImportRequest` | `InstalledSkill` in `pending-review`: fetched into the content store, pinned to a commit SHA · localhost only. With `source: {workspaceId, name}` (T6) the Workspace's project skill is copied into the store as `source.kind: 'workspace'` (`ref` = the checkout's HEAD when the folder is tracked, `''` when not; a symlink anywhere in it → 400; same limits as a fetch) and still needs a review of its hash before it is enabled |
+| GET | `/api/skills/:id/review?toRef` | | `SkillReview`: files, flags and `skillMd` (SKILL.md text, cut at 32 KB, shown as plain text) of the stored version; with `toRef` (a branch, tag or SHA) it fetches that commit into the store and adds `diffFrom` · localhost |
+| POST | `/api/skills/:id/enable` | `SkillEnableRequest` | `InstalledSkill`: 409 unless `reviewedHash` equals the current `hash` · localhost only |
+| POST | `/api/skills/:id/disable` | | `InstalledSkill` · localhost, or a `full`-scope device |
+| POST | `/api/skills/:id/update` | `SkillUpdateRequest` | `InstalledSkill`: moves to `toRef` only if `reviewedHash` matches · localhost only |
+| POST | `/api/skills/:id/update/check` | | `InstalledSkill`: records `update` if upstream moved; never applies it (also run daily, D5) · localhost (ticket T4, built) |
+| DELETE | `/api/skills/:id` | | `SkillsOverview` · localhost, or a `full`-scope device |
+| GET | `/api/workspaces/:id/skills` | | `WorkspaceSkills`: the Workspace's primary checkout (D8) plus the registry skills it sees · localhost and phone. The scan is cached by folder mtime; unreadable folders are skipped; a symlinked skill folder is listed with a flag and never followed outside the repo (`hash` is `""`); `user` is the enabled registry skills |
+| POST | `/api/workspaces/:id/skills/rescan` | | `WorkspaceSkills`: bypasses the cache · localhost only |
+| POST | `/api/skills/copy` | `SkillCopyRequest` | `SkillCopyResult`: `mode: 'pr'` pushes a branch and opens a PR on the target repo (D1); `'local'` writes untracked files listed in `.git/info/exclude` · localhost only, closed to every device, never under `/api/mcp` (ticket T6). Real copies, never symlinks. `pr`: a worktree of the target from `origin/<default>` on `chore/skill-<name>` (a suffix when taken), the chosen folders, the `skills-lock.json` v2 entry when provenance is known, commit, push, `gh pr create`, worktree removed; a `user` source must have been reviewed. 400: not a git repo, no GitHub `origin` in `pr` mode (use `local`), bad dirs, a symlink in the source; 404: unknown Workspace or skill; 409: the name already exists in a target folder (message carries its hash), an unreviewed or tampered registry skill. A git or `gh` failure after the work began is a 200 with `state: 'failed'`, `error`, and `branch` when it was already pushed; no worktree or half-written folder is left. Audit lines `copy-pr:<workspaceId>` / `copy-local:<workspaceId>` in `skills-audit.jsonl` |
+
+**skills.sh adapter (T4).** skills.sh has no documented API: search is `GET https://skills.sh/api/search?q=&limit=`, the detail is
+parsed from the skill page `https://skills.sh/<owner>/<repo>/<skillId>` (stars, first seen, the three audits; a field that is not
+found is absent). Only skills.sh and its `www.` redirect are contacted, with an 8 s timeout, a 5 min cache, stale-on-error
+(`stale: true`) and a per-process limit of 30 requests a minute. When skills.sh fails the catalog answers `{skills: [], count: 0, error}`
+(`unreachable`, `bad-response`, `rate-limited`), never a 500; the Mac's "paste an owner/repo" import is the fallback. The daily update
+check (setting `skills.checkUpdates`, default on, `<dataDir>/skills/settings.json`) runs `git ls-remote` on the pinned source, reads the
+folder's tree SHA from a throwaway blobless fetch, and sets `update` only when the folder changed (`update.hash` is that tree SHA). It
+never fetches into the store, changes a pin or enables anything.
+
+Hiding a registry skill in one Workspace stays `PUT /api/workspaces/:id/capabilities` (`policy.skills.deny`).
+
+SSE `skills` `{type: 'skills', skills: SkillsOverview}` (`SkillsEvent`): the registry changed. It replaces the overview whole.
+
+**Types.** `InstalledSkill` is a registry skill: `state` is `pending-review`, `enabled` or `disabled`; `source` records where it came from
+(`skills.sh`, `github`, `workspace`, `builtin`) pinned to a 40-hex commit `ref`; `hash` is the SHA-256 over its sorted files
+(skills-lock.json v2: no `.git`, `__pycache__` or `metadata.json`, CRLF→LF); `flags` list what a reviewer must look at (non-markdown,
+executable, script, shebang, allowed-tools, inline-command, large, symlink); `cloud` installs it into every cloud box. `ProjectSkill` is one skill
+in a Workspace's checkout with, per folder (`.claude/skills`, `.agents/skills`, `.devin/skills`, `.cognition/skills`, `.opencode/skills`), the harnesses that
+read it and its git state. `SkillReview.diffFrom` lists the changed files against the reviewed version.

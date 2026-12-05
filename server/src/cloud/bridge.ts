@@ -44,6 +44,8 @@ export interface BridgeDeps {
   hotMs?: number;
   idleCheckMs?: number;
   leaseTtlSec?: number;
+  /** The first wait before retrying a delivery that threw (1 s, doubling). Tests set it small. */
+  deliverBackoffMs?: number;
 }
 
 /** Write one reply into a box's inbox. Reusable for anything that answers a box (hooks' prompts later). */
@@ -82,6 +84,10 @@ interface Tracked {
 export const LEASE_TASK = 'shephrd-turn';
 /** Passes a failed reply write is retried on (about 10 s on the fast poll). */
 const MAX_REPLY_RETRIES = 10;
+/** Tries to deliver one hook/event to this server's API (a timeout or reset is retried; an HTTP status is final). */
+const DELIVER_ATTEMPTS = 3;
+const DELIVER_BACKOFF_MS = 1000;
+class HttpStatusError extends Error {}
 
 export class CloudBridge {
   private readonly provider: BoxProvider;
@@ -271,11 +277,21 @@ export class CloudBridge {
       return;
     }
     const body = e.body;
-    try {
-      const res = await this.deps.loopback({ method: 'POST', route: OUTBOX_ROUTES[e.kind], paneId: t.paneId, body, timeoutMs: 15_000 });
-      if (res.status < 200 || res.status >= 300) throw new Error(`${OUTBOX_ROUTES[e.kind]} → HTTP ${res.status}`);
-    } catch (err) {
-      console.error(`[cloud] ${t.boxId}: delivering a ${e.kind} failed:`, redact((err as Error).message));
+    // A loopback call that throws (timeout, abort, reset) is retried a few times with backoff: a hook or event the
+    // server was too busy to answer must not be lost. An HTTP error status is an answer, so it is not retried.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const res = await this.deps.loopback({ method: 'POST', route: OUTBOX_ROUTES[e.kind], paneId: t.paneId, body, timeoutMs: 15_000 });
+        if (res.status < 200 || res.status >= 300) throw new HttpStatusError(`${OUTBOX_ROUTES[e.kind]} → HTTP ${res.status}`);
+        break;
+      } catch (err) {
+        if (!(err instanceof HttpStatusError) && attempt < DELIVER_ATTEMPTS) {
+          await new Promise((r) => setTimeout(r, (this.deps.deliverBackoffMs ?? DELIVER_BACKOFF_MS) * 2 ** (attempt - 1)));
+          continue;
+        }
+        console.error(`[cloud] ${t.boxId}: delivering a ${e.kind} failed${attempt > 1 ? ` after ${attempt} tries` : ''}:`, redact((err as Error).message));
+        break;
+      }
     }
     if (e.kind === 'hook') {
       const next = stateForHook(body.event);

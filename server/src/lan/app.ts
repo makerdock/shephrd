@@ -82,6 +82,11 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // An image for the next message: raw bytes, png/jpeg/heic/webp only, 15 MB, rate-limited, stored under the data dir
   // with its metadata removed (uploads/uploads.ts); or UTF-8 text/plain under the same limits, stored as a .txt. It writes one new file there and nothing else.
   route('POST', '/api/workspaces/:id/uploads'),
+  // The Supervisor's chat (Overview): read it, send it a message, attach an image to one (same upload limits as the
+  // Workspace agent's, applied by the router). Exactly these three: no interrupt, approval, settings or tools.
+  route('GET', '/api/supervisor'),
+  route('POST', '/api/supervisor/messages'),
+  route('POST', '/api/supervisor/uploads'),
   route('GET', '/api/orchestrators/:id/plan'),
   // A Session's own chat (tapping a todo): its Lead's transcript and a message to it, scoped to a Session/Project tab's
   // Lead pane (session-chat.ts): no raw pane id, Worker, close or keys. A closed Session's transcript is read-only;
@@ -98,6 +103,9 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // server sends the action's own prompt to the artifact's owner, so the phone can only replay what the artifact offers.
   route('GET', '/api/artifact-actions/:id'),
   route('POST', '/api/artifact-actions/:id'),
+  // Skills, read-only: the registry overview and a Workspace's project skills. Every write stays on localhost.
+  route('GET', '/api/skills'),
+  route('GET', '/api/workspaces/:id/skills'),
   route('GET', '/api/lan/me'),
   route('GET', '/api/workspaces/known'),
   route('POST', '/api/workspaces'),

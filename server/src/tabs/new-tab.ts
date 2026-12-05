@@ -92,16 +92,25 @@ export function imagePathsIn(text: string): string[] {
 }
 
 /** The API's limit per image. */
-const MAX_BLOCK_BYTES = 5 * 1024 * 1024;
+export const MAX_BLOCK_BYTES = 5 * 1024 * 1024;
+/** All the blocks of one message together (the request body is capped too); later images fall back to their paths. */
+export const MAX_BLOCKS_TOTAL_BYTES = 12 * 1024 * 1024;
 const MIME_OF: Record<string, 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 
-/** The images whose paths a message names, as base64 image blocks for a model to see. Too-large or unreadable ones are skipped. */
+/**
+ * The images whose paths a message names, as base64 image blocks for a model to see (the Workspace agent's SDK backend,
+ * which keeps the paths in the text too). An image over `MAX_BLOCK_BYTES`, one past `MAX_BLOCKS_TOTAL_BYTES` in all, or an
+ * unreadable one is skipped: the agent still has its path.
+ */
 export function imageBlocks(text: string) {
   const blocks: { type: 'image'; source: { type: 'base64'; media_type: (typeof MIME_OF)[string]; data: string } }[] = [];
+  let total = 0;
   for (const p of imagePathsIn(text)) {
     const media = MIME_OF[path.extname(p).slice(1).toLowerCase()];
     try {
-      if (!media || statSync(p).size > MAX_BLOCK_BYTES) continue;
+      const size = statSync(p).size;
+      if (!media || size > MAX_BLOCK_BYTES || total + size > MAX_BLOCKS_TOTAL_BYTES) continue;
+      total += size;
       blocks.push({ type: 'image', source: { type: 'base64', media_type: media, data: readFileSync(p).toString('base64') } });
     } catch {
       // Gone or unreadable: the agent still has the path.

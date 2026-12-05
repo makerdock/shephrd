@@ -1,0 +1,5 @@
+❯ [from the Workspace agent] Please also delete the stale tmp dir, then rerun the tests.
+  Running rm -rf tmp/stale && npm test · 12s
+  ✽ Herding… (1m 11s)
+
+  esc to interrupt

@@ -15,11 +15,21 @@ struct HomeFixtureScreen: View {
         let i = args.firstIndex(of: "-homeFixture") ?? 0
         let open = args.indices.contains(i + 1) ? args[i + 1] : nil
         let query = args.indices.contains(i + 2) ? args[i + 2] : ""
-        ProjectsHome(fixtureOpen: open, fixtureQuery: query)
-            .onAppear {
+        if HomeFixtures.toolImage && store.state == nil {
+            // Seeded before the home is built, so it restores `-selectedWorkspace fx0` (as ChatStreamFixture does).
+            Color.clear.onAppear {
+                ChatMediaCache.shared.seed(HomeFixtures.mockScreen(), for: ChatMedia(src: HomeFixtures.toolImageURL, alt: "", kind: .image))
                 store.seedFixture(HomeFixtures.state, chats: HomeFixtures.chats)
                 store.setFixtureIdeas(HomeFixtures.ideas)
             }
+        } else {
+            ProjectsHome(fixtureOpen: HomeFixtures.toolImage ? nil : open, fixtureQuery: query)
+                .onAppear {
+                    guard !HomeFixtures.toolImage else { return }
+                    store.seedFixture(HomeFixtures.state, chats: HomeFixtures.chats)
+                    store.setFixtureIdeas(HomeFixtures.ideas)
+                }
+        }
     }
 }
 
@@ -62,7 +72,48 @@ enum HomeFixtures {
     }
 
     static var chats: [String: [ChatMessage]] {
-        Dictionary(uniqueKeysWithValues: names.indices.map { i in ("fx\(i)", chat(i)) })
+        var all = Dictionary(uniqueKeysWithValues: names.indices.map { i in ("fx\(i)", chat(i)) })
+        if toolImage { all["fx0"]! += toolTurn }
+        return all
+    }
+
+    /// `-homeFixture -toolImage -selectedWorkspace fx0`: orbit-web's chat ends on a tool turn that read a .png, drawn
+    /// inline under the reply's viewer (`ChatMessage.showsOnPhone`); the image is primed in the cache (no server).
+    static let toolImage = ProcessInfo.processInfo.arguments.contains("-toolImage")
+    static let toolImageURL = "/api/media?path=%2Ftmp%2Fclaude-0%2Fshots%2Foverview-phone.png"
+
+    private static var toolTurn: [ChatMessage] {
+        let t = 1_764_000_000.0 + 41 * 60
+        let read = ToolCall(name: "Read", hint: "overview-phone.png", id: "t1", state: .ok,
+                            detail: .read(file: "/tmp/claude-0/shots/overview-phone.png", line: nil),
+                            images: [ToolImage(url: toolImageURL, width: 1179, height: 2556)])
+        return [
+            ChatMessage(id: "fx0-41", role: .user, text: "Does the iPhone screenshot match the new header?", ts: t),
+            ChatMessage(id: "fx0-42", role: .tool, text: "", ts: t + 20, tools: [read]),
+            ChatMessage(id: "fx0-43", role: .assistant, text: "Yes: the header in the screenshot is the new one, with the project count under the title.", ts: t + 40),
+        ]
+    }
+
+    /// A made-up app screen for the tool image: a header bar and a column of cards.
+    static func mockScreen() -> UIImage {
+        let size = CGSize(width: 393, height: 852)
+        return UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor(hue: 0.62, saturation: 0.25, brightness: 0.12, alpha: 1).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            UIColor(hue: 0.62, saturation: 0.3, brightness: 0.24, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 16, y: 60, width: 361, height: 56), cornerRadius: 12).fill()
+            ("Overview · 5 projects" as NSString).draw(at: CGPoint(x: 32, y: 76), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 20, weight: .semibold), .foregroundColor: UIColor.white])
+            for i in 0..<5 {
+                let y = 136 + CGFloat(i) * 136
+                UIColor(hue: 0.62, saturation: 0.25, brightness: 0.2, alpha: 1).setFill()
+                UIBezierPath(roundedRect: CGRect(x: 16, y: y, width: 361, height: 120), cornerRadius: 14).fill()
+                UIColor(hue: 0.62 + CGFloat(i) * 0.04, saturation: 0.55, brightness: 0.6, alpha: 1).setFill()
+                UIBezierPath(roundedRect: CGRect(x: 32, y: y + 16, width: 180, height: 14), cornerRadius: 5).fill()
+                UIColor(hue: 0.62 + CGFloat(i) * 0.04, saturation: 0.55, brightness: 0.6, alpha: 0.35).setFill()
+                UIBezierPath(roundedRect: CGRect(x: 32, y: y + 44, width: 329, height: 60), cornerRadius: 8).fill()
+            }
+        }
     }
 
     /// Alternating asks and replies, numbered so a recording shows where the transcript is.

@@ -104,7 +104,7 @@ final class AttachmentTray {
 /// Shrinking and re-encoding before upload, off the main thread.
 enum ImagePrep {
     /// Longest side sent to the Mac.
-    static let maxSide = 2048
+    static let maxSide = 2000
     static let thumbSide = 160
 
     struct Prepared: @unchecked Sendable {
@@ -126,7 +126,7 @@ enum ImagePrep {
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
         let image = UIImage(cgImage: cg)
-        guard let data = isPNG ? image.pngData() : image.jpegData(compressionQuality: 0.85) else { return nil }
+        guard let data = isPNG ? image.pngData() : image.jpegData(compressionQuality: 0.8) else { return nil }
         let thumb = image.preparingThumbnail(of: thumbSize(image.size)) ?? image
         return Prepared(data: data, contentType: isPNG ? "image/png" : "image/jpeg", thumbnail: thumb)
     }

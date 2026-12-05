@@ -52,12 +52,25 @@ struct InboxView: View {
         let groups = Self.groups(store, only: workspaceId)
         // The idea checklist's cards (#90) belong to no project: their own group, in the all-projects inbox only.
         let ideaCards = workspaceId == nil ? store.ideaCards : []
+        // And the Supervisor's own cards (T9), the same.
+        let supervisorCards = workspaceId == nil ? store.supervisorCards : []
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
-                if groups.isEmpty && ideaCards.isEmpty {
+                if groups.isEmpty && ideaCards.isEmpty && supervisorCards.isEmpty {
                     ContentUnavailableView("Nothing needs you", systemImage: "checkmark.circle",
                                            description: Text("Questions, PRs to review and blocked Sessions show up here."))
                         .padding(.top, 40)
+                }
+                if !supervisorCards.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "sparkles").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.needs)
+                                .frame(width: 22, height: 22)
+                                .background(Theme.needs.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            SectionHeader(title: "Supervisor", count: supervisorCards.count)
+                        }
+                        NeedsYouDeck(items: supervisorCards, onGo: onGo)
+                    }
                 }
                 if !ideaCards.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
@@ -87,7 +100,7 @@ struct InboxView: View {
                 // Snoozed cards, folded (SnoozeViews.swift).
                 SnoozedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
                 ClearedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
-                if !groups.isEmpty || !ideaCards.isEmpty {
+                if !groups.isEmpty || !ideaCards.isEmpty || !supervisorCards.isEmpty {
                     Text("Dismiss and answering a prompt stay on your Mac. Merge a PR, and decide plans, ops results and answers, here.")
                         .font(.footnote).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity)

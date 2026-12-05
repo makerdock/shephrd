@@ -20,7 +20,7 @@ import type { ChatMessage, ChatNotice } from '@shephrd/shared';
  * `systemTurn` (WorkspaceAgent.report, the calendar scheduler, alignment interviews, the Workspace agent's relays), so
  * the tag is set where the turn is sent; the parse below reads it back, and is the fallback for history.
  */
-export type SystemTag = 'report' | 'reminder' | 'shephrd' | 'from the Workspace agent';
+export type SystemTag = 'report' | 'reminder' | 'shephrd' | 'from the Workspace agent' | 'from the Supervisor';
 
 /** `[tag] body`: a turn Shephrd writes into an agent's conversation, tagged so both apps show it as a chip. */
 export function systemTurn(tag: SystemTag, body: string): string {
@@ -31,7 +31,19 @@ export function systemTurn(tag: SystemTag, body: string): string {
  * The tags that make a notice. `[from the Workspace agent]` is tagged by `systemTurn` too, but stays a bubble: in a
  * Session's chat it is the instruction the Session works from, and the iPhone folds it on its own (`ReportRow`).
  */
-const TAG = /^\[(report|reminder|shephrd)\]\s*/;
+const TAG = /^\[(report|reminder|shephrd|from the Supervisor)\]\s*/;
+const SUPERVISOR_TAG = /^\s*\[from the Supervisor\]\s*/i;
+
+/**
+ * A user's own text with any leading `[from the Supervisor]` taken off (repeatedly, any case). That tag is the
+ * Supervisor tool's alone (`WorkspaceAgent.instruct`): the user routes call this so typed text can never wear it, and a
+ * tagged message from the user reaches the agent as plain text it must not treat as the Supervisor's.
+ */
+export function stripSupervisorTag(text: string): string {
+  let out = text;
+  for (let next = out.replace(SUPERVISOR_TAG, ''); next !== out; next = out.replace(SUPERVISOR_TAG, '')) out = next;
+  return out;
+}
 /**
  * Claude Code's continuation summary after a context compaction. Its transcript line carries `isCompactSummary: true`
  * (claude.ts passes that explicitly); this prefix is the fallback for other readers and older lines.
@@ -100,6 +112,12 @@ function reminder(raw: string): ChatNotice {
   return notice;
 }
 
+/** `[from the Supervisor] …`: the user's Supervisor relaying intent. The chip's summary is the first sentence of the instruction, without its request id. */
+function supervisor(body: string): ChatNotice {
+  const text = body.replace(/\s*\(request [\w-]+\)\s*$/, '');
+  return { kind: 'supervisor', summary: firstSentence(text), body, title: 'From the Supervisor' };
+}
+
 /** A context compaction's continuation summary: the chip reads "Context compacted"; opened, the whole summary. */
 function compaction(text: string): ChatNotice {
   return { kind: 'compaction', summary: 'Context compacted', body: text.trim() };
@@ -133,6 +151,8 @@ export function noticeOf(text: string, compacted = false): ChatNotice | undefine
       return reminder(body);
     case 'shephrd':
       return shephrd(body);
+    case 'from the Supervisor':
+      return supervisor(body);
     default:
       return report(body);
   }

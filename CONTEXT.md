@@ -5,14 +5,25 @@ after "Shephrd's hierarchy" is Fleet HQ's and still holds, except where this sec
 
 ## Shephrd's hierarchy
 
-Three levels, from the user's own words: "namespace orchestrator is the project folder level, project orch is each
+Four levels: the **Supervisor** above three from the user's own words: "namespace orchestrator is the project folder level, project orch is each
 feature/bug the user is working on, and then there are workers."
 
+**Supervisor** (server level):
+The one agent per Shephrd server, above the Workspace agents: Supervisor → Workspace agent → Project → Worker. It sees
+every Workspace, opens or clones existing repos (never creates one) and sends **Supervisor instructions** to Workspace
+agents (docs/adr/0006-supervisor-agent.md). It is not the old **PA**: the PA is Fleet HQ's retired assistant outside herdr.
+_Avoid_: PA, HQ agent, master agent
+
+**Supervisor instruction**:
+A message the Supervisor sends to one Workspace agent, shown there marked `[from the Supervisor]`. The Workspace agent
+decides what to do with it; capped per turn, per Workspace per hour and by one unanswered at a time.
+_Avoid_: command, order
+
 **Workspace agent** (namespace level):
-The supervisor of one **Workspace** (a repo folder). There is one Orchestrator per Workspace, found by the token
+The orchestrator of one **Workspace** (a repo folder). There is one Orchestrator per Workspace, found by the token
 `shephrd_level=workspace` on its Lead pane or by the tab label `Workspace agent`, and it is always shown as the first tab. It can
 read every Project agent and Worker in its Workspace and message any Project agent, through the `shephrd` MCP server.
-_Avoid_: namespace orchestrator (in code), PA, supervisor (ambiguous: both upper levels supervise)
+_Avoid_: namespace orchestrator (in code), PA, supervisor (that word now means only the **Supervisor**, one level above)
 
 **Project**:
 One feature or bug the user is working on: any other Orchestrator (tab) in the Workspace. Its **Project agent** is the tab's
@@ -75,8 +86,8 @@ triaged by the Workspace agent (`triage_feedback`: valid ones get a fix Session 
 that owns the problem), and shown to the user as an informational `report` "Needs you" card until dismissed.
 
 **Overview**:
-The home screen (the iPhone's first page, the Mac sidebar's first entry): "Needs you" across every Workspace, then one
-**Standup** per project (Workspace folder).
+The home screen (the iPhone's first page, the Mac sidebar's first entry): the **Supervisor** chat, then "Needs you" across every
+Workspace, then one **Standup** per project (Workspace folder). Its entry reads "Supervisor chat + Standup subtab".
 
 **Standup**:
 One project's short update, about the project as a whole rather than per Session: done since the last standup (the last
@@ -109,6 +120,7 @@ pushes, test runs, waits), not inferred from status polls.
 ### Resolved
 
 - The Workspace agent runs headless in the Shephrd server (Claude Agent SDK), not as a Claude Code tab (docs/adr/0005).
+- "Supervisor" means only the server-level agent above the Workspace agents (docs/adr/0006); the Workspace agent is not a supervisor.
 - "namespace" in the user's brief means the repo-folder level, which is Fleet HQ's **Workspace**. Its orchestrator is the
   **Workspace agent**. The PA (one global assistant outside herdr) stays in the server, but it is not the Workspace agent and
   the Mac app doesn't show it.
@@ -183,7 +195,7 @@ _Avoid_: Orphan
 
 **PA**:
 Your personal assistant: your own Claude Code or Codex, driven by Fleet HQ, that reads across all the agents' panes to summarise and explain their status and carries out general tasks by coordinating the **Orchestrators** for you.
-_Avoid_: HQ agent, assistant, bot, supervisor
+_Avoid_: HQ agent, assistant, bot. Not the **Supervisor**, which is Shephrd's server-level agent
 
 **Message**:
 Text the user sends to an **Orchestrator**, submitted into its herdr pane as a prompt, as if typed and followed by Enter.

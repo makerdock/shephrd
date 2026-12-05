@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Entry point. Connects to the live server by default; `--demo` or `SHEPHRD_DEMO=1` loads fixture data instead.
 /// `--self-check` runs the coverage check headless, prints JSON and exits (see `SelfCheckRunner`).
+/// `--render-skills <dir>` renders Settings → Skills (Installed, Browse, Harness folders) and the Review sheets off screen (fixtures).
 /// `--render-orbs <dir>` renders the orb panel off screen to PNGs (three frames ~0.4 s apart) and exits: no window.
 /// `--render-workspace <workspaceId> <dir> [--demo]` renders the Workspace agent tab and its Needs-you cards off screen.
 /// `--render-chat <paneId> <dir>` loads that pane's live content and renders its chat off screen to PNGs, then exits.
@@ -28,6 +29,7 @@ import SwiftUI
 /// `--render-machines <dir>` renders the Machines page from fixtures to machines.png, then exits.
 /// `--render-mac-mode <dir>` renders onboarding's "How should this Mac run Shephrd?" and Settings' mode row (fixtures), then exits.
 /// `--render-updates <dir>` renders Settings → Updates in each state (fixtures), then exits.
+/// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
 /// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
 /// `--render-add-workspace-github <dir>` renders its GitHub tab from fixtures (no server), then exits.
 /// `--render-server-switcher <dir> [--pair <shephrd://pair link>]` pairs a scratch connection store with a remote server (or
@@ -97,6 +99,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-notification-open"), i + 1 < args.count { NotificationOpenSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-merge-confirm"), i + 1 < args.count { MergeConfirmSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-overview"), i + 1 < args.count { OverviewSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-overview-tabs"), i + 1 < args.count { OverviewSnapshot.renderTabsAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-command-palette"), i + 1 < args.count { CommandPaletteSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-standup"), i + 1 < args.count { WorkspaceStandupSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-outcome-cards"), i + 1 < args.count { OutcomeCardsSnapshot.renderAndExit(to: args[i + 1]) }
@@ -124,9 +127,12 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-mac-mode"), i + 1 < args.count { MacModeSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-setup"), i + 1 < args.count { SetupSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
         if let i = args.firstIndex(of: "--render-machine-move"), i + 1 < args.count { MachineMoveSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-supervisor-settings"), i + 1 < args.count { SupervisorSettingsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-mismatch"), i + 1 < args.count { VersionMismatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-skills"), i + 1 < args.count { SkillsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-workspace-skills"), i + 1 < args.count { WorkspaceSkillsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace-github"), i + 1 < args.count { AddWorkspaceGitHubSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-clone-workspace"), i + 3 < args.count {
@@ -324,8 +330,13 @@ struct SettingsView: View {
                 Tab("Apps", systemImage: "square.grid.2x2", value: SettingsTab.apps) { ComposioSettingsView() }
                 Tab("Instabox", systemImage: "shippingbox", value: SettingsTab.instabox) { InstaboxSettingsView() }
                 Tab("Keys", systemImage: "key", value: SettingsTab.keys) { KeysSettingsView() }
-                Tab("Agent tools", systemImage: "puzzlepiece.extension", value: SettingsTab.agentTools) { AgentToolsSettingsView() }
-                Tab("Orchestrator", systemImage: "cpu", value: SettingsTab.orchestrator) { OrchestratorSettingsView() }
+                // A builder takes 10 children at most: the last tabs go in a `Group` (it adds no tab of its own).
+                Group {
+                    Tab("Agent tools", systemImage: "puzzlepiece.extension", value: SettingsTab.agentTools) { AgentToolsSettingsView() }
+                    Tab("Skills", systemImage: "sparkles", value: SettingsTab.skills) { SkillsSettingsView() }
+                    Tab("Supervisor", systemImage: "eye", value: SettingsTab.supervisor) { SupervisorSettingsView() }
+                    Tab("Orchestrator", systemImage: "cpu", value: SettingsTab.orchestrator) { OrchestratorSettingsView() }
+                }
             }
         } else {
             legacyTabs(selection: $updater.settingsTab)
@@ -362,17 +373,28 @@ struct SettingsView: View {
                 .tabItem { Label("Keys", systemImage: "key") }
                 .tag(SettingsTab.keys)
 
-            AgentToolsSettingsView()
-                .tabItem { Label("Agent tools", systemImage: "puzzlepiece.extension") }
-                .tag(SettingsTab.agentTools)
+            // A builder takes 10 children at most: the last tabs go in a `Group`.
+            Group {
+                AgentToolsSettingsView()
+                    .tabItem { Label("Agent tools", systemImage: "puzzlepiece.extension") }
+                    .tag(SettingsTab.agentTools)
 
-            OrchestratorSettingsView()
-                .tabItem { Label("Orchestrator", systemImage: "cpu") }
-                .tag(SettingsTab.orchestrator)
+                SkillsSettingsView()
+                    .tabItem { Label("Skills", systemImage: "sparkles") }
+                    .tag(SettingsTab.skills)
 
-            MachineMoveView()
-                .tabItem { Label("Move", systemImage: "arrow.left.arrow.right") }
-                .tag(SettingsTab.move)
+                SupervisorSettingsView()
+                    .tabItem { Label("Supervisor", systemImage: "eye") }
+                    .tag(SettingsTab.supervisor)
+
+                OrchestratorSettingsView()
+                    .tabItem { Label("Orchestrator", systemImage: "cpu") }
+                    .tag(SettingsTab.orchestrator)
+
+                MachineMoveView()
+                    .tabItem { Label("Move", systemImage: "arrow.left.arrow.right") }
+                    .tag(SettingsTab.move)
+            }
         }
     }
 

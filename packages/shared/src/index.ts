@@ -23,15 +23,19 @@ export type * from './update.ts';
 export type * from './orchestrator-model.ts';
 export type * from './orchestrator-harness.ts';
 export type * from './capabilities.ts';
+export type * from './skills.ts';
 export type * from './ideas.ts';
 export type * from './slack.ts';
 export type * from './system.ts';
 export type * from './migration.ts';
 export type * from './phone-settings.ts';
+export type * from './supervisor.ts';
+export { SUPERVISOR_ID, SUPERVISOR_PANE_ID, SUPERVISOR_DEFAULT_SETTINGS } from './supervisor.ts';
 export type * from './machines.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';
 import type { CapabilitiesEvent } from './capabilities.ts';
+import type { SkillsEvent } from './skills.ts';
 import type { AgentLevel, ClosedSession, ExecutionInfo, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, RunnerChosenBy, RunnerPin, SessionPhase, SessionRunner, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
@@ -387,6 +391,16 @@ export interface ToolCall {
   state?: 'pending' | 'ok' | 'error';
   /** What the chat renders for this call beyond the hint: a command, a diff, a todo list, a file link (ovis-style). */
   detail?: ToolDetail;
+  /** Images the tool returned (a Read of a .png, a screenshot tool), stored server-side; at most 4. */
+  images?: ToolImage[];
+}
+
+/** One image in a tool result. `url` is same-origin `/api/media?path=<stored copy>` (read-only; the LAN already serves it). */
+export interface ToolImage {
+  url: string;
+  /** Pixel size when known; null otherwise. */
+  width?: number | null;
+  height?: number | null;
 }
 
 /** Structured detail of one tool call, by kind. Large text is trimmed on the server. */
@@ -454,7 +468,7 @@ export interface ReplyRef {
  * Session or Project it is about, when the text names one. `title` is a reminder's title ("Session health check").
  */
 export interface ChatNotice {
-  kind: 'report' | 'reminder' | 'compaction' | 'shephrd';
+  kind: 'report' | 'reminder' | 'compaction' | 'shephrd' | 'supervisor';
   summary: string;
   body: string;
   name?: string;
@@ -782,6 +796,8 @@ export type ServerEvent =
   | { type: 'ideas'; ideas: Idea[] }
   /** One agent's MCP servers and skills changed (see docs/API.md "Agent tools"). */
   | CapabilitiesEvent
+  /** The skills registry changed (see docs/API.md "Skills"). */
+  | SkillsEvent
   | ShephrdEvent;
 
 // ---- PA -----------------------------------------------------------------------
