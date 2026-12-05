@@ -47,13 +47,16 @@ final class SkillsDecodingTests: XCTestCase {
 
     func testDecodesWorkspaceSkills() throws {
         let w = try decode(WorkspaceSkills.self, """
-        {"project":[{"name":"deploy","description":"d","dirs":[{"dir":".agents/skills","harnesses":["codex","devin"],"gitState":"untracked"}],
-          "hash":"h","flags":[],"collidesWithUser":true}],
+        {"project":[{"name":"deploy","description":"d","dirs":[{"dir":".agents/skills","harnesses":["codex","devin"],"gitState":"untracked"},
+          {"dir":".opencode/skills","harnesses":[],"gitState":"tracked"}],
+          "hash":"h","flags":[{"kind":"symlink","path":"lib","note":"points outside the skill"}],"collidesWithUser":true}],
          "user":[{"id":"u1","name":"find-skills","hidden":true}],"collisions":["deploy"],"scannedAt":2}
         """)
         XCTAssertEqual(w.project[0].dirs[0].dir, .agents)
         XCTAssertEqual(w.project[0].dirs[0].harnesses, [.codex, .devin])
         XCTAssertEqual(w.project[0].dirs[0].gitState, .untracked)
+        XCTAssertEqual(w.project[0].dirs[1].dir, .opencode)
+        XCTAssertEqual(w.project[0].flags.map(\.kind), [.symlink])
         XCTAssertNil(w.project[0].provenance)
         XCTAssertTrue(w.user[0].hidden)
     }

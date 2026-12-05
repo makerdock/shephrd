@@ -28,6 +28,7 @@ enum ProjectSkillDir: String, LenientEnum {
     case agents = ".agents/skills"
     case devin = ".devin/skills"
     case cognition = ".cognition/skills"
+    case opencode = ".opencode/skills"
     case unknown
     static let unknownCase = ProjectSkillDir.unknown
 }
@@ -42,7 +43,7 @@ enum SkillFlagKind: String, LenientEnum {
     case executable, script, shebang
     case allowedTools = "allowed-tools"
     case inlineCommand = "inline-command"
-    case large, unknown
+    case large, symlink, unknown
     static let unknownCase = SkillFlagKind.unknown
 }
 

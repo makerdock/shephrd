@@ -10,7 +10,7 @@ export type SkillState = 'pending-review' | 'enabled' | 'disabled';
 export type SkillSourceKind = 'skills.sh' | 'github' | 'workspace' | 'builtin';
 
 /** The folders a project skill can sit in. */
-export type ProjectSkillDir = '.claude/skills' | '.agents/skills' | '.devin/skills' | '.cognition/skills';
+export type ProjectSkillDir = '.claude/skills' | '.agents/skills' | '.devin/skills' | '.cognition/skills' | '.opencode/skills';
 
 export interface SkillSource {
   kind: SkillSourceKind;
@@ -30,7 +30,7 @@ export interface SkillSource {
 
 /** Something in a skill's files the reviewer must look at. */
 export interface SkillFlag {
-  kind: 'non-markdown' | 'executable' | 'script' | 'shebang' | 'allowed-tools' | 'inline-command' | 'large';
+  kind: 'non-markdown' | 'executable' | 'script' | 'shebang' | 'allowed-tools' | 'inline-command' | 'large' | 'symlink';
   path?: string;
   note: string;
 }

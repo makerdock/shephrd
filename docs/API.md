@@ -1976,6 +1976,6 @@ SSE `skills` `{type: 'skills', skills: SkillsOverview}` (`SkillsEvent`): the reg
 **Types.** `InstalledSkill` is a registry skill: `state` is `pending-review`, `enabled` or `disabled`; `source` records where it came from
 (`skills.sh`, `github`, `workspace`, `builtin`) pinned to a 40-hex commit `ref`; `hash` is the SHA-256 over its sorted files
 (skills-lock.json v2: no `.git`, `__pycache__` or `metadata.json`, CRLF→LF); `flags` list what a reviewer must look at (non-markdown,
-executable, script, shebang, allowed-tools, inline-command, large); `cloud` installs it into every cloud box. `ProjectSkill` is one skill
-in a Workspace's checkout with, per folder (`.claude/skills`, `.agents/skills`, `.devin/skills`, `.cognition/skills`), the harnesses that
+executable, script, shebang, allowed-tools, inline-command, large, symlink); `cloud` installs it into every cloud box. `ProjectSkill` is one skill
+in a Workspace's checkout with, per folder (`.claude/skills`, `.agents/skills`, `.devin/skills`, `.cognition/skills`, `.opencode/skills`), the harnesses that
 read it and its git state. `SkillReview.diffFrom` lists the changed files against the reviewed version.
