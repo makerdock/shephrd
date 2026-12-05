@@ -49,6 +49,9 @@ struct RootView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-unpairFixture") {
             // `-unpairFixture [confirm|unreachable]`: the Unpair confirmation, or "Forget anyway", on a fixture server (UnpairDialogs.swift).
             UnpairFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-machinesFixture") {
+            // `-machinesFixture [servers|cloud|nomac]`: the Machines page on made-up servers, boxes and NoMac (MachinesView.swift).
+            MachinesFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-homeFixture") {
             // `-homeFixture`: the projects pager and bar on made-up projects with long chats (HomeFixtures.swift).
             HomeFixtureScreen()
