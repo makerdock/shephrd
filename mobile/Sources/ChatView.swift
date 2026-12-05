@@ -44,9 +44,23 @@ struct ChatView: View {
     @Environment(\.chatPageIsCurrent) private var pageIsCurrent
     /// Bumped when the project's bar tile is tapped while its page is on screen (`ProjectsHome`): go to the newest message.
     @Environment(\.chatRetap) private var retap
+    /// A large paste being uploaded as a file (PasteOffload.swift), or the last failed one for Retry / Keep as text.
+    @State private var pasteUpload: PasteUpload?
+    /// Pasted texts the user chose to keep in the field after an upload failure (never yanked out again).
+    @State private var refusedPastes: Set<String> = []
 
     private var chat: ChatTarget { target ?? .workspaceAgent(workspaceId) }
     private var key: String { chat.key }
+
+    /// A large paste uploads to `/api/workspaces/:id/uploads` (the idea routes take images only), and only where the
+    /// agent can read the file: a cloud Session's pane runs in a box, not on the Mac (the Mac's `PasteOffload.isCloud`).
+    private var canOffloadPastes: Bool {
+        if ChatTarget.isIdeaKey(workspaceId) { return false }
+        if case .session(let tabId) = chat,
+           let o = store.workspace(workspaceId)?.orchestrators.first(where: { $0.id == tabId }),
+           o.session?.cloud != nil { return false }
+        return true
+    }
 
     /// The agent is mid-turn: the Workspace agent's status, or the Session's Lead.
     private var working: Bool {
@@ -318,11 +332,19 @@ struct ChatView: View {
     /// row above the field.
     private var composer: some View {
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.isEmpty
-        let blocked = empty || !tray.ready
+        let blocked = empty || !tray.ready || pasteUpload?.uploading == true
         let replying = store.replyDrafts[key]
         return VStack(alignment: .leading, spacing: 6) {
             if let sendFailure {
                 SendFailureRow(message: sendFailure, retry: blocked ? nil : submit) { self.sendFailure = nil }
+                    .padding(.horizontal, 16).padding(.top, 6)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if let pasteUpload {
+                PasteUploadRow(upload: pasteUpload,
+                               retry: { retryPasteUpload() },
+                               keep: { keepPaste() },
+                               dismiss: { self.pasteUpload = nil })
                     .padding(.horizontal, 16).padding(.top, 6)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -348,9 +370,12 @@ struct ChatView: View {
                         // sitting in the field with the keyboard up. Return at the end of the text sends, as on the
                         // Mac (`ComposerSend.returnSends`); a newline typed mid-text or pasted stays.
                         .onChange(of: draft) { old, new in
-                            guard ComposerSend.returnSends(old: old, new: new) else { return }
-                            draft = old
-                            if !blocked { submit() }
+                            if ComposerSend.returnSends(old: old, new: new) {
+                                draft = old
+                                if !blocked { submit() }
+                            } else {
+                                offloadPasted(old: old, new: new)
+                            }
                         }
                     Button(action: submit) {
                         Image(systemName: "arrow.up")
@@ -389,6 +414,7 @@ struct ChatView: View {
         sendFailure = nil
         focused = false
         store.replyDrafts[key] = nil
+        refusedPastes = []
         Task {
             guard await !store.send(chat, text: text, attachments: taken.compactMap(\.path)) else { return }
             draft = ComposerSend.restored(typed, into: draft)
@@ -396,6 +422,48 @@ struct ChatView: View {
             tray.restore(taken)
             sendFailure = store.sendFailures[key] ?? "The request failed."
         }
+    }
+
+    /// A large paste landed in the field: take it back out and upload it as a `text/plain` file, then append its path
+    /// on its own line, like an attached image (PasteOffload.swift). A failed upload keeps the text for Retry / "Keep
+    /// as text"; nothing is offloaded while another paste's upload is still up.
+    private func offloadPasted(old: String, new: String) {
+        guard pasteUpload == nil, canOffloadPastes,
+              let pasted = PhonePasteOffload.inserted(old: old, new: new),
+              !refusedPastes.contains(pasted),
+              PhonePasteOffload.shouldOffload(pasted) else { return }
+        draft = old
+        startPasteUpload(pasted)
+    }
+
+    private func startPasteUpload(_ text: String) {
+        let upload = PasteUpload(text: text)
+        pasteUpload = upload
+        Task {
+            do {
+                let file = try await store.upload(workspaceId, data: Data(text.utf8), contentType: "text/plain") { _ in }
+                guard pasteUpload == upload else { return }
+                draft = PhonePasteOffload.adding(path: file.path, to: draft)
+                pasteUpload = nil
+            } catch {
+                guard pasteUpload == upload else { return }
+                pasteUpload?.failure = error.localizedDescription
+            }
+        }
+    }
+
+    private func retryPasteUpload() {
+        guard let upload = pasteUpload, !upload.uploading else { return }
+        pasteUpload = nil
+        startPasteUpload(upload.text)
+    }
+
+    /// "Keep as text" on a failed paste upload: the words go back in the field, and this exact text never offloads again.
+    private func keepPaste() {
+        guard let upload = pasteUpload else { return }
+        refusedPastes.insert(upload.text)
+        draft = PhonePasteOffload.adding(path: upload.text, to: draft)
+        pasteUpload = nil
     }
 
     /// "+": where to attach images from. Up to five per message.
@@ -419,6 +487,46 @@ struct ChatView: View {
         .disabled(tray.room == 0)
         .accessibilityLabel("Attach images")
         .accessibilityHint(tray.room == 0 ? "Five images is the most for one message" : "Photo library, screenshots, camera or paste")
+    }
+}
+
+/// A large paste being uploaded as a file, or its failure with Retry / "Keep as text" / × (PasteOffload.swift).
+private struct PasteUploadRow: View {
+    let upload: PasteUpload
+    let retry: () -> Void
+    let keep: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if upload.uploading {
+                ProgressView().controlSize(.small)
+                Text("Uploading the pasted text as a file…")
+                    .font(.footnote).foregroundStyle(Theme.text2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .foregroundStyle(Theme.destructive)
+                    .accessibilityHidden(true)
+                Text("Couldn't upload the pasted text · \(upload.failure ?? "")")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.text2)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Retry", action: retry)
+                    .font(.footnote.weight(.semibold))
+                    .tint(Theme.accent)
+                Button("Keep as text", action: keep)
+                    .font(.footnote.weight(.semibold))
+                    .tint(Theme.accent)
+                Button("Dismiss", systemImage: "xmark", action: dismiss)
+                    .labelStyle(.iconOnly)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.text3)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
     }
 }
 

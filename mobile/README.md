@@ -26,8 +26,10 @@ them, then tap **Done** (or anywhere above the bar). The order is kept on this p
 | ![](../docs/mobile/9-add-tile.png) | ![](../docs/mobile/10-add-sheet.png) | ![](../docs/mobile/11-add-refused.png) | ![](../docs/mobile/12-reopened.png) | ![](../docs/mobile/13-new-project.png) |
 
 **+** at the end of the bar brings back a project that had a Workspace on the Mac, or starts one on another repo on the
-Mac (type its path, e.g. `~/code/my-repo`). It must already be a git repo inside your home folder: the phone never clones
-or creates repos. The same thing is on the Mac in the sidebar ("Reopen or add a Workspace").
+Mac (type its path, e.g. `~/code/my-repo`; a git URL — `https://github.com/owner/repo` or `git@host:owner/repo` —
+clones it into a folder you choose and opens it). A path must already be a git repo inside your home folder; a clone
+runs the same checks the Mac does. The same thing is on the Mac in the sidebar ("Reopen or add a Workspace"), which
+also offers a GitHub repo picker the phone can't reach — `/api/github/*` isn't on the phone's allowlist.
 
 ## Build
 

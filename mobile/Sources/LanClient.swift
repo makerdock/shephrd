@@ -453,6 +453,14 @@ final class LanClient: @unchecked Sendable {
         try await send(OpenWorkspaceResult.self, "POST", "api/workspaces", body: OpenWorkspaceRequest(root: root))
     }
 
+    /// `POST /api/workspaces` with `repoUrl` + `parentDir`: clones an HTTPS or SSH git URL into a new folder inside the
+    /// Mac user's home, then opens it (workspaces/open.ts checks the URL and the parent as strictly as a path). A clone
+    /// can take minutes, so it gets the long timeout the Mac gives it.
+    func cloneWorkspace(repoUrl: String, parentDir: String) async throws -> OpenWorkspaceResult {
+        try await send(OpenWorkspaceResult.self, "POST", "api/workspaces",
+                       body: OpenWorkspaceRequest(repoUrl: repoUrl, parentDir: parentDir), timeout: 360)
+    }
+
     /// Raw bytes from the Mac (an image, e.g. a project logo): `url` is absolute or a path on `base`. The token is only
     /// sent to the Mac's own address; anything else is refused rather than fetched without the pin.
     func data(_ url: URL) async throws -> Data {

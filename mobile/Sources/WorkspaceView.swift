@@ -13,7 +13,11 @@ struct WorkspaceView: View {
         if let ws = store.workspace(workspaceId) {
             let groups = Self.groups(ws)
             let needs = groups.first { $0.title == "Needs you" }
-            let done = ws.closedSessions.filter { $0.archivedAt == nil }
+            // The Mac's "Closed & archived" (ClosedArchived.entries): every closed Session plus the live ones that
+            // were archived away, newest first by when each was archived or closed.
+            let entries = (ws.closedSessions.map(ClosedEntry.closed) +
+                           ws.orchestrators.filter { !$0.isWorkspaceAgent && $0.archivedAt != nil }.map(ClosedEntry.live))
+                .sorted { $0.recency > $1.recency }
             ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
@@ -39,8 +43,12 @@ struct WorkspaceView: View {
                             .card(radius: Theme.Radius.group)
                         }
                     }
-                    if !done.isEmpty {
-                        ClosedSessionsGroup(sessions: Array(done.prefix(15)))
+                    // Reminders and routines watching this project (read-only; snooze/cancel stay on the Mac).
+                    if let scheduled = ws.scheduled, !scheduled.reminders.isEmpty || !scheduled.routines.isEmpty {
+                        ScheduledSection(workspace: ws)
+                    }
+                    if !entries.isEmpty {
+                        ClosedSessionsGroup(entries: Array(entries.prefix(15)))
                     }
                 }
                 .padding(.horizontal, Theme.Space.margin)
@@ -247,9 +255,38 @@ struct NeedsYouCard: View {
     }
 }
 
-/// Recently closed Sessions, folded to one row with a count; open it to see them.
+/// One row in the "Closed" group: a closed Session (archived or not), or a live Session that was archived
+/// (`ClosedArchived.entries` on the Mac — live Sessions that aren't archived are above, in their groups).
+enum ClosedEntry: Identifiable {
+    case closed(ClosedSession)
+    case live(Orchestrator)
+
+    var id: String {
+        switch self {
+        case .closed(let c): return "closed:\(c.id)"
+        case .live(let o): return "live:\(o.id)"
+        }
+    }
+
+    /// Sort key: when it was archived, else when it closed (newest first, as on the Mac).
+    var recency: Double {
+        switch self {
+        case .closed(let c): return c.archivedAt ?? c.closedAt
+        case .live(let o): return o.archivedAt ?? 0
+        }
+    }
+
+    var archived: Bool {
+        switch self {
+        case .closed(let c): return c.archivedAt != nil
+        case .live: return true
+        }
+    }
+}
+
+/// Recently closed Sessions and archived items, folded to one row with a count; open it to see them.
 struct ClosedSessionsGroup: View {
-    let sessions: [ClosedSession]
+    let entries: [ClosedEntry]
     @State private var open = false
 
     var body: some View {
@@ -260,7 +297,7 @@ struct ClosedSessionsGroup: View {
                 HStack(spacing: 12) {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.done)
                     Text("Closed").font(.callout.weight(.medium)).foregroundStyle(Theme.text)
-                    Text("\(sessions.count)").font(.callout).foregroundStyle(Theme.text3)
+                    Text("\(entries.count)").font(.callout).foregroundStyle(Theme.text3)
                     Spacer()
                     Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
                         .rotationEffect(.degrees(open ? 180 : 0))
@@ -270,27 +307,43 @@ struct ClosedSessionsGroup: View {
             }
             .buttonStyle(.plain)
             if open {
-                ForEach(sessions) { c in
+                ForEach(entries) { e in
                     Divider().overlay(Theme.line).padding(.leading, 44)
-                    // Its transcript, read-only, with Reopen (ClosedSessionView).
-                    NavigationLink(value: ProjectRoute.closed(c.id)) {
-                        HStack(spacing: 12) {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.done.opacity(0.6))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(c.name).font(.subheadline).strikethrough().foregroundStyle(Theme.text2)
-                                if let b = c.branch { Text(b).font(.caption.monospaced()).foregroundStyle(Theme.text3) }
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
-                        }
-                        .padding(.horizontal, 16).padding(.vertical, 8)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                    row(e)
                 }
             }
         }
         .card(radius: Theme.Radius.group)
+    }
+
+    /// A closed row opens its read-only transcript (ClosedSessionView); an archived live one opens its Session page.
+    @ViewBuilder
+    private func row(_ e: ClosedEntry) -> some View {
+        switch e {
+        case .closed(let c):
+            NavigationLink(value: ProjectRoute.closed(c.id)) { rowBody(icon: e.archived ? "archivebox" : "checkmark.circle.fill",
+                                                                      name: c.name, detail: c.branch, archived: e.archived) }
+                .buttonStyle(.plain)
+        case .live(let o):
+            NavigationLink(value: ProjectRoute.session(o.id)) { rowBody(icon: "archivebox", name: o.displayName,
+                                                                       detail: o.session?.branch, archived: true) }
+                .buttonStyle(.plain)
+        }
+    }
+
+    private func rowBody(icon: String, name: String, detail: String?, archived: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).foregroundStyle(Theme.done.opacity(0.6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.subheadline).strikethrough(!archived).foregroundStyle(Theme.text2)
+                if let detail { Text(detail).font(.caption.monospaced()).foregroundStyle(Theme.text3) }
+            }
+            Spacer()
+            if archived { Pill(text: "Archived", color: .secondary) }
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .contentShape(Rectangle())
     }
 }
 
