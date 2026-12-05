@@ -2172,7 +2172,7 @@ may only **disable** and **remove**. A `phone` token gets the two read-only GETs
 under `/api/mcp`: an agent can never import or enable a skill. Every skill needs a review of its current hash before it is enabled
 (D7, no bypass for audited ones); `DENIED_SKILLS` always wins over `cloud`.
 
-Routes marked "ticket Tn" are not built yet. The T2 routes answer `400` for bad input (repo, path, ref, a symlink, over 200 files or 2 MB, no
+Routes marked "ticket Tn" are not built yet. The T2 routes answer `400` for bad input (repo, path, ref, a symlink, over the size limits (below), no
 `SKILL.md`, a name that is not lowercase letters, digits and dashes), `404` for an unknown id, `409` when `reviewedHash` is not the current
 hash (re-review), and `403` for a device that may not do it (or a write without `X-Shephrd`). A built-in skill (the `CLOUD_SKILLS` pins) is
 listed with `source.kind: 'builtin'` and cannot be disabled, updated or removed. `import` also accepts a skills.sh id as `repo` (`owner/repo/skillId`).
@@ -2190,7 +2190,7 @@ audit line. Every change appends `{at, by, id, action, hash}` to `<dataDir>/skil
 | GET | `/api/skills/catalog?q&limit` | | `CatalogResult`: skills.sh search behind an adapter; `stale` when served from cache · localhost (ticket T4, built) |
 | GET | `/api/skills/catalog/:owner/:repo/:skillId` | | `CatalogDetail`: stars, first seen, the three audits · localhost (ticket T4, built) |
 | POST | `/api/skills/import` | `SkillImportRequest` | `InstalledSkill` in `pending-review`: fetched into the content store, pinned to a commit SHA · localhost only. With `source: {workspaceId, name}` (T6) the Workspace's project skill is copied into the store as `source.kind: 'workspace'` (`ref` = the checkout's HEAD when the folder is tracked, `''` when not; a symlink anywhere in it → 400; same limits as a fetch) and still needs a review of its hash before it is enabled |
-| GET | `/api/skills/:id/review?toRef` | | `SkillReview`: files, flags and `skillMd` (SKILL.md text, cut at 32 KB, shown as plain text) of the stored version; with `toRef` (a branch, tag or SHA) it fetches that commit into the store and adds `diffFrom` · localhost |
+| GET | `/api/skills/:id/review?toRef` | | `SkillReview`: files (at most 200: flagged ones first, then the biggest), flags (at most 25 per kind, except the rare `allowed-tools`/`inline-command`/`symlink`, which are never cut), `summary` (`fileCount`, `totalBytes`, `filesShown`, true `flagCounts`) and `skillMd` (SKILL.md text, cut at 32 KB, shown as plain text) of the stored version; with `toRef` (a branch, tag or SHA) it fetches that commit into the store and adds `diffFrom` · localhost |
 | POST | `/api/skills/:id/enable` | `SkillEnableRequest` | `InstalledSkill`: 409 unless `reviewedHash` equals the current `hash` · localhost only |
 | POST | `/api/skills/:id/disable` | | `InstalledSkill` · localhost, or a `full`-scope device |
 | POST | `/api/skills/:id/update` | `SkillUpdateRequest` | `InstalledSkill`: moves to `toRef` only if `reviewedHash` matches · localhost only |
@@ -2219,6 +2219,18 @@ SSE `skills` `{type: 'skills', skills: SkillsOverview}` (`SkillsEvent`): the reg
 executable, script, shebang, allowed-tools, inline-command, large, symlink); `cloud` installs it into every cloud box. `ProjectSkill` is one skill
 in a Workspace's checkout with, per folder (`.claude/skills`, `.agents/skills`, `.devin/skills`, `.cognition/skills`, `.opencode/skills`), the harnesses that
 read it and its git state. `SkillReview.diffFrom` lists the changed files against the reviewed version.
+
+**Size limits.** A skill import (fetch, update, copy of a project skill) may hold at most 64 MB, 5,000 files and 8 MB in one file by default.
+Set `SHEPHRD_SKILL_MAX_BYTES`, `SHEPHRD_SKILL_MAX_FILES` and `SHEPHRD_SKILL_MAX_FILE_BYTES` (whole numbers, read on every import, each clamped to
+1 GB / 50,000 / 256 MB; a bad value is ignored) to change them. The 400 names the limit and its variable. Limits are checked on the tree listing
+before any content is written, and again after extraction. Nothing else is relaxed: symlinks, non-regular files and `..` are still refused, nothing is
+enabled without a review of the exact hash, and the hash covers every file whether or not the review lists it. The review of a big skill lists the
+first 200 files and, for an update, the first 200 changes (`diffFrom.changedTotal` has the count).
+
+**Default MCP servers.** `plugins/claude-code/.mcp.json` is what every Claude Code agent gets by default (and every cloud box, which reinstalls the plugin
+from the base branch): `shephrd`, `composio` and `shadcn` (`npx -y shadcn@latest mcp`, the shadcn registry: no key, no env). Each is an ordinary plugin
+server in Agent tools (`plugin:shephrd:shadcn`), so a Workspace's `mcp.deny` switches it off for its Sessions and Workspace agent. Codex, Devin and
+OpenCode installs register only `shephrd`; add shadcn there with their own `mcp add`.
 
 ## Public artifact host
 

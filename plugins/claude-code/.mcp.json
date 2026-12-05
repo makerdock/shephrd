@@ -2,7 +2,9 @@
   "mcpServers": {
     "shephrd": {
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/shephrd-mcp.mjs"]
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/mcp/shephrd-mcp.mjs"
+      ]
     },
     "composio": {
       "type": "http",
@@ -11,6 +13,14 @@
         "X-Shephrd": "1",
         "X-Shephrd-Pane": "${HERDR_PANE_ID:-}"
       }
+    },
+    "shadcn": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "shadcn@latest",
+        "mcp"
+      ]
     }
   }
 }
