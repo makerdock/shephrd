@@ -50,3 +50,14 @@ describe('readPane', () => {
     assert.equal(text, screen('claude-trust.txt'));
   });
 });
+
+describe('isHerdrDisconnect', () => {
+  it('is true for a write EPIPE, a reset and a closed connection, false for other errors', async () => {
+    const { HerdrError, isHerdrDisconnect } = await import('./client.ts');
+    assert.equal(isHerdrDisconnect(new HerdrError('socket', 'write EPIPE', 'EPIPE')), true);
+    assert.equal(isHerdrDisconnect(new HerdrError('socket', 'read ECONNRESET', 'ECONNRESET')), true);
+    assert.equal(isHerdrDisconnect(new HerdrError('closed', 'herdr closed the connection during x')), true);
+    assert.equal(isHerdrDisconnect(new HerdrError('socket', 'nope', 'ENOENT')), false);
+    assert.equal(isHerdrDisconnect(new Error('write EPIPE')), false);
+  });
+});

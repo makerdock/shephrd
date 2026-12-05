@@ -169,3 +169,34 @@ test('markWorking makes an idle pane poll every tick', async () => {
   await h.bridge.tick();
   assert.equal(h.p.calls.filter((c) => c.op === 'exec').length, 1);
 });
+
+test('a hook whose delivery times out is retried with backoff; an HTTP error status is not', async () => {
+  const p = new FakeProvider();
+  let outbox = '';
+  p.handlers.push({
+    match: 'outbox.jsonl',
+    reply: (_box, script) => {
+      const m = /tail -c \+(\d+)/.exec(script);
+      const offset = m ? Number(m[1]) - 1 : 0;
+      const buf = Buffer.from(outbox);
+      return { code: 0, stdout: `${buf.length}\n${buf.length > offset ? buf.subarray(offset).toString() : ''}`, stderr: '' };
+    },
+  });
+  const calls: string[] = [];
+  let failures = 2;
+  const bridge = new CloudBridge(p, {
+    loopback: async ({ body }) => {
+      calls.push(String((body as { event?: string }).event));
+      if ((body as { event?: string }).event === 'Stop' && failures-- > 0) throw new Error('The operation was aborted due to timeout');
+      return { status: (body as { event?: string }).event === 'Bad' ? 500 : 200, body: {} };
+    },
+    reportState: async () => {},
+    offsets: { load: () => 0, save: () => {} },
+    deliverBackoffMs: 1,
+  });
+  const box = (await p.create({ name: 'b', snapshot: null, template: 't', vcpus: 2, memMib: 4096, env: {}, secrets: [], meta: { shephrd: '1' }, autoSuspendMin: 10, deleteAfterHours: 24 })).id;
+  bridge.track(box, 'p1');
+  outbox += `${JSON.stringify({ id: 'a', ts: Date.now(), kind: 'hook', body: { event: 'Stop' } })}\n${JSON.stringify({ id: 'b', ts: Date.now(), kind: 'hook', body: { event: 'Bad' } })}\n`;
+  await bridge.tick();
+  assert.deepEqual(calls, ['Stop', 'Stop', 'Stop', 'Bad'], 'two timeouts then success; the 500 is final');
+});

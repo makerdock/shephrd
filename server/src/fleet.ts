@@ -23,7 +23,7 @@ import type {
   Workspace,
 } from '@shephrd/shared';
 import { config } from './config.ts';
-import { HerdrWatcher, createWorkspace, getSnapshot } from './herdr/client.ts';
+import { HerdrWatcher, createWorkspace, getSnapshot, isHerdrDisconnect } from './herdr/client.ts';
 import { UNKNOWN_AGENT_KIND, buildWorkspaces, ideasWorkspaceIds } from './herdr/model.ts';
 import { HarnessDetector } from './herdr/harness-detect.ts';
 import type { HerdrSnapshot } from './herdr/types.ts';
@@ -193,7 +193,11 @@ export class Fleet extends EventEmitter implements CheckSource {
     if (this.refreshTimer) return;
     this.refreshTimer = setTimeout(() => {
       this.refreshTimer = null;
-      this.refresh().catch((err) => console.error('[fleet] snapshot failed:', err.message));
+      this.refresh().catch((err) => {
+        // herdr closed the socket under us (restart): the 5 s safety-net refresh and the watcher's reconnect catch up.
+        if (isHerdrDisconnect(err)) return;
+        console.error('[fleet] snapshot failed:', err.message);
+      });
     }, delay);
   }
 
