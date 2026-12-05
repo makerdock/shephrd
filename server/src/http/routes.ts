@@ -24,13 +24,14 @@ import { slackSummaryRouter } from '../slack/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
 import { RootError, openWorkspaceRequest } from '../workspaces/open.ts';
 import { startProject } from '../hierarchy/projects.ts';
-import { readHarnessSettings } from '../settings.ts';
+import { onHarnessSettingsChange, readHarnessSettings } from '../settings.ts';
 import { Interviews } from '../alignment/interview.ts';
 import { Scheduler } from '../calendar/scheduler.ts';
 import { shephrdRouter } from './shephrd-routes.ts';
 import { mcpRouter } from './mcp-routes.ts';
 import { artifactRouter } from '../artifacts/routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
+import { supervisorRouter } from '../supervisor/routes.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
 import { fleetHost, githubRouter } from '../github/routes.ts';
@@ -452,6 +453,10 @@ export function apiRouter(fleet: Fleet) {
   // Before the Workspace agent router: it takes `POST /attention/dismiss` for `system:` ids and passes the rest on.
   r.use(systemRouter(loadGuard));
   r.use(workspaceAgentRouter(fleet, prompts));
+  // The Supervisor (supervisor/): one headless agent above every Workspace agent; its own tables, never `workspace_agents`.
+  const supervisor = supervisorRouter(fleet);
+  onHarnessSettingsChange((next, previous) => { if (next.orchestrator !== previous.orchestrator) supervisor.agent.reconfigure(); });
+  r.use(supervisor);
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));
   r.use(artifactRouter(fleet));

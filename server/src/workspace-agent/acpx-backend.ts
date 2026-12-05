@@ -36,7 +36,12 @@ interface QueuedInput {
 
 export interface AcpxBackendOptions {
   cwd: string;
-  workspaceId: string;
+  /** The Workspace this agent serves; the key when `agentKey` is absent. */
+  workspaceId?: string;
+  /** The agent's own key (MCP config name, acpx session name, bridge env) when it has no Workspace: the Supervisor's. */
+  agentKey?: string;
+  /** The tools route under `/api` the stdio bridge calls instead of `/workspaces/:id/agent/tools` (the Supervisor's `/supervisor/tools`). */
+  toolsPath?: string;
   harness: 'claude' | 'codex' | 'devin';
   /** Extra env for the harness; `{}` for Codex and Devin, which use their own local login. */
   env: Record<string, string | undefined>;
@@ -46,6 +51,11 @@ export interface AcpxBackendOptions {
   resume: string | undefined;
   /** The `<shephrd-context>` block for one prompt (turn-context.ts), given the messages' own text for recall. */
   contextForTurn: (promptText: string) => Promise<string>;
+}
+
+/** The key an agent's files and acpx session are named by: its `agentKey`, else its Workspace id. */
+function agentKeyOf(opts: Pick<AcpxBackendOptions, 'agentKey' | 'workspaceId'>): string {
+  return opts.agentKey ?? opts.workspaceId ?? '';
 }
 
 /** Idle seconds before acpx's queue owner shuts down; the named session persists and resumes on the next prompt. */
@@ -90,7 +100,7 @@ export class AcpxBackend implements AgentBackend {
     this.opts = opts;
     this.events = events;
     this.sessionId = opts.resume ?? randomUUID();
-    this.mcpConfig = path.join(config.dataDir, `orchestrator-mcp-${opts.workspaceId}.json`);
+    this.mcpConfig = path.join(config.dataDir, `orchestrator-mcp-${agentKeyOf(opts)}.json`);
   }
 
   /** The acpx target for every run: named session in the Workspace root, the policy deciding permissions. */
@@ -98,7 +108,7 @@ export class AcpxBackend implements AgentBackend {
     return {
       agent: this.opts.harness,
       cwd: this.opts.cwd,
-      session: `orchestrator-${this.opts.workspaceId}-${this.sessionId}`,
+      session: `orchestrator-${agentKeyOf(this.opts)}-${this.sessionId}`,
       model: this.opts.model,
       systemPrompt: this.opts.systemPromptAppend,
       ttlSeconds: TTL_SECONDS,
@@ -119,7 +129,9 @@ export class AcpxBackend implements AgentBackend {
           args: ['--disable-warning=ExperimentalWarning', path.join(import.meta.dirname, 'mcp-stdio.ts')],
           env: [
             { name: 'SHEPHRD_PORT', value: String(config.port) },
-            { name: 'SHEPHRD_WORKSPACE_ID', value: this.opts.workspaceId },
+            { name: 'SHEPHRD_WORKSPACE_ID', value: agentKeyOf(this.opts) },
+            // An agent with its own key (the Supervisor) has its own tools route, not a Workspace's.
+            ...(this.opts.toolsPath ? [{ name: 'SHEPHRD_TOOLS_PATH', value: this.opts.toolsPath }] : []),
           ],
         },
       ],

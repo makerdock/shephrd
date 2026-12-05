@@ -41,7 +41,10 @@ export interface EveRuntimeLike {
 }
 
 export interface EveBackendOptions {
-  workspaceId: string;
+  /** The Workspace this agent serves; the key when `agentKey` is absent. */
+  workspaceId?: string;
+  /** The agent's own key when it has no Workspace (the Supervisor): what eve scopes its sessions by. */
+  agentKey?: string;
   /** The ledger's eve session id for this Workspace, undefined for a fresh one. */
   resume: string | undefined;
   /** The `<shephrd-context>` block for one message (turn-context.ts). */
@@ -92,7 +95,7 @@ export class EveBackend implements AgentBackend {
       await this.opts.runtime.ensure();
       if (this.closed) return;
       this.unsubscribe = this.opts.runtime.onExit((reason) => this.lost(reason));
-      this.client = this.opts.runtime.client(this.opts.workspaceId);
+      this.client = this.opts.runtime.client(this.opts.agentKey ?? this.opts.workspaceId ?? '');
       this.session = this.opts.resume ? this.client.sessions.attach(this.opts.resume) : (await this.client.sessions.create()).session;
       if (this.closed) return;
       this.events.sessionReady(this.session.id);
