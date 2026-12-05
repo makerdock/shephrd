@@ -9,12 +9,21 @@ final class StoreRegistryTests: XCTestCase {
     private let box = ServerConnection(id: "box-1", name: "shephrd-core", baseURL: URL(string: "https://100.64.1.2:4849/api")!,
                                        fingerprint: "ab", deviceId: "d", expiresAt: nil)
 
-    private func registry(grace: Duration = .milliseconds(30)) -> StoreRegistry {
+    private let box2 = ServerConnection(id: "box-2", name: "spare", baseURL: URL(string: "https://100.64.1.3:4849/api")!,
+                                        fingerprint: "cd", deviceId: "e", expiresAt: nil)
+
+    /// A registry in `mode` (local unless asked) with the box paired. The mode is set here, never inferred from this
+    /// Mac: `MacMode.initial` reads the real `~/Library/LaunchAgents/dev.shephrd.server.plist`, so without it a Mac with
+    /// no local server (a cloud Mac, a fresh install) has no mode, shows onboarding, and drops every outside link.
+    private func registry(grace: Duration = .milliseconds(30), mode: MacMode = .local, extra: [ServerConnection] = []) -> StoreRegistry {
         let name = "shephrd.tests.\(UUID().uuidString)"
         let d = UserDefaults(suiteName: name)!
         d.removePersistentDomain(forName: name)
-        let connections = ConnectionStore(defaults: d, vault: MemoryVault())
-        XCTAssertTrue(connections.add(box, token: "t"))
+        let connections = ConnectionStore(defaults: d, vault: MemoryVault(), launchAgentInstalled: { false })
+        XCTAssertNil(connections.mode, "a fresh install: nothing decided until the test says so")
+        for c in [box] + extra { XCTAssertTrue(connections.add(c, token: "t")) }
+        connections.setMode(mode)
+        XCTAssertFalse(connections.needsOnboarding)
         return StoreRegistry(demo: false, connections: connections, prefs: d, grace: grace, connects: false)
     }
 
@@ -112,6 +121,43 @@ final class StoreRegistryTests: XCTestCase {
         r.openExternal(plain, arrivedAt: a)
         XCTAssertEqual(r.store(for: ServerConnection.localId).pendingURL, plain)
         XCTAssertEqual(opened.count, 1)
+    }
+
+    func testAnOutsideLinkNamingAServerGoesThereInClientMode() {
+        let r = registry(mode: .client, extra: [box2])
+        var opened: [WindowRequest] = []
+        r.requestWindow = { opened.append($0) }
+        let a = UUID()
+        r.register(a, server: box.id)
+        let url = URL(string: "shephrd://workspace/w1?server=box-2")!
+        r.openExternal(url, arrivedAt: a)
+        XCTAssertEqual(opened.map(\.serverId), [box2.id], "a window on the other paired server opens")
+        XCTAssertEqual(r.store(for: box2.id).pendingURL, url)
+        XCTAssertNil(r.store(for: box.id).pendingURL)
+        // A link naming the server the window already shows stays in that window.
+        let same = URL(string: "shephrd://workspace/w2?server=box-1")!
+        r.openExternal(same, arrivedAt: a)
+        XCTAssertEqual(r.store(for: box.id).pendingURL, same)
+        // This Mac isn't a server in client mode: a link naming it stays where it arrived, nothing reaches localhost.
+        let local = URL(string: "shephrd://workspace/w3?server=local")!
+        r.openExternal(local, arrivedAt: a)
+        XCTAssertEqual(r.store(for: box.id).pendingURL, local)
+        XCTAssertEqual(opened.count, 1)
+        XCTAssertFalse(r.liveServers.contains(ServerConnection.localId))
+    }
+
+    func testAnOutsideLinkDuringOnboardingWaitsForNoServer() {
+        let name = "shephrd.tests.\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        d.removePersistentDomain(forName: name)
+        let r = StoreRegistry(demo: false, connections: ConnectionStore(defaults: d, vault: MemoryVault(), launchAgentInstalled: { false }),
+                              prefs: d, connects: false)
+        XCTAssertTrue(r.needsOnboarding)
+        var opened: [WindowRequest] = []
+        r.requestWindow = { opened.append($0) }
+        r.openExternal(URL(string: "shephrd://workspace/w1?server=box-1")!, arrivedAt: UUID())
+        XCTAssertTrue(opened.isEmpty, "no mode chosen: no server to open, onboarding stays")
+        XCTAssertTrue(r.liveServers.isEmpty)
     }
 
     func testRemovingAServerMovesItsWindowsToThisMac() {
