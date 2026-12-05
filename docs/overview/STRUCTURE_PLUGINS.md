@@ -7,7 +7,7 @@ agent tools, exact OpenCode transcripts and instant status updates.
 plugins/
   claude-code/            Claude Code plugin "shephrd" (marketplace: /.claude-plugin/marketplace.json)
     .claude-plugin/plugin.json
-    .mcp.json             registers the shephrd MCP server
+    .mcp.json             registers the default MCP servers: shephrd, composio and shadcn (`npx -y shadcn@latest mcp`, no key; disable per Workspace in Settings → Agent tools)
                           and `composio`: an HTTP MCP server at Shephrd's Composio proxy (`/api/composio/mcp`,
                           `X-Shephrd-Pane: ${HERDR_PANE_ID:-}`). It has tools only in a Session of a Workspace with
                           Composio turned on; everywhere else it is an empty server (docs/API.md "Composio")
