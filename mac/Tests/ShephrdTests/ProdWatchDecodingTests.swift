@@ -58,4 +58,11 @@ final class ProdWatchDecodingTests: XCTestCase {
         XCTAssertEqual(e.type, "prodwatch")
         XCTAssertEqual(e.state.lastTickAt, 5)
     }
+
+    func testServerEventDecodesProdWatch() throws {
+        let json = #"{"type": "prodwatch", "state": {"budget": {"day": "d", "researchSessions": 0, "sourceCalls": 0, "cards": 1}, "sources": [], "anomalies": [], "lastTickAt": 5}}"#
+        guard case .prodwatch(let state) = try decode(ServerEvent.self, json) else { return XCTFail("prodwatch event, not .unknown") }
+        XCTAssertEqual(state.budget.cards, 1)
+        XCTAssertEqual(state.lastTickAt, 5)
+    }
 }
