@@ -56,6 +56,34 @@ xcrun devicectl device process launch --device <identifier> --terminate-existing
   --payload-url "$(curl -s -X POST -H 'X-Shephrd: 1' http://127.0.0.1:4848/api/lan/pairing | jq -r .pairing.link)" app.shephrd.mobile
 ```
 
+## TestFlight
+
+GitHub builds and uploads the app: `.github/workflows/testflight.yml`, with the [asc](https://asccli.sh) CLI.
+
+- **On its own:** every push to `main` that touches `mobile/` or the Mac files the app compiles in. The build goes to the
+  **Internal** group.
+- **By hand:** GitHub → Actions → **TestFlight** → **Run workflow**, or `gh workflow run testflight.yml`. Tick *public
+  beta* to also send the build to the **Public beta** group (that submits it for beta review), and fill *What to Test* if
+  you want notes: `gh workflow run testflight.yml -f public_beta=true -f test_notes="…"`.
+
+The version is `MARKETING_VERSION` in `project.yml`; the build number is the UTC time (`yyyymmddHHMM`).
+
+It signs with its own distribution certificate ("Shephrd CI", made for this; not the one in your keychain) and the
+profile **Shephrd App Store CI**, which it downloads by name on each run. Repo secrets:
+
+| Secret | What |
+|---|---|
+| `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY_B64` | The App Store Connect API key (the `.p8`, base64) |
+| `IOS_DIST_P12_B64`, `IOS_DIST_P12_PASSWORD` | The CI distribution certificate and its key as a `.p12` (base64), and its password |
+
+The certificate and the profile expire on 2027-12-05. To renew: `asc certificates create --certificate-type DISTRIBUTION
+--generate-csr --key-out dist.key --csr-out dist.csr`, pack the certificate and key into a `.p12` (`openssl pkcs12 -export
+-legacy`), set the two `IOS_DIST_*` secrets with `gh secret set`, then delete the old profile and create **Shephrd App
+Store CI** again on the new certificate (`asc profiles create --profile-type IOS_APP_STORE`).
+
+Apple refuses an upload whose App Intent text contains "Mac" (error 90626): keep it out of `CallIntents.swift`'s titles
+and descriptions.
+
 ## Try it on your phone
 
 1. Run the server from this branch (`npm start`, or restart the launchd service once this is merged).

@@ -16,7 +16,10 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
+    # The version and build number Info.plist carries (CFBundleShortVersionString / CFBundleVersion below). TestFlight
+    # builds pass CURRENT_PROJECT_VERSION=<UTC yyyymmddHHMM> on the xcodebuild command line
+    # (.github/workflows/testflight.yml); every other build is 1.
+    MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
     # The Shephrd team: push notifications need a paid team (a free Apple ID can't sign the aps-environment entitlement).
     DEVELOPMENT_TEAM: Y3W79DFARC
@@ -148,6 +151,10 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Shephrd
+        # From the build settings above, so a build number given to xcodebuild reaches the app (XcodeGen writes a
+        # literal "1.0" / "1" otherwise).
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         # iOS asks once before the app may talk to the Mac on the local network.
         NSLocalNetworkUsageDescription: Shephrd connects to the Shephrd app on your Mac over this Wi-Fi.

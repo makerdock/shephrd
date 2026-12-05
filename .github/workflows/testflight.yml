@@ -1,0 +1,140 @@
+# Shephrd for iPhone → TestFlight, with the asc CLI (https://asccli.sh). How it works and how to rotate its secrets:
+# mobile/README.md "TestFlight".
+#
+# Runs on every push to main that touches the iPhone app or the Mac files it compiles in, and by hand from the Actions
+# tab ("Run workflow"). A push goes to the Internal group only; a manual run can also send the build to Public beta.
+name: TestFlight
+
+on:
+  push:
+    branches: [main, ci/testflight-github]
+    paths:
+      - "mobile/**"
+      # The Mac files mobile/project.yml compiles into the iPhone app.
+      - "mac/Sources/Shephrd/Models/**"
+      - "mac/Sources/Shephrd/Voice/**"
+      - "mac/Sources/Shephrd/Networking/Pinning.swift"
+      - "mac/Sources/Shephrd/Views/Components/**"
+      - "mac/Resources/shephrd-notify.caf"
+      - ".github/workflows/testflight.yml"
+  workflow_dispatch:
+    inputs:
+      public_beta:
+        description: Also send to the Public beta group (submits the build for beta review)
+        type: boolean
+        default: false
+      test_notes:
+        description: What to Test (optional)
+        type: string
+        default: ""
+
+# One upload at a time. A run in flight finishes; of the ones waiting behind it, only the newest runs.
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  ASC_APP_ID: "6838589520"
+  INTERNAL_GROUP_ID: 8a1b9b76-f44a-4c42-b313-484a8322e8a3
+  PUBLIC_BETA_GROUP_ID: f6b6b5fb-b654-4d12-9873-2c95dee29184
+  # The App Store profile of the CI distribution certificate (mobile/ExportOptions.plist names it too).
+  PROFILE_NAME: Shephrd App Store CI
+  # asc reads its App Store Connect API key from these.
+  ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+  ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+  ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 }}
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+jobs:
+  testflight:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install asc and XcodeGen
+        run: |
+          brew install asc xcodegen
+          asc --version
+          xcodebuild -version
+
+      - name: Install the signing certificate and profile
+        env:
+          IOS_DIST_P12_B64: ${{ secrets.IOS_DIST_P12_B64 }}
+          IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          S="$RUNNER_TEMP/signing"
+          mkdir -p "$S"
+          printf '%s' "$IOS_DIST_P12_B64" | base64 --decode > "$S/dist.p12"
+          printf '%s' "$IOS_DIST_P12_PASSWORD" > "$S/p12-password"
+          openssl rand -hex 16 > "$S/keychain-password"
+          asc signing keychain install \
+            --identity "$S/dist.p12" --identity-password-file "$S/p12-password" \
+            --keychain "$S/ci.keychain-db" --keychain-password-file "$S/keychain-password" \
+            --add-apple-intermediates --add-to-search-list --confirm --output json
+          # The profile comes from App Store Connect by name, so renewing it needs no new secret.
+          PROFILE_ID=$(asc profiles list --paginate --output json \
+            | jq -r --arg n "$PROFILE_NAME" '[.data[] | select(.attributes.name == $n and .attributes.profileState == "ACTIVE")][0].id // empty')
+          if [ -z "$PROFILE_ID" ]; then echo "::error::No active provisioning profile named \"$PROFILE_NAME\""; exit 1; fi
+          asc profiles download --id "$PROFILE_ID" --output "$S/ci.mobileprovision"
+          asc profiles local install --path "$S/ci.mobileprovision"
+
+      - name: Generate the Xcode project
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          # project.yml says `development` (device builds from Xcode); a distribution profile only signs `production`.
+          /usr/libexec/PlistBuddy -c "Set :aps-environment production" Sources/ShephrdMobile.entitlements
+
+      - name: Archive
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          # The build number is the UTC time, as on every TestFlight build so far: always higher than the last one.
+          BUILD_NUMBER=$(date -u +%Y%m%d%H%M)
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          asc xcode archive \
+            --project ShephrdMobile.xcodeproj --scheme ShephrdMobile --configuration Release \
+            --archive-path "$RUNNER_TEMP/Shephrd.xcarchive" \
+            --xcodebuild-flag=-destination --xcodebuild-flag=generic/platform=iOS \
+            --xcodebuild-flag="CURRENT_PROJECT_VERSION=$BUILD_NUMBER" \
+            --xcodebuild-flag=CODE_SIGN_STYLE=Manual \
+            --xcodebuild-flag="CODE_SIGN_IDENTITY=Apple Distribution" \
+            --xcodebuild-flag="PROVISIONING_PROFILE_SPECIFIER=$PROFILE_NAME" \
+            --output json
+
+      - name: Export the IPA
+        working-directory: mobile
+        run: |
+          asc xcode export \
+            --archive-path "$RUNNER_TEMP/Shephrd.xcarchive" --ipa-path "$RUNNER_TEMP/Shephrd.ipa" \
+            --export-options ExportOptions.plist --output json
+
+      - name: Upload to TestFlight
+        env:
+          PUBLIC_BETA: ${{ inputs.public_beta }}
+          TEST_NOTES: ${{ inputs.test_notes }}
+        run: |
+          set -euo pipefail
+          ARGS=(--app "$ASC_APP_ID" --ipa "$RUNNER_TEMP/Shephrd.ipa" --wait --timeout 30m --output json)
+          if [ "$PUBLIC_BETA" = "true" ]; then
+            ARGS+=(--group "$INTERNAL_GROUP_ID,$PUBLIC_BETA_GROUP_ID" --submit --confirm)
+          else
+            ARGS+=(--group "$INTERNAL_GROUP_ID")
+          fi
+          if [ -n "$TEST_NOTES" ]; then ARGS+=(--test-notes "$TEST_NOTES" --locale en-US); fi
+          asc publish testflight "${ARGS[@]}"
+          echo "Shephrd 1.0 ($BUILD_NUMBER) is on TestFlight." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the signing files
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing/ci.keychain-db" || true
+          rm -rf "$RUNNER_TEMP/signing"
