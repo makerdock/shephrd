@@ -1521,22 +1521,38 @@ in. The Mac app shows nothing else until it does (`mac/…/Views/Setup/`). Wire 
 
 ## Updates
 
-How far the running server, and the Mac app, are behind `origin/main`, and applying it. Wire types:
-`packages/shared/src/update.ts`. Code: `server/src/update/`. Localhost and full-scope devices; not on the phone's allowlist.
-Nothing in a request chooses what is installed: it is always this checkout's `origin/main`. `?app=<commit>` on any of them
-(the app's `ShephrdCommit`, stamped by `mac/scripts/bundle.sh`) compares the app too.
+How far the running server is behind `origin/main`, and applying it. Wire types: `packages/shared/src/update.ts`. Code:
+`server/src/update/`. Localhost and full-scope devices; not on the phone's allowlist. Nothing in a request chooses what is
+installed: it is always this checkout's `origin/main`. The Mac app is not updated here: see "App releases".
 
 | Method | Path | What |
 |---|---|---|
 | GET | `/update` | `UpdateStatus` from what is known; fetches main in the background when the last fetch is over 30 min old |
 | POST | `/update/check` | Fetches main, then the same |
 | POST | `/update/server` | Fast-forwards the server's checkout, runs `npm ci` when the lockfile changed, and exits for launchd / systemd to restart it. Answers once it is under way. 409 with the reason when it can't |
-| POST | `/update/app` | Loopback only, on a Mac: builds main's app in `<dataDir>/update/app` (a worktree of its own). `build` is set when it is done; the app checks it, swaps itself and relaunches |
 
-- **Available** only when main has changes for that part and everything in the running commit is already in main (as an
+- **Available** only when main has changes for the server and everything in the running commit is already in main (as an
   ancestor or squashed). A branch build is `custom` and is never replaced.
 - **The server is only updated** when launchd or systemd started it, its checkout is detached or on `main`, and nothing in it
   is uncommitted. A failed `npm ci` puts the old commit back. A checkout pulled by hand just gets the restart.
+
+## App releases
+
+The Mac app updates itself from GitHub Releases of `makerdock/shephrd` (`.github/workflows/mac-release.yml`, cut with
+`scripts/release.sh vX.Y.Z`; `VERSION` is the one source of the version). Wire types: `packages/shared/src/release.ts`
+(Swift mirror `mac/…/Models/Release.swift`). Code: `server/src/update/releases.ts`.
+
+The app asks GitHub's API unauthenticated first (a public repo). A private repo answers 404, so it asks the paired server,
+which reads through its own `gh` login. Localhost and full-scope devices; not on the phone's allowlist. Neither route ever
+returns the token: the token goes only to api.github.com, once per download address.
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/releases/latest` | `{release: ReleaseInfo \| null}`: tag, version, notes, page URL and assets (id, name, size, public URL) of the newest published `vX.Y.Z` release (no drafts or pre-releases); null with none yet. Cached 60 s. 502 when `gh` can't read it |
+| GET | `/releases/assets/:id/url` | `{url, expiresInSeconds}`: the signed `*.githubusercontent.com` address of one asset of that release, fetchable with no header. 400 for a non-numeric id, 404 for an asset not in the newest release, 502 when this server isn't signed in to GitHub |
+
+Assets of a release: `Shephrd-<version>.zip` (the app, `ditto`-zipped), `Shephrd-<version>.zip.sha256` (`shasum -a 256` output),
+`Shephrd-<version>.dSYM.zip`.
 
 ## API level
 
@@ -1552,7 +1568,7 @@ How the Mac app tells a server it can't work with from one that is only a few co
   `minApp` is above the app's level.
 - **Never a mismatch**: a server that is down, failing, or refusing the token (only a no-such-route 404 counts); a side
   that is a branch build (`custom`) or already runs main (updating couldn't help); an app that isn't a clean bundle.
-- The Mac shows an overlay over the window with one button: `POST /update/server` or `/update/app`. A server with no
+- The Mac shows an overlay over the window with one button: `POST /update/server`, or the app's own release install (see "App releases"). A server with no
   `/update` gets a fixed one-line command to copy instead (Terminal on the Mac; over `ssh root@<host>` for a deploy/vps box).
 
 ## Moving Workspaces (between machines)
