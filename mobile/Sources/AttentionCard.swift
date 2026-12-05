@@ -146,6 +146,16 @@ struct AttentionCard: View {
                     }
                     .padding(.trailing, 8)
                 }
+            } else if item.workspaceId == Supervisor.id {
+                // The Supervisor's own card: no project, no Session to open, and the server doesn't snooze it. Its chat is
+                // under the deck, where a reply goes.
+                if showsProject {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkles").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.needs)
+                        Text("Supervisor").font(.footnote.weight(.medium)).foregroundStyle(Theme.text2).lineLimit(1)
+                    }
+                    .padding(.trailing, 8)
+                }
             } else {
             if showsProject, let ws = store.workspace(item.workspaceId) {
                 HStack(spacing: 6) {

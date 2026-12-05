@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 import type { AttentionMergeError, AttentionPrStatus, AttentionSnoozeResult, ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
+import { SUPERVISOR_ID } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
 import { pendingPrompts } from '../prompts/pending.ts';
@@ -407,6 +408,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
 
   // ---- Needs you -----------------------------------------------------------------------------
   r.get('/workspaces/:id/attention', (req, res) => {
+    // The Supervisor's cards (a pseudo-workspace, in no Workspace list): its own feed, no PRs or Sessions behind it.
+    if (req.params.id === SUPERVISOR_ID) return void res.json(attention.list(SUPERVISOR_ID));
     const w = ws(req, res);
     if (!w) return;
     res.json(attention.list(w.id));

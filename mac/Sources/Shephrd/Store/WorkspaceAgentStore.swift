@@ -413,7 +413,7 @@ extension AppStore {
             if let r = item.requestId { decisionPicks[r] = option.key }
             if demo { toast = "Sent \(option.label) (demo)"; return }
             send(text, to: pane, showIn: pane)
-            let to = item.orchestratorId.flatMap(orchestrator).flatMap { $0.isWorkspaceAgent ? nil : $0.displayName } ?? "the Workspace agent"
+            let to = item.orchestratorId.flatMap(orchestrator).flatMap { $0.isWorkspaceAgent ? nil : $0.displayName } ?? (item.workspaceId == Supervisor.id ? "the Supervisor" : "the Workspace agent")
             toast = "Sent “\(option.label)” to \(to)"
         case .approval:
             let approvalId = item.id.hasPrefix("approval:") ? String(item.id.dropFirst("approval:".count)) : item.id

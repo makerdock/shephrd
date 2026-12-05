@@ -9,24 +9,24 @@ import SwiftUI
 /// (`OutcomeDetail`, `OutcomeActions` in OutcomeCard.swift).
 struct NeedsYouView: View {
     @Environment(AppStore.self) private var store
-    /// A Workspace's id, or `IdeaCards.scope` for the idea cards (#90: Overview's Ideas group).
+    /// A Workspace's id, `IdeaCards.scope` for the idea cards (#90: Overview's Ideas group), or `Supervisor.id`.
     var workspaceId: String
 
     init(workspace: Workspace) { workspaceId = workspace.id }
 
-    /// The paged card for a feed that isn't a Workspace's: `IdeaCards.scope`.
+    /// The paged card for a feed that isn't a Workspace's: `IdeaCards.scope`, `SystemCards.scope`, `Supervisor.id`.
     init(scope: String) { workspaceId = scope }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             stack
             // Cards an agent is fixing (RecoveryViews.swift): what it is on and for how long, nothing to press.
-            if workspaceId != IdeaCards.scope { RecoveringRow(workspaceId: workspaceId) }
+            if workspaceId != IdeaCards.scope && workspaceId != Supervisor.id { RecoveringRow(workspaceId: workspaceId) }
             // Snoozed cards (SnoozeViews.swift): a collapsed row under the stack. Not for the idea cards: the server
             // snoozes only a Workspace's cards.
-            if workspaceId != IdeaCards.scope { SnoozedRow(workspaceId: workspaceId) }
+            if workspaceId != IdeaCards.scope && workspaceId != Supervisor.id { SnoozedRow(workspaceId: workspaceId) }
             // Cards that cleared themselves (ClearedViews.swift): merged PRs, ended requests. History, nothing to do.
-            if workspaceId != IdeaCards.scope { ClearedRow(workspaceId: workspaceId) }
+            if workspaceId != IdeaCards.scope && workspaceId != Supervisor.id { ClearedRow(workspaceId: workspaceId) }
         }
     }
 
