@@ -233,12 +233,41 @@ private struct ChatTranscript: View {
     var horizontalPadding: CGFloat
     var scrollGutter: CGFloat
     var style: ChatStyle = .regular
+
+    /// `store.transcripts` is one observed property for every pane, so any pane's new message re-evaluates a view that
+    /// reads it. The thread is read here and handed to an `Equatable` body: another pane's stream (a Worker, the side
+    /// chat) stops at this line instead of rebuilding every row's `ForEach` identity in the lazy stack, whose layout
+    /// pass was the main-thread hang in the macOS hang report.
+    var body: some View {
+        ChatTranscriptRows(messages: store.messages(for: paneId), paneId: paneId, orchestrator: orchestrator,
+                           trailingCards: trailingCards, maxWidth: maxWidth, horizontalPadding: horizontalPadding,
+                           scrollGutter: scrollGutter, style: style)
+            .equatable()
+    }
+}
+
+private struct ChatTranscriptRows: View, Equatable {
+    @Environment(AppStore.self) private var store
+    var messages: [ChatMessage]
+    var paneId: String
+    var orchestrator: Orchestrator?
+    var trailingCards: [ChatCard]
+    var maxWidth: CGFloat
+    var horizontalPadding: CGFloat
+    var scrollGutter: CGFloat
+    var style: ChatStyle = .regular
     /// The row the scroll position is kept on (`scrollPosition(id:)`), so a page prepended above doesn't move it.
     @State private var scrollAnchor: String?
     /// Where the end of the transcript is, for the ↓ button (`ScrollBottomState`, shared with the phone).
     @State private var bottom = ScrollBottomState()
     /// How many messages there were when you scrolled up, for the ↓ button's count of new ones.
     @State private var countWhenLeft: Int?
+
+    nonisolated static func == (a: ChatTranscriptRows, b: ChatTranscriptRows) -> Bool {
+        a.messages == b.messages && a.paneId == b.paneId && a.orchestrator == b.orchestrator && a.trailingCards == b.trailingCards
+            && a.maxWidth == b.maxWidth && a.horizontalPadding == b.horizontalPadding && a.scrollGutter == b.scrollGutter
+            && a.style == b.style
+    }
 
     private var agent: Agent? { orchestrator?.agents.first { $0.paneId == paneId } }
     private var agentWorkspaceId: String? { AppStore.workspaceId(ofAgentPane: paneId) }
@@ -261,7 +290,6 @@ private struct ChatTranscript: View {
     }
 
     var body: some View {
-        let messages = store.messages(for: paneId)
         let wsAgent = agentWorkspaceId.map(store.agentState)
         let approval = wsAgent?.approval
         let blocked = agent?.status == .blocked
