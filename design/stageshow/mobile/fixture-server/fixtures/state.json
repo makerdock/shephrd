@@ -986,24 +986,24 @@
       }
     },
     {
-      "id": "ws-capacitr",
-      "name": "capacitr",
-      "root": "~/code/capacitr",
+      "id": "ws-lumen",
+      "name": "lumen",
+      "root": "~/code/lumen",
       "orchestrators": [
         {
-          "id": "o-capacitr-checkout",
-          "workspaceId": "ws-capacitr",
+          "id": "o-lumen-checkout",
+          "workspaceId": "ws-lumen",
           "name": "Stripe checkout for annual plans",
           "leadPaneId": "p21",
           "agents": [
             {
               "paneId": "p21",
               "tabId": "t22",
-              "workspaceId": "ws-capacitr",
+              "workspaceId": "ws-lumen",
               "kind": "claude",
               "name": "Stripe checkout for annual plans",
               "status": "blocked",
-              "cwd": "~/code/capacitr/.worktrees/feat/annual-checkout",
+              "cwd": "~/code/lumen/.worktrees/feat/annual-checkout",
               "hasTranscript": true,
               "lastActivityAt": 1794999460000
             }
@@ -1013,7 +1013,7 @@
           "spawned": [],
           "needsYou": true,
           "verdict": {
-            "orchestratorId": "o-capacitr-checkout",
+            "orchestratorId": "o-lumen-checkout",
             "verdict": "needs-you",
             "confidence": 0.9,
             "fact": "Credit the unused month on upgrade, or start annual at the next renewal?",
@@ -1021,8 +1021,8 @@
           },
           "level": "project",
           "plan": {
-            "orchestratorId": "o-capacitr-checkout",
-            "workspaceId": "ws-capacitr",
+            "orchestratorId": "o-lumen-checkout",
+            "workspaceId": "ws-lumen",
             "title": "Stripe checkout for annual plans",
             "status": "running",
             "branch": "feat/annual-checkout",
@@ -1072,7 +1072,7 @@
               {
                 "number": 88,
                 "title": "billing: annual price ids",
-                "url": "https://github.com/shephrd-app/capacitr/pull/88",
+                "url": "https://github.com/shephrd-app/lumen/pull/88",
                 "state": "merged",
                 "additions": 24,
                 "deletions": 3
@@ -1080,7 +1080,7 @@
               {
                 "number": 89,
                 "title": "billing: invoice.paid upgrades the plan",
-                "url": "https://github.com/shephrd-app/capacitr/pull/89",
+                "url": "https://github.com/shephrd-app/lumen/pull/89",
                 "state": "merged",
                 "additions": 96,
                 "deletions": 14
@@ -1091,9 +1091,9 @@
             "updatedAt": 1794999760000
           },
           "session": {
-            "herdrWorkspaceId": "ws-capacitr",
+            "herdrWorkspaceId": "ws-lumen",
             "branch": "feat/annual-checkout",
-            "path": "~/code/capacitr/.worktrees/feat/annual-checkout",
+            "path": "~/code/lumen/.worktrees/feat/annual-checkout",
             "inTab": true,
             "kind": "feature"
           },
@@ -1106,19 +1106,19 @@
           }
         },
         {
-          "id": "o-capacitr-onboarding",
-          "workspaceId": "ws-capacitr",
+          "id": "o-lumen-onboarding",
+          "workspaceId": "ws-lumen",
           "name": "Onboarding checklist",
           "leadPaneId": "p22",
           "agents": [
             {
               "paneId": "p22",
               "tabId": "t23",
-              "workspaceId": "ws-capacitr",
+              "workspaceId": "ws-lumen",
               "kind": "claude",
               "name": "Onboarding checklist",
               "status": "working",
-              "cwd": "~/code/capacitr/.worktrees/feat/onboarding-checklist",
+              "cwd": "~/code/lumen/.worktrees/feat/onboarding-checklist",
               "hasTranscript": true,
               "lastActivityAt": 1794999880000
             }
@@ -1130,8 +1130,8 @@
           "verdict": null,
           "level": "project",
           "plan": {
-            "orchestratorId": "o-capacitr-onboarding",
-            "workspaceId": "ws-capacitr",
+            "orchestratorId": "o-lumen-onboarding",
+            "workspaceId": "ws-lumen",
             "title": "Onboarding checklist",
             "status": "running",
             "branch": "feat/onboarding-checklist",
@@ -1159,7 +1159,7 @@
               {
                 "number": 92,
                 "title": "onboarding: checklist component",
-                "url": "https://github.com/shephrd-app/capacitr/pull/92",
+                "url": "https://github.com/shephrd-app/lumen/pull/92",
                 "state": "review",
                 "additions": 140,
                 "deletions": 6
@@ -1170,9 +1170,9 @@
             "updatedAt": 1794999760000
           },
           "session": {
-            "herdrWorkspaceId": "ws-capacitr",
+            "herdrWorkspaceId": "ws-lumen",
             "branch": "feat/onboarding-checklist",
-            "path": "~/code/capacitr/.worktrees/feat/onboarding-checklist",
+            "path": "~/code/lumen/.worktrees/feat/onboarding-checklist",
             "inTab": true,
             "kind": "feature"
           },
@@ -1186,8 +1186,8 @@
         }
       ],
       "workspaceAgent": {
-        "workspaceId": "ws-capacitr",
-        "sessionId": "wa-ws-capacitr",
+        "workspaceId": "ws-lumen",
+        "sessionId": "wa-ws-lumen",
         "status": "idle",
         "queued": 0,
         "error": null,
@@ -1197,8 +1197,8 @@
       "scheduled": {
         "reminders": [
           {
-            "id": "rem-health-ws-capacitr",
-            "workspaceId": "ws-capacitr",
+            "id": "rem-health-ws-lumen",
+            "workspaceId": "ws-lumen",
             "orchestratorId": null,
             "title": "Session health check",
             "task": "Classify every active Session and tell me only what changed.",
@@ -1223,30 +1223,30 @@
       },
       "profile": {
         "state": "ready",
-        "name": "Capacitr",
+        "name": "Lumen",
         "description": "Billing and team plans",
-        "github": "shephrd-app/capacitr"
+        "github": "shephrd-app/lumen"
       }
     },
     {
-      "id": "ws-sidequest",
-      "name": "sidequest",
-      "root": "~/code/sidequest",
+      "id": "ws-sidetrack",
+      "name": "sidetrack",
+      "root": "~/code/sidetrack",
       "orchestrators": [
         {
-          "id": "o-sidequest-map",
-          "workspaceId": "ws-sidequest",
+          "id": "o-sidetrack-map",
+          "workspaceId": "ws-sidetrack",
           "name": "Offline map tiles",
           "leadPaneId": "p23",
           "agents": [
             {
               "paneId": "p23",
               "tabId": "t24",
-              "workspaceId": "ws-sidequest",
+              "workspaceId": "ws-sidetrack",
               "kind": "claude",
               "name": "Offline map tiles",
               "status": "working",
-              "cwd": "~/code/sidequest/.worktrees/feat/offline-tiles",
+              "cwd": "~/code/sidetrack/.worktrees/feat/offline-tiles",
               "hasTranscript": true,
               "lastActivityAt": 1794999760000
             }
@@ -1258,8 +1258,8 @@
           "verdict": null,
           "level": "project",
           "plan": {
-            "orchestratorId": "o-sidequest-map",
-            "workspaceId": "ws-sidequest",
+            "orchestratorId": "o-sidetrack-map",
+            "workspaceId": "ws-sidetrack",
             "title": "Offline map tiles",
             "status": "running",
             "branch": "feat/offline-tiles",
@@ -1288,9 +1288,9 @@
             "updatedAt": 1794999760000
           },
           "session": {
-            "herdrWorkspaceId": "ws-sidequest",
+            "herdrWorkspaceId": "ws-sidetrack",
             "branch": "feat/offline-tiles",
-            "path": "~/code/sidequest/.worktrees/feat/offline-tiles",
+            "path": "~/code/sidetrack/.worktrees/feat/offline-tiles",
             "inTab": true,
             "kind": "feature"
           },
@@ -1303,19 +1303,19 @@
           }
         },
         {
-          "id": "o-sidequest-share",
-          "workspaceId": "ws-sidequest",
+          "id": "o-sidetrack-share",
+          "workspaceId": "ws-sidetrack",
           "name": "Share a quest as a link",
           "leadPaneId": "p24",
           "agents": [
             {
               "paneId": "p24",
               "tabId": "t25",
-              "workspaceId": "ws-sidequest",
+              "workspaceId": "ws-sidetrack",
               "kind": "claude",
               "name": "Share a quest as a link",
               "status": "working",
-              "cwd": "~/code/sidequest/.worktrees/feat/quest-links",
+              "cwd": "~/code/sidetrack/.worktrees/feat/quest-links",
               "hasTranscript": true,
               "lastActivityAt": 1794999340000
             }
@@ -1328,9 +1328,9 @@
           "level": "project",
           "plan": null,
           "session": {
-            "herdrWorkspaceId": "ws-sidequest",
+            "herdrWorkspaceId": "ws-sidetrack",
             "branch": "feat/quest-links",
-            "path": "~/code/sidequest/.worktrees/feat/quest-links",
+            "path": "~/code/sidetrack/.worktrees/feat/quest-links",
             "inTab": true,
             "kind": "feature"
           },
@@ -1341,8 +1341,8 @@
         }
       ],
       "workspaceAgent": {
-        "workspaceId": "ws-sidequest",
-        "sessionId": "wa-ws-sidequest",
+        "workspaceId": "ws-sidetrack",
+        "sessionId": "wa-ws-sidetrack",
         "status": "working",
         "queued": 0,
         "error": null,
@@ -1352,8 +1352,8 @@
       "scheduled": {
         "reminders": [
           {
-            "id": "rem-health-ws-sidequest",
-            "workspaceId": "ws-sidequest",
+            "id": "rem-health-ws-sidetrack",
+            "workspaceId": "ws-sidetrack",
             "orchestratorId": null,
             "title": "Session health check",
             "task": "Classify every active Session and tell me only what changed.",
@@ -1378,30 +1378,30 @@
       },
       "profile": {
         "state": "ready",
-        "name": "Sidequest",
+        "name": "Sidetrack",
         "description": "Outdoor quests app",
-        "github": "shephrd-app/sidequest"
+        "github": "shephrd-app/sidetrack"
       }
     },
     {
-      "id": "ws-moneta",
-      "name": "moneta",
-      "root": "~/code/moneta",
+      "id": "ws-ledgerly",
+      "name": "ledgerly",
+      "root": "~/code/ledgerly",
       "orchestrators": [
         {
-          "id": "o-moneta-digest",
-          "workspaceId": "ws-moneta",
+          "id": "o-ledgerly-digest",
+          "workspaceId": "ws-ledgerly",
           "name": "Weekly digest email",
           "leadPaneId": "p25",
           "agents": [
             {
               "paneId": "p25",
               "tabId": "t26",
-              "workspaceId": "ws-moneta",
+              "workspaceId": "ws-ledgerly",
               "kind": "claude",
               "name": "Weekly digest email",
               "status": "idle",
-              "cwd": "~/code/moneta/.worktrees/feat/weekly-digest",
+              "cwd": "~/code/ledgerly/.worktrees/feat/weekly-digest",
               "hasTranscript": true,
               "lastActivityAt": 1794982000000
             }
@@ -1413,8 +1413,8 @@
           "verdict": null,
           "level": "project",
           "plan": {
-            "orchestratorId": "o-moneta-digest",
-            "workspaceId": "ws-moneta",
+            "orchestratorId": "o-ledgerly-digest",
+            "workspaceId": "ws-ledgerly",
             "title": "Weekly digest email",
             "status": "review",
             "branch": "feat/weekly-digest",
@@ -1446,7 +1446,7 @@
               {
                 "number": 51,
                 "title": "digest: weekly highlights email",
-                "url": "https://github.com/shephrd-app/moneta/pull/51",
+                "url": "https://github.com/shephrd-app/ledgerly/pull/51",
                 "state": "approved",
                 "additions": 310,
                 "deletions": 12
@@ -1457,9 +1457,9 @@
             "updatedAt": 1794999760000
           },
           "session": {
-            "herdrWorkspaceId": "ws-moneta",
+            "herdrWorkspaceId": "ws-ledgerly",
             "branch": "feat/weekly-digest",
-            "path": "~/code/moneta/.worktrees/feat/weekly-digest",
+            "path": "~/code/ledgerly/.worktrees/feat/weekly-digest",
             "inTab": true,
             "kind": "feature"
           },
@@ -1473,8 +1473,8 @@
         }
       ],
       "workspaceAgent": {
-        "workspaceId": "ws-moneta",
-        "sessionId": "wa-ws-moneta",
+        "workspaceId": "ws-ledgerly",
+        "sessionId": "wa-ws-ledgerly",
         "status": "idle",
         "queued": 0,
         "error": null,
@@ -1484,8 +1484,8 @@
       "scheduled": {
         "reminders": [
           {
-            "id": "rem-health-ws-moneta",
-            "workspaceId": "ws-moneta",
+            "id": "rem-health-ws-ledgerly",
+            "workspaceId": "ws-ledgerly",
             "orchestratorId": null,
             "title": "Session health check",
             "task": "Classify every active Session and tell me only what changed.",
@@ -1510,9 +1510,9 @@
       },
       "profile": {
         "state": "ready",
-        "name": "Moneta",
+        "name": "Ledgerly",
         "description": "Working-day recorder",
-        "github": "shephrd-app/moneta"
+        "github": "shephrd-app/ledgerly"
       }
     },
     {

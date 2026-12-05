@@ -352,7 +352,7 @@ enum ComposioSnapshot {
         ],
         workspaces: [
             ComposioWorkspace(id: "w1", name: "shephrd", sessions: true),
-            ComposioWorkspace(id: "w2", name: "capacitr-app", sessions: false),
+            ComposioWorkspace(id: "w2", name: "lumen-app", sessions: false),
         ],
         error: nil)
 

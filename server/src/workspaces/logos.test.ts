@@ -172,35 +172,35 @@ describe('own logos only (fixes from the first backfill)', () => {
   it("a portfolio's client logos and a vendored skill's logo are not the project's (utkarsh-portfolio)", () => {
     const root = repo({
       'agent/skills/avoid-ai-writing/assets/logo-dark.svg': SVG,
-      'public/capacitr/logo.png': png(160, 160),
+      'public/lumen/logo.png': png(160, 160),
       'public/outlier-qr/icon-512.png': png(512, 512),
       'public/favicon.svg': SVG,
     });
     assert.deepEqual(rels(root), ['public/favicon.svg']);
-    assert.deepEqual(rels(root, ['public/capacitr/logo.png', 'agent/skills/avoid-ai-writing/assets/logo-dark.svg']), ['public/favicon.svg'], "the agent's foreign picks are refused too");
+    assert.deepEqual(rels(root, ['public/lumen/logo.png', 'agent/skills/avoid-ai-writing/assets/logo-dark.svg']), ['public/favicon.svg'], "the agent's foreign picks are refused too");
   });
 
-  it("another brand's logo and an icon set's glyph are not the project's (Exo)", () => {
+  it("another brand's logo and an icon set's glyph are not the project's (Orbit)", () => {
     const root = repo({ 'assets/icons/data/icon.svg': SVG, 'assets/icons/data/microsoft-logo.svg': SVG, 'assets/google-logo.png': png(64, 64) });
     assert.deepEqual(rels(root), []);
   });
 
   it("a logo named after the project is kept, by folder, package, Xcode app or Workspace name", () => {
     const root = repo({
-      'apps/web/public/brand-kit/capacitr-logo-tile.svg': SVG,
+      'apps/web/public/brand-kit/lumen-logo-tile.svg': SVG,
       'package.json': JSON.stringify({ name: '@acme/rocket-app' }),
       'static/rocket-logo.svg': SVG,
       'apps/mobile/ios/YOLO/yolo-logo.png': png(64, 64),
       'media/totalis-logo.svg': SVG,
     });
-    const found = rels(root, [], ['Capacitr', 'totalis-client']);
-    assert.ok(found.includes('apps/web/public/brand-kit/capacitr-logo-tile.svg'));
+    const found = rels(root, [], ['Lumen', 'totalis-client']);
+    assert.ok(found.includes('apps/web/public/brand-kit/lumen-logo-tile.svg'));
     assert.ok(found.includes('static/rocket-logo.svg'));
     assert.ok(found.includes('apps/mobile/ios/YOLO/yolo-logo.png'));
     assert.ok(found.includes('media/totalis-logo.svg'));
   });
 
-  it('an Icon Composer .icon bundle gives its layer as the app icon, after a full app icon (Exo)', () => {
+  it('an Icon Composer .icon bundle gives its layer as the app icon, after a full app icon (Orbit)', () => {
     const icon = { groups: [{ layers: [{ 'image-name': 'Path.svg', name: 'Path' }] }] };
     const root = repo({ 'assets/AppIcon.icon/icon.json': JSON.stringify(icon), 'assets/AppIcon.icon/Assets/Path.svg': SVG, 'public/favicon.svg': SVG });
     const ranked = discoverLogos(root);
@@ -243,7 +243,7 @@ describe('logo ground', () => {
     assert.equal(img.data[(16 * 32 + 16) * 4 + 3], 255);
     assert.equal(img.data[3], 0);
   });
-  it('a white glyph on transparent needs a dark ground (Exo), a black one a light ground', () => {
+  it('a white glyph on transparent needs a dark ground (Orbit), a black one a light ground', () => {
     assert.equal(logoGround(glyph([255, 255, 255])), 'dark');
     assert.equal(logoGround(glyph([10, 10, 10])), 'light');
   });

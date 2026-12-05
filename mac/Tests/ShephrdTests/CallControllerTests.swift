@@ -88,7 +88,7 @@ final class CallControllerTests: XCTestCase {
 
     /// The scripted demo call (fast) reaches the tool, whose action lands on the rail; End ends it.
     func testDemoCallLandsAnActionAndEnds() async throws {
-        let c = CallController(demoWorkspaceId: "wA", workspaceName: "capacitr-app", rail: CallController.demoRail, speed: 20)
+        let c = CallController(demoWorkspaceId: "wA", workspaceName: "lumen-app", rail: CallController.demoRail, speed: 20)
         XCTAssertTrue(c.isDemo)
         c.start()
         XCTAssertEqual(c.stage, .live)
@@ -107,7 +107,7 @@ final class CallControllerTests: XCTestCase {
     }
 
     func testStartErrorScreen() {
-        let c = CallController(demoWorkspaceId: "wA", workspaceName: "capacitr-app", rail: CallRail())
+        let c = CallController(demoWorkspaceId: "wA", workspaceName: "lumen-app", rail: CallRail())
         c.showStartError(CallController.noKeyMessage)
         XCTAssertEqual(c.stage, .couldNotStart(CallController.noKeyMessage))
         XCTAssertFalse(c.isLive)

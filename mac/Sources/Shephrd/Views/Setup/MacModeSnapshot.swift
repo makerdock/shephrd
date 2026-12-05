@@ -10,13 +10,13 @@ enum MacModeSnapshot {
         let out = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let fp = "3f9a0c4e8b1d2a7f6e5c4b3a29180f7e6d5c4b3a2918f0e7d6c5b4a392817f6e"
-        let link = "shephrd://pair?url=https%3A%2F%2Fubuntu-8gb-hel1-1.tail1234.ts.net%3A4859&code=K7QM2XR9TB&fp=\(fp)&name=ubuntu-8gb-hel1-1"
+        let link = "shephrd://pair?url=https%3A%2F%2Fexample-host.tail1234.ts.net%3A4859&code=K7QM2XR9TB&fp=\(fp)&name=example-host"
         var ok = true
 
         let (fresh, _) = registry(mode: nil)
         ok = draw(MacModeView(), fresh, out.appendingPathComponent("1-onboarding.png")) && ok
         ok = draw(MacModeView(choice: .connect, link: link), fresh, out.appendingPathComponent("2-connect-link.png")) && ok
-        ok = draw(MacModeView(choice: .connect, byHand: true, address: "https://ubuntu-8gb-hel1-1.tail1234.ts.net:4859", code: "K7QM2-XR9TB"), fresh,
+        ok = draw(MacModeView(choice: .connect, byHand: true, address: "https://example-host.tail1234.ts.net:4859", code: "K7QM2-XR9TB"), fresh,
                   out.appendingPathComponent("3-connect-by-hand.png")) && ok
         ok = draw(MacModeView(choice: .connect, link: link,
                               error: ServerPairing.Failure.certificateMismatch.errorDescription), fresh,
@@ -43,7 +43,7 @@ enum MacModeSnapshot {
         let defaults = UserDefaults(suiteName: suite)!
         let connections = ConnectionStore(defaults: defaults, vault: MemoryVault(), launchAgentInstalled: { false })
         if let mode {
-            let box = ServerConnection(id: "render-box", name: "ubuntu-8gb-hel1-1", baseURL: URL(string: "https://ubuntu-8gb-hel1-1.tail1234.ts.net:4859/api")!,
+            let box = ServerConnection(id: "render-box", name: "example-host", baseURL: URL(string: "https://example-host.tail1234.ts.net:4859/api")!,
                                        fingerprint: "ab", deviceId: "render", expiresAt: nil)
             _ = connections.add(box, token: "render")
             connections.setMode(mode)

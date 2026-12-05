@@ -418,7 +418,7 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     var runnerDefault: String?
 
     var displayName: String { profile?.name ?? name }
-    /// The repo's folder name ("capacitr-app"), else the herdr label: what the monogram is made from.
+    /// The repo's folder name ("lumen-app"), else the herdr label: what the monogram is made from.
     var repoName: String { root.map { URL(fileURLWithPath: $0).lastPathComponent }.flatMap { $0.isEmpty ? nil : $0 } ?? name }
     /// The tile drawn until (or instead of) a logo.
     var monogram: Monogram { Monogram(name: repoName) }

@@ -356,19 +356,19 @@
       ]
     }
   },
-  "ws-capacitr": {
+  "ws-lumen": {
     "agent": {
-      "workspaceId": "ws-capacitr",
-      "sessionId": "wa-ws-capacitr",
+      "workspaceId": "ws-lumen",
+      "sessionId": "wa-ws-lumen",
       "status": "idle",
       "queued": 0,
       "error": null,
       "lastActivityAt": 1794999460000
     },
-    "paneId": "agent:ws-capacitr",
+    "paneId": "agent:ws-lumen",
     "content": {
       "mode": "transcript",
-      "sessionId": "wa-ws-capacitr",
+      "sessionId": "wa-ws-lumen",
       "messages": [
         {
           "id": "c1",
@@ -385,19 +385,19 @@
       ]
     }
   },
-  "ws-sidequest": {
+  "ws-sidetrack": {
     "agent": {
-      "workspaceId": "ws-sidequest",
-      "sessionId": "wa-ws-sidequest",
+      "workspaceId": "ws-sidetrack",
+      "sessionId": "wa-ws-sidetrack",
       "status": "working",
       "queued": 0,
       "error": null,
       "lastActivityAt": 1794999940000
     },
-    "paneId": "agent:ws-sidequest",
+    "paneId": "agent:ws-sidetrack",
     "content": {
       "mode": "transcript",
-      "sessionId": "wa-ws-sidequest",
+      "sessionId": "wa-ws-sidetrack",
       "messages": [
         {
           "id": "q1",
@@ -420,19 +420,19 @@
       ]
     }
   },
-  "ws-moneta": {
+  "ws-ledgerly": {
     "agent": {
-      "workspaceId": "ws-moneta",
-      "sessionId": "wa-ws-moneta",
+      "workspaceId": "ws-ledgerly",
+      "sessionId": "wa-ws-ledgerly",
       "status": "idle",
       "queued": 0,
       "error": null,
       "lastActivityAt": 1794999760000
     },
-    "paneId": "agent:ws-moneta",
+    "paneId": "agent:ws-ledgerly",
     "content": {
       "mode": "transcript",
-      "sessionId": "wa-ws-moneta",
+      "sessionId": "wa-ws-ledgerly",
       "messages": [
         {
           "id": "n1",

@@ -6,12 +6,12 @@ import { Chevron, Composer, Mark, Pill, ProjectBar, ProjectHeader, ProjectIcon, 
 // Session names are plausible Shephrd content, not live data.
 
 export const PROJECTS: Project[] = [
-  { name: 'Capacitr', needs: true },
+  { name: 'Lumen', needs: true },
   { name: 'Shephrd' },
-  { name: 'Sidequest' },
-  { name: 'Exo' },
-  { name: 'YOLO', needs: true },
-  { name: 'Kiln' },
+  { name: 'Sidetrack' },
+  { name: 'Orbit' },
+  { name: 'Zephyr', needs: true },
+  { name: 'Ember' },
 ]
 
 /* ------------------------------------------------------------------ chat */
@@ -354,8 +354,8 @@ export function PairScreen() {
 /* ------------------------------------------------------------- add sheet */
 
 const KNOWN = [
-  { name: 'moneta', path: '~/Documents/code/moneta' },
-  { name: 'capacitr-web', path: '~/code/capacitr-web' },
+  { name: 'ledgerly', path: '~/Documents/code/ledgerly' },
+  { name: 'lumen-web', path: '~/code/lumen-web' },
 ]
 
 export function AddSheetScreen() {
@@ -396,7 +396,7 @@ export function AddSheetScreen() {
             <div className="sm-path">
               <Folder size={17} strokeWidth={2.25} />
               <span className="sm-mono sm-path__text">
-                ~/code/kiln<span className="sm-caret" />
+                ~/code/ember<span className="sm-caret" />
               </span>
             </div>
           </div>

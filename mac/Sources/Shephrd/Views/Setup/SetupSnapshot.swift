@@ -65,7 +65,7 @@ enum SetupSnapshot {
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         let connections = ConnectionStore(defaults: defaults, vault: MemoryVault())
-        let remote = ServerConnection(id: "fixture-remote", name: "ubuntu-8gb-hel1-1", baseURL: URL(string: "https://100.64.0.9:4849")!, fingerprint: nil)
+        let remote = ServerConnection(id: "fixture-remote", name: "example-host", baseURL: URL(string: "https://100.64.0.9:4849")!, fingerprint: nil)
         _ = connections.add(remote, token: "fixture")
         let store = AppStore(demo: false, connections: connections, prefs: defaults, serverId: remote.id)
         store.connection = .online

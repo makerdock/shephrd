@@ -79,7 +79,7 @@ struct CallWorkspaceButton: View {
 
 // MARK: - Siri and Shortcuts
 
-/// A Workspace on the connected Mac, for Siri ("Call Shephrd about capacitr-app") and the Shortcuts app.
+/// A Workspace on the connected Mac, for Siri ("Call Shephrd about lumen-app") and the Shortcuts app.
 struct WorkspaceEntity: AppEntity {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Workspace"
     static let defaultQuery = WorkspaceQuery()

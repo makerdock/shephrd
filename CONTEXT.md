@@ -134,7 +134,7 @@ A Slack-style window onto the coding agents running in herdr. Each herdr workspa
 ### Places
 
 **Workspace**:
-A herdr workspace in a primary checkout (such as `wH` "capacitr-app"), shown as one Slack workspace in the rail.
+A herdr workspace in a primary checkout (such as `wH` "lumen-app"), shown as one Slack workspace in the rail.
 _Avoid_: Namespace, repo, project
 
 **Worktree workspace**:

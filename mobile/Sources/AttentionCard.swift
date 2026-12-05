@@ -186,7 +186,7 @@ struct AttentionCard: View {
         .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 8)
     }
 
-    /// The kind in its colour ("Review", "Kiln asks", "Answer"), then the Session.
+    /// The kind in its colour ("Review", "Ember asks", "Answer"), then the Session.
     private func kindLine(session: String?) -> some View {
         HStack(spacing: 6) {
             // A terminal prompt: "Stuck on a prompt" (who is asking is the card's first line); an idea card: its item.

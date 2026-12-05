@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 
 export type Project = { id: string; name: string; mono: string; hue: string }
 export const P: Record<string, Project> = {
-  ca: { id: 'ca', name: 'capacitr-app', mono: 'CA', hue: '#9b4fb0' },
+  ca: { id: 'ca', name: 'lumen-app', mono: 'CA', hue: '#9b4fb0' },
   sh: { id: 'sh', name: 'shephrd', mono: 'SH', hue: '#2f7d5b' },
   lv: { id: 'lv', name: 'levanto', mono: 'LV', hue: '#b8642a' },
   wf: { id: 'wf', name: 'wallet-fe', mono: 'WF', hue: '#3a63b8' },
