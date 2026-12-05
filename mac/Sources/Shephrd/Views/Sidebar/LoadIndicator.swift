@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The sidebar footer's load lines (`FleetSummary`): "Mac overloaded" coloured by the load guard's level, over
-/// "CPU 4.0× · Thermal OK · Disk 2.3 GB". Opens `LoadDetailsView` (what's heavy, what's queued,
+/// "CPU 4.0× · Thermal OK · Disk 2.3 GB". On a remote server's window it names that server ("box-prod overloaded",
+/// "box-prod's load"): the reading is the server's machine, not this Mac. Opens `LoadDetailsView` (what's heavy, what's queued,
 /// the warnings, Pause all / Resume all). Hidden until the server sends a reading (an older server has none).
 struct LoadIndicator: View {
     @Environment(AppStore.self) private var store
@@ -9,6 +10,7 @@ struct LoadIndicator: View {
 
     var body: some View {
         if let load = store.systemLoad {
+            let machine = LoadStyle.machine(remote: store.isRemote, name: store.serverName)
             Button { showDetails.toggle() } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: LoadStyle.symbol(load))
@@ -16,7 +18,7 @@ struct LoadIndicator: View {
                         .foregroundStyle(LoadStyle.color(load))
                         .frame(width: 11)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(LoadStyle.short(load))
+                        Text(LoadStyle.short(load, machine: machine))
                             .font(Theme.font(12.5))
                             .foregroundStyle(load.level == .ok && !load.manualPause ? Theme.text : LoadStyle.color(load))
                         // Symbols for thermal and disk keep it on one line at sidebar width; VoiceOver reads `stats`.
@@ -36,8 +38,8 @@ struct LoadIndicator: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(load.reasons.isEmpty ? "This Mac's load" : load.reasons.joined(separator: ", "))
-            .accessibilityLabel("\(LoadStyle.title(load)). \(LoadStyle.stats(load))")
+            .help(load.reasons.isEmpty ? LoadStyle.whose(remote: store.isRemote, name: store.serverName) : load.reasons.joined(separator: ", "))
+            .accessibilityLabel("\(LoadStyle.title(load, machine: machine)). \(LoadStyle.stats(load))")
             .popover(isPresented: $showDetails, arrowEdge: .trailing) {
                 LoadDetailsView(load: load)
             }

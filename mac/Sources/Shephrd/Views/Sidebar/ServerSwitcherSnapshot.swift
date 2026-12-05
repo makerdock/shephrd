@@ -24,6 +24,15 @@ import SwiftUI
 /// - `mac-phone-access.png`: Settings → Phone on the remote with an open phone code (its QR code holds the
 ///   `shephrd-mobile://pair` link naming the remote's listener).
 /// - `mac-add-workspace.png`: "Reopen or add a Workspace" on the remote (path field, its known list).
+///
+/// Fixtures only (re-pair and expiry, M1), after the four above:
+/// - `mac-switcher-expiry.png`: the switcher and its menu when the remote's pairing runs out in 2 days (the warning
+///   under its name, "Re-pair shephrd-standin…" in the menu), and the label once it has expired.
+/// - `mac-offline-repair.png`: the offline banner after the remote refused the token (401), with "Re-pair…".
+/// - `mac-repair-sheet.png`: the re-pair sheet bound to the remote (names it and its current address), a new link pasted.
+/// - `mac-repair-other.png`: the same sheet after the code turned out to be for another server: the warning and
+///   "Add as Another Server".
+/// - `mac-load-remote.png`: the sidebar's load footer on the remote's window: "shephrd-standin overloaded".
 @MainActor
 enum ServerSwitcherSnapshot {
     static let suite = "dev.shephrd.render-server-switcher"
@@ -165,7 +174,59 @@ enum ServerSwitcherSnapshot {
         """
         guard let l = try? JSONDecoder().decode(LanStatus.self, from: Data(lan.utf8)),
               let k = try? JSONDecoder().decode(KnownWorkspaces.self, from: Data(known.utf8)) else { log("fixtures don't decode"); return false }
-        return render(store: store, lan: l, known: k, out: out)
+        guard render(store: store, lan: l, known: k, out: out) else { return false }
+        return renderRepair(store: store, remote: remote, out: out)
+    }
+
+    /// The re-pair and expiry fixtures (M1): see the list at the top.
+    private static func renderRepair(store fixtureStore: AppStore, remote: ServerConnection, out: URL) -> Bool {
+        let now = Date()
+        // A store on the remote, as a window on it has (`serverId` is fixed per store; `activate` doesn't move it).
+        // Nothing connects: only `start()`/`switchServer` would.
+        guard let prefs = UserDefaults(suiteName: suite) else { return false }
+        let store = AppStore(demo: false, connections: fixtureStore.connections, prefs: prefs, serverId: remote.id)
+        // Runs out in 2 days: the same connection, re-added with that expiry.
+        var soon = remote
+        soon.expiresAt = (now.timeIntervalSince1970 + 2 * 86_400 + 600) * 1000
+        guard store.connections.add(soon, token: "fixture") else { return false }
+        var expired = soon
+        expired.expiresAt = (now.timeIntervalSince1970 - 3_600) * 1000
+        let expiry = VStack(alignment: .leading, spacing: 10) {
+            ServerSwitcherLabel(active: store.server, now: now).padding(.horizontal, 10).frame(width: Theme.sidebarWidth)
+            SwitcherMenuRows().padding(.leading, 14)
+            Text("Once it has run out:").font(Theme.font(11)).foregroundStyle(Theme.textFaint).padding(.leading, 14).padding(.top, 6)
+            ServerSwitcherLabel(active: expired, now: now).padding(.horizontal, 10).frame(width: Theme.sidebarWidth)
+        }
+        .padding(.vertical, 10).padding(.trailing, 14)
+        .background(Theme.canvas)
+        var ok = write(expiry, width: nil, store: store, to: out.appendingPathComponent("mac-switcher-expiry.png"))
+
+        // The server answered 401: `AppStore.serverUnauthorized` marks it and goes offline (no stream to stop here).
+        store.connections.setNeedsRepair(remote.id)
+        store.connection = .offline(reason: "\(remote.name) refused this Mac's token (expired or revoked). Pair it again.")
+        let banner = VStack(spacing: 0) {
+            OfflineBanner(reason: "\(remote.name) refused this Mac's token (expired or revoked). Pair it again.")
+            Color.clear.frame(height: 12)
+        }
+        .background(Theme.surface)
+        ok = writeHosted(banner, width: 960, store: store, to: out.appendingPathComponent("mac-offline-repair.png")) && ok
+
+        let link = "shephrd://pair?url=https://shephrd-standin.tailnet.ts.net:4849&code=9QW4ERT7YU&fp=\(String(repeating: "cd", count: 32))&name=shephrd-standin"
+        let sheetBackground = Color(nsColor: .windowBackgroundColor)
+        ok = writeHosted(PairServerSheet(replacing: store.server, text: link).background(sheetBackground), width: 480, store: store,
+                         to: out.appendingPathComponent("mac-repair-sheet.png")) && ok
+        let otherLink = "shephrd://pair?url=https://100.101.102.200:4849&code=2HJK8MNP3Q&fp=\(String(repeating: "ef", count: 32))&name=spare-box"
+        let warning = RepairMatch.different(name: "spare-box").warning(replacing: store.server.name)
+        ok = writeHosted(PairServerSheet(replacing: store.server, text: otherLink, otherWarning: warning).background(sheetBackground), width: 480, store: store,
+                         to: out.appendingPathComponent("mac-repair-other.png")) && ok
+
+        store.connections.setNeedsRepair(remote.id, false)
+        store.connection = .online
+        store.systemLoad = LoadSnapshot.fixture("overloaded", perCore: 3.4, thermal: "fair", freeGB: 41.0)
+        let load = LoadIndicator().padding(.horizontal, 14).padding(.vertical, 10)
+            .frame(width: Theme.sidebarWidth, alignment: .leading).background(Theme.canvas)
+        ok = write(load, width: Theme.sidebarWidth, store: store, to: out.appendingPathComponent("mac-load-remote.png")) && ok
+        return ok
     }
 
     // MARK: - Rendering
@@ -271,7 +332,7 @@ private struct SwitcherMenuRows: View {
                         highlighted: c.id == active.id)
             }
             Rectangle().fill(Theme.line).frame(height: 1).padding(.vertical, 4).padding(.horizontal, 6)
-            if active.needsRepair { MenuRow(title: "Pair \(active.name) Again…") }
+            if ServerSwitcher.offersRepair(active) { MenuRow(title: "Re-pair \(active.name)…") }
             MenuRow(title: "Pair a Server…")
             if !store.connections.remotes.isEmpty { MenuRow(title: "Remove", submenu: true) }
         }

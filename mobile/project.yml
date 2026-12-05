@@ -101,6 +101,10 @@ targets:
       # target as ManualPairEntryTests).
       - path: ../mac/Sources/Shephrd/Models/ManualPairEntry.swift
         group: Shared
+      # Expiry warnings, the re-pair server-id check and connection problems (expired / revoked / certificate changed /
+      # unreachable) (Foundation only; tested in the Mac's test target as PairHealthTests).
+      - path: ../mac/Sources/Shephrd/Models/PairHealth.swift
+        group: Shared
       # The wordy Needs-you fixture cards, for `-cardFixtures` screenshots (Foundation only; the Mac renders them too).
       - path: ../mac/Sources/Shephrd/Models/CardFixtures.swift
         group: Shared

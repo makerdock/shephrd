@@ -48,6 +48,26 @@ struct ServerConnection: Codable, Hashable, Identifiable, Sendable {
         guard let expiresAt else { return false }
         return expiresAt <= now.timeIntervalSince1970 * 1000
     }
+
+    /// The switcher's expiry warning: within `PairExpiry.warnDays`, or past it. Nil for This Mac.
+    func expiry(now: Date = Date()) -> PairExpiry? { isRemote ? PairExpiry.of(expiresAt, now: now) : nil }
+
+    /// Ask to pair again: the server refused the token, or it has run out.
+    var wantsRepair: Bool { needsRepair || (isRemote && isExpired()) }
+
+    /// This connection re-paired from `fresh` (the same server's new pairing): the id and name stay, so the windows and
+    /// Workspaces keyed on it are untouched; where it is (URL), the pinned certificate, the device, the expiry and the
+    /// server's identity come from the new pairing.
+    func repaired(from fresh: ServerConnection) -> ServerConnection {
+        var c = self
+        c.baseURL = fresh.baseURL
+        c.fingerprint = fresh.fingerprint
+        c.deviceId = fresh.deviceId
+        c.expiresAt = fresh.expiresAt
+        c.server = fresh.server ?? server
+        c.needsRepair = false
+        return c
+    }
 }
 
 // MARK: - Tokens
@@ -297,6 +317,22 @@ final class ConnectionStore {
         return true
     }
 
+    /// Re-pairs the paired server `id` in place (`ServerConnection.repaired(from:)`) and swaps its token. The caller
+    /// has checked `fresh` is the same server (`RepairMatch`). False when `id` isn't paired or the token couldn't be
+    /// stored: nothing changes then.
+    @discardableResult
+    func repair(_ id: String, with fresh: ServerConnection, token: String) -> Bool {
+        guard let i = remotes.firstIndex(where: { $0.id == id }), vault.setToken(token, for: id) else { return false }
+        remotes[i] = remotes[i].repaired(from: fresh)
+        save()
+        return true
+    }
+
+    /// Removing `id` leaves client mode with no server: the window goes back to onboarding. The remove confirmation says so.
+    func removingLeavesNoServer(_ id: String) -> Bool {
+        mode == .client && remotes.count == 1 && remotes.first?.id == id
+    }
+
     /// Forgets a paired server and its token. This Mac can't be removed; removing the active one activates the fallback.
     func remove(_ id: String) {
         guard id != ServerConnection.localId else { return }
@@ -344,4 +380,45 @@ extension AppStore {
     var isRemote: Bool { server.isRemote }
     /// This store's server name, for "on <name>" in remote-only copy and the window title.
     var serverName: String { server.name }
+
+    /// What re-pairing a server came to (`repair(_:replacing:)`).
+    enum RepairOutcome {
+        case done
+        case failed(String)
+        /// The code was for another server: nothing was replaced. `adopt` adds it as a server of its own instead.
+        case otherServer(ServerConnection, token: String, warning: String)
+    }
+
+    /// Re-pairs the paired server `id` with a new code: redeems `link`, and when the pairing answers for the same server
+    /// (`RepairMatch`) swaps the URL, certificate, token and expiry into the existing connection (its id, name and the
+    /// windows on it stay), then reconnects. A code for another server replaces nothing (`.otherServer`).
+    func repair(_ link: ServerPairLink, replacing id: String) async -> RepairOutcome {
+        if demo { return .failed("Pairing isn't available in demo mode") }
+        guard let target = connections.connection(id), target.isRemote else { return .failed("That server isn't paired with this Mac.") }
+        do {
+            let (fresh, token) = try await ServerPairing.redeem(link)
+            let match = RepairMatch.check(expectedId: target.id, pairedId: fresh.id, pairedName: fresh.name)
+            if let warning = match.warning(replacing: target.name) { return .otherServer(fresh, token: token, warning: warning) }
+            guard connections.repair(id, with: fresh, token: token) else { return .failed("Couldn't save the token in the Keychain") }
+            // One store per server: this one is the server's, so every window on it picks up the new token.
+            if serverId == id { switchServer(to: id, force: true) } else { registry?.store(for: id).switchServer(to: id, force: true) }
+            toast = "Re-paired \(target.name)"
+            return .done
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    /// Keeps a pairing a re-pair turned out to be for another server, as a server of its own, and moves this window
+    /// there (as `pair` does). Returns the error to show, nil on success.
+    func adopt(_ c: ServerConnection, token: String) -> String? {
+        guard connections.add(c, token: token) else { return "Couldn't save the token in the Keychain" }
+        if let registry {
+            registry.paired(c.id, from: self)
+        } else {
+            switchServer(to: c.id, force: true)
+            toast = "Connected to \(c.name)"
+        }
+        return nil
+    }
 }
