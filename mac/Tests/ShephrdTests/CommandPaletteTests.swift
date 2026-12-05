@@ -142,7 +142,7 @@ final class CommandPaletteTests: XCTestCase {
         let cached = Flag(), live = Flag()
         withObservationTracking {
             _ = cache.rows(for: "", in: store)
-            _ = cache.rows(for: "cap", in: store)
+            _ = cache.rows(for: "lum", in: store)
         } onChange: { cached.set() }
         // The control: ranking straight from the store (what the palette's body did before) is invalidated.
         withObservationTracking { _ = store.paletteWorkspaces(query: "") } onChange: { live.set() }
@@ -156,9 +156,9 @@ final class CommandPaletteTests: XCTestCase {
     func testRowsAreMemoizedPerQuery() {
         let store = demoStore()
         let cache = PaletteRowsCache()
-        let a = cache.rows(for: "cap", in: store).ids
+        let a = cache.rows(for: "lum", in: store).ids
         store.state?.workspaces.removeAll()
-        XCTAssertEqual(cache.rows(for: "cap", in: store).ids, a, "the same query returns the cached rows")
+        XCTAssertEqual(cache.rows(for: "lum", in: store).ids, a, "the same query returns the cached rows")
         XCTAssertFalse(cache.rows(for: "", in: store).isEmpty, "a new query ranks the opening's snapshot, not the live store")
     }
 
