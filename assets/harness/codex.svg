@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Codex">
+  <title>Codex</title>
+  <rect x="0.3" y="0.3" width="15.4" height="15.4" rx="4.18" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.38" stroke-width="0.6"/>
+  <path d="M11.064 5.429 L10.571 4.936 L10 4.536 L9.368 4.241 L8.695 4.061 L8 4 L7.305 4.061 L6.632 4.241 L6 4.536 L5.429 4.936 L4.936 5.429 L4.536 6 L4.241 6.632 L4.061 7.305 L4 8 L4.061 8.695 L4.241 9.368 L4.536 10 L4.936 10.571 L5.429 11.064 L6 11.464 L6.632 11.759 L7.305 11.939 L8 12 L8.695 11.939 L9.368 11.759 L10 11.464 L10.571 11.064 L11.064 10.571" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

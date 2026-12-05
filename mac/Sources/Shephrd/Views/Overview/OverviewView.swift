@@ -239,6 +239,8 @@ struct OverviewProjectHeader: View {
             HStack(spacing: 8) {
                 WorkspaceLogoView(workspace: workspace, size: 18)
                 Text(workspace.displayName).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                // The harness its Workspace agent runs on (the heading opens that agent).
+                if let harness = store.agentState(workspace.id).harness { HarnessMark(harness: harness, size: 13) }
                 Text(detail).font(Theme.font(12)).foregroundStyle(Theme.textFaint).lineLimit(1)
                 Spacer(minLength: 0)
             }

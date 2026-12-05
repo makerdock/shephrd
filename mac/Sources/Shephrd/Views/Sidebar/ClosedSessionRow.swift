@@ -14,6 +14,13 @@ struct ClosedSessionRow: View {
         }
     }
 
+    private var harness: String {
+        switch entry {
+        case .live(let o): return o.harnessId
+        case .closed(let c): return Harness.id(nil, kind: c.agentKind)
+        }
+    }
+
     private var selected: Bool {
         guard let ws = store.selectedWorkspace, !store.showOverview, store.selectedIdeaId == nil else { return false }
         switch entry {
@@ -30,7 +37,10 @@ struct ClosedSessionRow: View {
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon).frame(width: 14)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(title).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                        HStack(spacing: 5) {
+                            Text(title).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                            HarnessMark(harness: harness, size: 12)
+                        }
                         stamp
                     }
                     Spacer(minLength: 4)

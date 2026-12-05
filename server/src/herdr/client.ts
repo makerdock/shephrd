@@ -2,7 +2,7 @@ import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import { config } from '../config.ts';
 import type { HerdrSnapshot, RawHerdrSnapshot } from './types.ts';
-import { normalizeSnapshot } from './model.ts';
+import { HARNESS_TOKEN, normalizeSnapshot } from './model.ts';
 
 /**
  * Minimal client for herdr's socket API.
@@ -215,6 +215,9 @@ export async function closePane(paneId: string): Promise<void> {
  * with `agent_not_ready`. `agent.wait` alone doesn't do: the bare shell already counts as idle.
  */
 export async function startAgent(paneId: string, kind: string, name: string, timeoutMs = 60_000, args: string[] = []): Promise<void> {
+  // Record the harness first, so the apps show its mark (and reports name it) during the seconds before herdr detects
+  // the agent, and after a restart in the same pane (`harnessOf` in model.ts). Best effort: a launch never fails on it.
+  await stampPane(paneId, { [HARNESS_TOKEN]: kind }).catch(() => {});
   try {
     await request('agent.start', { pane_id: paneId, kind, name, timeout_ms: timeoutMs, ...(args.length ? { args } : {}) }, timeoutMs + 5_000);
   } catch (err) {

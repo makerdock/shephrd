@@ -6,6 +6,7 @@ import { redact } from '../redact.ts';
 import { asksUser, stillRunning } from './phase.ts';
 import { prInScope, refWorkspace, workspaceRepos } from './scope.ts';
 import { outcomeOf } from './outcomes.ts';
+import { harnessLabel } from '../herdr/model.ts';
 
 /**
  * The Workspace agent listens to every session in its Workspace — Sessions it spawned, every other Project tab, and their
@@ -86,7 +87,7 @@ export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
 
   fleet.on('worker-status', (e: { orchestrator: Orchestrator; worker: SpawnedAgent; from: AgentStatus | null; to: AgentStatus }) => {
     const o = e.orchestrator;
-    const w = `${e.worker.role} worker ${e.worker.paneId} (${e.worker.kind}${e.worker.topic ? `: ${e.worker.topic.slice(0, 60)}` : ''}) of ${label(o)}`;
+    const w = `${e.worker.role} worker ${e.worker.paneId} (${harnessLabel(e.worker.harness)}${e.worker.topic ? `: ${e.worker.topic.slice(0, 60)}` : ''}) of ${label(o)}`;
     if (e.from === null) note(o.workspaceId, e.worker.paneId, `A ${w} started.`);
     else if (e.to === 'blocked') note(o.workspaceId, e.worker.paneId, `The ${w} is blocked.`);
     else if (e.from === 'working' && (e.to === 'idle' || e.to === 'done')) note(o.workspaceId, e.worker.paneId, `The ${w} ended a turn.`);
@@ -100,7 +101,7 @@ export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
   fleet.on('orchestrator-added', (e: { orchestrator: Orchestrator }) => {
     const o = e.orchestrator;
     if (o.level !== 'project') return;
-    note(o.workspaceId, o.id, `New ${o.session ? 'Session' : 'tab'} opened: ${label(o)} [${o.id}], ${o.agents[0]?.kind ?? 'agent'}.`);
+    note(o.workspaceId, o.id, `New ${o.session ? 'Session' : 'tab'} opened: ${label(o)} [${o.id}], ${harnessLabel(o.harness)}.`);
   });
 
   fleet.on('orchestrator-removed', (e: { id: string; name: string; workspaceId: string }) => {

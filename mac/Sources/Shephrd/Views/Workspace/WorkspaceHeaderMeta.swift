@@ -15,6 +15,9 @@ struct WorkspaceHeaderMeta: View {
         let needs = store.attentionCount(workspace.id)
         FlowRow(spacing: 12, lineSpacing: 6) {
             Pill(text: "Workspace agent", fill: Theme.ink3, color: Theme.textStrong, size: 11.5).fixedSize().frame(minHeight: 24)
+            if let harness = store.agentState(workspace.id).harness {
+                HarnessChip(harness: harness, size: 14, font: Theme.font(13.5)).frame(minHeight: 24)
+            }
             // The Workspace agent's MCP servers and skills (`AgentToolsChip.swift`).
             AgentToolsChip(paneId: AgentToolsChip.workspaceAgentPane(workspace.id)).frame(minHeight: 24)
             if inVoice { Text("In a voice call").frame(minHeight: 24) }

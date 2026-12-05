@@ -337,7 +337,13 @@ struct ProjectPage: View {
             // One centred block: the project's name over "● Live · Agent working" (amber only when it waits on you).
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
-                    Text(store.workspace(workspaceId)?.displayName ?? "").font(.headline).foregroundStyle(Theme.text).lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(store.workspace(workspaceId)?.displayName ?? "").font(.headline).foregroundStyle(Theme.text).lineLimit(1)
+                        // The harness the Workspace agent runs on.
+                        if let harness = (store.agents[workspaceId] ?? store.workspace(workspaceId)?.workspaceAgent)?.harness {
+                            HarnessMark(harness: harness, size: 13)
+                        }
+                    }
                     HStack(spacing: 4) {
                         LiveBadge(live: store.live)
                         Text("·").foregroundStyle(Theme.text3)

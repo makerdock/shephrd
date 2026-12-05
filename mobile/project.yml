@@ -36,6 +36,9 @@ targets:
         group: Shared
       - path: ../mac/Sources/Shephrd/Models/MediaDecode.swift
         group: Shared
+      # The harness mark beside a Session's / Worker's / the Workspace agent's name (pure SwiftUI; `Harness` is in Wire.swift).
+      - path: ../mac/Sources/Shephrd/Views/Components/HarnessMark.swift
+        group: Shared
       # A sent chat message until its echo comes back: matching, Retry's clientId (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/PendingSend.swift
         group: Shared

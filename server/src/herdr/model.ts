@@ -1,4 +1,4 @@
-import type { Agent, Orchestrator, SessionInfo, SpawnCount, SpawnTally, SpawnedAgent, SessionOutcome, UnattributedCount, WorkKind, Workspace } from '@shephrd/shared';
+import type { Agent, HarnessId, Orchestrator, SessionInfo, SpawnCount, SpawnTally, SpawnedAgent, SessionOutcome, UnattributedCount, WorkKind, Workspace } from '@shephrd/shared';
 import type { HerdrAgent, HerdrPane, HerdrSnapshot, HerdrTab, HerdrTokens, HerdrWorkspace, RawHerdrAgent, RawHerdrSnapshot } from './types.ts';
 
 /** `Agent.kind` for an agent herdr has not detected yet (its tab is still starting). */
@@ -45,6 +45,26 @@ export function agentKind(agent: RawHerdrAgent): string {
  */
 export function normalizeSnapshot(raw: RawHerdrSnapshot): HerdrSnapshot {
   return { ...raw, agents: (raw.agents ?? []).map((a) => ({ ...a, agent: agentKind(a) })) };
+}
+
+/**
+ * The harness an agent pane runs on (`Agent.harness`), most reliable first: herdr's detected kind (what is running in
+ * the pane now), the `shephrd_harness` stamp Shephrd writes when it starts the agent (`startAgent`) or reads off the
+ * pane's process (`herdr/harness-detect.ts`), then the agent session herdr recorded. `unknown` when none says: the
+ * apps draw a neutral glyph for it, never a guessed logo.
+ */
+export function harnessOf(agent: Pick<HerdrAgent, 'agent' | 'agent_session' | 'tokens'>, pane: Pick<HerdrPane, 'tokens'> | undefined): HarnessId {
+  const pick = (v: string | null | undefined) => {
+    const k = v?.trim().toLowerCase();
+    return k && k !== UNKNOWN_AGENT_KIND ? k : null;
+  };
+  return pick(agent.agent) ?? pick(agent.tokens?.[HARNESS_TOKEN]) ?? pick(pane?.tokens?.[HARNESS_TOKEN]) ?? pick(agent.agent_session?.agent) ?? UNKNOWN_AGENT_KIND;
+}
+
+/** A harness's name as people write it, for reports ("Claude Code", "Codex"); other herdr kinds as they are. */
+export function harnessLabel(h: HarnessId): string {
+  const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', devin: 'Devin', eve: 'eve', [UNKNOWN_AGENT_KIND]: 'harness not known yet' };
+  return names[h] ?? h;
 }
 
 /** Drop the spinner / status glyphs agents prepend to their terminal title (✳ ◐ ⠋ …). */
@@ -118,6 +138,7 @@ export function spawnCountsByTab(snap: HerdrSnapshot, spawnedOut?: Map<string, S
         paneId: agent.pane_id,
         workspaceId: agent.workspace_id,
         kind: agent.agent,
+        harness: harnessOf(agent, paneById.get(agent.pane_id)),
         role: stamp.role,
         status: agent.agent_status,
         topic: cleanTitle(agent.terminal_title_stripped),
@@ -231,6 +252,8 @@ function panePositions(snap: HerdrSnapshot): Map<string, { x: number; y: number 
  *
  * `lastActivity` lets the caller supply its own activity clock per pane.
  */
+/** The harness Shephrd started in a pane (`startAgent`), or read off its foreground process (`harness-detect.ts`). */
+export const HARNESS_TOKEN = 'shephrd_harness';
 /** Tokens Shephrd stamps on a spawned Session's first pane: its parent Workspace and the ledger request it serves. */
 export const PARENT_TOKEN = 'shephrd_parent';
 export const REQUEST_TOKEN = 'shephrd_request';
@@ -379,6 +402,7 @@ export function buildWorkspaces(
             tabId: a.tab_id,
             workspaceId: a.workspace_id,
             kind: a.agent,
+            harness: harnessOf(a, paneById.get(a.pane_id)),
             // Several agents in one tab need distinguishable names.
             name: herdrAgents.length > 1 && topic !== name ? `${name} / ${topic || a.agent}` : name,
             topic,
@@ -401,6 +425,7 @@ export function buildWorkspaces(
           workspaceId: ws.workspace_id,
           name,
           leadPaneId: lead.pane_id,
+          harness: agents[0]!.harness,
           agents,
           status: agents[0]!.status,
           lastActivityAt: Math.max(...agents.map((a) => a.lastActivityAt)),
@@ -427,7 +452,7 @@ export function buildWorkspaces(
         workspaceAgentId: wsAgentIdx >= 0 ? orchestrators[0]!.id : null,
         unattributed: unattributed.get(unattributedKey(ws)) ?? emptyUnattributedCount(),
         // Filled by Fleet from the server-run Workspace agent.
-        workspaceAgent: { workspaceId: ws.workspace_id, sessionId: null, status: 'off', approval: null, queued: 0, error: null, lastActivityAt: 0 },
+        workspaceAgent: { workspaceId: ws.workspace_id, harness: 'claude', sessionId: null, status: 'off', approval: null, queued: 0, error: null, lastActivityAt: 0 },
         closedSessions: [],
         // Filled by Fleet's `scheduled` hook (reminders and routines).
         scheduled: { reminders: [], routines: [] },

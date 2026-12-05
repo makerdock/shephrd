@@ -9,7 +9,8 @@ struct TabStripView: View {
         HStack(alignment: .bottom, spacing: 2) {
             if let ws = store.selectedWorkspace {
                 WorkspaceAgentTab(workspace: ws, selected: store.selectedTab == .workspaceAgent, count: store.attentionCount(ws.id),
-                                  working: store.agentState(ws.id).status == .working) { store.select(tab: .workspaceAgent) }
+                                  working: store.agentState(ws.id).status == .working,
+                                  harness: store.agentState(ws.id).harness) { store.select(tab: .workspaceAgent) }
                     .contextMenu { OpenInSideChatMenuItem(paneId: AppStore.agentPane(ws.id)) }
                 Rectangle().fill(Theme.line).frame(width: 1, height: 18).padding(.bottom, 9).padding(.horizontal, 4)
                 // Real Workspaces can have many tabs: they scroll rather than push the window wider.
@@ -78,6 +79,8 @@ struct WorkspaceAgentTab: View {
     /// Needs-you items: an orange dot and the number.
     var count: Int = 0
     var working = false
+    /// The harness it runs on (`WorkspaceAgentState.harness`): its mark beside the name. Nil (an older server): none.
+    var harness: String? = nil
     var action: () -> Void
 
     var body: some View {
@@ -91,6 +94,7 @@ struct WorkspaceAgentTab: View {
                     }
                     Text("Workspace agent").font(Theme.font(12, .medium))
                         .foregroundStyle(selected ? Theme.textStrong : Theme.text).lineLimit(1)
+                    if let harness { HarnessMark(harness: harness, size: 12) }
                     Spacer(minLength: 0)
                     if working { Spinner(size: 10) }
                     if count > 0 { AttentionBadge(count: count) }
@@ -99,7 +103,7 @@ struct WorkspaceAgentTab: View {
                 .frame(maxHeight: .infinity)
                 Color.clear.frame(height: 2)
             }
-            .frame(width: count > 0 || working ? 176 : 150, height: 36)
+            .frame(width: (count > 0 || working ? 176 : 150) + (harness == nil ? 0 : 20), height: 36)
             .background(TabShape().fill(selected ? Theme.surface : .clear))
             .contentShape(Rectangle())
         }
@@ -142,6 +146,7 @@ struct ProjectTab: View {
                         .foregroundStyle(selected ? Theme.textStrong : Theme.text)
                         .lineLimit(1).truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    HarnessMark(harness: orchestrator.harnessId, size: 12)
                     if let box = orchestrator.session?.cloud?.box {
                         // A tab that lost its connection to the box says so beside the ☁︎ (`CloudLink`), with the why on hover.
                         if let link = orchestrator.session?.cloud?.link {

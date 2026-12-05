@@ -25,6 +25,7 @@ import type {
 import { config } from './config.ts';
 import { HerdrWatcher, createWorkspace, getSnapshot } from './herdr/client.ts';
 import { UNKNOWN_AGENT_KIND, buildWorkspaces, ideasWorkspaceIds } from './herdr/model.ts';
+import { HarnessDetector } from './herdr/harness-detect.ts';
 import type { HerdrSnapshot } from './herdr/types.ts';
 import type { HerdrAutostart } from './herdr/autostart.ts';
 import { addPost } from './feed/store.ts';
@@ -93,6 +94,8 @@ export class Fleet extends EventEmitter implements CheckSource {
   private bootOrchestrators: Set<string> | null = null;
   private primed = new WeakSet<AnyTracker>();
   private watcher = new HerdrWatcher();
+  /** Names the harness of agent panes nobody stamped, from their foreground process (`herdr/harness-detect.ts`). */
+  private harnesses = new HarnessDetector();
   private refreshTimer: NodeJS.Timeout | null = null;
   /** Turns each change to `state` into a `state` or `state-patch` event, or nothing when nothing changed. */
   private statePublisher = new StatePublisher();
@@ -304,6 +307,10 @@ export class Fleet extends EventEmitter implements CheckSource {
     this.state.herdrVersion = snap.version;
     const first = this.snapshot === null;
     this.snapshot = snap;
+    // A pane it stamps shows its harness from the next snapshot on.
+    void this.harnesses.observe(snap).then((stamped) => {
+      if (stamped.length) this.scheduleRefresh(0);
+    });
 
     const now = Date.now();
     const built = buildWorkspaces(

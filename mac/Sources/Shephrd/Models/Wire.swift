@@ -115,6 +115,40 @@ extension KeyedDecodingContainer {
 
 // MARK: - Fleet (index.ts)
 
+/// A harness an agent runs on (`HarnessId` in index.ts), for the harness mark beside its name (`HarnessMark`). Ids stay
+/// open-ended strings on the wire: herdr adds kinds, and anything not listed here draws the neutral mark, never a wrong one.
+enum Harness: String, CaseIterable, Sendable {
+    case claude, codex, opencode, devin, eve
+
+    init?(id: String?) {
+        guard let id = id?.trimmingCharacters(in: .whitespaces).lowercased(), let h = Harness(rawValue: id) else { return nil }
+        self = h
+    }
+
+    var displayName: String {
+        switch self {
+        case .claude: return "Claude Code"
+        case .codex: return "Codex"
+        case .opencode: return "OpenCode"
+        case .devin: return "Devin"
+        case .eve: return "eve"
+        }
+    }
+
+    /// The name for a tooltip or accessibility label: a known harness's, another herdr kind as it is, or "Unknown harness".
+    static func label(_ id: String?) -> String {
+        if let h = Harness(id: id) { return h.displayName }
+        guard let id, !id.isEmpty, id != AgentKind.unknown else { return "Unknown harness" }
+        return id
+    }
+
+    /// The first id that says something: `harness`, else `kind`, else `unknown`.
+    static func id(_ harness: String?, kind: String?) -> String {
+        for v in [harness, kind] { if let v, !v.isEmpty, v != AgentKind.unknown { return v } }
+        return AgentKind.unknown
+    }
+}
+
 /// The harnesses a new tab or Session can start (`TabAgentKind` / `TAB_AGENT_KINDS` in index.ts). Shephrd reads a
 /// transcript for every one: Claude Code's JSONL, Codex's rollout, OpenCode's and Devin's databases.
 enum TabAgentKind: String, CaseIterable, Codable, Sendable {
@@ -155,6 +189,8 @@ struct Agent: Codable, Hashable, Identifiable, Sendable {
     var workspaceId: String?
     /// `unknown` while herdr has not detected the agent (see `AgentKind`).
     @AgentKind var kind: String
+    /// The harness it runs on (`Agent.harness` in index.ts), known from launch; absent on older servers (use `harnessId`).
+    var harness: String?
     var name: String
     var topic: String?
     var status: AgentStatus
@@ -164,16 +200,21 @@ struct Agent: Codable, Hashable, Identifiable, Sendable {
     var lastActivityAt: Double?
     var handle: String?
     var id: String { paneId }
+    /// `harness`, else herdr's kind (an older server).
+    var harnessId: String { Harness.id(harness, kind: kind) }
 }
 
 struct SpawnedAgent: Codable, Hashable, Identifiable, Sendable {
     var paneId: String
     var workspaceId: String?
     @AgentKind var kind: String
+    /// As `Agent.harness`.
+    var harness: String?
     var role: String?
     var status: AgentStatus
     var topic: String?
     var id: String { paneId }
+    var harnessId: String { Harness.id(harness, kind: kind) }
 }
 
 struct SpawnTally: Codable, Hashable, Sendable {
@@ -213,6 +254,8 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     var workspaceId: String
     var name: String
     var leadPaneId: String
+    /// Its Lead agent's harness (`Orchestrator.harness` in index.ts); absent on older servers (use `harnessId`).
+    var harness: String?
     @DefaultEmpty var agents: [Agent] = []
     var status: AgentStatus
     var lastActivityAt: Double?
@@ -237,6 +280,8 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
 
     var isWorkspaceAgent: Bool { level == .workspace }
     var lead: Agent? { agents.first }
+    /// What its harness mark shows: `harness`, else the Lead's.
+    var harnessId: String { Harness.id(harness, kind: lead?.harnessId) }
 
     /// The tab label without a leading fleet tag: "[blocked] compute plan on Stripe" → "compute plan on Stripe".
     var displayName: String {
@@ -915,6 +960,8 @@ struct WorkspaceAgentState: Codable, Hashable, Sendable {
     var queued: Int?
     var error: String?
     var lastActivityAt: Double?
+    /// The harness it runs on (claude, codex, devin, eve); absent on older servers.
+    var harness: String?
 
     static func off(_ workspaceId: String) -> WorkspaceAgentState {
         WorkspaceAgentState(workspaceId: workspaceId, sessionId: nil, status: .off, approval: nil, queued: 0, error: nil, lastActivityAt: nil)

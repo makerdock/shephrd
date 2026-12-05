@@ -127,7 +127,7 @@ struct AgentToolsSettingsView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(Self.columns, id: \.self) { h in
-                        HarnessMark(mark: mcpMark(m, h, c.workspaceId)).frame(width: 58)
+                        HarnessCellMark(mark: mcpMark(m, h, c.workspaceId)).frame(width: 58)
                     }
                     policyToggle("Allow \(m.name)", on: !c.policy.mcp.deny.contains(m.name)) { on in
                         var p = c.policy
@@ -172,7 +172,7 @@ struct AgentToolsSettingsView: View {
                 HStack(spacing: 0) {
                     Text(s.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(Self.columns, id: \.self) { h in
-                        HarnessMark(mark: s.harnesses.value(h) != nil ? .present : .missing).frame(width: 58)
+                        HarnessCellMark(mark: s.harnesses.value(h) != nil ? .present : .missing).frame(width: 58)
                     }
                     policyToggle("Show \(s.name)", on: !c.policy.skills.deny.contains(s.name)) { on in
                         var p = c.policy
@@ -331,7 +331,7 @@ struct AgentToolsSettingsView: View {
 }
 
 /// ✓ / off / — / ⚠ in a harness column.
-private struct HarnessMark: View {
+private struct HarnessCellMark: View {
     enum Mark { case present, off, missing, failed }
     var mark: Mark
 
