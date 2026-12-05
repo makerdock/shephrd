@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { overLimit, skillLimits } from './limits.ts';
 
 /**
  * Git reads for the update check and the on-demand diff. Nothing here touches the content store: `lsRemote` only lists
@@ -13,9 +14,6 @@ import path from 'node:path';
 export const REPO_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const SHA_RE = /^[0-9a-f]{40}$/;
 const REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
-const MAX_FILES = 500;
-const MAX_FILE = 1_000_000;
-const MAX_TOTAL = 8_000_000;
 
 export interface RemoteOptions {
   /** Where `owner/repo` lives; GitHub over https unless a test points it at a local bare repo. */
@@ -88,7 +86,8 @@ export async function fetchQuarantine(repo: string, sha: string, skillPath: stri
     if (!/^[0-9a-f]{40}$/.test(treeSha)) throw new Error('no tree');
     if (!withBlobs) return { treeSha, files: [] };
     const listing = (await git(['ls-tree', '-r', '-l', '-z', treeSha], { cwd: dir, timeout })).toString('utf8').split('\0').filter(Boolean);
-    if (listing.length > MAX_FILES) throw new Error('too many files');
+    const limits = skillLimits();
+    if (listing.length > limits.files) throw new Error('too many files');
     const files: RemoteFile[] = [];
     let total = 0;
     for (const row of listing) {
@@ -96,8 +95,8 @@ export async function fetchQuarantine(repo: string, sha: string, skillPath: stri
       if (!m || m[2] !== 'blob') continue; // submodules are not followed
       const size = Number(m[4]);
       total += size;
-      if (size > MAX_FILE || total > MAX_TOTAL) throw new Error('too large');
-      files.push({ path: m[5]!, content: await git(['cat-file', 'blob', m[3]!], { cwd: dir, timeout, maxBuffer: MAX_FILE + 1024 }) });
+      if (overLimit(limits, 0, total, { path: m[5]!, size })) throw new Error('too large');
+      files.push({ path: m[5]!, content: await git(['cat-file', 'blob', m[3]!], { cwd: dir, timeout, maxBuffer: limits.fileBytes + 1024 }) });
     }
     return { treeSha, files };
   } finally {

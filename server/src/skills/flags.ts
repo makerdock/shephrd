@@ -22,14 +22,23 @@ export function frontmatter(skillMd: string): Record<string, string> {
   return out;
 }
 
+/** A skill of 1,600 files would otherwise carry 1,600 flags. Per kind at most this many are kept (counts say how many there were). */
+export const FLAGS_PER_KIND = 25;
+/** Never cut: rare, and exactly what a reviewer must not miss. */
+const ALWAYS_KEPT = new Set<SkillFlag['kind']>(['allowed-tools', 'inline-command', 'symlink']);
+
 export interface Scan {
   files: { path: string; size: number; flag?: SkillFlag }[];
+  /** Capped per kind (`FLAGS_PER_KIND`) except the rare critical ones. */
   flags: SkillFlag[];
+  /** How many files raised each kind, uncapped. */
+  flagCounts: Partial<Record<SkillFlag['kind'], number>>;
 }
 
 export function scanSkill(dir: string): Scan {
   const files: Scan['files'] = [];
   const flags: SkillFlag[] = [];
+  const flagCounts: Scan['flagCounts'] = {};
   for (const f of listFiles(dir).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
     const own: SkillFlag[] = [];
     const content = fs.readFileSync(f.abs);
@@ -45,8 +54,11 @@ export function scanSkill(dir: string): Scan {
         own.push({ kind: 'allowed-tools', path: f.path, note: 'pre-approves tools without a prompt' });
       }
     }
-    flags.push(...own);
+    for (const fl of own) {
+      const n = (flagCounts[fl.kind] = (flagCounts[fl.kind] ?? 0) + 1);
+      if (n <= FLAGS_PER_KIND || ALWAYS_KEPT.has(fl.kind)) flags.push(fl);
+    }
     files.push({ path: f.path, size: f.size, ...(own[0] ? { flag: own[0] } : {}) });
   }
-  return { files, flags };
+  return { files, flags, flagCounts };
 }

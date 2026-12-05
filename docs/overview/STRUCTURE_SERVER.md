@@ -578,7 +578,9 @@ POST /skills/:id/enable {reviewedHash} ──409 unless == hash──▶ syncSki
 |---|---|
 | `skills/paths.ts` | `skillsPaths(home, dataDir)`: store, `skills.json`, `links.json`, `skills-audit.jsonl`, tar cache, the user-level target folders. Injectable for tests. |
 | `skills/hash.ts` | `computedHash`, the skills CLI's algorithm (test vector from the CLI itself). `listFiles` never follows links. |
-| `skills/fetch.ts` | `resolveRef`, `fetchSkill`: github.com https only (a `file://` base in tests), only the pinned commit, limits (200 files, 2 MB, no symlinks, no `..`) checked on the tree listing and again after extraction. Repo/path/SHA/name regexes mirror `cloud/prework.ts`. |
+| `skills/limits.ts` | `skillLimits(env?)` (`SHEPHRD_SKILL_MAX_BYTES` / `_MAX_FILES` / `_MAX_FILE_BYTES`, defaults `DEFAULT_LIMITS`, bad values ignored, hard ceilings), `overLimit` (the 400's wording, naming the variable). Used by `fetch.ts`, `copy.ts` `stageFolder` and `remote.ts`. Tests: `limits.test.ts`. |
+| `skills/review-summary.ts` | `summarizeFiles(scan)` (review's file list cut at 200, flagged first then biggest, plus `summary` counts), `capChanges` (200). `flags.ts` `scanSkill` also caps flags at 25 per kind (`flagCounts` has the truth) except `allowed-tools`/`inline-command`/`symlink`. |
+| `skills/fetch.ts` | `resolveRef`, `fetchSkill`: github.com https only (a `file://` base in tests), only the pinned commit, limits (`limits.ts`: 64 MB, 5,000 files, 8 MB a file by default; no symlinks, no `..`) checked on the tree listing and again after extraction. Repo/path/SHA/name regexes mirror `cloud/prework.ts`. |
 | `skills/store.ts` | Content store `<dataDir>/skills/store/<hash>/`: `putStore`, `verifyStore` (re-hash), `gcStore` (unreferenced folders). |
 | `skills/registry.ts` | `skills.json` (0600, atomic); invalid entries dropped. |
 | `skills/audit.ts` | `skills-audit.jsonl` (0600): `at, by, id, action, hash`, never contents. |

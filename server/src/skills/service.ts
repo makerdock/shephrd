@@ -4,6 +4,7 @@ import { CLOUD_SKILLS } from '../cloud/prework.ts';
 import { appendAudit } from './audit.ts';
 import { fetchSkill, FetchError, resolveRef, SHA_RE, type FetchOptions, type FetchedSkill } from './fetch.ts';
 import { scanSkill } from './flags.ts';
+import { capChanges, summarizeFiles } from './review-summary.ts';
 import { listFiles } from './hash.ts';
 import { syncSkills } from './materialize.ts';
 import { skillsPaths, type SkillsPaths } from './paths.ts';
@@ -249,7 +250,7 @@ export class SkillsService {
       if (toRef === undefined) {
         const dir = storeDir(this.paths.store, skill.hash);
         const scan = scanSkill(dir);
-        return { skill, files: scan.files, flags: scan.flags, skillMd: readSkillMd(dir) };
+        return { skill, ...summarizeFiles(scan), flags: scan.flags, skillMd: readSkillMd(dir) };
       }
       const next = await this.fetchUpdate(skill, toRef);
       const folder = putStore(this.paths.store, next.hash, next.dir);
@@ -261,7 +262,7 @@ export class SkillsService {
       else if (was.get(p) !== d) changed.push({ path: p, status: 'modified' });
       for (const p of was.keys()) if (!now.has(p)) changed.push({ path: p, status: 'removed' });
       // Kept in the store until the next sync's gc unless an update lands on it.
-      return { skill: { ...skill, update: { ref: next.ref, hash: next.hash, foundAt: this.now() } }, files: scan.files, flags: scan.flags, skillMd: readSkillMd(folder), diffFrom: { ref: skill.source.ref, hash: skill.hash, changed } };
+      return { skill: { ...skill, update: { ref: next.ref, hash: next.hash, foundAt: this.now() } }, ...summarizeFiles(scan), flags: scan.flags, skillMd: readSkillMd(folder), diffFrom: { ref: skill.source.ref, hash: skill.hash, ...capChanges(changed) } };
     });
   }
 

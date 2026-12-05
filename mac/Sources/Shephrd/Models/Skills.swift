@@ -193,6 +193,8 @@ struct SkillDiffFrom: Codable, Hashable, Sendable {
     var ref: String
     var hash: String
     var changed: [SkillChange]
+    /// All of them when `changed` is cut at 200.
+    var changedTotal: Int?
 }
 
 /// `GET /api/skills/:id/review`.
@@ -202,6 +204,15 @@ struct SkillReview: Codable, Hashable, Sendable {
     var flags: [SkillFlag]
     var skillMd: String?
     var diffFrom: SkillDiffFrom?
+    /// The whole skill in numbers; `files` is cut at 200 for a big one.
+    var summary: SkillReviewSummary?
+}
+
+struct SkillReviewSummary: Codable, Hashable, Sendable {
+    var fileCount: Int
+    var totalBytes: Int
+    var filesShown: Int
+    var flagCounts: [String: Int]
 }
 
 /// `POST /api/skills/import`: a repo to fetch, or a Workspace's project skill to take in.

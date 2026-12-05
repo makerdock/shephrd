@@ -6,7 +6,8 @@ import { originDefault, originRepo } from '../cloud/repo.ts';
 import { defaultGhRunner, type GhRunner } from '../github/gh.ts';
 import { git } from '../worktrees/git.ts';
 import { appendAudit } from './audit.ts';
-import { MAX_BYTES, MAX_FILES, REPO_RE, SHA_RE, SKILL_NAME_RE } from './fetch.ts';
+import { REPO_RE, SHA_RE, SKILL_NAME_RE } from './fetch.ts';
+import { type SkillLimits, overLimit, skillLimits } from './limits.ts';
 import { computedHash } from './hash.ts';
 import { LockError, lockEntry, lockWith, LOCK_FILE, type LockEntry } from './lockfile.ts';
 import { DIRS, descriptionOf } from './project-scan.ts';
@@ -60,7 +61,7 @@ function realOrNull(p: string): string | null {
 }
 
 /** Copy `src` into a fresh temp folder: regular files only, no `.git`, the registry's limits, symlinks refused. */
-export function stageFolder(src: string): { dir: string; hash: string; files: string[] } {
+export function stageFolder(src: string, limits: SkillLimits = skillLimits()): { dir: string; hash: string; files: string[] } {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-skillcopy-src-'));
   const dir = path.join(tmp, 'skill');
   const files: string[] = [];
@@ -78,7 +79,8 @@ export function stageFolder(src: string): { dir: string; hash: string; files: st
           walk(a, path.join(to, e.name));
         } else if (st.isFile()) {
           bytes += st.size;
-          if (files.length + 1 > MAX_FILES || bytes > MAX_BYTES) throw new SkillError(400, 'the skill is over the size limits (200 files, 2 MB)');
+          const over = overLimit(limits, files.length + 1, bytes, { path: path.relative(src, a), size: st.size });
+          if (over) throw new SkillError(400, over);
           fs.copyFileSync(a, path.join(to, e.name));
           fs.chmodSync(path.join(to, e.name), st.mode & 0o111 ? 0o755 : 0o644);
           files.push(path.relative(dir, path.join(to, e.name)).split(path.sep).join('/'));
