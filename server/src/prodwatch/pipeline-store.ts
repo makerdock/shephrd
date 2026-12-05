@@ -5,6 +5,9 @@ import type { Triage } from './triage.ts';
  * What the anomaly pipeline keeps beside the `anomalies` row (pipeline.ts):
  * - `prodwatch_research`: one row per anomaly whose research was started (when, so a stuck one stops counting against the
  *   concurrency caps), plus what its delivery parsed to (`json`, a `Triage`) or why it couldn't (`error`).
+ * - `prodwatch_fix`: one row per anomaly whose fix Session was started (`trigger` auto or user), the once-per-anomaly guard,
+ *   and why it failed or couldn't (`error`). Fix Sessions are not counted in `prodwatch_budget` (that would need a shared-type
+ *   change); the guard is this row.
  * - `prodwatch_digest`: the one digest card of a Workspace's day, so a restart updates it instead of adding another.
  * Strings are redacted by db.ts on the way in, like everything else.
  */
@@ -14,6 +17,12 @@ db.exec(`
     anomaly_id TEXT PRIMARY KEY,
     started_at INTEGER NOT NULL,
     json TEXT,
+    error TEXT
+  );
+  CREATE TABLE IF NOT EXISTS prodwatch_fix (
+    anomaly_id TEXT PRIMARY KEY,
+    started_at INTEGER NOT NULL,
+    trigger TEXT NOT NULL,
     error TEXT
   );
   CREATE TABLE IF NOT EXISTS prodwatch_digest (
@@ -72,4 +81,28 @@ export const getDigestCard = (workspaceId: string, day: string): string | null =
 
 export function setDigestCard(workspaceId: string, day: string, cardId: string) {
   db.prepare(`INSERT OR REPLACE INTO prodwatch_digest (workspace_id, day, card_id) VALUES (?, ?, ?)`).run(workspaceId, day, cardId);
+}
+
+export interface Fix {
+  anomalyId: string;
+  startedAt: number;
+  trigger: 'auto' | 'user';
+  error: string | null;
+}
+
+export function getFix(anomalyId: string): Fix | null {
+  const r = db.prepare(`SELECT * FROM prodwatch_fix WHERE anomaly_id = ?`).get(anomalyId) as { anomaly_id: string; started_at: number; trigger: 'auto' | 'user'; error: string | null } | undefined;
+  return r ? { anomalyId: r.anomaly_id, startedAt: r.started_at, trigger: r.trigger, error: r.error } : null;
+}
+
+export function startFix(anomalyId: string, at: number, trigger: 'auto' | 'user') {
+  db.prepare(`INSERT OR REPLACE INTO prodwatch_fix (anomaly_id, started_at, trigger, error) VALUES (?, ?, ?, NULL)`).run(anomalyId, at, trigger);
+}
+
+export function failFix(anomalyId: string, error: string) {
+  db.prepare(`UPDATE prodwatch_fix SET error = ? WHERE anomaly_id = ?`).run(error.slice(0, 300), anomalyId);
+}
+
+export function clearFix(anomalyId: string) {
+  db.prepare(`DELETE FROM prodwatch_fix WHERE anomaly_id = ?`).run(anomalyId);
 }

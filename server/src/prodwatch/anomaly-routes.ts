@@ -9,7 +9,9 @@ import { PipelineError, type ProdWatchPipeline } from './pipeline.ts';
  * - `GET /anomalies`: not dismissed, muted or resolved ones, newest first; `?all=1` includes those; `?workspace=<id>`.
  * - `POST /anomalies/:id/mute` `{forever?: boolean}`: 7 days, or for good.
  * - `POST /anomalies/:id/dismiss`.
- * - `POST /anomalies/:id/start-work` and `/open-issue`: 409 `{error: 'not_available'}` until the fix and deep paths land.
+ * - `POST /anomalies/:id/start-work`: the fix path, once (a second call returns the anomaly as it is); 409 `off` in mode
+ *   `off`, 409 `not_triaged` before research delivered. See `pipeline.startWork`.
+ * - `POST /anomalies/:id/open-issue`: 409 `{error: 'not_available'}` until the deep path lands.
  */
 export function anomalyRouter(pipeline: ProdWatchPipeline) {
   const r = express.Router();
@@ -39,7 +41,7 @@ export function anomalyRouter(pipeline: ProdWatchPipeline) {
   });
   r.post('/anomalies/:id/start-work', (req, res) => {
     try {
-      pipeline.startWork(req.params.id!);
+      res.json(pipeline.startWork(req.params.id!));
     } catch (err) {
       fail(res, err);
     }
