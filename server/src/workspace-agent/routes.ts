@@ -30,6 +30,7 @@ import { startConsolidation } from '../memory/consolidate.ts';
 import { onPlaybookChange } from '../playbook/store.ts';
 import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes.ts';
 import { getArtifact } from '../artifacts/store.ts';
+import { setCommentDelivery } from '../public-host/delivery.ts';
 import { publishAndAnnounce, publisherFor } from '../artifacts/routes.ts';
 import { ArtifactSuggestions, SUGGEST_MODEL, artifactActionRouter } from '../artifacts/actions.ts';
 import { promptPane } from '../cloud/prompt.ts';
@@ -86,6 +87,12 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const r = express.Router();
   const emit = (ev: ServerEvent) => fleet.emit('event', ev);
   const agents = new WorkspaceAgents(fleet, emit);
+  // Comments left on public artifact pages reach the artifact's Workspace agent as a `[report]` (public-host/).
+  setCommentDelivery((workspaceId, text) => {
+    if (!fleet.state.workspaces.some((w) => w.id === workspaceId)) return false;
+    agents.get(workspaceId).report(text);
+    return true;
+  });
   // A key the Workspace agents start with changed in Settings → Keys & secrets: restart them on it, like a model change.
   onKeyChange((id) => {
     if (id === 'orchestrator-token' || id === 'claude-token') for (const a of agents.all()) a.reconfigure();

@@ -916,3 +916,31 @@ are typechecked by `npm run lint` along with the rest of `src`.
   idea's planning agent sat on the trust screen and lost its brief while its PRD showed "Working" (regression test in
   `prompts/screen.test.ts`). Any other prompt an agent gets stuck on becomes a screen-prompt card (`prompts/screen.ts`,
   `stuck.ts`), never an automatic answer.
+
+## Public artifact host (public-host/)
+
+A separate, opt-in listener (4850) serving every published artifact read-only behind one shared password, with the
+vendored Agentation toolbar on each page and viewers' comments delivered to the Workspace agent (docs/API.md "Public artifact host").
+It is its own Express app: it imports nothing from `http/` or the LAN app (a test reads the imports).
+
+```
+browser ──GET /a/:id (cookie / X-Viewer-Token)──▶ shell page ──iframe /c/<cap>/<id>/ (sandbox, opaque origin)──▶ artifact HTML + /_/agentation.js
+   Agentation (in the frame) ──postMessage──▶ shell.js (token + name in localStorage) ──POST /api/comment──▶ readComment · limits · store
+   ──▶ deliverToWorkspaceAgent ──▶ WorkspaceAgents.report("Comment on artifact …")   (registered by workspace-agent/routes.ts)
+Mac Settings → Artifact host ──/api/public-host (localhost only)──▶ PublicHost.setEnabled / status / regeneratePassword
+```
+
+| File | Purpose |
+|---|---|
+| `src/public-host/app.ts` | `createPublicApp(deps)`: the whole HTTP surface (index, shell, `/c/:cap/:id`, `/api/unlock`, `/api/comment`, `/_/<asset>`), the rate limiters, `PAGE_CSP` / `PUBLIC_ARTIFACT_CSP`, `withAgentation`. Everything else is 404. |
+| `src/public-host/auth.ts` | `ViewerAuth`: password check (constant time), viewer token (HMAC of the password under `<dir>/secret`), URL capabilities per artifact, cookie parsing. `ensurePassword` / `generatePassword` over the secrets registry key `public-host-password`. |
+| `src/public-host/comments.ts` | Table `artifact_comments`; `readComment` (validation and `COMMENT_LIMITS`, control characters dropped, the frame's capability path stripped from `page`), `storeComment`, `listComments`, `commentReportText` (the `[report]` body). |
+| `src/public-host/ratelimit.ts` | `RateLimiter`: an in-memory sliding window per key. |
+| `src/public-host/pages.ts` | The gate, index and shell HTML (server-rendered, no inline script). |
+| `src/public-host/delivery.ts` | `setCommentDelivery` / `deliverToWorkspaceAgent`: the seam to the Workspace agents. |
+| `src/public-host/listener.ts` | `PublicHost`: settings (`<dataDir>/public-host/settings.json`), bind addresses (loopback + Tailscale), `viewerUrls`, start/stop, `status()`. |
+| `src/public-host/routes.ts` | `publicHostRouter`: `/api/public-host` on the localhost listener (status, enable, new password, comments). |
+| `src/public-host/assets/` | `app.css`, `gate.js`, `index.js`, `shell.js`, and the vendored `agentation.js` (+ `agentation.LICENSE`). |
+| `public-host-bundle/` | Source of `agentation.js`: `entry.jsx`, `shim.js`, pinned `package.json` + lock; `build.sh` rebuilds it (not a workspace, not run at start). Agentation 3.1.2 and React 18.3.1; the licence is PolyForm Shield 1.0.0 (no competing product; notices kept). |
+| `src/public-host/public-host.test.ts` | The gate, its rate limit, the sandboxed files and capabilities, comment validation and limits, delivery to the Workspace agent, the injection guard, that no main API route is reachable, and the listener lifecycle. |
+| `scripts/demo-public-host.ts` | `npm run demo:public-host -w @shephrd/server`: the host on a throwaway data dir with two example artifacts; comments print where the Workspace agent would get them. |
