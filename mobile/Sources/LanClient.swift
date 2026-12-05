@@ -345,7 +345,8 @@ final class LanClient: @unchecked Sendable {
         try await send(AttentionFixResult.self, "POST", "api/attention/fix", body: ["id": id, "problem": problem.rawValue], timeout: 60)
     }
 
-    /// `POST /api/attention/pr-dismiss` (on the LAN allowlist): dismiss a "✓ Merged" / "Closed" card, and no other.
+    /// `POST /api/attention/pr-dismiss` (on the LAN allowlist): dismiss a "✓ Merged" / "Closed" card or an agent's
+    /// feedback report, and no other.
     func dismissSettledAttention(id: String) async throws {
         _ = try await send(Ok.self, "POST", "api/attention/pr-dismiss", body: ["id": id])
     }

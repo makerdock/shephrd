@@ -410,6 +410,20 @@ const TOOLS = [
     call: () => api('GET', '/cards'),
   },
   {
+    name: 'resolve_card',
+    description:
+      'Workspace agent only: take an open "Needs you" card in your Workspace off the list (any kind: feedback, blocked, delivered plan/ops/answer, PR, decision, done) when it no longer needs the user: the fix landed, it was answered elsewhere, the work is gone. `reason` is one line the user reads in the Cleared history. The card stays gone until something new happens on it. Nothing else changes: update a settled decision\'s request yourself. Get the id from list_open_cards.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        card: { type: 'string', description: 'The open card id from list_open_cards: feedback:fb-…, ask:req_…, outcome:req_…, pr:https://…, done:…' },
+        reason: { type: 'string', description: 'One line for the user: "Fixed in #246, merged and live."' },
+      },
+      required: ['card', 'reason'],
+    },
+    call: (a) => api('POST', '/cards/resolve', { card: a.card, reason: a.reason }),
+  },
+  {
     name: 'request_secret',
     description:
       'Ask the user for an API key or other secret without it passing through you or the chat. Call this instead of asking the user to paste a key in chat. A "Needs you" card on their Mac and iPhone (with a push) shows the key name, why you need it and the file, with a secure paste field. When they save, Shephrd writes `NAME=value` into the env file (created if missing, other lines kept, mode 600) and you get only `{saved: true, name, path}`, or `{cancelled: true}` if they cancel or it times out (15 minutes). The call waits until then. The target defaults to `.env` at the root of your worktree; it must be an env file (.env, .env.local, name.env) inside your worktree, this Workspace\'s repo or Shephrd\'s data dir, and gitignored. Load the key from that file; never print, echo or log it. In a cloud Session the key always goes into `~/.config/shephrd/env` in your box (leave target out): `set -a; . ~/.config/shephrd/env; set +a` before the command that needs it.',

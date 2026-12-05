@@ -193,8 +193,9 @@ event's `recovering` (docs/API.md "Agent recovery").
 Snooze: `AttentionSnooze` (`{until, at}`, set as `AttentionItem.snooze` only on a card in the snoozed list),
 `AttentionSnoozeRequest` (`POST /attention/snooze {id, until}`), `AttentionSnoozeResult` (`{ok, snooze}`), and the
 `attention` event's optional `snoozed` (the snoozed cards) and `quiet` (ids you unsnoozed yourself: no notification).
-Cleared: `AttentionCleared` (`{id, workspaceId, kind, title, label, reason, supersededBy?, prs, orchestratorId, requestId, at}`): a card
-the server took off by itself (merged PRs, an ended request, or `superseded` by a newer card, whose id is `supersededBy`), sent as the `attention` event's optional `cleared`
+Cleared: `AttentionCleared` (`{id, workspaceId, kind, title, label, reason, supersededBy?, note?, prs, orchestratorId, requestId, at}`): a card
+the server took off by itself (`merged` / `closed` PRs, an ended request, a feedback card whose fix landed or that was `triaged` invalid,
+`superseded` by a newer card, whose id is `supersededBy`, or `resolved` by the Workspace agent's `resolve_card`, its reason in `note`), sent as the `attention` event's optional `cleared`
 (newest first) and by `GET /workspaces/:id/attention/cleared`.
 Mirrored in `Wire.swift` and the iPhone's models.
 

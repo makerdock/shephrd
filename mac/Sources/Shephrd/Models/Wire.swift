@@ -1606,6 +1606,10 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
         mergeBlocker == "merged" || mergeBlocker == "closed" || pr?.state == "merged" || pr?.state == "closed"
     }
 
+    /// The phone can dismiss it (`POST /attention/pr-dismiss`): a finished PR's card, or an informational one (an agent's
+    /// feedback report). Every other card's Dismiss stays on the Mac.
+    var phoneDismissable: Bool { prSettled || kind == .report }
+
     /// The PR conflicts with its base: the card offers "Fix conflicts" (`POST /attention/fix`).
     var blockedByConflicts: Bool { mergeBlocker == "conflicts" }
 
@@ -1678,7 +1682,8 @@ struct AttentionMergeError: Codable, Sendable {
 /// A snoozed card (`AttentionSnooze` in packages/shared): hidden from Needs you, badges and pushes until `until`
 /// (epoch ms), or until the thing behind it changes, whichever comes first.
 /// A Needs-you card the server took off by itself and keeps as history (`AttentionCleared`, server cleared.ts): its PR
-/// merged (every PR it covers), its request was done or cancelled, or a newer card covered the same work (superseded).
+/// merged or closed (every PR it covers), its request was done or cancelled, a newer card covered the same work
+/// (superseded), a feedback card's fix landed, or the Workspace agent resolved it (`resolve_card`, its reason in `note`).
 /// Listed under "Cleared (n)", newest first.
 struct AttentionCleared: Codable, Hashable, Sendable, Identifiable {
     struct ClearedPr: Codable, Hashable, Sendable {
@@ -1694,10 +1699,13 @@ struct AttentionCleared: Codable, Hashable, Sendable, Identifiable {
     var title: String
     /// "Merged #155 · auto-dismissed", "Request cancelled · auto-dismissed", "Superseded by “Merge #152, #153?” · auto-dismissed".
     var label: String
-    /// `merged`, `request-done`, `request-cancelled` or `superseded`.
+    /// `merged`, `closed`, `request-done`, `request-cancelled`, `superseded`, `triaged` (a feedback card with nothing to
+    /// fix) or `resolved` (the Workspace agent's `resolve_card`).
     var reason: String
     /// `superseded`: the card that replaced it (`ask:req_…`).
     var supersededBy: String? = nil
+    /// `resolved`: the Workspace agent's reason, in full.
+    var note: String? = nil
     var prs: [ClearedPr]
     var orchestratorId: String?
     var requestId: String?

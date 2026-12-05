@@ -280,6 +280,7 @@ cat "$HOME/.shephrd/context.json" 2>/dev/null | sed 's/^/context=/'
     answer_question: { args: { question: 'Is the e2e running?', answer: 'Yes.' }, expect: WS_ONLY },
     ask_decision: { args: { question: 'Ship cloud parity?', choices: [{ label: 'Ship', recommended: true }, { label: 'Wait' }] }, expect: WS_ONLY },
     list_open_cards: { args: {}, expect: 'ok' },
+    resolve_card: { args: { card: 'feedback:fb-e2e', reason: 'e2e' }, expect: WS_ONLY },
     request_secret: { args: { name: 'E2E_API_KEY', why: 'The e2e checks the secret path.' }, expect: 'ok' },
     publish_artifact: { args: { title: 'E2E page from the driver', path: '__HOME__/e2e/site/index.html' }, expect: 'ok' },
     list_artifacts: { args: {}, expect: 'ok' },

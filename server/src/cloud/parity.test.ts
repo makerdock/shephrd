@@ -252,6 +252,7 @@ const FIXTURES: Record<string, Fixture> = {
     note: 'Workspace-level caller (Workspace-only tool). Two unrelated questions, so neither call dedupes into the other’s card.',
   },
   list_open_cards: { caller: 'project', args: () => ({}), expect: 'ok', note: '' },
+  resolve_card: { caller: 'workspace', args: () => ({ card: 'feedback:fb-parity', reason: 'Parity check.' }), expect: { error: /No open card feedback:fb-parity/ }, note: 'Workspace-level caller (Workspace-only tool); no such open card, so 404 on both sides.' },
   request_secret: {
     caller: 'project',
     args: () => ({ name: 'PARITY_API_KEY', why: 'The parity suite needs a key.' }),

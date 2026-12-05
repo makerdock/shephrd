@@ -296,6 +296,7 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
     body: () => undefined,
   },
   list_open_cards: get(`${MCP}/cards`),
+  resolve_card: post(`${MCP}/cards/resolve`),
   recall: {
     method: 'GET',
     route: (a) => {

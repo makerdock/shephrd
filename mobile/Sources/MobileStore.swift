@@ -703,9 +703,10 @@ final class MobileStore {
         }
     }
 
-    /// Dismiss a "✓ Merged" / "Closed" card (`POST /api/attention/pr-dismiss`; other cards' Dismiss stays on the Mac).
+    /// Dismiss a "✓ Merged" / "Closed" card or an agent's feedback report (`POST /api/attention/pr-dismiss`,
+    /// `phoneDismissable`; other cards' Dismiss stays on the Mac).
     func dismissSettled(_ item: AttentionItem) async {
-        guard let client, item.prSettled else { return }
+        guard let client, item.phoneDismissable else { return }
         let before = attention[item.workspaceId]
         attention[item.workspaceId]?.removeAll { $0.id == item.id }
         do { try await client.dismissSettledAttention(id: item.id) } catch {

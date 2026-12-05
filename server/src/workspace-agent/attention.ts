@@ -11,7 +11,7 @@ import { secretCard, secretRequests } from '../secrets/requests.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
-import { listFeedback } from './feedback.ts';
+import { feedbackProgress, fixRequestFor, listFeedback } from './feedback.ts';
 import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
 import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
@@ -31,7 +31,7 @@ import { cacheGithubImages, githubCardImage, githubMediaEvents } from '../media/
 import { artifactDir, getArtifact } from '../artifacts/store.ts';
 import { headlessEnv, spawnHeadless, prInScope, prRepo, reposResolved, workspaceRepos } from './scope.ts';
 import { CardText, HEADLINE_MAX } from './card-text.ts';
-import { allMerged, clearedEntry, clearedFor, clearsOnMerge, endedRequest, saveCleared } from './cleared.ts';
+import { allSettled, clearedEntry, clearedFor, clearsOnMerge, endedRequest, saveCleared } from './cleared.ts';
 import { cardSink } from './chat-ask.ts';
 import { deleteSnooze, expireSnoozes, getSnooze, saveSnooze, snoozesFor, splitSnoozed, validUntil, wakeSession } from './snooze.ts';
 
@@ -434,6 +434,7 @@ export class Attention {
     // The card tools compare a new card with the open ones and supersede the ones it covers (card-dedupe.ts, chat-ask.ts).
     cardSink.list = (ws) => this.list(ws);
     cardSink.supersede = (item, by) => this.supersede(item, by);
+    cardSink.resolve = (ws, id, reason) => this.resolve(ws, id, reason);
     setInterval(() => this.soon(), 60_000);
     // The old `[sweep]` of stuck Sessions is gone: the Session health check (health.ts, a built-in reminder) replaced it.
     this.soon();
@@ -740,6 +741,23 @@ export class Attention {
     this.drop(live);
   }
 
+  /**
+   * The Workspace agent's `resolve_card`: any open card in its Workspace (visible, snoozed or being recovered) goes into
+   * the Cleared history as "Resolved by the Workspace agent: <reason>" and off the list now, recorded as dismissed, so
+   * it stays gone until something new happens on it (its fingerprint changes: a new verdict, a new turn, a PR's new
+   * state). Null for no such card in that Workspace.
+   */
+  resolve(workspaceId: string, id: string, reason: string): AttentionCleared | null {
+    const lists = [this.items.get(workspaceId), this.snoozedItems.get(workspaceId), this.recoveringItems.get(workspaceId)];
+    const item = lists.flatMap((l) => l ?? []).find((i) => i.id === id);
+    if (!item) return null;
+    const entry = clearedEntry(item, 'resolved', item.pr ? [item.pr] : [], Date.now(), undefined, reason.trim().slice(0, 300));
+    saveCleared(entry);
+    this.drop(item);
+    this.snoozedItems.set(workspaceId, (this.snoozedItems.get(workspaceId) ?? []).filter((i) => i.id !== id));
+    return entry;
+  }
+
   /** Record a card as dismissed (it stays gone while it is the same thing) and take it off its list now. */
   private drop(item: AttentionItem) {
     const id = item.id;
@@ -784,16 +802,18 @@ export class Attention {
   }
 
   /**
-   * A card whose PR (`merged`) just read as merged: cleared into the history when every PR it covers is merged (true).
-   * Otherwise it stays (false), and the next rebuild gives it its next open PR.
+   * A card whose PR (`done`) just read as merged or closed — by anyone, here or on GitHub: cleared into the history when
+   * every PR it covers is merged or closed (true; "Merged #n" when all merged, else "Closed #n"). Otherwise it stays
+   * (false), and the next rebuild gives it its next open PR.
    */
-  private async clearIfMerged(item: AttentionItem, merged: AttentionPr): Promise<boolean> {
-    if (!clearsOnMerge(item) || merged.state !== 'merged') return false;
-    const urls = await this.coveredPrs({ ...item, pr: merged });
-    const read = new Map<string, AttentionPr | null>([[merged.url, merged]]);
+  private async clearIfSettled(item: AttentionItem, done: AttentionPr): Promise<boolean> {
+    if (!clearsOnMerge(item) || !settled(done)) return false;
+    const urls = await this.coveredPrs({ ...item, pr: done });
+    const read = new Map<string, AttentionPr | null>([[done.url, done]]);
     for (const u of urls) if (!read.has(u)) read.set(u, await prInfo(u));
-    if (!allMerged(urls, (u) => read.get(u) ?? null)) return false;
-    this.autoClear(item, 'merged', urls.map((u) => read.get(u)!));
+    const how = allSettled(urls, (u) => read.get(u) ?? null);
+    if (!how) return false;
+    this.autoClear(item, how, urls.map((u) => read.get(u)!));
     return true;
   }
 
@@ -1068,11 +1088,10 @@ export class Attention {
   }
 
   /**
-   * Put a fresh read of a PR on every card that carries it, and push the lists that changed. A card whose PR just
-   * merged or closed (and wasn't merged from a card here) is kept as a "✓ Merged" / "Closed" card until dismissed.
-   * Merged: a PR card, a Session's question or a chat card is cleared instead, into the history, once every PR it
-   * covers is merged (cleared.ts); one with another open PR gets it on the rebuild this starts. Only a closed PR (or a
-   * live prompt's card) is still kept.
+   * Put a fresh read of a PR on every card that carries it, and push the lists that changed. A PR card, a Session's
+   * question or a chat card whose PR just merged or closed is cleared into the history once every PR it covers is
+   * merged or closed (cleared.ts); one with another open PR gets it on the rebuild this starts. Only a live prompt's card
+   * is kept as "✓ Merged" / "Closed" until dismissed.
    */
   private async applyPr(pr: AttentionPr) {
     const merged: AttentionItem[] = [];
@@ -1082,7 +1101,7 @@ export class Attention {
         if (i.pr?.url !== pr.url || JSON.stringify({ ...i.pr, readAt: 0 }) === JSON.stringify({ ...pr, readAt: 0 })) return i;
         changed = true;
         const updated = gateMerge({ ...i, pr, actions: [...i.actions] });
-        if (pr.state === 'merged' && clearsOnMerge(updated)) merged.push(updated);
+        if (settled(pr) && clearsOnMerge(updated)) merged.push(updated);
         else if (settled(pr) && !settled(i.pr)) this.settle(updated);
         return updated;
       });
@@ -1092,7 +1111,7 @@ export class Attention {
     }
     // A card being recovered: the rebuild re-checks it (recovery.ts) and moves it back, or on.
     let rebuild = [...this.recoveringItems.values()].some((l) => l.some((i) => i.pr?.url === pr.url));
-    for (const item of merged) if (!(await this.clearIfMerged(item, pr))) rebuild = true;
+    for (const item of merged) if (!(await this.clearIfSettled(item, pr))) rebuild = true;
     if (rebuild) this.soon();
   }
 
@@ -1138,13 +1157,14 @@ export class Attention {
   }
 
   /**
-   * Dismiss a card whose PR is merged or closed: the phone's Dismiss (`POST /attention/pr-dismiss`). Any other card is
-   * refused, so the LAN can clear finished PRs and nothing else; the Mac's Dismiss is `/attention/dismiss`.
+   * The phone's Dismiss (`POST /attention/pr-dismiss`): a card whose PR is merged or closed, or an informational
+   * `report` card (an agent's feedback, which nothing else on the phone could clear). Any other card is refused, so the
+   * LAN can clear finished and informational cards and nothing else; the Mac's Dismiss is `/attention/dismiss`.
    */
   dismissSettled(id: string): boolean {
     const item = this.find(id);
     if (!item) return false;
-    if (!settled(item.pr)) throw new OutcomeError(400, 'only a merged or closed PR card can be dismissed here');
+    if (!settled(item.pr) && item.kind !== 'report') throw new OutcomeError(400, 'only a merged or closed PR card or an agent feedback card can be dismissed here');
     return this.dismiss(id);
   }
 
@@ -1343,14 +1363,22 @@ export class Attention {
     saveRequest(r);
   }
 
+  /**
+   * Cards whose dismissal keys on their state, not their text (a feedback card: its verdict, so the fix's progress
+   * line doesn't bring it back), set as each is built. `legacy`: the text fingerprint a dismissal made before this.
+   */
+  private stableKeys = new Map<string, { key: string; legacy: string }>();
+
   private fingerprint(i: AttentionItem): string {
+    const stable = this.stableKeys.get(i.id);
+    if (stable) return stable.key;
     // A chat card keys on its text, not its PR: a dismissed decision doesn't come back because a check finished.
     return i.pr && !i.chat ? `${i.pr.state}:${i.pr.checks}:${i.pr.additions}:${i.pr.deletions}` : `${i.summary.length}:${i.summary.slice(0, 60)}`;
   }
 
   private dismissed(i: AttentionItem): boolean {
     const row = db.prepare(`SELECT fingerprint FROM attention_dismissed WHERE id = ?`).get(i.id) as { fingerprint: string } | undefined;
-    return !!row && row.fingerprint === this.fingerprint(i);
+    return !!row && (row.fingerprint === this.fingerprint(i) || row.fingerprint === this.stableKeys.get(i.id)?.legacy);
   }
 
   /** Panes with a screen-prompt card (prompts/stuck.ts) in this rebuild and the last one. */
@@ -1571,18 +1599,24 @@ export class Attention {
       }
 
       // Feedback reports (`submit_feedback`, feedback.ts): informational cards — a Session or Worker stuck, failing
-      // repeatedly or hitting something weird. They stay until you dismiss them; the Workspace agent's triage verdict
-      // joins the summary when it is in (which re-shows a card you dismissed before the verdict).
+      // repeatedly or hitting something weird. The Workspace agent's triage verdict joins the summary when it is in
+      // (which re-shows a card you dismissed before the verdict). Then the card follows its fix (`feedbackProgress`):
+      // a line on where the fix is, and it clears itself into the history once the fix's request is done or its PRs
+      // merged, or when the verdict says there is nothing to fix.
+      const feedbackRequests = listRequests(ws.id, 200);
       for (const f of listFeedback(ws.id)) {
         const verdict = f.status === 'new' ? null : `Triage: ${f.status.replace('triaged-', '')}${f.triageNote ? ` — ${f.triageNote}` : ''}${f.sessionId ? ` (fix: ${f.sessionId})` : ''}`;
-        items.push({
+        const fix = f.status === 'triaged-valid' ? fixRequestFor(f.sessionId, feedbackRequests) : null;
+        const reads = new Map<string, AttentionPr | null>();
+        for (const p of fix?.prs ?? []) reads.set(p.url, await prInfo(p.url));
+        const progress = feedbackProgress(f, fix, (u) => reads.get(u) ?? null);
+        const base = `${f.details.slice(0, 500)}${verdict ? `\n\n${verdict}` : ''}`;
+        const card: AttentionItem = {
           id: `feedback:${f.id}`,
           workspaceId: ws.id,
           kind: 'report',
           title: f.title,
-          summary: `${f.details.slice(0, 500)}${verdict ? `
-
-${verdict}` : ''}`,
+          summary: progress.resolve === null && progress.line ? `${base}\n\n${progress.line}` : base,
           at: f.at,
           orchestratorId: f.orchestratorId,
           paneId: f.paneId,
@@ -1590,7 +1624,14 @@ ${verdict}` : ''}`,
           pr: null,
           options: [],
           actions: ['open', 'dismiss'],
-        });
+        };
+        // Dismissed stays dismissed while the verdict is the same: the fix's progress line doesn't bring it back.
+        this.stableKeys.set(card.id, { key: `feedback|${f.status}|${f.sessionId ?? ''}`, legacy: `${base.length}:${base.slice(0, 60)}` });
+        if (progress.resolve) {
+          if (!this.dismissed(card)) this.autoClear(card, progress.resolve, progress.prs);
+          continue;
+        }
+        items.push(card);
       }
 
       // Worktrees the sweep (worktrees/sweep.ts) left for you: one informational card per repo, on its first Workspace.
@@ -1662,21 +1703,21 @@ ${verdict}` : ''}`,
 
       // Cards cleared into the history during this build (cleared.ts): left out of the list it publishes.
       const clearedNow = new Set<string>();
-      // A card whose PR merged or closed since the last build (outside a card's Merge) stays as "✓ Merged" / "Closed".
-      // Merged: it is cleared instead, once every PR it covers is merged (else the live card carries the next one).
+      // A card whose PR merged or closed since the last build (outside a card's Merge): cleared once every PR it covers
+      // is merged or closed (else the live card carries the next one). A live prompt's card stays as "✓ Merged" / "Closed".
       for (const p of [...(this.items.get(ws.id) ?? []), ...(this.recoveringItems.get(ws.id) ?? [])]) {
         if (!p.pr || settled(p.pr) || items.some((i) => i.id === p.id && i.pr?.url === p.pr!.url)) continue;
         const fresh = await prInfo(p.pr.url);
-        if (fresh?.state === 'merged' && clearsOnMerge(p)) {
-          if (await this.clearIfMerged(p, fresh)) clearedNow.add(p.id);
+        if (fresh && settled(fresh) && clearsOnMerge(p)) {
+          if (await this.clearIfSettled(p, fresh)) clearedNow.add(p.id);
         } else if (fresh && settled(fresh)) this.settle(gateMerge({ ...p, pr: fresh, actions: [...p.actions] }));
       }
       db.prepare(`DELETE FROM attention_settled WHERE workspace_id = ? AND at < ?`).run(ws.id, Date.now() - SETTLED_TTL_MS);
       for (const row of db.prepare(`SELECT json FROM attention_settled WHERE workspace_id = ?`).all(ws.id) as { json: string }[]) {
         const kept = JSON.parse(row.json) as AttentionItem;
-        // A "✓ Merged" card kept before merged cards cleared themselves: it goes now, into the history.
-        if (kept.pr?.state === 'merged' && clearsOnMerge(kept)) {
-          if (await this.clearIfMerged(kept, kept.pr)) clearedNow.add(kept.id);
+        // A "✓ Merged" / "Closed" card kept before such cards cleared themselves: it goes now, into the history.
+        if (settled(kept.pr) && clearsOnMerge(kept)) {
+          if (await this.clearIfSettled(kept, kept.pr!)) clearedNow.add(kept.id);
           else db.prepare(`DELETE FROM attention_settled WHERE id = ?`).run(kept.id);
           continue;
         }
@@ -1695,7 +1736,7 @@ ${verdict}` : ''}`,
         if (ended) {
           this.autoClear(item, ended, []);
           clearedNow.add(item.id);
-        } else if (item.pr?.state === 'merged' && (await this.clearIfMerged(item, item.pr))) clearedNow.add(item.id);
+        } else if (settled(item.pr) && (await this.clearIfSettled(item, item.pr!))) clearedNow.add(item.id);
       }
       if (clearedNow.size) items = items.filter((i) => !clearedNow.has(i.id));
 

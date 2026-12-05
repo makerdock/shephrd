@@ -11,7 +11,7 @@ import { reopenSession } from './archive.ts';
 import { mergePr } from './attention.ts';
 import { planPrInScope, workspaceRepos } from './scope.ts';
 import { stillRunning } from './phase.ts';
-import { openCardSummaries, recordAnswer, recordDecision } from './chat-ask.ts';
+import { openCardSummaries, recordAnswer, recordDecision, resolveCard } from './chat-ask.ts';
 import { SECRET_TOOL_HELP } from '../secrets/help.ts';
 import { allowedRoots, secretRequests, toolResult, waitFor } from '../secrets/requests.ts';
 import { connectAppTool, listAppsTool } from '../composio/agent-tools.ts';
@@ -342,6 +342,21 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
           'The open "Needs you" cards in this Workspace (newest first: id, kind, title, PRs, Session, choices, who asked, whether you may replace it) and the decisions the user answered in the last two hours. Check it before raising a card about work that may already have one, then pass `updates` or `supersedes` to ask_decision.',
           {},
           async () => text(JSON.stringify(openCardSummaries(ctx.fleet, ctx.workspaceId))),
+        ),
+        def(
+          'resolve_card',
+          'Take an open "Needs you" card in this Workspace off the list (any kind: feedback, blocked, delivered plan/ops/answer, PR, decision, done), when it no longer needs the user: the fix landed, the question was answered elsewhere, the work is gone. `reason` is one line the user reads in the Cleared history. The card stays gone until something new happens on it. It changes nothing else: update_request a decision\'s request yourself if it is settled. Get the id from list_open_cards.',
+          {
+            card: z.string().describe('The open card id from list_open_cards: feedback:fb-…, ask:req_…, outcome:req_…, pr:https://…, done:…'),
+            reason: z.string().describe('One line for the user: "Fixed in #246, merged and live."'),
+          },
+          async (a) => {
+            try {
+              return text(JSON.stringify(resolveCard(ctx.workspaceId, a)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
         ),
         def(
           'request_secret',

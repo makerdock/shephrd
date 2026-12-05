@@ -33,7 +33,7 @@ import { askHaiku } from './cheap-model.ts';
 import { wireReports } from './reports.ts';
 import { FeedbackError, feedbackReportText, readFeedbackBody, submitFeedback } from './feedback.ts';
 import { mediaWarning } from './visual-proof.ts';
-import { applySupersedes, openCardFacts, openCardSummaries, readExplicit, recordAnswer, recordDecision, replyToDecision } from './chat-ask.ts';
+import { applySupersedes, openCardFacts, openCardSummaries, readExplicit, recordAnswer, recordDecision, replyToDecision, resolveCard, ResolveCardError } from './chat-ask.ts';
 import { dedupeResult, planCard, prKeys } from './card-dedupe.ts';
 import { decorate, watchDecisions } from './chat-decisions.ts';
 import { mergeMedia, readMedia } from '../media/media.ts';
@@ -482,7 +482,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
   });
 
-  // Dismiss a "✓ Merged" / "Closed" card, and nothing else (the phone's Dismiss; the Mac uses /attention/dismiss).
+  // Dismiss a "✓ Merged" / "Closed" card or an agent's feedback report, and nothing else (the phone's Dismiss; the Mac
+  // uses /attention/dismiss).
   r.post('/attention/pr-dismiss', (req, res) => {
     try {
       if (!attention.dismissSettled(String(req.body?.id ?? ''))) return void res.status(404).json({ error: 'no such item' });
@@ -1009,6 +1010,19 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       res.json(openCardSummaries(fleet, caller.workspace.id));
     } catch (err) {
       res.status(err instanceof ScopeError ? err.status : 500).json({ error: (err as Error).message });
+    }
+  });
+
+  // `resolve_card {card, reason}`: the Workspace agent takes an open card of its own Workspace off "Needs you", with a
+  // reason kept in the Cleared history (chat-ask.ts `resolveCard`). Workspace agent only.
+  r.post('/mcp/cards/resolve', (req, res) => {
+    try {
+      const pane = req.headers['x-shephrd-pane'];
+      const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
+      if (caller.level !== 'workspace') throw new ScopeError(403, 'resolve_card is for the Workspace agent; a Project agent reports with report_to_workspace');
+      res.json(resolveCard(caller.workspace.id, (req.body ?? {}) as Record<string, unknown>));
+    } catch (err) {
+      res.status(err instanceof ScopeError || err instanceof ResolveCardError ? err.status : 500).json({ error: (err as Error).message });
     }
   });
 

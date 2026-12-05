@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { feedbackReportText, getFeedback, listFeedback, readFeedbackBody, submitFeedback, triageFeedback, FeedbackError } from './feedback.ts';
+import type { AttentionPr } from '@shephrd/shared';
+import { feedbackProgress, feedbackReportText, fixRequestFor, getFeedback, listFeedback, readFeedbackBody, submitFeedback, triageFeedback, FeedbackError } from './feedback.ts';
 
 /** The feedback store: submit → list → triage once, with validation refusals. */
 describe('feedback reports', () => {
@@ -43,5 +44,52 @@ describe('feedback reports', () => {
     assert.match(text, /Feedback from Share links \[wT:t1\] \(fb-[0-9a-f]+, stuck\): Loop/);
     assert.match(text, /triage_feedback/);
     assert.match(text, /spawn_session/);
+  });
+});
+
+/** A feedback card follows its fix (feedbackProgress): where the fix is, and when the card can clear itself. */
+describe('feedback progress', () => {
+  const pr = (n: number, state: 'open' | 'draft' | 'merged' | 'closed') => ({ url: `https://github.com/o/r/pull/${n}`, number: n, repo: 'o/r', title: `PR ${n}`, state }) as AttentionPr;
+  const ref = (n: number) => ({ url: `https://github.com/o/r/pull/${n}`, number: n, title: null });
+  const reads = (...prs: AttentionPr[]) => (u: string) => prs.find((p) => p.url === u) ?? null;
+  const valid = { status: 'triaged-valid' as const, sessionId: 'w1:tJ' };
+
+  test('the fix request is the one whose Sessions include the triaged Session (tab or pane id)', () => {
+    const reqs = [
+      { id: 'a', sessions: [{ orchestratorId: 'w1:tA', paneId: 'w1:pA', label: 'A' }] },
+      { id: 'b', sessions: [{ orchestratorId: 'w1:tJ', paneId: 'w1:pK', label: 'Fix' }] },
+    ];
+    assert.equal(fixRequestFor('w1:tJ', reqs)?.id, 'b');
+    assert.equal(fixRequestFor('w1:pK', reqs)?.id, 'b');
+    assert.equal(fixRequestFor('w1:tZ', reqs), null);
+    assert.equal(fixRequestFor(null, reqs), null);
+  });
+
+  test('untriaged or no fix known: nothing to add', () => {
+    assert.deepEqual(feedbackProgress({ status: 'new', sessionId: null }, null, reads()), { resolve: null, line: null });
+    assert.deepEqual(feedbackProgress(valid, null, reads()), { resolve: null, line: null });
+  });
+
+  test('invalid or duplicate: nothing to fix, the card clears', () => {
+    assert.equal(feedbackProgress({ status: 'triaged-invalid', sessionId: null }, null, reads()).resolve, 'triaged');
+    assert.equal(feedbackProgress({ status: 'triaged-duplicate', sessionId: null }, null, reads()).resolve, 'triaged');
+  });
+
+  test('the fix landed: its request is done, or every PR it opened merged', () => {
+    // The case the user hit: fix request done with #246 merged.
+    const done = feedbackProgress(valid, { status: 'done', prs: [ref(246)] }, reads(pr(246, 'merged')));
+    assert.equal(done.resolve, 'request-done');
+    assert.deepEqual(done.resolve && done.prs.map((p) => p.number), [246]);
+    assert.equal(feedbackProgress(valid, { status: 'review', prs: [ref(246), ref(247)] }, reads(pr(246, 'merged'), pr(247, 'merged'))).resolve, 'merged');
+  });
+
+  test('still underway: the line says where, and an unreadable PR is not counted as merged', () => {
+    assert.deepEqual(feedbackProgress(valid, { status: 'in-progress', prs: [] }, reads()), { resolve: null, line: 'Fix: its Session is still working; no PR yet.' });
+    assert.deepEqual(feedbackProgress(valid, { status: 'review', prs: [ref(246), ref(247)] }, reads(pr(246, 'merged'), pr(247, 'draft'))), {
+      resolve: null,
+      line: 'Fix: PR #247 (draft) open, not merged yet.',
+    });
+    assert.equal(feedbackProgress(valid, { status: 'review', prs: [ref(246)] }, reads()).resolve, null, 'gh could not read it');
+    assert.match((feedbackProgress(valid, { status: 'cancelled', prs: [] }, reads()) as { line: string }).line, /cancelled/);
   });
 });

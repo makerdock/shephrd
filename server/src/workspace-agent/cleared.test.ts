@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AttentionItem, AttentionPr } from '@shephrd/shared';
-import { allMerged, clearedEntry, clearedFor, clearedLabel, clearsOnMerge, endedRequest, saveCleared, CLEARED_MAX, CLEARED_TTL_MS } from './cleared.ts';
+import { allSettled, clearedEntry, clearedFor, clearedLabel, clearsOnMerge, endedRequest, saveCleared, CLEARED_MAX, CLEARED_TTL_MS } from './cleared.ts';
 
 const item = (p: Partial<AttentionItem>): AttentionItem =>
   ({ id: 'x', workspaceId: 'wU', kind: 'pr', title: 'T', summary: 's', at: 0, orchestratorId: null, paneId: null, requestId: null, pr: null, options: [], actions: [], ...p }) as AttentionItem;
@@ -31,14 +31,19 @@ test('question cards whose request ended', () => {
   assert.equal(endedRequest(item({ kind: 'blocked' }), { status: 'done' }), null);
 });
 
-test('every covered PR merged, labels and the history store', () => {
+test('every covered PR merged or closed, labels and the history store', () => {
   const read = (m: Record<string, AttentionPr | null>) => (u: string) => m[u] ?? null;
   const a = pr(1, 'merged');
   const b = pr(2, 'open');
-  assert.equal(allMerged([a.url], read({ [a.url]: a })), true);
-  assert.equal(allMerged([a.url, b.url], read({ [a.url]: a, [b.url]: b })), false, 'one still open');
-  assert.equal(allMerged([a.url, b.url], read({ [a.url]: a })), false, 'one unreadable');
-  assert.equal(allMerged([], read({})), false);
+  const c = pr(3, 'closed');
+  assert.equal(allSettled([a.url], read({ [a.url]: a })), 'merged');
+  assert.equal(allSettled([a.url, b.url], read({ [a.url]: a, [b.url]: b })), null, 'one still open');
+  assert.equal(allSettled([a.url, b.url], read({ [a.url]: a })), null, 'one unreadable');
+  assert.equal(allSettled([], read({})), null);
+  assert.equal(allSettled([c.url], read({ [c.url]: c })), 'closed', 'closed without merging, on GitHub or here');
+  assert.equal(allSettled([a.url, c.url], read({ [a.url]: a, [c.url]: c })), 'closed', 'one merged, one closed');
+  assert.equal(clearedLabel('closed', [{ number: 3 }]), 'Closed #3 · auto-dismissed');
+  assert.equal(clearedLabel('triaged', []), 'No fix needed · auto-dismissed');
   assert.equal(clearedLabel('merged', [{ number: 155 }]), 'Merged #155 · auto-dismissed');
   assert.equal(clearedLabel('request-cancelled', []), 'Request cancelled · auto-dismissed');
   assert.equal(clearedEntry(item({ id: 'c' }), 'merged', [pr(9, 'merged'), pr(3, 'merged')], 5).label, 'Merged #3, #9 · auto-dismissed');

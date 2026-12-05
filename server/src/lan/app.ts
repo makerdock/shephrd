@@ -67,8 +67,8 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * `/calls/:id/tool`, `/calls/:id/resume`, `/calls/:id/end`).
  * Squash-merge a card's PR after an explicit confirm on the phone (`/attention/merge`: that card's PR only, gated like
  * the Mac's). Re-read a card's PR when it comes into view (`/attention/pr-status`), ask its Session to fix
- * conflicts or checks (`/attention/fix`, reopening a closed one), and dismiss a merged or closed PR's card
- * (`/attention/pr-dismiss`). Snooze a card or bring it back (`/attention/snooze`, `/attention/unsnooze`, and the
+ * conflicts or checks (`/attention/fix`, reopening a closed one), and dismiss a merged or closed PR's card or an
+ * agent's informational feedback card (`/attention/pr-dismiss`). Snooze a card or bring it back (`/attention/snooze`, `/attention/unsnooze`, and the
  * snoozed list). Nothing else here merges, and nothing discards or spawns: the feed's general Dismiss, and
  * raw keys to a pane (`/agents/:paneId/keys`, `/agents/:paneId/prompt/answer`), stay on the Mac. (An approved plan or a finished ops task then closes the way any delivered
  * Session does: reversibly, never with unsaved work.)
@@ -124,7 +124,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // "Fix conflicts" / "Fix checks": the card's own Session is sent a fixed message naming its PR (no free text), or the
   // closed one is reopened (reversible) to receive it. Nothing merges or discards.
   route('POST', '/api/attention/fix'),
-  // Dismiss a card whose PR is merged or closed, and no other card (the feed's general Dismiss stays on the Mac).
+  // Dismiss a card whose PR is merged or closed, or an agent's informational feedback (`report`) card, and no other card
+  // (the feed's general Dismiss stays on the Mac).
   route('POST', '/api/attention/pr-dismiss'),
   // Snooze a card until a time, or bring it back (reversible: the card returns on its own when its time is up or it
   // changes). Nothing merges, discards or reaches a Session.

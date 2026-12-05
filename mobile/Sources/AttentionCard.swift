@@ -13,7 +13,9 @@ import SwiftUI
 /// card, a decision or answer whose refs name one) has the Merge quick action under it (`CardMergeRow`: two taps, through
 /// the allowlisted `/api/attention/merge`), or why it can't be merged. The card reads its PR again when it comes into view
 /// (`/api/attention/pr-status`): a PR merged or closed elsewhere shows "✓ Merged" with Dismiss (`/api/attention/pr-dismiss`,
-/// such cards only), and a conflicting one "Fix conflicts". Any other card's Dismiss stays on the Mac.
+/// such cards only), and a conflicting one "Fix conflicts". An agent's feedback report (`report`) has Dismiss in its footer
+/// and ⋯ menu (the same route); it also clears itself once its fix lands (server feedback.ts). Any other card's Dismiss
+/// stays on the Mac.
 struct AttentionCard: View {
     @Environment(MobileStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
@@ -160,6 +162,9 @@ struct AttentionCard: View {
                     Link(destination: url) { Label("Open the pull request", systemImage: "arrow.triangle.pull") }
                 }
                 Menu("Snooze", systemImage: "clock") { SnoozeMenuItems(item: item, custom: $snoozeCustom) }
+                if item.kind == .report {
+                    Button("Dismiss", systemImage: "xmark", action: dismiss)
+                }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text2)
                     .frame(width: 32, height: 28).contentShape(Rectangle())
@@ -190,6 +195,10 @@ struct AttentionCard: View {
     private var footer: some View {
         HStack(spacing: 8) {
             Button("Reply", action: reply).buttonStyle(CapsuleButtonStyle(filled: false, height: 34))
+            if item.kind == .report {
+                // An agent's feedback report is informational: clear it here (it also clears itself once its fix lands).
+                Button("Dismiss", action: dismiss).buttonStyle(CapsuleButtonStyle(filled: false, height: 34))
+            }
             Spacer(minLength: 0)
             if let url = item.pr.flatMap({ URL(string: $0.url) }) {
                 Link(destination: url) { Label("PR", systemImage: "arrow.up.right").font(.subheadline.weight(.semibold)) }
@@ -212,6 +221,7 @@ struct AttentionCard: View {
 
     private func open() { tapped += 1; onOpen() }
     private func reply() { tapped += 1; onReply() }
+    private func dismiss() { tapped += 1; Task { await store.dismissSettled(item) } }
 
     /// The Mac card's title: a `blocked` item's question without its "<Session>: " prefix, an outcome's Session name
     /// after its "Review plan: " label, else the item's title.
