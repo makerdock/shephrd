@@ -4,6 +4,8 @@ import { SkillError, SkillsService } from './service.ts';
 import type { CapabilitiesFleet } from '../capabilities/routes.ts';
 import { catalogRouter } from './catalog-routes.ts';
 import { createCatalog, type Catalog } from './catalog.ts';
+import { copyRouter } from './copy-routes.ts';
+import { SkillCopier, type CopyDeps } from './copy.ts';
 import { createUpdates, type UpdateRegistry, type Updates } from './updates.ts';
 
 /**
@@ -29,6 +31,8 @@ export interface SkillsRouterOptions {
   catalog?: Catalog;
   updates?: Updates;
   emit?: (ev: ServerEvent) => void;
+  /** Stand-ins for `gh` and the target's GitHub origin (T6 tests). */
+  copy?: Pick<CopyDeps, 'gh' | 'repoOf'>;
 }
 
 /** Who is writing: a LAN device (lan/app.ts sets `res.locals.device`), else the user at the Mac. */
@@ -57,7 +61,7 @@ function fail(res: Response, err: unknown) {
   res.status(500).json({ error: 'skills: internal error' });
 }
 
-export function skillsRouter(_fleet: CapabilitiesFleet, opts: SkillsRouterOptions = {}) {
+export function skillsRouter(fleet: CapabilitiesFleet, opts: SkillsRouterOptions = {}) {
   const r = express.Router();
   const service = opts.service ?? new SkillsService({ emit: opts.emit });
   const json = express.json({ limit: '16kb' });
@@ -70,6 +74,9 @@ export function skillsRouter(_fleet: CapabilitiesFleet, opts: SkillsRouterOption
   };
 
   service.sync();
+
+  // T6: copy into another Workspace, and the Workspace source of import (it must come before T2's import route).
+  r.use(copyRouter({ copier: new SkillCopier({ service, fleet, ...opts.copy }), guard: write(false), callerOf, fail }));
 
   r.get('/skills', handle(() => service.overview()));
   r.post('/skills/import', write(false), json, handle((req, res) => service.import(req.body, callerOf(res))));

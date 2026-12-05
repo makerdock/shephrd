@@ -551,6 +551,9 @@ POST /skills/:id/enable {reviewedHash} ──409 unless == hash──▶ syncSki
 | `skills/routes.ts` | `skillsRouter` (the aggregator T3, T4, T6 add one line to). Write routes need `X-Shephrd`; a device may only disable/remove, and only with `full` scope (handler-side, not just the LAN allowlist). |
 | `skills/cloud-spec.ts` | `enabledCloudSkills()` for T5: enabled, `cloud`, not `DENIED_SKILLS`, store verified; a pin for repo skills, else a tarball. |
 | `skills/fixture.test-util.ts` | Test helper: temp HOME and a local bare-repo "GitHub". |
+| `skills/copy.ts` | T6. `SkillCopier`: `importWorkspace` (project skill → `SkillsService.importLocal`, `pending-review`, `source.kind: 'workspace'`) and `copy` (`pr`: worktree of the target from `origin/<default>`, files, `skills-lock.json` entry, commit, push, `gh pr create` through an injectable `GhRunner`, always removed; `local`: files + `.git/info/exclude`, rolled back on failure). `stageFolder` reads a source with the fetcher's limits and refuses symlinks; one copy per target checkout at a time. |
+| `skills/copy-routes.ts` | `POST /skills/copy` and the Workspace source of `POST /skills/import` (mounted by `skills/routes.ts` before T2's import; other sources fall through). `X-Shephrd`, no device. |
+| `skills/lockfile.ts` | `skills-lock.json` v2 read/write: `lockWith` changes one entry and keeps the rest; a file that is not a lock file is never overwritten (`LockError`). |
 
 Machine move (`machine-move/`) carries Workspace records and git, not data-dir files, so the skills store does not travel; a new machine re-imports (and re-reviews) its skills.
 

@@ -210,6 +210,26 @@ export class SkillsService {
     });
   }
 
+  /**
+   * T6: adopt a folder staged by `copy.ts` (a Workspace's project skill) as a `pending-review` skill. Same quarantine as a
+   * fetched one: stored by hash, nothing linked until a review of this exact hash enables it. `dir` is moved into the store.
+   */
+  importLocal(skill: Omit<InstalledSkill, 'state' | 'cloud' | 'flags' | 'scope'>, dir: string, by: string): Promise<InstalledSkill> {
+    return this.serial(() => {
+      const existing = readRegistry(this.paths.registry).find((s) => s.id === skill.id);
+      if (existing && existing.state === 'enabled') {
+        fs.rmSync(dir, { recursive: true, force: true });
+        throw new SkillError(409, 'already installed and enabled; remove it first to import a newer copy');
+      }
+      const folder = putStore(this.paths.store, skill.hash, dir);
+      const next: InstalledSkill = { ...skill, scope: 'user', state: 'pending-review', cloud: true, flags: scanSkill(folder).flags };
+      const rest = readRegistry(this.paths.registry).filter((s) => s.id !== skill.id);
+      this.commit([...rest, next], by);
+      this.audit(by, next, 'import');
+      return next;
+    });
+  }
+
   /** Files and flags of the stored version; with `toRef`, of that commit instead, and what changed against the stored one. */
   review(id: string, toRef?: string): Promise<SkillReview> {
     return this.serial(async () => {
