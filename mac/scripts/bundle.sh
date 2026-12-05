@@ -4,8 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift build -c release
-BIN="$(swift build -c release --show-bin-path)/Shephrd"
+# Symbols stay: `-g` keeps DWARF, nothing is stripped, and a dSYM is written next to the bundle (build/Shephrd.app.dSYM),
+# so a spindump or hang report names Shephrd's own frames instead of bare addresses.
+swift build -c release -Xswiftc -g
+BIN="$(swift build -c release -Xswiftc -g --show-bin-path)/Shephrd"
 
 APP=build/Shephrd.app
 rm -rf "$APP"
@@ -64,6 +66,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+dsymutil "$BIN" -o build/Shephrd.app.dSYM 2>/dev/null || echo "dsymutil failed: no dSYM"
 codesign --force --sign - "$APP"
 # Register the shephrd:// scheme with Launch Services (no-op when already registered).
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" 2>/dev/null || true

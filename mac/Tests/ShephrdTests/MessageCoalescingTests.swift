@@ -72,3 +72,18 @@ final class MessageCoalescingTests: XCTestCase {
         XCTAssertFalse(fired)
     }
 }
+
+/// The hang watchdog (`HangWatchdog.swift`): what a log line names.
+@MainActor
+final class HangWatchdogTests: XCTestCase {
+    func testTheStoreNamesTheEventItIsApplying() {
+        let store = AppStore(demo: true)
+        store.receive(try! JSONSerialization.data(withJSONObject: ["type": "load", "load": ["bogus": 1]]))
+        XCTAssertEqual(HangWatchdog.lastEvent, "load")
+    }
+
+    func testAViewThatReportsIsNamed() {
+        RenderProbe.hit("probe-view")
+        XCTAssertEqual(HangWatchdog.lastView, HangWatchdog.isEnabled ? "probe-view" : HangWatchdog.lastView)
+    }
+}

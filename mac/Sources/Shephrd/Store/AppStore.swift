@@ -459,6 +459,7 @@ final class AppStore {
     /// instead of one per token. Any other event applies the held ones first, so order is kept.
     func receive(_ data: Data, coalescing: Bool = false) {
         let type = DecodeDiagnostics.eventType(data)
+        HangWatchdog.note(event: type)
         do {
             let event = try JSONDecoder().decode(ServerEvent.self, from: data)
             recordSkipped(type: type)

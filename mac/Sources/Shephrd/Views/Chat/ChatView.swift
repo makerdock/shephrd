@@ -295,6 +295,7 @@ private struct ChatTranscriptRows: View, Equatable {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("chatRows")
         let wsAgent = agentWorkspaceId.map(store.agentState)
         let approval = wsAgent?.approval
         let blocked = agent?.status == .blocked
