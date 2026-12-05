@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Creates the parent issue and one issue per brief. Needs a gh token with issues:write. Not run by the planning Session.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+BR=skills/briefs
+gh label create skills --color 5319e7 --description "Skills feature" 2>/dev/null || true
+parent=$(gh issue create --label skills --title "Skills: import, manage and sync agent skills (parent)" --body "Root branch \`feat/skills-registry\`. Index and briefs: https://github.com/makerdock/shephrd/blob/$BR/briefs/INDEX.md" | tail -1)
+echo "parent: $parent"
+gh issue create --label skills --title "S1: Spike: how each harness discovers skills" --body "Parent: $parent\nWave 0. Depends on: none. Swift: no.\nBrief: https://github.com/makerdock/shephrd/blob/$BR/briefs/S1.md\nBranch feat/skills-s1-spike from feat/skills-registry." | tail -1
+gh issue create --label skills --title "T1: Contract: wire types, Swift mirrors, API.md stub" --body "Parent: $parent\nWave 0. Depends on: none. Swift: yes (draft PR, NoMac).\nBrief: https://github.com/makerdock/shephrd/blob/$BR/briefs/T1.md\nBranch feat/skills-t1-contract from feat/skills-registry." | tail -1
+gh issue create --label skills --title "T2: Registry, content store, fetcher, materialization, lifecycle routes" --body "Parent: $parent\nWave 1. Depends on: T1, S1. Swift: no.\nBrief: https://github.com/makerdock/shephrd/blob/$BR/briefs/T2.md\nBranch feat/skills-t2-registry from feat/skills-registry." | tail -1
+gh issue create --label skills --title "T3: Project skill scanner and per-Workspace skills routes" --body "Parent: $parent\nWave 1. Depends on: T1. Swift: no.\nBrief: https://github.com/makerdock/shephrd/blob/$BR/briefs/T3.md\nBranch feat/skills-t3-project-scan from feat/skills-registry." | tail -1
+gh issue create --label skills --title "T4: skills.sh adapter: search, detail and audits, update checker" --body "Parent: $parent\nWave 1. Depends on: T1. Swift: no.\nBrief: https://github.com/makerdock/shephrd/blob/$BR/briefs/T4.md\nBranch feat/skills-t4-catalog from feat/skills-registry." | tail -1
+gh issue create --label skills --title "T5: Cloud sync: registry skills reach every box at Session start" --body "Parent: $parent\nWave 2. Depends on: T2. Swift: no.\nBrief: https://github.com/makerdock/shephrd/blob/$BR/briefs/T5.md\nBranch feat/skills-t5-cloud-sync from feat/skills-registry." | tail -1
+gh issue create --label skills --title "T6: Copy a skill into another Workspace (PR or local) and project → user import" --body "Parent: $parent\nWave 2. Depends on: T2, T3. Swift: no.\nBrief: https://github.com/makerdock/shephrd/blob/$BR/briefs/T6.md\nBranch feat/skills-t6-copy from feat/skills-registry." | tail -1
+gh issue create --label skills --title "T7a: Mac: Settings → Skills (Installed, Browse, Review sheet, updates)" --body "Parent: $parent\nWave 2. Depends on: T1, T2, T4. Swift: yes (draft PR, NoMac).\nBrief: https://github.com/makerdock/shephrd/blob/$BR/briefs/T7a.md\nBranch feat/skills-t7a-mac-settings from feat/skills-registry." | tail -1
+gh issue create --label skills --title "T7b: Mac: per-Workspace Skills section and Copy sheet" --body "Parent: $parent\nWave 3. Depends on: T3, T6, T7a. Swift: yes (draft PR, NoMac).\nBrief: https://github.com/makerdock/shephrd/blob/$BR/briefs/T7b.md\nBranch feat/skills-t7b-mac-workspace from feat/skills-registry." | tail -1
+gh issue create --label skills --title "T8: iPhone: read-only Skills view" --body "Parent: $parent\nWave 3. Depends on: T1, T3. Swift: yes (draft PR, NoMac).\nBrief: https://github.com/makerdock/shephrd/blob/$BR/briefs/T8.md\nBranch feat/skills-t8-iphone from feat/skills-registry." | tail -1
