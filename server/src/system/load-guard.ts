@@ -79,6 +79,8 @@ export interface GuardDeps {
   /** Process details and the one signal Stop sends (orphans.ts `liveProcs`). Absent: orphans show without a cwd and
    * Stop is refused. */
   procs?: OrphanProcs;
+  /** Cards other modules own (the cloud spend card): shown with the guard's own, dismissable the same way. */
+  extraCards?(now: number): { id: string; title: string; summary: string; headline: string; fingerprint: string }[];
   /** Keeps `GuardTold` across restarts. */
   store?: { read(): GuardTold | null; write(told: GuardTold): void };
 }
@@ -489,6 +491,7 @@ export class LoadGuard {
       c.orphan = o;
       cards.push(c);
     }
+    for (const e of this.deps.extraCards?.(now) ?? []) cards.push(card(e.id, e.title, e.summary, now, e.headline, e.fingerprint));
     for (const c of cards) {
       if (!this.seen.has(c.id)) this.seen.set(c.id, now);
       c.at = this.seen.get(c.id)!;

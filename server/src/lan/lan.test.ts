@@ -178,6 +178,12 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/machines'],
   ['DELETE', '/api/machines'],
   ['GET', '/api/machines/x'],
+  // Box and NoMac control: full scope only (a phone gets 404 on every one).
+  ['POST', '/api/machines/boxes/b1/stop'],
+  ['POST', '/api/machines/boxes/b1/resume'],
+  ['DELETE', '/api/machines/boxes/b1'],
+  ['POST', '/api/machines/nomac/stop'],
+  ['PUT', '/api/machines/nomac/cap'],
 ];
 
 const ALLOWED: [string, string][] = [

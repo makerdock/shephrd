@@ -2,8 +2,9 @@ import type { LanDevice, Machine, MachineList, MachineStatus, SystemLoad } from 
 import type { Box, BoxProvider } from '../cloud/provider.ts';
 import { CliMissingError } from '../cloud/instabox.ts';
 import { APP_META } from '../cloud/lifecycle.ts';
+import { boxHourlyUsd, boxSpentTodayUsd, shephrdBoxesTodayUsd, spendWatch } from '../cloud/spend.ts';
 import { redact } from '../redact.ts';
-import { nomacMachine, type NomacRunner } from './nomac.ts';
+import { nomacMachine, type NomacRunner, type NomacSpendDeps } from '../cloud/nomac.ts';
 
 /**
  * `GET /api/machines` (docs/API.md "Machines"): one read of every source, assembled into a `MachineList`. Pure over its
@@ -27,6 +28,8 @@ export interface MachineDeps {
     capUsd: () => number;
   };
   nomac: NomacRunner;
+  /** NoMac's daily cap and credit used today; absent: the row shows credit only. */
+  nomacSpend?: NomacSpendDeps;
   now: () => number;
   /** Per-source budget; a slower source counts as failed. Default 10 s. */
   timeoutMs?: number;
@@ -105,7 +108,14 @@ function deviceMachine(d: LanDevice, now: number): Machine {
 
 const BOX_STATUS: Record<string, MachineStatus> = { running: 'ok', creating: 'busy', paused: 'paused', stopped: 'paused' };
 
-function boxMachine(b: Box, owners: string[], workerAlive: boolean): Machine {
+/** The box's estimated cost today (`cost`), or nothing when its age is unknown. Always marked estimated. */
+function estimate(b: Box, now: number): Pick<Machine, 'cost'> | Record<string, never> {
+  const spentUsd = boxSpentTodayUsd(b, now);
+  if (spentUsd == null) return {};
+  return { cost: { spentUsd, ...(b.state === 'running' ? { perHourUsd: boxHourlyUsd() } : {}), estimated: true } };
+}
+
+function boxMachine(b: Box, owners: string[], workerAlive: boolean, now: number): Machine {
   const worker = b.meta.shephrd_role === 'worker';
   const orphan = owners.length === 0 && !workerAlive;
   const status = BOX_STATUS[b.state] ?? 'unreachable';
@@ -117,7 +127,9 @@ function boxMachine(b: Box, owners: string[], workerAlive: boolean): Machine {
     status,
     detail: `${b.state} · ${who}`,
     sessions: owners,
-    actions: [],
+    // Stop only a running box; resume a paused or stopped one; delete either. The routes re-check the box is Shephrd's.
+    actions: b.state === 'running' ? ['stop', 'delete'] : b.state === 'paused' || b.state === 'stopped' ? ['resume', 'delete'] : ['delete'],
+    ...(estimate(b, now)),
     box: { state: b.state, ownerSessionId: owners[0] ?? null, orphan, worker },
   };
 }
@@ -137,7 +149,7 @@ export async function assembleMachines(deps: MachineDeps): Promise<MachineList> 
     soft(() => deps.cloud.provider.list({ [APP_META]: '1' }), ms),
     soft(() => deps.cloud.provider.spentToday(), ms),
     soft(deps.workerBoxes, ms),
-    soft(() => nomacMachine(deps.nomac), ms),
+    soft(() => nomacMachine(deps.nomac, deps.nomacSpend), ms),
   ]);
 
   if (!loadR.ok) notes.push(`Load: ${why(loadR.error)}`);
@@ -146,15 +158,18 @@ export async function assembleMachines(deps: MachineDeps): Promise<MachineList> 
   if (devicesR.ok) machines.push(...devicesR.value.filter((d) => d.revokedAt == null).map((d) => deviceMachine(d, now)));
   else notes.push(`Paired devices: ${why(devicesR.error)}`);
 
+  let shephrdToday: number | null = null;
   const cliMissing = !boxesR.ok && boxesR.error instanceof CliMissingError;
   const cloudOn = deps.cloud.enabled() || boxesR.ok;
   if (boxesR.ok) {
     const workers = new Set(workersR.ok ? workersR.value : []);
     if (!workersR.ok) notes.push(`Cloud Workers: ${why(workersR.error)}`);
-    for (const b of boxesR.value.filter((x) => x.state !== 'gone')) {
+    const mine = boxesR.value.filter((x) => x.state !== 'gone');
+    shephrdToday = shephrdBoxesTodayUsd(mine, now);
+    for (const b of mine) {
       const owners = sessions.filter((s) => s.box === b.id).map((s) => s.id);
       // Without the Worker list a Worker's box would read as an orphan; call it owned rather than guess.
-      machines.push(boxMachine(b, owners, workers.has(b.id) || (!workersR.ok && b.meta.shephrd_role === 'worker')));
+      machines.push(boxMachine(b, owners, workers.has(b.id) || (!workersR.ok && b.meta.shephrd_role === 'worker'), now));
     }
   } else if (deps.cloud.enabled() || !cliMissing) {
     notes.push(`Instabox: ${why(boxesR.error)}`);
@@ -163,7 +178,11 @@ export async function assembleMachines(deps: MachineDeps): Promise<MachineList> 
   let spend: MachineList['spend'];
   if (cloudOn) {
     spend = { capUsd: deps.cloud.capUsd() };
-    if (spentR.ok && spentR.value != null) spend.instaboxAccountTodayUsd = spentR.value;
+    if (spentR.ok && spentR.value != null) {
+      spend.instaboxAccountTodayUsd = spentR.value;
+      spendWatch.note(spentR.value, spend.capUsd!, now);
+    }
+    if (shephrdToday != null) spend.shephrdBoxesTodayUsd = shephrdToday;
     else if (!spentR.ok && boxesR.ok) notes.push(`Instabox spend: ${why(spentR.error)}`);
   }
 

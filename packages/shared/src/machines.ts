@@ -26,8 +26,26 @@ export type MachineStatus = 'ok' | 'busy' | 'overloaded' | 'paused' | 'needs-rep
 /**
  * What the client may do to this machine; only actions whose route exists are listed.
  * - `revoke`: a device; `POST /api/lan/devices/:id/revoke` (Mac or full scope only, never the phone).
+ * - `stop`: a running box (`POST /api/machines/boxes/:id/stop`) or the NoMac Mac this server started
+ *   (`POST /api/machines/nomac/stop`).
+ * - `resume`: a paused or stopped box (`POST /api/machines/boxes/:id/resume`).
+ * - `delete`: a box (`DELETE /api/machines/boxes/:id`). Box actions are full scope only, never on the phone's allowlist.
  */
-export type MachineAction = 'revoke';
+export type MachineAction = 'revoke' | 'stop' | 'resume' | 'delete';
+
+/** Body of a box stop / delete. Without `force` the server refuses while the box holds uncommitted or unpushed work. */
+export interface MachineActionRequest {
+  force?: boolean;
+}
+
+/** A box action's answer: `200 {ok: true}`, or the refusal body below (`409` for unpushed work, `404` / `502` otherwise). */
+export interface MachineActionRefusal {
+  error: string;
+  /** `unpushed`: the box has work that would be lost; send `force: true` after the user confirms. */
+  reason: 'unpushed' | 'unreadable' | 'not-shephrd' | 'failed';
+  /** What would be lost ("2 unpushed commits"), for `unpushed`. */
+  lost?: string[];
+}
 
 /** Money, in USD. Always an estimate: Instabox reports spend per account per UTC day, not per box. */
 export interface MachineCost {
@@ -69,6 +87,11 @@ export interface MachineNomacInfo {
   running: boolean;
   /** Credit left on the account, from `nomac whoami`; absent when unread. */
   creditUsd?: number;
+  /** NoMac's daily spend cap in USD (`SHEPHRD_NOMAC_DAILY_USD`, the Machines page, default 3), and credit used today (UTC, estimated from the credit drop). */
+  capUsd?: number;
+  spentTodayUsd?: number;
+  /** The running Mac was started from another folder: Shephrd lists it but won't stop it. */
+  elsewhere?: boolean;
 }
 
 export interface Machine {
@@ -99,7 +122,7 @@ export interface MachineList {
   /**
    * Cloud spend today (UTC day), estimated. `instaboxAccountTodayUsd` is the whole Instabox account; the daily cap
    * (`capUsd`, Settings → Instabox) applies to that total. `shephrdBoxesTodayUsd` is Shephrd's boxes alone, when the
-   * provider can split it out (Instabox can't today, so it is absent). Absent when Instabox isn't set up.
+   * provider can split it out: the sum of each Shephrd box's estimated cost today (`Machine.cost.spentUsd`). Absent when Instabox isn't set up.
    */
   spend?: { instaboxAccountTodayUsd?: number; shephrdBoxesTodayUsd?: number; capUsd?: number };
   /** One line per source that couldn't be read ("Instabox: not signed in"). Empty when every source answered. */

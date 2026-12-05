@@ -4,7 +4,7 @@ import type { LanDevice, SystemLoad } from '@shephrd/shared';
 import { CliMissingError } from '../cloud/instabox.ts';
 import { FakeProvider } from '../cloud/provider.ts';
 import { assembleMachines, relative, type MachineDeps } from './assemble.ts';
-import { nomacMachine, parseCredit, parseStatus, type NomacRunner } from './nomac.ts';
+import { nomacMachine, parseCredit, parseStatus, type NomacRunner } from '../cloud/nomac.ts';
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -107,6 +107,8 @@ describe('machines: assembly', () => {
     assert.deepEqual(b1!.sessions, ['wA:t2']);
     assert.deepEqual(b1!.box, { state: 'running', ownerSessionId: 'wA:t2', orphan: false, worker: false });
     assert.deepEqual(b3!.box, { state: 'running', ownerSessionId: null, orphan: false, worker: true });
+    assert.deepEqual(b1!.actions, ['stop', 'delete']);
+    assert.deepEqual(list.machines[4]!.actions, ['resume', 'delete']);
     assert.equal(nomac!.detail, 'No Mac running · $8.23 credit left');
     assert.deepEqual(nomac!.nomac, { running: false, creditUsd: 8.23 });
     assert.deepEqual(list.spend, { capUsd: 5, instaboxAccountTodayUsd: 1.25 });
@@ -134,6 +136,22 @@ describe('machines: assembly', () => {
     server = (await assembleMachines(deps)).machines[0]!;
     assert.equal(server.status, 'paused');
     assert.match(server.detail, /Pause all is on$/);
+  });
+});
+
+describe('machines: spend', () => {
+  it("estimates each box and sums Shephrd's boxes next to the account total; the cap stays on the account", async () => {
+    const { deps, provider } = setup();
+    const start = Math.floor(NOW / DAY) * DAY;
+    for (const id of ['b1', 'b3']) provider.boxes.get(id)!.createdAt = Math.max(start, NOW - 2 * 3_600_000);
+    provider.boxes.get('b2')!.createdAt = NOW - DAY;
+    const list = await assembleMachines(deps);
+    const b1 = list.machines.find((m) => m.id === 'box:b1')!;
+    assert.equal(b1.cost!.estimated, true);
+    assert.equal(list.machines.find((m) => m.id === 'box:b2')!.cost!.spentUsd, 0, 'a paused box costs nothing');
+    assert.equal(list.spend!.shephrdBoxesTodayUsd, Math.round(b1.cost!.spentUsd! * 2 * 100) / 100);
+    assert.equal(list.spend!.instaboxAccountTodayUsd, 1.25);
+    assert.equal(list.spend!.capUsd, 5);
   });
 });
 
@@ -226,7 +244,8 @@ describe('machines: NoMac', () => {
     const out = await nomacMachine(async () => ({ code: 1, stdout: '', stderr: 'not logged in' }));
     assert.equal(out!.status, 'needs-repair');
     const elsewhere = await nomacMachine(async (a) => (a[0] === 'whoami' ? { code: 0, stdout: 'Mac credit:  $1.50 (x)', stderr: '' } : { code: 0, stdout: '{"session":null,"running_elsewhere":"ses_1"}', stderr: '' }));
-    assert.deepEqual(elsewhere!.nomac, { running: true, creditUsd: 1.5 });
+    assert.deepEqual(elsewhere!.nomac, { running: true, creditUsd: 1.5, elsewhere: true });
+    assert.deepEqual(elsewhere!.actions, [], 'a Mac another folder started is not ours to stop');
     assert.equal(elsewhere!.detail, 'A Mac is running (started from another folder) · $1.50 credit left');
     const broken = await nomacMachine(async (a) => (a[0] === 'whoami' ? { code: 0, stdout: '', stderr: '' } : { code: 0, stdout: 'not json', stderr: '' }));
     assert.equal(broken!.status, 'unreachable');

@@ -11,6 +11,8 @@ export interface Box {
   state: BoxState;
   /** Labels set at create; Shephrd's boxes carry `shephrd_session`. */
   meta: Record<string, string>;
+  /** Epoch ms the box was created, when the provider says (the spend estimate's start). */
+  createdAt?: number;
 }
 
 export interface CreateBoxOptions {
@@ -45,6 +47,10 @@ export interface BoxProvider {
   /** Run a bash script in the box, given on stdin (never argv). Wakes a paused box. */
   exec(boxId: string, script: string, opts?: { timeoutMs?: number }): Promise<ExecResult>;
   remove(boxId: string): Promise<void>;
+  /** Shut a box down (disks stay, processes don't). */
+  stop(boxId: string): Promise<void>;
+  /** Bring a paused or stopped box back. */
+  resume(boxId: string): Promise<void>;
   /** USD spent today on the account, or null when unknown. */
   spentToday(): Promise<number | null>;
   /** Hold the box awake for `ttlSec` (an activity lease); renew before it lapses. */
@@ -96,6 +102,18 @@ export class FakeProvider implements BoxProvider {
   async remove(boxId: string): Promise<void> {
     this.calls.push({ op: 'remove', args: [boxId] });
     this.boxes.delete(boxId);
+  }
+
+  async stop(boxId: string): Promise<void> {
+    this.calls.push({ op: 'stop', args: [boxId] });
+    const b = this.boxes.get(boxId);
+    if (b) b.state = 'stopped';
+  }
+
+  async resume(boxId: string): Promise<void> {
+    this.calls.push({ op: 'resume', args: [boxId] });
+    const b = this.boxes.get(boxId);
+    if (b) b.state = 'running';
   }
 
   async spentToday(): Promise<number | null> {
