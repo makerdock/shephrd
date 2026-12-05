@@ -2,6 +2,8 @@ import type { Fleet } from '../fleet.ts';
 import type { OrchestratorToolDef } from '../workspace-agent/orchestrator-tools.ts';
 import type { SupervisorMode } from '@shephrd/shared';
 import { readTools } from './tools-read.ts';
+import type { CloneDeps } from '../github/clone.ts';
+import { writeTools } from './tools-write.ts';
 
 /**
  * The Supervisor's tool registry: the one place its `def()` tools (workspace-agent/orchestrator-tools.ts) are listed,
@@ -17,12 +19,21 @@ export interface SupervisorToolContext {
   readonly fleet: Fleet;
   /** The current mode (`off` never runs a tool; `read-only` is what write tools must check before acting). */
   mode(): SupervisorMode;
+  /** The Workspace agents, as narrow as the write tools need: the Supervisor's instruction channel (`WorkspaceAgent.instruct`).
+   * The three below are the write tools' (tools-write.ts); the read tools' context omits them and the write tools refuse without them. */
+  readonly agents?: { get(workspaceId: string): { instruct(text: string, requestId: string): void } };
+  /** The user's message of the turn running now, or null when the turn began with a `[report]` (no consent from one). */
+  userTurn?(): string | null;
+  /** Ask the user to confirm on a card and wait for the answer (`SupervisorAgent.ask`): true when they said yes. */
+  confirm?(question: string, detail: string): Promise<boolean>;
+  /** Test seam: overrides for the clone job's dependencies (github/clone.ts). */
+  readonly cloneDeps?: Partial<CloneDeps>;
 }
 
 export type SupervisorToolBuilder = (ctx: SupervisorToolContext) => OrchestratorToolDef[];
 
 /** Append T4's and T5's builders here. */
-export const TOOL_BUILDERS: SupervisorToolBuilder[] = [readTools];
+export const TOOL_BUILDERS: SupervisorToolBuilder[] = [readTools, writeTools];
 
 export function supervisorTools(ctx: SupervisorToolContext): OrchestratorToolDef[] {
   return TOOL_BUILDERS.flatMap((build) => build(ctx));

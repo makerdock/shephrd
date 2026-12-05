@@ -9,6 +9,8 @@ import { redact } from '../redact.ts';
 import { imageBlocks } from '../tabs/new-tab.ts';
 import { composioMcpServer } from '../composio/agent-config.ts';
 import { locateTranscript } from '../transcripts/claude.ts';
+import { systemTurn } from '../transcripts/notice.ts';
+import type { CloneDeps } from '../github/clone.ts';
 import { DESTRUCTIVE_COMMAND, DESTRUCTIVE_REFUSAL, isReadOnlyCommand } from '../workspace-agent/shell-rules.ts';
 import { WORKSPACE_AGENT_DENIED_MCPS, chainHandoff, mcpToolPrefix, transcriptHandoff } from '../workspace-agent/agent.ts';
 import { orchestratorModelEnv } from '../workspace-agent/model.ts';
@@ -21,7 +23,7 @@ import { parseToolArgs, toolJsonSchema, type OrchestratorToolDef } from '../work
 import type { AgentBackend, BackendEvents } from '../workspace-agent/backend.ts';
 import { buildSupervisorContext, buildSupervisorPrompt } from './prompt.ts';
 import { countSupervisorTurn, readSupervisorSettings, readSupervisorState, saveSupervisorSession, supervisorSession } from './store.ts';
-import { supervisorTools } from './tools.ts';
+import { supervisorTools, type SupervisorToolContext } from './tools.ts';
 
 /**
  * The Supervisor agent (docs/adr/0006-supervisor-agent.md): one headless agent above every Workspace agent, with no
@@ -57,6 +59,11 @@ export function supervisorGuardDecision(toolName: string, toolInput: unknown): {
 export class SupervisorAgent {
   state: WorkspaceAgentState;
   private fleet: Pick<Fleet, 'state'>;
+  private agents: SupervisorToolContext['agents'];
+  /** The user's message the running turn answers; null when the turn began with a `[report]`. Consent for a clone reads it. */
+  private lastUser: string | null = null;
+  /** Test seam: the clone job's dependencies, passed to the write tools. */
+  cloneDeps: Partial<CloneDeps> | undefined;
   private emit: (ev: ServerEvent) => void;
   private backend: AgentBackend | null = null;
   private driver = 'sdk';
@@ -68,8 +75,9 @@ export class SupervisorAgent {
   /** Test seam: the backend a start builds (the real drivers when absent). */
   makeBackend: ((events: BackendEvents, ctx: { cwd: string; resume: string | undefined; systemPrompt: string; contextForTurn: (prompt: string) => Promise<string> }) => AgentBackend) | null = null;
 
-  constructor(fleet: Pick<Fleet, 'state'>, emit: (ev: ServerEvent) => void) {
+  constructor(fleet: Pick<Fleet, 'state'>, emit: (ev: ServerEvent) => void, agents: SupervisorToolContext['agents'] = { get: () => { throw new Error('No Workspace agents are wired to the Supervisor.'); } }) {
     this.fleet = fleet;
+    this.agents = agents;
     this.emit = emit;
     const saved = supervisorSession();
     this.state = { workspaceId: SUPERVISOR_ID, harness: orchestratorHarnessStatus().harness, sessionId: saved?.sessionId ?? null, status: 'off', approval: null, queued: 0, error: null, lastActivityAt: 0 };
@@ -211,9 +219,31 @@ export class SupervisorAgent {
     if (readSupervisorState().turnsToday >= settings.caps.turnsPerDay) throw new Error(`The Supervisor reached its daily limit of ${settings.caps.turnsPerDay} turns.`);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     countSupervisorTurn();
+    this.lastUser = message;
     this.state.queued++;
     this.set({ status: 'working' });
     this.pushes = this.pushes.then(() => this.pushUser(message)).catch((err) => {
+      this.state.queued = Math.max(0, this.state.queued - 1);
+      this.set({ error: (err as Error).message });
+    });
+  }
+
+  /**
+   * A Workspace agent's reply to a Supervisor instruction, forwarded by the server as `[report] <Workspace> replied: …`
+   * (a system turn: the Workspace agent's `report()` queueing). Never counted as a user turn and never an instruction itself:
+   * the server sends nothing on from it, so an instruct → reply → instruct chain only continues if the model itself calls the
+   * tool again (the per-turn and per-Workspace caps are T10's). Dropped while the Supervisor is off.
+   */
+  report(message: string) {
+    if (readSupervisorSettings().mode === 'off') return;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.state.queued++;
+    this.pushes = this.pushes.then(async () => {
+      if (!this.backend) this.start();
+      this.lastUser = null;
+      this.backend!.pushSystem(systemTurn('report', redact(message)));
+      this.set({ status: 'working' });
+    }).catch((err) => {
       this.state.queued = Math.max(0, this.state.queued - 1);
       this.set({ error: (err as Error).message });
     });
@@ -288,7 +318,14 @@ export class SupervisorAgent {
 
   private defs: OrchestratorToolDef[] | null = null;
   private toolDefs(): OrchestratorToolDef[] {
-    return (this.defs ??= supervisorTools({ fleet: this.fleet as Fleet, mode: () => readSupervisorSettings().mode }));
+    return (this.defs ??= supervisorTools({
+      fleet: this.fleet as Fleet,
+      mode: () => readSupervisorSettings().mode,
+      agents: this.agents,
+      userTurn: () => this.lastUser,
+      confirm: async (question, detail) => (await this.ask(question, detail, [{ key: 'yes', label: 'Clone it', description: null }, { key: 'no', label: 'Not now', description: null }])) === 'yes',
+      cloneDeps: this.cloneDeps,
+    }));
   }
 
   /** The catalog the stdio bridge lists (`GET /supervisor/tools`). */

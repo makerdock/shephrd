@@ -110,3 +110,38 @@ export function audit(snap: HerdrSnapshot | null, state: FleetState, transcriptO
     transcripts,
   };
 }
+
+/**
+ * The action audit: one row per write the Supervisor's tools make (supervisor/tools-write.ts), who did what to which
+ * target and what came of it. Kept apart from the coverage `audit()` above, which stays pure; the table is made on first use.
+ */
+export interface ActionAuditRow {
+  id: number;
+  at: number;
+  who: 'supervisor';
+  /** The tool: `create_workspace`, `message_workspace_agent`, `update_playbook`. */
+  what: string;
+  /** What it acted on: a Workspace id, a root, `owner/repo`. */
+  target: string;
+  /** `ok`, `refused` (mode, checks, the user said no) or `error`, then why. */
+  outcome: 'ok' | 'refused' | 'error';
+  detail: string;
+}
+
+let auditTable = false;
+async function actionDb() {
+  const { db } = await import('./store/db.ts');
+  if (!auditTable) {
+    db.exec(`CREATE TABLE IF NOT EXISTS action_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL, target TEXT NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL)`);
+    auditTable = true;
+  }
+  return db;
+}
+
+export async function recordAction(row: Omit<ActionAuditRow, 'id' | 'at'>, at = Date.now()): Promise<void> {
+  (await actionDb()).prepare(`INSERT INTO action_audit (at, who, what, target, outcome, detail) VALUES (?, ?, ?, ?, ?, ?)`).run(at, row.who, row.what, row.target.slice(0, 500), row.outcome, row.detail.slice(0, 1000));
+}
+
+export async function listActions(limit = 100): Promise<ActionAuditRow[]> {
+  return (await actionDb()).prepare(`SELECT * FROM action_audit ORDER BY id DESC LIMIT ?`).all(limit) as unknown as ActionAuditRow[];
+}

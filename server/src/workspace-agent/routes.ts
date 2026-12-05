@@ -8,6 +8,7 @@ import { getEveTracker, pruneEveTrackers, type EveTracker } from '../transcripts
 import { eveRuntime, readEveSession } from '../eve/runtime.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { withAcks } from '../transcripts/ack.ts';
+import { stripSupervisorTag } from '../transcripts/notice.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { OrchestratorModelError, orchestratorModelStatus, parseOrchestratorModel, updateOrchestratorModel } from './model.ts';
@@ -296,7 +297,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   r.post('/workspaces/:id/agent/messages', async (req, res) => {
     const w = ws(req, res);
     if (!w) return;
-    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    // `[from the Supervisor]` is the Supervisor tool's tag alone: typed text never carries it (transcripts/notice.ts).
+    const text = typeof req.body?.text === 'string' ? stripSupervisorTag(req.body.text).trim() : '';
     // Images uploaded first (`POST /workspaces/:id/uploads`): their paths go after the text, one per line (uploads.ts).
     let images: string[];
     try {
@@ -1060,5 +1062,5 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
   });
 
-  return r;
+  return Object.assign(r, { agents });
 }

@@ -188,7 +188,7 @@ describe('Supervisor server core', () => {
   it('approval and interrupt answer; an unknown approval is 409; the tools bridge lists the registry', async () => {
     assert.equal((await call(port, 'POST', '/api/supervisor/interrupt', { headers: WRITE, body: {} })).status, 200);
     assert.equal((await call(port, 'POST', '/api/supervisor/approval', { headers: WRITE, body: { approvalId: 'nope', key: 'allow' } })).status, 409);
-    assert.deepEqual(((await call(port, 'GET', '/api/supervisor/tools')).body.tools as { name: string }[]).map((t) => t.name), ['list_workspaces', 'read_workspace', 'read_workspace_agent', 'standup', 'list_open_cards', 'list_known_workspaces', 'list_repos']);
+    assert.deepEqual(((await call(port, 'GET', '/api/supervisor/tools')).body.tools as { name: string }[]).map((t) => t.name), ['list_workspaces', 'read_workspace', 'read_workspace_agent', 'standup', 'list_open_cards', 'list_known_workspaces', 'list_repos', 'create_workspace', 'message_workspace_agent', 'recall', 'read_playbook', 'update_playbook']);
     assert.equal((await call(port, 'POST', '/api/supervisor/tools/call', { headers: WRITE, body: { name: 'nope' } })).status, 404);
     assert.equal((await call(port, 'POST', '/api/supervisor/tools/call', { headers: WRITE, body: {} })).status, 400);
   });
@@ -253,9 +253,10 @@ describe('Supervisor hard rules and context', () => {
   });
 
   it('the tool registry holds the builders and appends more', () => {
-    const before = supervisorTools({ fleet: {} as never, mode: () => 'on' }).length;
+    const ctx = { fleet: {} as never, mode: () => 'on' as const, agents: { get: () => { throw new Error('x'); } }, userTurn: () => null, confirm: async () => false };
+    const before = supervisorTools(ctx).length;
     TOOL_BUILDERS.push(() => [{ name: 'x', description: 'd', schema: {}, run: async () => ({ content: [] }) }]);
-    assert.equal(supervisorTools({ fleet: {} as never, mode: () => 'on' }).length, before + 1);
+    assert.equal(supervisorTools(ctx).length, before + 1);
     TOOL_BUILDERS.pop();
   });
 

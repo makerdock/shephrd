@@ -112,6 +112,7 @@ test('systemTurn tags what Shephrd sends, and the parse reads every tag back as 
   assert.equal(noticeOf(systemTurn('shephrd', 'Scheduled review: say where it stands.'))?.kind, 'shephrd');
   // A relay stays a bubble (the test above): tagged where it is sent, but not a notice.
   assert.equal(noticeOf(systemTurn('from the Workspace agent', 'Rebase on main.')), undefined);
+  assert.deepEqual(noticeOf(systemTurn('from the Supervisor', 'Rebase on main. Then report.\n\n(request sup-1)')), { kind: 'supervisor', summary: 'Rebase on main', body: 'Rebase on main. Then report.\n\n(request sup-1)', title: 'From the Supervisor' });
   // What you type is never one.
   assert.equal(noticeOf('please rebase on main'), undefined);
   assert.equal(noticeOf('I saw [report] in the log'), undefined);
