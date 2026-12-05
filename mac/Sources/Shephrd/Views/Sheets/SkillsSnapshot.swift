@@ -97,7 +97,7 @@ enum SkillsSnapshot {
         exit(0)
     }
 
-    private static func render<V: View>(_ view: V, to file: URL) {
+    static func render<V: View>(_ view: V, to file: URL) {
         let root = view.background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark)
         let host = NSHostingView(rootView: root)
         host.appearance = NSAppearance(named: .darkAqua)

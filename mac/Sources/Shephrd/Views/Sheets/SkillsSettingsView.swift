@@ -12,7 +12,7 @@ import SwiftUI
 ///   render (`APIClient.readOnly`), sees them hidden. Disable and Remove stay for a remote `full` device.
 struct SkillsSettingsView: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case installed = "Installed", browse = "Browse skills.sh", folders = "Harness folders"
+        case installed = "Installed", workspace = "This Workspace", browse = "Browse skills.sh", folders = "Harness folders"
         var id: String { rawValue }
     }
 
@@ -20,17 +20,20 @@ struct SkillsSettingsView: View {
     @State private var tab: Tab
     @State private var target: ReviewTarget?
     @State private var removing: InstalledSkill?
+    @State private var copying: SkillCopySheet.Source?
     @State private var busy: Set<String> = []
     @State private var error: String?
     /// Off-screen renders pass everything in (`--render-skills`), since `.task` doesn't run there.
     private let snapshot: Bool
     private let browse: SkillBrowseView?
+    private let workspaceSection: WorkspaceSkillsSection?
     private var api: APIClient { store.api }
 
-    init(tab: Tab = .installed, snapshot: Bool = false, browse: SkillBrowseView? = nil) {
+    init(tab: Tab = .installed, snapshot: Bool = false, browse: SkillBrowseView? = nil, workspaceSection: WorkspaceSkillsSection? = nil) {
         _tab = State(initialValue: tab)
         self.snapshot = snapshot
         self.browse = browse
+        self.workspaceSection = workspaceSection
     }
 
     struct ReviewTarget: Identifiable {
@@ -41,6 +44,7 @@ struct SkillsSettingsView: View {
 
     private var remote: Bool { api.isRemote }
     private var canWrite: Bool { SkillsLogic.canWrite(remote: remote) }
+    private var workspaceChoices: [SkillWorkspaceChoice] { store.workspaces.map { SkillWorkspaceChoice(id: $0.id, name: $0.displayName) } }
 
     var body: some View {
         Group {
@@ -51,6 +55,10 @@ struct SkillsSettingsView: View {
         .task { if !snapshot { await store.loadSkills() } }
         .sheet(item: $target) { t in
             SkillReviewSheet(skill: t.skill, update: t.update) { target = nil }
+                .environment(store)
+        }
+        .sheet(item: $copying) { src in
+            SkillCopySheet(source: src, workspaces: workspaceChoices) { copying = nil }
                 .environment(store)
         }
         .confirmationDialog("Remove this skill?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
@@ -74,6 +82,10 @@ struct SkillsSettingsView: View {
 
             switch tab {
             case .installed: installed
+            case .workspace:
+                if let workspaceSection { workspaceSection } else {
+                    WorkspaceSkillsSection(workspaces: workspaceChoices, selected: store.selectedWorkspaceId)
+                }
             case .browse:
                 if let browse { browse } else { SkillBrowseView { skill in target = ReviewTarget(skill: skill, update: false) } }
             case .folders: folders
@@ -153,7 +165,12 @@ struct SkillsSettingsView: View {
     @ViewBuilder private func menu(_ s: InstalledSkill) -> some View {
         let builtin = s.source.kind == .builtin
         Menu {
-            // Copy to Workspace… joins this menu with the per-Workspace Skills section (T7b).
+            if s.state == .enabled && !builtin && canWrite {
+                Button("Copy to Workspace…") {
+                    copying = SkillCopySheet.Source(name: s.name, description: s.description, from: .user(id: s.id),
+                                                    label: "\(SkillsLogic.sourceLine(s.source)) · your skill", workspaceId: nil)
+                }
+            }
             if s.state == .enabled && !builtin && SkillsLogic.canDisableOrRemove() {
                 Button("Disable") { Task { await disable(s) } }
             }
