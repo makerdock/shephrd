@@ -17,6 +17,18 @@ import { createHash } from 'node:crypto';
  * names the hash it reviewed, links anything.
  */
 
+const SKILL_MD_CAP = 32 * 1024;
+
+/** SKILL.md as plain text for the review sheet, cut at 32 KB. The Mac shows it as text, never rendered. */
+function readSkillMd(dir: string): string | undefined {
+  try {
+    const buf = fs.readFileSync(`${dir}/SKILL.md`).subarray(0, SKILL_MD_CAP);
+    return buf.toString('utf8');
+  } catch {
+    return undefined;
+  }
+}
+
 export class SkillError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -235,8 +247,9 @@ export class SkillsService {
     return this.serial(async () => {
       const skill = this.find(id);
       if (toRef === undefined) {
-        const scan = scanSkill(storeDir(this.paths.store, skill.hash));
-        return { skill, files: scan.files, flags: scan.flags };
+        const dir = storeDir(this.paths.store, skill.hash);
+        const scan = scanSkill(dir);
+        return { skill, files: scan.files, flags: scan.flags, skillMd: readSkillMd(dir) };
       }
       const next = await this.fetchUpdate(skill, toRef);
       const folder = putStore(this.paths.store, next.hash, next.dir);
@@ -248,7 +261,7 @@ export class SkillsService {
       else if (was.get(p) !== d) changed.push({ path: p, status: 'modified' });
       for (const p of was.keys()) if (!now.has(p)) changed.push({ path: p, status: 'removed' });
       // Kept in the store until the next sync's gc unless an update lands on it.
-      return { skill: { ...skill, update: { ref: next.ref, hash: next.hash, foundAt: this.now() } }, files: scan.files, flags: scan.flags, diffFrom: { ref: skill.source.ref, hash: skill.hash, changed } };
+      return { skill: { ...skill, update: { ref: next.ref, hash: next.hash, foundAt: this.now() } }, files: scan.files, flags: scan.flags, skillMd: readSkillMd(folder), diffFrom: { ref: skill.source.ref, hash: skill.hash, changed } };
     });
   }
 

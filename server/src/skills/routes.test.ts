@@ -70,6 +70,7 @@ describe('skills routes', () => {
     const id = imp.body.id;
     const review = await request('GET', `/api/skills/${id}/review`);
     assert.equal(review.body.files[0].path, 'SKILL.md');
+    assert.match(review.body.skillMd, /demo/);
     assert.equal((await request('POST', `/api/skills/${id}/enable`, { headers: X, body: { reviewedHash: '0'.repeat(64) } })).status, 409);
     const en = await request('POST', `/api/skills/${id}/enable`, { headers: X, body: { reviewedHash: imp.body.hash } });
     assert.equal(en.body.state, 'enabled');
