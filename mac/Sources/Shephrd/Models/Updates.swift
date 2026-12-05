@@ -31,22 +31,14 @@ struct UpdateTarget: Codable, Hashable, Sendable {
 
 struct UpdateStatus: Codable, Hashable, Sendable {
     struct Running: Codable, Hashable, Sendable {
-        /// `server` or `app`.
+        /// `server`.
         var target: String
         var step: String
     }
 
-    struct Build: Codable, Hashable, Sendable {
-        var commit: String
-        var path: String
-    }
-
     var server: UpdateTarget
-    var app: UpdateTarget?
     var latest: UpdateChange?
     var checkedAt: Double?
     var running: Running?
-    /// A built app on this Mac, ready to install.
-    var build: Build?
     var error: String?
 }

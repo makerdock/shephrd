@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { computedHash, listFiles } from './hash.ts';
 import { frontmatter } from './flags.ts';
+import { type SkillLimits, overLimit, skillLimits } from './limits.ts';
 
 const run = promisify(execFile);
 
@@ -22,8 +23,6 @@ export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const REF_RE = /^[A-Za-z0-9._/-]{1,200}$/;
 const SKILL_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
 
-export const MAX_BYTES = 2 * 1024 * 1024;
-export const MAX_FILES = 200;
 const TIMEOUT_MS = 120_000;
 
 export class FetchError extends Error {}
@@ -43,6 +42,8 @@ export interface FetchedSkill {
 export interface FetchOptions {
   /** `https://github.com`; a `file://` folder of bare repos (`<base>/<owner>/<repo>.git`) in tests. */
   base?: string;
+  /** Size limits; the operator's (`skillLimits()`, env) when not given. */
+  limits?: SkillLimits;
 }
 
 export interface FetchRequest {
@@ -128,9 +129,10 @@ async function locate(tmp: string, sha: string, skillId: string, base: string): 
 }
 
 /** Every entry of the extracted folder is a plain file or folder, within the limits. */
-function checkExtracted(dir: string): void {
+function checkExtracted(dir: string, limits: SkillLimits): void {
   let files = 0;
   let bytes = 0;
+  let largest = { path: '', size: 0 };
   const walk = (d: string) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const abs = path.join(d, e.name);
@@ -140,11 +142,13 @@ function checkExtracted(dir: string): void {
       else if (st.isFile()) {
         files++;
         bytes += st.size;
+        if (st.size > largest.size) largest = { path: path.relative(dir, abs), size: st.size };
       } else throw new FetchError(`${path.relative(dir, abs)} is not a regular file`);
     }
   };
   walk(dir);
-  if (files > MAX_FILES || bytes > MAX_BYTES) throw new FetchError('the skill is over the size limits');
+  const over = overLimit(limits, files, bytes, largest);
+  if (over) throw new FetchError(over);
 }
 
 export async function fetchSkill(req: FetchRequest, opts: FetchOptions = {}): Promise<FetchedSkill> {
@@ -153,6 +157,7 @@ export async function fetchSkill(req: FetchRequest, opts: FetchOptions = {}): Pr
   if (req.skillId !== undefined && !SKILL_ID_RE.test(req.skillId)) throw new FetchError(`bad skill id ${JSON.stringify(req.skillId)}`);
   if (req.path === undefined && req.skillId === undefined) throw new FetchError('give a skillId or a path');
   const base = opts.base ?? 'https://github.com';
+  const limits = opts.limits ?? skillLimits();
   const sha = await resolveRef(req.repo, req.ref, opts);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-skill-'));
   try {
@@ -165,8 +170,9 @@ export async function fetchSkill(req: FetchRequest, opts: FetchOptions = {}): Pr
     const tree = parseTree(await git(['ls-tree', '-r', '-z', '-l', sha, '--', skillPath], { cwd: tmp, base, maxBuffer: 16 * 1024 * 1024 }));
     if (!tree.some((t) => t.path === `${skillPath}/SKILL.md`)) throw new FetchError(`${skillPath} has no SKILL.md`);
     // Limits and modes come from the tree listing, before any content is written.
-    if (tree.length > MAX_FILES) throw new FetchError(`more than ${MAX_FILES} files`);
-    if (tree.reduce((n, t) => n + t.size, 0) > MAX_BYTES) throw new FetchError('over 2 MB');
+    const biggest = tree.reduce((a, t) => (t.size > a.size ? { path: t.path.slice(skillPath.length + 1), size: t.size } : a), { path: '', size: 0 });
+    const over = overLimit(limits, tree.length, tree.reduce((n, t) => n + t.size, 0), biggest);
+    if (over) throw new FetchError(over);
     for (const t of tree) {
       if (t.mode === '120000') throw new FetchError(`a symlink (${t.path}) is not allowed in a skill`);
       if (t.type !== 'blob' || (t.mode !== '100644' && t.mode !== '100755')) throw new FetchError(`${t.path} is not a regular file`);
@@ -180,7 +186,7 @@ export async function fetchSkill(req: FetchRequest, opts: FetchOptions = {}): Pr
     // `--no-same-permissions` applies the umask; keep the executable bit the tree recorded so the flags see it.
     for (const t of tree) if (t.mode === '100755') fs.chmodSync(path.join(out, t.path.slice(skillPath.length + 1)), 0o755);
     fs.rmSync(path.join(out, '.git'), { recursive: true, force: true });
-    checkExtracted(out);
+    checkExtracted(out, limits);
     const treeSha = (await git(['rev-parse', `${sha}:${skillPath}`], { cwd: tmp, base })).trim();
     const fm = frontmatter(fs.readFileSync(path.join(out, 'SKILL.md'), 'utf8'));
     const name = fm.name || path.posix.basename(skillPath);

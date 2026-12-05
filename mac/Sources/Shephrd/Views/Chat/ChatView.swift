@@ -262,6 +262,11 @@ private struct ChatTranscriptRows: View, Equatable {
     @State private var bottom = ScrollBottomState()
     /// How many messages there were when you scrolled up, for the ↓ button's count of new ones.
     @State private var countWhenLeft: Int?
+    /// `ChatItem.build(messages)` walks the whole thread; the body also runs for what it reads of the store (a status, a
+    /// prompt, a patch of the fleet state) with the messages unchanged, so the last build is kept per thread.
+    @State private var builtItems = ChatItemsCache()
+
+    private var items: [ChatItem] { builtItems.items(for: messages) }
 
     nonisolated static func == (a: ChatTranscriptRows, b: ChatTranscriptRows) -> Bool {
         a.messages == b.messages && a.paneId == b.paneId && a.orchestrator == b.orchestrator && a.trailingCards == b.trailingCards
@@ -290,6 +295,7 @@ private struct ChatTranscriptRows: View, Equatable {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("chatRows")
         let wsAgent = agentWorkspaceId.map(store.agentState)
         let approval = wsAgent?.approval
         let blocked = agent?.status == .blocked
@@ -307,7 +313,7 @@ private struct ChatTranscriptRows: View, Equatable {
                     } else if messages.isEmpty {
                         NoTranscriptView(paneId: paneId, agent: agent)
                     }
-                    let items = ChatItem.build(messages)
+                    let items = self.items
                     let lastWork = items.last { if case .work = $0 { return true } else { return false } }?.id
                     ForEach(items) { item in
                         TranscriptRow(item: item, orchestratorId: orchestrator?.id, workspaceId: orchestrator?.workspaceId,
@@ -365,18 +371,18 @@ private struct ChatTranscriptRows: View, Equatable {
                 // Your own: not a turn Shephrd wrote (a report, reminder, compaction summary: SystemChips.swift),
                 // which is a `user` line too but must not pull you down.
                 if let last = messages.last, last.role == .user, last.folded == nil {
-                    jumpToBottom(proxy, last: ChatItem.build(messages).last?.id)
+                    jumpToBottom(proxy, last: items.last?.id)
                 } else if bottom.following, bottom.atBottom(slack: 120) {
                     // Following: no row to hold in place (`scrollPosition(id:)` keeps its row where it is as the
                     // content grows), so the end stays in view.
-                    jumpToBottom(proxy, last: ChatItem.build(messages).last?.id)
+                    jumpToBottom(proxy, last: items.last?.id)
                 }
             }
             // Scrolled up: a round ↓ at the bottom right of the transcript with the count of new messages.
             .overlay(alignment: .bottomTrailing) {
                 if !bottom.following {
                     JumpToBottomButton(newCount: countWhenLeft.map { n in messages.dropFirst(n).filter { $0.role != .user }.count } ?? 0) {
-                        jumpToBottom(proxy, last: ChatItem.build(messages).last?.id)
+                        jumpToBottom(proxy, last: items.last?.id)
                     }
                     .padding(.trailing, 16 + scrollGutter).padding(.bottom, 14)
                 }
@@ -388,17 +394,17 @@ private struct ChatTranscriptRows: View, Equatable {
                 if !now { scrollAnchor = nil }
             }
             // A new question at the end: shown when you're following; scrolled up, the ↓ button takes you there.
-            .onChange(of: blocked) { if bottom.following { jumpToBottom(proxy, last: ChatItem.build(messages).last?.id) } }
-            .onChange(of: approval?.id) { if bottom.following { jumpToBottom(proxy, last: ChatItem.build(messages).last?.id) } }
+            .onChange(of: blocked) { if bottom.following { jumpToBottom(proxy, last: items.last?.id) } }
+            .onChange(of: approval?.id) { if bottom.following { jumpToBottom(proxy, last: items.last?.id) } }
             // A chat card's "Show in chat": scroll to its message (ChatCardViews.swift).
             .onChange(of: store.chatFocus[paneId]) { _, focus in
-                guard let focus, let id = ChatItem.scrollTarget(ChatItem.build(messages), messages: messages, focus: focus) else { return }
+                guard let focus, let id = ChatItem.scrollTarget(items, messages: messages, focus: focus) else { return }
                 bottom.stopFollowing()
                 withAnimation { proxy.scrollTo(id, anchor: .center) }
             }
             .onAppear {
                 // Opened by "Show in chat": land on the message, not the bottom.
-                guard let focus = store.chatFocus[paneId], let id = ChatItem.scrollTarget(ChatItem.build(messages), messages: messages, focus: focus) else { return }
+                guard let focus = store.chatFocus[paneId], let id = ChatItem.scrollTarget(items, messages: messages, focus: focus) else { return }
                 bottom.stopFollowing()
                 DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
             }
@@ -717,5 +723,21 @@ private struct WheelScrollReporter: ViewModifier {
                 if let monitor { NSEvent.removeMonitor(monitor) }
                 monitor = nil
             }
+    }
+}
+/// The last `ChatItem.build` of a thread, reused while the thread is the same (`==` is a pointer check for the same
+/// storage, so asking again costs nothing).
+@MainActor
+final class ChatItemsCache {
+    private var messages: [ChatMessage] = []
+    private var built: [ChatItem] = []
+    private var valid = false
+
+    func items(for thread: [ChatMessage]) -> [ChatItem] {
+        if valid, thread == messages { return built }
+        messages = thread
+        built = ChatItem.build(thread)
+        valid = true
+        return built
     }
 }

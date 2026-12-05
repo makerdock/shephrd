@@ -9,12 +9,12 @@ enum VersionMismatchSnapshot {
         UpdateTarget(commit: "3582107a31c0", state: state, changes: [], behind: 3, canApply: apply, blocked: blocked)
     }
 
-    private static func status(_ server: UpdateTarget, app: UpdateTarget? = nil, running: UpdateStatus.Running? = nil) -> UpdateStatus {
-        UpdateStatus(server: server, app: app, latest: nil, checkedAt: nil, running: running, build: nil, error: nil)
+    private static func status(_ server: UpdateTarget, running: UpdateStatus.Running? = nil) -> UpdateStatus {
+        UpdateStatus(server: server, latest: nil, checkedAt: nil, running: running, error: nil)
     }
 
     static func renderAndExit(to dir: String) -> Never {
-        AppUpdate.replaceableForRenders = true
+        AppUpdate.installableForRenders = true
         let out = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         do {
@@ -57,7 +57,7 @@ enum VersionMismatchSnapshot {
         store.connection = .online
         store.state = FleetState(herdrConnected: true)
         store.setupGate = .open
-        AppUpdate.shared.status = nil
+        AppUpdate.shared.latest = nil
         edit(store)
         // As the app does: it is dark under either system appearance (`preferredColorScheme`).
         let host = NSHostingView(rootView: view()

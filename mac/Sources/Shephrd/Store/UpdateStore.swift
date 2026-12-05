@@ -2,15 +2,15 @@ import AppKit
 import Foundation
 import Observation
 
-/// Updates (docs/API.md "Updates"). A window's server updates itself (`AppStore.serverUpdate`). The app is one for every
-/// window and is always updated through the server on this Mac, which builds it: `AppUpdate.shared`.
+/// Updates (docs/API.md "Updates", "App releases"). A window's server updates itself (`AppStore.serverUpdate`). The app is one
+/// for every window and installs GitHub Releases itself: `AppUpdate.shared`.
 extension AppStore {
     /// On every (re)connect, then hourly (`start()`'s minute timer). Nil while a server can't say (older).
     func loadServerUpdate() async {
         guard !demo else { return }
         let generation = serverGeneration
         do {
-            let s = try await api.updateStatus(app: nil)
+            let s = try await api.updateStatus()
             guard serverGeneration == generation else { return }
             serverUpdate = s
             note(route: .update, nil)
@@ -42,7 +42,7 @@ extension AppStore {
         let deadline = Date().addingTimeInterval(15 * 60)
         while Date() < deadline, serverId == server, serverGeneration == generation {
             try? await Task.sleep(for: .seconds(2))
-            guard let s = try? await api.updateStatus(app: nil), serverGeneration == generation else { continue }
+            guard let s = try? await api.updateStatus(), serverGeneration == generation else { continue }
             serverUpdate = s
             if s.running == nil, let problem = s.error {
                 serverUpdateProblem = problem
@@ -54,130 +54,245 @@ extension AppStore {
     }
 
     /// An update is waiting: this window's server, or the app itself.
-    var updateWaiting: Bool { serverUpdate?.server.canApply == true || AppUpdate.shared.status?.app?.canApply == true }
+    var updateWaiting: Bool { serverUpdate?.server.canApply == true || AppUpdate.shared.available }
 }
 
+/// How the app reads releases of a private repo: through the paired server's `gh` login (docs/API.md "App releases"). The
+/// server answers metadata and a signed address; the app never sees a token.
+struct ReleaseProxy {
+    var latest: () async throws -> ReleaseInfo?
+    var assetURL: (Int) async throws -> URL
+
+    init(api: APIClient) {
+        latest = { try await api.latestRelease().release }
+        assetURL = { id in
+            let d = try await api.releaseDownload(id: id)
+            guard let url = URL(string: d.url), url.scheme == "https" else { throw InstallProblem(message: "The server gave an address that isn't https.") }
+            return url
+        }
+    }
+
+    init(latest: @escaping () async throws -> ReleaseInfo?, assetURL: @escaping (Int) async throws -> URL) {
+        self.latest = latest
+        self.assetURL = assetURL
+    }
+}
+
+/// The Mac app's own updates: the newest GitHub Release against the running version, and installing it.
 @Observable
 @MainActor
 final class AppUpdate {
     static let shared = AppUpdate()
 
-    var status: UpdateStatus?
-    private(set) var busy = false
-    /// While it updates: the server's step for the app, else "Installing".
-    var step: String? { busy ? (status?.running?.target == "app" ? status?.running?.step : nil) ?? "Installing" : nil }
-    var error: String?
-    /// The server on this Mac has no update routes, so it can't build the app.
-    var localServerTooOld = false
-    /// "Check for Updates…" and the sidebar's line open Settings on this tab.
-    var settingsTab = SettingsTab.general
+    /// Where the releases are. Public: read unauthenticated; private: through the paired server (`ReleaseProxy`).
+    nonisolated static let repo = "makerdock/shephrd"
+    static let checkInterval: Duration = .seconds(4 * 3600)
 
-    /// The commit `bundle.sh` stamped; nil in a plain `swift run` (which can't be replaced).
-    static let commit = Bundle.main.object(forInfoDictionaryKey: "ShephrdCommit") as? String
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-    /// The server on this Mac, whatever this window shows.
-    private var api: APIClient { APIClient() }
+    /// Where an install is.
+    enum Stage: Equatable {
+        case downloading(Double)
+        case verifying, unpacking, installing, relaunching
 
-    /// This Mac is a client only (`MacMode.client`): there is no server here to build the app, so nothing here talks to
-    /// localhost. The app is updated from its checkout instead (`mac/bundle.sh`), or by switching to local mode.
-    static var clientOnly: Bool { UserDefaults.standard.string(forKey: MacMode.key) == MacMode.client.rawValue }
-    static let clientOnlyNote = "This Mac runs Shephrd as a client only, so there is no server here to build app updates. Rebuild the app from its checkout (mac/bundle.sh), or run a server on this Mac (Settings → General)."
-
-    /// Whether this process is an app bundle that can be swapped.
-    static var isBundle: Bool { Bundle.main.bundleURL.pathExtension == "app" }
-
-    /// Whether the app can be replaced with main's: a bundle of a commit that is all there is in it.
-    static var isReplaceable: Bool { replaceableForRenders ?? (isBundle && commit.map { !$0.hasSuffix("-dirty") && $0 != "unknown" } == true) }
-    /// `--render-mismatch` draws a replaceable app from a plain binary.
-    static var replaceableForRenders: Bool?
-
-    func load(check: Bool = false) async {
-        if Self.clientOnly { status = nil; return }
-        guard let commit = Self.commit, Self.isBundle else { return }
-        do {
-            status = check ? try await api.checkUpdates(app: commit) : try await api.updateStatus(app: commit)
-            localServerTooOld = false
-            if check { error = nil }
-        } catch {
-            if VersionMismatch.isMissingRoute(error) { localServerTooOld = true }
-            if check { self.error = "Couldn't reach the server on this Mac: \(error.localizedDescription)" }
+        var text: String {
+            switch self {
+            case .downloading(let f): return f > 0 ? "Downloading \(Int(f * 100))%" : "Downloading"
+            case .verifying: return "Verifying the download"
+            case .unpacking: return "Unpacking"
+            case .installing: return "Installing"
+            case .relaunching: return "Relaunching"
+            }
         }
     }
 
-    /// Builds main's app on this Mac's server, then swaps it in and relaunches.
-    func update() async {
-        if Self.clientOnly { error = Self.clientOnlyNote; return }
-        guard !busy, let commit = Self.commit, Self.isBundle else { return }
-        busy = true
-        error = nil
-        defer { busy = false }
-        do {
-            var s = try await api.updateApp(app: commit)
-            status = s
-            while s.running?.target == "app" {
-                try await Task.sleep(for: .seconds(2))
-                s = try await api.updateStatus(app: commit)
-                status = s
+    /// The newest release GitHub has, newer or not; nil before the first answer and when there is none.
+    var latest: ReleaseInfo?
+    /// A check has answered (so "up to date" is true, and not just unknown).
+    var checkedAt: Date?
+    private(set) var checking = false
+    var stage: Stage?
+    /// What went wrong with the last install; kept with the release so "Try again" has something to retry.
+    var error: String?
+    /// What went wrong reading releases.
+    var checkError: String?
+    /// A relaunch that had to go back (`AppInstaller.confirmLaunch`).
+    var rolledBack: String?
+    /// Set by whichever window's server connected last, for a private repo.
+    var proxy: ReleaseProxy?
+    /// "Check for Updates…" and the sidebar's line open Settings on this tab.
+    var settingsTab = SettingsTab.general
+    /// The release came through the server (a private repo), so its assets do too.
+    @ObservationIgnored private var viaServer = false
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored var session: URLSession = .shared
+
+    static var info: [String: Any] { Bundle.main.infoDictionary ?? [:] }
+    /// The commit `bundle.sh` stamped; nil in a plain `swift run`.
+    /// `--render-*` sets all three: a plain binary has no Info.plist to say them.
+    static var commit = Bundle.main.object(forInfoDictionaryKey: "ShephrdCommit") as? String
+    static var version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    static var build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    /// "0.2.0 (12, a1b2c3d)".
+    static var versionLine: String { AppVersion.display(version: version, build: build, commit: commit) }
+
+    /// Whether this process is an app bundle that can be swapped (a `swift run` binary can't).
+    static var isAppBundle: Bool { Bundle.main.bundleURL.pathExtension == "app" }
+    /// `--render-*` draws an installable app from a plain binary.
+    static var installableForRenders: Bool?
+    static var isReplaceable: Bool { installableForRenders ?? isAppBundle }
+
+    var busy: Bool { stage != nil }
+    var step: String? { stage?.text }
+    /// A release newer than this one is waiting.
+    var available: Bool { newer != nil }
+    var newer: ReleaseInfo? { latest.flatMap { $0.isNewer(than: Self.version) ? $0 : nil } }
+    /// What the mismatch rule asks: nil until a check has answered.
+    var updateKnown: Bool? { checkedAt == nil ? nil : available }
+
+    // MARK: Checking
+
+    /// On launch, then every 4 hours; one loop however often it is called.
+    func startChecking() {
+        guard loop == nil, Self.isAppBundle else { return }
+        if let note = AppInstaller.confirmLaunch(version: Self.version) { rolledBack = note }
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.check()
+                try? await Task.sleep(for: Self.checkInterval)
             }
-            if let problem = s.error { throw UpdateProblem(message: problem) }
-            guard let build = s.build else { throw UpdateProblem(message: "The build finished without an app.") }
-            try await Self.install(URL(fileURLWithPath: build.path), expecting: build.commit, over: Bundle.main.bundleURL)
-            Self.relaunch(Bundle.main.bundleURL)
+        }
+    }
+
+    /// Reads the newest release. GitHub first, unauthenticated; a private repo answers 404, so then the paired server.
+    func check() async {
+        guard !checking, !busy else { return }
+        checking = true
+        defer { checking = false }
+        do {
+            latest = try await fetchLatest()
+            checkError = nil
+            checkedAt = Date()
         } catch {
+            checkError = error.localizedDescription
+        }
+    }
+
+    private func fetchLatest() async throws -> ReleaseInfo? {
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(Self.repo)/releases/latest")!, timeoutInterval: 20)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("Shephrd/\(Self.version)", forHTTPHeaderField: "User-Agent")
+        var direct: Error?
+        do {
+            let (data, response) = try await session.data(for: request)
+            switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+            case 200:
+                viaServer = false
+                return ReleaseInfo.fromGitHub(data)
+            // 404: a private repo (or no release yet), 403/429: the anonymous rate limit. The server's login may do better.
+            case 403, 404, 429: break
+            case let code: direct = InstallProblem(message: "GitHub answered HTTP \(code).")
+            }
+        } catch { direct = error }
+        if let proxy {
+            do {
+                let release = try await proxy.latest()
+                viaServer = true
+                return release
+            } catch { throw direct ?? error }
+        }
+        if let direct { throw direct }
+        // Nothing to ask: the repo is private (or empty) and no server is connected to read it for us.
+        return nil
+    }
+
+    // MARK: Installing
+
+    /// Downloads the newest release, checks it and swaps it in, then relaunches into it.
+    func install() async {
+        guard !busy, let release = newer else { return }
+        guard Self.isReplaceable else { error = "This build isn't an app bundle, so it can't replace itself. Run scripts/bundle.sh, or install a release."; return }
+        error = nil
+        rolledBack = nil
+        let target = Bundle.main.bundleURL
+        do {
+            try BundleSwap.checkWritable(target)
+            guard let zip = release.zip, let sum = release.checksum else { throw InstallProblem(message: "Release \(release.tag) has no app download. It may still be uploading.") }
+            let work = AppInstaller.stateDir.appending(path: release.version)
+            try? FileManager.default.removeItem(at: work)
+            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: work) }
+
+            stage = .downloading(0)
+            let zipURL = try await resolve(zip), sumURL = try await resolve(sum)
+            let expected = try await text(sumURL, name: zip.name)
+            let file = work.appending(path: zip.name)
+            try await download(zipURL, to: file)
+
+            stage = .verifying
+            let actual = try await Task.detached { try Checksum.sha256(of: file) }.value
+            guard actual == expected else { throw InstallProblem(message: "The download is damaged (its checksum doesn't match the release's), so it wasn't installed.") }
+
+            stage = .unpacking
+            // Beside the app: the swap is a rename, so both have to be on one volume.
+            let staging = target.deletingLastPathComponent().appending(path: ".Shephrd-update")
+            let version = release.version
+            let staged = try await Task.detached { try AppInstaller.unpack(file, into: staging, version: version, running: target) }.value
+            defer { try? FileManager.default.removeItem(at: staging) }
+
+            stage = .installing
+            try BundleSwap.swap(current: target, staged: staged, previous: BundleSwap.previous(of: target))
+
+            stage = .relaunching
+            AppInstaller.relaunch(target, version: release.version)
+            NSApp.terminate(nil)
+        } catch {
+            stage = nil
             self.error = error.localizedDescription
         }
     }
 
-    struct UpdateProblem: LocalizedError {
-        var message: String
-        var errorDescription: String? { message }
+    /// The address to fetch an asset from: its public one, or a signed one from the server for a private repo.
+    private func resolve(_ asset: ReleaseAsset) async throws -> URL {
+        if let proxy, viaServer { return try await proxy.assetURL(asset.id) }
+        guard let url = URL(string: asset.url), url.scheme == "https" else { throw InstallProblem(message: "The release has no download address.") }
+        return url
     }
 
-    /// Checks that `built` is this app at `commit` and intact, then swaps it in. The old one is kept beside Shephrd's data.
-    nonisolated static func install(_ built: URL, expecting commit: String, over target: URL,
-                                    backups: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".shephrd/app-backup")) async throws {
-        try await Task.detached {
-            let info = NSDictionary(contentsOf: built.appending(path: "Contents/Info.plist"))
-            guard info?["CFBundleIdentifier"] as? String == "dev.shephrd.mac", info?["ShephrdCommit"] as? String == commit else {
-                throw UpdateProblem(message: "The built app isn't the one that was asked for, so it wasn't installed.")
-            }
-            guard run("/usr/bin/codesign", ["--verify", "--deep", "--strict", built.path]) else {
-                throw UpdateProblem(message: "The built app's signature doesn't check out, so it wasn't installed.")
-            }
-            let fm = FileManager.default
-            try fm.createDirectory(at: backups, withIntermediateDirectories: true)
-            // A fixed name: one previous version is kept, and no other backup there is touched.
-            let backup = backups.appending(path: "Shephrd-before-update.app")
-            try? fm.removeItem(at: backup)
-            guard run("/usr/bin/ditto", [target.path, backup.path]) else { throw UpdateProblem(message: "Couldn't back up the current app, so it wasn't replaced.") }
-            // On the target's volume, so the swap is one rename.
-            let staged = target.deletingLastPathComponent().appending(path: ".Shephrd-update.app")
-            try? fm.removeItem(at: staged)
-            defer { try? fm.removeItem(at: staged) }
-            guard run("/usr/bin/ditto", [built.path, staged.path]) else { throw UpdateProblem(message: "Couldn't copy the new app next to the current one.") }
-            _ = try fm.replaceItemAt(target, withItemAt: staged)
-        }.value
+    private func text(_ url: URL, name: String) async throws -> String {
+        let (data, _) = try await withRetries { try await self.session.data(from: url) }
+        guard let hash = Checksum.parse(String(decoding: data, as: UTF8.self), for: name) else { throw InstallProblem(message: "The release's checksum file isn't readable.") }
+        return hash
     }
 
-    /// Opens the app again once this process has quit.
-    static func relaunch(_ app: URL) {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        // Arguments, not text in the script: a path can't become shell.
-        p.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$2\"", "sh",
-                       String(ProcessInfo.processInfo.processIdentifier), app.path]
-        try? p.run()
-        NSApp.terminate(nil)
+    private func download(_ url: URL, to file: URL) async throws {
+        let progress = DownloadProgress { [weak self] f in Task { @MainActor in if case .downloading = self?.stage { self?.stage = .downloading(f) } } }
+        let (temp, _) = try await withRetries { try await self.session.download(from: url, delegate: progress) }
+        try? FileManager.default.removeItem(at: file)
+        try FileManager.default.moveItem(at: temp, to: file)
     }
 
-    nonisolated private static func run(_ tool: String, _ args: [String]) -> Bool {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: tool)
-        p.arguments = args
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return false }
-        p.waitUntilExit()
-        return p.terminationStatus == 0
+    /// Three tries with a short wait between: a flaky connection shouldn't end an install. A refusal (4xx) isn't retried.
+    private func withRetries<T>(_ work: () async throws -> (T, URLResponse)) async throws -> (T, URLResponse) {
+        var last: Error = InstallProblem(message: "The download failed.")
+        for attempt in 0..<3 {
+            if attempt > 0 { try await Task.sleep(for: .seconds(Double(attempt) * 2)) }
+            do {
+                let (value, response) = try await work()
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 200
+                if code == 200 { return (value, response) }
+                last = InstallProblem(message: "The download failed (HTTP \(code)).")
+                if (400..<500).contains(code) && code != 429 { throw last }
+            } catch is CancellationError { throw CancellationError() } catch let e as InstallProblem { throw e } catch { last = error }
+        }
+        throw last
     }
+}
+
+/// Reports a download's fraction as it comes.
+private final class DownloadProgress: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    let report: @Sendable (Double) -> Void
+    init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        if totalBytesExpectedToWrite > 0 { report(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)) }
+    }
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
 }

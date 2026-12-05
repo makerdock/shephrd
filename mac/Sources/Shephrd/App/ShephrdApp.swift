@@ -480,10 +480,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         // Needs-you notifications: become their delegate before a click that launched the app is delivered.
         MacNotifications.shared.install()
+        HangWatchdog.start()
         if CommandLine.arguments.contains("--test-notification") { MacNotifications.shared.postTest() }
         // `SHEPHRD_NO_ACTIVATE=1`: open the window without taking focus (measurement and screenshot runs while you work).
         if ProcessInfo.processInfo.environment["SHEPHRD_NO_ACTIVATE"] != "1" { NSApp.activate(ignoringOtherApps: true) }
         applyWindowSize()
+        // Releases: now, then every 4 hours (also says to a relaunch helper that this version started).
+        MainActor.assumeIsolated { AppUpdate.shared.startChecking() }
     }
 
     /// Screenshot helper: `--window-size <w>x<h>` (points) resizes the main window once it exists.
