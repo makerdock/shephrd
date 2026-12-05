@@ -1951,20 +1951,30 @@ may only **disable** and **remove**. A `phone` token gets the two read-only GETs
 under `/api/mcp`: an agent can never import or enable a skill. Every skill needs a review of its current hash before it is enabled
 (D7, no bypass for audited ones); `DENIED_SKILLS` always wins over `cloud`.
 
-Routes marked "ticket Tn" are not built yet.
+Routes marked "ticket Tn" are not built yet. The T2 routes answer `400` for bad input (repo, path, ref, a symlink, over 200 files or 2 MB, no
+`SKILL.md`, a name that is not lowercase letters, digits and dashes), `404` for an unknown id, `409` when `reviewedHash` is not the current
+hash (re-review), and `403` for a device that may not do it (or a write without `X-Shephrd`). A built-in skill (the `CLOUD_SKILLS` pins) is
+listed with `source.kind: 'builtin'` and cannot be disabled, updated or removed. `import` also accepts a skills.sh id as `repo` (`owner/repo/skillId`).
+`skillId` is looked up as `<skillId>/SKILL.md` or `<dir>/<skillId>/SKILL.md` in the pinned commit.
+
+**Where an enabled skill goes.** A symlink `~/.claude/skills/<name>` and `~/.agents/skills/<name>` to its immutable store folder
+(`<dataDir>/skills/store/<hash>/`); OpenCode reads both, Codex and Devin read `~/.agents/skills` (spike S1). `SHEPHRD_SKILLS_COPY=1` makes real
+copies instead. Shephrd never overwrites or removes a name it did not make: the skill's `collision` says which path was skipped. Every
+sync re-hashes the store folder against `reviewedHash`; a mismatch disables the skill (`collision` says so) and writes a `tamper-disabled`
+audit line. Every change appends `{at, by, id, action, hash}` to `<dataDir>/skills-audit.jsonl` (0600; never file contents).
 
 | Method | Path | Body | Returns · scope |
 |---|---|---|---|
-| GET | `/api/skills` | | `SkillsOverview` · localhost (ticket T2) |
+| GET | `/api/skills` | | `SkillsOverview` · localhost |
 | GET | `/api/skills/catalog?q&limit` | | `CatalogResult`: skills.sh search behind an adapter; `stale` when served from cache · localhost (ticket T4) |
 | GET | `/api/skills/catalog/:owner/:repo/:skillId` | | `CatalogDetail`: stars, first seen, the three audits · localhost (ticket T4) |
-| POST | `/api/skills/import` | `SkillImportRequest` | `InstalledSkill` in `pending-review`: fetched into the content store, pinned to a commit SHA · localhost only (ticket T2) |
-| GET | `/api/skills/:id/review` | | `SkillReview`: files, flags and, for an update, the diff · localhost (ticket T2) |
-| POST | `/api/skills/:id/enable` | `SkillEnableRequest` | `InstalledSkill`: 409 unless `reviewedHash` equals the current `hash` · localhost only (ticket T2) |
-| POST | `/api/skills/:id/disable` | | `InstalledSkill` · localhost, or a `full`-scope device (ticket T2) |
-| POST | `/api/skills/:id/update` | `SkillUpdateRequest` | `InstalledSkill`: moves to `toRef` only if `reviewedHash` matches · localhost only (ticket T2) |
+| POST | `/api/skills/import` | `SkillImportRequest` | `InstalledSkill` in `pending-review`: fetched into the content store, pinned to a commit SHA · localhost only |
+| GET | `/api/skills/:id/review?toRef` | | `SkillReview`: files and flags of the stored version; with `toRef` (a branch, tag or SHA) it fetches that commit into the store and adds `diffFrom` · localhost |
+| POST | `/api/skills/:id/enable` | `SkillEnableRequest` | `InstalledSkill`: 409 unless `reviewedHash` equals the current `hash` · localhost only |
+| POST | `/api/skills/:id/disable` | | `InstalledSkill` · localhost, or a `full`-scope device |
+| POST | `/api/skills/:id/update` | `SkillUpdateRequest` | `InstalledSkill`: moves to `toRef` only if `reviewedHash` matches · localhost only |
 | POST | `/api/skills/:id/update/check` | | `InstalledSkill`: records `update` if upstream moved; never applies it (also run daily, D5) · localhost (ticket T4) |
-| DELETE | `/api/skills/:id` | | `SkillsOverview` · localhost, or a `full`-scope device (ticket T2) |
+| DELETE | `/api/skills/:id` | | `SkillsOverview` · localhost, or a `full`-scope device |
 | GET | `/api/workspaces/:id/skills` | | `WorkspaceSkills`: the Workspace's primary checkout (D8) plus the registry skills it sees · localhost and phone (ticket T3) |
 | POST | `/api/workspaces/:id/skills/rescan` | | `WorkspaceSkills` · localhost (ticket T3) |
 | POST | `/api/skills/copy` | `SkillCopyRequest` | `SkillCopyResult`: `mode: 'pr'` pushes a branch and opens a PR on the target repo (D1); `'local'` writes untracked files listed in `.git/info/exclude` · localhost only (ticket T6) |
