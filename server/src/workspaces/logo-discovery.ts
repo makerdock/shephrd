@@ -204,6 +204,38 @@ export function imageSize(buf: Buffer): { width: number; height: number } | null
   return null;
 }
 
+/**
+ * The PNG inside an `.icns` (macOS app icon), for when no tool can convert it: the smallest embedded PNG at least
+ * `px` square, else the largest. Modern `.icns` files store their 256–1024 px images as PNG; null when there is none.
+ */
+export function icnsPng(buf: Buffer, px = 256): Buffer | null {
+  if (buf.length < 8 || buf.toString('ascii', 0, 4) !== 'icns') return null;
+  const end = Math.min(buf.length, buf.readUInt32BE(4));
+  const pngs: { data: Buffer; size: number }[] = [];
+  for (let i = 8; i + 8 <= end; ) {
+    const len = buf.readUInt32BE(i + 4);
+    if (len < 8 || i + len > end) break;
+    const data = buf.subarray(i + 8, i + len);
+    const size = imageSize(data);
+    if (size && data.readUInt32BE(0) === 0x89504e47) pngs.push({ data, size: Math.min(size.width, size.height) });
+    i += len;
+  }
+  if (!pngs.length) return null;
+  pngs.sort((a, b) => a.size - b.size);
+  return (pngs.find((p) => p.size >= px) ?? pngs.at(-1)!).data;
+}
+
+/**
+ * The repository `dir` belongs to: the nearest folder at or above it holding `.git` (a folder, or a worktree's file),
+ * or null when it isn't in one. A Workspace rooted in a package (`<repo>/server`) has its logo at the repo's top.
+ */
+export function repoTop(dir: string): string | null {
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git'))) return d;
+    if (path.dirname(d) === d) return null;
+  }
+}
+
 /** The real path of `rel` when it is a regular image file inside `root` (symlinks resolved), else null. */
 export function insideRoot(root: string, rel: string): string | null {
   try {
