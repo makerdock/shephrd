@@ -134,7 +134,7 @@ export const nomacFooter = (where: 'box' | 'local') =>
     'Read `docs/nomac.md` and follow it:',
     '- Batch: write all the Swift first and use ONE NoMac run per Session, near the end, not one per commit or PR.',
     '- One shared Mac: run `nomac status` first. If a Mac is running, `nomac attach <id>` to it or wait; never start a second one.',
-    `- Start it with \`${NOMAC_START}\`, then \`nomac sync .\` and run only the relevant tests: \`nomac exec --wait 600 -- bash -c 'cd mac && swift test --filter <Suite>'\`. Skip the separate \`swift build\` (\`swift test\` builds anyway).`,
+    `- Start it with \`${NOMAC_START}\`. Then run everything through the helper, which starts from a clean tree: \`mac/scripts/nomac-run.sh "cd mac && swift test --filter <Suite>"\`. It does \`nomac sync . --overwrite --delete\` and removes the stale files other Sessions' branches left on the shared Mac (a bare \`nomac sync\` never deletes them, so their tests and sources got compiled into other branches' builds). Run only the relevant tests, and skip the separate \`swift build\` (\`swift test\` builds anyway).`,
     '- Always `nomac stop` when done (billing runs until then).',
     '- A change you can check on Linux (server, docs, shared TypeScript) never touches NoMac.',
   ].join('\n');

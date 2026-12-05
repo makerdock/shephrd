@@ -14,7 +14,8 @@ describe('nomacFooter', () => {
       assert.match(t, /`nomac status` first.*`nomac attach <id>`.*never start a second one/);
       assert.match(t, /nomac start --max-duration 900 --max-cost 0\.5/);
       assert.match(t, /swift test --filter <Suite>/);
-      assert.match(t, /Skip the separate `swift build`/);
+      assert.match(t, /nomac-run\.sh/);
+      assert.match(t, /skip the separate `swift build`/i);
       assert.match(t, /Always `nomac stop` when done/);
       assert.match(t, /Linux \(server, docs, shared TypeScript\) never touches NoMac|check on Linux.*never touches NoMac/);
     });

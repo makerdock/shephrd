@@ -7,3 +7,4 @@ dev-dist
 mac/.build
 mac/build
 *.xcuserstate
+.nomac-manifest

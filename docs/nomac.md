@@ -45,6 +45,14 @@ nomac exec --wait 600 -- bash -c 'cd mobile && (command -v xcodegen || brew inst
 nomac stop                                     # always: billing runs until it stops (it stops itself at --max-duration)
 ```
 
+**Always start from a clean tree.** The Mac's project folder is shared and kept between Sessions, and `nomac sync` never
+deletes a file another Session's branch left there (a test and a source file from other branches were compiled into one
+run, and it came out invalid). `mac/scripts/nomac-run.sh` does `nomac sync . --overwrite --delete` (`--overwrite`
+replaces a file changed on the Mac since, which a plain sync skips), then `mac/scripts/nomac-prune.sh` on the Mac removes
+every file under `mac/` and `mobile/` that this worktree doesn't have (it uploads the list as `.nomac-manifest`; build
+caches stay), then runs your command. Use it for every run; don't call a bare `nomac sync` + `nomac exec`. It needs no
+Mac to test: `server/src/cloud/nomac-clean.test.ts`.
+
 `nomac exec` keeps the command's exit code. It prints `still running` past `--wait`, and `nomac job <id> --wait 600`
 picks the job up again. A first build takes a few minutes. Later Macs reuse `.build` from the drive, so they only
 build what changed.
