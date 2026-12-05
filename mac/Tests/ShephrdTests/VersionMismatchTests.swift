@@ -14,7 +14,7 @@ final class VersionMismatchTests: XCTestCase {
 
     func testBothSidesAtTheSameLevelIsNoMismatchEvenBehindMain() {
         XCTAssertNil(VersionMismatch.decide(Facts(api: ApiCompat(level: 1, minApp: 1), server: target("available", apply: true),
-                                                  app: target("available", apply: true))), "a few commits behind main is not a mismatch")
+                                                  appUpdate: true)), "a few commits behind main is not a mismatch")
         XCTAssertNil(VersionMismatch.decide(Facts(server: target("available"))), "a server from before levels with every route works")
     }
 
@@ -28,17 +28,16 @@ final class VersionMismatchTests: XCTestCase {
 
     func testAppBehind() {
         let ahead = ApiCompat(level: 2, minApp: 2)
-        XCTAssertEqual(VersionMismatch.decide(Facts(api: ahead, app: target("available", apply: true))), .app)
-        XCTAssertEqual(VersionMismatch.decide(Facts(api: ahead, app: nil)), .app, "the server on this Mac can't say: the button tries")
-        XCTAssertNil(VersionMismatch.decide(Facts(api: ahead, app: target("available"), appReplaceable: false)), "a swift run or dirty build")
+        XCTAssertEqual(VersionMismatch.decide(Facts(api: ahead, appUpdate: true)), .app)
+        XCTAssertEqual(VersionMismatch.decide(Facts(api: ahead, appUpdate: nil)), .app, "no check has answered yet: the button tries")
+        XCTAssertNil(VersionMismatch.decide(Facts(api: ahead, appUpdate: true, appReplaceable: false)), "a swift run binary")
     }
 
     func testABranchBuildNeverCounts() {
         XCTAssertNil(VersionMismatch.decide(Facts(missing: [.setup], server: target("custom"))), "a server branch build")
         XCTAssertNil(VersionMismatch.decide(Facts(api: ApiCompat(level: 1, minApp: 1), server: target("current"), minServer: 2)),
                      "the server runs main: this app is the one ahead of main, and updating the server can't help")
-        XCTAssertNil(VersionMismatch.decide(Facts(api: ApiCompat(level: 2, minApp: 2), app: target("custom"))), "an app branch build")
-        XCTAssertNil(VersionMismatch.decide(Facts(api: ApiCompat(level: 2, minApp: 2), app: target("current"))), "the app runs main")
+        XCTAssertNil(VersionMismatch.decide(Facts(api: ApiCompat(level: 2, minApp: 2), appUpdate: false)), "the app is the newest release")
     }
 
     func testDownOrUndecidedIsNeverAMismatch() {
@@ -91,7 +90,7 @@ final class VersionMismatchTests: XCTestCase {
         XCTAssertTrue(command.contains("git pull --ff-only origin main"))
         XCTAssertTrue(s.updateCommandRunsHere, "the server on this Mac: Terminal here")
         s.missingRoutes = [.setup]
-        s.serverUpdate = UpdateStatus(server: target("available", apply: true), app: nil, latest: nil, checkedAt: nil, running: nil, build: nil, error: nil)
+        s.serverUpdate = UpdateStatus(server: target("available", apply: true), latest: nil, checkedAt: nil, running: nil, error: nil)
         XCTAssertEqual(s.phase(of: .server), .ready)
         s.serverUpdating = true
         s.serverUpdate?.running = .init(target: "server", step: "Downloading")

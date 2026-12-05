@@ -1,5 +1,5 @@
 /**
- * Updates (docs/API.md "Updates"): how far the running server, and the Mac app asking, are behind `origin/main`. Swift
+ * Updates (docs/API.md "Updates"): how far the running server is behind `origin/main`. Swift
  * mirror: `mac/…/Models/Updates.swift`.
  */
 
@@ -20,10 +20,10 @@ export interface UpdateTarget {
   /** The commit it runs, null when it doesn't say. */
   commit: string | null;
   state: UpdateState;
-  /** Changes on main for this part (the server's folders, or the app's), newest first, at most 20. */
+  /** Changes on main that touch the server, newest first, at most 20. */
   changes: UpdateChange[];
   behind: number;
-  /** `POST /api/update/server` or `/app` would work now; otherwise `blocked` says why, when there is something to say. */
+  /** `POST /api/update/server` would work now; otherwise `blocked` says why, when there is something to say. */
   canApply: boolean;
   blocked: string | null;
 }
@@ -31,15 +31,11 @@ export interface UpdateTarget {
 /** `GET /api/update?app=<commit>`, and the answer of every write. */
 export interface UpdateStatus {
   server: UpdateTarget;
-  /** The Mac app at `?app=`; null without it. */
-  app: UpdateTarget | null;
   /** Main's newest commit at the last check. */
   latest: UpdateChange | null;
   /** The last successful fetch (ms). */
   checkedAt: number | null;
   /** What is being applied, and the step it is at. */
-  running: { target: 'server' | 'app'; step: string } | null;
-  /** A built app, ready for the app to install: on this machine only. */
-  build: { commit: string; path: string } | null;
+  running: { target: 'server'; step: string } | null;
   error: string | null;
 }

@@ -37,28 +37,26 @@ function repos() {
 }
 
 function make(r: ReturnType<typeof repos>, over: Partial<UpdateDeps> = {}) {
-  const calls = { npm: 0, restart: 0, bundle: [] as string[] };
+  const calls = { npm: 0, restart: 0 };
   const svc = new Updates({
     root: r.root,
     dataDir: path.join(r.dir, 'data'),
-    platform: 'darwin',
     supervised: () => true,
     npm: async () => (calls.npm++, ok),
-    bundle: async (d) => (calls.bundle.push(d), ok),
     restart: () => void calls.restart++,
     ...over,
   });
   return { svc, calls };
 }
 
-test('behind main is available with what changed for it; another part only is current', async () => {
+test('behind main is available with what changed for it; a change outside the server is current', async () => {
   const r = repos();
   const { svc } = make(r);
   assert.equal((await svc.check()).server.state, 'current');
   r.commit('mac/App.swift', '1', 'app only');
   r.push();
-  const s = await svc.check(r.first);
-  assert.deepEqual([s.server.state, s.app!.state, s.app!.behind, s.app!.changes[0]!.subject], ['current', 'available', 1, 'app only']);
+  const s = await svc.check();
+  assert.deepEqual([s.server.state, s.server.behind], ['current', 0]);
   r.commit('server/a.ts', '2', 'server fix');
   r.push();
   const t = await svc.check();
@@ -136,13 +134,13 @@ test('a branch build is custom until its changes are in main, squashed or not', 
   sh(r.dev, 'checkout', '--quiet', 'main');
   r.commit('server/c.ts', '1');
   r.push();
-  const before = await svc.check(build);
-  assert.deepEqual([before.server.state, before.server.canApply, before.app!.state], ['custom', false, 'custom']);
+  const before = await svc.check();
+  assert.deepEqual([before.server.state, before.server.canApply], ['custom', false]);
   sh(r.dev, 'merge', '--quiet', '--squash', 'feat/y');
   sh(r.dev, 'commit', '--quiet', '-m', 'squashed');
   r.push();
-  const after = await svc.check(build);
-  assert.deepEqual([after.server.state, after.server.canApply, after.app!.state], ['available', true, 'available']);
+  const after = await svc.check();
+  assert.deepEqual([after.server.state, after.server.canApply], ['available', true]);
 });
 
 test('a checkout pulled by hand only needs the restart', async () => {
@@ -157,26 +155,10 @@ test('a checkout pulled by hand only needs the restart', async () => {
   assert.equal(calls.restart, 1);
 });
 
-test('the app: built from main in its own worktree; an unknown or edited build is never replaced', async () => {
-  const r = repos();
-  const { svc, calls } = make(r);
-  const main = r.commit('mac/a.swift', '1');
-  r.push();
-  for (const app of ['f'.repeat(40), 'unknown', `${r.first}-dirty`, undefined, '--help']) await assert.rejects(svc.applyApp(app), (e: UpdateError) => e.status === 409);
-  await svc.applyApp(r.first);
-  await tick(() => calls.bundle.length === 1);
-  let s = await svc.status(r.first);
-  for (let i = 0; i < 100 && !s.build; i++) s = (await new Promise((x) => setTimeout(x, 10)), await svc.status(r.first));
-  assert.equal(s.build!.commit, main);
-  assert.equal(sh(path.join(r.dir, 'data/update/app'), 'rev-parse', 'HEAD'), main);
-  assert.equal(sh(r.root, 'rev-parse', 'HEAD'), r.first);
-  await assert.rejects(make(r, { platform: 'linux' }).svc.applyApp(r.first), /only be built on a Mac/);
-});
-
 test('only the supervised process itself counts, and a phone cannot reach updates', () => {
   assert.equal(isSupervised({ XPC_SERVICE_NAME: 'dev.shephrd.server' }, 10, 1, 'darwin'), true);
   assert.equal(isSupervised({ XPC_SERVICE_NAME: 'dev.shephrd.server' }, 10, 9, 'darwin'), false);
   assert.equal(isSupervised({ SYSTEMD_EXEC_PID: '10' }, 10, 5, 'linux'), true);
   assert.equal(isSupervised({ SYSTEMD_EXEC_PID: '9' }, 10, 5, 'linux'), false);
-  for (const [m, p] of [['GET', '/api/update'], ['POST', '/api/update/check'], ['POST', '/api/update/server'], ['POST', '/api/update/app']] as const) assert.equal(isAllowed(m, p), false);
+  for (const [m, p] of [['GET', '/api/update'], ['POST', '/api/update/check'], ['POST', '/api/update/server']] as const) assert.equal(isAllowed(m, p), false);
 });

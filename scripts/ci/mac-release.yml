@@ -1,0 +1,108 @@
+# NOTE: lives in scripts/ci/ only because the agent that wrote it had no `workflow` token scope. Install it with:
+#   git mv scripts/ci/mac-release.yml .github/workflows/mac-release.yml   (then push with a credential that may edit workflows)
+# Shephrd for macOS → a GitHub Release the app installs itself from (docs/API.md "App releases", mac/README or
+# docs/overview/STRUCTURE_MAC.md "Releases"). Cut one with scripts/release.sh vX.Y.Z; the tag is the version.
+#
+# Signing: with the Developer ID secrets below the app is signed, notarized and stapled. Without them it is ad-hoc signed
+# (first install by right-click → Open; the in-app updater still works). Add, under Settings → Secrets → Actions:
+#   APPLE_DEVELOPER_ID_P12          base64 of the "Developer ID Application" certificate + key (.p12)
+#   APPLE_DEVELOPER_ID_P12_PASSWORD its export password
+#   NOTARY_KEY_ID, NOTARY_ISSUER_ID, NOTARY_KEY_P8   an App Store Connect API key (the .p8's text, not base64)
+name: Mac release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mac-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.ref_name }}
+      HAVE_SIGNING: ${{ secrets.APPLE_DEVELOPER_ID_P12 != '' && secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER_ID != '' && secrets.NOTARY_KEY_P8 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the build number is the commit count, and the notes need the previous tag
+
+      - name: Version
+        run: |
+          VERSION="${TAG#v}"
+          [ "$(tr -d '[:space:]' < VERSION)" = "$VERSION" ] || { echo "::error::VERSION says $(cat VERSION), the tag says $VERSION"; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "SHEPHRD_BUILD=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
+
+      - name: Import the Developer ID certificate
+        if: env.HAVE_SIGNING == 'true'
+        env:
+          P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          KC="$RUNNER_TEMP/build.keychain-db"; PW="$(uuidgen)"
+          security create-keychain -p "$PW" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$PW" "$KC"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$PW" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" login.keychain-db
+          IDENTITY="$(security find-identity -v -p codesigning "$KC" | grep 'Developer ID Application' | head -1 | sed -E 's/.*"(.*)"/\1/')"
+          [ -n "$IDENTITY" ] || { echo "::error::no Developer ID Application identity in the .p12"; exit 1; }
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          rm "$RUNNER_TEMP/cert.p12"
+
+      - name: Build the app
+        working-directory: mac
+        env:
+          SHEPHRD_VERSION: ${{ env.VERSION }}
+        run: ./scripts/bundle.sh
+
+      - name: Notarize and staple
+        if: env.HAVE_SIGNING == 'true'
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+        run: |
+          echo "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+          ditto -c -k --keepParent mac/build/Shephrd.app "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait
+          xcrun stapler staple mac/build/Shephrd.app
+          xcrun stapler validate mac/build/Shephrd.app
+          rm "$RUNNER_TEMP/notary.p8"
+
+      - name: Check the signature
+        run: |
+          codesign --verify --deep --strict --verbose=2 mac/build/Shephrd.app
+          codesign -dv mac/build/Shephrd.app 2>&1 | grep -E 'Identifier|TeamIdentifier|Signature'
+          plutil -extract CFBundleShortVersionString raw mac/build/Shephrd.app/Contents/Info.plist | grep -qx "$VERSION"
+          if [ "$HAVE_SIGNING" != true ]; then echo "::warning::Ad-hoc signed: no Developer ID secrets are set. The first install needs right-click → Open."; fi
+
+      - name: Package
+        run: |
+          mkdir dist
+          ditto -c -k --keepParent mac/build/Shephrd.app "dist/Shephrd-$VERSION.zip"
+          (cd dist && shasum -a 256 "Shephrd-$VERSION.zip" > "Shephrd-$VERSION.zip.sha256")
+          BIN="$(cd mac && swift build -c release --show-bin-path)"
+          if [ -d "$BIN/Shephrd.dSYM" ]; then DSYM="$BIN/Shephrd.dSYM"; else dsymutil "$BIN/Shephrd" -o dist/Shephrd.dSYM && DSYM=dist/Shephrd.dSYM; fi
+          ditto -c -k --keepParent "$DSYM" "dist/Shephrd-$VERSION.dSYM.zip"
+          ls -l dist; cat "dist/Shephrd-$VERSION.zip.sha256"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PREV="$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -vx "$TAG" | head -1 || true)"
+          FOOTER="Install: download \`Shephrd-$VERSION.zip\`, unzip, drag Shephrd.app to Applications. A running Shephrd offers this update by itself."
+          if [ "$HAVE_SIGNING" != true ]; then FOOTER="$FOOTER First install of an ad-hoc signed build: right-click → Open."; fi
+          ARGS=(--title "Shephrd $VERSION" --generate-notes --verify-tag)
+          [ -z "$PREV" ] || ARGS+=(--notes-start-tag "$PREV")
+          gh release create "$TAG" dist/* "${ARGS[@]}" --notes "$FOOTER"

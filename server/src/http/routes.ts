@@ -18,7 +18,7 @@ import { secretRouter } from '../secrets/routes.ts';
 import { composioRouter } from '../composio/routes.ts';
 import { instaboxRouter } from '../cloud/routes.ts';
 import { setupRouter } from '../setup/routes.ts';
-import { updateRouter } from '../update/routes.ts';
+import { releaseRouter, updateRouter } from '../update/routes.ts';
 import { capabilitiesRouter, forwardCapabilities } from '../capabilities/routes.ts';
 import { skillsRouter, type SkillsRouterOptions } from '../skills/routes.ts';
 import { workspaceSkillsRouter } from '../skills/workspace-routes.ts';
@@ -450,6 +450,8 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(setupRouter());
   // Updates: how far this server and the Mac app are behind main, and applying it (update/).
   r.use(updateRouter());
+  // The Mac app's own updates are GitHub Releases: metadata and signed download addresses, never the token.
+  r.use(releaseRouter());
   // Agent tools: the MCP/skill inventory, each Workspace's policy, what each agent has, the skills link (capabilities/).
   // Mounted here at `/api`, never under `/mcp`: an agent's supervisor tools must not reach the policy write.
   r.use(capabilitiesRouter(fleet));
