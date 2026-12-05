@@ -78,7 +78,8 @@ enum OverviewSnapshot {
     }
 
     /// `--render-overview-tabs <dir>`: the Overview's two subtabs, each under the header's picker (`OverviewTabPicker`).
-    /// - `overview-supervisor.png`: the Supervisor chat (the default subtab) beside the Needs-you dock.
+    /// - `overview-supervisor.png`: the Supervisor chat (the default subtab) beside the Needs-you dock. Drawn in an
+    ///   `NSHostingView` (`writeHosted`): `ImageRenderer` can't draw the chat's scroll view or composer.
     /// - `overview-supervisor-empty.png`: the Supervisor with no messages yet.
     /// - `overview-standup.png`: the Standup subtab: today's Overview, unchanged (`overview.png` is the same page without the picker).
     static func renderTabsAndExit(to dir: String) -> Never {
@@ -95,10 +96,10 @@ enum OverviewSnapshot {
         let column = DetailColumn(width: .constant(0), hidden: .constant(false), narrowOpen: .constant(false))
         var ok = true
         store.overviewTab = .supervisor
-        ok = write(tabbed(column, .supervisor), store: store, width: 1180, to: url, "overview-supervisor.png") && ok
+        ok = writeHosted(tabbed(column, .supervisor), store: store, width: 1180, to: url, "overview-supervisor.png") && ok
         let chat = store.transcripts[Supervisor.paneId]
         store.transcripts[Supervisor.paneId] = nil
-        ok = write(tabbed(column, .supervisor), store: store, width: 1180, to: url, "overview-supervisor-empty.png") && ok
+        ok = writeHosted(tabbed(column, .supervisor), store: store, width: 1180, to: url, "overview-supervisor-empty.png") && ok
         store.transcripts[Supervisor.paneId] = chat
         store.overviewTab = .standup
         ok = write(tabbed(column, .standup), store: store, width: 1180, to: url, "overview-standup.png") && ok
@@ -124,6 +125,34 @@ enum OverviewSnapshot {
 
     /// A window's height: the page is two scrolling columns now, so it is drawn at a fixed height, like a window.
     static let height: CGFloat = 960
+
+    /// For the pages with a real `ChatView`: its transcript is an `NSScrollView` and its composer an `NSTextView`, which
+    /// `ImageRenderer` leaves blank. So the page is drawn in an `NSHostingView` inside a borderless window that is never
+    /// shown, as `SideChatSnapshot` does (the Supervisor PNGs were empty below the header without it).
+    private static func writeHosted<V: View>(_ view: V, store: AppStore, width: CGFloat, to dir: URL, _ name: String) -> Bool {
+        let size = NSSize(width: width, height: height)
+        let host = NSHostingView(rootView: view
+            .frame(width: width, height: height)
+            .environment(store)
+            .environment(\.renderingSnapshot, true)
+            .environment(\.colorScheme, .dark))
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        // Let SwiftUI finish its first passes (the chat scrolls to its end) before drawing.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        try? png.write(to: dir.appendingPathComponent(name))
+        print("\(dir.appendingPathComponent(name).path)  \(Int(size.width))×\(Int(size.height)) pt")
+        return true
+    }
 
     private static func write<V: View>(_ view: V, store: AppStore, width: CGFloat, to dir: URL, _ name: String) -> Bool {
         let r = ImageRenderer(content: view.frame(width: width, height: height)
