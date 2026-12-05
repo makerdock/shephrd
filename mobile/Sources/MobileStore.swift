@@ -282,6 +282,8 @@ final class MobileStore {
                     self?.loadAttention(s.workspaces.map(\.id))
                     // And the idea cards (#90): they arrive as `attention` events for the "ideas" scope.
                     Task { await self?.loadIdeaCards() }
+                    // And the Supervisor's cards: the `attention` event for `supervisor` only fires on a change.
+                    Task { await self?.loadSupervisorCards() }
                     // And the Mac's load: `load` events only come when it changes.
                     Task { await self?.loadSystemLoad() }
                     // And the ideas: `ideas` events only come when one changes.
@@ -441,8 +443,19 @@ final class MobileStore {
         return (attention[workspaceId] ?? []).sorted { $0.at > $1.at }
     }
 
-    /// Everything waiting on the user, across every open Workspace, and the idea cards.
-    var needsYouCount: Int { workspaces.reduce(0) { $0 + needsYou($1.id).count } + ideaCards.count }
+    /// Everything waiting on the user, across every open Workspace, the idea cards and the Supervisor's.
+    var needsYouCount: Int { workspaces.reduce(0) { $0 + needsYou($1.id).count } + ideaCards.count + supervisorCards.count }
+
+    /// The Supervisor's own open cards (`ask_decision`): `Supervisor.id` in `attention`, from `GET /api/workspaces/supervisor/attention`
+    /// (the allowlisted `:id` route) and the `attention` event, newest first. A pick goes to its chat (`send`).
+    var supervisorCards: [AttentionItem] { (attention[Supervisor.id] ?? []).sorted { $0.at > $1.at } }
+
+    func loadSupervisorCards() async {
+        guard let client else { return }
+        // An older server has no Supervisor feed (404): leave it empty.
+        guard let items = try? await client.attention(Supervisor.id), isCurrent(client) else { return }
+        attention[Supervisor.id] = items
+    }
 
     // MARK: Idea cards (#90)
 
@@ -786,6 +799,8 @@ final class MobileStore {
 
     /// Open: go to the item's project, in the view that shows it (Chat for the Workspace agent, Todo for a Session).
     func jump(to item: AttentionItem) {
+        // The Supervisor's card has no project to go to: its chat is on the Overview.
+        guard item.workspaceId != Supervisor.id else { return }
         focus = InboxFocus(item)
     }
 
@@ -1178,7 +1193,8 @@ final class MobileStore {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let client, !text.isEmpty || !attachments.isEmpty else { return false }
         // A reply (or a card's `Re:` quick reply) comes back as its words plus `replyTo`: wait for those words.
-        return await post(PendingSend(text: text, attachments: attachments, existing: chats[workspaceId] ?? []), to: .workspaceAgent(workspaceId), client: client)
+        // The Supervisor's chat (a pick on its card comes here too) has its own allowlisted route.
+        return await post(PendingSend(text: text, attachments: attachments, existing: chats[workspaceId] ?? []), to: workspaceId == Supervisor.id ? .supervisor : .workspaceAgent(workspaceId), client: client)
     }
 
     // MARK: Pending messages (PendingSend.swift)

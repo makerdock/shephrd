@@ -134,7 +134,9 @@ struct OverviewPage: View {
     @ViewBuilder private func needsYou(_ groups: [InboxView.Group]) -> some View {
         // The idea checklist's cards (#90) join the deck after the projects' (and "See all" lists them as "Ideas").
         let ideaCards = store.ideaCards
-        let total = groups.reduce(0) { $0 + $1.items.count } + ideaCards.count
+        // And the Supervisor's own (T9), first: they are its questions to you.
+        let supervisorCards = store.supervisorCards
+        let total = groups.reduce(0) { $0 + $1.items.count } + ideaCards.count + supervisorCards.count
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 SectionHeader(title: "Needs you", count: total)
@@ -145,7 +147,7 @@ struct OverviewPage: View {
                     }
                 }
             }
-            if groups.isEmpty && ideaCards.isEmpty {
+            if groups.isEmpty && ideaCards.isEmpty && supervisorCards.isEmpty {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle").foregroundStyle(Theme.done)
                     Text("Nothing needs you right now.").font(.subheadline).foregroundStyle(Theme.text2)
@@ -157,7 +159,7 @@ struct OverviewPage: View {
                 // The inbox's own grouping (InboxView.groups): the project with the newest item first.
                 // One deck of the Mac's cards across every project, each card naming its project; "See all" lists them
                 // by project.
-                NeedsYouDeck(items: groups.flatMap(\.items) + ideaCards, showsProject: true, focusId: focus?.cardId)
+                NeedsYouDeck(items: supervisorCards + groups.flatMap(\.items) + ideaCards, showsProject: true, focusId: focus?.cardId)
             }
             // Cards an agent is fixing (RecoveryViews.swift).
             RecoveringSection(showsProject: true)

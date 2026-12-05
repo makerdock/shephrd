@@ -188,7 +188,7 @@ describe('Supervisor server core', () => {
   it('approval and interrupt answer; an unknown approval is 409; the tools bridge lists the registry', async () => {
     assert.equal((await call(port, 'POST', '/api/supervisor/interrupt', { headers: WRITE, body: {} })).status, 200);
     assert.equal((await call(port, 'POST', '/api/supervisor/approval', { headers: WRITE, body: { approvalId: 'nope', key: 'allow' } })).status, 409);
-    assert.deepEqual(((await call(port, 'GET', '/api/supervisor/tools')).body.tools as { name: string }[]).map((t) => t.name), ['list_workspaces', 'read_workspace', 'read_workspace_agent', 'standup', 'list_open_cards', 'list_known_workspaces', 'list_repos', 'create_workspace', 'message_workspace_agent', 'recall', 'read_playbook', 'update_playbook']);
+    assert.deepEqual(((await call(port, 'GET', '/api/supervisor/tools')).body.tools as { name: string }[]).map((t) => t.name), ['list_workspaces', 'read_workspace', 'read_workspace_agent', 'standup', 'list_open_cards', 'list_known_workspaces', 'list_repos', 'create_workspace', 'message_workspace_agent', 'recall', 'read_playbook', 'update_playbook', 'ask_decision', 'answer_question']);
     assert.equal((await call(port, 'POST', '/api/supervisor/tools/call', { headers: WRITE, body: { name: 'nope' } })).status, 404);
     assert.equal((await call(port, 'POST', '/api/supervisor/tools/call', { headers: WRITE, body: {} })).status, 400);
   });

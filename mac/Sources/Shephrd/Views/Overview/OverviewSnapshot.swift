@@ -93,6 +93,8 @@ enum OverviewSnapshot {
         for item in moreAttention() { store.attention[item.workspaceId, default: []].append(item) }
         store.standups = Dictionary(standups().map { ($0.workspaceId, $0) }, uniquingKeysWith: { a, _ in a })
         store.slackSummary = SlackSummary.demo()
+        // The Supervisor's own card (`ask_decision`): the dock's "Supervisor" group, on both subtabs.
+        store.attention[Supervisor.id] = [CardFixtures.supervisorDecision(ago(3))]
         let column = DetailColumn(width: .constant(0), hidden: .constant(false), narrowOpen: .constant(false))
         var ok = true
         store.overviewTab = .supervisor

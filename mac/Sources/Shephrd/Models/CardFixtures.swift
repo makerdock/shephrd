@@ -63,6 +63,23 @@ enum CardFixtures {
                              actions: ["answer", "dismiss"], chat: q)
     }
 
+    /// The Supervisor's own decision (`ask_decision` from its chat): a card under the "Supervisor" group of the Needs-you
+    /// dock and deck, asked in its chat pane. Shared by the Mac's `--render-overview-tabs` and the iPhone's `-supervisorFixture`.
+    static func supervisorDecision(_ at: Double = Date().timeIntervalSince1970 * 1000) -> AttentionItem {
+        let choices = [ChatChoice(key: "c1", label: "Clone it", reply: "Clone makerdock/atlas-docs", description: "Opens it as a Workspace and asks its agent to start the changelog.", recommended: true),
+                       ChatChoice(key: "c2", label: "Not now", reply: "Not now", description: nil)]
+        let q = ChatQuestion(kind: "decision", question: "Clone makerdock/atlas-docs and start the changelog?", refs: [],
+                             anchor: ChatAnchor(paneId: Supervisor.paneId, at: at, messageId: nil), choices: choices,
+                             context: "It is not a Workspace yet. Cloning puts it under ~/code and opens it; its Workspace agent then drafts the changelog from the last ten merged PRs.",
+                             chosen: nil)
+        var card = AttentionItem(id: "ask:req_fx_supervisor", workspaceId: Supervisor.id, kind: .approval, title: q.question, summary: q.context ?? "", at: at,
+                                 orchestratorId: nil, paneId: nil, requestId: "req_fx_supervisor", pr: nil,
+                                 options: choices.map { PromptOption(key: $0.key, label: $0.label, description: $0.description) },
+                                 actions: ["answer", "dismiss"], chat: q)
+        card.headline = "atlas-docs isn't a Workspace yet. Clone it and have its agent draft the changelog?"
+        return card
+    }
+
     // MARK: Stuck on a terminal prompt (`screenPrompt`), as the server built them from real recorded screens
 
     /// The stuck-prompt cards: an idea's planning agent on Claude Code's folder-trust screen (not its own folder, so not

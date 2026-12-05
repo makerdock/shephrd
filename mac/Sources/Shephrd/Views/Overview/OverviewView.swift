@@ -173,13 +173,16 @@ struct OverviewNeedsYouSidebar: View {
         let groups = store.overviewNeedsYouGroups
         let ideaCards = store.ideaCards.count
         let systemCards = store.systemCards.count
-        let waiting = groups.reduce(0) { $0 + $1.count } + ideaCards + systemCards
+        let supervisorCards = store.supervisorCards.count
+        let waiting = groups.reduce(0) { $0 + $1.count } + ideaCards + systemCards + supervisorCards
         let content = VStack(alignment: .leading, spacing: 22) {
-            if groups.isEmpty && ideaCards == 0 && systemCards == 0 {
+            if groups.isEmpty && ideaCards == 0 && systemCards == 0 && supervisorCards == 0 {
                 OverviewAllClear().padding(.top, 60)
             } else {
                 // The load guard's cards (#181): this Mac, not a Workspace, so a group of their own, first.
                 SystemNeedsYouGroup()
+                // The Supervisor's own cards (T9): it belongs to no Workspace either.
+                SupervisorNeedsYouGroup()
                 // The idea checklist's cards (#90), as one more group: they belong to no Workspace.
                 IdeaNeedsYouGroup()
                 ForEach(groups) { g in
