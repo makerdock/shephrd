@@ -153,7 +153,8 @@ export interface LivenessDeps {
 /** The fingerprint an alert dedupes on: a parsed prompt's, or `blocked` for herdr's own blocked state. */
 function promptFingerprint(p: ParsedScreen, status: AgentStatus): string | null {
   if (p.kind !== 'unknown' || p.known !== null) return p.fingerprint;
-  return status === 'blocked' ? 'blocked' : null;
+  // herdr's `blocked` can lag a prompt that was answered: a screen that shows the agent mid-turn wins.
+  return status === 'blocked' && !p.busy ? 'blocked' : null;
 }
 
 export class SessionLiveness {
