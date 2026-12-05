@@ -57,7 +57,7 @@ let art: Artifact;
 before(async () => {
   art = publish('Speed plan');
   await new Promise<void>((resolve) => {
-    server = app.listen(0, '127.0.0.1', resolve);
+    server = app.listen(0, '127.0.0.1', () => resolve());
   });
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -95,7 +95,7 @@ describe('password gate', () => {
   it('unlocks every artifact for a browser holding the token (cookie or header), and the index lists them', async () => {
     const token = await unlock();
     const second = publish('Second page');
-    for (const headers of [{ cookie: `shephrd_viewer=${token}` }, { 'X-Viewer-Token': token }]) {
+    for (const headers of [{ cookie: `shephrd_viewer=${token}` }, { 'X-Viewer-Token': token }] as Record<string, string>[]) {
       const index = await (await fetch(base + '/', { headers })).text();
       assert.match(index, /Speed plan/);
       assert.match(index, /Second page/);
