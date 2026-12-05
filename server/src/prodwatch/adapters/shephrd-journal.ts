@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { redact } from '../../redact.ts';
 import { signatureOf } from '../fingerprint.ts';
-import type { ScanContext, ScanResult, Signal, SourceAdapter } from './types.ts';
+import type { AdapterQuery, ScanContext, ScanResult, Signal, SourceAdapter } from './types.ts';
 
 /**
  * Shephrd's own prod journal: `journalctl -u shephrd` (the SYSTEM unit, never `--user`; prod runs as a system unit),
@@ -53,6 +53,13 @@ export function createJournalAdapter(run: JournalRunner = runJournalctl): Source
     minIntervalMs: 60_000,
     defaultCadenceMs: 120_000,
     external: false,
+
+    async query(q: AdapterQuery): Promise<string[]> {
+      const args = ['-u', 'shephrd', '-o', 'cat', '--no-pager', '-q', '-n', String(MAX_ENTRIES), `--since=@${Math.floor((q.now - q.sinceMinutes * 60_000) / 1000)}`];
+      const needle = q.query?.toLowerCase();
+      const lines = (await run(args)).split('\n').filter((l) => l.trim() && (!needle || l.toLowerCase().includes(needle)));
+      return lines.slice(-q.limit).map((l) => redact(l).slice(0, EXCERPT_CHARS));
+    },
 
     async scan(ctx: ScanContext): Promise<ScanResult> {
       const args = ['-u', 'shephrd', '-o', 'json', '--no-pager', '-q', '-n', String(MAX_ENTRIES)];

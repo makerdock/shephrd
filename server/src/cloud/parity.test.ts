@@ -292,6 +292,7 @@ const FIXTURES: Record<string, Fixture> = {
   list_reminders: { caller: 'workspace', args: () => ({}), expect: 'ok', note: 'Workspace-level caller.' },
   cancel_reminder: { caller: 'workspace', args: async (c) => ({ id: await reminder(c) }), expect: 'ok', note: 'Workspace-level caller; a fresh reminder each way.' },
   snooze_reminder: { caller: 'workspace', args: async (c) => ({ id: await reminder(c), for: '1h' }), expect: 'ok', note: 'Workspace-level caller; a fresh reminder each way.' },
+  prodwatch_query: { caller: 'project', args: () => ({ anomalyId: 'an-parity', query: 'error', sinceMinutes: 30, limit: 20 }), expect: { error: /No anomaly an-parity/ }, note: 'No such anomaly, so a 404 on both sides (the scope refusals are in prodwatch/query.test.ts).' },
   recall: { caller: 'project', args: () => ({ query: 'parity', limit: 3 }), expect: 'ok', note: '' },
   ask_alignment_question: { caller: 'project', args: async () => ({ alignmentId: await alignment(), text: 'Which tool first?', options: ['hierarchy', 'recall'] }), expect: 'ok', note: 'A fresh interview each way, started as the app starts one.' },
   finish_alignment: { caller: 'project', args: async () => ({ alignmentId: await alignment(), outcome: 'saved' }), expect: 'ok', note: 'A fresh interview each way.' },

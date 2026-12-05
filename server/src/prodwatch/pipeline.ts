@@ -1,0 +1,402 @@
+import type { Anomaly, AnomalyState, ServerEvent } from '@shephrd/shared';
+import { recordAction } from '../audit.ts';
+import { redact } from '../redact.ts';
+import { BUTTONS, anomalyCard, digestCard, type CardPhase } from './card.ts';
+import { DAY_MS, startOfDay } from './baseline.ts';
+import { getResearch, getDigestCard, researchStartedSince, saveTriage, saveUnreadable, setDigestCard, startResearch } from './pipeline-store.ts';
+import { anomalyIdIn, prodwatchBrief } from './research-brief.ts';
+import { bumpBudget, dayKey, getAnomaly, getSettings, getSource, listAnomalies, readBudget, saveAnomaly } from './store.ts';
+import { parseTriage } from './triage.ts';
+
+/**
+ * What happens after the scanner admits an anomaly (docs/plans/prod-watch.md §4), and the one place that knows the
+ * anomaly state machine.
+ *
+ *   open → researching → triaged → fix-ready | issue-opened;  dismissed, muted and resolved end it.
+ *
+ * - Only mode `on` runs any of it. In `detect-only` nothing is spawned and no brief is sent (the scanner doesn't even
+ *   call `onAdmitted`); `drain` and `tick` check the mode again, so switching the mode off stops the pipeline at once.
+ * - Budgets: at most `caps.researchPerDay` research Sessions a day, 2 at once everywhere, 1 per Workspace. An anomaly
+ *   over budget WAITS in `open` with a card line saying why, and starts when a slot frees. Counted in `prodwatch_budget`.
+ * - Exactly once: the state moves to `researching` BEFORE the brief is sent, and only an `open` anomaly is ever started,
+ *   so a rescan (which only bumps counters) or a second `onAdmitted` can't send a second brief. A regression reopens the
+ *   anomaly (the scanner sets it `open` again) and is a new run.
+ * - The brief goes to the Workspace agent the way Routines' `[report]` does (`WorkspaceAgent.report`), never through
+ *   the Supervisor's instruction path.
+ * - A delivery that can't be read leaves the anomaly `researching` with "research output unreadable". Nothing retries it.
+ * - One card per anomaly (`recordDecision` with `updates: cardId`), plus one digest card per Workspace and day for the
+ *   anomalies the card cap pushed out.
+ */
+
+/**
+ * Set by the live wiring (pipeline-wire.ts): where a delivered answer is offered to the pipeline. `workspace-agent/routes.ts`
+ * calls it after it stores a delivery, like `cardSink` in chat-ask.ts, so that file needs no handle on the pipeline.
+ */
+export const deliveryTap: { delivered: ((req: { requestId: string; requestText: string; text: string }) => void) | null } = { delivered: null };
+
+export const MAX_CONCURRENT = 2;
+export const MAX_PER_WORKSPACE = 1;
+/** A research Session this old no longer counts as running (it stays `researching`; nothing respawns it). */
+export const RESEARCH_STALE_MS = 3 * 3_600_000;
+export const MUTE_MS = 7 * DAY_MS;
+export const MUTE_FOREVER = Number.MAX_SAFE_INTEGER;
+export const TICK_MS = 60_000;
+
+const TRANSITIONS: Record<AnomalyState, readonly AnomalyState[]> = {
+  open: ['researching', 'dismissed', 'muted', 'resolved'],
+  researching: ['triaged', 'dismissed', 'muted', 'resolved', 'open'],
+  triaged: ['fix-ready', 'issue-opened', 'dismissed', 'muted', 'resolved', 'open'],
+  'fix-ready': ['resolved', 'dismissed', 'muted', 'open'],
+  'issue-opened': ['fix-ready', 'resolved', 'dismissed', 'muted', 'open'],
+  dismissed: ['open'],
+  muted: ['resolved'],
+  resolved: ['open'],
+};
+
+export const canTransition = (from: AnomalyState, to: AnomalyState): boolean => TRANSITIONS[from].includes(to);
+
+export class PipelineError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export interface PipelineDeps {
+  now?: () => number;
+  /** `recordDecision` in the Workspace (chat-ask.ts): creates the card, or updates it when `updates` names it. */
+  raiseCard(workspaceId: string, body: Record<string, unknown>): Promise<{ requestId: string; card: string }>;
+  /** Takes a card off Needs-you (`cardSink.resolve`). */
+  resolveCard?(workspaceId: string, card: string, reason: string): void;
+  /** The `[prodwatch]` brief into the Workspace agent's inbox (`WorkspaceAgent.report(text, 'prodwatch')`). */
+  sendBrief(workspaceId: string, text: string): void;
+  workspaceName?(workspaceId: string): string;
+  audit?: typeof recordAction;
+  log?(msg: string): void;
+}
+
+const isOn = () => getSettings().mode === 'on';
+
+export class ProdWatchPipeline {
+  private readonly d: PipelineDeps;
+  private chain: Promise<void> = Promise.resolve();
+  private readonly shown = new Map<string, string>();
+  /** Publishes the `prodwatch` SSE event; the router binds it to the scanner's state. */
+  publish: () => void = () => {};
+  private timer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(deps: PipelineDeps) {
+    this.d = deps;
+  }
+
+  private now(): number {
+    return (this.d.now ?? Date.now)();
+  }
+
+  start() {
+    if (this.timer) return;
+    this.timer = setInterval(() => this.enqueue(() => this.tickNow()), TICK_MS);
+    this.timer.unref();
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  /** Resolves when everything queued so far has run (tests, and shutdown). */
+  idle(): Promise<void> {
+    return this.chain;
+  }
+
+  private enqueue(fn: () => Promise<void>) {
+    this.chain = this.chain.then(fn).catch((err) => this.d.log?.(`[prodwatch] pipeline: ${(err as Error).message}`));
+  }
+
+  // ---- State machine -----------------------------------------------------------------------
+
+  /** Moves an anomaly to `to` (rejecting a step the machine doesn't allow) and saves it. Returns the saved anomaly. */
+  transition(id: string, to: AnomalyState, patch: Partial<Anomaly> = {}): Anomaly {
+    const a = getAnomaly(id);
+    if (!a) throw new PipelineError(404, 'not_found', `No anomaly ${id}`);
+    if (!canTransition(a.state, to)) throw new PipelineError(409, 'invalid_transition', `An anomaly that is ${a.state} cannot become ${to}`);
+    const next = { ...a, ...patch, state: to };
+    saveAnomaly(next);
+    return next;
+  }
+
+  // ---- Entry points ------------------------------------------------------------------------
+
+  /** The scanner's `onAdmitted` (mode `on`): card it, then research it if the budget allows. */
+  onAdmitted(a: Anomaly) {
+    this.enqueue(async () => {
+      if (!isOn()) return;
+      await this.drainNow();
+      await this.syncDigests();
+    });
+  }
+
+  /** The scanner resolved an anomaly (gone for 24 h): take its card off and free its slot. */
+  onResolved(a: Anomaly) {
+    this.enqueue(async () => {
+      this.closeCard(a, 'No longer seen for 24 hours.');
+      await this.drainNow();
+    });
+  }
+
+  tick(): Promise<void> {
+    this.enqueue(() => this.tickNow());
+    return this.idle();
+  }
+
+  private async tickNow() {
+    if (!isOn()) return;
+    const now = this.now();
+    for (const a of listAnomalies()) {
+      // A time-limited mute that ran out.
+      if (a.state === 'muted' && a.cooldownUntil !== null && a.cooldownUntil <= now) {
+        this.transition(a.id, 'resolved');
+        this.publish();
+      }
+    }
+    await this.drainNow();
+    await this.syncDigests();
+  }
+
+  // ---- Starting research ---------------------------------------------------------------------
+
+  /** Starts research for every waiting anomaly that now has a slot, oldest first. */
+  async drain(): Promise<void> {
+    this.enqueue(() => this.drainNow());
+    return this.idle();
+  }
+
+  private async drainNow() {
+    if (!isOn()) return;
+    const now = this.now();
+    const waiting = listAnomalies()
+      .filter((a) => a.state === 'open' && a.cooldownUntil !== null && now - a.lastSeen < DAY_MS)
+      .sort((x, y) => x.firstSeen - y.firstSeen);
+    for (const a of waiting) {
+      const verdict = this.canStart(a, now);
+      if (verdict !== null) {
+        await this.sync(a.id, { kind: 'waiting', why: verdict });
+        continue;
+      }
+      const sent = this.spawnResearch(a, now);
+      await this.sync(a.id, sent ? { kind: 'researching' } : { kind: 'waiting', why: 'the brief could not be sent; it will try again' });
+    }
+  }
+
+  private running(now: number): Anomaly[] {
+    const fresh = researchStartedSince(now - RESEARCH_STALE_MS);
+    return listAnomalies().filter((a) => a.state === 'researching' && fresh.has(a.id));
+  }
+
+  /** Why this anomaly can't start now, or null when it can. */
+  private canStart(a: Anomaly, now: number): string | null {
+    const caps = getSettings().caps;
+    const used = readBudget(now).researchSessions;
+    if (used >= caps.researchPerDay) return `${used} of ${caps.researchPerDay} research Sessions used today`;
+    const running = this.running(now);
+    if (running.some((r) => r.workspaceId === a.workspaceId)) return `another research Session is running in this Workspace`;
+    if (running.length >= MAX_CONCURRENT) return `${running.length} research Sessions are running`;
+    return null;
+  }
+
+  /** Moves to `researching` first, then sends the brief once. False when it could not be sent (back to `open`). */
+  private spawnResearch(a: Anomaly, now: number): boolean {
+    const source = getSource(a.sourceId);
+    const next = this.transition(a.id, 'researching');
+    startResearch(a.id, now);
+    try {
+      this.d.sendBrief(a.workspaceId, prodwatchBrief(next, source ?? { kind: 'shephrd-journal' }));
+    } catch (err) {
+      this.transition(a.id, 'open');
+      this.audit('research-spawn', a, 'error', (err as Error).message);
+      return false;
+    }
+    bumpBudget('researchSessions', 1, now);
+    this.audit('research-spawn', a, 'ok', `brief sent for ${a.id}`);
+    this.publish();
+    return true;
+  }
+
+  // ---- Research delivery -----------------------------------------------------------------------
+
+  /**
+   * A research Session delivered (`report_to_workspace` status `delivered`, outcome `answer`). `requestText` is its
+   * request (which carries `prodwatch:<id>`), `text` its summary and details. Anything that isn't a research delivery
+   * for a `researching` anomaly is ignored.
+   */
+  delivered(req: { requestId: string; requestText: string; text: string }) {
+    const id = anomalyIdIn(req.requestText) ?? anomalyIdIn(req.text);
+    if (!id) return;
+    this.enqueue(async () => {
+      const a = getAnomaly(id);
+      if (!a || a.state !== 'researching' || !getResearch(id)) return;
+      const parsed = parseTriage(req.text);
+      if (parsed.ok) {
+        saveTriage(id, parsed.triage);
+        this.transition(id, 'triaged', { requestId: req.requestId });
+        this.audit('research-delivered', a, 'ok', `${parsed.triage.confidence}/${parsed.triage.size}`);
+        await this.sync(id, { kind: 'triaged', triage: parsed.triage });
+      } else {
+        saveUnreadable(id, parsed.reason);
+        saveAnomaly({ ...a, requestId: req.requestId });
+        this.audit('research-delivered', a, 'error', `unreadable: ${parsed.reason}`);
+        await this.sync(id, { kind: 'unreadable', reason: parsed.reason });
+      }
+      this.publish();
+      await this.drainNow();
+    });
+  }
+
+  // ---- User actions ----------------------------------------------------------------------------
+
+  mute(id: string, forever = false): Anomaly {
+    const now = this.now();
+    const a = this.transition(id, 'muted', { cooldownUntil: forever ? MUTE_FOREVER : now + MUTE_MS });
+    this.after(a, forever ? 'Muted for good.' : 'Muted for 7 days.');
+    return a;
+  }
+
+  dismiss(id: string): Anomaly {
+    const a = this.transition(id, 'dismissed');
+    this.after(a, 'Dismissed.');
+    return a;
+  }
+
+  /** Start work needs the fix path (the small-fix ticket). It is a stub until then: the route answers 409 `not_available`. */
+  startWork(id: string): never {
+    this.need(id);
+    throw new PipelineError(409, 'not_available', 'Start work is not available yet');
+  }
+
+  /** Open issue only needs the deep path (its own ticket): a stub until then. */
+  openIssue(id: string): never {
+    this.need(id);
+    throw new PipelineError(409, 'not_available', 'Open issue is not available yet');
+  }
+
+  /** For the fix path: the fix PR is ready for review. */
+  markFixReady(id: string, prUrl: string): Anomaly {
+    const a = this.transition(id, 'fix-ready', { prUrl });
+    this.enqueue(() => this.sync(id, { kind: 'fix-ready', prUrl }));
+    return a;
+  }
+
+  /** For the deep path: the issue is open. */
+  markIssueOpened(id: string, issueUrl: string): Anomaly {
+    const a = this.transition(id, 'issue-opened', { issueUrl });
+    this.enqueue(() => this.sync(id, { kind: 'issue-opened', issueUrl }));
+    return a;
+  }
+
+  private need(id: string): Anomaly {
+    const a = getAnomaly(id);
+    if (!a) throw new PipelineError(404, 'not_found', `No anomaly ${id}`);
+    return a;
+  }
+
+  private after(a: Anomaly, reason: string) {
+    this.closeCard(a, reason);
+    this.publish();
+    this.enqueue(() => this.drainNow());
+  }
+
+  /** A pick on one of our cards (the SSE `request` event with `chat.chosen`): runs the button. */
+  onEvent(ev: ServerEvent) {
+    if (ev.type !== 'request') return;
+    const chat = ev.request.chat;
+    if (chat?.kind !== 'decision' || !chat.chosen) return;
+    const card = `ask:${ev.request.id}`;
+    const a = listAnomalies().find((x) => x.cardId === card);
+    if (!a) return;
+    const label = chat.choices?.find((c) => c.key === chat.chosen)?.label;
+    try {
+      if (label === BUTTONS.mute) this.mute(a.id);
+      else if (label === BUTTONS.dismiss) this.dismiss(a.id);
+      else if (label === BUTTONS.startWork) this.startWork(a.id);
+      else if (label === BUTTONS.openIssue) this.openIssue(a.id);
+    } catch (err) {
+      if (err instanceof PipelineError && err.code === 'not_available') {
+        const what = label === BUTTONS.startWork ? 'Start work' : 'Open issue only';
+        this.enqueue(() => this.sync(a.id, { kind: 'not-available', what, triage: getResearch(a.id)?.triage ?? null }, true));
+      }
+    }
+  }
+
+  // ---- Cards -----------------------------------------------------------------------------------
+
+  /** The phase an anomaly's card is in, from what is stored. */
+  private phaseOf(a: Anomaly): CardPhase {
+    const r = getResearch(a.id);
+    switch (a.state) {
+      case 'triaged':
+        return r?.triage ? { kind: 'triaged', triage: r.triage } : { kind: 'researching' };
+      case 'fix-ready':
+        return { kind: 'fix-ready', prUrl: a.prUrl };
+      case 'issue-opened':
+        return { kind: 'issue-opened', issueUrl: a.issueUrl };
+      case 'researching':
+        return r?.error ? { kind: 'unreadable', reason: r.error } : { kind: 'researching' };
+      default:
+        return { kind: 'researching' };
+    }
+  }
+
+  /** Writes or updates the anomaly's one card for `phase` (default: from its state). Skips a write that would change nothing. */
+  private async sync(id: string, phase?: CardPhase, force = false) {
+    const a = getAnomaly(id);
+    if (!a || a.state === 'dismissed' || a.state === 'muted' || a.state === 'resolved') return;
+    const p = phase ?? this.phaseOf(a);
+    const body = anomalyCard(a, getSource(a.sourceId), p);
+    const sig = JSON.stringify([body.headline, body.context, a.cardId]);
+    if (!force && this.shown.get(id) === sig) return;
+    const r = await this.d.raiseCard(a.workspaceId, { ...body, ...(a.cardId ? { updates: a.cardId } : {}) });
+    this.shown.set(id, JSON.stringify([body.headline, body.context, r.card]));
+    const cur = getAnomaly(id);
+    if (cur && cur.cardId !== r.card) saveAnomaly({ ...cur, cardId: r.card });
+  }
+
+  private closeCard(a: Anomaly, reason: string) {
+    this.shown.delete(a.id);
+    if (!a.cardId) return;
+    try {
+      this.d.resolveCard?.(a.workspaceId, a.cardId, reason);
+    } catch {
+      /* the card was already gone */
+    }
+  }
+
+  /** One digest card per Workspace and day for anomalies that took no card slot of their own. */
+  private async syncDigests() {
+    const now = this.now();
+    const from = startOfDay(now);
+    const day = dayKey(now);
+    const byWorkspace = new Map<string, Anomaly[]>();
+    for (const a of listAnomalies({ openOnly: true })) {
+      if (a.state !== 'open' || a.cooldownUntil !== null || a.firstSeen < from) continue;
+      byWorkspace.set(a.workspaceId, [...(byWorkspace.get(a.workspaceId) ?? []), a]);
+    }
+    for (const [workspaceId, list] of byWorkspace) {
+      const name = this.d.workspaceName?.(workspaceId) ?? workspaceId;
+      const body = digestCard(name, list);
+      const key = `digest:${workspaceId}:${day}`;
+      const sig = JSON.stringify([body.headline, body.context]);
+      if (this.shown.get(key) === sig) continue;
+      const existing = getDigestCard(workspaceId, day);
+      const r = await this.d.raiseCard(workspaceId, { ...body, ...(existing ? { updates: existing } : {}) });
+      setDigestCard(workspaceId, day, r.card);
+      this.shown.set(key, sig);
+    }
+  }
+
+  private audit(what: string, a: Anomaly, outcome: 'ok' | 'error', detail: string) {
+    void (this.d.audit ?? recordAction)({ who: 'prodwatch', what, target: a.workspaceId, outcome, detail: redact(`${a.id}: ${detail}`) }, this.now()).catch(() => {});
+  }
+}
