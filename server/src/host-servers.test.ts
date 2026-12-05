@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import { hostFingerprint, hostWarning, otherServers, registerServer } from './host-servers.ts';
+import { hostFingerprint, hostWarning, otherServers, registerServer, trustedDir } from './host-servers.ts';
 import { ServerIdentity } from './server-info.ts';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-host-'));
@@ -44,5 +44,48 @@ describe('two servers on one host', () => {
     assert.equal(hostFingerprint('a', () => 'abc\n'), hostFingerprint('b', () => 'abc'));
     assert.notEqual(hostFingerprint('a', () => 'abc'), hostFingerprint('a', () => 'xyz'));
     assert.equal(hostFingerprint('a', () => null), hostFingerprint('a', () => ''));
+  });
+
+  it('never follows a symlink planted at its entry name', () => {
+    const dir = path.join(tmp, 'reg-link');
+    fs.mkdirSync(dir, { mode: 0o1777 });
+    fs.chmodSync(dir, 0o1777);
+    const victim = path.join(tmp, 'victim.txt');
+    fs.writeFileSync(victim, 'precious\n');
+    fs.symlinkSync(victim, path.join(dir, 'self.json'));
+    registerServer(entry('self', 1), dir);
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'precious\n');
+  });
+
+  it('skips a registry that is a symlink, not sticky, or owned by another user', () => {
+    const real = path.join(tmp, 'reg-real');
+    fs.mkdirSync(real, { mode: 0o1777 });
+    fs.chmodSync(real, 0o1777);
+    const link = path.join(tmp, 'reg-symlink');
+    fs.symlinkSync(real, link);
+    assert.equal(trustedDir(link), null);
+    const plain = path.join(tmp, 'reg-plain');
+    fs.mkdirSync(plain, { mode: 0o777 });
+    fs.chmodSync(plain, 0o777);
+    assert.equal(trustedDir(plain), null);
+    const mine = typeof process.getuid === 'function' ? process.getuid() : 0;
+    assert.equal(trustedDir(real, mine), real);
+    if (mine !== 0) assert.equal(trustedDir(real, mine + 1), null, 'owned by someone who is neither root nor us');
+    registerServer(entry('self', 1), link);
+    assert.equal(fs.existsSync(path.join(real, 'self.json')), false);
+  });
+
+  it('ignores symlinked or oversized entries and cleans the text it shows', () => {
+    const dir = path.join(tmp, 'reg-hostile');
+    fs.mkdirSync(dir, { mode: 0o1777 });
+    fs.chmodSync(dir, 0o1777);
+    fs.writeFileSync(path.join(dir, 'big.json'), JSON.stringify({ ...entry('big', process.pid), pad: 'x'.repeat(5000) }));
+    fs.writeFileSync(path.join(tmp, 'outside.json'), JSON.stringify(entry('outside', process.pid)));
+    fs.symlinkSync(path.join(tmp, 'outside.json'), path.join(dir, 'outside.json'));
+    fs.writeFileSync(path.join(dir, 'noisy.json'), JSON.stringify(entry('noisy', process.pid, '/srv/a\nFAKE LINE' + 'y'.repeat(400))));
+    const found = otherServers('self', dir);
+    assert.deepEqual(found.map((e) => e.id), ['noisy']);
+    assert.ok(!found[0]!.dataDir.includes('\n'));
+    assert.ok(found[0]!.dataDir.length <= 200);
   });
 });
