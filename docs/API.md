@@ -1857,6 +1857,7 @@ and reports `tls: false`.
 | GET | `/api/composio/toolkits` | Composio's catalog, searched (`ComposioToolkitPage`). Read-only. |
 | POST | `/api/composio/connect` | A sign-in link for one app (`{redirectUrl}`), which the phone opens in Safari. It changes nothing until the user signs in on Composio's page. Disconnecting, the key and the switches stay on the Mac. |
 | GET | `/api/capabilities`, `/api/workspaces/:id/capabilities`, `/api/agents/:paneId/capabilities`, `/api/capabilities/skills-link` | Agent tools, read-only (see "Agent tools"): names only. Changing a policy and linking or unlinking skills need a `full`-scope token or the Mac. |
+| GET | `/api/skills`, `/api/workspaces/:id/skills` | Skills, read-only (see "Skills"): the registry overview and a Workspace's project skills. Every skills write is 404 for a phone token. |
 
 The eight writes are a message to the Workspace agent, an image for a message (one new file under the data dir, nothing else), a message to a Session's Lead agent (approved by the user for the
 todo list's Session page; scoped to a Session or Project tab's Lead pane), opening a Workspace on a repo that already
@@ -1975,8 +1976,8 @@ audit line. Every change appends `{at, by, id, action, hash}` to `<dataDir>/skil
 | POST | `/api/skills/:id/update` | `SkillUpdateRequest` | `InstalledSkill`: moves to `toRef` only if `reviewedHash` matches · localhost only |
 | POST | `/api/skills/:id/update/check` | | `InstalledSkill`: records `update` if upstream moved; never applies it (also run daily, D5) · localhost (ticket T4) |
 | DELETE | `/api/skills/:id` | | `SkillsOverview` · localhost, or a `full`-scope device |
-| GET | `/api/workspaces/:id/skills` | | `WorkspaceSkills`: the Workspace's primary checkout (D8) plus the registry skills it sees · localhost and phone (ticket T3) |
-| POST | `/api/workspaces/:id/skills/rescan` | | `WorkspaceSkills` · localhost (ticket T3) |
+| GET | `/api/workspaces/:id/skills` | | `WorkspaceSkills`: the Workspace's primary checkout (D8) plus the registry skills it sees · localhost and phone. The scan is cached by folder mtime; unreadable folders are skipped; a symlinked skill folder is listed with a flag and never followed outside the repo (`hash` is `""`); `user` is the enabled registry skills |
+| POST | `/api/workspaces/:id/skills/rescan` | | `WorkspaceSkills`: bypasses the cache · localhost only |
 | POST | `/api/skills/copy` | `SkillCopyRequest` | `SkillCopyResult`: `mode: 'pr'` pushes a branch and opens a PR on the target repo (D1); `'local'` writes untracked files listed in `.git/info/exclude` · localhost only (ticket T6) |
 
 Hiding a registry skill in one Workspace stays `PUT /api/workspaces/:id/capabilities` (`policy.skills.deny`).
