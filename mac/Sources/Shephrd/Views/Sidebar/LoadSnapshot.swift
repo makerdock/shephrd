@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// `--render-load <dir>`: the load guard's UI off screen with `ImageRenderer`, from JSON fixtures shaped like the
-/// server's `GET /api/system/load` (decoded the same way the app decodes it), then exits. No window, no server.
+/// `--render-load <dir>`: the load guard's UI off screen (a never-shown window), from JSON fixtures shaped like the
+/// server's `GET /api/system/load` (decoded the same way the app decodes it), then exits. Nothing on screen, no server.
 /// - `load-indicator.png`: the sidebar footer's load line at ok, busy, overloaded, and with Pause all on.
 /// - `load-footer.png`: the whole sidebar footer (`FleetSummary`) while overloaded.
 /// - `load-details.png`: the popover while overloaded: why, the stats, the heaviest agents, the queue, the warnings,
@@ -164,17 +164,30 @@ enum LoadSnapshot {
         return s
     }
 
+    /// Drawn in a never-shown borderless window with `cacheDisplay` (as `ProjectHeaderSnapshot`): `ImageRenderer` can't
+    /// draw AppKit controls, so the Stepper and buttons came out as yellow placeholders.
     private static func write<V: View>(_ view: V, width: CGFloat, store: AppStore, to file: URL) -> Bool {
-        let r = ImageRenderer(content: view
+        let root = view
+            .frame(width: width, alignment: .topLeading)
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
-        r.scale = 2
-        r.proposedSize = ProposedViewSize(width: width, height: nil)
-        guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else { return false }
+            .environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: root)
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame = NSRect(origin: .zero, size: NSSize(width: width, height: max(host.fittingSize.height, 1)))
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        host.frame.size.height = host.fittingSize.height
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
         try? png.write(to: file)
-        print("\(file.path)  \(Int(img.size.width))×\(Int(img.size.height)) pt")
+        print("\(file.path)  \(Int(host.bounds.width))×\(Int(host.bounds.height)) pt")
         return true
     }
 }
