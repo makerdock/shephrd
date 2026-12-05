@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.ts';
 import { readEnvFile } from '../secrets/env.ts';
+import { keyLookup } from '../secrets/registry.ts';
 
 /**
  * Composio settings, in `<dataDir>/composio.json` (mode 0600, never in a repo): the API key, the Composio user id
@@ -81,11 +82,14 @@ export function composioEnv(env: NodeJS.ProcessEnv = process.env): { key: string
  * The key in effect and where it came from. The server's own env wins (it can't be changed from the app), then a key
  * set in the app (Settings → Apps), then `~/.shephrd/.env`, so removing the app's key falls back to the env file.
  */
-export function apiKey(s: ComposioSettings = readSettings(), env: NodeJS.ProcessEnv = process.env): { key: string | null; source: 'file' | 'env' | 'env-file' | null } {
-  const e = composioEnv(env);
-  if (e.keyFrom === 'env') return { key: e.key, source: 'env' };
-  if (s.apiKey) return { key: s.apiKey, source: 'file' };
-  return e.key ? { key: e.key, source: 'env-file' } : { key: null, source: null };
+export function apiKey(_s: ComposioSettings = readSettings(), env: NodeJS.ProcessEnv = process.env): { key: string | null; source: 'file' | 'env' | 'env-file' | null } {
+  // The lookup order lives in the secrets registry (`secrets/registry.ts` `composio`).
+  const k = keyLookup('composio', env);
+  if (!k) return { key: null, source: null };
+  const kind = k.location.kind;
+  // A host env file the server was started with is the server's env too: the app's key can't override it.
+  const fromProcess = kind === 'server-env' || !!env.COMPOSIO_API_KEY?.trim();
+  return { key: k.value, source: fromProcess ? 'env' : kind === 'app-file' ? 'file' : 'env-file' };
 }
 
 /** The Composio user id: `COMPOSIO_USER_ID` (env or env file) when set, else the one made on first use. */

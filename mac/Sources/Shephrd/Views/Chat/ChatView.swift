@@ -322,7 +322,7 @@ private struct ChatTranscript: View {
             .measuresScrollViewport($bottom)
             // While following, a streaming reply growing the content keeps the end in view; scrolled up, nothing
             // moves (ScrollBottom.swift).
-            .followsScrollBottom($bottom)
+            .followsScrollBottom($bottom) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
             // A mouse wheel over the chat is a scroll by hand even when the scroll view reports no phase for it.
             .reportsWheelScrolls($bottom)
             // Keep scrolled text inside the chat: without this it draws up over the header line and down behind the composer.

@@ -369,7 +369,128 @@ final class PasteOffloadTests: XCTestCase {
         XCTAssertEqual(UploadStub.contentTypes, [])
     }
 
+    // MARK: Images
+
+    /// What ⌘V counts as an image: a screenshot's PNG, TIFF from an app (sent as PNG), image files copied in Finder;
+    /// never a rich-text copy that has words too, nor a non-image file.
+    func testWhichPastesAreImages() throws {
+        XCTAssertEqual(DroppedImages.onPasteboard(imagePasteboard(.png)).map(\.1), ["image/png"])
+        XCTAssertEqual(DroppedImages.onPasteboard(imagePasteboard(.tiff)).map(\.1), ["image/png"], "TIFF becomes PNG")
+        XCTAssertEqual(DroppedImages.onPasteboard(imagePasteboard(.png, text: "caption")).count, 0, "text pastes as text")
+        XCTAssertEqual(DroppedImages.onPasteboard(pasteboard("just words")).count, 0)
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shot = dir.appendingPathComponent("Screenshot.png"), notes = dir.appendingPathComponent("notes.txt")
+        try pngData().write(to: shot)
+        try Data("hi".utf8).write(to: notes)
+        let files = NSPasteboard.withUniqueName()
+        pasteboards.append(files)
+        files.clearContents()
+        files.writeObjects([shot as NSURL, notes as NSURL])
+        XCTAssertEqual(DroppedImages.onPasteboard(files).map(\.1), ["image/png"], "Finder copy: the image file only")
+    }
+
+    /// The bug: ⌘V of a screenshot in the chat did nothing. Now it uploads as an image and its path goes into the box.
+    func testAPastedScreenshotIsAttached() throws {
+        let c = try compose()
+        c.catcher.pasteboard = imagePasteboard(.png)
+        c.type("look at this")
+        XCTAssertNil(c.catcher.handle(key("v", .command, in: c.window)), "swallowed")
+        wait { c.string.contains("stub-1") }
+        XCTAssertEqual(UploadStub.contentTypes, ["image/png"])
+        XCTAssertEqual(c.string, "look at this\n/uploads/wA/stub-1.txt")
+        XCTAssertNil(c.catcher.handle(key("v", .command, in: c.window, isRepeat: true)), "held down: once")
+        wait(0.2)
+        XCTAssertEqual(UploadStub.contentTypes.count, 1)
+        c.pressReturn()
+        wait { !self.sends.isEmpty }
+        XCTAssertEqual(sends, ["look at this\n/uploads/wA/stub-1.txt"])
+    }
+
+    func testAComposerThatCantUploadLetsAnImagePasteThrough() throws {
+        let store = AppStore(demo: true)
+        let w = TestWindow.make(composer(store, workspace: nil).environment(store), size: NSSize(width: 600, height: 200), key: true)
+        wait { !self.all(PasteCatcherView.self, in: w).isEmpty }
+        XCTAssertNil(all(PasteCatcherView.self, in: w)[0].onImages)
+    }
+
+    // MARK: Local files on a remote server (LocalFiles.swift)
+
+    /// The bug: on a remote server a dropped or pasted screenshot went as this Mac's path, which the server can't read.
+    /// Now it uploads, its server path takes the local one's place, and only then can the message go.
+    func testOnARemoteServerALocalScreenshotUploadsBeforeItIsSent() throws {
+        UploadStub.held = true
+        let file = try localScreenshot()
+        let c = try compose(remote: true)
+        c.type("look at this \(file)")
+        wait { UploadStub.contentTypes == ["image/png"] }
+        shot(c, "remote-uploading")
+        c.pressReturn()
+        wait(0.2)
+        XCTAssertEqual(sends, [], "not sent with this Mac's path in it")
+        UploadStub.release()
+        wait { c.string == "look at this /uploads/wA/stub-1.txt" }
+        shot(c, "remote-uploaded")
+        c.pressReturn()
+        wait { !self.sends.isEmpty }
+        XCTAssertEqual(sends, ["look at this /uploads/wA/stub-1.txt"])
+    }
+
+    func testOnARemoteServerAFailedUploadHoldsTheMessage() throws {
+        UploadStub.status = 500
+        let file = try localScreenshot()
+        let c = try compose(remote: true)
+        c.type("look \(file)")
+        wait { c.store.toast?.hasPrefix("Couldn't upload CleanShot") == true }
+        shot(c, "remote-upload-failed")
+        c.pressReturn()
+        wait(0.2)
+        XCTAssertEqual(sends, [])
+        XCTAssertTrue(c.string.contains(file), "the text is kept for Retry or Remove")
+    }
+
+    /// With the server on this Mac a local path is readable as it is: nothing uploads.
+    func testOnThisMacsServerALocalPathStays() throws {
+        let file = try localScreenshot()
+        let c = try compose(remote: false)
+        c.type("look \(file)")
+        wait(0.3)
+        XCTAssertEqual(UploadStub.contentTypes, [])
+        c.pressReturn()
+        wait { !self.sends.isEmpty }
+        XCTAssertEqual(sends, ["look \(file)"])
+    }
+
+    /// A CleanShot-like screenshot on this Mac's disk, spaces in its name.
+    private func localScreenshot() throws -> String {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("media_\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("CleanShot 2026-12-05 at 10.21.31@2x.png")
+        try pngData().write(to: url)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return url.path
+    }
+
     // MARK: Helpers
+
+    private func pngData() -> Data {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        return rep.representation(using: .png, properties: [:])!
+    }
+
+    /// A private pasteboard holding one image as `type` (a screenshot copied to the clipboard), and `text` if given.
+    private func imagePasteboard(_ type: NSPasteboard.PasteboardType, text: String? = nil) -> NSPasteboard {
+        let pb = NSPasteboard.withUniqueName()
+        pb.clearContents()
+        let png = pngData()
+        pb.setData(type == .png ? png : NSBitmapImageRep(data: png)!.tiffRepresentation!, forType: type)
+        if let text { pb.setString(text, forType: .string) }
+        pasteboards.append(pb)
+        return pb
+    }
 
     private func failures(_ store: AppStore) -> Int {
         PasteUploads.of(store).items.filter { if case .failed = $0.state { return true } else { return false } }.count
@@ -404,9 +525,9 @@ final class PasteOffloadTests: XCTestCase {
                          context: nil, characters: characters, charactersIgnoringModifiers: ignoring ?? characters, isARepeat: isRepeat, keyCode: 9)!
     }
 
-    private func composer(_ store: AppStore, workspace: String? = "wA", disabled: Bool = false, chat: String = "agent:wA") -> some View {
+    private func composer(_ store: AppStore, workspace: String? = "wA", disabled: Bool = false, chat: String = "agent:wA", remote: Bool? = nil) -> some View {
         Composer(placeholder: "Ask for anything…", hint: "@ a session to point the agent at it", mentionables: [], disabled: disabled,
-                 onSend: { text, _ in self.sends.append(text) }, onMic: nil, uploadWorkspaceId: workspace, pasteChat: chat)
+                 onSend: { text, _ in self.sends.append(text) }, onMic: nil, uploadWorkspaceId: workspace, pasteChat: chat, serverIsRemote: remote)
     }
 
     @MainActor
@@ -424,12 +545,12 @@ final class PasteOffloadTests: XCTestCase {
     }
 
     /// One composer in its own window, focused, with `clipboard` on a private pasteboard (50 lines by default).
-    private func compose(clipboard: String? = nil, chat: String = "agent:wA", cloud: Bool = false) throws -> Composed {
+    private func compose(clipboard: String? = nil, chat: String = "agent:wA", cloud: Bool = false, remote: Bool? = nil) throws -> Composed {
         let store = AppStore(demo: true)
         let driver = Driver()
         driver.chat = chat
         if cloud { markCloud("wA:share", in: store) }
-        let view = Driven(driver: driver) { self.composer(store, chat: $0.chat) }
+        let view = Driven(driver: driver) { self.composer(store, chat: $0.chat, remote: remote) }
             .padding(20).frame(width: 640, height: 220, alignment: .bottom).background(Theme.page)
             .environment(store).environment(\.colorScheme, .dark)
         let w = TestWindow.make(view, size: NSSize(width: 640, height: 220), key: true)

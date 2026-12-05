@@ -46,6 +46,19 @@ nomac screenshot --simulator -o shot.jpg       # or plain `nomac screenshot` for
 
 `nomac record --simulator` / `nomac record stop` captures a video. `nomac desktop` opens the Mac's screen in a browser.
 
+## Workers and boxes
+
+Workers start on Instabox boxes by default (docs/API.md, "Where Sessions and Workers run"), and **every box, Session or
+Worker, is given NoMac automatically** when this machine is signed in: Shephrd saves the key as an Instabox Secret
+(`NOMAC_API_KEY`, only for `nomac.app`) and attaches it by name, so `nomac` works in the box with no login (the variable
+holds a placeholder: never print or write it). Do not ask the user for the key. The Session tab shows "NoMac" while a
+cloud Mac is running.
+
+Instabox only lets a **signed-in** account save Secrets. If this machine's Instabox is connected with an API key, saving
+fails (the server log says `NoMac's key couldn't be saved as the Instabox Secret …`), boxes get no NoMac, Swift Workers
+stay local, and the tab's hover says so. Fix it once: run `instabox login` on the server machine, or add the Secret
+`NOMAC_API_KEY` for host `nomac.app` in the Instabox dashboard. Shephrd finds it and attaches it from then on.
+
 ## Before you finish
 
 Run `nomac status`. It should say `No Mac in this folder` or `stopped`. Check `nomac credits` before long runs, and ask the

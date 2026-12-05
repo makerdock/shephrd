@@ -582,6 +582,9 @@ struct ChatMediaViewer: View {
             }
         }
         .onExitCommand(perform: close)
+        // Esc closes it wherever key focus is: before the image has loaded (always a moment on a remote server) and
+        // while the composer's field kept focus, Esc went to the field and the viewer stayed open.
+        .background(ViewerEscape(onEscape: close))
         .task(id: media.src) {
             let api = store?.remoteAPI
             image = ChatMediaCache.shared.cached(media, maxPixel: 4096, api: api)
@@ -613,6 +616,47 @@ struct ZoomCommand: Equatable {
     var kind: Kind = .fit
     var serial = 0
     mutating func send(_ k: Kind) { kind = k; serial += 1 }
+}
+
+/// Esc for the viewer, by a key-down monitor while it is in a window: only that window's Esc, and swallowed, so the
+/// field or list under the viewer never sees it. The chat underneath is left as it was (scroll position included).
+struct ViewerEscape: NSViewRepresentable {
+    var onEscape: () -> Void
+    func makeNSView(context: Context) -> ViewerEscapeView { ViewerEscapeView() }
+    func updateNSView(_ v: ViewerEscapeView, context: Context) { v.onEscape = onEscape }
+    static func dismantleNSView(_ v: ViewerEscapeView, coordinator: ()) {
+        v.onEscape = nil
+        v.stopWatching()
+    }
+}
+
+final class ViewerEscapeView: NSView {
+    var onEscape: (() -> Void)?
+    private var monitor: Any?
+    var isWatching: Bool { monitor != nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return stopWatching() }
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in self?.handle(event) ?? event }
+    }
+
+    func stopWatching() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
+    /// Nil when it was this window's Esc (the viewer closes), else the event.
+    func handle(_ event: NSEvent) -> NSEvent? {
+        guard event.type == .keyDown, event.keyCode == 53, let onEscape, let window, event.window === window else { return event }
+        onEscape()
+        return nil
+    }
 }
 
 /// `NSScrollView` magnification: pinch, scroll when zoomed, centred when smaller than the view. Takes key focus for

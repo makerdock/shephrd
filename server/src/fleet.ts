@@ -51,6 +51,8 @@ import { LogoFetcher } from './workspaces/logos.ts';
 import { RootError, checkRoot, knownRoots } from './workspaces/open.ts';
 import { db } from './store/db.ts';
 import { typedByUser } from './transcripts/notice.ts';
+import { executionOf } from './cloud/execution.ts';
+import { nomacPeek } from './cloud/nomac.ts';
 
 /**
  * The live model of every herdr agent, plus the Group chat rules: Status check Verdicts (and opened PRs)
@@ -296,6 +298,11 @@ export class Fleet extends EventEmitter implements CheckSource {
     this.publishState();
   }
 
+  /** NoMac's last reading for a Workspace folder (refreshed in the background; republishes when it changes). */
+  private nomacOf(root: string | null) {
+    return nomacPeek(root, () => this.publishStateSoon());
+  }
+
   /** The Workspace an Orchestrator is in. */
   workspaceOf(o: Orchestrator): Workspace | undefined {
     return this.state.workspaces.find((ws) => ws.id === o.workspaceId);
@@ -337,6 +344,11 @@ export class Fleet extends EventEmitter implements CheckSource {
     // Each Orchestrator carries the latest plan its Lead agent reported (report_plan).
     const plans = allPlans();
     for (const ws of workspaces) for (const o of ws.orchestrators) o.plan = plans.get(o.id) ?? null;
+    // Where each one and its Workers run (Instabox box, local, NoMac): the Session tab's indicator.
+    for (const ws of workspaces) {
+      const nomac = ws.orchestrators.some((o) => o.level === 'project') ? this.nomacOf(ws.root) : null;
+      for (const o of ws.orchestrators) o.execution = executionOf(o, nomac);
+    }
     for (const ws of workspaces) {
       for (const o of ws.orchestrators) {
         const verdict = this.statusChecks.verdict(o.id);

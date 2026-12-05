@@ -134,7 +134,12 @@ export function spawnCountsByTab(snap: HerdrSnapshot, spawnedOut?: Map<string, S
     counts.set(parentTab, count);
     if (spawnedOut) {
       const list = spawnedOut.get(parentTab) ?? [];
+      const t = paneById.get(agent.pane_id)?.tokens ?? {};
+      const box = t[RUNNER_TOKEN] === 'cloud' ? t[BOX_TOKEN] : undefined;
       list.push({
+        runner: box ? 'cloud' : 'local',
+        ...(box ? { box } : {}),
+        ...(t[RUNNER_NOTE_TOKEN] ? { note: t[RUNNER_NOTE_TOKEN].slice(0, 300) } : {}),
         paneId: agent.pane_id,
         workspaceId: agent.workspace_id,
         kind: agent.agent,
@@ -265,6 +270,8 @@ export const OUTCOME_TOKEN = 'shephrd_outcome';
 /** A cloud Session (`server/src/cloud/`): `shephrd_runner=cloud` and the box it runs on. */
 export const RUNNER_TOKEN = 'shephrd_runner';
 export const BOX_TOKEN = 'shephrd_box';
+/** Why a Worker runs locally although Instabox is the default (`cloud/worker-runner.ts`); stamped with `shephrd_runner=local`. */
+export const RUNNER_NOTE_TOKEN = 'shephrd_runner_note';
 /** A mirror pane's bare shell prompt, read when an attach line is typed (`cloud/reattach.ts`): tells typed text from the prompt after a drop. */
 export const PROMPT_TOKEN = 'shephrd_prompt';
 

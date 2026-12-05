@@ -60,7 +60,7 @@ Sessions. The server decides the caller's level and scope from the herdr snapsho
 | `read_agent` | GET `/mcp/agents/:paneId` | anyone, within scope |
 | `message_project` | POST `/mcp/message` | Workspace agent |
 | `start_project` | POST `/mcp/projects` (queued while the Mac is overloaded: `{queued: true, …}`, docs/API.md "Load guard"; from a cloud box, a cloud Session) | Workspace agent |
-| `spawn_worker` | POST `/mcp/workers` `{title, brief, branch?, base?}`: a Worker stamped under the caller (from a box, a sibling cloud box; locally a herdr worktree) | Project agent |
+| `spawn_worker` | POST `/mcp/workers` `{title, brief, branch?, base?, runner?}`: a Worker stamped under the caller (a sibling Instabox box by default, from a box or a local Project; `runner: local` forces this machine, and Instabox off / over the caps fall back to it with a `note`; locally a herdr worktree) | Project agent |
 | `submit_feedback` | POST `/mcp/feedback` | Project agent or Worker: flag a problem to the Workspace agent (stuck, repeated failures, something weird) — triaged by it, an informational card for the user |
 | `report_plan` | POST `/mcp/plan` | Project agent (own), Workspace agent (any, with `orchestrator`) |
 | `ask_alignment_question` / `finish_alignment` | POST `/mcp/alignment/*` | the interviewed agent only |

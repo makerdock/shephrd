@@ -10,7 +10,7 @@ const input = (n = 1) => ({ sessionId: `r_${n}`, workspaceId: 'wH', repo: 'maker
 function setup(opts: { maxBoxes?: number; dailyUsd?: number } = {}) {
   const p = new FakeProvider();
   p.handlers.push({ match: 'SHEPHRD_PREWORK_OK', reply: () => ({ code: 0, stdout: 'SHEPHRD_PREWORK_OK\n', stderr: '' }) });
-  const boxes = new CloudBoxes(p, { caps: () => ({ maxBoxes: opts.maxBoxes ?? 4, dailyUsd: opts.dailyUsd ?? 5 }), settings });
+  const boxes = new CloudBoxes(p, { caps: () => ({ maxBoxes: opts.maxBoxes ?? 4, dailyUsd: opts.dailyUsd ?? 5 }), settings, nomac: async () => null });
   return { p, boxes };
 }
 

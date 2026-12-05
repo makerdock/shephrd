@@ -9,6 +9,9 @@ import SwiftUI
 /// - `project-header-narrow.png`: 720 pt, a narrow window (the actions fold to icons before the title truncates).
 /// - `project-header-tight.png`: 480 pt, the last resort: icons, the title truncates after two lines, the metadata wraps.
 /// - `project-header-long-title.png`: 1180 pt with a very long title (it wraps to a second line).
+/// - `project-header-exec-local.png`, `-exec-instabox.png`, `-exec-nomac.png`: the execution chip (`ExecutionChip`) for a
+///   local Session with a local Worker and its fallback reason, an Instabox Session with Workers ☁︎ ×3, and NoMac running.
+/// - `execution-marks.png`: the tab strip's compact `ExecutionMark` for each of those, with its hover detail below.
 @MainActor
 enum ProjectHeaderSnapshot {
     static let title = "Fix: AI idea names avoid cold-start fallback"
@@ -31,6 +34,25 @@ enum ProjectHeaderSnapshot {
         ok = write(session, width: 720, store: store, to: url.appendingPathComponent("project-header-narrow.png")) && ok
         ok = write(session, width: 480, store: store, to: url.appendingPathComponent("project-header-tight.png")) && ok
         ok = write(long, width: 1180, store: store, to: url.appendingPathComponent("project-header-long-title.png")) && ok
+        for (name, e) in executions {
+            var o = session
+            o.execution = e
+            ok = write(o, width: 1180, store: store, to: url.appendingPathComponent("project-header-exec-\(name).png")) && ok
+        }
+        let marks = VStack(alignment: .leading, spacing: 14) {
+            ForEach(executions, id: \.0) { name, e in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(title).font(Theme.font(12)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                        HarnessMark(harness: "claude", size: 12)
+                        ExecutionMark(execution: e, size: 10)
+                    }
+                    Text("\(name): \(e.detail)").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }.padding(16)
+        ok = render(marks, width: 560, to: url.appendingPathComponent("execution-marks.png")) && ok
         exit(ok ? 0 : 1)
     }
 
@@ -46,6 +68,18 @@ enum ProjectHeaderSnapshot {
                             phase: .readyForReview)
     }
 
+    /// The three execution states the PR #276 indicator draws: all local (with why), Instabox with Workers, NoMac up.
+    static let executions: [(String, ExecutionInfo)] = [
+        ("local", ExecutionInfo(runner: "local", box: nil, workers: ExecutionWorkers(cloud: 0, local: 1, boxes: []),
+                                localReason: "Instabox is not set up on this server",
+                                nomac: NomacInfo(signedIn: false, active: false, machine: nil, inBoxes: false))),
+        ("instabox", ExecutionInfo(runner: "cloud", box: "box-7f3a", workers: ExecutionWorkers(cloud: 3, local: 0, boxes: ["box-a1", "box-b2", "box-c3"]),
+                                   localReason: nil, nomac: NomacInfo(signedIn: true, active: false, machine: nil, inBoxes: true))),
+        ("nomac", ExecutionInfo(runner: "cloud", box: "box-7f3a", workers: ExecutionWorkers(cloud: 2, local: 1, boxes: ["box-a1", "box-b2"]),
+                                localReason: "Swift/Xcode work needs NoMac, whose key is only on this machine",
+                                nomac: NomacInfo(signedIn: true, active: true, machine: "ses_f86f", inBoxes: true))),
+    ]
+
     /// "6 MCPs · 331 skills", as in the screenshot.
     static func capabilities(paneId: String) -> AgentCapabilities {
         AgentCapabilities(paneId: paneId, workspaceId: "wR", harness: .claude,
@@ -58,9 +92,14 @@ enum ProjectHeaderSnapshot {
         let column = DetailColumn(width: .constant(0), hidden: .constant(false), narrowOpen: .constant(false))
         let view = ProjectHeader(orchestrator: o, plan: store.plan(for: o), detail: column, total: width)
             .padding(.bottom, 24)
+            .environment(store)
+        return render(view, width: width, to: file)
+    }
+
+    private static func render<V: View>(_ content: V, width: CGFloat, to file: URL) -> Bool {
+        let view = content
             .frame(width: width, alignment: .topLeading)
             .background(Theme.canvas)
-            .environment(store)
             .environment(\.renderingSnapshot, true)
             .environment(\.colorScheme, .dark)
         let host = NSHostingView(rootView: view)

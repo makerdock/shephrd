@@ -7,6 +7,7 @@ import { config } from '../config.ts';
 import { BOX_ENV_PATH } from '../cloud/envwrite.ts';
 import { addLiteralSecret, redact } from '../redact.ts';
 import { SecretError, checkGitSafe, checkName, checkValue, hasKey, realRoots, resolveTarget, upsertEnv } from './envfile.ts';
+import { recordSaved } from './registry.ts';
 
 /**
  * `request_secret`: an agent asks the user for an API key or other secret, the user pastes it on a Needs-you card (Mac
@@ -213,10 +214,11 @@ export class SecretRequests {
     const value = checkValue(a?.value);
     if (e.box) return this.answerBox(id, e, value);
     e.busy = true;
+    let real = target;
     try {
       addLiteralSecret(value);
       // Checked again at write time: the folder or the file may have changed since the card showed.
-      const real = resolveTarget(target, path.dirname(target), [path.dirname(target)]);
+      real = resolveTarget(target, path.dirname(target), [path.dirname(target)]);
       await checkGitSafe(real);
       upsertEnv(real, name, value);
     } catch (err) {
@@ -224,6 +226,12 @@ export class SecretRequests {
       if (err instanceof SecretError) throw err;
       // An fs error message names the path, never the value.
       throw new SecretError(500, `Could not write ${target}: ${(err as NodeJS.ErrnoException).code ?? 'write failed'}`);
+    }
+    // Listed in Settings → Keys & secrets from now on (the registry's index: name and path, never the value).
+    try {
+      recordSaved(name, real);
+    } catch (err) {
+      console.error('[secrets] could not index the saved key:', (err as NodeJS.ErrnoException).code ?? 'failed');
     }
     const out: SecretOutcome = { saved: true, name, path: target };
     this.finish(id, e, out);

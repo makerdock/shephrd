@@ -113,6 +113,7 @@ struct SessionRow: View {
                         .strikethrough(finished).foregroundStyle(finished ? Theme.text2 : Theme.text)
                     HarnessMark(harness: o.harnessId, size: 13).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
                     if o.session?.cloud != nil { Text("☁︎").font(.caption).foregroundStyle(Theme.text2).accessibilityLabel("Cloud") }
+                    ExecutionMark(execution: o.execution, size: 11)
                 }
                 HStack(spacing: 8) {
                     if let pr = o.plan?.pullRequests.last {

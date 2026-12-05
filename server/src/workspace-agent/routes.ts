@@ -1,4 +1,5 @@
 import express, { type Request, type Response } from 'express';
+import { onKeyChange } from '../secrets/registry.ts';
 import type { AttentionMergeError, AttentionPrStatus, AttentionSnoozeResult, ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
 import { SUPERVISOR_ID } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
@@ -84,6 +85,10 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const r = express.Router();
   const emit = (ev: ServerEvent) => fleet.emit('event', ev);
   const agents = new WorkspaceAgents(fleet, emit);
+  // A key the Workspace agents start with changed in Settings → Keys & secrets: restart them on it, like a model change.
+  onKeyChange((id) => {
+    if (id === 'orchestrator-token' || id === 'claude-token') for (const a of agents.all()) a.reconfigure();
+  });
   const migrations = new MigrationQueue(fleet);
   onHarnessSettingsChange((next, previous, source) => {
     if (next.orchestrator === previous.orchestrator) return;

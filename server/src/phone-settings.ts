@@ -14,6 +14,7 @@ import { redact } from './cloud/secrets.ts';
 import { type Instabox, InstaboxError } from './cloud/service.ts';
 import { DEFAULT_EVE_BASE_URL, DEFAULT_EVE_MODEL } from './eve/settings.ts';
 import { envValue } from './secrets/env.ts';
+import { keyValue } from './secrets/registry.ts';
 import { readHarnessSettings, writeHarnessSettings } from './settings.ts';
 import { applyOrchestratorHarness, orchestratorHarnessStatus } from './workspace-agent/orchestrator-harness.ts';
 import { OrchestratorModelError, orchestratorModelStatus, updateOrchestratorModel } from './workspace-agent/model.ts';
@@ -165,7 +166,7 @@ export function phoneSettings(sandbox: InstaboxStatus | null, env: NodeJS.Proces
       eve: {
         defaultModel: v('SHEPHRD_EVE_MODEL') ?? DEFAULT_EVE_MODEL,
         provider: host(v('SHEPHRD_EVE_BASE_URL') ?? DEFAULT_EVE_BASE_URL),
-        keySet: !!(v('SHEPHRD_EVE_API_KEY') ?? v('SUBQ_API_KEY')),
+        keySet: !!keyValue('eve', env),
       },
     },
     sandbox: sandbox ? sandboxView(sandbox) : null,

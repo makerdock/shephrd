@@ -235,7 +235,7 @@ export interface CloudWorkerInput {
 }
 
 /**
- * A Worker for a cloud Project: a sibling box (same caps: past them this throws a 429 `CloudError` and nothing is made),
+ * A Worker on a box (its Project may be local or cloud): a sibling box (same caps: past them this throws a 429 `CloudError` and nothing is made),
  * then its own ☁︎ mirror tab stamped as the Project's Worker, tracked by the bridge.
  */
 export async function startCloudWorker(input: CloudWorkerInput, rt: CloudRuntime = cloud(), herdr: MirrorHerdr = realHerdr): Promise<CloudSpawned> {

@@ -257,6 +257,50 @@ model on a pinned endpoint, Instabox not ready) also run before the first write,
 | GET | `/orchestrators/:id/close-check` | The Close check alone (`CloseCheck`), closing nothing. 404 for an unknown Orchestrator. |
 | POST | `/orchestrators/:id/verdict/correction` `{checkId, verdict}` | The Verdict chip's "wrong" control: logs the correction and returns the updated Verdict. 400 for a bad body, 409 when the check can't be corrected. |
 
+### Keys & secrets (`/api/keys`: every credential the server reads)
+
+Settings → Keys & secrets on the Mac, a read-only list on the iPhone. One registry (`server/src/secrets/registry.ts`,
+routes `secrets/keys-routes.ts`, wire types `packages/shared/src/keys.ts`, Swift `mac/…/Models/Keys.swift`) knows where
+each credential lives and is the one lookup every reader uses (eve, voice calls, Composio, the orchestrator endpoint,
+Instabox's REST credential). Nothing was moved: the registry indexes today's files.
+
+| id | Name | Looked up in (first wins) | Set writes to |
+|---|---|---|---|
+| `eve` | `SHEPHRD_EVE_API_KEY`, else `SUBQ_API_KEY` | server env → `~/.shephrd/.env` → `~/.config/shephrd/env` | where it is, else `SUBQ_API_KEY` in `~/.shephrd/.env` |
+| `claude-token` | `CLAUDE_CODE_OAUTH_TOKEN` | same | where it is, else `~/.config/shephrd/env` |
+| `orchestrator-token` | `SHEPHRD_ORCHESTRATOR_AUTH_TOKEN` | server env → `orchestrator-model.json` `token` → env files | `orchestrator-model.json` |
+| `composio` | `COMPOSIO_API_KEY` | server env → `composio.json` `apiKey` → env files | `composio.json` |
+| `openai` | `OPENAI_API_KEY` | server env → env files | `~/.shephrd/.env` |
+| `instabox-api-key` | `INSTABOX_API_KEY` | server env → env files | `~/.shephrd/.env` |
+| `instabox-login` | — | `~/.config/instabox/credentials.json` | (sign in from Settings → Instabox) |
+| `instabox-secret-claude`, `instabox-secret-github` | the Instabox Secret names | `instabox secrets ls` | Claude: `instabox secrets set` (as `PUT /api/instabox/claude`); GitHub: Settings → Instabox |
+| `nomac` | — | `~/.nomac/credentials.json` | (sign in from Settings → Setup) |
+| `github-cli` | — | gh's `hosts.yml` | never (the user's own `gh auth`) |
+| `apns` | `SHEPHRD_APNS_KEY_PATH` | the `.p8` file it names | never (server env) |
+| `file-<hash>` | any | a line `request_secret` saved (indexed in `<dataDir>/keys-index.json`, name and path only), or a credential-named line already in either env file | that file |
+
+"Server env" that matches the line in `~/.config/shephrd/env` (systemd's `EnvironmentFile`) is reported as that file and
+can be changed there (the server's own `process.env` follows). Any other server-env value is pinned: set and remove
+answer 409.
+
+- `GET /api/keys` → `KeysStatus {keys: KeyEntry[], devices: LanDevice[]}`. Each `KeyEntry`: `id`, `title`, `name`,
+  `usedBy`, `set` (null = couldn't tell), `hint` (`…abcd`, only for a value of 16+ characters), `location` and `sources`
+  (`KeyLocation {kind, label, path}`), `changedAt` (set or removed through Shephrd, else the file's mtime), `breaks`
+  (what stops working without it), `actions {set, remove, revoke}`, `revokeNote`, `note`. Never a value.
+- `GET /api/keys/phone` → the same with every `hint` null. **The only keys route on the LAN allowlist.**
+- `PUT /api/keys/:id` `{value}` → `KeysStatus`. One line, trimmed, ≤ 16 KB. Registered with `redact.ts` first; files are
+  written atomically, mode 600. 404 unknown id, 405 not settable here, 409 pinned by the server env.
+- `DELETE /api/keys/:id` → `KeysStatus`. Removes it here: the env line, the settings field, or the CLI's sign-in file
+  (Instabox, NoMac). Nothing changes at the provider. A lower source (say the env file under a removed app key) then
+  shows as the one in effect.
+- `POST /api/keys/:id/revoke` `{confirm: true}` → `KeysStatus`. At the provider: `instabox-login` → `instabox logout`;
+  `instabox-secret-*` → `instabox secrets rm NAME --yes`. 400 without `confirm`, 405 for any other key, 503 without the
+  Instabox CLI.
+- Paired devices are revoked with the existing `POST /api/lan/devices/:id/revoke` ("Phone access (LAN)").
+
+A change to `orchestrator-token` or `claude-token` restarts the running Workspace agents (`onKeyChange`); eve restarts on
+its own when its key changes. Every write is behind `http/guard.ts`; a phone token reaches only `GET /api/keys/phone`.
+
 ### GitHub (add a Workspace from a GitHub repo)
 
 The Add a Workspace sheet's GitHub tab. Owners and repos come from the server's own `gh` login (`gh api …`); Shephrd keeps
@@ -414,7 +458,7 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | GET | `/mcp/agents/:paneId?lines=` | Transcript (or terminal) of any agent in scope. |
 | POST | `/mcp/message` `{orchestrator, text}` | Message to a Project agent (Workspace agent only). |
 | POST | `/mcp/projects` `{prompt, label?, kind?}` | `start_project` (Workspace agent only; 403 otherwise, a Project agent is pointed at `spawn_worker`). A new Project tab (`kind` omitted: the configured `orchestrator` primary harness), queued while the Mac is overloaded (`{queued: true, …}`). When the caller's own Orchestrator is a cloud Session, the new Project is a cloud Session too (`spawn_session` with `runner: 'cloud'`, Claude Code only — an explicit non-`claude` `kind` is refused, cloud caps → 429), and the reply is that `Spawned`. |
-| POST | `/mcp/workers` `{title, brief, branch?, base?}` | `spawn_worker` (Project agent only; 403 for a Worker or the Workspace agent). Starts a Worker under the caller: stamped `fleet_parent=<caller pane>`, `fleet_role=task`, so `/mcp/hierarchy` lists it in the Project's `workers`. From a cloud Project: a **sibling** box under the cloud caps (429 with the reason past them, never queued), labelled `shephrd_role=worker`, `shephrd_parent_pane=<caller pane>`, with its own ☁︎ mirror tab tracked by the bridge; `base` defaults to the Project's branch when it is on origin, else the default branch. Locally: a herdr worktree workspace (`worktree.create`, trusted) with the configured `worker` primary harness (Claude Code until changed) and the brief, admitted by the load guard like a Session; `base` defaults to the Project's branch. `brief` ≤ 20,000 chars; `branch` / `base` are checked branch names, never `main`. → `SpawnWorkerResult {workerId, paneId, tabId, parentPaneId, branch, base, runner, box?, warning?}`. |
+| POST | `/mcp/workers` `{title, brief, branch?, base?, runner?}` | `spawn_worker` (Project agent only; 403 for a Worker or the Workspace agent). Starts a Worker under the caller: stamped `fleet_parent=<caller pane>`, `fleet_role=task`, so `/mcp/hierarchy` lists it in the Project's `workers`. **By default a Worker runs on Instabox whatever its Project runs on** (`cloud/worker-runner.ts` `chooseWorkerRunner`): a **sibling** box under the cloud caps, labelled `shephrd_role=worker`, `shephrd_parent_pane=<caller pane>`, with its own ☁︎ mirror tab tracked by the bridge; `base` defaults to the Project's branch when it is on origin, else the default branch (a local Project's unpushed branch can't be cut from in a box: the result's `warning` says so). It falls back to a herdr worktree workspace (`worktree.create`, trusted, the configured `worker` primary harness, admitted by the load guard like a Session, `base` defaults to the Project's branch) with the reason in `note`, also stamped on the pane as `shephrd_runner_note`, when: Settings → Instabox is off, the Workspace has no GitHub origin, the `worker` harness isn't Claude Code, the caps refuse (429) or the box fails to start, or the task is **Swift/Xcode work** (`mac/`, `mobile/`, `.swift`, `xcodebuild`, simulator in the title or brief) and boxes have no NoMac (below). `runner: 'local'` forces this machine (`note: 'forced local'`); `runner: 'cloud'` forces a box and returns the error instead of falling back. Apple work gets `docs/nomac.md` added to its brief. `brief` ≤ 20,000 chars; `branch` / `base` are checked branch names, never `main`. → `SpawnWorkerResult {workerId, paneId, tabId, parentPaneId, branch, base, runner, box?, warning?, note?}`. |
 | POST | `/mcp/plan` `ProjectPlan` (minus ids) | The caller reports its Project's plan. |
 | POST | `/mcp/alignment/question` `{alignmentId, text, options[], expected?}` | The caller asks its next alignment question. |
 | POST | `/mcp/alignment/finish` `{alignmentId, outcome}` | The caller closes the interview. |
@@ -1972,3 +2016,19 @@ Tools (`supervisor/tools-write.ts`): `create_workspace {root | fullName | repoUr
 `message_workspace_agent` reaches the Workspace agent as `[from the Supervisor] <text> (request <id>)` (`WorkspaceAgent.instruct`, a `later` system turn; chat chip `ChatNotice.kind: "supervisor"`). `POST /workspaces/:id/agent/messages` strips a leading `[from the Supervisor]` from the user's text, as does `WorkspaceAgent.send`, so only the tool produces it. When that turn ends the server forwards the agent's final text to the Supervisor as `[report] <Workspace> replied: … (request <id>)`. Correlation is one turn per input; on acpx, which batches inputs into one turn, it can be off by a turn.
 
 Live: SSE `supervisor` `{agent, state}` and `messages` for pane `agent:supervisor`. Not on the phone allowlist yet.
+## Where Sessions and Workers run (`Orchestrator.execution`)
+
+Every Orchestrator in `/state` carries `execution?: ExecutionInfo`, the Session tab's indicator (Mac tab strip and header chip, iPhone Session list), drawn beside the harness mark:
+
+```
+ExecutionInfo { runner: 'local' | 'cloud'; box: string | null;            // where the Session itself runs
+                workers: { cloud: number; local: number; boxes: string[] }; // its live task Workers, and their Instabox box ids
+                localReason: string | null;                                // why a Worker is local (first one's `note`)
+                nomac: NomacInfo | null }                                  // null: NoMac isn't signed in on this server
+NomacInfo     { signedIn: true; active: boolean; machine: string | null; inBoxes: boolean }
+SpawnedAgent += { runner: 'local' | 'cloud'; box?: string; note?: string } // from `shephrd_runner`, `shephrd_box`, `shephrd_runner_note`
+```
+
+The apps show "☁︎ Instabox · Workers ☁︎ ×2 · NoMac" (header) or "☁︎ ×2 · local ×1 · NoMac" (tab); the tooltip and VoiceOver label list the box ids, the cloud Mac's id and the local fallback reason. `nomac.active` is read from `nomac status` in the Workspace folder (cached 30 s, refreshed in the background); `inBoxes` is whether boxes get NoMac.
+
+**NoMac.** A local Worker or Session uses the CLI and key on this machine (`~/.nomac/credentials.json` from Settings / `nomac login`, or `NOMAC_API_KEY`; `docs/nomac.md`). **Every box gets it automatically**, Session or Worker: at box start the server saves the key as the Instabox Secret `NOMAC_API_KEY` (`SHEPHRD_CLOUD_NOMAC_SECRET` renames it; allowed only on `nomac.app`; piped to `instabox secrets set` on stdin, re-saved only when the key changes, only a fingerprint remembered), attaches it to the box by name like `GH_TOKEN` (the box sees a placeholder that Instabox's egress proxy swaps on requests to that host, so `nomac` works with no login and the key is in no script, env, repo or log), and prework installs `@nomac/cli`. No key on this server → no Secret, and Swift/Xcode Workers stay local, where they use NoMac per `docs/nomac.md`.

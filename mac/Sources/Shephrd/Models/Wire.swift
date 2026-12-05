@@ -213,8 +213,74 @@ struct SpawnedAgent: Codable, Hashable, Identifiable, Sendable {
     var role: String?
     var status: AgentStatus
     var topic: String?
+    /// Where it runs: `cloud` (an Instabox box, `box`) or `local`. Absent on older servers.
+    var runner: String?
+    var box: String?
+    /// Why it runs locally although Instabox is the default (`shephrd_runner_note`).
+    var note: String?
     var id: String { paneId }
     var harnessId: String { Harness.id(harness, kind: kind) }
+}
+
+/// Where a Session/Project and its Workers run (`Orchestrator.execution` in index.ts), for the indicator beside the
+/// harness mark (`ExecutionMark`): its own runner and box, its Workers' counts and boxes, why anything runs locally, and
+/// NoMac. Absent on older servers.
+struct ExecutionInfo: Codable, Hashable, Sendable {
+    var runner: String?
+    var box: String?
+    var workers: ExecutionWorkers?
+    var localReason: String?
+    var nomac: NomacInfo?
+
+    var sessionIsCloud: Bool { runner == "cloud" }
+    var cloudWorkers: Int { workers?.cloud ?? 0 }
+    var localWorkers: Int { workers?.local ?? 0 }
+    var nomacActive: Bool { nomac?.active == true }
+
+    /// The compact text beside a tab's name: its Workers ("☁︎ ×2", "local ×1") and a cloud Mac ("NoMac"); empty with none.
+    var compact: String {
+        var parts: [String] = []
+        if cloudWorkers > 0 { parts.append("☁︎ ×\(cloudWorkers)") }
+        if localWorkers > 0 { parts.append("local ×\(localWorkers)") }
+        if nomacActive { parts.append("NoMac") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The header chip: where the Session runs, then its Workers and NoMac ("☁︎ Instabox · Workers ☁︎ ×2 · NoMac").
+    var summary: String {
+        var parts = [sessionIsCloud ? "☁︎ Instabox" : "Local"]
+        if cloudWorkers > 0 { parts.append("Workers ☁︎ ×\(cloudWorkers)") }
+        if localWorkers > 0 { parts.append("Workers local ×\(localWorkers)") }
+        if nomacActive { parts.append("NoMac") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The tooltip and accessibility label: the ids, and the reason for any local fallback.
+    var detail: String {
+        var lines = [sessionIsCloud ? "Session runs in Instabox box \(box ?? "?")" : "Session runs on this machine"]
+        if let boxes = workers?.boxes, !boxes.isEmpty { lines.append("Workers in Instabox boxes: \(boxes.joined(separator: ", "))") }
+        if localWorkers > 0 { lines.append("\(localWorkers) Worker\(localWorkers == 1 ? "" : "s") run on this machine") }
+        if let why = localReason { lines.append("Local because: \(why)") }
+        if let nomac, nomac.signedIn == true {
+            if nomac.active == true { lines.append("NoMac cloud Mac running\(nomac.machine.map { " (\($0))" } ?? "") for Swift builds") }
+            else { lines.append("NoMac is set up (no cloud Mac running)\(nomac.inBoxes == true ? "; boxes have it too" : "; Swift work runs locally")") }
+        }
+        return lines.joined(separator: ". ")
+    }
+}
+
+struct ExecutionWorkers: Codable, Hashable, Sendable {
+    var cloud: Int?
+    var local: Int?
+    var boxes: [String]?
+}
+
+/// NoMac's state on the server (`NomacInfo` in index.ts): signed in, a cloud Mac running now, and whether boxes get it.
+struct NomacInfo: Codable, Hashable, Sendable {
+    var signedIn: Bool?
+    var active: Bool?
+    var machine: String?
+    var inBoxes: Bool?
 }
 
 struct SpawnTally: Codable, Hashable, Sendable {
@@ -266,6 +332,8 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     /// Absent on servers older than Shephrd; treated as `project`.
     var level: AgentLevel?
     var plan: ProjectPlan?
+    /// Where it and its Workers run (Instabox box, local, NoMac). Absent on older servers.
+    var execution: ExecutionInfo?
     /// Set when this Project is a Session the Workspace agent spawned in its own worktree workspace.
     var session: SessionInfo?
     /// Whose turn it is (server `workspace-agent/phase.ts`). Absent on older servers.

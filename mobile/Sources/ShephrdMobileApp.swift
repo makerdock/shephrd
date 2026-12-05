@@ -46,12 +46,18 @@ struct RootView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-supervisorFixture") {
             // `-supervisorFixture [-overviewSegment standup]`: the Overview's Supervisor | Standup segments on fixtures, no server (SupervisorFixtures.swift).
             SupervisorFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-chatStreamFixture") {
+            // `-chatStreamFixture -selectedWorkspace fx0`: a reply streaming into a fixture chat, then a reconnect (ChatStreamFixture.swift).
+            ChatStreamFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-homeFixture") {
             // `-homeFixture`: the projects pager and bar on made-up projects with long chats (HomeFixtures.swift).
             HomeFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-agentToolsFixture") {
             // `-agentToolsFixture [list|policy]`: the Agent tools list or Workspace toggles on fixtures, phone scope (AgentTools.swift).
             AgentToolsFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-keysFixture") {
+            // `-keysFixture`: the read-only Keys & secrets page on made-up keys, no server (PhoneKeysView.swift).
+            NavigationStack { PhoneKeysView(fixture: PhoneKeysFixtures.status) }
         } else if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-settingsFixture") {
             // `-settingsFixture [claude|eve|signed-out]`: the Settings page on made-up settings, no server (PhoneSettingsView.swift).
             let args = ProcessInfo.processInfo.arguments

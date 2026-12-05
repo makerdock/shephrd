@@ -441,6 +441,34 @@ export interface SessionInfo {
 /** Where a Session runs: `local` (a git worktree on this Mac, the default) or `cloud` (its own sandbox box). */
 export type SessionRunner = 'local' | 'cloud';
 
+/**
+ * Where a Session/Project and its Workers run (`Orchestrator.execution`): the indicator in the Session tab. Built from
+ * the pane stamps (`shephrd_runner`, `shephrd_box`, `shephrd_runner_note`), plus NoMac's state from the server.
+ */
+export interface ExecutionInfo {
+  /** Where the Session itself runs. */
+  runner: SessionRunner;
+  /** Its Instabox box id when `runner` is `cloud`. */
+  box: string | null;
+  /** Where its live Workers run: counts, and the box ids of the cloud ones. */
+  workers: { cloud: number; local: number; boxes: string[] };
+  /** Why something runs locally when Instabox is the default (the first Worker's fallback note), else null. */
+  localReason: string | null;
+  /** NoMac (cloud Macs for Swift builds): null when it isn't set up on this server. */
+  nomac: NomacInfo | null;
+}
+
+/** NoMac's state on the server: whether it is signed in, and whether a cloud Mac is running now. */
+export interface NomacInfo {
+  signedIn: boolean;
+  /** A cloud Mac is running for this Workspace's folder. */
+  active: boolean;
+  /** The Mac's id when `active` and the CLI said it. */
+  machine: string | null;
+  /** Whether a cloud box gets NoMac too (an Instabox Secret is attached), so Swift work can run in boxes. */
+  inBoxes: boolean;
+}
+
 /** A cloud Session's box, from its pane stamps (`shephrd_runner=cloud`, `shephrd_box`). */
 export interface CloudSessionInfo {
   /** The provider's box id; the tab's pane runs `instabox ssh <box> -- tmux attach`. */

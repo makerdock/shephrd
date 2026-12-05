@@ -7,6 +7,7 @@ PA's `send_revive_request` tool both send it, so it lives here once. Keep its te
 | Type | Meaning |
 |---|---|
 | `AgentStatus` | herdr lifecycle: `idle`, `working`, `blocked`, `done`, `unknown`. |
+| `ExecutionInfo` / `NomacInfo` | `Orchestrator.execution` (docs/API.md "Where Sessions and Workers run"): where a Session and its Workers run (Instabox box ids, local count, the local-fallback reason, NoMac active/machine/inBoxes); `SpawnedAgent` gained `runner` / `box` / `note`; `SpawnWorkerResult.note`. Swift: `ExecutionInfo`, `ExecutionWorkers`, `NomacInfo` in `Wire.swift`. |
 | `HarnessId` | `Agent.harness`, `SpawnedAgent.harness`, `Orchestrator.harness` (its Lead's): the harness an agent runs on, for the apps' harness mark. `claude`, `codex`, `opencode`, `devin`, `eve`, any other herdr kind as is, or `unknown`. Set from launch (the `shephrd_harness` pane stamp), so it is known while `kind` is still `unknown`. `WorkspaceAgentState.harness` is an `OrchestratorHarness`. Swift: optional `harness` on each mirror plus `harnessId` (falls back to `kind`) and the `Harness` enum in `Wire.swift`. |
 | `Agent` | One unstamped agent pane (a Lead or Co-located agent). `paneId` addresses it for content, prompts and keys. `handle` is what you type after `@` to message it in its channel. `kind` is always set: `unknown` while herdr has not detected the agent (a tab that is starting). |
 | `Orchestrator` | One tab = one channel. `id` is the herdr tab id. `agents[]` is leftmost-first, so `agents[0]` is the Lead agent and `leadPaneId` is its pane. `spawnCount` counts its Spawned agents and `spawned[]` lists them (`SpawnedAgent`: pane, kind, role, status); `needsYou` is true when the Lead or any Spawned agent is blocked. `verdict` is the latest Status check's, absent until the first check. |
@@ -116,6 +117,14 @@ The iPhone's Settings page (docs/API.md "Phone settings"), re-exported from `ind
 limits) and `PhoneSettingsUpdate` (every part optional; the server refuses unknown fields). A projection of the
 orchestrator and Instabox types above: never a token, key, endpoint URL path, sign-in code or account. Swift mirror:
 `mac/…/Models/PhoneSettings.swift`, compiled into the phone too.
+
+## keys.ts
+
+Settings → Keys & secrets (docs/API.md "Keys & secrets"), re-exported from `index.ts`: `KeysStatus` (`keys`,
+`devices: LanDevice[]`), `KeyEntry` (id, title, name, `usedBy`, `set`, `hint` — `…abcd` at most, null on the phone —
+`location` and `sources` as `KeyLocation {kind: KeyStore, label, path}`, `changedAt`, `breaks`, `actions: KeyActions
+{set, remove, revoke}`, `revokeNote`, `note`), `KeySetRequest {value}` and `KeyRevokeRequest {confirm: true}`. No type
+here carries a value. Swift mirror: `mac/…/Models/Keys.swift`, compiled into the phone too.
 
 ## capabilities.ts
 

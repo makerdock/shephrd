@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { OrchestratorModelStatus, OrchestratorModelUpdate } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { readEnvFile } from '../secrets/env.ts';
+import { keyLookup } from '../secrets/registry.ts';
 
 /**
  * Which Anthropic Messages-compatible endpoint the headless Workspace agent runs on: Anthropic by default, or a
@@ -73,12 +74,18 @@ interface Resolved {
   token: { value: string | null; env: boolean };
 }
 
+function tokenOf(env: NodeJS.ProcessEnv): { value: string | null; env: boolean } {
+  const k = keyLookup('orchestrator-token', env);
+  return k ? { value: k.value, env: k.location.kind !== 'app-file' } : { value: null, env: false };
+}
+
 function resolved(stored: Stored, env: NodeJS.ProcessEnv = process.env): Resolved {
   const f = envFile(env);
   return {
     baseUrl: resolve(stored.baseUrl, env[ENV_BASE_URL], f[ENV_BASE_URL]),
     model: resolve(stored.model, env[ENV_MODEL], f[ENV_MODEL]),
-    token: resolve(stored.token, env[ENV_TOKEN], f[ENV_TOKEN]),
+    // The token's lookup order lives in the secrets registry (`secrets/registry.ts` `orchestrator-token`).
+    token: tokenOf(env),
   };
 }
 

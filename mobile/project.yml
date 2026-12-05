@@ -39,6 +39,9 @@ targets:
       # The harness mark beside a Session's / Worker's / the Workspace agent's name (pure SwiftUI; `Harness` is in Wire.swift).
       - path: ../mac/Sources/Shephrd/Views/Components/HarnessMark.swift
         group: Shared
+      # Where a Session and its Workers run (Instabox, local, NoMac), beside the harness mark (pure SwiftUI).
+      - path: ../mac/Sources/Shephrd/Views/Components/ExecutionMark.swift
+        group: Shared
       # A sent chat message until its echo comes back: matching, Retry's clientId (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/PendingSend.swift
         group: Shared
@@ -82,6 +85,9 @@ targets:
         group: Shared
       # The Settings page (`PhoneSettings` / `PhoneSettingsUpdate`, `GET`/`PUT /api/settings/phone`; Foundation only).
       - path: ../mac/Sources/Shephrd/Models/PhoneSettings.swift
+        group: Shared
+      # Keys & secrets (`KeysStatus`, `GET /api/keys/phone`, read-only; Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/Keys.swift
         group: Shared
       # Agent tools (docs/API.md "Agent tools"): MCP servers and skills per harness, policy and agent status (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/Capabilities.swift

@@ -1,12 +1,18 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
-import type { SpawnWorkerResult, Workspace } from '@shephrd/shared';
-import { createWorktree, deliverWhenReady, getSnapshot, removeWorktree, stampPane } from '../herdr/client.ts';
-import { type CloudSpawned, type CloudWorkerInput, FLEET_PARENT_TOKEN, FLEET_ROLE_TOKEN, cloudWorkerFooter, startCloudWorker } from '../cloud/session.ts';
+import type { SessionRunner, SpawnWorkerResult, TabAgentKind, Workspace } from '@shephrd/shared';
+import { deliverWhenReady, getSnapshot, stampPane } from '../herdr/client.ts';
+import { type CloudSpawned, type CloudWorkerInput, FLEET_PARENT_TOKEN, FLEET_ROLE_TOKEN, cloud, cloudWorkerFooter, startCloudWorker } from '../cloud/session.ts';
 import { originDefault, originRepo } from '../cloud/repo.ts';
+import { readInstaboxPrefs } from '../cloud/prefs.ts';
+import { CloudError } from '../cloud/lifecycle.ts';
+import { nomacFooter, nomacSecret, nomacSignedIn, syncNomacSecret } from '../cloud/nomac.ts';
+import { chooseWorkerRunner, isAppleWork } from '../cloud/worker-runner.ts';
+import { RUNNER_NOTE_TOKEN } from '../herdr/model.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { startWhenShellReady } from '../workspace-agent/sessions.ts';
+import { createWorkerWorktree } from './worker-worktree.ts';
 import { firstMessageArgs, launchArgs, trustWorktreeFolder, unattendedArgs, writePromptFile } from './harness.ts';
 import { type Caller, ScopeError } from './scope.ts';
 import { readHarnessSettings } from '../settings.ts';
@@ -24,6 +30,11 @@ import { readHarnessSettings } from '../settings.ts';
  *   workspace on a new branch), the same `fleet_parent` / `fleet_role=task` stamp, `startWhenShellReady` with the
  *   Workspace's `launchArgs`, and `deliverWhenReady` for the brief.
  *
+ * Where it runs is `cloud/worker-runner.ts`'s call, whatever the Project's own runner: a box when Instabox is on and the
+ * repo can run in one, else (or when the caps or the start refuse) here, with the reason stamped on the pane as
+ * `shephrd_runner_note` and shown in the Session tab. `runner: 'local'` forces this machine; `runner: 'cloud'` errors
+ * instead of falling back. Every box gets NoMac when this machine has its key (`cloud/nomac.ts`); Swift work stays local only without one.
+ *
  * Either way the hierarchy then lists the Worker under the caller's Project (`herdr/model.ts` `spawnCountsByTab`).
  */
 
@@ -36,6 +47,8 @@ export interface WorkerArgs {
   branch?: string;
   /** What to cut the branch from; default the Project's own branch (when it is on origin, for a box), else the default branch. */
   base?: string;
+  /** `local` forces this Worker onto this machine; `cloud` forces a box (an error, not a fallback, when it can't). Default: a box when Instabox allows. */
+  runner?: SessionRunner;
 }
 
 const MAX_TITLE = 80;
@@ -58,7 +71,8 @@ export function readWorkerArgs(body: unknown): WorkerArgs {
   if (b.brief.length > MAX_BRIEF) throw new ScopeError(400, `brief is over ${MAX_BRIEF} characters; link the PRD or ticket instead`);
   const branch = branchArg(b.branch, 'branch');
   if (branch && /^(main|master)$/.test(branch)) throw new ScopeError(400, 'branch: a Worker never works on main');
-  return { title: b.title.trim().replace(/\s+/g, ' ').slice(0, MAX_TITLE), brief: b.brief.trim(), branch, base: branchArg(b.base, 'base') };
+  if (b.runner !== undefined && b.runner !== null && b.runner !== 'local' && b.runner !== 'cloud') throw new ScopeError(400, "runner: 'local' or 'cloud'");
+  return { title: b.title.trim().replace(/\s+/g, ' ').slice(0, MAX_TITLE), brief: b.brief.trim(), branch, base: branchArg(b.base, 'base'), ...(b.runner ? { runner: b.runner as SessionRunner } : {}) };
 }
 
 /** Only a Project agent spawns Workers. */
@@ -76,7 +90,7 @@ const slug = (s: string) =>
 
 export interface WorkerDeps {
   cloud(input: CloudWorkerInput): Promise<CloudSpawned>;
-  local(input: { ws: Workspace; parentPaneId: string; parentName: string; title: string; branch: string; base: string; brief: string }): Promise<{ workerId: string; paneId: string; tabId: string }>;
+  local(input: { ws: Workspace; parentPaneId: string; parentName: string; title: string; branch: string; base: string; brief: string; note?: string | null }): Promise<{ workerId: string; paneId: string; tabId: string }>;
   repo(root: string): Promise<string | null>;
   defaultBase(root: string): Promise<string>;
   /** Whether `origin` has this branch (a box can only cut from what is pushed). */
@@ -84,6 +98,26 @@ export interface WorkerDeps {
   /** The branch checked out at `dir`, for a local Project that isn't a Session. */
   currentBranch(dir: string): Promise<string | null>;
   id(): string;
+  /** Settings → Instabox is on. */
+  instaboxOn(): boolean;
+  /** The harness a local Worker would run on (the `worker` setting). */
+  workerHarness(): TabAgentKind;
+  /** Boxes get NoMac: its key is saved as an Instabox Secret (or one was added by hand), so a box can run Swift work. */
+  nomacInBoxes(): boolean | Promise<boolean>;
+}
+
+/** Where `spawnWorker` will put this Worker (before it starts), so the route knows whether the load guard applies. */
+export async function placeWorker(c: Caller, args: WorkerArgs, deps: WorkerDeps = realDeps) {
+  const ws = c.workspace;
+  const apple = isAppleWork(args.title, args.brief);
+  return chooseWorkerRunner({
+    runner: args.runner,
+    enabled: deps.instaboxOn(),
+    repo: ws.root ? await deps.repo(ws.root) : null,
+    harness: deps.workerHarness(),
+    apple,
+    nomacInBoxes: apple ? await deps.nomacInBoxes() : false,
+  });
 }
 
 /** Spawn a Worker under the caller's Project (see the file comment). Throws `ScopeError` / `CloudError` with a status. */
@@ -96,18 +130,31 @@ export async function spawnWorker(c: Caller, args: WorkerArgs, deps: WorkerDeps 
   const parentBranch = c.orchestrator.session?.branch ?? null;
   const parentName = c.orchestrator.name;
 
-  if (c.orchestrator.session?.cloud) {
-    const repo = await deps.repo(ws.root);
-    if (!repo) throw new ScopeError(400, `${ws.name} has no GitHub origin remote, so a Worker's box has nothing to clone`);
-    const base = args.base ?? (parentBranch && (await deps.onOrigin(ws.root, parentBranch)) ? parentBranch : await deps.defaultBase(ws.root));
+  const place = await placeWorker(c, args, deps);
+  const apple = isAppleWork(args.title, args.brief);
+  let note = place.note;
+  if (place.runner === 'cloud') {
+    const repo = (await deps.repo(ws.root))!;
+    const pushed = parentBranch ? await deps.onOrigin(ws.root, parentBranch) : false;
+    const base = args.base ?? (pushed ? parentBranch! : await deps.defaultBase(ws.root));
     const workerId = `wk_${tag}`;
-    const out = await deps.cloud({ ws, parentPaneId: c.paneId, workerId, title: args.title, branch, base, repo, brief: `${args.brief}${cloudWorkerFooter(parentName, base)}` });
-    return { workerId, paneId: out.paneId, tabId: out.tabId, parentPaneId: c.paneId, branch, base, runner: 'cloud', box: out.box, warning: out.warning };
+    const nomac = apple && (await deps.nomacInBoxes());  // the box gets NoMac either way (lifecycle.ts); this only adds the brief
+    try {
+      const out = await deps.cloud({ ws, parentPaneId: c.paneId, workerId, title: args.title, branch, base, repo, brief: `${args.brief}${cloudWorkerFooter(parentName, base)}${nomac ? nomacFooter('box') : ''}` });
+      // A local Project's unpushed branch can't be cut from in a box: say so, the Worker starts from the default branch.
+      const unpushed = !args.base && parentBranch && !pushed && !c.orchestrator.session?.cloud ? `Your branch ${parentBranch} isn't on origin, so this Worker was cut from ${base}; push it and pass base to build on it.` : null;
+      return { workerId, paneId: out.paneId, tabId: out.tabId, parentPaneId: c.paneId, branch, base, runner: 'cloud', box: out.box, warning: [out.warning, unpushed].filter(Boolean).join(' ') || null };
+    } catch (err) {
+      // Asked for a box explicitly: say what failed. Otherwise this machine takes it, and the Session tab shows why.
+      if (args.runner === 'cloud' || !(err instanceof CloudError)) throw err;
+      note = `Instabox couldn't start a box (${err.message}); running on this machine`;
+    }
   }
 
   const base = args.base ?? parentBranch ?? (await deps.currentBranch(c.orchestrator.session?.path || ws.root)) ?? (await deps.defaultBase(ws.root));
-  const out = await deps.local({ ws, parentPaneId: c.paneId, parentName, title: args.title, branch, base, brief: `${args.brief}${localWorkerFooter(parentName, base)}` });
-  return { ...out, parentPaneId: c.paneId, branch, base, runner: 'local' };
+  const brief = `${args.brief}${localWorkerFooter(parentName, base)}${apple ? nomacFooter('local') : ''}`;
+  const out = await deps.local({ ws, parentPaneId: c.paneId, parentName, title: args.title, branch, base, brief, note });
+  return { ...out, parentPaneId: c.paneId, branch, base, runner: 'local', ...(note ? { note } : {}) };
 }
 
 /** What a local Worker's brief ends with. */
@@ -123,15 +170,15 @@ export const localWorkerFooter = (parent: string, base: string) =>
 
 /** A local Worker: a trusted herdr worktree workspace, stamped, with the configured `worker` harness started and the brief delivered. */
 async function spawnLocalWorker(input: Parameters<WorkerDeps['local']>[0]): Promise<{ workerId: string; paneId: string; tabId: string }> {
-  const wt = await createWorktree({ workspaceId: input.ws.id, branch: input.branch, base: input.base, label: input.title.slice(0, 48) });
+  const wt = await createWorkerWorktree({ workspaceId: input.ws.id, root: input.ws.root!, repoName: input.ws.name, branch: input.branch, base: input.base, label: input.title.slice(0, 48) });
   // Same launch path as a Session: pre-trust the worktree, non-interactive permission mode, and the brief through the
   // harness's own prompt mechanism where it has one (`firstMessageArgs`; OpenCode falls back to a typed brief).
   let launch: string[] | null = null;
   const kind = readHarnessSettings().worker;
   try {
-    await stampPane(wt.paneId, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task' });
+    await stampPane(wt.paneId, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task', ...(input.note ? { [RUNNER_NOTE_TOKEN]: input.note.slice(0, 300) } : {}) });
     try {
-      launch = firstMessageArgs(kind, writePromptFile(`worker-${wt.workspaceId}`, input.brief));
+      launch = firstMessageArgs(kind, writePromptFile(`worker-${wt.workerId.replace(/:/g, '-')}`, input.brief));
     } catch {
       launch = null;
     }
@@ -143,11 +190,11 @@ async function spawnLocalWorker(input: Parameters<WorkerDeps['local']>[0]): Prom
     ]);
   } catch (err) {
     // Leave nothing half-made: the new worktree (and its workspace) goes.
-    await removeWorktree(wt.workspaceId, true).catch(() => {});
+    await wt.remove().catch(() => {});
     throw err;
   }
   if (!launch) deliverWhenReady(wt.paneId, input.brief);
-  return { workerId: wt.workspaceId, paneId: wt.paneId, tabId: wt.tabId };
+  return { workerId: wt.workerId, paneId: wt.paneId, tabId: wt.tabId };
 }
 
 const realDeps: WorkerDeps = {
@@ -166,4 +213,8 @@ const realDeps: WorkerDeps = {
       () => null,
     ),
   id: () => randomUUID().replace(/-/g, '').slice(0, 8),
+  instaboxOn: () => readInstaboxPrefs().enabled,
+  workerHarness: () => readHarnessSettings().worker,
+  // Asks Instabox (the sync is cached; a failure is retried after 10 min), so Swift work lands in a box only when that box gets NoMac.
+  nomacInBoxes: () => nomacSignedIn() && syncNomacSecret(cloud().boxes.provider, nomacSecret()).then((n) => n !== null),
 };

@@ -4,7 +4,10 @@ import type { Orchestrator, Workspace } from '@shephrd/shared';
 import { describeScope } from '../hierarchy/scope.ts';
 import { buildWorkspaces, normalizeSnapshot } from '../herdr/model.ts';
 import type { RawHerdrSnapshot } from '../herdr/types.ts';
+import { type WorkerDeps, readWorkerArgs, spawnWorker } from '../hierarchy/workers.ts';
 import { CloudBridge } from './bridge.ts';
+import { executionOf } from './execution.ts';
+import { nomacBoxes, nomacInfo, resetNomacSync, syncNomacSecret } from './nomac.ts';
 import { CloudBoxes, CloudError } from './lifecycle.ts';
 import { FakeProvider, type CreateBoxOptions } from './provider.ts';
 import { type MirrorHerdr, cloudWorkerFooter, cloudWorkerPanes, startCloudWorker } from './session.ts';
@@ -38,7 +41,7 @@ function fakeHerdr() {
 function setup(maxBoxes = 4) {
   const p = new FakeProvider();
   p.handlers.push({ match: 'SHEPHRD_PREWORK_OK', reply: () => ({ code: 0, stdout: 'SHEPHRD_PREWORK_OK\n', stderr: '' }) });
-  const boxes = new CloudBoxes(p, { caps: () => ({ maxBoxes, dailyUsd: 5 }), settings });
+  const boxes = new CloudBoxes(p, { caps: () => ({ maxBoxes, dailyUsd: 5 }), settings, nomac: async () => null });
   const bridge = new CloudBridge(p, { loopback: async () => ({ status: 200, body: {} }), reportState: async () => {} });
   const herdr = fakeHerdr();
   return { p, boxes, bridge, herdr, rt: { boxes, bridge } };
@@ -167,4 +170,92 @@ test('a mirror tab that fails to come up deletes the Worker box and closes the t
   assert.deepEqual([...s.p.boxes.keys()], [parent.box.id]);
   assert.equal(s.herdr.tabs.at(-1)!.closed, true);
   assert.equal(s.bridge.tracked().length, 1);
+});
+
+test('a LOCAL Project starts its Worker on a box: the stamps become Orchestrator.execution (end to end, FakeProvider)', async () => {
+  const s = setup();
+  // The parent is a plain local tab: no shephrd_runner stamp, no box.
+  const tab = await s.herdr.h.createTab('wH', '/repo', 'Local work');
+  await s.herdr.h.stampPane(tab.paneId, { shephrd_parent: 'wH', shephrd_request: 'r_local', shephrd_kind: 'feature', shephrd_branch: 'feat/local-cd34' });
+  const localProject = { id: tab.tabId, name: 'Local work', session: { branch: 'feat/local-cd34', path: '/wt/local' } } as unknown as Orchestrator;
+  const caller = { paneId: tab.paneId, level: 'project' as const, workspace: ws, orchestrator: localProject };
+  const real = (over: Partial<WorkerDeps> = {}): WorkerDeps => ({
+    cloud: (input) => startCloudWorker(input, s.rt, s.herdr.h),
+    local: async () => {
+      throw new Error('should not run locally');
+    },
+    repo: async () => 'makerdock/shephrd',
+    defaultBase: async () => 'main',
+    onOrigin: async () => true,
+    currentBranch: async () => null,
+    id: () => 'abcd1234',
+    instaboxOn: () => true,
+    workerHarness: () => 'claude',
+    nomacInBoxes: () => false,
+    ...over,
+  });
+  const out = await spawnWorker(caller, readWorkerArgs({ title: 'Slice A', brief: 'Do A.' }), real());
+  assert.equal(out.runner, 'cloud');
+  assert.ok(out.box && s.p.boxes.has(out.box));
+
+  const [built] = buildWorkspaces(normalizeSnapshot(snapshotOf(s.herdr.tabs)), () => 0, () => false);
+  const project = built!.orchestrators.find((o) => o.leadPaneId === tab.paneId)!;
+  const execution = executionOf(project, { signedIn: true, active: false, machine: null, inBoxes: false });
+  assert.deepEqual(execution.workers, { cloud: 1, local: 0, boxes: [out.box] });
+  assert.equal(execution.runner, 'local');
+  console.log(JSON.stringify({ spawn_worker: out, execution }, null, 2));
+});
+
+test('every box start saves the NoMac key as a Secret by name and attaches it; nothing carries the key', async () => {
+  resetNomacSync();
+  const KEY = 'nmk_TESTKEY0123456789abcdef';
+  const s = setup();
+  const boxes = new CloudBoxes(s.p, { caps: () => ({ maxBoxes: 4, dailyUsd: 5 }), settings, nomac: (name) => syncNomacSecret(s.p, name, KEY) });
+  // A Session's box (not a Worker's) and then a Worker's: both get it.
+  await boxes.start({ sessionId: 'r_p', workspaceId: 'wH', repo: 'makerdock/shephrd', branch: 'feat/p-ab12', base: 'main', brief: 'b' });
+  await boxes.start({ sessionId: 'wk_1', workspaceId: 'wH', repo: 'makerdock/shephrd', branch: 'feat/w-ab12', base: 'main', brief: 'b', parentPaneId: 'wH:p1' });
+  const creates = s.p.calls.filter((c) => c.op === 'create').map((c) => c.args[0] as CreateBoxOptions);
+  for (const c of creates) assert.deepEqual(c.secrets, ['CLAUDE_CODE_OAUTH_TOKEN', 'GH_TOKEN', 'NOMAC_API_KEY']);
+  // Saved once (the second start sees the same key), only for nomac.app, and the value stayed out of every call.
+  assert.deepEqual(s.p.calls.filter((c) => c.op === 'putSecret').map((c) => c.args), [['NOMAC_API_KEY', ['nomac.app']]]);
+  assert.equal(s.p.secretValues.get('NOMAC_API_KEY'), KEY);
+  assert.ok(!JSON.stringify(s.p.calls).includes(KEY), 'the key is in no argv, env or script');
+  const scripts = s.p.calls.filter((c) => c.op === 'exec').map((c) => c.args[1] as string);
+  assert.equal(scripts.length, 2);
+  for (const sc of scripts) assert.match(sc, /npm install -g --silent @nomac\/cli/);
+  // A changed key is saved again; no key (not signed in) attaches nothing.
+  await syncNomacSecret(s.p, 'NOMAC_API_KEY', 'nmk_ANOTHERKEY0123456789ab');
+  assert.equal(s.p.calls.filter((c) => c.op === 'putSecret').length, 2);
+  resetNomacSync();
+  assert.equal(await syncNomacSecret(s.p, 'NOMAC_API_KEY', null), null);
+  const noKey = new CloudBoxes(s.p, { caps: () => ({ maxBoxes: 9, dailyUsd: 5 }), settings, nomac: (name) => syncNomacSecret(s.p, name, null) });
+  await noKey.start({ sessionId: 'r_q', workspaceId: 'wH', repo: 'makerdock/shephrd', branch: 'feat/q-ab12', base: 'main', brief: 'b' });
+  assert.deepEqual((s.p.calls.filter((c) => c.op === 'create').at(-1)!.args[0] as CreateBoxOptions).secrets, ['CLAUDE_CODE_OAUTH_TOKEN', 'GH_TOKEN']);
+});
+
+test('an API key cannot save the NoMac Secret: boxes get none, Swift Workers stay local, and inBoxes says so', async () => {
+  // Prod, 2026-12-05: Instabox connected with an API key, `instabox secrets set` exits 3 ("no permission"). Boxes got
+  // neither the Secret nor the CLI, yet `execution.nomac.inBoxes` said true and Swift Workers were sent to boxes.
+  resetNomacSync();
+  const KEY = 'nmk_TESTKEY0123456789abcdef';
+  const s = setup();
+  s.p.putSecretError = new Error('instabox secrets set failed (exit 3)');
+  const boxes = new CloudBoxes(s.p, { caps: () => ({ maxBoxes: 4, dailyUsd: 5 }), settings, nomac: (name) => syncNomacSecret(s.p, name, KEY, 1_000) });
+  await boxes.start({ sessionId: 'r_p', workspaceId: 'wH', repo: 'makerdock/shephrd', branch: 'feat/p-ab12', base: 'main', brief: 'b' });
+  const create = s.p.calls.find((c) => c.op === 'create')!.args[0] as CreateBoxOptions;
+  assert.deepEqual(create.secrets, ['CLAUDE_CODE_OAUTH_TOKEN', 'GH_TOKEN']);
+  assert.ok(!(s.p.calls.find((c) => c.op === 'exec')!.args[1] as string).includes('@nomac/cli'));
+  assert.equal(nomacBoxes().ok, false);
+  assert.match(nomacBoxes().reason!, /instabox login.*dashboard/);
+  assert.ok(!nomacBoxes().reason!.includes(KEY));
+  assert.equal((await nomacInfo('/repo-a', async () => 'No Mac in this folder', true, true))!.inBoxes, false);
+  // A failure is not retried on every box (once per 10 minutes)...
+  assert.equal(await syncNomacSecret(s.p, 'NOMAC_API_KEY', KEY, 2_000), null);
+  assert.equal(s.p.calls.filter((c) => c.op === 'putSecret').length, 1);
+  // ...and a Secret the user then adds in the dashboard is found and attached.
+  s.p.existingSecrets.set('NOMAC_API_KEY', ['nomac.app']);
+  assert.equal(await syncNomacSecret(s.p, 'NOMAC_API_KEY', KEY, 1_000 + 11 * 60_000), 'NOMAC_API_KEY');
+  assert.equal(nomacBoxes().ok, true);
+  assert.equal((await nomacInfo('/repo-b', async () => '', true, true))!.inBoxes, true);
+  resetNomacSync();
 });

@@ -185,7 +185,7 @@ struct ChatView: View {
             .scrollPosition(id: $scrollAnchor)
             .measuresScrollViewport($bottom)
             // While following, a streaming reply growing the content keeps the end in view; scrolled up, nothing moves.
-            .followsScrollBottom($bottom)
+            .followsScrollBottom($bottom) { proxy.scrollTo("bottom", anchor: .bottom) }
             .background(Theme.bg)
             // Scrolled up: a round ↓ over the bottom of the transcript (above the composer) with the count of new
             // messages; tap it to go to the newest.
@@ -226,6 +226,11 @@ struct ChatView: View {
                     scrollAnchor = nil
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
+            }
+            // The newest message growing (a streamed reply, its finished copy) while following: keep its end in view.
+            // On iOS 18 `followsScrollBottom` already does this from the content height; iOS 17 has no scroll geometry.
+            .onChange(of: shown.last?.text.count) {
+                if atBottom && !bottom.userScrolling { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             // Sending jumps to the end and follows again; your message's echo arriving moves nothing once you've
             // scrolled up since.

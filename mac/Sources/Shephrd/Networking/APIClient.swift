@@ -338,6 +338,25 @@ struct APIClient: Sendable {
 
     func revokeLanDevice(_ id: String) async throws -> LanStatus { try await send(LanStatus.self, "POST", "lan/devices/\(id)/revoke") }
 
+    // MARK: Keys & secrets (docs/API.md "Keys & secrets"). A value goes to the server once and never comes back.
+
+    func keys() async throws -> KeysStatus { try await send(KeysStatus.self, "GET", "keys", timeout: APIClient.slowTimeout) }
+
+    /// `PUT /keys/:id`: set or replace; write-only.
+    func setKey(_ id: String, value: String) async throws -> KeysStatus {
+        try await send(KeysStatus.self, "PUT", "keys/\(Self.segment(id))", body: KeySetRequest(value: value), timeout: APIClient.slowTimeout)
+    }
+
+    /// `DELETE /keys/:id`: remove it on the server (the line, the settings field, the CLI sign-in). The provider keeps it.
+    func removeKey(_ id: String) async throws -> KeysStatus { try await send(KeysStatus.self, "DELETE", "keys/\(Self.segment(id))") }
+
+    /// `POST /keys/:id/revoke {confirm: true}`: revoke at the provider (Instabox logout, an Instabox Secret).
+    func revokeKey(_ id: String) async throws -> KeysStatus {
+        try await send(KeysStatus.self, "POST", "keys/\(Self.segment(id))/revoke", body: KeyRevokeRequest(), timeout: APIClient.slowTimeout)
+    }
+
+    private static func segment(_ id: String) -> String { id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_"))) ?? id }
+
     // MARK: Orchestrator model (docs/API.md "Orchestrator model"). The token goes to the server once and never comes back.
 
     func orchestratorModel() async throws -> OrchestratorModelStatus { try await send(OrchestratorModelStatus.self, "GET", "orchestrator/model") }

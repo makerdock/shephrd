@@ -7,6 +7,8 @@
  * the branch) are base64-encoded or checked against a strict pattern before they are put into a script.
  */
 
+import { ensureNomacScript } from './nomac.ts';
+
 /** Where the repo lives in the box. The snapshot (`scripts/cloud/build-snapshot.ts`) clones it here. */
 export const WORK_ROOT = '/data/work';
 /** The tmux session Claude Code runs in; the mirror pane attaches to it. */
@@ -36,6 +38,8 @@ export interface PreworkInput {
   brief: string;
   /** Who the agent is, for `~/.shephrd/context.json` (session-start.mjs reads it). Default: a Project agent. */
   context?: CloudContext;
+  /** The box has NoMac's Secret: install its CLI (`nomac.ts`). */
+  nomac?: boolean;
 }
 
 // ---- context.json: the SessionStart level line without a herdr pane ---------------------------------------------
@@ -220,7 +224,7 @@ export function preworkScript(input: PreworkInput): string {
   if (!REF_RE.test(input.base) || input.base.startsWith('-')) throw new PreworkInputError(`bad base ${JSON.stringify(input.base)}`);
   return `set -euo pipefail
 export GIT_TERMINAL_PROMPT=0
-${ensureToolsScript()}mkdir -p "$HOME/.shephrd" ${WORK_ROOT}
+${ensureToolsScript()}${input.nomac ? ensureNomacScript() : ''}mkdir -p "$HOME/.shephrd" ${WORK_ROOT}
 if [ ! -d '${dir}/.git' ]; then
   gh auth setup-git >/dev/null 2>&1 || true
   git clone --quiet 'https://github.com/${input.repo}.git' '${dir}'
