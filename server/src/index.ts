@@ -25,6 +25,9 @@ import { warmCheapModel } from './workspace-agent/cheap-model.ts';
 import { setupPath } from './setup/exec.ts';
 import { startLoadGuard } from './system/live.ts';
 import { startWorktreeSweep } from './worktrees/live.ts';
+import { registryOf } from './skills/routes.ts';
+import { SkillsService } from './skills/service.ts';
+import { createUpdates, startUpdateTimer } from './skills/updates.ts';
 
 // Tools Shephrd installs land in ~/.local/bin (setup/): everything this process spawns must find them there.
 process.env.PATH = setupPath();
@@ -49,7 +52,12 @@ app.use(localOnly);
 // One API router instance, shared with the opt-in LAN listener (phone access), which reaches it only through its own
 // token check and route allowlist (lan/app.ts). Its management routes live on this listener only.
 // (Since device scopes: full-scope LAN devices get the management router as well; see `manage` below.)
-const api = apiRouter(fleet);
+// Skills: one service for the routes and the daily update check (skills/), so they share its write queue.
+const skillsService = new SkillsService({ emit: (ev) => fleet.emit('event', ev) });
+const skillUpdates = createUpdates({ registry: registryOf(skillsService) });
+const api = apiRouter(fleet, { service: skillsService, updates: skillUpdates });
+// The daily update check (D5) while `skills.checkUpdates` is on: records `update`, never applies one.
+startUpdateTimer(skillUpdates, config.dataDir);
 // Ideas (ideas/): the ideas folder's IDEA.md ideas and their planning agents. On the same router, so the LAN allowlist
 // and the body parsers and redaction above apply; a change on disk or in the store goes out as the SSE `ideas` event.
 // The archive sweep (ideas/archive.ts): graduated and 5-day-stale ideas are hidden (never deleted), on start and hourly.

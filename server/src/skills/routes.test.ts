@@ -116,6 +116,6 @@ describe('skills routes', () => {
     assert.ok(all.length > 10, 'walked the routers');
     assert.deepEqual(all.filter((p) => /skills/i.test(p) && !/skills-link/.test(p)), []);
     const src = fs.readFileSync(new URL('../http/routes.ts', import.meta.url), 'utf8');
-    assert.deepEqual(src.split('\n').filter((l) => l.includes('skillsRouter(')).map((l) => l.trim()), ['r.use(skillsRouter(fleet, { emit }));']);
+    assert.deepEqual(src.split('\n').filter((l) => l.includes('skillsRouter(')).map((l) => l.trim()), ['r.use(skillsRouter(fleet, { emit, ...skills }));']);
   });
 });

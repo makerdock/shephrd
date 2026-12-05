@@ -1967,18 +1967,27 @@ audit line. Every change appends `{at, by, id, action, hash}` to `<dataDir>/skil
 | Method | Path | Body | Returns · scope |
 |---|---|---|---|
 | GET | `/api/skills` | | `SkillsOverview` · localhost |
-| GET | `/api/skills/catalog?q&limit` | | `CatalogResult`: skills.sh search behind an adapter; `stale` when served from cache · localhost (ticket T4) |
-| GET | `/api/skills/catalog/:owner/:repo/:skillId` | | `CatalogDetail`: stars, first seen, the three audits · localhost (ticket T4) |
+| GET | `/api/skills/catalog?q&limit` | | `CatalogResult`: skills.sh search behind an adapter; `stale` when served from cache · localhost (ticket T4, built) |
+| GET | `/api/skills/catalog/:owner/:repo/:skillId` | | `CatalogDetail`: stars, first seen, the three audits · localhost (ticket T4, built) |
 | POST | `/api/skills/import` | `SkillImportRequest` | `InstalledSkill` in `pending-review`: fetched into the content store, pinned to a commit SHA · localhost only |
 | GET | `/api/skills/:id/review?toRef` | | `SkillReview`: files and flags of the stored version; with `toRef` (a branch, tag or SHA) it fetches that commit into the store and adds `diffFrom` · localhost |
 | POST | `/api/skills/:id/enable` | `SkillEnableRequest` | `InstalledSkill`: 409 unless `reviewedHash` equals the current `hash` · localhost only |
 | POST | `/api/skills/:id/disable` | | `InstalledSkill` · localhost, or a `full`-scope device |
 | POST | `/api/skills/:id/update` | `SkillUpdateRequest` | `InstalledSkill`: moves to `toRef` only if `reviewedHash` matches · localhost only |
-| POST | `/api/skills/:id/update/check` | | `InstalledSkill`: records `update` if upstream moved; never applies it (also run daily, D5) · localhost (ticket T4) |
+| POST | `/api/skills/:id/update/check` | | `InstalledSkill`: records `update` if upstream moved; never applies it (also run daily, D5) · localhost (ticket T4, built) |
 | DELETE | `/api/skills/:id` | | `SkillsOverview` · localhost, or a `full`-scope device |
 | GET | `/api/workspaces/:id/skills` | | `WorkspaceSkills`: the Workspace's primary checkout (D8) plus the registry skills it sees · localhost and phone. The scan is cached by folder mtime; unreadable folders are skipped; a symlinked skill folder is listed with a flag and never followed outside the repo (`hash` is `""`); `user` is the enabled registry skills |
 | POST | `/api/workspaces/:id/skills/rescan` | | `WorkspaceSkills`: bypasses the cache · localhost only |
 | POST | `/api/skills/copy` | `SkillCopyRequest` | `SkillCopyResult`: `mode: 'pr'` pushes a branch and opens a PR on the target repo (D1); `'local'` writes untracked files listed in `.git/info/exclude` · localhost only (ticket T6) |
+
+**skills.sh adapter (T4).** skills.sh has no documented API: search is `GET https://skills.sh/api/search?q=&limit=`, the detail is
+parsed from the skill page `https://skills.sh/<owner>/<repo>/<skillId>` (stars, first seen, the three audits; a field that is not
+found is absent). Only skills.sh and its `www.` redirect are contacted, with an 8 s timeout, a 5 min cache, stale-on-error
+(`stale: true`) and a per-process limit of 30 requests a minute. When skills.sh fails the catalog answers `{skills: [], count: 0, error}`
+(`unreachable`, `bad-response`, `rate-limited`), never a 500; the Mac's "paste an owner/repo" import is the fallback. The daily update
+check (setting `skills.checkUpdates`, default on, `<dataDir>/skills/settings.json`) runs `git ls-remote` on the pinned source, reads the
+folder's tree SHA from a throwaway blobless fetch, and sets `update` only when the folder changed (`update.hash` is that tree SHA). It
+never fetches into the store, changes a pin or enables anything.
 
 Hiding a registry skill in one Workspace stays `PUT /api/workspaces/:id/capabilities` (`policy.skills.deny`).
 
