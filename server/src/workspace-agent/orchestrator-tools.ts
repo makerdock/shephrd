@@ -261,7 +261,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
         ),
         def(
           'reopen_session',
-          'Bring back a closed Project or Session: a new tab at the same folder (its worktree re-added from the branch if it was removed) running the same agent conversation. Use the id from the "Recently closed" list in your context.',
+          'Bring back a closed Project or Session: a new tab running the same agent conversation, in its worktree (re-added from the branch if it was removed). A closed cloud Session gets a new box on its branch (its old box and conversation are gone, so `resumed` is false), or, when no box can be made (caps, Instabox off), a git worktree on this Mac with a `warning`. Never the Workspace root. The result says `where` it ran (`cloud` / `worktree` / `folder`), its `cwd` or `box`, and whether `resumed`. Use the id from the "Recently closed" list in your context.',
           { id: z.string().describe('The closed session id, e.g. cs_1a2b3c4d.') },
           async (a) => text(JSON.stringify(await reopenSession(ctx.fleet, a.id))),
         ),
