@@ -204,6 +204,11 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/datasources/ds_1/decline'],
   ['POST', '/api/datasources/ds_1/undecline'],
   ['POST', '/api/datasources/ds_1/disconnect'],
+  // Anomaly actions are the Mac's (the phone answers the card, not these routes).
+  ['POST', '/api/anomalies/an_1/mute'],
+  ['POST', '/api/anomalies/an_1/dismiss'],
+  ['POST', '/api/anomalies/an_1/start-work'],
+  ['POST', '/api/anomalies/an_1/open-issue'],
   // Machines: read-only.
   ['POST', '/api/machines'],
   ['DELETE', '/api/machines'],

@@ -37,6 +37,8 @@ import { mountProdwatchConnect } from '../prodwatch/connect-route.ts';
 import { prodwatchSettingsRouter } from '../prodwatch/settings-route.ts';
 import { supervisorRouter } from '../supervisor/routes.ts';
 import { prodwatchRouter } from '../prodwatch/routes.ts';
+import { anomalyRouter } from '../prodwatch/anomaly-routes.ts';
+import { livePipeline } from '../prodwatch/pipeline-wire.ts';
 import { supervisorReplyReport } from '../supervisor/reply.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
@@ -480,7 +482,10 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(prodwatchSettingsRouter({ emit: (ev) => fleet.emit('event', ev) }));
   r.use(mountProdwatchConnect(fleet));
   // Prod watch (prodwatch/): the scanner's 60 s tick and `GET /prodwatch`; read-only, its own tables.
-  r.use(prodwatchRouter(fleet));
+  // Its pipeline (research brief, card, anomaly actions): mode `on` only; detect-only spawns nothing.
+  const prodwatchPipeline = livePipeline(fleet, workspaceAgents.agents);
+  r.use(prodwatchRouter(fleet, { pipeline: prodwatchPipeline }));
+  r.use(anomalyRouter(prodwatchPipeline));
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));
   r.use(artifactRouter(fleet));

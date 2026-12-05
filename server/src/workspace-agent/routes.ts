@@ -37,6 +37,7 @@ import { askHaiku } from './cheap-model.ts';
 import { wireReports } from './reports.ts';
 import { FeedbackError, feedbackReportText, readFeedbackBody, submitFeedback } from './feedback.ts';
 import { mediaWarning } from './visual-proof.ts';
+import { deliveryTap } from '../prodwatch/pipeline.ts';
 import { applySupersedes, openCardFacts, openCardSummaries, readExplicit, recordAnswer, recordDecision, replyToDecision, resolveCard, ResolveCardError } from './chat-ask.ts';
 import { dedupeResult, planCard, prKeys } from './card-dedupe.ts';
 import { decorate, watchDecisions } from './chat-decisions.ts';
@@ -980,6 +981,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         const redelivered = !!reqRec.delivery && !reqRec.decision;
         applyDelivery(reqRec, d);
         saveRequest(reqRec);
+        // A Prod watch research Session's answer is read by the anomaly pipeline (prodwatch/pipeline.ts).
+        if (d.outcome === 'answer') deliveryTap.delivered?.({ requestId: reqRec.id, requestText: reqRec.text, text: `${d.summary}\n${d.details ?? ''}` });
         // A delivery is one card per request (re-delivering updates it). Cards it covers go as superseded: a decision
         // or "asking you" card about the same work, or the cards named in `supersedes` (card-dedupe.ts).
         {

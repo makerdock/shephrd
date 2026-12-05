@@ -20,7 +20,7 @@ import type { ChatMessage, ChatNotice } from '@shephrd/shared';
  * `systemTurn` (WorkspaceAgent.report, the calendar scheduler, alignment interviews, the Workspace agent's relays), so
  * the tag is set where the turn is sent; the parse below reads it back, and is the fallback for history.
  */
-export type SystemTag = 'report' | 'reminder' | 'shephrd' | 'from the Workspace agent' | 'from the Supervisor';
+export type SystemTag = 'report' | 'reminder' | 'shephrd' | 'from the Workspace agent' | 'from the Supervisor' | 'prodwatch';
 
 /** `[tag] body`: a turn Shephrd writes into an agent's conversation, tagged so both apps show it as a chip. */
 export function systemTurn(tag: SystemTag, body: string): string {
@@ -31,7 +31,7 @@ export function systemTurn(tag: SystemTag, body: string): string {
  * The tags that make a notice. `[from the Workspace agent]` is tagged by `systemTurn` too, but stays a bubble: in a
  * Session's chat it is the instruction the Session works from, and the iPhone folds it on its own (`ReportRow`).
  */
-const TAG = /^\[(report|reminder|shephrd|from the Supervisor)\]\s*/;
+const TAG = /^\[(report|reminder|shephrd|from the Supervisor|prodwatch)\]\s*/;
 const SUPERVISOR_TAG = /^\s*\[from the Supervisor\]\s*/i;
 
 /**

@@ -3,6 +3,7 @@ import path from 'node:path';
 import express from 'express';
 import type { DataSource, ProdWatchResponse, ServerEvent, Workspace } from '@shephrd/shared';
 import { loadAdapters } from './adapters/registry.ts';
+import type { ProdWatchPipeline } from './pipeline.ts';
 import { ProdWatchScanner } from './scanner.ts';
 import { getSettings, getSourceByKind, upsertSource } from './store.ts';
 
@@ -38,7 +39,7 @@ export function ensureJournalSource(workspaceIds: readonly string[], now: number
   });
 }
 
-export function prodwatchRouter(fleet: { state: { workspaces: Workspace[] }; emit: (event: 'event', ev: ServerEvent) => unknown }, opts: { scanner?: ProdWatchScanner; start?: boolean } = {}) {
+export function prodwatchRouter(fleet: { state: { workspaces: Workspace[] }; emit: (event: 'event', ev: ServerEvent) => unknown }, opts: { scanner?: ProdWatchScanner; start?: boolean; pipeline?: ProdWatchPipeline } = {}) {
   const r = express.Router();
   const scanner =
     opts.scanner ??
@@ -46,8 +47,14 @@ export function prodwatchRouter(fleet: { state: { workspaces: Workspace[] }; emi
       adapters: loadAdapters,
       emit: (ev) => fleet.emit('event', ev),
       ensureSources: (now) => void ensureJournalSource(shephrdWorkspaces(fleet.state.workspaces), now),
+      onAdmitted: (a) => opts.pipeline?.onAdmitted(a),
+      onResolved: (a) => opts.pipeline?.onResolved(a),
     });
-  if (opts.start !== false) scanner.start();
+  if (opts.pipeline) opts.pipeline.publish = () => fleet.emit('event', { type: 'prodwatch', state: scanner.state() });
+  if (opts.start !== false) {
+    scanner.start();
+    opts.pipeline?.start();
+  }
 
   r.get('/prodwatch', (_req, res) => {
     const body: ProdWatchResponse = { state: scanner.state(), settings: getSettings() };

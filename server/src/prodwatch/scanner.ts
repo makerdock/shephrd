@@ -58,6 +58,8 @@ export interface ScannerDeps {
   emit?: (ev: ServerEvent) => void;
   /** Mode `on` only: a new (or reopened) anomaly took a card slot. */
   onAdmitted?: (a: Anomaly) => void;
+  /** An anomaly went quiet for 24 h and was resolved (the pipeline takes its card off). */
+  onResolved?: (a: Anomaly) => void;
   /** Creates the rows for sources that need no detection (the local journal). Called each tick unless the mode is `off`. */
   ensureSources?: (now: number) => void;
 }
@@ -208,7 +210,9 @@ export class ProdWatchScanner {
     // Gone for 24 h: resolved. (If it comes back past its cooldown it reopens as a regression.)
     for (const a of listAnomalies({ workspaceId: source.workspaceId, openOnly: true })) {
       if (a.sourceId === source.id && now - a.lastSeen >= DAY_MS) {
-        saveAnomaly({ ...a, state: 'resolved' });
+        const done: Anomaly = { ...a, state: 'resolved' };
+        saveAnomaly(done);
+        this.deps.onResolved?.(done);
         changed = true;
       }
     }
