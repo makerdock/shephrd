@@ -77,6 +77,12 @@ export function listArtifacts(workspaceId: string, opts: { orchestratorId?: stri
   return rows.map((r) => parseJson<Artifact>(r.json));
 }
 
+/** Every artifact in every Workspace, newest first (the public host's index). */
+export function listAllArtifacts(limit = 500): Artifact[] {
+  const rows = db.prepare('SELECT json FROM artifacts ORDER BY updated_at DESC LIMIT ?').all(limit) as { json: string }[];
+  return rows.map((r) => parseJson<Artifact>(r.json));
+}
+
 const isInside = (p: string, root: string) => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 
 /** The real path of `raw` (relative to `cwd`) when it is inside one of `roots`. */

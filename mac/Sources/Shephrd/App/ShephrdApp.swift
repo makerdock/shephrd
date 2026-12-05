@@ -336,6 +336,7 @@ struct SettingsView: View {
                     Tab("Skills", systemImage: "sparkles", value: SettingsTab.skills) { SkillsSettingsView() }
                     Tab("Supervisor", systemImage: "eye", value: SettingsTab.supervisor) { SupervisorSettingsView() }
                     Tab("Orchestrator", systemImage: "cpu", value: SettingsTab.orchestrator) { OrchestratorSettingsView() }
+                    Tab("Artifact host", systemImage: "globe", value: SettingsTab.artifactHost) { PublicHostSettingsView() }
                 }
             }
         } else {
@@ -390,6 +391,10 @@ struct SettingsView: View {
                 OrchestratorSettingsView()
                     .tabItem { Label("Orchestrator", systemImage: "cpu") }
                     .tag(SettingsTab.orchestrator)
+
+                PublicHostSettingsView()
+                    .tabItem { Label("Artifact host", systemImage: "globe") }
+                    .tag(SettingsTab.artifactHost)
 
                 MachineMoveView()
                     .tabItem { Label("Move", systemImage: "arrow.left.arrow.right") }

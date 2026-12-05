@@ -316,6 +316,15 @@ struct APIClient: Sendable {
         try await send(PlaybookEditResult.self, "POST", "playbook/undo", body: PlaybookUndo(changeId: changeId, workspaceId: workspaceId))
     }
 
+    // MARK: Public artifact host (docs/API.md "Public artifact host")
+
+    func publicHostStatus() async throws -> PublicHostStatus { try await send(PublicHostStatus.self, "GET", "public-host") }
+
+    /// `PUT /public-host`: turns the host on or off (persisted), or makes a new viewer password.
+    func updatePublicHost(_ update: PublicHostUpdate) async throws -> PublicHostStatus {
+        try await send(PublicHostStatus.self, "PUT", "public-host", body: update, timeout: APIClient.slowTimeout)
+    }
+
     // MARK: Phone access (LAN listener, docs/API.md "Phone access (LAN)")
 
     func lanStatus() async throws -> LanStatus { try await send(LanStatus.self, "GET", "lan") }

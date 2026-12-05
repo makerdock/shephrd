@@ -28,7 +28,7 @@ import { serverIdentity } from '../server-info.ts';
 const run = promisify(execFile);
 const PRIVATE_V4 = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
 /** Tailscale's CGNAT range, 100.64.0.0/10 (100.64.x – 100.127.x): not all of 100/8. */
-const TAILSCALE_V4 = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
+export const TAILSCALE_V4 = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
 
 /** How the bind host was chosen: the LAN (`SHEPHRD_LAN_HOST`, en0, a private address), `SHEPHRD_REMOTE_HOST`, or Tailscale. */
 export type BindVia = 'lan' | 'remote-host' | 'tailscale';
