@@ -44,7 +44,14 @@ plugins/
 ## shephrd MCP server (`claude-code/mcp/shephrd-mcp.mjs`)
 
 Each tool is one HTTP call to `http://127.0.0.1:$SHEPHRD_PORT/api/mcp/*` with `X-Shephrd: 1` and
-`X-Shephrd-Pane: $HERDR_PANE_ID`. The server decides the caller's level and scope from the herdr snapshot
+`X-Shephrd-Pane: $HERDR_PANE_ID`.
+
+**Which server.** `SHEPHRD_PORT` comes from the pane: the server that spawns a Session, Worker or Workspace agent puts
+its own port in the new pane's environment (`paneEnv()` in `server/src/herdr/client.ts`), and every harness passes the
+pane's environment on to its stdio MCP servers (Codex only through `env_vars`, which lists `SHEPHRD_PORT`). The hooks
+and the composio URL read the same variable. Unset (a pane you opened yourself), it is 4848. Never pin a port in an
+install script: one machine can run the installed server and a dev server side by side, and each must reach its own
+Sessions. The server decides the caller's level and scope from the herdr snapshot
 (`server/src/hierarchy/scope.ts`), so a tool never trusts what the agent claims about itself.
 
 | Tool | Route | Who |

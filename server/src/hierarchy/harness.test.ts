@@ -114,3 +114,23 @@ test('trustWorktreeFolder: devin and opencode keep no persisted trust — nothin
     delete process.env.CODEX_HOME;
   }
 });
+
+test('setupWarning: a Claude Session without the shephrd plugin is flagged at spawn', async () => {
+  const { setupWarning } = await import('./harness.ts');
+  const dir = tmp();
+  const prev = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  try {
+    // No install record at all, and one with other plugins only: no report_to_workspace in that Session.
+    assert.match(setupWarning('claude') ?? '', /Claude Code has no shephrd plugin .*claude plugin install shephrd@shephrd/);
+    fs.mkdirSync(path.join(dir, 'plugins'));
+    const file = path.join(dir, 'plugins', 'installed_plugins.json');
+    fs.writeFileSync(file, JSON.stringify({ version: 2, plugins: { 'mattpocock-skills@claude-plugins-official': [{}] } }));
+    assert.ok(setupWarning('claude'));
+    fs.writeFileSync(file, JSON.stringify({ version: 2, plugins: { 'shephrd@shephrd': [{}] } }));
+    assert.equal(setupWarning('claude'), null);
+  } finally {
+    if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = prev;
+  }
+});
