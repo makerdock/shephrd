@@ -128,6 +128,8 @@ export interface SkillReview {
   skill: InstalledSkill;
   files: { path: string; size: number; flag?: SkillFlag }[];
   flags: SkillFlag[];
+  /** The version's SKILL.md, cut at 32 KB. Show it as plain text, never render it. */
+  skillMd?: string;
   /** For an update: what changed against the reviewed version. */
   diffFrom?: { ref: string; hash: string; changed: { path: string; status: 'added' | 'modified' | 'removed' }[] };
 }

@@ -183,6 +183,8 @@ final class AppStore {
     /// What each agent has of its MCP servers and skills, by lead pane id or `workspace-agent:<workspaceId>`
     /// (`GET /agents/:paneId/capabilities`, then SSE `capabilities`; the chat-header chip, `AgentToolsChip.swift`).
     var agentCapabilities: [String: AgentCapabilities] = [:]
+    /// The Skills registry (`GET /skills`, then SSE `skills`; `SkillsStore.swift`, Settings → Skills).
+    var skillsOverview: SkillsOverview?
     /// The Overview's Slack card (`GET /slack-summary`, then `slack-summary` events; `SlackSummaryStore.swift`).
     var slackSummary: SlackSummary?
     /// A `GET /slack-summary` or a Refresh is in flight.
@@ -521,6 +523,8 @@ final class AppStore {
             agentCapabilities[caps.paneId] = caps
         case .load(let l):
             systemLoad = l
+        case .skills(let o):
+            skillsOverview = o
         case .unknown:
             break
         }

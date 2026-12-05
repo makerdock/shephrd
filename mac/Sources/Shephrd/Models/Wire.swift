@@ -2589,10 +2589,12 @@ enum ServerEvent: Decodable, Sendable {
     case capabilities(AgentCapabilities)
     /// The load guard's reading changed (`SystemLoad.swift`): replaces `AppStore.systemLoad` whole.
     case load(SystemLoad)
+    /// The Skills registry changed (`Skills.swift`, docs/API.md "Skills"): it replaces `AppStore.skillsOverview` whole.
+    case skills(SkillsOverview)
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, cleared, recovering, request, artifact, standups, notification, ideas, summary, load }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, cleared, recovering, request, artifact, standups, notification, ideas, summary, load, skills }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -2628,6 +2630,7 @@ enum ServerEvent: Decodable, Sendable {
         case "ideas": self = .ideas(DecodeIssues.list(c, .ideas))
         case "capabilities": self = .capabilities(try c.decode(AgentCapabilities.self, forKey: .agent))
         case "load": self = .load(try c.decode(SystemLoad.self, forKey: .load))
+        case "skills": self = .skills(try c.decode(SkillsOverview.self, forKey: .skills))
         default: self = .unknown(type)
         }
     }
