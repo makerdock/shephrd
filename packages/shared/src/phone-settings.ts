@@ -18,6 +18,8 @@ export interface PhoneSettings {
   orchestrator: PhoneOrchestratorSettings;
   /** Instabox (cloud boxes for Sessions); null when the server couldn't read it at all. */
   sandbox: PhoneSandboxSettings | null;
+  /** The Supervisor may send instructions and open Workspaces (default true); false makes it read-only. Absent from an older server = true. */
+  supervisorWrites: boolean;
 }
 
 /** The Workspace agent (orchestrator): its harness and model. */

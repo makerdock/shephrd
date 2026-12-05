@@ -710,7 +710,7 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
 /// `[report]`, a `[reminder]`, a context compaction's summary or a `[shephrd]` prompt. Both apps draw it as a chip
 /// (SystemChips.swift), never as your bubble. `summary` is one line; `body` the whole text without its tag.
 struct ChatNotice: Codable, Hashable, Sendable {
-    enum Kind: String, LenientEnum { case report, reminder, compaction, shephrd, unknown; static let unknownCase = Kind.unknown }
+    enum Kind: String, LenientEnum { case report, reminder, compaction, shephrd, supervisor, unknown; static let unknownCase = Kind.unknown }
     var kind: Kind
     var summary: String
     var body: String
@@ -2500,6 +2500,8 @@ enum ServerEvent: Decodable, Sendable {
     case meetings([Meeting])
     case alignment(Alignment)
     case workspaceAgent(WorkspaceAgentState)
+    /// The Supervisor's status or state changed (`SupervisorEvent`, Supervisor.swift); its chat comes on `messages`.
+    case supervisor(agent: WorkspaceAgentState, state: SupervisorState)
     /// `items` is the visible list; `snoozed` the Workspace's snoozed cards (nil from a server without snooze);
     /// `cleared` the cards the server took off by itself, newest first (nil from a server without it); `recovering` the
     /// cards an agent is fixing (nil from a server without it).
@@ -2545,6 +2547,7 @@ enum ServerEvent: Decodable, Sendable {
         case "meetings": self = .meetings(DecodeIssues.list(c, .meetings))
         case "alignment": self = .alignment(try c.decode(Alignment.self, forKey: .alignment))
         case "workspace-agent": self = .workspaceAgent(try c.decode(WorkspaceAgentState.self, forKey: .agent))
+        case "supervisor": self = .supervisor(agent: try c.decode(WorkspaceAgentState.self, forKey: .agent), state: try c.decode(SupervisorState.self, forKey: .state))
         case "attention":
             self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items),
                               snoozed: c.contains(.snoozed) ? DecodeIssues.list(c, .snoozed) : nil,

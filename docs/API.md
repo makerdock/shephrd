@@ -1922,3 +1922,14 @@ a lost phone from the Mac. The token lives in the iPhone Keychain (this device o
 Wi-Fi; on the `tls: false` fallback, anyone on the network can sniff the token, so use that only on a network you trust.
 The address is read when the listener starts, so after the Mac's IP changes, toggle phone access off and on (and pair
 again: the link holds the address). macOS asks once whether node may accept incoming connections (Application Firewall).
+
+## Supervisor (wire shapes)
+
+Types in `packages/shared/src/supervisor.ts`; the routes arrive with later tickets of the Supervisor fleet (#257).
+`GET /supervisor` → `SupervisorResponse`: `{agent, paneId: "agent:supervisor", content, state, settings}`, the Workspace
+agent's `GET /workspaces/:id/agent` shape (`content` pages the same way) plus `SupervisorState` (`turnsToday`,
+`dayStartedAt`, `unanswered` per workspace id, `lastTurnAt`) and `SupervisorSettings` (`mode`: `on` | `read-only` | `off`;
+`caps`: `perTurn` 5, `perWorkspacePerHour` 6, `unansweredPerWorkspace` 1, `turnsPerDay` 60 by default). Live: SSE
+`supervisor` `{agent, state}` for status, and `messages` for pane `agent:supervisor` for the chat. `SUPERVISOR_ID`
+(`supervisor`) is the pseudo-workspace id its Needs-you cards group under. `PhoneSettings.supervisorWrites` (default
+true) is read-only for now. `ChatNotice.kind` gains `supervisor`.

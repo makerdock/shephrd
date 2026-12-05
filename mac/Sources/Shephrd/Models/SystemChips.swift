@@ -28,7 +28,7 @@ struct SystemChip: Hashable, Identifiable, Sendable {
         case .reminder: kind = .reminder
         case .compaction: kind = .compaction
         // A kind this build doesn't know still never shows as your bubble.
-        case .shephrd, .unknown: kind = .shephrd
+        case .shephrd, .supervisor, .unknown: kind = .shephrd
         }
         messages = [m]
     }
