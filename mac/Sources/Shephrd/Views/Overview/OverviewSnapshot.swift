@@ -77,10 +77,55 @@ enum OverviewSnapshot {
         exit(ok ? 0 : 1)
     }
 
+    /// `--render-overview-tabs <dir>`: the Overview's two subtabs, each under the header's picker (`OverviewTabPicker`).
+    /// - `overview-supervisor.png`: the Supervisor chat (the default subtab) beside the Needs-you dock.
+    /// - `overview-supervisor-empty.png`: the Supervisor with no messages yet.
+    /// - `overview-standup.png`: the Standup subtab: today's Overview, unchanged (`overview.png` is the same page without the picker).
+    static func renderTabsAndExit(to dir: String) -> Never {
+        let url = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let store = AppStore(demo: true)
+        DemoData.load(into: store)
+        store.connection = .demo
+        store.showOverview = true
+        store.state?.workspaces += moreWorkspaces()
+        for item in moreAttention() { store.attention[item.workspaceId, default: []].append(item) }
+        store.standups = Dictionary(standups().map { ($0.workspaceId, $0) }, uniquingKeysWith: { a, _ in a })
+        store.slackSummary = SlackSummary.demo()
+        let column = DetailColumn(width: .constant(0), hidden: .constant(false), narrowOpen: .constant(false))
+        var ok = true
+        store.overviewTab = .supervisor
+        ok = write(tabbed(column, .supervisor), store: store, width: 1180, to: url, "overview-supervisor.png") && ok
+        let chat = store.transcripts[Supervisor.paneId]
+        store.transcripts[Supervisor.paneId] = nil
+        ok = write(tabbed(column, .supervisor), store: store, width: 1180, to: url, "overview-supervisor-empty.png") && ok
+        store.transcripts[Supervisor.paneId] = chat
+        store.overviewTab = .standup
+        ok = write(tabbed(column, .standup), store: store, width: 1180, to: url, "overview-standup.png") && ok
+        exit(ok ? 0 : 1)
+    }
+
+    /// A page under a plain stand-in for the window's Overview header (the real one has a window drag area, which
+    /// `ImageRenderer` can't draw).
+    @MainActor private static func tabbed(_ column: DetailColumn, _ tab: OverviewTab) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Overview").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                OverviewTabPicker().padding(.leading, 6)
+                Spacer()
+            }
+            .padding(.leading, 16)
+            .frame(height: Theme.tabStripHeight)
+            .background(Theme.canvas)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+            OverviewPage(renderColumn: column, tab: tab)
+        }
+    }
+
     /// A window's height: the page is two scrolling columns now, so it is drawn at a fixed height, like a window.
     static let height: CGFloat = 960
 
-    private static func write(_ view: OverviewView, store: AppStore, width: CGFloat, to dir: URL, _ name: String) -> Bool {
+    private static func write<V: View>(_ view: V, store: AppStore, width: CGFloat, to dir: URL, _ name: String) -> Bool {
         let r = ImageRenderer(content: view.frame(width: width, height: height)
             .environment(store)
             .environment(\.renderingSnapshot, true)

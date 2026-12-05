@@ -5,13 +5,19 @@ import Foundation
 // `ChatView`, `messages` events and the self-check treat it like any agent.
 
 extension APIClient {
+    /// The route of a headless agent: the Workspace agent's, or the Supervisor's (`Supervisor.id` stands in for the
+    /// Workspace id, as in its pane `agent:supervisor`; routes `/supervisor/...`, docs/API.md "Supervisor").
+    static func agentRoute(_ workspaceId: String) -> String {
+        workspaceId == Supervisor.id ? "supervisor" : "workspaces/\(workspaceId)/agent"
+    }
+
     func workspaceAgent(_ workspaceId: String) async throws -> WorkspaceAgentContent {
-        try await send(WorkspaceAgentContent.self, "GET", "workspaces/\(workspaceId)/agent")
+        try await send(WorkspaceAgentContent.self, "GET", Self.agentRoute(workspaceId))
     }
 
     /// The agent and one page of its chat (`APIClient.content(paneId:limit:before:)`).
     func workspaceAgent(_ workspaceId: String, limit: Int, before: String?) async throws -> WorkspaceAgentContent {
-        try await send(WorkspaceAgentContent.self, "GET", "workspaces/\(workspaceId)/agent", query: Self.pageQuery(limit: limit, before: before))
+        try await send(WorkspaceAgentContent.self, "GET", Self.agentRoute(workspaceId), query: Self.pageQuery(limit: limit, before: before))
     }
 
     /// The first message starts the agent; there is no separate start. `clientId`: the message's own id, the same on
@@ -19,17 +25,17 @@ extension APIClient {
     @discardableResult
     func sendToWorkspaceAgent(_ workspaceId: String, text: String, clientId: String? = nil) async throws -> Bool {
         let body = WorkspaceAgentMessageRequest(text: text, attachments: nil, clientId: clientId)
-        let data = try await raw("POST", "workspaces/\(workspaceId)/agent/messages", body: body, timeout: APIClient.slowTimeout)
+        let data = try await raw("POST", "\(Self.agentRoute(workspaceId))/messages", body: body, timeout: APIClient.slowTimeout)
         return (try? JSONDecoder().decode(MessageSendResult.self, from: data))?.duplicate == true
     }
 
     func interruptWorkspaceAgent(_ workspaceId: String) async throws {
-        try await raw("POST", "workspaces/\(workspaceId)/agent/interrupt")
+        try await raw("POST", "\(Self.agentRoute(workspaceId))/interrupt")
     }
 
     /// 409 when the question was already answered (here or elsewhere).
     func answerWorkspaceAgent(_ workspaceId: String, approvalId: String, key: String) async throws {
-        try await raw("POST", "workspaces/\(workspaceId)/agent/approval", body: ["approvalId": approvalId, "key": key])
+        try await raw("POST", "\(Self.agentRoute(workspaceId))/approval", body: ["approvalId": approvalId, "key": key])
     }
 
     func attention(_ workspaceId: String) async throws -> [AttentionItem] {
@@ -114,6 +120,7 @@ extension AppStore {
     @discardableResult
     func loadAgent(workspaceId: String) async -> Bool {
         guard !demo else { return true }
+        if workspaceId == Supervisor.id { return await loadSupervisor() }
         do {
             let r = try await api.workspaceAgent(workspaceId, limit: Self.chatPageSize, before: nil)
             recordSkipped(type: "GET /workspaces/\(workspaceId)/agent")

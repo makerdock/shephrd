@@ -406,21 +406,25 @@ struct WorkspaceAgentEmptyChat: View {
     /// The side panel's chat: less room above and a smaller title.
     var compact = false
 
-    private static let suggestions = ["What's in flight?", "What needs me?", "Start: "]
+    private var suggestions: [String] {
+        workspaceId == Supervisor.id ? ["What's in flight?", "What needs me?", "Open: "] : ["What's in flight?", "What needs me?", "Start: "]
+    }
 
     var body: some View {
-        let name = store.workspaces.first { $0.id == workspaceId }?.displayName ?? "this Workspace"
+        let isSupervisor = workspaceId == Supervisor.id
+        let name = isSupervisor ? "your Workspaces" : store.workspaces.first { $0.id == workspaceId }?.displayName ?? "this Workspace"
         VStack(spacing: 12) {
             BotIcon(size: 24, color: Theme.text)
                 .frame(width: 48, height: 48)
                 .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
             Text("Ask for anything in \(name)").font(Theme.font(compact ? 15 : 17, .semibold)).foregroundStyle(Theme.textStrong)
                 .multilineTextAlignment(.center)
-            Text("It routes each request to a session, or starts one in its own worktree.")
+            Text(isSupervisor ? "It sees every Workspace, opens or clones repos, and instructs the Workspace agents."
+                              : "It routes each request to a session, or starts one in its own worktree.")
                 .font(Theme.font(13.5)).foregroundStyle(Theme.textFaint).multilineTextAlignment(.center)
             HStack(spacing: 8) {
-                ForEach(Self.suggestions, id: \.self) { s in
-                    Button(s == "Start: " ? "Start: …" : s) { store.composerPrefill[paneId] = s }
+                ForEach(suggestions, id: \.self) { s in
+                    Button(s.hasSuffix(": ") ? s + "…" : s) { store.composerPrefill[paneId] = s }
                         .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 12, vertical: 6, radius: 999))
                 }
             }
