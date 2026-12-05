@@ -2214,3 +2214,19 @@ SSE `skills` `{type: 'skills', skills: SkillsOverview}` (`SkillsEvent`): the reg
 executable, script, shebang, allowed-tools, inline-command, large, symlink); `cloud` installs it into every cloud box. `ProjectSkill` is one skill
 in a Workspace's checkout with, per folder (`.claude/skills`, `.agents/skills`, `.devin/skills`, `.cognition/skills`, `.opencode/skills`), the harnesses that
 read it and its git state. `SkillReview.diffFrom` lists the changed files against the reviewed version.
+
+## Prod watch
+
+A server-owned scanner over a Workspace's production data sources (docs/adr/0007-prod-watch.md, docs/plans/prod-watch.md).
+Wire types in `packages/shared/src/prodwatch.ts`; Swift mirror `mac/…/Models/ProdWatch.swift`. This slice is **read-only**
+and the scanner calls no model.
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/prodwatch` | `ProdWatchResponse` `{state, settings}`. `state` = `{budget, sources, anomalies, lastTickAt}`: today's budget, every `DataSource`, and the anomalies not yet dismissed, muted or resolved (newest first); `lastTickAt` is when the 60 s scan tick last ran (null before the first, and while `settings.mode` is `off`). `settings` = `{mode, caps}`, `mode` defaulting to `detect-only`. Localhost router only (not a phone-scope route: 404 over Wi-Fi). |
+
+SSE `prodwatch` `{state}` (`ProdWatchEvent`, a `ShephrdEvent`) carries the same `state` whole after a scan changed an anomaly or a source's status.
+
+How the scan behaves (server/src/prodwatch/): one 60 s tick, one source at a time. `off` does nothing. `detect-only` records anomalies but sends no brief and spawns nothing. A source is scanned no more often than `max(cadenceMs, adapter minimum)`; failures back off exponentially (×2 per failure, capped at 1 h) and after 5 in a row the source goes to `error` status once, with a redacted reason and no card. The first 24 h after a source's first scan is baseline learning: only a new crash group or a failed deploy becomes an anomaly. A spike is ≥ 3× the rolling 7-day hourly baseline, at least 10 errors in the hour and 5 in the scan. A carded anomaly (`cooldownUntil` set) can't card again for 24 h; afterwards it reopens only as a regression (resolved, then back; or ≥ 3× the carded rate). At most `caps.cardsPerWorkspacePerDay` (3) anomalies take a card slot per Workspace per day; the rest are kept with `cooldownUntil: null`, for a digest. A signal gone for 24 h resolves its anomaly. Anomaly `evidenceRedacted` and `summary` are redacted (`redact.ts`) and length-capped before they are stored; logs are untrusted text.
+
+The one adapter so far is `shephrd-journal` (`journalctl -u shephrd`, the system unit), created for the Workspace whose checkout is the Shephrd repo, on Linux only.
