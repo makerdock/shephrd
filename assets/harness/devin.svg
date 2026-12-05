@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Devin">
+  <title>Devin</title>
+  <rect x="0.3" y="0.3" width="15.4" height="15.4" rx="4.18" fill="#2E9E8F" fill-opacity="0.16" stroke="#2E9E8F" stroke-opacity="0.38" stroke-width="0.6"/>
+  <path d="M5.5 12 L5.5 4 L8 4 L8.448 4.025 L8.89 4.1 L9.321 4.224 L9.736 4.396 L10.128 4.613 L10.494 4.873 L10.828 5.172 L11.127 5.506 L11.387 5.872 L11.604 6.264 L11.776 6.679 L11.9 7.11 L11.975 7.552 L12 8 L11.975 8.448 L11.9 8.89 L11.776 9.321 L11.604 9.736 L11.387 10.128 L11.127 10.494 L10.828 10.828 L10.494 11.127 L10.128 11.387 L9.736 11.604 L9.321 11.776 L8.89 11.9 L8.448 11.975 L8 12 L5.5 12" fill="none" stroke="#2E9E8F" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

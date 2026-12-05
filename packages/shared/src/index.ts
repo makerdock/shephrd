@@ -34,6 +34,13 @@ import type { AgentLevel, ClosedSession, ListItemFields, MessageDecision, Pendin
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 
+/**
+ * Which harness an agent runs on, for the harness mark beside its name. The known ones are `claude` (Claude Code),
+ * `codex`, `opencode`, `devin` and `eve`; any other herdr agent kind (`gemini`, `droid`, …) passes through as is, and
+ * `unknown` means nothing said. Clients draw a neutral glyph for anything they don't know, never a wrong logo.
+ */
+export type HarnessId = 'claude' | 'codex' | 'opencode' | 'devin' | 'eve' | 'unknown' | (string & {});
+
 /** One coding agent living in a herdr pane, with no Parent stamp. */
 export interface Agent {
   /** herdr pane id, e.g. `wH:pWW`. Stable for the life of the pane. */
@@ -45,6 +52,12 @@ export interface Agent {
    * detected the agent yet (a tab that is still starting), never absent or null.
    */
   kind: string;
+  /**
+   * The harness the agent runs on, for the apps' harness mark (`HarnessId`). Unlike `kind` it is known from the moment
+   * Shephrd starts the agent (the `shephrd_harness` stamp), before herdr has detected it, and for a tab Shephrd didn't
+   * start it falls back to herdr's session info and then the pane's foreground process. `unknown` when none says.
+   */
+  harness: HarnessId;
   /** Display name (the Orchestrator's name, suffixed with the topic when the tab has several agents). */
   name: string;
   /** Live terminal title with spinner glyphs stripped; usually the agent's own session title. */
@@ -74,6 +87,8 @@ export interface SpawnedAgent {
   workspaceId: string;
   /** As `Agent.kind`: `unknown` until herdr has detected the agent. */
   kind: string;
+  /** As `Agent.harness`. */
+  harness: HarnessId;
   role: 'planner' | 'task';
   status: AgentStatus;
   topic: string;
@@ -87,6 +102,8 @@ export interface Orchestrator extends ListItemFields {
   name: string;
   /** Pane of the Lead agent: the leftmost unstamped agent in the tab. Messages go here. */
   leadPaneId: string;
+  /** The Lead agent's `harness`: what the tab list, the Session header and the phone draw the harness mark from. */
+  harness: HarnessId;
   /**
    * Every unstamped agent in the tab, leftmost first by pane layout. `agents[0]` is the Lead agent;
    * the rest are Co-located agents.

@@ -319,6 +319,14 @@ struct ListItemRow: View {
         }
     }
 
+    /// The harness its mark shows: the live tab's, or the one a closed Session ran on.
+    private var harness: String {
+        switch entry {
+        case .live(let o): return o.harnessId
+        case .closed(let c): return Harness.id(nil, kind: c.agentKind)
+        }
+    }
+
     private var state: TodoState {
         switch entry {
         case .live(let o): return TodoState.of(o, plan: plan)
@@ -355,10 +363,13 @@ struct ListItemRow: View {
                     HStack(spacing: 10) {
                         TodoCheck(state: state)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(title).font(Theme.font(13.5, .medium))
-                                .foregroundStyle(state == .done ? Theme.text : Theme.textStrong).lineLimit(1)
-                                .help(closedNote ?? title)
-                                .layoutPriority(1)
+                            HStack(spacing: 6) {
+                                Text(title).font(Theme.font(13.5, .medium))
+                                    .foregroundStyle(state == .done ? Theme.text : Theme.textStrong).lineLimit(1)
+                                    .help(closedNote ?? title)
+                                HarnessMark(harness: harness, size: 13)
+                            }
+                            .layoutPriority(1)
                             if entry.archivedAt != nil {
                                 // Archived: both times on their own line, the branch under them.
                                 subtitle
@@ -575,7 +586,7 @@ struct WorkerRow: View {
     var body: some View {
         HStack(spacing: 8) {
             TodoCheck(state: TodoState.of(worker), size: 10)
-            Image(systemName: "cpu").font(.system(size: 9.5)).foregroundStyle(Theme.textFaint)
+            HarnessMark(harness: worker.harnessId, size: 12)
             Text(worker.topic?.isEmpty == false ? worker.topic! : "\(worker.kind) \(worker.role ?? "worker")")
                 .font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
             Spacer(minLength: 6)

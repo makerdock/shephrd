@@ -416,7 +416,7 @@ export class WorkspaceAgent {
     this.fleet = fleet;
     this.emit = emit;
     const saved = agentSession(workspaceId);
-    this.state = { workspaceId, sessionId: saved?.sessionId ?? null, status: 'off', approval: null, queued: 0, error: null, lastActivityAt: 0 };
+    this.state = { workspaceId, harness: orchestratorHarnessStatus().harness, sessionId: saved?.sessionId ?? null, status: 'off', approval: null, queued: 0, error: null, lastActivityAt: 0 };
   }
 
   /** The working directory its transcript lives under (Claude Code keys transcripts by cwd). */
@@ -454,7 +454,7 @@ export class WorkspaceAgent {
     const saved = agentSession(this.workspaceId);
     // Sessions don't port across drivers: a saved id resumes only on the driver that wrote it; a switch starts fresh.
     const resume = saved && saved.root === ws.root && saved.driver === this.driver ? saved.sessionId : undefined;
-    this.set({ status: 'starting', error: null });
+    this.set({ status: 'starting', error: null, harness: harness.harness });
     const playbook = effectivePlaybook(this.workspaceId);
     this.playbookSeen = fingerprintOf(playbook);
     // Agent tools policy (capabilities/policy.ts), read once per start: a change reaches the agent on its next (re)start.

@@ -44,7 +44,7 @@ for (const kind of ['codex', 'devin']) {
     await withAgent([{ agent: kind, agent_status: 'working' }], async (calls) => {
       // The old predicate times out here, triggering spawnSession's tab/worktree cleanup in production.
       await startAgent('wTest:p1', kind, kind, 50, ['launch prompt']);
-      assert.deepEqual(calls, ['agent.start', 'agent.get']);
+      assert.deepEqual(calls, ['pane.report_metadata', 'agent.start', 'agent.get']);
     });
   });
 }
@@ -66,7 +66,7 @@ test('an idle shell or a different working harness cannot satisfy startup', asyn
 test('a detected harness still starting waits until it works', async () => {
   await withAgent([{ agent: 'codex', agent_status: 'unknown' }, { agent: 'codex', agent_status: 'working' }], async (calls) => {
     await startAgent('wTest:p1', 'codex', 'codex', 650);
-    assert.deepEqual(calls, ['agent.start', 'agent.get', 'agent.get']);
+    assert.deepEqual(calls, ['pane.report_metadata', 'agent.start', 'agent.get', 'agent.get']);
   });
 });
 
@@ -76,4 +76,11 @@ test('interactive and blocked startup continue to succeed', async () => {
       await startAgent('wTest:p1', 'claude', 'claude', 50);
     });
   }
+});
+
+test('startAgent stamps the harness on the pane before it starts the agent', async () => {
+  await withAgent([{ agent: 'devin', agent_status: 'working' }], async (calls) => {
+    await startAgent('wTest:p1', 'devin', 'devin', 50, ['launch prompt']);
+    assert.equal(calls[0], 'pane.report_metadata');
+  });
 });

@@ -317,7 +317,7 @@ describe('standups: scoping', () => {
   });
 
   it('workspaceAgentFacts reports its approval and what it is running', async () => {
-    const a: WorkspaceAgentState = { workspaceId: 'wA', sessionId: 's', status: 'working', approval: null, queued: 0, error: null, lastActivityAt: T0 };
+    const a: WorkspaceAgentState = { workspaceId: 'wA', harness: 'claude', sessionId: 's', status: 'working', approval: null, queued: 0, error: null, lastActivityAt: T0 };
     const f = await workspaceAgentFacts(a, { repos: new Set(['me/app']), lastReply: async () => 'Spawned a Session for share links.' });
     assert.equal(f.id, 'agent:wA');
     assert.equal(f.stillRunning, 'working on a turn');

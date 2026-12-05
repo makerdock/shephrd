@@ -1,5 +1,6 @@
 import type { NewTabResult, TabAgentKind, Workspace } from '@shephrd/shared';
-import { closeTab, createTab, deliverWhenReady, getSnapshot, startAgent } from '../herdr/client.ts';
+import { closeTab, createTab, deliverWhenReady, getSnapshot } from '../herdr/client.ts';
+import { startWhenShellReady } from '../workspace-agent/sessions.ts';
 import { freeAgentName, tabLabelFrom, withImagePaths } from '../tabs/new-tab.ts';
 import { firstMessageArgs, launchArgs, rolePreamble, trustWorktreeFolder, unattendedArgs, writePromptFile } from './harness.ts';
 import { readHarnessSettings } from '../settings.ts';
@@ -23,7 +24,8 @@ export async function startProject(ws: Workspace, kind: TabAgentKind, prompt: st
       launch = null;
     }
     if (ws.root) trustWorktreeFolder(kind, ws.root);
-    await startAgent(tab.paneId, kind, name, 60_000, [...launchArgs(kind, ws.id, { cwd: ws.root, paneId: tab.paneId }), ...unattendedArgs(kind), ...(launch ?? [])]);
+    // A new tab's shell takes a moment to come up, and herdr refuses `agent.start` until it has (as for a Session).
+    await startWhenShellReady(tab.paneId, kind, name, [...launchArgs(kind, ws.id, { cwd: ws.root, paneId: tab.paneId }), ...unattendedArgs(kind), ...(launch ?? [])]);
     // A harness with no launch-time prompt gets it typed once the agent can take it.
     if (!launch) deliverWhenReady(tab.paneId, first);
     return { tabId: tab.tabId, paneId: tab.paneId };

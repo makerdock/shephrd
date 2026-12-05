@@ -111,9 +111,9 @@ test('startAgent keeps reading the launch after it returns on a working agent', 
   await withHerdr([true, false], async (calls) => {
     await startAgent('wSettle:p6', 'claude', 'claude', 50, ['launch prompt']);
     // What startAgent used to leave it at: herdr then span a core until the Session's first turn ended.
-    assert.deepEqual(calls, ['agent.start', 'agent.get']);
+    assert.deepEqual(calls, ['pane.report_metadata', 'agent.start', 'agent.get']);
     const deadline = Date.now() + LAUNCH_SETTLE_MS + 3_000;
-    while (calls.length < 3 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
-    assert.deepEqual(calls, ['agent.start', 'agent.get', 'agent.get'], 'one more agent.get, just past herdr’s settle delay');
+    while (calls.length < 4 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(calls, ['pane.report_metadata', 'agent.start', 'agent.get', 'agent.get'], 'one more agent.get, just past herdr’s settle delay');
   });
 });

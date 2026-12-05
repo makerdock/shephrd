@@ -108,8 +108,12 @@ struct SessionRow: View {
         HStack(spacing: 12) {
             StatusDot(orchestrator: o)
             VStack(alignment: .leading, spacing: 3) {
-                Text(o.displayName).font(.callout.weight(.medium)).lineLimit(2)
-                    .strikethrough(finished).foregroundStyle(finished ? Theme.text2 : Theme.text)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(o.displayName).font(.callout.weight(.medium)).lineLimit(2)
+                        .strikethrough(finished).foregroundStyle(finished ? Theme.text2 : Theme.text)
+                    HarnessMark(harness: o.harnessId, size: 13).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+                    if o.session?.cloud != nil { Text("☁︎").font(.caption).foregroundStyle(Theme.text2).accessibilityLabel("Cloud") }
+                }
                 HStack(spacing: 8) {
                     if let pr = o.plan?.pullRequests.last {
                         PRPill(number: pr.number, state: pr.state)
@@ -404,6 +408,7 @@ struct SessionContextBar: View {
         let current = o.plan?.waves.flatMap(\.todos).first { $0.status == .blocked } ?? o.plan?.waves.flatMap(\.todos).first { $0.status == .running }
         HStack(spacing: 10) {
             StatusDot(orchestrator: o)
+            HarnessMark(harness: o.harnessId, size: 14)
             VStack(alignment: .leading, spacing: 2) {
                 Text(current?.title ?? (o.phase?.rawValue ?? o.status.rawValue).replacingOccurrences(of: "-", with: " ").capitalized)
                     .font(.footnote.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1)

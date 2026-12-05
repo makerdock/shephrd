@@ -4,6 +4,7 @@
 
 import type { AgentStatus, ChatMessage } from './index.ts';
 import type { Artifact } from './artifacts.ts';
+import type { OrchestratorHarness } from './orchestrator-harness.ts';
 import type { SlackSummary } from './slack.ts';
 import type { OrphanProcess, SystemLoad } from './system.ts';
 
@@ -239,6 +240,11 @@ export interface AgentApproval {
 /** The Workspace agent of one Workspace: a headless Claude Code session the Shephrd server runs. */
 export interface WorkspaceAgentState {
   workspaceId: string;
+  /**
+   * The harness it runs on (`OrchestratorHarness`: claude, codex, devin, eve): the one it was started on while it runs,
+   * else the one it will start on. Drawn as the harness mark beside "Workspace agent".
+   */
+  harness: OrchestratorHarness;
   /** Claude Code session id once it has started; its transcript is read like any Claude agent's. */
   sessionId: string | null;
   status: 'off' | 'starting' | 'idle' | 'working' | 'waiting' | 'error';
