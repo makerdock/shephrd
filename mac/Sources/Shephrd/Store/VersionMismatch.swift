@@ -86,11 +86,13 @@ enum UpdateCommand {
     static func text(host: String?, os: String?) -> String {
         guard let host else { return mac }
         let onMac = os == "darwin"
-        // Over root, as deploy/vps/install.sh sets a box up: the unit and its checkout are the `shephrd` user's.
+        // Over root, as deploy/vps/install.sh sets a box up: the unit and its checkout are root's, or, on a box installed
+        // before that, the `shephrd` user's while its unit is still enabled.
         let linux = "export XDG_RUNTIME_DIR=/run/user/$(id -u) && cd $(systemctl --user show shephrd -p WorkingDirectory --value)/.. && \(pull) && systemctl --user restart shephrd"
         guard isHost(host) else { return onMac ? mac : linux }
         if onMac { return "ssh \(host) 'zsh -lc '\\''\(mac)'\\'''" }
-        return "ssh root@\(host) 'runuser -l shephrd -c \"\(linux.replacingOccurrences(of: "$", with: "\\$"))\"'"
+        let owner = "u=root; [ -e ~shephrd/.config/systemd/user/default.target.wants/shephrd.service ] && u=shephrd; "
+        return "ssh root@\(host) '\(owner)runuser -l $u -c \"\(linux.replacingOccurrences(of: "$", with: "\\$"))\"'"
     }
 
     /// A name or an address, so it can't become another argument or more shell.

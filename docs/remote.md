@@ -17,12 +17,13 @@ These are the decisions from the plan (issue #31):
 | D2 | Transport | Tailscale only. The box's LAN listener (`server/src/lan/`) binds the `tailscale0` address (`SHEPHRD_REMOTE_HOST`), and ufw opens :4849 on `tailscale0` only. There is no public port. |
 | D3 | Full control for the Mac | A `full`-scope device token reaches every `/api` route, minus a denylist. Only two things can create a full-scope code: a shell on the box (`shephrd pair --scope full`, through loopback), or a full-scope device that is already paired. The token lasts 14 days. |
 | D4 | Template | `deploy/vps/install.sh`: idempotent, and re-running it upgrades. `deploy/vps/cloud-init.yaml` wraps it thinly. No Docker. |
-| D5 | Claude auth on the box | `claude setup-token` on your Mac. The script writes it as `CLAUDE_CODE_OAUTH_TOKEN` in `~shephrd/.config/shephrd/env` (0600), and both units read that file. An API key also works (`ANTHROPIC_API_KEY`). |
+| D5 | Claude auth on the box | `claude setup-token` on your Mac. The script writes it as `CLAUDE_CODE_OAUTH_TOKEN` in `/root/.config/shephrd/env` (0600), and both units read that file. An API key also works (`ANTHROPIC_API_KEY`). |
 | D6 | Several servers in the apps | One server is active at a time, chosen with a switcher on each app. There is no combined overview yet. |
-| D7 | Getting repos onto the box | `REPOS="owner/a owner/b"` at install time (`gh repo clone` into `~shephrd/code/`). You can also clone by hand and then use Add Workspace with a path on the box. |
+| D7 | Getting repos onto the box | `REPOS="owner/a owner/b"` at install time (`gh repo clone` into `/root/code/`). You can also clone by hand and then use Add Workspace with a path on the box. |
+| D8 | Who runs it | root: herdr, the server and every agent, so agents reach everything on the box (Claude Workers as root run with `--permission-mode auto`, since Claude Code refuses bypass as root: `server/src/hierarchy/harness.ts`). A full token is therefore a root shell. Boxes installed with the old `shephrd` user move over on the next install run. |
 
 ```
- Mac app ──┐                                   ┌─ the box (Ubuntu 24.04, user `shephrd`, linger on) ─────────────┐
+ Mac app ──┐                                   ┌─ the box (Ubuntu 24.04, as root, linger on) ─────────────────────┐
            │  https://<tailscale ip>:4849      │  shephrd.service (user unit)                                    │
            ├── pinned self-signed TLS ────────▶│    loopback :4848  ← plugins, `shephrd pair`, guard.ts unchanged │
  iPhone ───┘  Authorization: Bearer <token>    │    listener :4849  ← Host/Origin check → token → scope → /api   │
@@ -42,11 +43,11 @@ These are the decisions from the plan (issue #31):
    The run installs Node 24, herdr, Claude Code with the plugins, the NoMac CLI (cloud Macs for Xcode and the iOS
    Simulator), and the repo with `npm ci`. It also sets up the `herdr.service` and `shephrd.service` user units, ufw and
    Tailscale, runs a smoke check, and on the first full install prints the Mac's pairing link. NoMac signs in with a
-   browser approval, so you do that once yourself: `sudo -iu shephrd nomac login`.
+   browser approval, so you do that once yourself: `nomac login`.
 2. **Upgrade.** Run the script again. It pulls, runs `npm ci` only when the lockfile changed, and restarts
    `shephrd.service` only when the code changed. It never restarts `herdr.service`, because that ends every pane. A
    run with nothing to do ends with "Nothing to change". `--secrets` rotates any secret.
-3. **Pair your Mac.** On the box, run `sudo -iu shephrd shephrd pair --scope full`. It prints a terminal QR code and a
+3. **Pair your Mac.** On the box, run `shephrd pair --scope full`. It prints a terminal QR code and a
    `shephrd://pair?url=https://<ip>:4849&code=…&fp=<sha-256>&name=<server>` link. Open the link on the Mac, or paste it
    into the sidebar switcher → **Pair a Server…**. The code is single use and valid for 5 minutes.
 4. **Pair a phone.** In the Mac app, with the box selected, open Settings → Phone → **Pair a phone…**. That shows the
@@ -101,7 +102,7 @@ defences, in the order an attacker meets them:
 | Scopes | A `phone` token reaches only the allowlist in docs/API.md. Anything else gets 404. A `full` token reaches every `/api` route except writes to `/api/lan` itself (403), so a remote client can't switch off its own listener. |
 | Short TTL | Full tokens expire after 14 days, phone tokens after 30 (`SHEPHRD_LAN_TOKEN_DAYS` can shorten both). Tokens are stored as SHA-256 only. |
 | Revoke | Any full client can revoke any device: Mac → Settings → Phone, or `POST /api/lan/devices/:id/revoke`. Revoking is final, and it ends that device's open event stream at once. |
-| Audit log | Every full-scope write (anything but GET/HEAD), refused ones included, is appended to `~shephrd/.shephrd/remote-audit.jsonl` (0600) before it runs. Each line has the time, device id and name, method and path, never the body, query or token. If the line can't be written, the request gets 503. |
+| Audit log | Every full-scope write (anything but GET/HEAD), refused ones included, is appended to `/root/.shephrd/remote-audit.jsonl` (0600) before it runs. Each line has the time, device id and name, method and path, never the body, query or token. If the line can't be written, the request gets 503. |
 | Loopback untouched | `server/src/http/guard.ts` and the `127.0.0.1:4848` listener are unchanged. The plugins and `shephrd pair` use loopback, and a test pins `guard.ts` by hash. |
 
 **What a stolen Mac Keychain entry plus tailnet access allows:** everything a full token allows, until it expires

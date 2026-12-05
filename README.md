@@ -82,19 +82,21 @@ listener on :4849. To keep it, edit `ProgramArguments`/`WorkingDirectory` by han
 agents running with the Mac lid closed. It is idempotent: re-run it to upgrade, and a run with nothing to do changes
 nothing. It installs:
 
-- a `shephrd` user (password login locked) with `loginctl enable-linger`, so its user units run without a login;
+- everything as **root**, so agents reach everything on the box: `loginctl enable-linger root`, so root's user units
+  run without a login. A box installed earlier with a `shephrd` user is moved over on the next run (its server stopped
+  and disabled, its `~/.shephrd` and token copied to root's when root has none; its herdr keeps running until you stop it);
 - git, curl, build-essential, openssl, `gh`, `unattended-upgrades` (on), ufw, and Node 24 from NodeSource;
 - herdr from `https://herdr.dev/install.sh`, running headless as the `herdr.service` user unit (`herdr server`);
 - Claude Code (native installer), the `shephrd` Claude Code plugin, `herdr plugin link plugins/herdr`, and acpx
   (the npm CLI the orchestrator's acpx harness drives — docs/plans/orchestrator-harness.md); plus the Codex CLI and
   the `plugins/codex` wiring (shephrd MCP, skills, AGENTS.md), so spawned codex Sessions have their supervisor tools
   (sign-in is yours: `codex login` or copy `~/.codex/auth.json` over);
-- this repo at `~shephrd/shephrd` (`npm ci` only when `package-lock.json` changed), run by `shephrd.service` through
+- this repo at `/root/shephrd` (`npm ci` only when `package-lock.json` changed), run by `shephrd.service` through
   `scripts/install-systemd.sh` (the Linux twin of `install-launchd.sh`) with `SHEPHRD_LAN=1` and the phone/Mac listener
   bound to the box's Tailscale address (`SHEPHRD_REMOTE_HOST`, `SHEPHRD_REMOTE=1`, `SHEPHRD_REMOTE_HOSTNAMES`);
 - Tailscale, and ufw: deny incoming, allow :4849 and :22 on `tailscale0` only. Until Tailscale is up, 22 stays open
   and the script says so (`SHEPHRD_KEEP_PUBLIC_SSH=1` keeps it open after);
-- the repos in `REPOS="owner/a owner/b"`, cloned with `gh repo clone` into `~shephrd/code/`.
+- the repos in `REPOS="owner/a owner/b"`, cloned with `gh repo clone` into `/root/code/`.
 
 It ends with `npm run verify` and, on the first full install, `shephrd pair --scope full`: the QR code and link that pair
 your Mac with this server.
@@ -108,7 +110,7 @@ ssh -t root@<box> 'REPOS="owner/a owner/b" bash /usr/local/sbin/shephrd-install'
 # later, on the box:
 sudo bash /usr/local/sbin/shephrd-install             # upgrade (git pull + npm ci + restart, when there's anything new)
 sudo bash /usr/local/sbin/shephrd-install --secrets   # rotate the Claude token, GitHub PAT or Tailscale key
-sudo -iu shephrd shephrd pair --scope full            # a new pairing code for another Mac (or --scope phone)
+shephrd pair --scope full                             # a new pairing code for another Mac (or --scope phone)
 ```
 
 **Secrets** never go in argv or in cloud-init user-data. On a terminal the script asks for them without echo; otherwise
@@ -116,7 +118,7 @@ it reads `KEY=VALUE` lines from stdin (`sudo bash install.sh < secrets.env`):
 
 | Key | What it's for |
 |---|---|
-| `CLAUDE_CODE_OAUTH_TOKEN` | from `claude setup-token` on your Mac (or `ANTHROPIC_API_KEY` instead). Written to `~shephrd/.config/shephrd/env` (0600), the `EnvironmentFile` of both `shephrd.service` (the Workspace agent) and `herdr.service` (its panes). |
+| `CLAUDE_CODE_OAUTH_TOKEN` | from `claude setup-token` on your Mac (or `ANTHROPIC_API_KEY` instead). Written to `/root/.config/shephrd/env` (0600), the `EnvironmentFile` of both `shephrd.service` (the Workspace agent) and `herdr.service` (its panes). |
 | `GH_TOKEN` | a fine-grained PAT: `gh auth login --with-token` + `gh auth setup-git`. Clones the private repo and `REPOS`. |
 | `TS_AUTHKEY` | a one-off, preauthorized Tailscale auth key, passed to `tailscale up --auth-key=file:/dev/stdin` (`TAILSCALE_SSH=1` adds `--ssh`). |
 
