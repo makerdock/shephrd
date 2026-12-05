@@ -1362,7 +1362,7 @@ Every machine this server knows about, in one list (`server/src/machines/`, type
     `orphan` is true when no live Session tab or cloud Worker pane uses it (the reaper deletes it once it pauses).
   - `nomac`: `{running, creditUsd?, capUsd?, spentTodayUsd?, elsewhere?}` from `nomac status --json` and the credit line
     of `nomac whoami` (nothing else it prints is read). `capUsd` is NoMac's daily cap (`SHEPHRD_NOMAC_DAILY_USD`, or
-    `PUT /machines/nomac/cap`; default $3) and `spentTodayUsd` the credit used since the UTC day's first reading
+    `PUT /machines/nomac/cap`; default $2) and `spentTodayUsd` the credit used since the UTC day's first reading
     (estimated). `elsewhere`: the running Mac was started from another folder, so no `stop` is offered. Absent when the `nomac` CLI isn't installed; `needs-repair` when it isn't signed in.
 - A box's `cost` is `{spentUsd, perHourUsd?, estimated: true}`: a running box's hours since 00:00 UTC (or its creation)
   × `SHEPHRD_CLOUD_BOX_HOURLY_USD` (default $0.05, not a published rate); a paused or stopped box is 0; a box whose

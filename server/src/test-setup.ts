@@ -12,5 +12,6 @@ import os from 'node:os';
 import path from 'node:path';
 
 for (const k of Object.keys(process.env)) if (k.startsWith('SHEPHRD_') && k !== 'SHEPHRD_DATA_DIR') delete process.env[k];
+delete process.env.NOMAC_API_KEY; // the box's NoMac key: a test never reads the real account's credit
 process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-test-home-'));
 process.env.USERPROFILE = process.env.HOME;
