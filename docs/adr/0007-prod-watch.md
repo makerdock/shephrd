@@ -15,7 +15,9 @@ Shephrd's own prod journal, …) and the user only sees them when they go lookin
   Routines' `[report]`, not the Supervisor's instruction path); it spawns the research Session (outcome `answer`), then a
   fix Session (outcome `pr`) or opens an issue. Research and fix run as cloud Sessions on Instabox.
 - **The Supervisor only reads.** It gets read tools (`list_data_sources`, `list_anomalies`), a line in its context and a
-  digest when anomalies pile up. It starts nothing and counts nothing against its own caps.
+  digest when anomalies pile up (≥ 3 open, or one unanswered > 24 h, or an unconnected source due its 14-day nudge;
+  at most one digest turn a day). It starts and scans nothing; the digest turn is one of its 60 daily turns and never
+  runs while its kill switch is Off.
 - **Its own switch**, independent of the Supervisor's kill switch: **Off** (nothing scans), **Detect-only** (finds
   sources and offers to connect; no anomaly cards, no Sessions) and **On**. The default is Detect-only.
 - **Nothing ever auto-merges, auto-deploys or auto-reverts.** Merging is the user's click.
