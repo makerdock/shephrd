@@ -20,6 +20,7 @@ const BURST = fs.readFileSync(path.join(here, 'adapters', 'fixtures', 'journal-b
 const T0 = Date.parse('2026-12-05T10:00:00Z');
 const MIN = 60_000;
 let seq = 0;
+let idSeq = 0;
 
 function mode(m: 'off' | 'detect-only' | 'on') {
   setSettings({ mode: m, caps: PRODWATCH_DEFAULT_SETTINGS.caps });
@@ -66,7 +67,7 @@ const sig = (signature: string, over: Partial<Signal> = {}): Signal => ({ kind: 
 
 function scannerFor(adapter: SourceAdapter, clock: { now: number }, extra: Partial<ConstructorParameters<typeof ProdWatchScanner>[0]> = {}) {
   const events: ServerEvent[] = [];
-  const scanner = new ProdWatchScanner({ adapters: () => new Map([[adapter.kind, adapter]]), now: () => clock.now, emit: (e) => events.push(e), ...extra });
+  const scanner = new ProdWatchScanner({ adapters: () => new Map([[adapter.kind, adapter]]), now: () => clock.now, newId: () => `an-${process.pid}-${String(++idSeq).padStart(4, '0')}`, emit: (e) => events.push(e), ...extra });
   return { scanner, events };
 }
 

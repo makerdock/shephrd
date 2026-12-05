@@ -52,6 +52,8 @@ const SUMMARY_CHARS = 200;
 export interface ScannerDeps {
   adapters: () => Promise<AdapterRegistry> | AdapterRegistry;
   now?: () => number;
+  /** Anomaly id source; tests inject a counter so ids (and anything ordered by them) are deterministic. */
+  newId?: () => string;
   /** Publishes the `prodwatch` SSE event. */
   emit?: (ev: ServerEvent) => void;
   /** Mode `on` only: a new (or reopened) anomaly took a card slot. */
@@ -215,7 +217,7 @@ export class ProdWatchScanner {
 
   private create(source: DataSource, b: SourceBaseline, fp: string, sig: Signal, now: number, live: boolean, cardCap: number) {
     const a: Anomaly = {
-      id: `an-${randomUUID().slice(0, 8)}`,
+      id: this.deps.newId ? this.deps.newId() : `an-${randomUUID().slice(0, 8)}`,
       workspaceId: source.workspaceId,
       sourceId: source.id,
       fingerprint: fp,
