@@ -402,7 +402,7 @@ emits `meetings`; the app shows it as "Now" and offers to join (voice mode).
 | POST | `/alignments/:id/answer` `{questionId, answer}` | Records the answer and sends it to the agent. |
 | POST | `/alignments/:id/pause` / `/resume` / `/end` | Mic muted, resumed, "End and save" (the agent writes the answers where `outcome` says). |
 
-## Supervisor tools (used by the shephrd MCP server, `plugins/claude-code`)
+## Agent tools (used by the shephrd MCP server, `plugins/claude-code`)
 
 Under `/mcp`. The caller names itself with header `X-Shephrd-Pane: <its herdr pane id>` (from `$HERDR_PANE_ID`);
 the server derives its level and scope from the herdr snapshot. A Workspace agent can reach every Orchestrator and
@@ -1705,7 +1705,7 @@ SSE `capabilities` `{type: 'capabilities', agent: AgentCapabilities}` (`Capabili
 or skills changed. It replaces that agent's capabilities whole.
 
 **Agents can't change their own policy.** `PUT /api/workspaces/:id/capabilities` and the skills-link writes are **not**
-reachable through `/api/mcp` (the supervisor tools), so an agent can't grant itself an MCP server or a skill. On the LAN
+reachable through `/api/mcp` (the agent tools), so an agent can't grant itself an MCP server or a skill. On the LAN
 listener the policy PUT and the skills-link writes need a `full`-scope token (see "Device scopes"); a `phone` token never
 reaches them.
 

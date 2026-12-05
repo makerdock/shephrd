@@ -1,7 +1,7 @@
 # STRUCTURE: plugins
 
 How agents and herdr talk to Shephrd. Each one is optional, and the app works on herdr alone; the plugins add the
-supervisor tools, exact OpenCode transcripts and instant status updates.
+agent tools, exact OpenCode transcripts and instant status updates.
 
 ```
 plugins/
@@ -206,7 +206,7 @@ their questions and permission prompts stay in the terminal (the screen-parsed b
 
 - Plugins import nothing from `server/`. They speak only the HTTP API in `docs/API.md`.
 - Plain `.mjs` with no dependencies, so any Node ≥ 18 the harness has can run them.
-- A new supervisor tool means a route in `server/src/http/mcp-routes.ts` + a tool in `shephrd-mcp.mjs` + a row above.
+- A new agent tool means a route in `server/src/http/mcp-routes.ts` + a tool in `shephrd-mcp.mjs` + a row above.
 - The two skills are the agents' contract. When a tool or message prefix (`[shephrd] …`, `[from the Workspace agent]`) changes,
   change the skill in the same commit.
 - Both skills carry the same "HTML artifacts (the in-app browser)" section (when to publish, self-contained only, ids
