@@ -52,7 +52,8 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * Workspace's card built from its own facts).
  * view the QA media on cards and in chat (`/api/media`, read-only: image and video files under the data dir or a
  * `/tmp/claude-*` scratch dir, and images under the Session worktree and screenshot roots), and decide on a delivered plan/ops/answer card (`/attention/outcome`: what a reply in chat would do, but exact).
- * Register this device's APNs token and mute its pushes (`/lan/push`: answered here, about the calling device only).
+ * Register this device's APNs token and mute its pushes (`/lan/push`: answered here, about the calling device only), and
+ * revoke its own token (`DELETE /lan/me`: the same, no id in the request, so a device can only ever revoke itself).
  * Ideas: list, read and start them, attach images, view their images and Markdown, and talk to an idea's planning agent;
  * read and answer the idea checklist's cards, and start its next item.
  * Read and message a Session's own Lead agent (its chat, opened from the todo list), and read a closed one's transcript.
@@ -187,6 +188,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('POST', '/api/calls/:id/end'),
   // The calling device's push notifications: its APNs token and mute switch. Handled in this app, never by the API router.
   route('POST', '/api/lan/push'),
+  // The calling device revokes its own token ("Revoke and forget" on the phone). Handled in this app, never by the API router.
+  route('DELETE', '/api/lan/me'),
   // Ideas (ideas/routes.ts): list and read them, start one from a description (a new folder in the ideas folder, made a
   // git repo, and its planning agent tab; never a Workspace), attach an image to it (the same checks as `/uploads`), read
   // an idea's images and Markdown (inside its folder only: no `..`, dotfiles or symlinks out), start or restart its
@@ -385,6 +388,16 @@ export function createLanApp(opts: {
     res.json(body);
   });
 
+  // A device revokes only itself: the id comes from its bearer token, never from the request. Registered before the
+  // management router, so it works for either scope (full-scope calls are audited above). The token is dead on return.
+  app.delete('/api/lan/me', (_req, res) => {
+    const d = res.locals.device as LanDevice;
+    devices.revoke(d.id);
+    res.status(204).end();
+    // Closing the caller's own streams after the answer is sent: ending now would cut the 204 off.
+    res.once('finish', () => queueMicrotask(() => endDeviceStreams(d.id)));
+  });
+
   const pushOf = (id: string): LanPush => ({ ...devices.push(id), configured: opts.pushConfigured?.() ?? false });
 
   // Only the calling device's own row changes. An APNs token is hex (32 bytes today; Apple says it may grow).
@@ -419,11 +432,10 @@ export function createLanApp(opts: {
 
   app.use('/api', opts.api);
 
-  return {
-    app,
-    endDevice(id: string) {
-      for (const res of open.get(id) ?? []) res.end();
-      open.delete(id);
-    },
-  };
+  function endDeviceStreams(id: string) {
+    for (const res of open.get(id) ?? []) res.end();
+    open.delete(id);
+  }
+
+  return { app, endDevice: endDeviceStreams };
 }
