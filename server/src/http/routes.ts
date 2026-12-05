@@ -20,6 +20,8 @@ import { instaboxRouter } from '../cloud/routes.ts';
 import { setupRouter } from '../setup/routes.ts';
 import { updateRouter } from '../update/routes.ts';
 import { capabilitiesRouter, forwardCapabilities } from '../capabilities/routes.ts';
+import { skillsRouter, type SkillsRouterOptions } from '../skills/routes.ts';
+import { workspaceSkillsRouter } from '../skills/workspace-routes.ts';
 import { slackSummaryRouter } from '../slack/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
 import { RootError, openWorkspaceRequest } from '../workspaces/open.ts';
@@ -63,7 +65,7 @@ function fail(res: Response, err: unknown) {
   res.status(status).json({ error: (err as Error).message, code: (err as HerdrError).code });
 }
 
-export function apiRouter(fleet: Fleet) {
+export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'service' | 'updates'> = {}) {
   const r = express.Router();
   /** You sent a Project or Session something: it's its turn now (workspace-agent/phase.ts). */
   const actedOn = (paneId: string) => {
@@ -449,8 +451,12 @@ export function apiRouter(fleet: Fleet) {
   // Agent tools: the MCP/skill inventory, each Workspace's policy, what each agent has, the skills link (capabilities/).
   // Mounted here at `/api`, never under `/mcp`: an agent's supervisor tools must not reach the policy write.
   r.use(capabilitiesRouter(fleet));
+  // Skills (skills/): a Workspace's project skills and the registry skills it sees. `/api` only, never `/mcp`.
+  r.use(workspaceSkillsRouter(fleet));
   // An agent's capabilities changed (status.ts): out over SSE as a `capabilities` event, like every ServerEvent.
   forwardCapabilities(emit);
+  // Skills: the registry (import → review → enable), the content store, the harness folders (skills/). Never under `/mcp`.
+  r.use(skillsRouter(fleet, { emit, ...skills }));
   r.use(slackSummaryRouter(fleet));
   // The load guard (system/): `GET /system/load`, Pause all / Resume all, the app's thermal relay, the `system` cards.
   // Before the Workspace agent router: it takes `POST /attention/dismiss` for `system:` ids and passes the rest on.

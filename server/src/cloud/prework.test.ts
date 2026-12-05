@@ -99,11 +99,14 @@ test('prework installs exactly the pinned skill allowlist, and no denied skill',
   for (const denied of ['composio', 'swift-lsp', 'simfleet', 'asc-', 'gui-automation']) assert.ok(!s.includes(denied), `${denied} appears in prework`);
   for (const name of ['composio', 'composio-cli', 'swift-lsp', 'simfleet', 'asc-cli-usage', 'asc-release-flow', 'gui-automation']) {
     assert.ok(isDeniedSkill(name), name);
-    assert.throws(() => skillsInstallScript([{ name, repo: 'a/b', ref: 'f'.repeat(40), path: name }]), PreworkInputError, name);
+    // Refused with a warning, never an exception: one bad skill must not block a Session (prework-skills.test.ts runs it).
+    const refused = skillsInstallScript([{ name, repo: 'a/b', ref: 'f'.repeat(40), path: name }]);
+    assert.ok(!refused.includes(`install_skill '${name}'`), name);
+    assert.match(refused, new RegExp(`warning: skill ${name} not installed`), name);
   }
-  assert.throws(() => skillsInstallScript([{ name: 'x', repo: 'a/b', ref: 'main', path: 'x' }]), /full commit SHA/);
-  assert.throws(() => skillsInstallScript([{ name: 'x', repo: 'a/b', ref: 'f'.repeat(40), path: '../x' }]), PreworkInputError);
-  assert.throws(() => skillsInstallScript([{ name: 'x', repo: "a/b'", ref: 'f'.repeat(40), path: 'x' }]), PreworkInputError);
+  assert.match(skillsInstallScript([{ name: 'x', repo: 'a/b', ref: 'main', path: 'x' }]), /not installed: ref is not a full commit SHA/);
+  assert.match(skillsInstallScript([{ name: 'x', repo: 'a/b', ref: 'f'.repeat(40), path: '../x' }]), /not installed: bad path/);
+  assert.match(skillsInstallScript([{ name: 'x', repo: "a/b'", ref: 'f'.repeat(40), path: 'x' }]), /not installed: bad repo/);
 });
 
 /**

@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Entry point. Connects to the live server by default; `--demo` or `SHEPHRD_DEMO=1` loads fixture data instead.
 /// `--self-check` runs the coverage check headless, prints JSON and exits (see `SelfCheckRunner`).
+/// `--render-skills <dir>` renders Settings → Skills (Installed, Browse, Harness folders) and the Review sheets off screen (fixtures).
 /// `--render-orbs <dir>` renders the orb panel off screen to PNGs (three frames ~0.4 s apart) and exits: no window.
 /// `--render-workspace <workspaceId> <dir> [--demo]` renders the Workspace agent tab and its Needs-you cards off screen.
 /// `--render-chat <paneId> <dir>` loads that pane's live content and renders its chat off screen to PNGs, then exits.
@@ -127,6 +128,8 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-mismatch"), i + 1 < args.count { VersionMismatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-skills"), i + 1 < args.count { SkillsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-workspace-skills"), i + 1 < args.count { WorkspaceSkillsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace-github"), i + 1 < args.count { AddWorkspaceGitHubSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-clone-workspace"), i + 3 < args.count {
@@ -325,6 +328,7 @@ struct SettingsView: View {
                 Tab("Instabox", systemImage: "shippingbox", value: SettingsTab.instabox) { InstaboxSettingsView() }
                 Tab("Keys", systemImage: "key", value: SettingsTab.keys) { KeysSettingsView() }
                 Tab("Agent tools", systemImage: "puzzlepiece.extension", value: SettingsTab.agentTools) { AgentToolsSettingsView() }
+                Tab("Skills", systemImage: "sparkles", value: SettingsTab.skills) { SkillsSettingsView() }
                 Tab("Orchestrator", systemImage: "cpu", value: SettingsTab.orchestrator) { OrchestratorSettingsView() }
             }
         } else {
@@ -365,6 +369,10 @@ struct SettingsView: View {
             AgentToolsSettingsView()
                 .tabItem { Label("Agent tools", systemImage: "puzzlepiece.extension") }
                 .tag(SettingsTab.agentTools)
+
+            SkillsSettingsView()
+                .tabItem { Label("Skills", systemImage: "sparkles") }
+                .tag(SettingsTab.skills)
 
             OrchestratorSettingsView()
                 .tabItem { Label("Orchestrator", systemImage: "cpu") }

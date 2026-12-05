@@ -1978,6 +1978,7 @@ and reports `tls: false`.
 | GET | `/api/composio/toolkits` | Composio's catalog, searched (`ComposioToolkitPage`). Read-only. |
 | POST | `/api/composio/connect` | A sign-in link for one app (`{redirectUrl}`), which the phone opens in Safari. It changes nothing until the user signs in on Composio's page. Disconnecting, the key and the switches stay on the Mac. |
 | GET | `/api/capabilities`, `/api/workspaces/:id/capabilities`, `/api/agents/:paneId/capabilities`, `/api/capabilities/skills-link` | Agent tools, read-only (see "Agent tools"): names only. Changing a policy and linking or unlinking skills need a `full`-scope token or the Mac. |
+| GET | `/api/skills`, `/api/workspaces/:id/skills` | Skills, read-only (see "Skills"): the registry overview and a Workspace's project skills. Every skills write is 404 for a phone token. |
 | POST | `/api/calls` `CallStartRequest` | Starts a voice call with a Workspace's agent ("Voice calls" above). |
 | GET | `/api/calls/:id` | The call (`CallSession`, never its client secret). |
 | POST | `/api/calls/:id/tool` `CallToolRequest` | Runs one of the call's tools for the model, as above. |
@@ -2087,3 +2088,64 @@ SpawnedAgent += { runner: 'local' | 'cloud'; box?: string; note?: string } // fr
 The apps show "☁︎ Instabox · Workers ☁︎ ×2 · NoMac" (header) or "☁︎ ×2 · local ×1 · NoMac" (tab); the tooltip and VoiceOver label list the box ids, the cloud Mac's id and the local fallback reason. `nomac.active` is read from `nomac status` in the Workspace folder (cached 30 s, refreshed in the background); `inBoxes` is whether boxes get NoMac.
 
 **NoMac.** A local Worker or Session uses the CLI and key on this machine (`~/.nomac/credentials.json` from Settings / `nomac login`, or `NOMAC_API_KEY`; `docs/nomac.md`). **Every box gets it automatically**, Session or Worker: at box start the server saves the key as the Instabox Secret `NOMAC_API_KEY` (`SHEPHRD_CLOUD_NOMAC_SECRET` renames it; allowed only on `nomac.app`; piped to `instabox secrets set` on stdin, re-saved only when the key changes, only a fingerprint remembered), attaches it to the box by name like `GH_TOKEN` (the box sees a placeholder that Instabox's egress proxy swaps on requests to that host, so `nomac` works with no login and the key is in no script, env, repo or log), and prework installs `@nomac/cli`. No key on this server → no Secret, and Swift/Xcode Workers stay local, where they use NoMac per `docs/nomac.md`.
+
+**Skills in boxes.** At start every box (Session or Worker) gets the built-ins plus each registry skill that is enabled, `cloud: true`, reviewed at its current hash and not in `DENIED_SKILLS` (`skills/cloud-spec.ts`; quarantined or unreviewed skills never sync). Installed into `~/.claude/skills/<name>` and `~/.agents/skills/<name>` with a `.shephrd-pin` marker. Boxes start with a fresh home, so this happens at every start. NoMac installs nothing: it is an exec target and `nomac sync` carries the committed worktree.
+
+## Skills
+
+Skills imported from skills.sh or GitHub into Shephrd's registry (`<dataDir>/skills/`), each Workspace's own project skills, and
+how both reach every harness and cloud box. Types: `packages/shared/src/skills.ts` (Swift: `Models/Skills.swift`). Skill content and
+skills.sh responses are untrusted: shapes are validated, sizes capped, nothing is executed, no file content is logged.
+
+**Who may call what (D3).** Import, enable, update and copy work **only from the Mac on localhost**. A remote `full`-scope device
+may only **disable** and **remove**. A `phone` token gets the two read-only GETs for a Workspace's skills. None of these is mounted
+under `/api/mcp`: an agent can never import or enable a skill. Every skill needs a review of its current hash before it is enabled
+(D7, no bypass for audited ones); `DENIED_SKILLS` always wins over `cloud`.
+
+Routes marked "ticket Tn" are not built yet. The T2 routes answer `400` for bad input (repo, path, ref, a symlink, over 200 files or 2 MB, no
+`SKILL.md`, a name that is not lowercase letters, digits and dashes), `404` for an unknown id, `409` when `reviewedHash` is not the current
+hash (re-review), and `403` for a device that may not do it (or a write without `X-Shephrd`). A built-in skill (the `CLOUD_SKILLS` pins) is
+listed with `source.kind: 'builtin'` and cannot be disabled, updated or removed. `import` also accepts a skills.sh id as `repo` (`owner/repo/skillId`).
+`skillId` is looked up as `<skillId>/SKILL.md` or `<dir>/<skillId>/SKILL.md` in the pinned commit.
+
+**Where an enabled skill goes.** A symlink `~/.claude/skills/<name>` and `~/.agents/skills/<name>` to its immutable store folder
+(`<dataDir>/skills/store/<hash>/`); OpenCode reads both, Codex and Devin read `~/.agents/skills` (spike S1). `SHEPHRD_SKILLS_COPY=1` makes real
+copies instead. Shephrd never overwrites or removes a name it did not make: the skill's `collision` says which path was skipped. Every
+sync re-hashes the store folder against `reviewedHash`; a mismatch disables the skill (`collision` says so) and writes a `tamper-disabled`
+audit line. Every change appends `{at, by, id, action, hash}` to `<dataDir>/skills-audit.jsonl` (0600; never file contents).
+
+| Method | Path | Body | Returns · scope |
+|---|---|---|---|
+| GET | `/api/skills` | | `SkillsOverview` · localhost |
+| GET | `/api/skills/catalog?q&limit` | | `CatalogResult`: skills.sh search behind an adapter; `stale` when served from cache · localhost (ticket T4, built) |
+| GET | `/api/skills/catalog/:owner/:repo/:skillId` | | `CatalogDetail`: stars, first seen, the three audits · localhost (ticket T4, built) |
+| POST | `/api/skills/import` | `SkillImportRequest` | `InstalledSkill` in `pending-review`: fetched into the content store, pinned to a commit SHA · localhost only. With `source: {workspaceId, name}` (T6) the Workspace's project skill is copied into the store as `source.kind: 'workspace'` (`ref` = the checkout's HEAD when the folder is tracked, `''` when not; a symlink anywhere in it → 400; same limits as a fetch) and still needs a review of its hash before it is enabled |
+| GET | `/api/skills/:id/review?toRef` | | `SkillReview`: files, flags and `skillMd` (SKILL.md text, cut at 32 KB, shown as plain text) of the stored version; with `toRef` (a branch, tag or SHA) it fetches that commit into the store and adds `diffFrom` · localhost |
+| POST | `/api/skills/:id/enable` | `SkillEnableRequest` | `InstalledSkill`: 409 unless `reviewedHash` equals the current `hash` · localhost only |
+| POST | `/api/skills/:id/disable` | | `InstalledSkill` · localhost, or a `full`-scope device |
+| POST | `/api/skills/:id/update` | `SkillUpdateRequest` | `InstalledSkill`: moves to `toRef` only if `reviewedHash` matches · localhost only |
+| POST | `/api/skills/:id/update/check` | | `InstalledSkill`: records `update` if upstream moved; never applies it (also run daily, D5) · localhost (ticket T4, built) |
+| DELETE | `/api/skills/:id` | | `SkillsOverview` · localhost, or a `full`-scope device |
+| GET | `/api/workspaces/:id/skills` | | `WorkspaceSkills`: the Workspace's primary checkout (D8) plus the registry skills it sees · localhost and phone. The scan is cached by folder mtime; unreadable folders are skipped; a symlinked skill folder is listed with a flag and never followed outside the repo (`hash` is `""`); `user` is the enabled registry skills |
+| POST | `/api/workspaces/:id/skills/rescan` | | `WorkspaceSkills`: bypasses the cache · localhost only |
+| POST | `/api/skills/copy` | `SkillCopyRequest` | `SkillCopyResult`: `mode: 'pr'` pushes a branch and opens a PR on the target repo (D1); `'local'` writes untracked files listed in `.git/info/exclude` · localhost only, closed to every device, never under `/api/mcp` (ticket T6). Real copies, never symlinks. `pr`: a worktree of the target from `origin/<default>` on `chore/skill-<name>` (a suffix when taken), the chosen folders, the `skills-lock.json` v2 entry when provenance is known, commit, push, `gh pr create`, worktree removed; a `user` source must have been reviewed. 400: not a git repo, no GitHub `origin` in `pr` mode (use `local`), bad dirs, a symlink in the source; 404: unknown Workspace or skill; 409: the name already exists in a target folder (message carries its hash), an unreviewed or tampered registry skill. A git or `gh` failure after the work began is a 200 with `state: 'failed'`, `error`, and `branch` when it was already pushed; no worktree or half-written folder is left. Audit lines `copy-pr:<workspaceId>` / `copy-local:<workspaceId>` in `skills-audit.jsonl` |
+
+**skills.sh adapter (T4).** skills.sh has no documented API: search is `GET https://skills.sh/api/search?q=&limit=`, the detail is
+parsed from the skill page `https://skills.sh/<owner>/<repo>/<skillId>` (stars, first seen, the three audits; a field that is not
+found is absent). Only skills.sh and its `www.` redirect are contacted, with an 8 s timeout, a 5 min cache, stale-on-error
+(`stale: true`) and a per-process limit of 30 requests a minute. When skills.sh fails the catalog answers `{skills: [], count: 0, error}`
+(`unreachable`, `bad-response`, `rate-limited`), never a 500; the Mac's "paste an owner/repo" import is the fallback. The daily update
+check (setting `skills.checkUpdates`, default on, `<dataDir>/skills/settings.json`) runs `git ls-remote` on the pinned source, reads the
+folder's tree SHA from a throwaway blobless fetch, and sets `update` only when the folder changed (`update.hash` is that tree SHA). It
+never fetches into the store, changes a pin or enables anything.
+
+Hiding a registry skill in one Workspace stays `PUT /api/workspaces/:id/capabilities` (`policy.skills.deny`).
+
+SSE `skills` `{type: 'skills', skills: SkillsOverview}` (`SkillsEvent`): the registry changed. It replaces the overview whole.
+
+**Types.** `InstalledSkill` is a registry skill: `state` is `pending-review`, `enabled` or `disabled`; `source` records where it came from
+(`skills.sh`, `github`, `workspace`, `builtin`) pinned to a 40-hex commit `ref`; `hash` is the SHA-256 over its sorted files
+(skills-lock.json v2: no `.git`, `__pycache__` or `metadata.json`, CRLF→LF); `flags` list what a reviewer must look at (non-markdown,
+executable, script, shebang, allowed-tools, inline-command, large, symlink); `cloud` installs it into every cloud box. `ProjectSkill` is one skill
+in a Workspace's checkout with, per folder (`.claude/skills`, `.agents/skills`, `.devin/skills`, `.cognition/skills`, `.opencode/skills`), the harnesses that
+read it and its git state. `SkillReview.diffFrom` lists the changed files against the reviewed version.

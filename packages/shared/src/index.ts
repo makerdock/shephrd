@@ -23,6 +23,7 @@ export type * from './update.ts';
 export type * from './orchestrator-model.ts';
 export type * from './orchestrator-harness.ts';
 export type * from './capabilities.ts';
+export type * from './skills.ts';
 export type * from './ideas.ts';
 export type * from './slack.ts';
 export type * from './system.ts';
@@ -32,6 +33,7 @@ export type * from './machines.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';
 import type { CapabilitiesEvent } from './capabilities.ts';
+import type { SkillsEvent } from './skills.ts';
 import type { AgentLevel, ClosedSession, ExecutionInfo, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, RunnerChosenBy, RunnerPin, SessionPhase, SessionRunner, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
@@ -782,6 +784,8 @@ export type ServerEvent =
   | { type: 'ideas'; ideas: Idea[] }
   /** One agent's MCP servers and skills changed (see docs/API.md "Agent tools"). */
   | CapabilitiesEvent
+  /** The skills registry changed (see docs/API.md "Skills"). */
+  | SkillsEvent
   | ShephrdEvent;
 
 // ---- PA -----------------------------------------------------------------------

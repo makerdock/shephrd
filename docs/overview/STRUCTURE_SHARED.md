@@ -119,6 +119,16 @@ limits) and `PhoneSettingsUpdate` (every part optional; the server refuses unkno
 orchestrator and Instabox types above: never a token, key, endpoint URL path, sign-in code or account. Swift mirror:
 `mac/…/Models/PhoneSettings.swift`, compiled into the phone too.
 
+## skills.ts
+
+The Skills wire contract (docs/API.md "Skills"), re-exported from `index.ts`: `InstalledSkill` (a registry skill: `state`, `source: SkillSource`
+pinned to a 40-hex `ref`, content `hash`, `reviewedHash`, `cloud`, `flags: SkillFlag[]`, `audits`, `update`), `ProjectSkill` (one skill in a
+Workspace's checkout, per `.claude|.agents|.devin|.cognition/skills` dir with its `gitState`), `SkillsOverview` (`GET /api/skills`),
+`WorkspaceSkills` (`GET /api/workspaces/:id/skills`), `CatalogSkill` / `CatalogResult` / `CatalogDetail` (skills.sh), `SkillReview`, the
+requests `SkillImportRequest` / `SkillEnableRequest` / `SkillUpdateRequest` / `SkillCopyRequest`, `SkillCopyResult`, and `SkillsEvent`
+(SSE `skills`, in the `ServerEvent` union). Swift mirror: `mac/…/Models/Skills.swift` (compiled into both apps); change both together.
+Later tickets add optional fields only.
+
 ## keys.ts
 
 Settings → Keys & secrets (docs/API.md "Keys & secrets"), re-exported from `index.ts`: `KeysStatus` (`keys`,

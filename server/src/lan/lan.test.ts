@@ -398,6 +398,27 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('POST', '/api/sessions/t1/close'), 'closing stays on the Mac');
     assert.ok(!isAllowed('GET', '/api/workspaces/w1/w2/attention'));
     assert.ok(isAllowed('GET', '/api/standups'), 'the Overview page reads the standups');
+    // Skills: the two GETs only (T3); every write under /api/skills and a Workspace's skills is not on the phone.
+    assert.ok(isAllowed('GET', '/api/skills'));
+    assert.ok(isAllowed('GET', '/api/workspaces/w1/skills'));
+    for (const [m, p] of [
+      ['POST', '/api/skills/import'],
+      ['POST', '/api/skills/copy'],
+      ['POST', '/api/skills/s1/enable'],
+      ['POST', '/api/skills/s1/disable'],
+      ['POST', '/api/skills/s1/update'],
+      ['POST', '/api/skills/s1/update/check'],
+      ['DELETE', '/api/skills/s1'],
+      ['GET', '/api/skills/s1/review'],
+      ['GET', '/api/skills/catalog'],
+      ['GET', '/api/skills/catalog/o/r/s'],
+      ['POST', '/api/workspaces/w1/skills/rescan'],
+      ['POST', '/api/workspaces/w1/skills'],
+      ['PUT', '/api/workspaces/w1/skills'],
+      ['GET', '/api/Skills'],
+      ['GET', '/api/workspaces/w1/Skills'],
+      ['GET', '/api/workspaces/w1/skills/rescan'],
+    ] as const) assert.ok(!isAllowed(m, p), `${m} ${p} is not a phone route`);
     assert.ok(!isAllowed('POST', '/api/standups'));
     assert.ok(!isAllowed('GET', '/api/standups/x'));
     assert.ok(isAllowed('POST', '/api/calls'), 'a standup tap starts a call');
