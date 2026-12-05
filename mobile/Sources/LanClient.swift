@@ -461,7 +461,7 @@ final class LanClient: @unchecked Sendable {
         return try JSONDecoder().decode(WorkspaceCapabilities.self, from: data)
     }
 
-    // MARK: Skills (docs/API.md "Skills"; Skills.swift). Both reads are on the phone's allowlist; there is no write here.
+    // MARK: Skills (docs/API.md "Skills"; SkillsView.swift). Both reads are on the phone's allowlist; there is no write here.
 
     /// `GET /api/skills`: the registry overview (what is installed, its state and source).
     func skillsOverview() async throws -> SkillsOverview { try await send(SkillsOverview.self, "GET", "api/skills") }

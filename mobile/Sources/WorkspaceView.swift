@@ -47,7 +47,7 @@ struct WorkspaceView: View {
                     if let scheduled = ws.scheduled, !scheduled.reminders.isEmpty || !scheduled.routines.isEmpty {
                         ScheduledSection(workspace: ws)
                     }
-                    // Skills (Skills.swift): this Workspace's project and user skills, read-only.
+                    // Skills (SkillsView.swift): this Workspace's project and user skills, read-only.
                     NavigationLink { SkillsView(workspaceId: workspaceId) } label: {
                         HStack {
                             Label("Skills", systemImage: "sparkles").foregroundStyle(Theme.text)

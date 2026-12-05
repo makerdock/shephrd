@@ -10,8 +10,8 @@ final class SkillsReadOnlyTests: XCTestCase {
     }
 
     func testPhoneSkillsCodeCallsOnlyGets() throws {
-        let page = try source("mobile/Sources/Skills.swift")
-        for verb in ["POST", "PUT", "PATCH", "DELETE"] { XCTAssertFalse(page.contains("\"\(verb)\""), "Skills.swift uses \(verb)") }
+        let page = try source("mobile/Sources/SkillsView.swift")
+        for verb in ["POST", "PUT", "PATCH", "DELETE"] { XCTAssertFalse(page.contains("\"\(verb)\""), "SkillsView.swift uses \(verb)") }
         let client = try source("mobile/Sources/LanClient.swift")
         let calls = client.components(separatedBy: "\n").filter { $0.contains("api/skills") || $0.contains("/skills\"") }
         XCTAssertFalse(calls.isEmpty)

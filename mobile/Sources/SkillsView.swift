@@ -90,7 +90,13 @@ struct SkillsView: View {
     /// DEBUG `-skillsFixture`: this result, with no server read.
     var fixture: MobileStore.SkillsLoad? = nil
     @State private var load: MobileStore.SkillsLoad?
-    @State private var search = ""
+    @State private var search: String
+
+    init(workspaceId: String, fixture: MobileStore.SkillsLoad? = nil, initialSearch: String = "") {
+        self.workspaceId = workspaceId
+        self.fixture = fixture
+        _search = State(initialValue: initialSearch)
+    }
 
     static let footer = "Manage skills on your Mac"
 
@@ -168,7 +174,8 @@ struct SkillsFixtureScreen: View {
 
     var body: some View {
         NavigationStack {
-            SkillsView(workspaceId: "wA", fixture: Self.mode == "unavailable" ? .unavailable : Self.loaded)
+            SkillsView(workspaceId: "wA", fixture: Self.mode == "unavailable" ? .unavailable : Self.loaded,
+                       initialSearch: Self.mode == "search" ? "design" : "")
         }
     }
 
