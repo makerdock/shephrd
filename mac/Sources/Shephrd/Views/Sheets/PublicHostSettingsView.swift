@@ -130,3 +130,45 @@ struct PublicHostSettingsView: View {
         }
     }
 }
+
+/// `--render-public-host <dir>`: Settings → Artifact host off screen in three states from fixtures (no server): never
+/// turned on, on and serving, and a listener that failed to start. A never-shown window and `cacheDisplay`, as
+/// `KeysSnapshot`: `ImageRenderer` can't draw AppKit toggles and buttons.
+@MainActor
+enum PublicHostSnapshot {
+    static let fixtures: [(String, String)] = [
+        ("artifact-host-off.png", #"{"enabled": false, "running": false, "port": 4850, "urls": [], "password": null, "error": null, "commentsToday": 0}"#),
+        ("artifact-host-on.png", #"{"enabled": true, "running": true, "port": 4850, "urls": ["http://100.121.84.20:4850", "http://shephrd-box.tail1234.ts.net:4850"], "password": "plum-harbor-71", "error": null, "commentsToday": 3}"#),
+        ("artifact-host-error.png", #"{"enabled": true, "running": false, "port": 4850, "urls": [], "password": "plum-harbor-71", "error": "listen EADDRINUSE: address already in use :::4850", "commentsToday": 0}"#),
+    ]
+
+    static func renderAndExit(to dir: String) -> Never {
+        let url = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        for (name, json) in fixtures {
+            guard let status = try? JSONDecoder().decode(PublicHostStatus.self, from: Data(json.utf8)) else {
+                print("render-public-host: couldn't decode the \(name) fixture"); exit(1)
+            }
+            let view = PublicHostSettingsView(initial: status)
+                .padding(20)
+                .environment(AppStore(demo: true))
+                .background(Color(nsColor: .windowBackgroundColor))
+                .environment(\.colorScheme, .dark)
+            let host = NSHostingView(rootView: view)
+            host.appearance = NSAppearance(named: .darkAqua)
+            let size = host.fittingSize
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = host
+            host.frame = NSRect(origin: .zero, size: size)
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            guard let png = rep.representation(using: .png, properties: [:]) else { exit(1) }
+            let file = url.appendingPathComponent(name)
+            try? png.write(to: file)
+            print(file.path)
+        }
+        exit(0)
+    }
+}
