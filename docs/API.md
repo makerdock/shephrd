@@ -1928,11 +1928,12 @@ again: the link holds the address). macOS asks once whether node may accept inco
 
 ## Supervisor (wire shapes)
 
-Types in `packages/shared/src/supervisor.ts`; the routes (server core, #260) are below. All sit on the same localhost router as
+Types in `packages/shared/src/supervisor.ts`; the routes are below. All sit on the same localhost router as
 the Workspace agent's: loopback `Host`, `X-Shephrd: 1` on every write (no header → 403), own `Origin` only (`http/guard.ts`, unchanged).
 **Needs-you cards.** The Supervisor's `ask_decision` / `answer_question` (supervisor/tools-cards.ts) are cards in the
 pseudo-workspace `supervisor`: `GET /workspaces/supervisor/attention` (also on the LAN, the existing `:id` route) and SSE
-`attention` `{workspaceId: "supervisor", items}`. Its `snoozed`, `cleared` and `recovering` feeds do not exist (404). The user's
+`attention` `{workspaceId: "supervisor", items}`. Its `snoozed`, `cleared` and `recovering` feeds answer for `supervisor` too
+(`/workspaces/supervisor/attention/snoozed` and so on, usually empty; workspace-agent/routes.ts `attentionFeedId`). The user's
 pick is an ordinary `POST /supervisor/messages` of `Re: <question> (approval ask:<id>) — <choice>`; the server resolves the card
 as it delivers the message to the Supervisor. No new route, no new LAN entry.
 
@@ -1960,11 +1961,11 @@ a machine move. Every turn carries a `<shephrd-context>` block listing the ~12 m
 | POST | `/supervisor/approval` `{approvalId, key}` | Answers an approval the Supervisor asked (`agent.approval`), as `POST /workspaces/:id/agent/approval`. `{ok: true}`, 409 when no longer open. |
 | GET | `/supervisor/settings` | `SupervisorSettings`. |
 | PUT | `/supervisor/settings` `{mode?, caps?, phoneWrites?}` | A PATCH: `mode`, `phoneWrites` (boolean; default true: false makes a turn started from the phone read-only) and/or any of `caps` (whole numbers ≥ 0, ≤ 100000). Mac only: not on the phone's allowlist; the phone reads `phoneWrites` as `PhoneSettings.supervisorWrites`. Answers the new `SupervisorSettings`; 400 on anything else. `off` stops the running agent. Emits SSE `supervisor`. |
-| GET | `/supervisor/tools` | The tool catalog (`{tools}`) for the acpx stdio bridge (`mcp-stdio.ts` with `SHEPHRD_TOOLS_PATH`). Not a client route. Read tools (T4) and write tools (T5, below). |
+| GET | `/supervisor/tools` | The tool catalog (`{tools}`) for the acpx stdio bridge (`mcp-stdio.ts` with `SHEPHRD_TOOLS_PATH`). Not a client route. Read tools, write tools (below) and the Needs-you tools. |
 | POST | `/supervisor/tools/call` `{name, arguments}` | One tool call for that bridge: `{result}`. 404 for an unknown tool. Same exposure as `/workspaces/:id/agent/tools/call`: loopback and `X-Shephrd` only. |
 | GET | `/supervisor/audit` | The Supervisor's write audit, newest first (up to 100): `{id, at, who: "supervisor", what, target, outcome: ok\|refused\|error, detail}`. One row per write-tool call, including refusals (read-only, a declined clone, a failed path check). |
 
-#### Supervisor write tools and instruction channel (T5)
+#### Supervisor write tools and instruction channel
 
 Tools (`supervisor/tools-write.ts`): `create_workspace {root | fullName | repoUrl}` (an existing folder goes through the same `openWorkspaceRequest` / `checkRoot` as `POST /workspaces`; a GitHub repo clones into the code folder through the `POST /github/clone` job and opens; never creates a repo; a clone of a repo the user did not name in the turn waits for a yes/no approval card, answered at `POST /supervisor/approval`), `message_workspace_agent {id, text, requestId?}`, `recall`, `read_playbook` and `update_playbook` (global scope). Every write refuses in `read-only` mode and writes an audit row. `answer_question`, `ask_decision` and `add_reminder` are not in Supervisor scope: their Workspace-agent versions write cards, requests and reminders under a Workspace id.
 

@@ -13,10 +13,18 @@ itself and was on the _Avoid_ list; the hierarchy is now Supervisor → Workspac
 - **Clone consent:** a repo the user names in chat is cloned without a confirm card. A repo the Supervisor proposes
   itself gets a clone-consent card first.
 - **Phone:** full use from the iPhone, with the caps below and exactly **3** phone routes.
+  Settings → Supervisor on the Mac has a phone switch (`phoneWrites`, on by default): off, a turn the phone starts runs
+  read-only. Only the Mac can change it.
 - **`server/src/http/guard.ts` is unchanged.** The Supervisor gets no new way past it.
 - **Harness:** it follows the orchestrator harness setting, like the Workspace agents.
 - **Caps** on Supervisor instructions: 5 per turn, 6 per Workspace per hour, 1 unanswered per Workspace, and 60 turns
   per day.
+- **Kill switch:** Settings → Supervisor is On / Read-only / Off. Read-only refuses every write tool on the server; Off
+  stops the agent and refuses messages and tool calls. Every write, done or refused, leaves an audit row.
+- **Asking the user:** its questions (`ask_decision`, `answer_question`) are Needs-you cards in a "Supervisor" group
+  (the pseudo-workspace `supervisor`), on the Mac and the iPhone; the pick comes back as an ordinary message.
+- **Replies:** a Workspace agent's answer to an instruction returns to the Supervisor as `[report] <Workspace> replied: …`;
+  the Workspace agent has no tool to message the Supervisor, and only the Supervisor's tool writes `[from the Supervisor]`.
 - **Where it runs:** on the Shephrd server only, not on Instabox.
 - **UI:** the Overview shows "Supervisor chat + Standup subtab". A Supervisor instruction reaches a Workspace agent
   marked `[from the Supervisor]`.
