@@ -2526,7 +2526,7 @@ enum ServerEvent: Decodable, Sendable {
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, state, workspaceId, items, snoozed, cleared, recovering, request, artifact, standups, notification, ideas, summary, load }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, cleared, recovering, request, artifact, standups, notification, ideas, summary, load }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
