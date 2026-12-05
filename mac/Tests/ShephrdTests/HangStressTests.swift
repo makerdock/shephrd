@@ -39,6 +39,8 @@ final class HangStressTests: XCTestCase {
     private var receiveMs: [Double] = []
     private var windows: [NSWindow] = []
 
+    override func tearDown() async throws { TestWindow.closeAll() }
+
     private func timed(_ window: NSWindow, _ body: () -> Void) -> Double {
         let t0 = ContinuousClock.now
         body()
@@ -66,12 +68,11 @@ final class HangStressTests: XCTestCase {
         return store
     }
 
-    private func host(_ store: AppStore) -> NSWindow {
+    private func host(_ store: AppStore) -> TestWindow {
         let view = ChatView(paneId: Self.pane, orchestrator: nil, placeholder: "Message", hint: "")
             .environment(store)
             .frame(width: 900, height: 700)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
-        window.contentView = NSHostingView(rootView: view)
+        let window = TestWindow.make(view, size: NSSize(width: 900, height: 700))
         window.contentView?.layoutSubtreeIfNeeded()
         for _ in 0..<5 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         return window
@@ -153,8 +154,7 @@ extension HangStressTests {
         store.select(tab: .project(tab))
         let layout = LayoutPrefs(defaults: UserDefaults(suiteName: "stress.\(UUID().uuidString)")!)
         let view = RootView().environment(store).environment(layout).frame(width: 1400, height: 900)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
-        window.contentView = NSHostingView(rootView: view)
+        let window = TestWindow.make(view, size: NSSize(width: 1400, height: 900))
         window.contentView?.layoutSubtreeIfNeeded()
         for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         windows.append(window)
