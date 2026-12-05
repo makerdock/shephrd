@@ -32,6 +32,15 @@ struct ProjectsHome: View {
     /// How many times each project's bar tile was tapped while its page was already the one on screen. Its chat goes to
     /// the newest message on each one (`chatRetap`, ChatView.swift), the iOS re-tap-the-current-tab convention.
     @State private var retaps: [String: Int] = [:]
+    /// ⌘K or the Overview's search button: the Jump sheet (JumpSheet.swift).
+    @State private var showJump = false
+    /// ⌘, (⋯ → Settings has its own): Settings over the home.
+    @State private var showSettings = false
+    /// ⌘F: "All projects" opens with its search field focused.
+    @State private var searchAll = false
+    /// `-homeFixture jump|search [query]` (HomeFixtures.swift): opens the Jump sheet or the search, typed into.
+    var fixtureOpen: String? = nil
+    var fixtureQuery = ""
 
     var body: some View {
         // The pager follows the bar's order, so a swipe lands on the tile next to this one.
@@ -58,6 +67,7 @@ struct ProjectsHome: View {
                 }
             } else {
                 pager(list)
+                    .keyScope(homeKeys(list))
                     // In reorder mode a tap anywhere above the bar ends it (and does nothing else).
                     .overlay {
                         if reordering {
@@ -80,6 +90,12 @@ struct ProjectsHome: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: keyboard)
+        .task {
+            guard let fixtureOpen else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if fixtureOpen == "jump" { showJump = true }
+            if fixtureOpen == "search" { searchAll = true; showAll = true }
+        }
         .animation(.easeOut(duration: 0.25), value: keyboardTop)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
             keyboard = true
@@ -107,7 +123,14 @@ struct ProjectsHome: View {
             let kept = ProjectOrder.decode(order).filter(live.contains)
             if kept != ProjectOrder.decode(order) { order = ProjectOrder.encode(kept) }
         }
-        .onChange(of: selection) { _, id in if let id { saved = id } }
+        .onChange(of: selection, initial: true) { _, id in
+            if let id {
+                saved = id
+                JumpRecents.visit(id)
+            }
+        }
+        // The ⋯ menu's "Jump to…" and the Overview's search button (`openJump`).
+        .environment(\.openJump, { showJump = true })
         // The inbox's Open / Reply: show that project, back at its root (its page switches view and scrolls itself).
         .onChange(of: store.focus?.token) { _, token in
             guard token != nil, let f = store.focus, list.contains(where: { $0.id == f.workspaceId }) else { return }
@@ -115,6 +138,12 @@ struct ProjectsHome: View {
             paths[f.workspaceId] = f.closedId.map { [ProjectRoute.closed($0)] } ?? []
             overviewPath = []
             withAnimation(.snappy) { selection = f.workspaceId }
+        }
+        // "What needs me" from Siri or Shortcuts (`OpenNeedsYouIntent`): the inbox, every project.
+        .onChange(of: store.showNeedsYou, initial: true) { _, request in
+            guard request != nil else { return }
+            store.showNeedsYou = nil
+            inbox = InboxScope(workspaceId: nil)
         }
         // A tapped notification (`MobileStore.cardFocus`): the Overview, its Needs-you deck on that card.
         .onChange(of: store.cardFocus?.token, initial: true) { _, _ in showCard() }
@@ -135,25 +164,38 @@ struct ProjectsHome: View {
                 InboxView(workspaceId: scope.workspaceId) { _ in inbox = nil }
             }
             .presentationBackground(Theme.sheet)
+            .escapeDismisses()
         }
         .sheet(item: $standup) { scope in
             NavigationStack { StandupSheet(workspaceId: scope.workspaceId) }
                 .presentationBackground(Theme.sheet)
                 .presentationDetents([.medium, .large])
+                .escapeDismisses()
         }
         .sheet(isPresented: $showAdd) {
             AddProjectSheet { id in
                 selection = id
                 showAdd = false
             }
+            .escapeDismisses()
         }
         .sheet(isPresented: $showAll) {
             NavigationStack {
-                WorkspacesView { id in
+                WorkspacesView(startSearching: $searchAll, initialQuery: fixtureOpen == "search" ? fixtureQuery : "") { id in
                     selection = id
                     showAll = false
                 }
             }
+            .escapeDismisses()
+        }
+        .sheet(isPresented: $showJump) {
+            JumpSheet(current: selection, initialQuery: fixtureOpen == "jump" ? fixtureQuery : "") { jump($0, in: list) }
+                .presentationBackground(Theme.sheet)
+        }
+        .sheet(isPresented: $showSettings) {
+            NavigationStack { PhoneSettingsView() }
+                .presentationBackground(Theme.sheet)
+                .escapeDismisses()
         }
     }
 
@@ -261,6 +303,66 @@ struct ProjectsHome: View {
         }
     }
 
+    /// The home's hardware-keyboard shortcuts (`ShortcutCatalog`; JumpSheet.swift lists where every key lives).
+    /// ⌘↑/↓ move between pages (the Overview, then each project in the bar's order) and ⌘←/→ between the project's
+    /// Chat / Todo / Artifacts tabs, as the Mac's Navigate menu does. With text in the page's composer the plain ⌘-arrows
+    /// stay the text field's (line and document start/end) and only the ⌥⌘ ones navigate. An end of a list unbinds
+    /// its key, so it falls through.
+    private func homeKeys(_ list: [Workspace]) -> [KeyBinding] {
+        let pages = [OverviewPage.id] + list.map(\.id)
+        let typing = selection.map { store.composerHasText(in: $0) } ?? false
+        let previousPage = ShortcutCatalog.adjacent(pages, from: selection, by: -1)
+        let nextPage = ShortcutCatalog.adjacent(pages, from: selection, by: 1)
+        // The project's tab is the page's `@AppStorage`, which the home doesn't observe: the step is read when the key
+        // is pressed, so at either end ⌘←/→ do nothing (on the Overview they are unbound).
+        let tab = selection.flatMap { id in id == OverviewPage.id ? nil : id }
+        return [
+            KeyBinding(.jumpTo) { showJump = true },
+            KeyBinding(.previousWorkspace, enabled: previousPage != nil && !typing) { go(previousPage) },
+            KeyBinding(.nextWorkspace, enabled: nextPage != nil && !typing) { go(nextPage) },
+            KeyBinding(.previousWorkspaceTyping, enabled: previousPage != nil) { go(previousPage) },
+            KeyBinding(.nextWorkspaceTyping, enabled: nextPage != nil) { go(nextPage) },
+            KeyBinding(.previousTab, enabled: tab != nil && !typing) { stepTab(-1, in: tab) },
+            KeyBinding(.nextTab, enabled: tab != nil && !typing) { stepTab(1, in: tab) },
+            KeyBinding(.previousTabTyping, enabled: tab != nil) { stepTab(-1, in: tab) },
+            KeyBinding(.nextTabTyping, enabled: tab != nil) { stepTab(1, in: tab) },
+            KeyBinding(.needsYou) { inbox = InboxScope(workspaceId: nil) },
+            KeyBinding(.settings) { showSettings = true },
+            KeyBinding(.search) {
+                searchAll = true
+                showAll = true
+            },
+        ]
+    }
+
+    private func go(_ page: String?) {
+        guard let page else { return }
+        withAnimation(.snappy) { selection = page }
+    }
+
+    private func stepTab(_ delta: Int, in workspaceId: String?) {
+        guard let workspaceId, let mode = ProjectMode.adjacent(to: ProjectMode.stored(workspaceId), by: delta) else { return }
+        withAnimation(.snappy) { ProjectMode.store(mode, for: workspaceId) }
+    }
+
+    /// A Jump sheet pick: that page, back at its root (a Session pushes its plan; an idea opens under the Overview's Ideas).
+    private func jump(_ target: JumpTarget, in list: [Workspace]) {
+        switch target {
+        case .overview:
+            overviewPath = []
+            go(OverviewPage.id)
+        case .workspace(let id):
+            paths[id] = []
+            go(id)
+        case .session(let ws, let id):
+            paths[ws] = [.session(id)]
+            go(ws)
+        case .idea(let id):
+            overviewPath = [.ideas, .idea(id)]
+            go(OverviewPage.id)
+        }
+    }
+
     private func path(_ id: String) -> Binding<[ProjectRoute]> {
         Binding(get: { paths[id] ?? [] }, set: { paths[id] = $0 })
     }
@@ -280,8 +382,25 @@ struct InboxScope: Identifiable {
 
 /// What a project page shows. Remembered per project; Chat by default. Artifacts is its own segment rather than a
 /// section in Todo: Todo is about Sessions and what needs you, artifacts are things to read, and they span Sessions.
-enum ProjectMode: String {
+enum ProjectMode: String, CaseIterable {
     case chat, todo, artifacts
+
+    /// Where `ProjectPage` keeps each project's tab (`@AppStorage`).
+    static func key(_ workspaceId: String) -> String { "projectMode.\(workspaceId)" }
+
+    static func stored(_ workspaceId: String, _ defaults: UserDefaults = .standard) -> ProjectMode {
+        defaults.string(forKey: key(workspaceId)).flatMap(ProjectMode.init(rawValue:)) ?? .chat
+    }
+
+    /// Writing the default is enough: the page's `@AppStorage` follows it.
+    static func store(_ mode: ProjectMode, for workspaceId: String, _ defaults: UserDefaults = .standard) {
+        defaults.set(mode.rawValue, forKey: key(workspaceId))
+    }
+
+    /// The tab beside `mode`, in the switch's order; nil past either end.
+    static func adjacent(to mode: ProjectMode, by delta: Int) -> ProjectMode? {
+        ShortcutCatalog.adjacent(allCases, from: mode, by: delta)
+    }
 }
 
 /// One project: a Chat / Todo switch at the top, then the Workspace agent chat (with its composer) or the Sessions todo
@@ -301,7 +420,7 @@ struct ProjectPage: View {
         _showAll = showAll
         self.showStandup = showStandup
         self.showInbox = showInbox
-        _mode = AppStorage(wrappedValue: .chat, "projectMode.\(workspaceId)")
+        _mode = AppStorage(wrappedValue: .chat, ProjectMode.key(workspaceId))
     }
 
     var body: some View {
@@ -444,8 +563,12 @@ struct ConnectionMenu: View {
         return true
     }
 
+    /// "Jump to…" (⌘K), from `ProjectsHome`.
+    @Environment(\.openJump) private var openJump
+
     var body: some View {
         Menu {
+            if let openJump { Button("Jump to…", systemImage: "magnifyingglass") { openJump() } }
             if let showAll { Button("All projects", systemImage: "list.bullet") { showAll.wrappedValue = true } }
             Button("Settings", systemImage: "gearshape") { showSettings = true }
             Button("Machines", systemImage: "server.rack") { showMachines = true }
@@ -476,12 +599,18 @@ struct ConnectionMenu: View {
         .sheet(isPresented: $showSettings) {
             NavigationStack { PhoneSettingsView() }
                 .presentationBackground(Theme.sheet)
+                .escapeDismisses()
         }
         .sheet(isPresented: $showMachines) {
             NavigationStack { MachinesView() }
                 .presentationBackground(Theme.sheet)
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Opens the Jump sheet (`ProjectsHome`); nil outside the home.
+    @Entry var openJump: (() -> Void)? = nil
 }
 
 /// The menu's "Servers": every paired server (the active one ticked; tap another to switch to it), re-pair or edit the

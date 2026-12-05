@@ -149,5 +149,22 @@ struct ShephrdShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Call a Workspace",
             systemImageName: "phone")
+        // OpenIntents.swift.
+        AppShortcut(
+            intent: OpenWorkspaceIntent(),
+            phrases: [
+                "Open \(\.$workspace) in \(.applicationName)",
+                "Show \(\.$workspace) in \(.applicationName)",
+            ],
+            shortTitle: "Open a Workspace",
+            systemImageName: "square.stack.3d.up")
+        AppShortcut(
+            intent: OpenNeedsYouIntent(),
+            phrases: [
+                "What needs me in \(.applicationName)",
+                "Show what needs me in \(.applicationName)",
+            ],
+            shortTitle: "Needs you",
+            systemImageName: "tray")
     }
 }

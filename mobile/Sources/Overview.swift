@@ -12,6 +12,7 @@ import SwiftUI
 /// Since the swipeable cards: "Needs you" is one `NeedsYouDeck` of the Mac's cards across every project (each card
 /// names its project), not the per-project rows above; "See all" still lists them by project.
 struct OverviewPage: View {
+    @Environment(\.openJump) private var openJump
     @Environment(MobileStore.self) private var store
     @Binding var showAll: Bool
     /// A tapped notification's card (`CardFocus`, from `ProjectsHome`): the deck swipes to it and outlines it, or
@@ -118,6 +119,17 @@ struct OverviewPage: View {
                 Text(Self.subtitle(store)).font(.caption).foregroundStyle(Theme.text2)
             }
             Spacer()
+            // Jump to… (⌘K on a keyboard): search every project, Session and idea.
+            if let openJump {
+                Button(action: openJump) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .frame(width: 36, height: 36)
+                        .background(Theme.surface2, in: Circle())
+                }
+                .accessibilityLabel("Jump to")
+            }
             ConnectionMenu(showAll: $showAll)
         }
         .padding(.horizontal, Theme.Space.margin)

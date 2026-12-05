@@ -4,19 +4,31 @@ import SwiftUI
 /// `-homeFixture`: the real home (`ProjectsHome`: the pager and the bottom bar) on five made-up projects, each with a
 /// 40-message Workspace agent chat, and no server (`loadChat` returns at once without a connection). For recordings of
 /// the bar: re-tapping the current project's tile scrolls its chat to the newest message, and tapping another centres it.
+///
+/// `-homeFixture jump [query]` opens the Jump sheet (⌘K) over it, typed into; `-homeFixture search [query]` opens
+/// "All projects" searching (⌘F). Both with a few Sessions and ideas to find.
 struct HomeFixtureScreen: View {
     @Environment(MobileStore.self) private var store
 
     var body: some View {
+        let args = ProcessInfo.processInfo.arguments
+        let i = args.firstIndex(of: "-homeFixture") ?? 0
+        let open = args.indices.contains(i + 1) ? args[i + 1] : nil
+        let query = args.indices.contains(i + 2) ? args[i + 2] : ""
         if HomeFixtures.toolImage && store.state == nil {
             // Seeded before the home is built, so it restores `-selectedWorkspace fx0` (as ChatStreamFixture does).
             Color.clear.onAppear {
                 ChatMediaCache.shared.seed(HomeFixtures.mockScreen(), for: ChatMedia(src: HomeFixtures.toolImageURL, alt: "", kind: .image))
                 store.seedFixture(HomeFixtures.state, chats: HomeFixtures.chats)
+                store.setFixtureIdeas(HomeFixtures.ideas)
             }
         } else {
-            ProjectsHome()
-                .onAppear { if !HomeFixtures.toolImage { store.seedFixture(HomeFixtures.state, chats: HomeFixtures.chats) } }
+            ProjectsHome(fixtureOpen: HomeFixtures.toolImage ? nil : open, fixtureQuery: query)
+                .onAppear {
+                    guard !HomeFixtures.toolImage else { return }
+                    store.seedFixture(HomeFixtures.state, chats: HomeFixtures.chats)
+                    store.setFixtureIdeas(HomeFixtures.ideas)
+                }
         }
     }
 }
@@ -27,9 +39,36 @@ enum HomeFixtures {
     static var state: FleetState {
         FleetState(herdrConnected: true, herdrVersion: nil,
                    workspaces: names.enumerated().map { i, name in
-                       Workspace(id: "fx\(i)", name: name, root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil)
+                       Workspace(id: "fx\(i)", name: name, root: nil, orchestrators: sessions(i), workspaceAgentId: nil, profile: nil)
                    },
                    updatedAt: nil)
+    }
+
+    /// Two or three open Sessions per project (one needing you), for the Jump sheet.
+    static func sessions(_ project: Int) -> [Orchestrator] {
+        let titles = [["fix login redirect", "build-level caching", "[blocked] review billing PR"],
+                      ["rate limiter for /v2", "ledger export to CSV"],
+                      ["keyboard shortcuts on iPad", "push notification sounds", "TestFlight build 31"],
+                      ["API reference rewrite", "level up the quickstart"],
+                      ["shader playground", "levels editor"]][project]
+        return titles.enumerated().compactMap { j, title in
+            let json = """
+            {"id": "fx\(project)-s\(j)", "workspaceId": "fx\(project)", "name": "\(title)", "leadPaneId": "p\(j)",
+             "status": "\(j == 0 ? "working" : "idle")", "needsYou": \(j == 2 || (project == 1 && j == 1)),
+             "level": "project", "lastActivityAt": \(1_764_000_000_000 - Double(project * 10 + j) * 60_000)}
+            """
+            return try? JSONDecoder().decode(Orchestrator.self, from: Data(json.utf8))
+        }
+    }
+
+    static var ideas: [Idea] {
+        ["Level-based onboarding", "Shephrd for Android", "Weekly digest email"].enumerated().compactMap { i, name in
+            let json = """
+            {"id": "idea-\(i)", "name": "\(name)", "pitch": "", "done": 0,
+             "createdAt": "2026-12-0\(i + 1)T10:00:00Z", "updatedAt": "2026-12-0\(i + 1)T10:00:00Z"}
+            """
+            return try? JSONDecoder().decode(Idea.self, from: Data(json.utf8))
+        }
     }
 
     static var chats: [String: [ChatMessage]] {

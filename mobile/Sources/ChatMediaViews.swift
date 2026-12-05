@@ -284,6 +284,16 @@ struct ChatMediaViewer: View {
             .tabViewStyle(.page(indexDisplayMode: items.count > 1 ? .automatic : .never))
             .ignoresSafeArea()
         }
+        // A hardware keyboard: esc closes it (as VoiceOver's escape does), ← / → the previous / next image.
+        .escapeDismisses([
+            KeyBinding(.previousItem, enabled: index > 0) { step(-1) },
+            KeyBinding(.nextItem, enabled: index < items.count - 1) { step(1) },
+        ])
+    }
+
+    private func step(_ delta: Int) {
+        let ids = items.map(\.src)
+        if let next = ShortcutCatalog.adjacent(ids, from: selection, by: delta) { withAnimation(.snappy) { selection = next } }
     }
 }
 

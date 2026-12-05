@@ -81,6 +81,9 @@ final class MobileStore {
     /// Where the inbox asked to go: the project page switches to `mode` and the Todo list scrolls to the Session. Cleared
     /// by whichever view acts on it.
     var focus: InboxFocus?
+    /// "What needs me" (`OpenNeedsYouIntent`): `ProjectsHome` opens the Needs-you inbox for every project. A fresh value
+    /// per request.
+    var showNeedsYou: UUID?
     /// A tapped notification's card (`openCard`, Push.swift): `ProjectsHome` opens the Overview with its Needs-you deck
     /// on that card, then clears it.
     var cardFocus: CardFocus?
@@ -192,6 +195,19 @@ final class MobileStore {
     #endif
 
     func workspace(_ id: String) -> Workspace? { workspaces.first { $0.id == id } }
+
+    // MARK: Keyboard
+
+    /// The composers with text in them (chat key → its page's Workspace id): there the plain ⌘-arrows stay the text
+    /// field's and only ⌥⌘ navigates (`ProjectsHome.homeKeys`). Written only when a composer turns empty or not.
+    private(set) var composersWithText: [String: String] = [:]
+
+    func setComposer(_ key: String, workspaceId: String, hasText: Bool) {
+        if hasText, composersWithText[key] == nil { composersWithText[key] = workspaceId }
+        if !hasText, composersWithText[key] != nil { composersWithText[key] = nil }
+    }
+
+    func composerHasText(in workspaceId: String) -> Bool { composersWithText.values.contains(workspaceId) }
 
     // MARK: Pairing
 

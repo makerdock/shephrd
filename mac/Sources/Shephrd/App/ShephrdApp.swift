@@ -216,7 +216,7 @@ struct ShephrdCommands: Commands {
         CommandGroup(replacing: .newItem) {
             // ⌘N opens on the server of the window it came from.
             Button("New Window") { openWindow(value: Self.newWindowRequest(from: windowServer?.serverId, registry: registry)) }
-                .keyboardShortcut("n", modifiers: .command)
+                .shortcut(.newWindow)
             if !registry.demo && registry.connections.connections.count > 1 {
                 Menu("Open Server in New Window") {
                     ForEach(registry.connections.connections) { c in
@@ -228,46 +228,46 @@ struct ShephrdCommands: Commands {
         // ⌘W closes the selected Session or Project tab (the × path), not the window.
         CommandGroup(replacing: .saveItem) {
             Button("Close Tab") { if let store, let id = store.closableSelectedTab { store.requestClose(id) } }
-                .keyboardShortcut("w", modifiers: .command)
+                .shortcut(.closeTab)
                 .disabled(store?.closableSelectedTab == nil || store?.tabClose != nil)
         }
         CommandGroup(after: .toolbar) {
             // The floating shell (`LayoutPrefs`): ⌃⌘S is macOS's sidebar shortcut (⌘S stays Save's).
             Button("Toggle Sidebar") { layout?.toggleSidebar() }
-                .keyboardShortcut("s", modifiers: [.control, .command])
+                .shortcut(.toggleSidebar)
                 .disabled(layout == nil)
             Button("Toggle Side Chat") { layout?.toggleSideChat() }
-                .keyboardShortcut("\\", modifiers: .command)
+                .shortcut(.toggleSideChat)
                 .disabled(layout == nil)
             // The pages' floating Needs-you bar (#177): collapses to its pill and back.
             Button("Toggle Needs You") { layout?.toggleNeedsYou() }
-                .keyboardShortcut("n", modifiers: [.option, .command])
+                .shortcut(.needsYou)
                 .disabled(layout == nil)
             // The sidebar's Workspaces | Ideas tabs (`SidebarTabs`); a two-finger swipe on the sidebar does the same.
             Button("Show Workspaces") { store?.showSidebarTab(.workspaces) }
-                .keyboardShortcut("1", modifiers: [.control, .command])
+                .shortcut(.showWorkspaces)
                 .disabled(store == nil)
             Button("Show Ideas") { store?.showSidebarTab(.ideas) }
-                .keyboardShortcut("2", modifiers: [.control, .command])
+                .shortcut(.showIdeas)
                 .disabled(store == nil)
             Button("Previous Sidebar Tab") { if let t = store?.adjacentSidebarTab(-1) { store?.showSidebarTab(t) } }
-                .keyboardShortcut(.leftArrow, modifiers: [.control, .command])
+                .shortcut(.previousSidebarTab)
                 .disabled(store?.adjacentSidebarTab(-1) == nil)
             Button("Next Sidebar Tab") { if let t = store?.adjacentSidebarTab(1) { store?.showSidebarTab(t) } }
-                .keyboardShortcut(.rightArrow, modifiers: [.control, .command])
+                .shortcut(.nextSidebarTab)
                 .disabled(store?.adjacentSidebarTab(1) == nil)
             Button("Machines") { store?.openMachines() }
-                .keyboardShortcut("m", modifiers: [.command, .shift])
+                .shortcut(.machines)
                 .disabled(store == nil)
             Divider()
             Button("Jump to Workspace or Project…") { store?.showPalette.toggle() }
-                .keyboardShortcut("k", modifiers: .command)
+                .shortcut(.jumpTo)
                 .disabled(store == nil)
             Button("Book Time with an Agent…") { store?.showBooking = true }
-                .keyboardShortcut("b", modifiers: [.command, .shift])
+                .shortcut(.bookTime)
                 .disabled(store == nil)
             Button("Playbook…") { store?.showPlaybook = true }
-                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .shortcut(.playbook)
                 .disabled(store == nil)
         }
         // ⌘-arrows navigate when the composer is empty or no text field has focus; with text in the composer they
@@ -275,30 +275,30 @@ struct ShephrdCommands: Commands {
         // of its list is disabled, so the key falls through to the text field.
         CommandMenu("Navigate") {
             Button("Previous Workspace") { store?.navigate(.up) }
-                .keyboardShortcut(.upArrow, modifiers: .command)
+                .shortcut(.previousWorkspace)
                 .disabled(store?.adjacentWorkspace(-1) == nil)
             Button("Next Workspace") { store?.navigate(.down) }
-                .keyboardShortcut(.downArrow, modifiers: .command)
+                .shortcut(.nextWorkspace)
                 .disabled(store?.adjacentWorkspace(1) == nil)
             Button("Previous Tab") { store?.navigate(.left) }
-                .keyboardShortcut(.leftArrow, modifiers: .command)
+                .shortcut(.previousTab)
                 .disabled(store?.adjacentTab(-1) == nil)
             Button("Next Tab") { store?.navigate(.right) }
-                .keyboardShortcut(.rightArrow, modifiers: .command)
+                .shortcut(.nextTab)
                 .disabled(store?.adjacentTab(1) == nil)
             Divider()
             Section("While Typing in the Composer") {
                 Button("Previous Workspace") { store?.navigate(.up, force: true) }
-                    .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                    .shortcut(.previousWorkspaceTyping)
                     .disabled(store?.adjacentWorkspace(-1) == nil)
                 Button("Next Workspace") { store?.navigate(.down, force: true) }
-                    .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                    .shortcut(.nextWorkspaceTyping)
                     .disabled(store?.adjacentWorkspace(1) == nil)
                 Button("Previous Tab") { store?.navigate(.left, force: true) }
-                    .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                    .shortcut(.previousTabTyping)
                     .disabled(store?.adjacentTab(-1) == nil)
                 Button("Next Tab") { store?.navigate(.right, force: true) }
-                    .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                    .shortcut(.nextTabTyping)
                     .disabled(store?.adjacentTab(1) == nil)
             }
         }

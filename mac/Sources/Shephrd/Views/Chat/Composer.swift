@@ -445,9 +445,10 @@ struct Composer: View {
 
     enum ReturnAction { case send, newline }
 
-    /// What Return does with these modifiers held: ⇧ or ⌥ inserts a newline, anything else sends.
+    /// What Return does with these modifiers held: ⇧ or ⌥ inserts a newline, anything else sends (the rule is
+    /// `ShortcutCatalog.returnSends`, shared with the phone's composer).
     static func returnAction(_ modifiers: EventModifiers) -> ReturnAction {
-        modifiers.contains(.shift) || modifiers.contains(.option) ? .newline : .send
+        ShortcutCatalog.returnSends(modifiers) ? .send : .newline
     }
 
     private func moveHighlight(_ delta: Int) -> KeyPress.Result {
