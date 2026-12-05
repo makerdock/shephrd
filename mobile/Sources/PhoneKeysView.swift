@@ -120,7 +120,8 @@ struct PhoneKeysView: View {
             icon(k)
             VStack(alignment: .leading, spacing: 2) {
                 Text(k.title).font(.body.weight(.medium)).foregroundStyle(Theme.text)
-                if k.set == false {
+                // "Without it: …" only when the server says what breaks; an empty `breaks` falls back to who uses it.
+                if k.set == false, !k.breaks.isEmpty {
                     Text("Without it: \(k.breaks.prefix(1).lowercased() + k.breaks.dropFirst())").font(.footnote).foregroundStyle(Theme.text2)
                 } else {
                     Text(k.usedBy.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.text2)
@@ -173,16 +174,16 @@ struct PhoneKeysView: View {
 enum PhoneKeysFixtures {
     static var status: KeysStatus {
         let now = Date().timeIntervalSince1970 * 1000
-        func key(_ id: String, _ title: String, _ used: [String], _ set: Bool?, _ loc: KeyLocation?, ago: Double?) -> KeyEntry {
+        func key(_ id: String, _ title: String, _ used: [String], _ set: Bool?, _ loc: KeyLocation?, ago: Double?, breaks: String = "") -> KeyEntry {
             KeyEntry(id: id, title: title, name: nil, usedBy: used, set: set, hint: nil, location: loc, sources: loc.map { [$0] } ?? [],
-                     changedAt: ago.map { now - $0 * 3_600_000 }, breaks: "", actions: KeyActions(set: false, remove: false, revoke: false),
+                     changedAt: ago.map { now - $0 * 3_600_000 }, breaks: breaks, actions: KeyActions(set: false, remove: false, revoke: false),
                      revokeNote: nil, note: nil)
         }
         let envFile = KeyLocation(kind: "env-file", label: "Shephrd env file", path: "~/.shephrd/.env")
         return KeysStatus(keys: [
             key("eve", "SubQ API key", ["Workspace agent (eve)"], true, envFile, ago: 5),
             key("claude-token", "Claude Code token", ["Claude", "Workspace agent"], true, KeyLocation(kind: "host-env-file", label: "Host env file", path: "~/.config/shephrd/env"), ago: 7),
-            key("composio", "Composio API key", ["Composio"], false, nil, ago: nil),
+            key("composio", "Composio API key", ["Composio"], false, nil, ago: nil, breaks: "Agents can't use Gmail, Slack or Linear through Composio."),
             key("instabox-login", "Instabox sign-in", ["Instabox"], true, KeyLocation(kind: "cli-login", label: "Instabox CLI sign-in", path: "~/.config/instabox/credentials.json"), ago: 30),
             key("nomac", "NoMac sign-in", ["NoMac"], true, KeyLocation(kind: "cli-login", label: "NoMac CLI sign-in", path: "~/.nomac/credentials.json"), ago: 2),
         ], devices: [
