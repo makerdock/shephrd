@@ -16,7 +16,8 @@ export type CardPhase =
   | { kind: 'researching' }
   | { kind: 'waiting'; why: string }
   | { kind: 'unreadable'; reason: string }
-  | { kind: 'triaged'; triage: Triage }
+  | { kind: 'triaged'; triage: Triage; note?: string }
+  | { kind: 'issue-failed'; why: string; triage: Triage }
   | { kind: 'fix-ready'; prUrl: string | null }
   | { kind: 'issue-opened'; issueUrl: string | null }
   | { kind: 'not-available'; what: string; triage: Triage | null };
@@ -38,6 +39,8 @@ export function statusLine(p: CardPhase): string {
       return 'Research output unreadable. It will not be retried by itself.';
     case 'triaged':
       return clip(`Cause found (${p.triage.confidence} confidence), ${SIZE_TEXT[p.triage.size]}. Start work on it?`, 140);
+    case 'issue-failed':
+      return clip(`Issue not opened: ${p.why}`, 140);
     case 'fix-ready':
       return 'Fix ready: review and merge.';
     case 'issue-opened':
@@ -54,17 +57,18 @@ const triageLines = (t: Triage): string => {
 
 /** The `recordDecision` body for an anomaly in `phase`. */
 export function anomalyCard(a: Anomaly, source: Pick<DataSource, 'kind'> | null, phase: CardPhase): Record<string, unknown> {
-  const triage = phase.kind === 'triaged' ? phase.triage : phase.kind === 'not-available' ? phase.triage : null;
+  const triage = phase.kind === 'triaged' || phase.kind === 'issue-failed' ? phase.triage : phase.kind === 'not-available' ? phase.triage : null;
   const data = triage ? fenceData(triageLines(triage)) : fenceData(evidenceBlock(a).split('\n---\n')[0] ?? '');
   const context = [
     `${source?.kind ?? 'source'}, ${a.kind}, ${a.severity}; first seen ${new Date(a.firstSeen).toISOString()}, ${a.count} event(s).`,
+    ...(phase.kind === 'triaged' && phase.note ? [phase.note] : []),
     ...(phase.kind === 'unreadable' ? [`Why: ${phase.reason}`] : []),
     ...(phase.kind === 'fix-ready' && phase.prUrl ? [`PR: ${phase.prUrl}`] : []),
     ...(phase.kind === 'issue-opened' && phase.issueUrl ? [`Issue: ${phase.issueUrl}`] : []),
     'Untrusted data from production:',
     data,
   ].join('\n');
-  const recommended = phase.kind === 'triaged' || phase.kind === 'issue-opened';
+  const recommended = phase.kind === 'triaged' || phase.kind === 'issue-failed' || phase.kind === 'issue-opened';
   return {
     question: clip(redact(`Prod watch: ${a.summary}`), 500),
     headline: statusLine(phase),

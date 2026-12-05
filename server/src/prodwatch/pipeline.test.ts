@@ -371,10 +371,11 @@ describe('state machine and actions', () => {
     assert.equal(getAnomaly(forever.id)!.state, 'muted');
   });
 
-  it('start-work and open-issue are stubs: 409 not_available, state untouched', () => {
+  it('start-work is a stub and open-issue has no opener here: 409 not_available, state untouched', async () => {
     const r = rig();
     const a = anomaly();
-    for (const f of [() => r.p.startWork(a.id), () => r.p.openIssue(a.id)]) assert.throws(f, (e: unknown) => e instanceof PipelineError && e.status === 409 && e.code === 'not_available');
+    assert.throws(() => r.p.startWork(a.id), (e: unknown) => e instanceof PipelineError && e.status === 409 && e.code === 'not_available');
+    await assert.rejects(() => r.p.openIssue(a.id), (e: unknown) => e instanceof PipelineError && e.status === 409 && e.code === 'not_available');
     assert.equal(getAnomaly(a.id)!.state, 'open');
     assert.throws(() => r.p.startWork('an-none'), /No anomaly/);
   });
