@@ -250,7 +250,7 @@ struct AgentToolsSettingsView: View {
 
     /// One harness's cell for one MCP server: what its config says, or ⚠ when one of this Workspace's agents of that
     /// harness reported it failed or needing sign-in.
-    private func mcpMark(_ m: McpInventoryEntry, _ h: CapabilityHarness, _ wsId: String) -> HarnessMark.Mark {
+    private func mcpMark(_ m: McpInventoryEntry, _ h: CapabilityHarness, _ wsId: String) -> HarnessCellMark.Mark {
         let reported = store.agentCapabilities.values.filter { $0.workspaceId == wsId && $0.harness == h }
         if reported.contains(where: { $0.mcps.contains { $0.name == m.name && ($0.status == .failed || $0.status == .needsAuth) } }) {
             return .failed
