@@ -2,18 +2,32 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import type { LanDevice, ServerEvent } from '@shephrd/shared';
 import { SkillError, SkillsService } from './service.ts';
 import type { CapabilitiesFleet } from '../capabilities/routes.ts';
+import { catalogRouter } from './catalog-routes.ts';
+import { createCatalog, type Catalog } from './catalog.ts';
+import { createUpdates, type UpdateRegistry, type Updates } from './updates.ts';
 
 /**
  * Skills routes (docs/API.md "Skills"), mounted on the API router at `/api` and NEVER under `/api/mcp`: no agent can
- * import, enable or update a skill. This is the aggregator: T3, T4 and T6 each add one line below.
+ * import, enable or update a skill. This is the aggregator: T4 and T6 each add one line below (T3's routes are mounted by http/routes.ts).
  *
  * Who may call what (D3): the Mac on localhost (it carries `X-Shephrd: 1`) may do everything; a `full`-scope remote
  * device may only read, disable and remove; a `phone` device never reaches these routes (not on the LAN allowlist).
  * The handler checks `res.locals.device` itself, so a change to the allowlist cannot open an import to a device.
  */
 
+/** T4's port onto T2's registry: the service reads and writes `skills.json`; the checker only ever sets `update`. */
+export function registryOf(service: SkillsService): UpdateRegistry {
+  return {
+    list: () => service.listInstalled(),
+    get: (id) => service.getInstalled(id),
+    setUpdate: (id, update) => service.setUpdate(id, update),
+  };
+}
+
 export interface SkillsRouterOptions {
   service?: SkillsService;
+  catalog?: Catalog;
+  updates?: Updates;
   emit?: (ev: ServerEvent) => void;
 }
 
@@ -65,7 +79,10 @@ export function skillsRouter(_fleet: CapabilitiesFleet, opts: SkillsRouterOption
   r.post('/skills/:id/update', write(false), json, handle((req, res) => service.update(String(req.params.id), req.body?.toRef, req.body?.reviewedHash, callerOf(res))));
   r.delete('/skills/:id', write(true), handle((req, res) => service.remove(String(req.params.id), callerOf(res))));
 
-  // T3, T4 and T6 mount their routes here (one line each).
+  // T3 (workspace skills) is mounted by http/routes.ts; T4 and T6 add their line here. The update check is a write, so
+  // it gets the X-Shephrd guard first. None of the `:id` routes above match `GET /skills/catalog`.
+  r.post('/skills/:id/update/check', write(false));
+  r.use(catalogRouter(opts.catalog ?? createCatalog(), opts.updates ?? createUpdates({ registry: registryOf(service) })));
 
   return r;
 }

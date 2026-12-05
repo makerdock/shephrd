@@ -1,4 +1,4 @@
-import express, { type NextFunction, type Request, type Response } from 'express';
+import express, { type Response } from 'express';
 import type { Catalog } from './catalog.ts';
 import { UpdateError, type Updates } from './updates.ts';
 
@@ -7,11 +7,9 @@ import { UpdateError, type Updates } from './updates.ts';
  *
  * - `GET /skills/catalog?q&limit` and `GET /skills/catalog/:owner/:repo/:skillId`: the skills.sh adapter (catalog.ts).
  * - `POST /skills/:id/update/check`: look upstream, record `update`, apply nothing.
- * - `GET /skills/:id/review?to=<sha>`: with `to`, T2's review plus `diffFrom`; without it, `next()` so T2's handler answers.
- * - `POST /skills/:id/update {toRef, reviewedHash}`: stage a reviewed update as pending-review.
  *
- * Mount this router before T2's lifecycle router so `/skills/catalog` is not read as an `:id`. Writes are
- * localhost-only (http/guard.ts); the phone allowlist (lan/app.ts) does not list any of these.
+ * Mount this router before T2's lifecycle routes so `/skills/catalog` is not read as an `:id`. The check is a write: the
+ * aggregator (`skills/routes.ts`) puts the `X-Shephrd` guard in front of it. Not on the phone allowlist (lan/app.ts).
  */
 export function catalogRouter(catalog: Catalog, updates: Updates) {
   const r = express.Router();
@@ -36,23 +34,6 @@ export function catalogRouter(catalog: Catalog, updates: Updates) {
   r.post('/skills/:id/update/check', async (req, res) => {
     try {
       res.json(await updates.check(String(req.params.id)));
-    } catch (e) {
-      fail(res, e);
-    }
-  });
-
-  r.get('/skills/:id/review', async (req: Request, res: Response, next: NextFunction) => {
-    if (typeof req.query.to !== 'string') return next();
-    try {
-      res.json(await updates.reviewWithDiff(String(req.params.id), req.query.to));
-    } catch (e) {
-      fail(res, e);
-    }
-  });
-
-  r.post('/skills/:id/update', async (req, res) => {
-    try {
-      res.json(await updates.applyUpdate(String(req.params.id), req.body));
     } catch (e) {
       fail(res, e);
     }

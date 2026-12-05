@@ -1,36 +1,24 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { InstalledSkill, SkillReview, SkillUpdateRequest } from '@shephrd/shared';
-import { fetchQuarantine, lsRemote, SHA_RE, type RemoteFile, type RemoteOptions } from './remote.ts';
+import type { InstalledSkill } from '@shephrd/shared';
+import { fetchQuarantine, lsRemote, type RemoteOptions } from './remote.ts';
 
 /**
- * The update checker (D5) and the on-demand update diff. The check asks the git remote for the source's current commit
+ * The update checker (D5). The check asks the git remote for the source's current commit
  * (`git ls-remote`, no clone) and, when it moved, reads the skill folder's tree SHA from a throwaway blobless fetch;
  * an equal tree SHA means upstream changed something else in the repo, so nothing is recorded. It writes only
  * `update` on the registry entry. It never fetches into the content store, never changes the pin and never enables
- * anything: applying an update is `applyUpdate`, which needs a review of the exact new hash and leaves the new version
- * `pending-review` while the old pin stays as it was.
+ * anything. Reviewing an update (`GET /skills/:id/review?toRef`) and applying one (`POST /skills/:id/update`) are T2's.
  *
- * T2's registry is reached through `UpdateRegistry` (the functions T2 exports) so this file owns no storage format.
+ * T2's registry is reached through `UpdateRegistry` (`SkillsService` implements it, see `registryOf` in routes.ts) so
+ * this file owns no storage format.
  */
 
 export interface UpdateRegistry {
   list(): InstalledSkill[];
   get(id: string): InstalledSkill | undefined;
   /** Set or clear `update` on the entry; returns the entry. */
-  setUpdate(id: string, update: InstalledSkill['update'] | undefined): InstalledSkill | undefined;
-  /**
-   * Put the verified new version into the content store as pending-review next to the old pin, which keeps its state until
-   * the new one is enabled. Returns the entry as the registry now holds it.
-   */
-  stageUpdate(id: string, next: { ref: string; hash: string; treeSha?: string; files: RemoteFile[] }): InstalledSkill;
-  /** sha256 of each file of the stored content under `hash` (CRLF→LF), by path. */
-  storedFiles(hash: string): Map<string, string> | undefined;
-  /** T2's `skills/hash.ts` `computedHash` over fetched files. */
-  computeHash(files: RemoteFile[]): string;
-  /** T2's review for `id` without a diff. */
-  review(id: string): SkillReview | undefined;
+  setUpdate(id: string, update: InstalledSkill['update'] | undefined): Promise<InstalledSkill | undefined>;
 }
 
 export interface UpdateDeps {
@@ -50,8 +38,6 @@ export class UpdateError extends Error {
 const gitBacked = (s: InstalledSkill): s is InstalledSkill & { source: { repo: string } } =>
   (s.source.kind === 'skills.sh' || s.source.kind === 'github') && !!s.source.repo;
 
-const sha256 = (b: Buffer): string => crypto.createHash('sha256').update(b.toString('utf8').replace(/\r\n/g, '\n')).digest('hex');
-
 export function createUpdates(deps: UpdateDeps) {
   const now = deps.now ?? Date.now;
   const { registry } = deps;
@@ -64,11 +50,12 @@ export function createUpdates(deps: UpdateDeps) {
     try {
       const sha = await lsRemote(skill.source.repo, skill.source.requestedRef, deps.remote);
       if (!sha) return skill;
-      if (sha === skill.source.ref) return registry.setUpdate(id, undefined) ?? skill;
+      if (sha === skill.source.ref) return (await registry.setUpdate(id, undefined)) ?? skill;
       const { treeSha } = await fetchQuarantine(skill.source.repo, sha, skill.source.path, false, deps.remote);
-      if (treeSha && treeSha === skill.source.treeSha) return registry.setUpdate(id, undefined) ?? skill;
+      if (treeSha && treeSha === skill.source.treeSha) return (await registry.setUpdate(id, undefined)) ?? skill;
+      if (skill.update?.ref === sha) return skill; // already recorded
       // `hash` is the upstream tree SHA here: the real content hash is computed at review time.
-      return registry.setUpdate(id, { ref: sha, hash: treeSha ?? sha, foundAt: now() }) ?? skill;
+      return (await registry.setUpdate(id, { ref: sha, hash: treeSha ?? sha, foundAt: now() })) ?? skill;
     } catch {
       return skill; // offline or the repo moved: keep what was known
     }
@@ -81,49 +68,7 @@ export function createUpdates(deps: UpdateDeps) {
     }
   }
 
-  /** `GET /skills/:id/review?to=<sha>`: T2's review plus `diffFrom`, fetching `to` into quarantine on demand. */
-  async function reviewWithDiff(id: string, to: string): Promise<SkillReview> {
-    const base = registry.review(id);
-    if (!base) throw new UpdateError(404, 'unknown skill');
-    const skill = base.skill;
-    if (!gitBacked(skill)) throw new UpdateError(400, 'skill has no upstream');
-    if (!SHA_RE.test(to)) throw new UpdateError(400, 'to must be a 40-hex commit SHA');
-    const target = await fetchTarget(skill, to);
-    const old = registry.storedFiles(skill.hash) ?? new Map<string, string>();
-    const next = new Map(target.files.map((f) => [f.path, sha256(f.content)]));
-    const changed: NonNullable<SkillReview['diffFrom']>['changed'] = [];
-    for (const [p, h] of next) {
-      const before = old.get(p);
-      if (before === undefined) changed.push({ path: p, status: 'added' });
-      else if (before !== h) changed.push({ path: p, status: 'modified' });
-    }
-    for (const p of old.keys()) if (!next.has(p)) changed.push({ path: p, status: 'removed' });
-    changed.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-    return { ...base, diffFrom: { ref: to, hash: registry.computeHash(target.files), changed } };
-  }
-
-  async function fetchTarget(skill: InstalledSkill & { source: { repo: string } }, sha: string) {
-    try {
-      return await fetchQuarantine(skill.source.repo, sha, skill.source.path, true, deps.remote);
-    } catch {
-      throw new UpdateError(502, 'could not fetch that commit');
-    }
-  }
-
-  /** `POST /skills/:id/update`: 409 unless `reviewedHash` is the hash of what `toRef` really contains. */
-  async function applyUpdate(id: string, req: SkillUpdateRequest): Promise<InstalledSkill> {
-    const skill = registry.get(id);
-    if (!skill) throw new UpdateError(404, 'unknown skill');
-    if (!gitBacked(skill)) throw new UpdateError(400, 'skill has no upstream');
-    if (typeof req?.toRef !== 'string' || !SHA_RE.test(req.toRef)) throw new UpdateError(400, 'toRef must be a 40-hex commit SHA');
-    if (typeof req.reviewedHash !== 'string') throw new UpdateError(400, 'reviewedHash required');
-    const target = await fetchTarget(skill, req.toRef);
-    const hash = registry.computeHash(target.files);
-    if (hash !== req.reviewedHash) throw new UpdateError(409, 'reviewedHash does not match the content at toRef');
-    return registry.stageUpdate(id, { ref: req.toRef, hash, treeSha: target.treeSha, files: target.files });
-  }
-
-  return { check, checkAll, reviewWithDiff, applyUpdate };
+  return { check, checkAll };
 }
 
 export type Updates = ReturnType<typeof createUpdates>;

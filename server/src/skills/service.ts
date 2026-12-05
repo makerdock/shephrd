@@ -81,6 +81,30 @@ export class SkillsService {
     };
   }
 
+  /** The registry's own skills (no built-ins), for the update checker. */
+  listInstalled(): InstalledSkill[] {
+    return readRegistry(this.paths.registry);
+  }
+
+  getInstalled(id: string): InstalledSkill | undefined {
+    return readRegistry(this.paths.registry).find((s) => s.id === id);
+  }
+
+  /** Record (or clear) what upstream has for a skill. Only `update` changes: never the pin, hash or state, and no audit line. */
+  setUpdate(id: string, update: InstalledSkill['update'] | undefined): Promise<InstalledSkill | undefined> {
+    return this.serial(() => {
+      const all = readRegistry(this.paths.registry);
+      const skill = all.find((s) => s.id === id);
+      if (!skill) return undefined;
+      if (JSON.stringify(skill.update) === JSON.stringify(update)) return skill;
+      if (update) skill.update = update;
+      else delete skill.update;
+      writeRegistry(this.paths.registry, all);
+      this.announce();
+      return skill;
+    });
+  }
+
   private announce(): void {
     const ev: SkillsEvent = { type: 'skills', skills: this.overview() };
     this.emit(ev);
