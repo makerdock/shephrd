@@ -41,6 +41,10 @@ struct SidebarView: View {
             // The selected Workspace's closed and archived Sessions, collapsed by default (ClosedSessionsSection.swift):
             // the way back to them since the Projects list left the Workspace tab (#177).
             ClosedSessionsSection()
+            // Machines: servers, paired devices, Instabox boxes and NoMac (`Views/Machines`).
+            SidebarMachinesRow()
+                .padding(.horizontal, 10)
+                .padding(.bottom, 6)
             FleetSummary()
         }
         // The floating panel (`floatingPanel()`) draws the fill; none here, so the sidebar reads as one panel.
@@ -259,6 +263,25 @@ struct OverviewRow: View {
         }
         .buttonStyle(RowButtonStyle(selected: store.showOverview))
         .help("Needs you and each project's standup, across every Workspace")
+    }
+}
+
+/// The sidebar's Machines entry, just above the footer (⌘⇧M): opens the Machines page in the main area.
+struct SidebarMachinesRow: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        Button { store.openMachines() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "server.rack").font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(store.showMachines ? Theme.textStrong : Theme.icon).frame(width: 20, height: 20)
+                Text("Machines").font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
+                Spacer(minLength: 4)
+            }
+            .padding(8)
+        }
+        .buttonStyle(RowButtonStyle(selected: store.showMachines))
+        .help("Servers, paired devices, Instabox boxes and NoMac (⇧⌘M)")
     }
 }
 
