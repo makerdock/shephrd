@@ -9,6 +9,7 @@ import { withReply } from './reply.ts';
 import { withNotice } from './notice.ts';
 import { resultText, toolDetail, trimOutput } from './tool-detail.ts';
 import { stats } from './stats.ts';
+import { streamMessageId, wasStreamed } from './streamed.ts';
 
 /**
  * Reads Claude Code session transcripts (`~/.claude/projects/<cwd-slug>/<session>.jsonl`)
@@ -133,6 +134,11 @@ export class TranscriptTracker {
   private offset = 0;
   private remainder = '';
   private lastAssistantMsgId: string | null = null;
+  /**
+   * The API message the last text message came from and how many text messages it has made: a streamed reply's
+   * messages are named `streamMessageId(msgId, n)` (streamed.ts), the ids its live text went out under.
+   */
+  private segmentOf: { msgId: string; count: number } | null = null;
   /** Claude re-logs `pr-link` for the same PR; announce each PR once. */
   private seenPrs = new Set<string>();
   /**
@@ -191,6 +197,7 @@ export class TranscriptTracker {
       this.remainder = '';
       this.messages = [];
       this.seenPrs.clear();
+      this.segmentOf = null;
       this.sessionTargets.clear();
       this.apiErrors.clear();
     }
@@ -249,6 +256,18 @@ export class TranscriptTracker {
       }
     }
     return [...changed.values()];
+  }
+
+  /**
+   * A new assistant text message's id: the line's uuid, or for a reply whose text was streamed to viewers (streamed.ts)
+   * the id it streamed under, so the finished message replaces the streamed one in the apps instead of joining it.
+   */
+  private textId(line: TranscriptLine, id: string): string {
+    const msgId = line.message?.id;
+    if (!msgId) return id;
+    const n = this.segmentOf?.msgId === msgId ? this.segmentOf.count : 0;
+    this.segmentOf = { msgId, count: n + 1 };
+    return wasStreamed(this.sessionId, msgId) ? streamMessageId(msgId, n) : id;
   }
 
   private push(msg: ChatMessage): ChatMessage {
@@ -325,7 +344,7 @@ export class TranscriptTracker {
             // Each JSONL line holds a complete text block, so the message is never mid-block here (not streaming).
             out.push(withRich(last));
           } else {
-            out.push(this.push(withRich({ id, role: 'assistant', text: part.text, ts })));
+            out.push(this.push(withRich({ id: this.textId(line, id), role: 'assistant', text: part.text, ts })));
           }
           if (line.isApiErrorMessage) this.apiErrors.add(this.messages.at(-1)!.id);
           this.lastAssistantMsgId = msgId;
