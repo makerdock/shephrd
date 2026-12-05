@@ -206,6 +206,7 @@ struct MachinesView: View {
                             if b.box?.orphan == true { MachinesTag("no Session owns it", warn: true) }
                         }
                         Text(Self.boxDetail(b)).font(Theme.font(12)).foregroundStyle(Theme.text)
+                        if let why = b.box?.ownerSessionId.flatMap({ store.orchestrator($0) })?.execution?.whyLine { Text(why).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint) }
                     }
                 } actions: {
                     if let owner = b.box?.ownerSessionId { Button("Open Session") { store.openSession(owner) } }

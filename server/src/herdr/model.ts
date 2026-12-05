@@ -1,4 +1,4 @@
-import type { Agent, HarnessId, Orchestrator, SessionInfo, SpawnCount, SpawnTally, SpawnedAgent, SessionOutcome, UnattributedCount, WorkKind, Workspace } from '@shephrd/shared';
+import type { Agent, HarnessId, Orchestrator, RunnerChosenBy, SessionInfo, SpawnCount, SpawnTally, SpawnedAgent, SessionOutcome, UnattributedCount, WorkKind, Workspace } from '@shephrd/shared';
 import type { HerdrAgent, HerdrPane, HerdrSnapshot, HerdrTab, HerdrTokens, HerdrWorkspace, RawHerdrAgent, RawHerdrSnapshot } from './types.ts';
 
 /** `Agent.kind` for an agent herdr has not detected yet (its tab is still starting). */
@@ -140,6 +140,7 @@ export function spawnCountsByTab(snap: HerdrSnapshot, spawnedOut?: Map<string, S
         runner: box ? 'cloud' : 'local',
         ...(box ? { box } : {}),
         ...(t[RUNNER_NOTE_TOKEN] ? { note: t[RUNNER_NOTE_TOKEN].slice(0, 300) } : {}),
+        ...(chosenByStamp(t[RUNNER_BY_TOKEN]) ? { chosenBy: chosenByStamp(t[RUNNER_BY_TOKEN])! } : {}),
         paneId: agent.pane_id,
         workspaceId: agent.workspace_id,
         kind: agent.agent,
@@ -272,6 +273,9 @@ export const RUNNER_TOKEN = 'shephrd_runner';
 export const BOX_TOKEN = 'shephrd_box';
 /** Why a Worker runs locally although Instabox is the default (`cloud/worker-runner.ts`); stamped with `shephrd_runner=local`. */
 export const RUNNER_NOTE_TOKEN = 'shephrd_runner_note';
+/** Why a Session/Worker runs where it does (one line) and who decided (`RunnerChosenBy`); `cloud/default-runner.ts`. */
+export const RUNNER_REASON_TOKEN = 'shephrd_runner_reason';
+export const RUNNER_BY_TOKEN = 'shephrd_runner_by';
 /** A mirror pane's bare shell prompt, read when an attach line is typed (`cloud/reattach.ts`): tells typed text from the prompt after a drop. */
 export const PROMPT_TOKEN = 'shephrd_prompt';
 
@@ -304,6 +308,8 @@ export function ideaAgentPanes(snap: Pick<HerdrSnapshot, 'panes' | 'agents'>): M
   return out;
 }
 
+const chosenByStamp = (v: string | undefined): RunnerChosenBy | null =>
+  v === 'workspace-agent' || v === 'workspace-default' || v === 'server-fallback' || v === 'global-default' ? v : null;
 const workKind = (v: string | undefined): WorkKind | null => (v === 'feature' || v === 'bug' ? v : null);
 const outcomeStamp = (v: string | undefined): SessionOutcome | null => (v === 'pr' || v === 'plan' || v === 'ops' || v === 'answer' ? v : null);
 
@@ -315,7 +321,7 @@ function tabSession(workspaceId: string, lead: HerdrAgent, pane: HerdrPane | und
   const t = { ...(pane?.tokens ?? {}), ...(lead.tokens ?? {}) } as Record<string, string | undefined>;
   if (t[PARENT_TOKEN] !== workspaceId) return null;
   const cloud = t[RUNNER_TOKEN] === 'cloud' && t[BOX_TOKEN] ? { box: t[BOX_TOKEN], provider: 'instabox' as const } : undefined;
-  return { herdrWorkspaceId: workspaceId, branch: t[BRANCH_TOKEN] || null, path: lead.cwd ?? pane?.cwd ?? '', requestId: t[REQUEST_TOKEN] ?? null, inTab: true, kind: workKind(t[KIND_TOKEN]), outcome: outcomeStamp(t[OUTCOME_TOKEN]), ...(cloud ? { cloud } : {}) };
+  return { herdrWorkspaceId: workspaceId, branch: t[BRANCH_TOKEN] || null, path: lead.cwd ?? pane?.cwd ?? '', requestId: t[REQUEST_TOKEN] ?? null, inTab: true, kind: workKind(t[KIND_TOKEN]), outcome: outcomeStamp(t[OUTCOME_TOKEN]), ...(cloud ? { cloud } : {}), ...(t[RUNNER_REASON_TOKEN] ? { runnerReason: t[RUNNER_REASON_TOKEN].slice(0, 300) } : {}), ...(chosenByStamp(t[RUNNER_BY_TOKEN]) ? { runnerBy: chosenByStamp(t[RUNNER_BY_TOKEN])! } : {}) };
 }
 
 /**

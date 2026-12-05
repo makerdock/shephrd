@@ -31,7 +31,7 @@ export type * from './machines.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';
 import type { CapabilitiesEvent } from './capabilities.ts';
-import type { AgentLevel, ClosedSession, ExecutionInfo, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, SessionPhase, SessionRunner, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
+import type { AgentLevel, ClosedSession, ExecutionInfo, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, RunnerChosenBy, RunnerPin, SessionPhase, SessionRunner, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 
@@ -98,6 +98,8 @@ export interface SpawnedAgent {
   box?: string;
   /** Why a Worker runs locally although Instabox is the default (`shephrd_runner_note` stamp). */
   note?: string;
+  /** Who chose its runner (`shephrd_runner_by` stamp); absent on Workers from before M7. */
+  chosenBy?: RunnerChosenBy;
 }
 
 export interface Orchestrator extends ListItemFields {
@@ -245,6 +247,8 @@ export interface Workspace {
    * agent now runs headless in the server (`workspaceAgent`); this stays for tabs started before that.
    */
   workspaceAgentId: string | null;
+  /** Where new Sessions run (`auto` when unset): the Workspace's pin, set from the Mac. */
+  runnerDefault?: RunnerPin;
   /** The headless Workspace agent (Claude Agent SDK) for this Workspace. */
   workspaceAgent: WorkspaceAgentState;
   /** Recently closed Projects and Sessions you can reopen, newest first. */

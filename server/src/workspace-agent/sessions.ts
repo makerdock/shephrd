@@ -4,13 +4,13 @@ import { promisify } from 'node:util';
 import { mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, WorkKind, Workspace } from '@shephrd/shared';
+import type { RunnerChosenBy, ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
 import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
 import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import { locateOptions } from '../prompts/answer.ts';
-import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
+import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN } from '../herdr/model.ts';
 import { DECISION_LINE, OUTCOME_BRIEF, deliverNote, outcomeFooter } from './outcomes.ts';
 import { visualProofBrief } from './visual-proof.ts';
 import { SECRET_LINE } from '../secrets/help.ts';
@@ -30,6 +30,7 @@ import { armSession } from './liveness.ts';
 import { CLOUD_FOOTER, closeCloud, cloudActed, spawnCloud } from '../cloud/session.ts';
 import { originDefault, originRepo } from '../cloud/repo.ts';
 import { type RunnerChoice, chooseRunner } from '../cloud/default-runner.ts';
+import { readRunnerPin } from '../workspaces/runner-pin.ts';
 import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { systemTurn } from '../transcripts/notice.ts';
 
@@ -280,11 +281,14 @@ export interface Spawned {
  * Where an orchestrator's Session runs (`cloud/default-runner.ts`): the runner it asked for, else a box when Settings →
  * Instabox is on and this repo can run in one, else here, with the reason.
  */
-export async function resolveRunner(ws: Workspace, opts: { runner?: SessionRunner; harness?: TabAgentKind }): Promise<RunnerChoice> {
+export async function resolveRunner(ws: Workspace, opts: { runner?: SessionRunner; runnerReason?: string; harness?: TabAgentKind }): Promise<RunnerChoice> {
   const { enabled } = readInstaboxPrefs();
-  if (opts.runner || !enabled) return chooseRunner({ ...opts, enabled, repo: null, committed: false });
+  const { runnerReason: reason, ...rest } = opts;
+  const pin = readRunnerPin(ws.root);
+  // The repo facts matter only when a box is a candidate: nothing asked for, and Instabox on or the Workspace pinned to it.
+  if (opts.runner || (!enabled && pin !== 'cloud') || pin === 'local') return chooseRunner({ ...rest, reason, pin, enabled, repo: null, committed: false });
   const root = ws.root ?? '';
-  return chooseRunner({ ...opts, enabled, repo: await originRepo(root), committed: !!root && (await hasCommits(root)) });
+  return chooseRunner({ ...rest, reason, pin, enabled, repo: await originRepo(root), committed: !!root && (await hasCommits(root)) });
 }
 
 /** Whether the repo has a commit to branch from. */
@@ -318,7 +322,7 @@ export async function repoFolder(root: string, fallback: string): Promise<string
 
 export async function spawnSession(
   ws: Workspace,
-  opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner },
+  opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner; runnerReason?: string; runnerBy?: RunnerChosenBy },
 ): Promise<Spawned> {
   if (!ws.root) throw new Error(`${ws.name} has no folder`);
   const outcome = opts.outcome ?? 'pr';
@@ -346,7 +350,7 @@ export async function spawnSession(
   try {
     req = existing ?? newRequest(ws.id, opts.request, opts.prompt);
     tab = await createTab(ws.id, cwd, opts.title.slice(0, 48));
-    await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, ...(branch ? { [BRANCH_TOKEN]: branch } : {}) });
+    await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, ...(branch ? { [BRANCH_TOKEN]: branch } : {}), ...(opts.runnerReason ? { [RUNNER_REASON_TOKEN]: opts.runnerReason.slice(0, 300) } : {}), ...(opts.runnerBy ? { [RUNNER_BY_TOKEN]: opts.runnerBy } : {}) });
     // Related earlier work from long-term memory (memory/inject.ts), never the request itself; '' when nothing clears the bar.
     const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
     first = `${rolePreamble(kind, ws.name)}${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${memory}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`;
@@ -399,7 +403,7 @@ export async function spawnSession(
  * and Claude Code live in a sandbox box and the tab mirrors it over SSH. Needs a GitHub `origin` (the box clones it) and
  * Claude Code (no other harness runs in the box yet). Caps refuse with a 429 `CloudError`; nothing is left behind.
  */
-async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; requestId?: string; harness?: TabAgentKind }): Promise<Spawned> {
+async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; requestId?: string; harness?: TabAgentKind; runnerReason?: string; runnerBy?: RunnerChosenBy }): Promise<Spawned> {
   const root = ws.root!;
   const outcome = opts.outcome ?? 'pr';
   if (opts.harness && opts.harness !== 'claude') throw new Error('A cloud Session runs Claude Code only; drop `harness` or use runner: local.');
@@ -414,7 +418,7 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: s
   let out: Awaited<ReturnType<typeof spawnCloud>>;
   const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
   try {
-    out = await spawnCloud({ ws, title: opts.title, kind: opts.kind, outcome, branch, base, repo, requestId: req.id, brief: `${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
+    out = await spawnCloud({ ws, title: opts.title, kind: opts.kind, outcome, branch, base, repo, requestId: req.id, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief: `${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
   } catch (err) {
     if (!existing) {
       req.status = 'cancelled';
