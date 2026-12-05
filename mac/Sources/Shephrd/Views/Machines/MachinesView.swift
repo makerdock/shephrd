@@ -11,6 +11,8 @@ struct MachinesView: View {
     @State private var showPair = false
     @State private var repairing: ServerConnection?
     @State private var sheet: Sheet?
+    /// "Re-pair phones" for the shown server: its id, while the QR sheet is open.
+    @State private var repairPhonesOn: String?
     /// A box stop / delete, or NoMac's Stop, waiting for the first confirm (the server may still refuse and ask again).
     @State private var confirming: Confirm?
     /// Off-screen renders draw plain stacks (no ScrollView, Menu or `.task`).
@@ -64,6 +66,12 @@ struct MachinesView: View {
             Text(Self.refusalMessage(p))
         }
         .sheet(isPresented: $showPair) { PairServerSheet(replacing: repairing) }
+        .sheet(isPresented: Binding(get: { repairPhonesOn != nil }, set: { if !$0 { repairPhonesOn = nil } })) {
+            if let id = repairPhonesOn {
+                RepairPhonesSheet(serverName: machines.active?.name ?? store.serverName,
+                                  start: { try await machines.startPhonePairing(on: id) }, onClose: { repairPhonesOn = nil })
+            }
+        }
         .sheet(item: $sheet) { which in
             VStack(spacing: 0) {
                 HStack {
@@ -165,6 +173,9 @@ struct MachinesView: View {
                         Text(Self.deviceDetail(d, now: now)).font(Theme.font(12)).foregroundStyle(Theme.text)
                     }
                 } actions: {
+                    if d.status == .needsRepair, d.device?.scope != "full", d.actions.contains(.revoke) {
+                        Button("Re-pair phones") { repairPhonesOn = machines.activeId }
+                    }
                     if d.actions.contains(.revoke) {
                         Button("Revoke", role: .destructive) { revoke(d) }
                     }
@@ -177,6 +188,7 @@ struct MachinesView: View {
     /// "phone · seen 2h ago · expires in 12 d".
     static func deviceDetail(_ d: Machine, now: Date = Date()) -> String {
         guard let info = d.device else { return d.detail }
+        if d.status == .needsRepair, d.detail.contains("address changed") { return d.detail }
         var bits = [info.scope == "full" ? "Mac (full)" : "phone"]
         if let seen = info.lastSeenAt {
             bits.append("last seen " + RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: seen / 1000), relativeTo: now))

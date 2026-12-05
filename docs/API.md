@@ -1293,7 +1293,7 @@ Every machine this server knows about, in one list (`server/src/machines/`, type
   - `server` (always first): `{herdrConnected, load {level, perCore, cores, manualPause}, disk {freeBytes, totalBytes}, memory}`
     from the load guard. `unreachable` while herdr isn't connected; `paused` while Pause all is on; else the load level.
   - `device`: a paired phone or full-scope Mac, `{scope, lastSeenAt, expiresAt}`. Revoked devices are left out; an
-    expired one is `needs-repair` (pair it again).
+    expired one is `needs-repair` (pair it again), and so is a phone marked `needsRepairAt` (detail "address changed: re-pair"; it clears when that phone gets through again).
   - `box`: one of Shephrd's Instabox boxes (`instabox ls --meta shephrd=1`), `{state, ownerSessionId, orphan, worker}`.
     `orphan` is true when no live Session tab or cloud Worker pane uses it (the reaper deletes it once it pauses).
   - `nomac`: `{running, creditUsd?, capUsd?, spentTodayUsd?, elsewhere?}` from `nomac status --json` and the credit line
@@ -1985,9 +1985,9 @@ full-scope devices only (minus `PUT /api/lan`, see "Device scopes"):
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/api/lan` | | `LanStatus`: `enabled`, `listening`, `url`, `host`, `port`, `tls`, `fingerprint`, `error`, `pairing` (`{code, expiresAt, link, scope}` or null), `devices[]` (`LanDevice` with `scope`, newest first, revoked/expired included), `allowlist[]` (the phone scope's), `remote` (`LanRemote` `{host, hostnames}`: the bound address when it came from `SHEPHRD_REMOTE_HOST` or Tailscale, else null; the `SHEPHRD_REMOTE_HOSTNAMES`) |
+| GET | `/api/lan` | | `LanStatus`: `enabled`, `listening`, `url`, `host`, `port`, `tls`, `fingerprint`, `error`, `pairing` (`{code, expiresAt, link, scope}` or null), `devices[]` (`LanDevice` with `scope`, and `needsRepairAt` when the listener's address or certificate changed after the phone paired; newest first, revoked/expired included), `allowlist[]` (the phone scope's), `remote` (`LanRemote` `{host, hostnames}`: the bound address when it came from `SHEPHRD_REMOTE_HOST` or Tailscale, else null; the `SHEPHRD_REMOTE_HOSTNAMES`) |
 | PUT | `/api/lan` | `{enabled}` | `LanStatus`. Persisted in `<dataDir>/lan/settings.json`; turning it off closes every LAN connection. |
-| POST | `/api/lan/pairing` | `LanPairingRequest` `{scope?: 'phone'\|'full'}` (default `phone`; anything else → 400) | `LanStatus` with a fresh `pairing` of that scope (the old code stops working). 409 while not listening. `link`, the QR code's content, follows the scope: `shephrd-mobile://pair?url=<https://ip:port>&code=<code>&fp=<sha-256 hex>&name=<server name>` for `phone` (the iPhone app), `shephrd://pair?…` with the same parameters for `full` (the Mac app). `fp` is absent without TLS; `name` is `ServerInfo.name`, spaces as `%20`. Built in `server/src/lan/link.ts`. |
+| POST | `/api/lan/pairing` | `LanPairingRequest` `{scope?: 'phone'\|'full'}` (default `phone`; anything else → 400) | `LanStatus` with a fresh `pairing` of that scope (the old code stops working). 409 while not listening. `link`, the QR code's content, follows the scope: `shephrd-mobile://pair?url=<https://ip:port>&code=<code>&fp=<sha-256 hex>&name=<server name>&sid=<ServerInfo.id>` for `phone` (the iPhone app), `shephrd://pair?…` with the same parameters for `full` (the Mac app). `fp` is absent without TLS; `name` is `ServerInfo.name`, spaces as `%20`; `sid` is `ServerInfo.id`: a phone that already holds that server updates its entry in place (it matches on the id the pairing answers with), so "Re-pair phones" never adds a second entry. Built in `server/src/lan/link.ts`. |
 | DELETE | `/api/lan/pairing` | | `LanStatus`; cancels the open code. |
 | POST | `/api/lan/devices/:id/revoke` | | `LanStatus`; 404 for an unknown device. Revoking also ends that device's open responses (`LanApp.endDevice`), so a full-scope device revoking **itself** over the LAN gets `200` with an empty body (the response it is waiting on is one of them); its next request gets 401. |
 

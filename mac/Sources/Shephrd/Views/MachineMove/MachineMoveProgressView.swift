@@ -4,6 +4,7 @@ import SwiftUI
 /// Progress: one card per project with its step, its problem in plain words and what can be done about it.
 struct MoveProgressStage: View {
     var store: MachineMoveStore
+    @State private var repairingPhones = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -28,6 +29,9 @@ struct MoveProgressStage: View {
                 if !store.isUnfinished { Button("Done") { store.finishMove() }.buttonStyle(PrimaryButtonStyle()) }
             }
         }
+        .sheet(isPresented: $repairingPhones) {
+            RepairPhonesSheet(serverName: store.destinationName, start: { try await store.startPhonePairing() }, onClose: { repairingPhones = false })
+        }
     }
 
     private var tally: String {
@@ -47,6 +51,8 @@ struct MoveProgressStage: View {
                     + Text(r.1.to).font(Theme.mono(11.5))).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             }
             Text("Files, Sessions and reminders on \(store.sourceName) are still there, and what was running still runs.").font(Theme.font(12)).foregroundStyle(Theme.text)
+            Text("Phones paired with \(store.sourceName) don't follow a move: they pair once more with \(store.destinationName).").font(Theme.font(12)).foregroundStyle(Theme.text)
+            Button("Re-pair phones on \(store.destinationName)") { repairingPhones = true }.buttonStyle(QuietButtonStyle()).moveEnabled(!store.busy)
         }
         .moveCard()
     }

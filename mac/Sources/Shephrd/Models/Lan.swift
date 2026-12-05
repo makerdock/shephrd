@@ -21,7 +21,10 @@ struct LanDevice: Codable, Hashable, Identifiable, Sendable {
     var revokedAt: Double?
     /// `LanScope.phone` or `LanScope.full`; nil from a server older than device scopes.
     var scope: String?
+    /// Set (epoch ms) when the server's address or certificate changed after this phone paired: it has to pair again.
+    var needsRepairAt: Double?
 
+    var needsRepair: Bool { needsRepairAt != nil }
     var isFullScope: Bool { scope == LanScope.full }
 
     func isActive(now: Date = Date()) -> Bool {
