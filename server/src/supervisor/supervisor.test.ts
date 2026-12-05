@@ -115,6 +115,8 @@ describe('Supervisor server core', () => {
   after(shutdown);
 
   it('message → reply → resume across a restart', async () => {
+    // Other test files share this data dir and count turns too: compare with the count before this message.
+    const turnsBefore = readSupervisorState().turnsToday;
     const first = await call(port, 'POST', '/api/supervisor/messages', { headers: WRITE, body: { text: 'hello supervisor' } });
     assert.equal(first.status, 200);
     let res: SupervisorResponse | null = null;
@@ -124,7 +126,7 @@ describe('Supervisor server core', () => {
     });
     assert.equal(res!.paneId, SUPERVISOR_PANE_ID);
     assert.equal(res!.agent.workspaceId, 'supervisor');
-    assert.equal(res!.state.turnsToday, 1);
+    assert.equal(res!.state.turnsToday, turnsBefore + 1);
     assert.deepEqual(res!.settings, SUPERVISOR_DEFAULT_SETTINGS);
     const sessionId = res!.agent.sessionId!;
     assert.ok(sessionId);
@@ -148,7 +150,7 @@ describe('Supervisor server core', () => {
       const r = (await call(port, 'GET', '/api/supervisor')).body as SupervisorResponse;
       return r.content.mode === 'transcript' && r.content.messages.some((m) => m.text.includes('echo: second'));
     });
-    assert.equal(readSupervisorState().turnsToday, 2);
+    assert.equal(readSupervisorState().turnsToday, turnsBefore + 2);
   });
 
   it('streams its chat as messages events for agent:supervisor', async () => {

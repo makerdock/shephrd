@@ -70,6 +70,16 @@ const KICKOFF =
 
 export const agentPane = (workspaceId: string) => `agent:${workspaceId}`;
 
+/**
+ * The id a Needs-you feed (`GET /workspaces/:id/attention`, `/snoozed`, `/cleared`, `/recovering`) is read for: a
+ * Workspace's, or the Supervisor's (a pseudo-workspace in no Workspace list, with its own cards and no PRs or Sessions
+ * behind them). Null for anything else.
+ */
+export function attentionFeedId(fleet: Pick<Fleet, 'state'>, id: string): string | null {
+  if (id === SUPERVISOR_ID) return SUPERVISOR_ID;
+  return fleet.state.workspaces.some((w) => w.id === id) ? id : null;
+}
+
 export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const r = express.Router();
   const emit = (ev: ServerEvent) => fleet.emit('event', ev);
@@ -407,35 +417,36 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   });
 
   // ---- Needs you -----------------------------------------------------------------------------
+  /** `attentionFeedId`, answering 404 when it is null. */
+  const feedOf = (req: Request, res: Response): string | null => {
+    const id = attentionFeedId(fleet, String(req.params.id));
+    if (!id) res.status(404).json({ error: 'Workspace not found' });
+    return id;
+  };
+
   r.get('/workspaces/:id/attention', (req, res) => {
-    // The Supervisor's cards (a pseudo-workspace, in no Workspace list): its own feed, no PRs or Sessions behind it.
-    if (req.params.id === SUPERVISOR_ID) return void res.json(attention.list(SUPERVISOR_ID));
-    const w = ws(req, res);
-    if (!w) return;
-    res.json(attention.list(w.id));
+    const id = feedOf(req, res);
+    if (id) res.json(attention.list(id));
   });
 
   // Snoozed cards (snooze.ts): the "Snoozed (n)" row. Live through SSE `attention` `snoozed`. Also on the LAN.
   r.get('/workspaces/:id/attention/snoozed', (req, res) => {
-    const w = ws(req, res);
-    if (!w) return;
-    res.json(attention.listSnoozed(w.id));
+    const id = feedOf(req, res);
+    if (id) res.json(attention.listSnoozed(id));
   });
 
   // Cards cleared by themselves (cleared.ts): merged PRs and ended requests, the "Cleared (n)" history row. Live through
   // SSE `attention` `cleared`. Read-only; also on the LAN.
   r.get('/workspaces/:id/attention/cleared', (req, res) => {
-    const w = ws(req, res);
-    if (!w) return;
-    res.json(attention.listCleared(w.id));
+    const id = feedOf(req, res);
+    if (id) res.json(attention.listCleared(id));
   });
 
   // Cards an agent is fixing, or that wait on checks (recovery.ts): the "Agents fixing (n)" row. Live through SSE
   // `attention` `recovering`. Read-only; also on the LAN.
   r.get('/workspaces/:id/attention/recovering', (req, res) => {
-    const w = ws(req, res);
-    if (!w) return;
-    res.json(attention.listRecovering(w.id));
+    const id = feedOf(req, res);
+    if (id) res.json(attention.listRecovering(id));
   });
 
   // Snooze a card until `until` (epoch ms): gone from the list, badges and pushes until then or until it changes.

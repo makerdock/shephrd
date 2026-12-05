@@ -53,7 +53,9 @@ struct NeedsYouDock<Page: View, Panel: View>: View {
 
     var body: some View {
         let floats = NeedsYouDockLayout.floats(total: total)
-        HStack(spacing: 0) {
+        // Top-aligned: in a snapshot the panel drops its scroll view (`renderingSnapshot`) and can grow taller than the
+        // page; centred, it pushed the page down and its chat composer off the bottom of the render.
+        HStack(alignment: .top, spacing: 0) {
             page
                 .frame(width: NeedsYouDockLayout.pageWidth(total: total, collapsed: collapsed), alignment: .topLeading)
                 .frame(maxHeight: .infinity, alignment: .topLeading)
