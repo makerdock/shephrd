@@ -162,6 +162,7 @@ struct SecretFileForm: View {
                 Button("Upload") { upload() }
                     .buttonStyle(QuietButtonStyle(fill: Theme.accent, foreground: .white, size: 12.5))
                     .disabled(picked == nil)
+                    .opacity(picked == nil ? 0.45 : 1)
                     .keyboardShortcut(.defaultAction)
             }
             .foregroundStyle(Theme.textFaint)
@@ -178,7 +179,22 @@ struct SecretFileForm: View {
         }
     }
 
-    private var dropZone: some View {
+    /// The zone, taking drops. An off-screen render draws a drop target as a "prohibited" sign, so a snapshot gets it bare.
+    @ViewBuilder private var dropZone: some View {
+        if rendering {
+            zone
+        } else {
+            zone.onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
+                guard let p = providers.first else { return false }
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    if let url { Task { @MainActor in attach(url) } }
+                }
+                return true
+            }
+        }
+    }
+
+    private var zone: some View {
         VStack(spacing: 7) {
             if let picked {
                 HStack(spacing: 8) {
@@ -214,13 +230,6 @@ struct SecretFileForm: View {
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(targeted ? Theme.accent : (error != nil ? Theme.destructive.opacity(0.7) : Theme.line),
                                                                  style: StrokeStyle(lineWidth: targeted ? 1.5 : 1, dash: picked == nil ? [5, 3] : [])))
         .animation(rendering ? nil : .easeOut(duration: 0.15), value: targeted)
-        .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
-            guard let p = providers.first else { return false }
-            _ = p.loadObject(ofClass: URL.self) { url, _ in
-                if let url { Task { @MainActor in attach(url) } }
-            }
-            return true
-        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Drop a \(request.acceptLabel) file here")
     }
