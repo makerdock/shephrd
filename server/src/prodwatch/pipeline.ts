@@ -1,6 +1,6 @@
 import type { Anomaly, AnomalyState, ServerEvent } from '@shephrd/shared';
 import { recordAction } from '../audit.ts';
-import { redact } from '../redact.ts';
+import { redactPersonal } from '../redact.ts';
 import { BUTTONS, anomalyCard, digestCard, type CardPhase } from './card.ts';
 import { DAY_MS, startOfDay } from './baseline.ts';
 import { clearFix, failFix, getDigestCard, getFix, getResearch, researchStartedSince, saveTriage, saveUnreadable, setDigestCard, startFix, startResearch } from './pipeline-store.ts';
@@ -93,6 +93,9 @@ export interface PipelineDeps {
   audit?: typeof recordAction;
   log?(msg: string): void;
 }
+
+/** A fix may start from a triaged anomaly, and from one whose issue is open (the card asks "Start work on it?"). */
+const fixable = (a: Anomaly) => a.state === 'triaged' || (a.state === 'issue-opened' && !!a.issueUrl);
 
 const isOn = () => getSettings().mode === 'on';
 
@@ -305,7 +308,7 @@ export class ProdWatchPipeline {
     const fix = getFix(id);
     if (fix && !fix.error) return a;
     if (a.state === 'fix-ready') return a;
-    if (a.state !== 'triaged' || !getResearch(id)?.triage) throw new PipelineError(409, 'not_triaged', `Research has not triaged this anomaly yet (it is ${a.state})`);
+    if (!fixable(a) || !getResearch(id)?.triage) throw new PipelineError(409, 'not_triaged', `Research has not triaged this anomaly yet (it is ${a.state})`);
     this.audit('start-work', a, 'ok', `the user started work (${getResearch(id)!.triage!.size})`);
     if (!this.spawnFix(id, 'user')) throw new PipelineError(502, 'brief_failed', 'The Workspace agent could not be reached; try again');
     return getAnomaly(id)!;
@@ -315,7 +318,7 @@ export class ProdWatchPipeline {
   private spawnFix(id: string, trigger: 'auto' | 'user'): boolean {
     const a = getAnomaly(id);
     const triage = getResearch(id)?.triage;
-    if (!a || a.state !== 'triaged' || !triage) return false;
+    if (!a || !fixable(a) || !triage) return false;
     const fix = getFix(id);
     if (fix && !fix.error) return false;
     startFix(id, this.now(), trigger);
@@ -343,7 +346,7 @@ export class ProdWatchPipeline {
     if (!id || (r.status !== 'pr-opened' && r.status !== 'blocked')) return;
     this.enqueue(async () => {
       const a = getAnomaly(id);
-      if (!a || a.state !== 'triaged' || !getFix(id)) return;
+      if (!a || !fixable(a) || !getFix(id)) return;
       if (r.status === 'pr-opened') {
         const url = prUrlIn(`${r.summary}\n${r.needs}`);
         if (!url) return this.audit('fix-pr', a, 'error', 'pr-opened report without a GitHub PR link');
@@ -351,7 +354,7 @@ export class ProdWatchPipeline {
         await this.sync(id);
         this.audit('fix-pr', a, 'ok', `PR ${url}`);
       } else {
-        const why = redact(r.needs || r.summary).replace(/\s+/g, ' ').trim().slice(0, 200) || 'the fix Session could not finish';
+        const why = redactPersonal(r.needs || r.summary).replace(/\s+/g, ' ').trim().slice(0, 200) || 'the fix Session could not finish';
         failFix(id, why);
         this.audit('fix-pr', a, 'error', `blocked: ${why}`);
         await this.sync(id);
@@ -460,8 +463,11 @@ export class ProdWatchPipeline {
       }
       case 'fix-ready':
         return { kind: 'fix-ready', prUrl: a.prUrl };
-      case 'issue-opened':
+      case 'issue-opened': {
+        const fix = getFix(a.id);
+        if (fix) return fix.error ? { kind: 'fix-failed', reason: fix.error } : { kind: 'fix-started' };
         return { kind: 'issue-opened', issueUrl: a.issueUrl };
+      }
       case 'researching':
         return r?.error ? { kind: 'unreadable', reason: r.error } : { kind: 'researching' };
       default:
@@ -517,7 +523,7 @@ export class ProdWatchPipeline {
   }
 
   private audit(what: string, a: Anomaly, outcome: 'ok' | 'error', detail: string) {
-    void (this.d.audit ?? recordAction)({ who: 'prodwatch', what, target: a.workspaceId, outcome, detail: redact(`${a.id}: ${detail}`) }, this.now()).catch(() => {});
+    void (this.d.audit ?? recordAction)({ who: 'prodwatch', what, target: a.workspaceId, outcome, detail: redactPersonal(`${a.id}: ${detail}`) }, this.now()).catch(() => {});
   }
 }
 

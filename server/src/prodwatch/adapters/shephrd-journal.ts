@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { redact } from '../../redact.ts';
+import { redactPersonal } from '../../redact.ts';
 import { signatureOf } from '../fingerprint.ts';
 import type { AdapterQuery, ScanContext, ScanResult, Signal, SourceAdapter } from './types.ts';
 
@@ -45,7 +45,7 @@ interface Group {
 }
 
 /** An excerpt safe to store: redacted, then cut. Redaction runs first so a cut never splits a secret into something unmatched. */
-const excerpt = (text: string) => redact(text).slice(0, EXCERPT_CHARS);
+const excerpt = (text: string) => redactPersonal(text).slice(0, EXCERPT_CHARS);
 
 export function createJournalAdapter(run: JournalRunner = runJournalctl): SourceAdapter {
   return {
@@ -58,7 +58,7 @@ export function createJournalAdapter(run: JournalRunner = runJournalctl): Source
       const args = ['-u', 'shephrd', '-o', 'cat', '--no-pager', '-q', '-n', String(MAX_ENTRIES), `--since=@${Math.floor((q.now - q.sinceMinutes * 60_000) / 1000)}`];
       const needle = q.query?.toLowerCase();
       const lines = (await run(args)).split('\n').filter((l) => l.trim() && (!needle || l.toLowerCase().includes(needle)));
-      return lines.slice(-q.limit).map((l) => redact(l).slice(0, EXCERPT_CHARS));
+      return lines.slice(-q.limit).map((l) => redactPersonal(l).slice(0, EXCERPT_CHARS));
     },
 
     async scan(ctx: ScanContext): Promise<ScanResult> {

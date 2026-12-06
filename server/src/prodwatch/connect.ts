@@ -3,7 +3,7 @@ import { recordAction } from '../audit.ts';
 import { isReadOnlySlug } from '../composio/gate.ts';
 import { composio as defaultComposio } from '../composio/service.ts';
 import { db } from '../store/db.ts';
-import { addLiteralSecret, redact } from '../redact.ts';
+import { addLiteralSecret, redactPersonal } from '../redact.ts';
 import { CATALOG, keyValue as registryKeyValue } from '../secrets/registry.ts';
 import { SecretRequests, allowedRoots, waitFor } from '../secrets/requests.ts';
 import { getRequest } from '../workspace-agent/ledger.ts';
@@ -208,7 +208,7 @@ export class Connector {
 
   private async audit(what: string, source: DataSource, outcome: 'ok' | 'refused' | 'error', detail: string) {
     try {
-      await recordAction({ who: 'prodwatch', what, target: `${source.workspaceId}:${source.kind}`, outcome, detail: redact(detail) });
+      await recordAction({ who: 'prodwatch', what, target: `${source.workspaceId}:${source.kind}`, outcome, detail: redactPersonal(detail) });
     } catch {
       /* the audit is best effort; it must not undo the action */
     }
@@ -328,7 +328,8 @@ export class Connector {
     const info = KINDS[s.kind];
     try {
       const result = await this.connectVia(s, info, via);
-      await this.audit('connect', s, 'ok', result.connected ? `connected via ${result.source.connection?.via}` : result.link ? 'sign-in link' : 'waiting for a key');
+      // Waiting for a key is no connect yet: `finishKeys` writes the one row when the user saves it (or none if they never do).
+      if (result.connected || result.link) await this.audit('connect', s, 'ok', result.connected ? `connected via ${result.source.connection?.via}` : 'sign-in link');
       return result;
     } catch (err) {
       await this.audit('connect', s, 'error', (err as Error).message);
@@ -344,7 +345,7 @@ export class Connector {
         if (await this.composio.isConnected(info.toolkit)) return { source: this.markConnected(s, { via: 'composio', ref: info.toolkit }), connected: true };
         if (via === 'composio' || !info.keys.length) link = await this.composio.connect(info.toolkit);
       } catch (err) {
-        if (via === 'composio') throw new ConnectError(502, `Composio: ${redact((err as Error).message)}`);
+        if (via === 'composio') throw new ConnectError(502, `Composio: ${redactPersonal((err as Error).message)}`);
       }
     }
     if (via === 'composio') {
