@@ -74,6 +74,7 @@ struct WorkBlockView: View {
 /// One tool call, drawn by `detail.kind` (ovis's work-block rows).
 struct ToolStepView: View {
     var step: ToolCall
+    @Environment(\.colorScheme) private var scheme
     @State private var showMore = false
 
     var body: some View {
@@ -99,10 +100,8 @@ struct ToolStepView: View {
         case .shell(let command, let description, let output):
             if let description, !description.isEmpty { label(description) }
             VStack(alignment: .leading, spacing: 0) {
-                Text("$ " + command)
-                    .font(Theme.mono(11.5)).foregroundStyle(Theme.textStrong)
-                    .lineLimit(showMore ? nil : 4)
-                    .textSelection(.enabled)
+                ShellCommandView(command: command, expanded: showMore)
+                    .equatable()
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let output, !output.isEmpty {
@@ -115,8 +114,8 @@ struct ToolStepView: View {
                     .padding(.horizontal, 10).padding(.vertical, 7)
                 }
             }
-            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.page))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(Theme.lineFaint))
+            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(scheme == .dark ? Theme.page : Color(hex: 0xF6F6F8)))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(scheme == .dark ? Theme.lineFaint : Color.black.opacity(0.08)))
             .onTapGesture(count: 2) { showMore.toggle() }
         case .edit(let file, let before, let after):
             HStack(spacing: 6) { label("Edited"); FileLink(path: file) }
