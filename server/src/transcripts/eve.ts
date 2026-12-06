@@ -43,6 +43,13 @@ export function chatTool(name: string, input: Record<string, unknown>): { name: 
   return { name: `mcp__shephrd__${name}`, input };
 }
 
+/**
+ * eve-agent/agent/lib/model-guard.ts sends this character as a text delta when a model reply failed part-way and was
+ * retried: eve joins a step's deltas into one part, so what the reply reads as is the text after the last one.
+ */
+const RESTART = '\uE000';
+const afterRestart = (text: string) => text.slice(text.lastIndexOf(RESTART) + 1);
+
 const CONTEXT = /<shephrd-context[\s\S]*?<\/shephrd-context>\s*/g;
 
 /** What you typed, without the per-turn context block the backend prepends. Pure. */
@@ -119,18 +126,23 @@ export class EveFold {
         const id = `eve:${partId}`;
         const existing = this.messages.find((m) => m.id === id);
         if (existing) {
-          existing.text += str(d.delta);
+          existing.text = afterRestart(existing.text + str(d.delta));
           return [withRich(existing, { streaming: true })];
         }
-        return [this.push(withRich({ id, role: 'assistant', text: str(d.delta), ts }, { streaming: true }))];
+        return [this.push(withRich({ id, role: 'assistant', text: afterRestart(str(d.delta)), ts }, { streaming: true }))];
       }
       case 'content.completed': {
         const partId = str(d.partId);
         if (d.kind !== 'text' || !partId) return [];
         const id = `eve:${partId}`;
-        const value = typeof d.value === 'string' ? d.value : null;
+        const value = typeof d.value === 'string' ? afterRestart(d.value) : null;
         const existing = this.messages.find((m) => m.id === id);
         if (existing) {
+          if (value !== null && !value.trim()) {
+            // A failed try's partial reply, and the retry said nothing: nothing to show.
+            this.messages = this.messages.filter((m) => m !== existing);
+            return [];
+          }
           if (value !== null) existing.text = value;
           return [withRich(existing)];
         }

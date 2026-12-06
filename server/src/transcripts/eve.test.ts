@@ -116,3 +116,29 @@ describe('eve chat timestamps and usage', () => {
     assert.deepEqual(seen, [['t1', 2500, 55]]);
   });
 });
+
+describe('eve chat fold: a retried reply', () => {
+  const R = '\uE000';
+  it('streams the partial live, then the retry replaces it: one clean reply, live and completed', () => {
+    const f = new EveFold();
+    const [a] = f.apply(ev(0, 'content.delta', { partId: 'r.0', kind: 'text', delta: 'The sky ' }));
+    assert.equal(a!.text, 'The sky ', 'the partial is on screen before the failure');
+    f.apply(ev(1, 'content.delta', { partId: 'r.0', delta: 'is bl' }));
+    assert.equal(f.messages[0]!.text, 'The sky is bl');
+    // the model call failed and was retried: the restart marker, then the whole reply again
+    const [b] = f.apply(ev(2, 'content.delta', { partId: 'r.0', delta: R }));
+    assert.equal(b!.text, '', 'start over');
+    f.apply(ev(3, 'content.delta', { partId: 'r.0', delta: 'The sky is blue.' }));
+    assert.equal(f.messages[0]!.text, 'The sky is blue.');
+    f.apply(ev(4, 'content.completed', { partId: 'r.0', kind: 'text', value: `The sky is bl${R}The sky is blue.`, phase: 'reply' }));
+    assert.deepEqual(f.messages.map((m) => [m.role, m.text]), [['assistant', 'The sky is blue.']]);
+  });
+
+  it('a retry that says nothing after a partial leaves no empty bubble', () => {
+    const f = new EveFold();
+    f.apply(ev(0, 'content.delta', { partId: 'r.0', kind: 'text', delta: 'Let me che' }));
+    f.apply(ev(1, 'content.completed', { partId: 'r.0', kind: 'text', value: `Let me che${R}` }));
+    assert.equal(f.messages.length, 0);
+  });
+});
+
