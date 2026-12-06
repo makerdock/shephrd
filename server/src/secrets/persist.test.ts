@@ -27,7 +27,7 @@ describe('secret requests across a restart', () => {
   after(() => clearInterval(keepAlive));
   it('the card is restored, answering writes the file and the reconnecting wait resolves; the value is never on disk', async () => {
     const before = new SecretRequests(Date.now, file);
-    const req = await before.open(caller, { name: 'STRIPE_KEY', why: 'billing', target: path.join(repo, '.env') }, [repo, tmp]);
+    const req = await before.open(caller, { name: 'STRIPE_KEY', why: 'billing', howTo: '1. Go.', target: path.join(repo, '.env') }, [repo, tmp]);
     const first = before.wait(req.id, 20); // the long poll that dies with the server
     assert.equal(await first, 'pending');
 
@@ -48,7 +48,7 @@ describe('secret requests across a restart', () => {
 
   it('a restored card stays without a caller until it expires, and expiry clears it by itself', async () => {
     const a = new SecretRequests(Date.now, file);
-    const req = await a.open(caller, { name: 'OTHER_KEY', why: 'x', target: path.join(repo, '.env') }, [repo, tmp], 150);
+    const req = await a.open(caller, { name: 'OTHER_KEY', why: 'x', howTo: '1. Go.', target: path.join(repo, '.env') }, [repo, tmp], 150);
     const b = new SecretRequests(Date.now, file);
     await new Promise((r) => setTimeout(r, 80));
     assert.equal(b.forWorkspace('w1').length, 1, 'no poll for longer than nothing, still shown');

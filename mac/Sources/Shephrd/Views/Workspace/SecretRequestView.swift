@@ -29,8 +29,10 @@ struct SecretRequestView: View {
                 PromptChip(text: request.name, system: "key.fill")
                 if request.replaces { PromptChip(text: "replaces the current value") }
             }
-            Text(request.why).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
+            Text(SecretLinks.attributed(request.why, markdown: false)).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
+                .tint(Theme.accent)
                 .fixedSize(horizontal: false, vertical: true)
+            if !request.howTo.isEmpty { SecretHowToBox(markdown: request.howTo) }
             HStack(spacing: 5) {
                 Image(systemName: "doc.text").font(.system(size: 10))
                 Text(request.displayTarget).font(Theme.mono(11)).lineLimit(1).truncationMode(.middle)
@@ -139,8 +141,10 @@ struct SecretFileForm: View {
                 PromptChip(text: request.acceptLabel, system: "doc")
                 if request.replaces { PromptChip(text: "replaces the current file") }
             }
-            Text(request.why).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
+            Text(SecretLinks.attributed(request.why, markdown: false)).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
+                .tint(Theme.accent)
                 .fixedSize(horizontal: false, vertical: true)
+            if !request.howTo.isEmpty { SecretHowToBox(markdown: request.howTo) }
             HStack(spacing: 5) {
                 Image(systemName: "folder").font(.system(size: 10))
                 Text(request.displayTarget).font(Theme.mono(11)).lineLimit(1).truncationMode(.middle)
@@ -259,5 +263,18 @@ struct SecretFileForm: View {
     private func cancel() {
         error = nil
         Task { if let failed = await store.answerSecret(request, value: nil) { error = failed } }
+    }
+}
+
+/// `SecretRequest.howTo` on a Mac card: numbered steps in a quiet inset box, links open in the browser.
+struct SecretHowToBox: View {
+    var markdown: String
+
+    var body: some View {
+        SecretHowToView(markdown: markdown, size: 12.5, color: Theme.text, faint: Theme.textFaint, accent: Theme.accent)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Theme.ink1))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.line))
     }
 }

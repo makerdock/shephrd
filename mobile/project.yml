@@ -46,6 +46,9 @@ targets:
       # Where a Session and its Workers run (Instabox, local, NoMac), beside the harness mark (pure SwiftUI).
       - path: ../mac/Sources/Shephrd/Views/Components/ExecutionMark.swift
         group: Shared
+      # A secret card's steps and links (pure SwiftUI + Foundation).
+      - path: ../mac/Sources/Shephrd/Views/Components/SecretHowTo.swift
+        group: Shared
       # A sent chat message until its echo comes back: matching, Retry's clientId (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/PendingSend.swift
         group: Shared

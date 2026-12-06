@@ -1359,6 +1359,8 @@ export interface SecretRequest {
   name: string;
   /** Why the agent needs it, in its words. */
   why: string;
+  /** Short markdown: numbered steps to create or find the secret, with links (required; the card renders it, links clickable). */
+  howTo: string;
   /** The env file it goes into: absolute, resolved (no symlinks), gitignored when inside a git repo. */
   target: string;
   /** Whether `target` already sets `name` (Save replaces that line). */

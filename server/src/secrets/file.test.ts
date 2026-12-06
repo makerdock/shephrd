@@ -42,7 +42,7 @@ const workspaces = [{ id: 'w1', name: 'shop', root, orchestrators: [wsAgentTab] 
 const fleet = Object.assign(new EventEmitter(), { state: { workspaces }, orchestratorOf: () => wsAgentTab, workspaceOf: () => workspaces[0], refreshNow: () => {} });
 const requests = new SecretRequests(Date.now, null);
 const caller = { workspace: workspaces[0] as never, orchestrator: null, paneId: null, level: 'workspace' as const };
-const open = (input: Record<string, unknown>) => requests.open(caller, { why: 'Apple push key.', ...input }, allowedRoots(workspaces as never));
+const open = (input: Record<string, unknown>) => requests.open(caller, { why: 'Apple push key.', howTo: '1. Go.', ...input }, allowedRoots(workspaces as never));
 
 const P8 = '-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgZq8vT3xLm9Pw2Rk7\nYb4Nc6Hd1Js5Gf0AqwErtYuIoPlkjhgfdsazxcvbnmQWERTYUIOPASDFGHJKLZXCV\n-----END PRIVATE KEY-----\n';
 const mac = { 'x-shephrd': '1' };
@@ -167,7 +167,7 @@ describe('file secrets', () => {
   it('survives a restart: the open file request comes back with its kind and extensions', async () => {
     const f = path.join(tmp, 'persist.json');
     const a = new SecretRequests(Date.now, f);
-    const req = await a.open(caller, { name: 'GOOGLE_SA', why: 'x', accept: ['.json'] }, allowedRoots(workspaces as never));
+    const req = await a.open(caller, { name: 'GOOGLE_SA', why: 'x', howTo: '1. Go.', accept: ['.json'] }, allowedRoots(workspaces as never));
     const b = new SecretRequests(Date.now, f);
     const back = b.get(req.id)!;
     assert.equal(back.kind, 'file');

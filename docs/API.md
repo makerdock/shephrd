@@ -113,7 +113,7 @@ blocked card, which stays for prompts no hook holds (folder trust, Codex, Devin,
 
 ### Secret requests (`request_secret`: an agent asks for an API key)
 
-An agent that needs an API key calls `request_secret {name, why, target?, kind?, accept?}` (the plugin's MCP tool, or the headless
+An agent that needs an API key calls `request_secret {name, why, howTo, target?, kind?, accept?}` (the plugin's MCP tool, or the headless
 Workspace agent's own tool) instead of asking for it in chat. The user pastes it on a Needs-you card (Mac and iPhone,
 with the usual push) and the server writes `NAME=value` into the env file. The agent gets back only `{saved: true, name,
 path}` or `{cancelled: true, name, reason?}` (`reason`: `timed out` after 15 minutes, `asked again`). The value is never
@@ -121,7 +121,7 @@ kept on the request, so it can't reach a card, an SSE event, a push, a log, the 
 it is also registered with `redact.ts` as a literal for the life of the process, so if it shows up in any text later (the
 agent `cat`s the file) it is redacted like a typed token.
 
-- `name`: `^[A-Z][A-Z0-9_]*$`. `why`: required, one line, shown on the card.
+- `name`: `^[A-Z][A-Z0-9_]*$`. `why`: required, one line, shown on the card (bare URLs in it are clickable). `howTo`: required, short markdown (≤ 2000 characters): numbered steps to create or find the secret with `[text](https://…)` links, direct prefilled ones where the service has them, naming the exact permission, scope or resource and expiry. Missing or blank → 400 `howTo is required: …` so the agent retries with steps. The cards render it as markdown; links open in the browser.
 - `target`: absolute, `~/…`, or relative to the caller's base: a Session's worktree, a Project's git top level, or
   Shephrd's data dir (`~/.shephrd`) for the Workspace agent. Default `<base>/.env`. It must be an env file by name (`.env`,
   `.env.local`, `name.env`), its folder must exist, its real path (symlinks resolved; the file itself must not be a
@@ -144,12 +144,12 @@ agent `cat`s the file) it is redacted like a typed token.
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/mcp/secret` `{name, why, target?, kind?, accept?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, expiresAt, pollMs}`. Errors as above. |
+| POST | `/mcp/secret` `{name, why, howTo, target?, kind?, accept?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, expiresAt, pollMs}`. Errors as above. |
 | POST | `/mcp/secret/:id/poll` | Waits up to 20 s: `{pending: true}`, or `{result}` (the tool result above). A request not polled for 60 s is dropped with its card, except one restored after a server restart: open requests persist (metadata only) in `<dataDir>/secret-requests.json`, keep their card until `expiresAt`, and the MCP tool re-polls with backoff while the server is down. |
 | POST | `/mcp/secret/:id/close` | The tool call was interrupted: the card goes. |
 | POST | `/secrets/:id/answer` `SecretAnswer` | The app's answer: `{value}` or `{cancel: true}`. Returns `SecretAnswerResult {ok, saved?, cancelled?, name, path?}` (never the value) once the file is written. 409 when it is no longer open (answered, timed out, the agent stopped), 400 a bad value, 403 when the file stopped being safe. On the LAN too (below). |
 
-The card: `kind: 'blocked'`, id `vault:<id>`, `secret: SecretRequest {id, name, why, target, replaces, who, paneId,
+The card: `kind: 'blocked'`, id `vault:<id>`, `secret: SecretRequest {id, name, why, howTo, target, replaces, who, paneId,
 orchestratorId, workspaceId, createdAt, expiresAt, kind, accept, maxBytes, envTarget}`, no options or actions. The notification title is `Secret · <who>
 needs <name>`.
 

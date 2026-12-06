@@ -225,7 +225,7 @@ struct PromptChip: View {
     var body: some View {
         HStack(spacing: 4) {
             if let system { Image(systemName: system).font(.system(size: 9.5, weight: .semibold)) }
-            Text(text).font(Theme.font(11, .medium)).lineLimit(1)
+            Text(text).font(Theme.font(11, .medium)).lineLimit(1).truncationMode(.middle)
         }
         .foregroundStyle(Theme.text)
         .padding(.horizontal, 8).padding(.vertical, 2)

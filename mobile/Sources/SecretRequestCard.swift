@@ -30,11 +30,13 @@ private struct SecretPasteCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Pill(text: request.name, color: Theme.needs, systemImage: "key.fill")
+                SecretNameChip(name: request.name)
                 if request.replaces { Pill(text: "replaces", color: .secondary) }
             }
-            Text(request.why).font(.subheadline).foregroundStyle(Theme.text2)
+            Text(SecretLinks.attributed(request.why, markdown: false)).font(.subheadline).foregroundStyle(Theme.text2)
+                .tint(Theme.accent)
                 .fixedSize(horizontal: false, vertical: true)
+            if !request.howTo.isEmpty { SecretHowToBox(markdown: request.howTo) }
             Label(request.target, systemImage: "doc.text")
                 .font(.caption.monospaced()).foregroundStyle(Theme.text3)
                 .lineLimit(1).truncationMode(.middle)
@@ -109,12 +111,14 @@ private struct SecretFileCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Pill(text: request.name, color: Theme.needs, systemImage: "key.fill")
+                SecretNameChip(name: request.name)
                 Pill(text: request.acceptLabel, color: .secondary, systemImage: "doc")
                 if request.replaces { Pill(text: "replaces", color: .secondary) }
             }
-            Text(request.why).font(.subheadline).foregroundStyle(Theme.text2)
+            Text(SecretLinks.attributed(request.why, markdown: false)).font(.subheadline).foregroundStyle(Theme.text2)
+                .tint(Theme.accent)
                 .fixedSize(horizontal: false, vertical: true)
+            if !request.howTo.isEmpty { SecretHowToBox(markdown: request.howTo) }
             Label(request.target, systemImage: "folder")
                 .font(.caption.monospaced()).foregroundStyle(Theme.text3)
                 .lineLimit(1).truncationMode(.middle)
@@ -187,5 +191,33 @@ private struct SecretFileCard: View {
     private func cancel() {
         failure = nil
         Task { if let err = await store.answerSecret(request, value: nil) { failure = err } }
+    }
+}
+
+/// `SecretRequest.howTo` on a phone card: numbered steps in an inset box, links open in the browser.
+struct SecretHowToBox: View {
+    var markdown: String
+
+    var body: some View {
+        SecretHowToView(markdown: markdown, size: 14, color: Theme.text, faint: Theme.text3, accent: Theme.accent)
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface2))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
+    }
+}
+
+/// The key name as a chip that shrinks to the card: a long name truncates in the middle instead of widening the card.
+private struct SecretNameChip: View {
+    let name: String
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "key.fill").font(.system(size: 11, weight: .semibold))
+            Text(name).font(.caption.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 22)
+        .background(Theme.needs.opacity(0.16), in: Capsule())
+        .foregroundStyle(Theme.needs)
     }
 }

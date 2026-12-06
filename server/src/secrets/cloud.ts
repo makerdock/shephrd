@@ -3,7 +3,7 @@
  * local plugin drives, on loopback as the box's mirror pane, so `guard.ts` and `scope.ts` judge it as they judge a
  * local Session:
  *
- *   POST /api/mcp/secret {name, why}  → the request and its Needs-you card (target: the box's `~/.config/shephrd/env`)
+ *   POST /api/mcp/secret {name, why, howTo}  → the request and its Needs-you card (target: the box's `~/.config/shephrd/env`)
  *   attach the box writer              → `secretRequests.attachBoxWriter(id, boxId, writeBoxEnv(provider, boxId, …))`
  *   POST /api/mcp/secret/:id/poll      → repeated (each held ≤ 20 s) until the user saves or cancels
  *   POST /api/mcp/secret/:id/close     → on any way out that isn't a settled result
@@ -51,8 +51,9 @@ export function requestSecretCall(requests: SecretRequests = secretRequests, now
       const name = typeof args.name === 'string' ? args.name : '';
       if (!NAME_RE.test(name) || name.length > 128) return { ok: false, status: 400, error: 'name must be an env var name: upper case letters, digits and _, starting with a letter (e.g. OPENAI_API_KEY)' };
       const why = typeof args.why === 'string' ? args.why.slice(0, 500) : args.why;
+      const howTo = typeof args.howTo === 'string' ? args.howTo.slice(0, 2000) : args.howTo;
       // `target` is passed through only so the route can refuse anything but the box's file with its own message.
-      const body: Record<string, unknown> = { name, why, ...(args.kind != null ? { kind: args.kind } : {}), ...(args.accept != null ? { accept: args.accept } : {}), ...(args.target != null ? { target: typeof args.target === 'string' ? args.target.slice(0, 500) : args.target } : {}) };
+      const body: Record<string, unknown> = { name, why, howTo, ...(args.kind != null ? { kind: args.kind } : {}), ...(args.accept != null ? { accept: args.accept } : {}), ...(args.target != null ? { target: typeof args.target === 'string' ? args.target.slice(0, 500) : args.target } : {}) };
       const opened = await ctx.loopback({ method: 'POST', route: `${MCP}/secret`, paneId: ctx.paneId, body, timeoutMs: 15_000 });
       if (opened.status < 200 || opened.status >= 300) return { ok: false, status: opened.status, error: capErr(errorOf(opened.body, opened.status)) };
       const id = (opened.body as { id?: unknown } | null)?.id;
