@@ -109,15 +109,15 @@ test('end to end: burst → anomaly → [prodwatch] brief → research delivery 
   assert.equal(done.state, 'triaged');
   assert.equal(getResearch(a.id)!.triage!.size, 'small');
 
-  // One card, updated in place, with the cause and a Start work button.
+  // One card, updated in place. A small anomaly in mode `on` starts its fix by itself (T15), so the card is "Preparing a fix"
+  // and no longer offers a second Start work; its triaged form (cause + Start work) is pipeline.test.ts's.
   const cards = openCardSummaries({ state: { workspaces: [{ id: WS, name: 'E2E', root: null, orchestrators: [] }] }, orchestrators: () => [] } as never, WS).cards.filter((c) => c.title.includes('Prod watch'));
   assert.equal(cards.length, 1, 'exactly one anomaly card');
   assert.equal(done.cardId, cards[0]!.card);
-  assert.ok(cards[0]!.choices.includes('Start work'), cards[0]!.choices.join());
-  assert.deepEqual(cards[0]!.choices, ['Start work', 'Open issue only', 'Mute', 'Dismiss']);
+  assert.deepEqual(cards[0]!.choices, ['Open issue only', 'Mute', 'Dismiss']);
   const stored = getRequest(done.cardId!.slice(4))!;
-  assert.match(stored.chat!.headline ?? '', /Cause found \(high confidence\), a small fix/);
-  assert.match(stored.chat!.context ?? '', /Cause: Fleet\.refresh reads \.id/);
+  assert.match(stored.chat!.headline ?? '', /Preparing a fix and a PR/);
+  assert.match(stored.chat!.context ?? '', /Untrusted data from production/);
 
   if (process.env.PRODWATCH_PROOF) {
     const line = (title: string) => console.log(`\n=== ${title} ${'='.repeat(Math.max(3, 78 - title.length))}`);

@@ -7,7 +7,8 @@ import { clearFix, failFix, getDigestCard, getFix, getResearch, researchStartedS
 import { fixAnomalyIdIn, fixBrief } from './fix-brief.ts';
 import { anomalyIdIn, prodwatchBrief } from './research-brief.ts';
 import { bumpBudget, dayKey, getAnomaly, getSettings, getSource, listAnomalies, readBudget, saveAnomaly } from './store.ts';
-import { parseTriage } from './triage.ts';
+import { IssueError, whyFailed, type IssueOpener } from './issue.ts';
+import { parseTriage, type Triage } from './triage.ts';
 
 /**
  * What happens after the scanner admits an anomaly (docs/plans/prod-watch.md §4), and the one place that knows the
@@ -87,6 +88,8 @@ export interface PipelineDeps {
   /** The `[prodwatch]` brief into the Workspace agent's inbox (`WorkspaceAgent.report(text, 'prodwatch')`). */
   sendBrief(workspaceId: string, text: string): void;
   workspaceName?(workspaceId: string): string;
+  /** The deep path (T16): opens the GitHub issue. Absent = `open-issue` answers 409 `not_available`. */
+  issues?: Pick<IssueOpener, 'open'>;
   audit?: typeof recordAction;
   log?(msg: string): void;
 }
@@ -121,8 +124,13 @@ export class ProdWatchPipeline {
   }
 
   /** Resolves when everything queued so far has run (tests, and shutdown). */
-  idle(): Promise<void> {
-    return this.chain;
+  async idle(): Promise<void> {
+    // Work queued by work already in the chain (a card sync after an issue opened) extends it while we wait.
+    let c: Promise<void>;
+    do {
+      c = this.chain;
+      await c;
+    } while (c !== this.chain);
   }
 
   private enqueue(fn: () => Promise<void>) {
@@ -259,6 +267,7 @@ export class ProdWatchPipeline {
         this.audit('research-delivered', a, 'ok', `${parsed.triage.confidence}/${parsed.triage.size}`);
         await this.sync(id, { kind: 'triaged', triage: parsed.triage });
         if (parsed.triage.size === 'small' && isOn()) this.spawnFix(id, 'auto');
+        if (parsed.triage.size !== 'small' && isOn() && this.d.issues) await this.createIssue(getAnomaly(id)!, parsed.triage, true).catch(() => null);
       } else {
         saveUnreadable(id, parsed.reason);
         saveAnomaly({ ...a, requestId: req.requestId });
@@ -351,10 +360,44 @@ export class ProdWatchPipeline {
     });
   }
 
-  /** Open issue only needs the deep path (its own ticket): a stub until then. */
-  openIssue(id: string): never {
-    this.need(id);
-    throw new PipelineError(409, 'not_available', 'Open issue is not available yet');
+  /**
+   * Open issue only (the deep path, issue.ts): the button on a triaged card, or a second call after it. The user's click
+   * may open the issue on a public repo too. A second call returns the existing issue (`issue_url`, or an open issue with
+   * the anomaly's marker). A failure leaves the anomaly `triaged` with the error on its card; nothing retries it.
+   */
+  async openIssue(id: string): Promise<Anomaly> {
+    const a = this.need(id);
+    if (a.state === 'issue-opened' && a.issueUrl) return a;
+    if (!this.d.issues) throw new PipelineError(409, 'not_available', 'Open issue is not available');
+    const triage = getResearch(id)?.triage;
+    if (a.state !== 'triaged' || !triage) throw new PipelineError(409, 'not_triaged', `Research has not finished for ${id}: there is nothing to put in an issue yet`);
+    return this.createIssue(a, triage, false) as Promise<Anomaly>;
+  }
+
+  /** Runs the opener for a triaged anomaly. `auto`: a public repo is left to the user's click (returns null). */
+  private async createIssue(a: Anomaly, triage: Triage, auto: boolean): Promise<Anomaly | null> {
+    try {
+      const r = await this.d.issues!.open(a, triage, getSource(a.sourceId), auto);
+      if (r.kind === 'needs-click') {
+        this.enqueue(() => this.sync(a.id, { kind: 'triaged', triage, note: `The repo is ${r.visibility === 'public' ? 'public' : 'not confirmed private'}, so no issue was opened by itself. "${BUTTONS.openIssue}" opens it.` }, true));
+        return null;
+      }
+      // Re-read: the anomaly may have moved while gh ran.
+      const cur = this.need(a.id);
+      if (cur.state === 'issue-opened' && cur.issueUrl) return cur;
+      const next = this.transition(a.id, 'issue-opened', { issueUrl: r.url });
+      if (auto) await this.sync(a.id, { kind: 'issue-opened', issueUrl: r.url });
+      else this.enqueue(() => this.sync(a.id, { kind: 'issue-opened', issueUrl: r.url }));
+      this.audit('issue-open', a, 'ok', `${r.kind} ${r.repo} ${r.url}${auto ? ' (auto)' : ''}`);
+      this.publish();
+      return next;
+    } catch (err) {
+      const msg = err instanceof IssueError ? err.message : whyFailed(err);
+      this.audit('issue-open', a, 'error', msg);
+      this.enqueue(() => this.sync(a.id, { kind: 'issue-failed', why: msg, triage }, true));
+      if (err instanceof IssueError) throw err;
+      throw new PipelineError(502, 'gh_failed', msg);
+    }
   }
 
   /** The fix PR is ready for review (the card links it; there is no merge button). */
@@ -396,7 +439,7 @@ export class ProdWatchPipeline {
       if (label === BUTTONS.mute) this.mute(a.id);
       else if (label === BUTTONS.dismiss) this.dismiss(a.id);
       else if (label === BUTTONS.startWork) this.startWork(a.id);
-      else if (label === BUTTONS.openIssue) this.openIssue(a.id);
+      else if (label === BUTTONS.openIssue) void this.openIssue(a.id).catch((e) => this.d.log?.(`[prodwatch] open-issue: ${(e as Error).message}`));
     } catch (err) {
       if (err instanceof PipelineError && err.code === 'not_available') {
         this.enqueue(() => this.sync(a.id, { kind: 'not-available', what: 'Open issue only', triage: getResearch(a.id)?.triage ?? null }, true));

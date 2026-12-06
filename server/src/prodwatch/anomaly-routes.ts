@@ -1,5 +1,6 @@
 import express from 'express';
 import { listAnomalies, getAnomaly } from './store.ts';
+import { IssueError } from './issue.ts';
 import { PipelineError, type ProdWatchPipeline } from './pipeline.ts';
 
 /**
@@ -11,12 +12,13 @@ import { PipelineError, type ProdWatchPipeline } from './pipeline.ts';
  * - `POST /anomalies/:id/dismiss`.
  * - `POST /anomalies/:id/start-work`: the fix path, once (a second call returns the anomaly as it is); 409 `off` in mode
  *   `off`, 409 `not_triaged` before research delivered. See `pipeline.startWork`.
- * - `POST /anomalies/:id/open-issue`: 409 `{error: 'not_available'}` until the deep path lands.
+ * - `POST /anomalies/:id/open-issue`: opens the GitHub issue in the Workspace's own repo (issue.ts) and answers the anomaly.
  */
 export function anomalyRouter(pipeline: ProdWatchPipeline) {
   const r = express.Router();
   const fail = (res: express.Response, err: unknown) => {
     if (err instanceof PipelineError) return void res.status(err.status).json({ error: err.code, message: err.message });
+    if (err instanceof IssueError) return void res.status(err.status).json({ error: err.code, message: err.message });
     res.status(500).json({ error: (err as Error).message });
   };
 
@@ -46,9 +48,9 @@ export function anomalyRouter(pipeline: ProdWatchPipeline) {
       fail(res, err);
     }
   });
-  r.post('/anomalies/:id/open-issue', (req, res) => {
+  r.post('/anomalies/:id/open-issue', async (req, res) => {
     try {
-      pipeline.openIssue(req.params.id!);
+      res.json(await pipeline.openIssue(req.params.id!));
     } catch (err) {
       fail(res, err);
     }

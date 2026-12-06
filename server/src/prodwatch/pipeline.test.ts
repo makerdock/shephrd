@@ -259,9 +259,11 @@ describe('research delivery', () => {
     assert.equal(t.state, 'triaged');
     assert.equal(t.requestId, 'req_r');
     assert.equal(t.cardId, first, 'one card per anomaly');
-    const last = r.cards.at(-1)!;
-    assert.ok(last.updated);
+    // A small anomaly in mode `on` then starts its fix (T15): the triaged card is the update before that one.
+    const last = r.cards.find((c) => c.updated && /Cause found/.test(String(c.body.headline)))!;
+    assert.ok(last, 'a triaged card update');
     assert.match(last.body.headline, /Cause found \(high confidence\), a small fix/);
+    assert.match(r.cards.at(-1)!.body.headline, /Preparing a fix/);
     assert.match(last.body.context, /Cause: a missing guard in client\.ts/);
     const labels = (last.body.choices as { label: string }[]).map((c) => c.label);
     assert.deepEqual(labels, [BUTTONS.startWork, BUTTONS.openIssue, BUTTONS.mute, BUTTONS.dismiss]);
@@ -371,11 +373,11 @@ describe('state machine and actions', () => {
     assert.equal(getAnomaly(forever.id)!.state, 'muted');
   });
 
-  it('open-issue is a stub (409 not_available); start-work needs a triaged anomaly (409 not_triaged)', () => {
+  it('open-issue has no opener here (409 not_available); start-work needs a triaged anomaly (409 not_triaged)', async () => {
     const r = rig();
     const a = anomaly();
-    assert.throws(() => r.p.openIssue(a.id), (e: unknown) => e instanceof PipelineError && e.status === 409 && e.code === 'not_available');
     assert.throws(() => r.p.startWork(a.id), (e: unknown) => e instanceof PipelineError && e.status === 409 && e.code === 'not_triaged');
+    await assert.rejects(() => r.p.openIssue(a.id), (e: unknown) => e instanceof PipelineError && e.status === 409 && e.code === 'not_available');
     assert.equal(getAnomaly(a.id)!.state, 'open');
     assert.throws(() => r.p.startWork('an-none'), /No anomaly/);
   });
