@@ -35,13 +35,13 @@ const IPV4 = new RegExp(String.raw`(?<![\w.])${OCTET}(?:\.${OCTET}){3}(?![\w]|\.
 /** Full form (eight groups), or any form with `::` (hex groups around it, optionally an IPv4 tail). Plain `12:30:00` times match neither. */
 const H = '[0-9a-fA-F]{1,4}';
 const IPV6 = new RegExp(
-  String.raw`(?<![\w:])(?:(?:${H}:){7}${H}|(?:${H}:){1,7}:(?:${H}(?::${H}){0,6})?|::(?:${H}(?::${H}){0,6})?|::ffff:${OCTET}(?:\.${OCTET}){3})(?![\w:])`,
+  String.raw`(?<![\w:])(?:::ffff:${OCTET}(?:\.${OCTET}){3}|(?:${H}:){7}${H}|(?:${H}:){1,7}:(?:${H}(?::${H}){0,6})?|::(?:${H}(?::${H}){0,6})?)(?![\w:])`,
   'g',
 );
 
 /** Emails and IP addresses out of a string. */
 export function stripPersonal(text: string): string {
-  return text.replace(EMAIL, '[email]').replace(IPV6, (m) => (/[0-9a-fA-F]/.test(m) || m.includes('::') ? '[ip]' : m)).replace(IPV4, '[ip]');
+  return text.replace(EMAIL, '[email]').replace(IPV6, '[ip]').replace(IPV4, '[ip]');
 }
 
 /** A one-line, redacted, bounded version of untrusted text, with `secrets` (this call's literal keys) removed wherever they appear. */
