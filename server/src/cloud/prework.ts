@@ -21,6 +21,45 @@ const REF_RE = /^[A-Za-z0-9._/-]{1,100}$/;
 
 export class PreworkInputError extends Error {}
 
+/**
+ * Where a box keeps scratch and the npm cache: the data disk. A box's /tmp is a small tmpfs; when `npm ci` fills it npm
+ * writes empty files (a 0-byte package.json), tsc goes missing and lint and the tests fail with 100+ bogus errors.
+ */
+export const BOX_TMPDIR = '/data/tmp';
+export const BOX_NPM_CACHE = '/data/npm-cache';
+/** The env every box shell, tmux session and Claude Code settings get. */
+export const BOX_ENV: Readonly<Record<string, string>> = { TMPDIR: BOX_TMPDIR, npm_config_cache: BOX_NPM_CACHE };
+/** Where the box's shell env file is written (sourced by `.bashrc` / `.profile`). */
+export const BOX_ENV_FILE = '$HOME/.shephrd/box-env.sh';
+
+/**
+ * Script part: create the scratch and cache folders, write `BOX_ENV_FILE`, source it from the login and interactive
+ * shell rc files (once), and export it for the rest of the script. Idempotent.
+ */
+export function boxEnvScript(): string {
+  const lines = Object.entries(BOX_ENV).map(([k, v]) => `export ${k}='${v}'`);
+  return `mkdir -p '${BOX_TMPDIR}' '${BOX_NPM_CACHE}' "$HOME/.shephrd"
+cat > "${BOX_ENV_FILE}" <<'SHEPHRD_BOXENV'
+${lines.join('\n')}
+SHEPHRD_BOXENV
+for rc in "$HOME/.bashrc" "$HOME/.profile"; do
+  grep -qF 'shephrd/box-env.sh' "$rc" 2>/dev/null || echo '[ -f "$HOME/.shephrd/box-env.sh" ] && . "$HOME/.shephrd/box-env.sh"' >> "$rc"
+done
+. "${BOX_ENV_FILE}"
+`;
+}
+
+/**
+ * Script part: the clone's first `npm ci`, with the box env, so node_modules is complete before the agent starts. A
+ * failure warns and carries on (the agent can retry; the brief footer says to check `df /tmp`).
+ */
+export function npmCiScript(): string {
+  return `if [ -f package-lock.json ]; then
+  npm ci --no-audit --no-fund --loglevel=error >&2 || echo 'prework: npm ci failed; the agent must rerun it (check df /tmp and df /data)' >&2
+fi
+`;
+}
+
 export function repoDir(repo: string): string {
   if (!REPO_RE.test(repo) || repo.split('/').some((part) => /^\.+$/.test(part))) throw new PreworkInputError(`bad repo ${JSON.stringify(repo)}`);
   return `${WORK_ROOT}/${repo.split('/')[1]}`;
@@ -286,7 +325,7 @@ export function preworkScript(input: PreworkInput): string {
   return `set -euo pipefail
 export GIT_TERMINAL_PROMPT=0
 ${ensureToolsScript()}${input.nomac ? ensureNomacScript() : ''}mkdir -p "$HOME/.shephrd" ${WORK_ROOT}
-if [ ! -d '${dir}/.git' ]; then
+${boxEnvScript()}if [ ! -d '${dir}/.git' ]; then
   gh auth setup-git >/dev/null 2>&1 || true
   git clone --quiet 'https://github.com/${input.repo}.git' '${dir}'
 fi
@@ -302,7 +341,7 @@ elif git show-ref --verify --quiet 'refs/remotes/origin/${input.branch}'; then
 else
   git switch --quiet -c '${input.branch}' 'origin/${input.base}'
 fi
-echo '${b64(input.brief)}' | base64 -d > "$HOME/.shephrd/brief.md"
+${npmCiScript()}echo '${b64(input.brief)}' | base64 -d > "$HOME/.shephrd/brief.md"
 echo '${b64(contextJson(input.context))}' | base64 -d > "$HOME/.shephrd/context.json"
 : > "$HOME/.shephrd/outbox.jsonl"
 rm -rf "$HOME/.shephrd/inbox" "$HOME/.shephrd/pending" && mkdir -p "$HOME/.shephrd/inbox"
@@ -319,12 +358,12 @@ const sd = require("os").homedir() + "/.claude", s = sd + "/settings.json";
 fs.mkdirSync(sd, { recursive: true });
 let t = {}; try { t = JSON.parse(fs.readFileSync(s, "utf8")); } catch {}
 t.skipDangerousModePermissionPrompt = true;
-t.env = Object.assign({}, t.env, { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1" });
+t.env = Object.assign({}, t.env, { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1" }, JSON.parse(process.argv[2]));
 fs.writeFileSync(s, JSON.stringify(t, null, 2));
-' '${dir}'
+' '${dir}' '${JSON.stringify(BOX_ENV)}'
 if ! tmux has-session -t ${TMUX_SESSION} 2>/dev/null; then
   tmux new-session -d -s ${TMUX_SESSION} -x 200 -y 50 -c '${dir}' \\
-    -e SHEPHRD_CLOUD=1 -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 -e DISABLE_TELEMETRY=1 -e DISABLE_ERROR_REPORTING=1 \\
+    -e SHEPHRD_CLOUD=1 ${Object.entries(BOX_ENV).map(([k, v]) => `-e ${k}=${v}`).join(' ')} -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 -e DISABLE_TELEMETRY=1 -e DISABLE_ERROR_REPORTING=1 \\
     'claude --dangerously-skip-permissions "$(cat "$HOME/.shephrd/brief.md")"; exec bash -l'
 fi
 echo SHEPHRD_PREWORK_OK
