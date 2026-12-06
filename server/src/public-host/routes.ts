@@ -1,6 +1,7 @@
 import express from 'express';
-import { getArtifact } from '../artifacts/store.ts';
-import { listComments } from './comments.ts';
+import type { WorkspaceArtifacts } from '@shephrd/shared';
+import { artifactFile, getArtifact, listArtifacts } from '../artifacts/store.ts';
+import { countComments, listComments } from './comments.ts';
 import type { PublicHost } from './listener.ts';
 
 /**
@@ -10,6 +11,7 @@ import type { PublicHost } from './listener.ts';
  *   GET /               PublicHostStatus
  *   PUT /               {enabled?, regeneratePassword?} → PublicHostStatus
  *   GET /comments       ?artifact=art-… → ArtifactComment[], newest first
+ *   GET /artifacts      ?workspace=<id> → WorkspaceArtifacts: the Workspace's artifacts, newest first, with comment counts and public links
  */
 export function publicHostRouter(host: PublicHost) {
   const r = express.Router();
@@ -36,6 +38,23 @@ export function publicHostRouter(host: PublicHost) {
     const id = typeof req.query.artifact === 'string' ? req.query.artifact : '';
     if (!getArtifact(id)) return void res.status(404).json({ error: 'no such artifact' });
     res.json(listComments(id));
+  });
+
+  r.get('/artifacts', (req, res) => {
+    const workspace = typeof req.query.workspace === 'string' ? req.query.workspace : '';
+    if (!workspace) return void res.status(400).json({ error: 'workspace is required (?workspace=<id>)' });
+    const status = host.status();
+    const base = status.running ? status.urls[0]?.replace(/\/+$/, '') : undefined;
+    const out: WorkspaceArtifacts = {
+      publicHostRunning: !!base,
+      items: listArtifacts(workspace).map((artifact) => ({
+        artifact,
+        commentCount: countComments(artifact.id),
+        missing: !artifactFile(artifact, ''),
+        publicUrl: base ? `${base}/a/${artifact.id}` : null,
+      })),
+    };
+    res.json(out);
   });
 
   return r;
