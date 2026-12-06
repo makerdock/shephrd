@@ -1,0 +1,991 @@
+{
+ "data": [
+  {
+   "id": "AAA0",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T10:05:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Cache miss storm for tenant 8812",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Cache miss storm for tenant 8812",
+      "stack": "Error: miss\n    at lookup (/srv/app/cache.ts:7:1)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA1",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T10:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA2",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T10:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA3",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T11:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA4",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T11:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA5",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T12:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA6",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T12:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA7",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T13:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA8",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T13:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA9",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T14:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA10",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T14:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA11",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T15:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA12",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T15:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA13",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T16:05:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Cache miss storm for tenant 8812",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Cache miss storm for tenant 8812",
+      "stack": "Error: miss\n    at lookup (/srv/app/cache.ts:7:1)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA14",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T16:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA15",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T16:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA16",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T17:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA17",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T17:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA18",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T18:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA19",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T18:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA20",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T19:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA21",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T19:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA22",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T20:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA23",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T20:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA24",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T21:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA25",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T21:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA26",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T22:05:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Cache miss storm for tenant 8812",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Cache miss storm for tenant 8812",
+      "stack": "Error: miss\n    at lookup (/srv/app/cache.ts:7:1)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA27",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T22:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA28",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T22:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA29",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T23:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA30",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-04T23:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA31",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T00:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA32",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T00:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA33",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T01:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA34",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T01:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA35",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T02:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA36",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T02:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA37",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T03:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA38",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T03:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA39",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T04:05:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Cache miss storm for tenant 8812",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Cache miss storm for tenant 8812",
+      "stack": "Error: miss\n    at lookup (/srv/app/cache.ts:7:1)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA40",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T04:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA41",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T04:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA42",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T05:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA43",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T05:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA44",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T06:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA45",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T06:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA46",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T07:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA47",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T07:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA48",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T08:00:00.000Z",
+    "status": "info",
+    "service": "api",
+    "host": "web-1",
+    "message": "GET /health 200",
+    "attributes": {}
+   }
+  },
+  {
+   "id": "AAA49",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T08:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA50",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T08:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA51",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T09:10:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA52",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T09:30:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA53",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T10:03:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  },
+  {
+   "id": "AAA54",
+   "type": "log",
+   "attributes": {
+    "timestamp": "2026-12-05T10:06:00.000Z",
+    "status": "error",
+    "service": "api",
+    "host": "web-1",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "attributes": {
+     "error": {
+      "kind": "Error",
+      "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+      "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)"
+     }
+    }
+   }
+  }
+ ],
+ "meta": {
+  "page": {}
+ }
+}
