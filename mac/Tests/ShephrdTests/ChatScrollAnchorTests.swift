@@ -28,6 +28,8 @@ final class ChatScrollAnchorTests: XCTestCase {
         }
     }
 
+    private func allSubviews(_ v: NSView) -> [NSView] { v.subviews + v.subviews.flatMap(allSubviews) }
+
     /// 600 rows and a streaming last message: each chunk's layout pass stays far under the ~1 s hang. Prints the numbers.
     func testStreamingIntoALongTranscriptLaysOutQuickly() {
         let store = AppStore(demo: true)
@@ -37,10 +39,22 @@ final class ChatScrollAnchorTests: XCTestCase {
             ChatMessage(id: "m\($0)", role: $0 % 3 == 0 ? .user : .assistant,
                         text: "Message \($0): " + String(repeating: "Lorem ipsum dolor sit amet. ", count: 4 + $0 % 7), ts: base + Double($0), tools: nil, prUrl: nil)
         }
-        let view = ChatView(paneId: Self.pane, orchestrator: nil, placeholder: "Message", hint: "").environment(store).frame(width: 900, height: 700)
-        let window = TestWindow.make(view, size: NSSize(width: 900, height: 700))
-        window.contentView?.layoutSubtreeIfNeeded()
-        for _ in 0..<5 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        let size = NSSize(width: 900, height: 700)
+        let host = NSHostingView(rootView: ChatView(paneId: Self.pane, orchestrator: nil, placeholder: "Message", hint: "").environment(store).frame(width: size.width, height: size.height))
+        let window = TestWindow.make(host: host, size: size)
+        for _ in 0..<20 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        // Read up the way the report did: scroll to the top a few times (each widens the render window by a page), then
+        // rest in the middle, so the scroll view tracks a row and the window is long.
+        let scroll = allSubviews(host).compactMap { $0 as? NSScrollView }.max { $0.frame.height < $1.frame.height }
+        func scrollTo(_ y: CGFloat) {
+            guard let scroll else { return }
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            for _ in 0..<4 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        }
+        for _ in 0..<12 { scrollTo(0) }
+        scrollTo((scroll?.documentView?.frame.height ?? 0) / 2)
+        fputs("ANCHOR document height \(Int(scroll?.documentView?.frame.height ?? -1))pt, scroll view found: \(scroll != nil)\n", stderr)
         var ms: [Double] = []
         var streamed = ""
         for i in 0..<60 {
@@ -49,11 +63,16 @@ final class ChatScrollAnchorTests: XCTestCase {
                 "messages": [["id": "live", "role": "assistant", "text": streamed, "ts": base + 1e6]]] as [String: Any])
             let t0 = ContinuousClock.now
             store.receive(data, coalescing: false)
-            window.contentView?.layoutSubtreeIfNeeded()
+            host.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.001))
-            window.contentView?.layoutSubtreeIfNeeded()
+            host.layoutSubtreeIfNeeded()
             let d = ContinuousClock.now - t0
             ms.append(Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15)
+        }
+        _ = window
+        if let dir = ProcessInfo.processInfo.environment["NOMAC_OUT"], let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(ProcessInfo.processInfo.environment["SNAP"] ?? "chat.png"))
         }
         let s = ms.sorted()
         fputs(String(format: "ANCHOR streaming 600 msgs: n=%d p50=%.1fms p95=%.1fms max=%.1fms total=%.0fms\n", ms.count, s[s.count / 2], s[Int(Double(s.count) * 0.95)], s.last!, ms.reduce(0, +)), stderr)
