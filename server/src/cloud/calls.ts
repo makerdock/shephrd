@@ -23,7 +23,7 @@ import { config } from '../config.ts';
 import { MEDIA_TYPES, storeMediaFile } from '../media/media.ts';
 import { type CallEntry, OUTBOX_ROUTES } from './outbox.ts';
 import type { BoxProvider } from './provider.ts';
-import { recordMacStarter } from '../machines/nomac-macs.ts';
+import { recordMacLease, recordMacStarter } from '../machines/nomac-macs.ts';
 import { requestSecretCall } from '../secrets/cloud.ts';
 import { PULL_ARTIFACT_MAX_BYTES, PULL_MEDIA_MAX_BYTES, PullError, checkCwd, cloudPullDir, pullPath, safeRel } from './pull.ts';
 
@@ -81,6 +81,7 @@ const MAX_ERROR_CHARS = 2000;
 const MCP = '/api/mcp';
 const PANE_RE = /^[A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{1,32}$/;
 const MAC_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const LEASE_KEY_RE = /^[A-Za-z0-9._-]{1,80}$/;
 const REMINDER_RE = /^rm-[A-Za-z0-9-]{1,40}$/;
 const IDEA_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
@@ -290,6 +291,18 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
     route: () => '',
     handler: async (a, ctx) => {
       recordMacStarter(str(a, 'mac', MAC_RE, 'NoMac session id'), ctx.paneId, ctx.boxId);
+      return { ok: true, status: 200, result: { ok: true } };
+    },
+  },
+
+  // `mac/scripts/nomac-run.sh` took or released this Session's lease on the shared Mac: who holds it, for the Machines page.
+  nomac_lease: {
+    method: 'POST',
+    route: () => '',
+    handler: async (a, ctx) => {
+      const action = a.action === 'acquire' || a.action === 'release' ? a.action : null;
+      if (!action) throw new CallArgError('action: acquire or release');
+      recordMacLease(str(a, 'mac', MAC_RE, 'NoMac session id'), str(a, 'key', LEASE_KEY_RE, 'lease key'), action, ctx.paneId, ctx.boxId);
       return { ok: true, status: 200, result: { ok: true } };
     },
   },

@@ -153,12 +153,10 @@ fi
 `;
 }
 
-/** The run limits every brief gives `nomac start`: short and cheap, since one run per Session is enough (`docs/nomac.md`). */
-export const NOMAC_START = 'nomac start --max-duration 900 --max-cost 0.5';
-
 /**
- * What a Worker's brief says about NoMac when its task is Apple work. The rules are the ones in `docs/nomac.md`: one
- * batched run near the end, one shared Mac, only the relevant tests, short limits, always stop.
+ * What a Worker's brief says about NoMac when its task is Apple work. The rules are the ones in `docs/nomac.md`: one batched
+ * run near the end, only the relevant tests, and everything else (finding or waiting for the one shared Mac, the Session's
+ * lease on it, its own folder, stopping when the last lease is released) is `mac/scripts/nomac-run.sh`'s job, not the agent's.
  */
 export const nomacFooter = (where: 'box' | 'local') =>
   [
@@ -168,12 +166,11 @@ export const nomacFooter = (where: 'box' | 'local') =>
     where === 'box'
       ? 'This task needs macOS tooling (Swift, Xcode, the simulator). This Linux box cannot run it: use NoMac, a cloud Mac ($0.90/h, so spend it sparingly). The `nomac` CLI is installed and its key is attached as a Secret (`NOMAC_API_KEY` holds a placeholder, so `nomac` works with no login; never print or write it).'
       : 'This task needs macOS tooling (Swift, Xcode, the simulator). If this machine is not a Mac, use NoMac, a cloud Mac ($0.90/h, so spend it sparingly): the `nomac` CLI is signed in here.',
-    'Read `docs/nomac.md` and follow it:',
-    '- Batch: write all the Swift first and use ONE NoMac run per Session, near the end, not one per commit or PR.',
-    '- One shared Mac: run `nomac status` first. If a Mac is running, `nomac attach <id>` to it or wait; never start a second one.',
-    `- Start it with \`${NOMAC_START}\`. Then run everything through the helper, which starts from a clean tree: \`mac/scripts/nomac-run.sh "cd mac && swift test --filter <Suite>"\`. It does \`nomac sync . --overwrite --delete\` and removes the stale files other Sessions' branches left on the shared Mac (a bare \`nomac sync\` never deletes them, so their tests and sources got compiled into other branches' builds). Run only the relevant tests, and skip the separate \`swift build\` (\`swift test\` builds anyway).`,
-    '- Put everything you want back (snapshot PNGs, logs, xcresult) in the out dir `nomac-out/` (`$NOMAC_OUT` on the Mac). The helper pulls it to `./nomac-out` after the command, even when the command failed, before it stops anything. Pass `--stop` as the helper\'s last run (`nomac-run.sh --stop "…"`) to pull, then stop. NEVER `nomac stop` and start another Mac just to fetch files: they are deleted when the Mac stops.',
-    '- Always `nomac stop` when done (billing runs until then); `--stop` does it for you after the pull.',
+    'Read `docs/nomac.md`. The rule is: call `mac/scripts/nomac-run.sh "<command>"` and nothing else. Never run `nomac start`, `attach`, `stop`, `extend` or `sync` yourself.',
+    '- Batch: write all the Swift first and use ONE run per Session, near the end, not one per commit or PR. Run only the relevant tests: `mac/scripts/nomac-run.sh "cd mac && swift test --filter <Suite>"` (skip the separate `swift build`; `swift test` builds anyway).',
+    '- The helper shares one Mac between all Sessions: it attaches to the running Mac, waits for one that is starting, and starts one only when none exists. It takes your Session\'s lease on it, uploads the worktree to your own folder on the Mac (a clean tree, no other branch\'s files), runs the command, and pulls the results back.',
+    '- Put everything you want back (snapshot PNGs, logs, xcresult) in the out dir `nomac-out/` (`$NOMAC_OUT` on the Mac). The helper pulls it to `./nomac-out` after the command, even when the command failed. NEVER `nomac stop` and start another Mac just to fetch files: they are deleted when the Mac stops.',
+    '- Pass `--done` on your last run (`mac/scripts/nomac-run.sh --done "…"`): it releases your lease, and the Mac stops only when no other Session holds one. Never stop a Mac yourself: another Session may be using it. A forgotten lease times out after 15 minutes and the Mac stops itself when idle.',
     '- A change you can check on Linux (server, docs, shared TypeScript) never touches NoMac.',
   ].join('\n');
 

@@ -33,29 +33,11 @@ describe('a NoMac run starts from a clean tree (no Mac needed)', () => {
     assert.ok(has(root, 'mac/Sources/A.swift'));
   });
 
-  it('nomac-run syncs with --overwrite --delete, then prunes, then runs the command (fake nomac)', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nomac-run-'));
-    const bin = path.join(root, 'bin');
-    fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, 'nomac'), '#!/bin/sh\necho "nomac $*" >> "$LOG"\n', { mode: 0o755 });
-    const repo = path.join(root, 'repo');
-    fs.mkdirSync(repo);
-    execFileSync('git', ['init', '-q'], { cwd: repo });
-    put(repo, 'mac/Sources/A.swift');
-    put(repo, 'untracked.txt');
-    const log = path.join(root, 'log');
-    const r = spawnSync('bash', [path.join(scripts, 'nomac-run.sh'), 'cd mac && swift test --filter X'], { cwd: repo, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOG: log } });
-    assert.equal(r.status, 0, r.stderr);
-    const calls = fs.readFileSync(log, 'utf8').trim().split('\n');
-    assert.deepEqual(calls, ['nomac sync . --overwrite --delete', "nomac exec --wait 600 -- bash -c export NOMAC_OUT='nomac-out'; rm -rf 'nomac-out' && mkdir -p 'nomac-out' && bash mac/scripts/nomac-prune.sh && cd mac && swift test --filter X", 'nomac pull ./nomac-out']);
-    assert.deepEqual(fs.readFileSync(path.join(repo, '.nomac-manifest'), 'utf8').trim().split('\n').sort(), ['mac/Sources/A.swift', 'untracked.txt']);
-  });
-
   it('the brief footer tells every Session to use the helper', () => {
     for (const where of ['box', 'local'] as const) {
       const t = nomacFooter(where);
       assert.match(t, /mac\/scripts\/nomac-run\.sh/);
-      assert.match(t, /clean tree|stale/);
+      assert.match(t, /clean tree/);
       assert.ok(!t.includes('`nomac sync .`'));
     }
   });
