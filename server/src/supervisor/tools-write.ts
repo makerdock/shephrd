@@ -10,6 +10,7 @@ import { which } from '../pa/acpx.ts';
 import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
 import { RootError, checkRepoUrl, openWorkspaceRequest } from '../workspaces/open.ts';
 import { def, text, type OrchestratorToolDef } from '../workspace-agent/orchestrator-tools.ts';
+import { getSettings } from '../prodwatch/store.ts';
 import { checkInstruction, recordInstruction } from './limits.ts';
 import { readSupervisorSettings } from './store.ts';
 import type { SupervisorToolBuilder, SupervisorToolContext } from './tools.ts';
@@ -24,6 +25,9 @@ import type { SupervisorToolBuilder, SupervisorToolContext } from './tools.ts';
  * reminders would wake a Workspace agent, so reusing them would be a hack. The clone consent card is the Supervisor's own
  * approval card (`SupervisorAgent.ask`, answered at `POST /supervisor/approval`); `recall` and the global playbook are here.
  */
+
+/** Onboarding after a Workspace is opened: prod watch's detector runs for it on its own (plan: "Workspace added"). Nothing when prod watch is Off. */
+const prodWatchNote = () => (getSettings().mode === 'off' ? {} : { prodWatch: `Prod watch will look for production data sources (Sentry, Vercel, …) in this Workspace (${getSettings().mode}); tell the user in one line.` });
 
 const REQUEST_ID = /^[\w-]{1,40}$/;
 /** How long `create_workspace` waits for a clone before telling the model it is still going. */
@@ -110,7 +114,7 @@ export const writeTools: SupervisorToolBuilder = (ctx) => {
             // The same call, and so the same checks, as POST /workspaces (http/routes.ts).
             const out: OpenWorkspaceResult = await openWorkspaceRequest({ root: a.root }, (root) => ctx.fleet.openWorkspace(root));
             if (ctx.turn) ctx.turn.used++;
-            return { outcome: 'ok', detail: `opened ${out.workspaceId}`, result: JSON.stringify({ workspaceId: out.workspaceId }) };
+            return { outcome: 'ok', detail: `opened ${out.workspaceId}`, result: JSON.stringify({ workspaceId: out.workspaceId, ...prodWatchNote() }) };
           }
           const fullName = repoFullName(a);
           if (!userNamedRepo((ctx.userTurn?.() ?? null), fullName)) {
@@ -119,7 +123,7 @@ export const writeTools: SupervisorToolBuilder = (ctx) => {
           }
           const { workspaceId, dest } = await cloneAndOpen(ctx, fullName);
           if (ctx.turn) ctx.turn.used++;
-          return { outcome: 'ok', detail: `cloned ${fullName} to ${dest}`, result: JSON.stringify({ workspaceId }) };
+          return { outcome: 'ok', detail: `cloned ${fullName} to ${dest}`, result: JSON.stringify({ workspaceId, ...prodWatchNote() }) };
         });
       },
     ),

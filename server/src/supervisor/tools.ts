@@ -6,6 +6,7 @@ import { readTools } from './tools-read.ts';
 import type { CloneDeps } from '../github/clone.ts';
 import { cardTools } from './tools-cards.ts';
 import { writeTools } from './tools-write.ts';
+import { prodwatchTools } from './tools-prodwatch.ts';
 
 /**
  * The Supervisor's tool registry: the one place its `def()` tools (workspace-agent/orchestrator-tools.ts) are listed,
@@ -39,7 +40,7 @@ export interface SupervisorToolContext {
 export type SupervisorToolBuilder = (ctx: SupervisorToolContext) => OrchestratorToolDef[];
 
 /** Append T4's and T5's builders here. */
-export const TOOL_BUILDERS: SupervisorToolBuilder[] = [readTools, writeTools, cardTools];
+export const TOOL_BUILDERS: SupervisorToolBuilder[] = [readTools, writeTools, cardTools, prodwatchTools];
 
 export function supervisorTools(ctx: SupervisorToolContext): OrchestratorToolDef[] {
   return TOOL_BUILDERS.flatMap((build) => build(ctx));

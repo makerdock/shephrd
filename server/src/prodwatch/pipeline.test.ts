@@ -164,7 +164,7 @@ describe('budgets and concurrency', () => {
     const line = r.cards.filter((c) => c.workspaceId === 'wc').at(-1)!.body.headline;
     assert.match(line, /Waiting to research: 2 research Sessions are running/);
     // One finishes: the waiting one starts.
-    r.p.delivered({ requestId: 'req_a', requestText: `prodwatch:${list[0]!.id} research`, text: deliveryText(list[0]!.id) });
+    r.p.delivered({ requestId: 'req_a', requestText: `prodwatch:${list[0]!.id} research`, text: deliveryText(list[0]!.id, { size: 'deep' }) });
     await r.p.idle();
     assert.equal(getAnomaly(list[0]!.id)!.state, 'triaged');
     assert.equal(getAnomaly(list[2]!.id)!.state, 'researching');
@@ -259,9 +259,11 @@ describe('research delivery', () => {
     assert.equal(t.state, 'triaged');
     assert.equal(t.requestId, 'req_r');
     assert.equal(t.cardId, first, 'one card per anomaly');
-    const last = r.cards.at(-1)!;
-    assert.ok(last.updated);
+    // A small anomaly in mode `on` then starts its fix (T15): the triaged card is the update before that one.
+    const last = r.cards.find((c) => c.updated && /Cause found/.test(String(c.body.headline)))!;
+    assert.ok(last, 'a triaged card update');
     assert.match(last.body.headline, /Cause found \(high confidence\), a small fix/);
+    assert.match(r.cards.at(-1)!.body.headline, /Preparing a fix/);
     assert.match(last.body.context, /Cause: a missing guard in client\.ts/);
     const labels = (last.body.choices as { label: string }[]).map((c) => c.label);
     assert.deepEqual(labels, [BUTTONS.startWork, BUTTONS.openIssue, BUTTONS.mute, BUTTONS.dismiss]);
@@ -371,10 +373,10 @@ describe('state machine and actions', () => {
     assert.equal(getAnomaly(forever.id)!.state, 'muted');
   });
 
-  it('start-work is a stub and open-issue has no opener here: 409 not_available, state untouched', async () => {
+  it('open-issue has no opener here (409 not_available); start-work needs a triaged anomaly (409 not_triaged)', async () => {
     const r = rig();
     const a = anomaly();
-    assert.throws(() => r.p.startWork(a.id), (e: unknown) => e instanceof PipelineError && e.status === 409 && e.code === 'not_available');
+    assert.throws(() => r.p.startWork(a.id), (e: unknown) => e instanceof PipelineError && e.status === 409 && e.code === 'not_triaged');
     await assert.rejects(() => r.p.openIssue(a.id), (e: unknown) => e instanceof PipelineError && e.status === 409 && e.code === 'not_available');
     assert.equal(getAnomaly(a.id)!.state, 'open');
     assert.throws(() => r.p.startWork('an-none'), /No anomaly/);
@@ -389,7 +391,7 @@ describe('state machine and actions', () => {
     await r.p.idle();
     assert.equal(r.p.markFixReady(a.id, 'https://github.com/o/r/pull/9').state, 'fix-ready');
     await r.p.idle();
-    assert.match(r.cards.at(-1)!.body.headline, /Fix ready: review and merge/);
+    assert.match(r.cards.at(-1)!.body.headline, /Fix ready: review \/ merge/);
     assert.match(r.cards.at(-1)!.body.context, /PR: https:\/\/github.com\/o\/r\/pull\/9/);
     assert.throws(() => r.p.markIssueOpened(a.id, 'https://github.com/o/r/issues/1').state === 'issue-opened' && r.p.markFixReady(a.id, 'x'), /cannot become/);
   });
@@ -403,7 +405,7 @@ describe('card picks', () => {
     return { type: 'request', request: { id: card.slice(4), chat: { kind: 'decision', chosen: key, choices: choices.map((c, i) => ({ key: `c${i + 1}`, label: c.label })) } } } as unknown as ServerEvent;
   };
 
-  it('Mute and Dismiss run; Start work says it is not available yet in a new card line', async () => {
+  it('Mute and Dismiss run; Start work on a researching anomaly changes nothing', async () => {
     const r = rig();
     const [a, b, c] = [anomaly('pk1'), anomaly('pk2'), anomaly('pk3')];
     void a;
@@ -416,7 +418,7 @@ describe('card picks', () => {
     r.p.onEvent(pick(r, c, BUTTONS.startWork));
     await r.p.idle();
     assert.equal(getAnomaly(c.id)!.state, 'researching');
-    assert.match(r.cards.at(-1)!.body.headline, /Start work is not available yet/);
+    assert.match(r.cards.at(-1)!.body.headline, /Researching the cause/);
     r.p.onEvent(pick(r, c, BUTTONS.dismiss));
     assert.equal(getAnomaly(c.id)!.state, 'dismissed');
     r.p.onEvent({ type: 'request', request: { id: 'req_other', chat: { kind: 'decision', chosen: 'c1', choices: [] } } } as unknown as ServerEvent); // not ours: ignored

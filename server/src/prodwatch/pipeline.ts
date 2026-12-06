@@ -3,7 +3,8 @@ import { recordAction } from '../audit.ts';
 import { redact } from '../redact.ts';
 import { BUTTONS, anomalyCard, digestCard, type CardPhase } from './card.ts';
 import { DAY_MS, startOfDay } from './baseline.ts';
-import { getResearch, getDigestCard, researchStartedSince, saveTriage, saveUnreadable, setDigestCard, startResearch } from './pipeline-store.ts';
+import { clearFix, failFix, getDigestCard, getFix, getResearch, researchStartedSince, saveTriage, saveUnreadable, setDigestCard, startFix, startResearch } from './pipeline-store.ts';
+import { fixAnomalyIdIn, fixBrief } from './fix-brief.ts';
 import { anomalyIdIn, prodwatchBrief } from './research-brief.ts';
 import { bumpBudget, dayKey, getAnomaly, getSettings, getSource, listAnomalies, readBudget, saveAnomaly } from './store.ts';
 import { IssueError, whyFailed, type IssueOpener } from './issue.ts';
@@ -25,6 +26,12 @@ import { parseTriage, type Triage } from './triage.ts';
  * - The brief goes to the Workspace agent the way Routines' `[report]` does (`WorkspaceAgent.report`), never through
  *   the Supervisor's instruction path.
  * - A delivery that can't be read leaves the anomaly `researching` with "research output unreadable". Nothing retries it.
+ * - The fix path (fix-brief.ts): after triage says `small` (mode `on` only) the server sends ONE `[prodwatch]` fix brief to the
+ *   Workspace agent (a cloud Session, outcome `pr`), or the user's Start work does it for any size (not in mode `off`).
+ *   Once per anomaly, guarded by the `prodwatch_fix` row (not a budget column: that is a shared type). The Session's
+ *   `pr-opened` report (`reportTap`) moves `triaged → fix-ready` with the PR link; `blocked` leaves it `triaged` with the
+ *   reason on the card and no retry but the user's own click. Nothing here, or anywhere in Prod watch, merges, deploys or
+ *   reverts: the merge is the user's click on GitHub.
  * - One card per anomaly (`recordDecision` with `updates: cardId`), plus one digest card per Workspace and day for the
  *   anomalies the card cap pushed out.
  */
@@ -34,6 +41,12 @@ import { parseTriage, type Triage } from './triage.ts';
  * calls it after it stores a delivery, like `cardSink` in chat-ask.ts, so that file needs no handle on the pipeline.
  */
 export const deliveryTap: { delivered: ((req: { requestId: string; requestText: string; text: string }) => void) | null } = { delivered: null };
+
+/**
+ * Set by the live wiring, like `deliveryTap`: where a Session's report (`report_to_workspace`, any status) is offered to the
+ * pipeline. `workspace-agent/routes.ts` calls it after it stores a report; the fix path reads `pr-opened` and `blocked`.
+ */
+export const reportTap: { reported: ((r: { status: string; requestText: string; summary: string; needs: string }) => void) | null } = { reported: null };
 
 export const MAX_CONCURRENT = 2;
 export const MAX_PER_WORKSPACE = 1;
@@ -220,6 +233,7 @@ export class ProdWatchPipeline {
     const source = getSource(a.sourceId);
     const next = this.transition(a.id, 'researching');
     startResearch(a.id, now);
+    clearFix(a.id);
     try {
       this.d.sendBrief(a.workspaceId, prodwatchBrief(next, source ?? { kind: 'shephrd-journal' }));
     } catch (err) {
@@ -252,6 +266,7 @@ export class ProdWatchPipeline {
         this.transition(id, 'triaged', { requestId: req.requestId });
         this.audit('research-delivered', a, 'ok', `${parsed.triage.confidence}/${parsed.triage.size}`);
         await this.sync(id, { kind: 'triaged', triage: parsed.triage });
+        if (parsed.triage.size === 'small' && isOn()) this.spawnFix(id, 'auto');
         if (parsed.triage.size !== 'small' && isOn() && this.d.issues) await this.createIssue(getAnomaly(id)!, parsed.triage, true).catch(() => null);
       } else {
         saveUnreadable(id, parsed.reason);
@@ -279,10 +294,70 @@ export class ProdWatchPipeline {
     return a;
   }
 
-  /** Start work needs the fix path (the small-fix ticket). It is a stub until then: the route answers 409 `not_available`. */
-  startWork(id: string): never {
-    this.need(id);
-    throw new PipelineError(409, 'not_available', 'Start work is not available yet');
+  /**
+   * Start work: the user's click on a triaged anomaly of any size. Prepares a fix PR through the Workspace agent, once:
+   * a second click (or one after the fix started or finished) returns the anomaly as it is. Refused in mode `off`, and for
+   * an anomaly that research has not triaged. A fix that failed can be started again by this click, never by itself.
+   */
+  startWork(id: string): Anomaly {
+    const a = this.need(id);
+    if (getSettings().mode === 'off') throw new PipelineError(409, 'off', 'Prod watch is off');
+    const fix = getFix(id);
+    if (fix && !fix.error) return a;
+    if (a.state === 'fix-ready') return a;
+    if (a.state !== 'triaged' || !getResearch(id)?.triage) throw new PipelineError(409, 'not_triaged', `Research has not triaged this anomaly yet (it is ${a.state})`);
+    this.audit('start-work', a, 'ok', `the user started work (${getResearch(id)!.triage!.size})`);
+    if (!this.spawnFix(id, 'user')) throw new PipelineError(502, 'brief_failed', 'The Workspace agent could not be reached; try again');
+    return getAnomaly(id)!;
+  }
+
+  /** Records the guard row first, then sends the fix brief once. False when it could not be sent (the row says why). */
+  private spawnFix(id: string, trigger: 'auto' | 'user'): boolean {
+    const a = getAnomaly(id);
+    const triage = getResearch(id)?.triage;
+    if (!a || a.state !== 'triaged' || !triage) return false;
+    const fix = getFix(id);
+    if (fix && !fix.error) return false;
+    startFix(id, this.now(), trigger);
+    try {
+      this.d.sendBrief(a.workspaceId, fixBrief(a, getSource(a.sourceId) ?? { kind: 'shephrd-journal' }, triage, trigger));
+    } catch (err) {
+      failFix(id, 'the Workspace agent could not be reached');
+      this.audit('fix-spawn', a, 'error', `${trigger}: ${(err as Error).message}`);
+      this.enqueue(() => this.sync(id));
+      this.publish();
+      return false;
+    }
+    this.audit('fix-spawn', a, 'ok', `${trigger}: fix brief sent for ${a.id}`);
+    this.enqueue(() => this.sync(id));
+    this.publish();
+    return true;
+  }
+
+  /**
+   * A Session report (`reportTap`). Only a fix Session's (its request carries `prodwatch:<id> fix:`) `pr-opened` and
+   * `blocked` count: the first moves the anomaly to `fix-ready` with the PR link, the second records why there is no PR.
+   */
+  reported(r: { status: string; requestText: string; summary: string; needs: string }) {
+    const id = fixAnomalyIdIn(r.requestText);
+    if (!id || (r.status !== 'pr-opened' && r.status !== 'blocked')) return;
+    this.enqueue(async () => {
+      const a = getAnomaly(id);
+      if (!a || a.state !== 'triaged' || !getFix(id)) return;
+      if (r.status === 'pr-opened') {
+        const url = prUrlIn(`${r.summary}\n${r.needs}`);
+        if (!url) return this.audit('fix-pr', a, 'error', 'pr-opened report without a GitHub PR link');
+        this.transition(id, 'fix-ready', { prUrl: url });
+        await this.sync(id);
+        this.audit('fix-pr', a, 'ok', `PR ${url}`);
+      } else {
+        const why = redact(r.needs || r.summary).replace(/\s+/g, ' ').trim().slice(0, 200) || 'the fix Session could not finish';
+        failFix(id, why);
+        this.audit('fix-pr', a, 'error', `blocked: ${why}`);
+        await this.sync(id);
+      }
+      this.publish();
+    });
   }
 
   /**
@@ -325,7 +400,7 @@ export class ProdWatchPipeline {
     }
   }
 
-  /** For the fix path: the fix PR is ready for review. */
+  /** The fix PR is ready for review (the card links it; there is no merge button). */
   markFixReady(id: string, prUrl: string): Anomaly {
     const a = this.transition(id, 'fix-ready', { prUrl });
     this.enqueue(() => this.sync(id, { kind: 'fix-ready', prUrl }));
@@ -367,8 +442,7 @@ export class ProdWatchPipeline {
       else if (label === BUTTONS.openIssue) void this.openIssue(a.id).catch((e) => this.d.log?.(`[prodwatch] open-issue: ${(e as Error).message}`));
     } catch (err) {
       if (err instanceof PipelineError && err.code === 'not_available') {
-        const what = label === BUTTONS.startWork ? 'Start work' : 'Open issue only';
-        this.enqueue(() => this.sync(a.id, { kind: 'not-available', what, triage: getResearch(a.id)?.triage ?? null }, true));
+        this.enqueue(() => this.sync(a.id, { kind: 'not-available', what: 'Open issue only', triage: getResearch(a.id)?.triage ?? null }, true));
       }
     }
   }
@@ -379,8 +453,11 @@ export class ProdWatchPipeline {
   private phaseOf(a: Anomaly): CardPhase {
     const r = getResearch(a.id);
     switch (a.state) {
-      case 'triaged':
+      case 'triaged': {
+        const fix = getFix(a.id);
+        if (fix) return fix.error ? { kind: 'fix-failed', reason: fix.error } : { kind: 'fix-started' };
         return r?.triage ? { kind: 'triaged', triage: r.triage } : { kind: 'researching' };
+      }
       case 'fix-ready':
         return { kind: 'fix-ready', prUrl: a.prUrl };
       case 'issue-opened':
@@ -443,3 +520,6 @@ export class ProdWatchPipeline {
     void (this.d.audit ?? recordAction)({ who: 'prodwatch', what, target: a.workspaceId, outcome, detail: redact(`${a.id}: ${detail}`) }, this.now()).catch(() => {});
   }
 }
+
+/** The first GitHub pull request link in `text`: the only kind of link a fix report may put on a card. */
+export const prUrlIn = (text: string): string | null => text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/)?.[0] ?? null;

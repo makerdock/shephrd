@@ -83,12 +83,12 @@ describe('anomaly routes', () => {
     assert.equal((await call('POST', '/api/anomalies/an-none/mute')).status, 404);
   });
 
-  it('start-work and open-issue are 409 not_available until their tickets land', async () => {
+  it('open-issue is 409 not_available until its ticket lands; start-work needs research to have triaged it', async () => {
     const a = make({ state: 'triaged' });
-    for (const verb of ['start-work', 'open-issue']) {
-      const r = await call('POST', `/api/anomalies/${a.id}/${verb}`);
-      assert.deepEqual([r.status, r.body.error], [409, 'not_available']);
-    }
+    let r = await call('POST', `/api/anomalies/${a.id}/open-issue`);
+    assert.deepEqual([r.status, r.body.error], [409, 'not_available']);
+    r = await call('POST', `/api/anomalies/${a.id}/start-work`);
+    assert.deepEqual([r.status, r.body.error], [409, 'not_triaged']);
     assert.equal(getAnomaly(a.id)!.state, 'triaged');
     assert.equal((await call('POST', '/api/anomalies/an-none/start-work')).status, 404);
   });
