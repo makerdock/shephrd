@@ -345,7 +345,7 @@ struct MissingMediaChip: View {
         HStack(spacing: 6) {
             Image(systemName: "photo").font(.system(size: 11))
             // One line, even in a card's narrow column: the file name gives way (truncates) first.
-            Text("Image no longer available").font(Theme.font(11.5)).lineLimit(1).layoutPriority(1)
+            Text(media.unavailable ?? "Image no longer available").font(Theme.font(11.5)).lineLimit(1).layoutPriority(1)
             Text(media.fileName).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint.opacity(0.8))
                 .lineLimit(1).truncationMode(.middle)
         }
@@ -369,7 +369,7 @@ struct MissingMediaTile: View {
         VStack(alignment: .leading, spacing: 5) {
             VStack(spacing: 6) {
                 Image(systemName: "photo").font(.system(size: 18))
-                Text("Image no longer available").font(Theme.font(11.5)).multilineTextAlignment(.center)
+                Text(media.unavailable ?? "Image no longer available").font(Theme.font(11.5)).multilineTextAlignment(.center)
             }
             .foregroundStyle(Theme.textFaint)
             .padding(.horizontal, 10)

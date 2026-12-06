@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -27,7 +28,7 @@ const { CLOUD_CALLS, NOT_YET, httpLoopback, runCall } = await import('./calls.ts
 const { FakeProvider } = await import('./provider.ts');
 const { artifactRouter } = await import('../artifacts/routes.ts');
 const store = await import('../artifacts/store.ts');
-const { readMedia, mediaUrl } = await import('../media/media.ts');
+const { readMedia, mediaUrl, servablePath } = await import('../media/media.ts');
 
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -121,7 +122,7 @@ describe('pull scripts', () => {
     const s = pull.manifestScript("it's; rm -rf ~ $(x)/page.html", '/data/work/repo', 200);
     assert.ok(!s.includes('rm -rf ~'), 'the raw path is not spliced into the shell');
     assert.match(s, /realpath -e/);
-    assert.match(s, /"\$home"\/\*\|"\$work"\/\*/);
+    assert.match(s, /for root in "\$home" "\$work" '\/tmp' '\/data\/tmp' '\/data\/workspace' "\$\{TMPDIR:-\/tmp\}"/);
     const r = pull.readScript([{ file: "/home/u/it's.png", offset: 0, length: 10 }]);
     assert.ok(!r.includes("it's.png"));
     assert.match(r, /\[ "\$r" = "\$f" \]/, 'the read re-checks the realpath against the manifest path');
@@ -309,6 +310,31 @@ describe('publish_artifact from a box', () => {
   });
 });
 
+describe('the box scratch dirs', () => {
+  // The manifest script run by a real shell, since the roots are shell logic.
+  const manifest = (file: string, env: Record<string, string> = {}) => {
+    const r = spawnSync('bash', [], { input: pull.manifestScript(file, null, 1), env: { ...process.env, ...env }, encoding: 'utf8' });
+    return r.stdout.trim();
+  };
+
+  it('pulls from /tmp and $TMPDIR (a Session\'s /tmp/proof), still refuses everywhere else', () => {
+    const dir = fs.mkdtempSync(path.join('/tmp', 'shephrd-proof-'));
+    const elsewhere = fs.mkdtempSync(path.join('/var/tmp', 'shephrd-elsewhere-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'a.png'), 'x');
+      fs.writeFileSync(path.join(elsewhere, 'b.png'), 'x');
+      assert.match(manifest(path.join(dir, 'a.png')), /^SHEPHRD_PULL_FILE 1 /);
+      assert.match(manifest(path.join(elsewhere, 'b.png')), /^SHEPHRD_PULL_ERR outside/, 'a random folder is still outside');
+      assert.match(manifest(path.join(elsewhere, 'b.png'), { TMPDIR: elsewhere }), /^SHEPHRD_PULL_FILE 1 /, 'the box\'s own $TMPDIR counts');
+      fs.symlinkSync('/etc/hostname', path.join(dir, 'link.png'));
+      assert.match(manifest(path.join(dir, 'link.png')), /^SHEPHRD_PULL_ERR outside/, 'a symlink out of /tmp is judged by its real path');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('report_to_workspace media from a box', () => {
   const dataDir = process.env.SHEPHRD_DATA_DIR!;
   const run = async (args: Record<string, unknown>, p = box().p) => {
@@ -351,6 +377,18 @@ describe('report_to_workspace media from a box', () => {
     const read = readMedia(body.media, undefined, [], dataDir);
     assert.deepEqual(read.skipped, []);
     assert.equal(read.media[0]!.url, mediaUrl(media[0]!.path));
+    // The box goes away: the report's copy is in the data dir and still served.
+    fs.rmSync(path.join(home, 'repo'), { recursive: true, force: true });
+    assert.ok(servablePath(media[0]!.path, dataDir), 'a copy made at report time outlives the box file');
+    assert.ok(fs.readFileSync(media[0]!.path).equals(png));
+  });
+
+  it('a file the box could not give up becomes a "not kept" tile, not a silent gap', async () => {
+    const { posts } = await run({ status: 'done', summary: 'd', cwd: path.join(home, 'repo'), media: ['/tmp/gone-already/shot.png'] });
+    const read = readMedia(posts[0]!.body!.media, undefined, [], dataDir);
+    assert.equal(read.media.length, 1);
+    assert.deepEqual([read.media[0]!.kind, read.media[0]!.source, read.media[0]!.unavailable], ['image', 'report', 'Image not kept: no such file']);
+    assert.equal(servablePath(decodeURIComponent(read.media[0]!.url.split('path=')[1]!), dataDir), null, 'nothing is served at that URL');
   });
 
   it('skips oversize, bad type and path escape by name, and delivers the rest', async () => {
@@ -367,10 +405,14 @@ describe('report_to_workspace media from a box', () => {
     });
     assert.equal(reply.ok, true, reply.error);
     const media = posts[0]!.body!.media as Record<string, string>[];
-    assert.equal(media.length, 2);
+    assert.equal(media.length, 5, 'ok.webp, a "not kept" placeholder for each refused image, and the url');
     assert.ok(media[0]!.path!.startsWith(path.join(dataDir, 'media')));
-    assert.equal(media[1]!.url, 'https://example.com/b.png');
-    assert.ok(!JSON.stringify(media).includes(outside), 'a refused box path is dropped, never forwarded to the Mac route');
+    assert.deepEqual(
+      media.slice(1, 4).map((x) => [x.name, x.path ?? null, !!x.unsaved]),
+      [['fake.png', null, true], ['shot.png', null, true], ['x.png', null, true]],
+    );
+    assert.equal(media[4]!.url, 'https://example.com/b.png');
+    assert.ok(!JSON.stringify(media).includes(outside), 'a refused box path never goes to the Mac route, not even in a placeholder');
     const skipped = (reply.result as { mediaSkipped: string[] }).mediaSkipped;
     assert.equal(skipped.length, 4);
     assert.match(skipped[0]!, /notes\.txt: not an image or video/);

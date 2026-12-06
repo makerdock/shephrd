@@ -537,6 +537,11 @@ export interface AttentionMedia {
   height?: number | null;
   /** Where it came from: a `report_to_workspace` `media` entry, the PR body, or an artifact. */
   source?: 'report' | 'pr' | 'artifact' | null;
+  /**
+   * Set when the Session reported this file but the server couldn't save it (a cloud box's file it couldn't pull before
+   * the box closed): the apps show this text instead of "Image no longer available". `url` then names nothing served.
+   */
+  unavailable?: string | null;
 }
 
 /**

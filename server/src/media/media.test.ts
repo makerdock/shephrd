@@ -189,6 +189,20 @@ test('prBodyMedia: an absolute link to a file on the PR head branch keeps its re
   assert.equal(media[0]!.url, 'https://raw.githubusercontent.com/acme/app/feat/quick-reply-a533/docs/screens/decision-buttons/decisions-open.png');
 });
 
+test('prBodyMedia: an unexpanded $R/ link resolves to the PR\'s own file of that name (PR #376)', () => {
+  const dir = 'docs/media/workspace-drawer';
+  const files = [`${dir}/3-chip-closed.png`, `${dir}/3-chip-open.png`, `${dir}/dup.png`, 'other/dup.png', 'mac/Sources/A.swift'];
+  const body = ['![chip]($R/3-chip-closed.png)', '![open](./shots/3-CHIP-open.png)', '![dup]($R/dup.png)', '![gone]($R/nowhere.png)', `![exact](${dir}/3-chip-open.png)`].join('\n');
+  const media = m.prBodyMedia(body, 'acme/app', 'feat/x', 'abc123', files);
+  assert.deepEqual(
+    media.map((x) => x.repoPath),
+    [`${dir}/3-chip-closed.png`, `${dir}/3-chip-open.png`, '$R/dup.png', '$R/nowhere.png'],
+    'two names match one changed file; an ambiguous or unknown name is left as written (the card shows its placeholder)',
+  );
+  assert.equal(media[0]!.url, `https://raw.githubusercontent.com/acme/app/abc123/${dir}/3-chip-closed.png`);
+  assert.equal(m.prBodyMedia(body, 'acme/app', 'feat/x', 'abc123')[0]!.repoPath, '$R/3-chip-closed.png', 'without the file list nothing is guessed');
+});
+
 test('mergeMedia dedupes by URL and caps', () => {
   const a = { kind: 'image' as const, url: 'https://github.com/a.png' };
   const b = { kind: 'image' as const, url: 'https://github.com/b.png' };

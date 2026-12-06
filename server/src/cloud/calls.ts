@@ -186,6 +186,12 @@ async function reportFromBox(args: Record<string, unknown>, ctx: CallContext): P
     } catch (err) {
       if (!(err instanceof PullError)) throw err;
       skipped.push(capError(err.message));
+      // A file that couldn't be pulled still gets its tile, saying so: the card shows "Image not kept: <why>" rather
+      // than a picture that silently isn't there (media.ts `readMedia`).
+      if (MEDIA_TYPES[extOf(raw)]) {
+        const { path: _gone, ...rest } = entry;
+        media.push({ ...rest, name: raw.split('/').pop() ?? raw, unsaved: err.message.replace(`${raw}: `, '').slice(0, 200) });
+      }
     }
   }
   const out = await post({ ...body, media });

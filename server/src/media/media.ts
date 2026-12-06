@@ -183,8 +183,22 @@ export function readMedia(v: unknown, cwd: string | undefined, roots: string[], 
     const o = (x && typeof x === 'object' ? x : typeof x === 'string' ? { path: x } : {}) as Record<string, unknown>;
     const url = str(o.url, 2000);
     const p = str(o.path, 1000);
+    const unsaved = str(o.unsaved, 200);
     try {
       let src: string;
+      if (unsaved && !url) {
+        // A cloud box's file the Mac couldn't pull at report time (cloud/calls.ts `reportFromBox`): a placeholder tile that says
+        // so. Its URL names no file the server can serve, so the apps draw the "not kept" line with this name.
+        const name = (str(o.name, 200) ?? 'image').replace(/[/\\]/g, '_');
+        media.push({
+          kind: o.kind === 'video' ? 'video' : 'image',
+          url: `/api/media?path=${encodeURIComponent(`unsaved/${crypto.createHash('sha256').update(`${name}${unsaved}${media.length}`).digest('hex').slice(0, 8)}/${name}`)}`,
+          caption: str(o.caption, 300),
+          source: 'report',
+          unavailable: `Image not kept: ${unsaved}`,
+        });
+        continue;
+      }
       if (url) {
         if (!/^https:\/\//i.test(url)) throw new MediaError(`${url}: only https URLs`);
         src = url;
@@ -227,6 +241,14 @@ export const rawUrl = (repo: string, ref: string, repoPath: string) =>
 export const githubRawUrl = (url: string): string =>
   url.replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:blob|raw)\/([^?#]+)(?:\?raw=true)?$/i, 'https://raw.githubusercontent.com/$1/$2');
 
+/** The one image or video among a PR's changed `files` that has `wanted`'s file name (case-insensitive), else null. */
+export function ownFile(wanted: string, files: readonly string[]): string | null {
+  const name = path.posix.basename(wanted).toLowerCase();
+  if (!name || !MEDIA_TYPES[path.posix.extname(name)]) return null;
+  const hits = files.filter((f) => path.posix.basename(f).toLowerCase() === name);
+  return hits.length === 1 ? hits[0]! : null;
+}
+
 /** A media item in a PR body, with its repo path when it was a relative link (to prefer a local copy). */
 export type PrMedia = AttentionMedia & { repoPath?: string };
 
@@ -237,9 +259,10 @@ export type PrMedia = AttentionMedia & { repoPath?: string };
  *
  * `head` is the PR's head branch; `ref` is the commit to read repo files at (the merge commit once merged, else the head
  * commit; `head` when neither is known). A repo path, and an absolute link to a file on the head branch, are both read
- * at `ref`, so they still resolve after the branch is deleted on merge.
+ * at `ref`, so they still resolve after the branch is deleted on merge. `files` are the PR's changed paths: a repo path
+ * that isn't one of them but names exactly one image of the PR by file name is read from that file (`ownFile`).
  */
-export function prBodyMedia(body: string, repo: string | null, head: string | null, ref: string | null = head): PrMedia[] {
+export function prBodyMedia(body: string, repo: string | null, head: string | null, ref: string | null = head, files: readonly string[] = []): PrMedia[] {
   const out: PrMedia[] = [];
   const seen = new Set<string>();
   const add = (src: string, kindHint: 'image' | 'video' | null, caption: string | null, w: number | null, h: number | null) => {
@@ -272,6 +295,15 @@ export function prBodyMedia(body: string, repo: string | null, head: string | nu
           if (ref) url = rawUrl(repo, ref, rel);
         }
         break;
+      }
+    }
+    // A repo path that isn't a file of the PR (`$R/shot.png`: a shell variable a quoted heredoc never expanded, `./out/…`,
+    // a folder the Session later moved the shots out of) is the PR's own file of that name, when exactly one is.
+    if (repoPath && repo && ref && files.length && !files.includes(repoPath)) {
+      const own = ownFile(repoPath, files);
+      if (own) {
+        repoPath = own;
+        url = rawUrl(repo, ref, own);
       }
     }
     const kind = mediaKind(url) ?? kindHint ?? (ATTACHMENT.test(url) ? 'video' : null);

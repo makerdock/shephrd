@@ -144,7 +144,7 @@ struct MediaTile: View {
             VStack(alignment: .leading, spacing: 5) {
                 VStack(spacing: 6) {
                     Image(systemName: "photo").font(.title3)
-                    Text("Image no longer available").font(.footnote).multilineTextAlignment(.center)
+                    Text(media.unavailable ?? "Image no longer available").font(.footnote).multilineTextAlignment(.center)
                 }
                 .foregroundStyle(Theme.text3)
                 .padding(.horizontal, 8)
@@ -161,7 +161,7 @@ struct MediaTile: View {
             HStack(spacing: 6) {
                 Image(systemName: "photo").font(.caption)
                 // One line, even in a card's half-width column: the file name gives way first.
-                Text("Image no longer available").font(.footnote).lineLimit(1).layoutPriority(1)
+                Text(media.unavailable ?? "Image no longer available").font(.footnote).lineLimit(1).layoutPriority(1)
                 Text(media.fileName).font(.footnote).foregroundStyle(Theme.text3.opacity(0.8)).lineLimit(1).truncationMode(.middle)
             }
             .foregroundStyle(Theme.text3)

@@ -24,12 +24,20 @@ export const CAPTURE_HOW = [
   'CLI or server-only: a terminal capture or the rendered output (a screenshot of the command and its result, a rendered response), so there is still something to look at.',
 ].join(' ');
 
+/**
+ * Media is copied when the report arrives, not looked up later. Said in the brief, the tool's description and the skill,
+ * so a Session stops trusting a box path, a shell variable or a blob URL in a private repo to still resolve.
+ */
+export const CAPTURED_AT_REPORT =
+  'Media is captured at report time: Shephrd copies each `media` file (from a cloud box too: under your home, /tmp, $TMPDIR or the checkout) the moment `report_to_workspace` runs, so report it before the box closes; a file it can\'t copy shows on the card as "Image not kept" and comes back in `mediaSkipped`. In the PR body use real repo paths with the files committed (`![x](docs/media/x.png)`), never a shell variable like `$R/x.png`, a box path, or a GitHub blob URL.';
+
 /** The rule for a `pr` Session (feature or bug), appended to its brief. */
 export function visualProofBrief(kind: WorkKind): string {
   return [
     `Visual proof is required: finish with media the user can see and verify — screenshots, a short screen recording or a GIF of the change working${kind === 'bug' ? ', with a before (the bug) and an after (fixed), in that order' : ''}.`,
     'Attach it as `media` on your `report_to_workspace` `pr-opened` report (files in your checkout or scratch dir; captions say what to look at) and embed it in the PR body, so it shows in Shephrd chat and on the "Needs you" card.',
     `How to capture: ${CAPTURE_HOW} This overrides any "no visual QA" rule in a skill you use (fleet-task): capture the proof yourself, off-screen.`,
+    CAPTURED_AT_REPORT,
     'If you dispatch Workers, put the same rule in each Worker\'s brief: its PR body carries its media.',
   ].join(' ');
 }

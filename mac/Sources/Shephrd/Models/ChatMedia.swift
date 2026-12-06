@@ -19,6 +19,9 @@ struct ChatMedia: Hashable, Identifiable, Sendable {
     /// has the right shape before the bytes arrive. Nil: read from the file's header, or unknown.
     var pixelWidth: Double? = nil
     var pixelHeight: Double? = nil
+    /// The server's reason it couldn't keep this file ("Image not kept: …"), shown in the placeholder instead of the
+    /// generic "Image no longer available" line (`AttentionMedia.unavailable`).
+    var unavailable: String? = nil
 
     var id: String { src }
 
@@ -37,6 +40,7 @@ struct ChatMedia: Hashable, Identifiable, Sendable {
         kind = m.isVideo ? .video : .image
         pixelWidth = m.width
         pixelHeight = m.height
+        unavailable = m.unavailable
     }
 
     init(src: String, alt: String, kind: ChatMediaKind) {

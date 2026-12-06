@@ -1129,6 +1129,21 @@ box, which can't read a file on the server's machine. Idea chats don't offload.
    once) show "Image no longer available" for it. A markdown image of a user-attachment is an image; a bare attachment
    line is still a video (videos aren't fetched).
 
+   **A link that isn't a file of the PR.** `gh pr view --json files` gives the PR's changed paths, and a repo path in the
+   body that is not one of them but names exactly one image or video of the PR by file name (case-insensitive) is read
+   from that file (`ownFile`, media.ts). PR #376's body had `![chip]($R/3-chip-closed.png)`, a shell variable a quoted
+   heredoc never expanded, so its two images were 404s while the blob-URL ones loaded. An ambiguous or unknown name is
+   left as written and the card shows its placeholder.
+
+**Reported media is captured at report time.** `report_to_workspace` `media` paths are copied into the media store
+(`<dataDir>/media/<sha256 prefix>.<ext>`, content-addressed, images and videos only, ≤ 50 MB from a box) when the report
+arrives, never later, so the card references the stored copy and not the Session's path. From a cloud box the Mac pulls
+each file over the box channel (`cloud/pull.ts`) in that same call, from the box user's home, `/tmp`, `$TMPDIR`,
+`/data/workspace` and the checkout (a symlink out of those is refused). A file it can't pull (gone, outside those
+folders, too big) is named in the result's `mediaSkipped` and still gets a tile on the card: `AttentionMedia.unavailable`
+= "Image not kept: <why>", which the Mac and iPhone show instead of "Image no longer available". The tool description,
+the shephrd-project skill and every `pr` Session's brief say so (`CAPTURED_AT_REPORT`, visual-proof.ts).
+
 Same-origin URLs (`/api/media?path=`, `/api/artifacts/…`) are fetched from the server, with the token on the LAN.
 `https://` URLs load directly.
 

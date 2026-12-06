@@ -1165,6 +1165,8 @@ struct AttentionMedia: Codable, Hashable, Sendable {
     var height: Double?
     /// `report`, `pr` or `artifact`.
     var source: String?
+    /// Why the server couldn't keep the file ("Image not kept: …"); shown instead of "Image no longer available".
+    var unavailable: String? = nil
 
     var isVideo: Bool { kind == "video" }
     /// Same-origin: fetched from the Shephrd server (with the phone's token on the LAN), not straight from the web.
