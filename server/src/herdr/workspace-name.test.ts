@@ -28,7 +28,7 @@ test('a Workspace seen only through a Session worktree keeps its repo name and m
 test('herdr labels after a pane folder lose to the repo name; a label you chose wins', () => {
   assert.equal(workspaceName(ws('feat-mcp-agent-feedback-tool-slack-2102', MAIN, false), [MAIN, '/x/feat-mcp-agent-feedback-tool-slack-2102']), 'shephrd');
   assert.equal(workspaceName(ws('Shephrd app', MAIN, false), [MAIN, WT]), 'Shephrd app');
-  assert.equal(workspaceName({ workspace_id: 'w1', label: 'Exo', worktree: null }, ['/x/exo']), 'Exo');
+  assert.equal(workspaceName({ workspace_id: 'w1', label: 'Orbit', worktree: null }, ['/x/orbit']), 'Orbit');
 });
 
 test('a Session worktree folder is named after the repo, from the primary checkout and from a linked worktree', async () => {

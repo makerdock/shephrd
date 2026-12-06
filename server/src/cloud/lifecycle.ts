@@ -73,7 +73,7 @@ export interface Started {
   warning: string | null;
 }
 
-export type CloseBoxOutcome = { closed: true; deleted: boolean } | { closed: false; reason: string };
+export type CloseBoxOutcome = { closed: true; deleted: boolean } | { closed: false; reason: string; /** The branch whose work would be lost, when the box could be read. */ branch?: string | null };
 
 export class CloudBoxes {
   readonly provider: BoxProvider;
@@ -170,13 +170,14 @@ export class CloudBoxes {
    * Close a Session's box. Without `discard`, refuses while the checkout has uncommitted or unpushed work, or can't be
    * read (a box that's gone has nothing to lose). With `discard`, deletes regardless.
    */
-  async close(boxId: string, repo: string, opts: { discard: boolean }): Promise<CloseBoxOutcome> {
+  async close(boxId: string, repo: string | undefined, opts: { discard: boolean }): Promise<CloseBoxOutcome> {
     const exists = (await this.alive().catch(() => null))?.some((b) => b.id === boxId);
     if (exists === false) return { closed: true, deleted: false };
     if (!opts.discard) {
       const out = await this.provider.exec(boxId, unpushedScript(repo), { timeoutMs: 60_000 }).catch(() => null);
-      const lost = describeUnpushed(parseUnpushed(out?.code === 0 ? out.stdout : ''));
-      if (lost.length) return { closed: false, reason: `the cloud box has ${lost.join(', ')}. Have it commit, push and open a PR, or close with discard: true to drop it.` };
+      const facts = parseUnpushed(out?.code === 0 ? out.stdout : '');
+      const lost = describeUnpushed(facts);
+      if (lost.length) return { closed: false, branch: facts.branch, reason: `the cloud box has ${lost.join(', ')}. Have it commit, push and open a PR, or close with discard: true to drop it.` };
     }
     await this.provider.remove(boxId);
     return { closed: true, deleted: true };

@@ -95,6 +95,14 @@ final class AppStore {
     @ObservationIgnored let chipCache = ChipCache()
     /// Moves when `ChipContext` changes: the only thing chat text depends on (`chatSegments`).
     var chipEpoch = 0
+    /// How many times `segments` parsed a message's markdown (a test reads it: a cache hit must not count).
+    struct HeldMessages { var list: [ChatMessage] = []; var index: [String: Int] = [:] }
+    @ObservationIgnored var heldMessages: [String: HeldMessages] = [:]
+    @ObservationIgnored private var heldFlush: Task<Void, Never>?
+    @ObservationIgnored private var lastMessageFlush = Date.distantPast
+    /// How many times `merge` ran (a test reads it: a stream of events should cost few).
+    @ObservationIgnored private(set) var mergeCount = 0
+    @ObservationIgnored var markdownParses: Int { chipCache.parses }
     /// Moves once a minute, for relative times ("5m ago") in views that otherwise redraw only when their data changes.
     var minuteTick = 0
     @ObservationIgnored private var minuteTimer: Task<Void, Never>?
@@ -192,6 +200,8 @@ final class AppStore {
     /// The Supervisor's turn counters and settings (`GET /supervisor`, the SSE `supervisor` event; `SupervisorStore.swift`).
     var supervisorState: SupervisorState?
     var supervisorSettings: SupervisorSettings = .defaults
+    /// Prod watch's sources, open anomalies and budget (the SSE `prodwatch` event; `GET /prodwatch` comes with the Settings pane).
+    var prodWatchState: ProdWatchState?
     /// A `GET /slack-summary` or a Refresh is in flight.
     var loadingSlackSummary = false
     /// The main area shows the Overview page (the sidebar's first entry) instead of the selected Workspace.
@@ -360,7 +370,7 @@ final class AppStore {
         stream.start(
             onPayload: { [weak self] data in
                 guard let self, self.serverGeneration == generation else { return }
-                self.receive(data)
+                self.receive(data, coalescing: true)
             },
             onStatus: { [weak self] status in
                 guard let self, self.serverGeneration == generation else { return }
@@ -446,11 +456,20 @@ final class AppStore {
     // MARK: - Events
 
     /// Decodes one SSE payload. A failure is logged to stderr with its event type and keyPath, and counted.
-    func receive(_ data: Data) {
+    /// `coalescing` (the live stream): `messages` events are held and applied together at most every `messageFlushInterval`,
+    /// the last version of each message winning, so an agent streaming a reply costs the main thread a few redraws a second
+    /// instead of one per token. Any other event applies the held ones first, so order is kept.
+    func receive(_ data: Data, coalescing: Bool = false) {
         let type = DecodeDiagnostics.eventType(data)
+        HangWatchdog.note(event: type)
         do {
             let event = try JSONDecoder().decode(ServerEvent.self, from: data)
             recordSkipped(type: type)
+            if coalescing, case .messages(let paneIds, _, let messages) = event {
+                holdMessages(paneIds: paneIds, messages: messages)
+                return
+            }
+            flushHeldMessages()
             switch event {
             case .state:
                 lastStateJSON = data
@@ -465,6 +484,38 @@ final class AppStore {
             _ = DecodeIssues.drain()
             recordDecodeFailure(error, type: type)
         }
+    }
+
+    /// The shortest gap between two applications of held `messages` events (the first after a quiet spell applies at once).
+    static let messageFlushInterval: Double = 0.08
+
+    private func holdMessages(paneIds: [String], messages: [ChatMessage]) {
+        for pane in paneIds {
+            var held = heldMessages[pane] ?? HeldMessages()
+            for m in messages {
+                if let i = held.index[m.id] { held.list[i] = m } else { held.index[m.id] = held.list.count; held.list.append(m) }
+            }
+            heldMessages[pane] = held
+        }
+        let sinceLast = Date().timeIntervalSince(lastMessageFlush)
+        if sinceLast >= Self.messageFlushInterval { flushHeldMessages(); return }
+        guard heldFlush == nil else { return }
+        heldFlush = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(0.005, Self.messageFlushInterval - sinceLast) * 1_000_000_000))
+            self?.heldFlush = nil
+            self?.flushHeldMessages()
+        }
+    }
+
+    /// Applies the held `messages` events now (what the stream would have applied one by one).
+    func flushHeldMessages() {
+        heldFlush?.cancel()
+        heldFlush = nil
+        guard !heldMessages.isEmpty else { return }
+        let held = heldMessages
+        heldMessages = [:]
+        lastMessageFlush = Date()
+        for (pane, h) in held { merge(h.list, into: pane) }
     }
 
     /// Elements a lenient decode skipped: logged and counted like failures, though the rest of the payload applied.
@@ -538,6 +589,8 @@ final class AppStore {
         case .supervisor(let agent, let state):
             // Its chat arrives as ordinary `messages` events for pane `agent:supervisor`.
             applySupervisor(agent: agent, state: state)
+        case .prodwatch(let state):
+            if prodWatchState != state { prodWatchState = state }
         case .skills(let o):
             skillsOverview = o
         case .unknown:
@@ -581,14 +634,17 @@ final class AppStore {
     /// Upserts by message id, so both incremental and whole-transcript `messages` events work.
     /// The thread is reassigned only when a message is new or different: every view showing it redraws on assignment.
     func merge(_ messages: [ChatMessage], into paneId: String) {
-        let current = transcripts[paneId] ?? []
-        var byId = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
-        var changed = false
-        for m in messages where byId[m.id] != m {
-            byId[m.id] = m
-            changed = true
+        mergeCount += 1
+        if !mergeInPlace(messages, into: paneId) {
+            let current = transcripts[paneId] ?? []
+            var byId = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
+            var changed = false
+            for m in messages where byId[m.id] != m {
+                byId[m.id] = m
+                changed = true
+            }
+            if changed || transcripts[paneId] == nil { transcripts[paneId] = byId.values.sorted { $0.ts < $1.ts } }
         }
-        if changed || transcripts[paneId] == nil { transcripts[paneId] = byId.values.sorted { $0.ts < $1.ts } }
         // Drop optimistic user messages the transcript now shows.
         if var p = pending[paneId] {
             let echoed = Set(messages.filter { $0.role == .user }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) })
@@ -601,6 +657,31 @@ final class AppStore {
                 pendingWire[id] = nil
             }
         }
+    }
+
+    /// The usual cases without rebuilding the thread: a message already there changing in place (a reply streaming in, at
+    /// the end) or new ones arriving after the last, in order. False when the thread must be re-sorted (an older timestamp,
+    /// a moved message, a duplicate id in the batch), or there is none yet.
+    private func mergeInPlace(_ messages: [ChatMessage], into paneId: String) -> Bool {
+        guard let list = transcripts[paneId], Set(messages.map(\.id)).count == messages.count else { return false }
+        var edits: [(Int, ChatMessage)] = []
+        var appends: [ChatMessage] = []
+        var lastTs = list.last?.ts ?? -.infinity
+        for m in messages {
+            if let i = list.lastIndex(where: { $0.id == m.id }) {
+                if list[i] == m { continue }
+                guard list[i].ts == m.ts else { return false }
+                edits.append((i, m))
+            } else {
+                guard m.ts >= lastTs else { return false }
+                appends.append(m)
+                lastTs = m.ts
+            }
+        }
+        if edits.isEmpty && appends.isEmpty { return true }
+        // One mutation through the dictionary's own storage: one change notice, and no copy of the whole thread.
+        transcripts[paneId]!.applyEdits(edits, appending: appends)
+        return true
     }
 
     // MARK: - Derived
@@ -699,7 +780,10 @@ final class AppStore {
     var projectsNeedingYou: Int { workspaces.reduce(0) { $0 + projects(in: $1).filter(\.needsYou).count } }
 
     func messages(for paneId: String) -> [ChatMessage] {
-        (transcripts[paneId] ?? []) + (pending[paneId] ?? [])
+        // Nothing pending (nearly always): hand back the stored thread itself. `+` would copy it, and a copy never
+        // compares equal by identity, so every `==` on a long thread (the chat's `Equatable` rows) walked all of it.
+        guard let waiting = pending[paneId], !waiting.isEmpty else { return transcripts[paneId] ?? [] }
+        return (transcripts[paneId] ?? []) + waiting
     }
 
     var todayMeetings: [Meeting] {
@@ -1379,5 +1463,12 @@ extension AppStore {
             return message
         }
         return error.localizedDescription
+    }
+}
+
+private extension Array where Element == ChatMessage {
+    mutating func applyEdits(_ edits: [(Int, ChatMessage)], appending: [ChatMessage]) {
+        for (i, m) in edits { self[i] = m }
+        append(contentsOf: appending)
     }
 }

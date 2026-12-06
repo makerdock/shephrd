@@ -18,7 +18,7 @@ import { secretRouter } from '../secrets/routes.ts';
 import { composioRouter } from '../composio/routes.ts';
 import { instaboxRouter } from '../cloud/routes.ts';
 import { setupRouter } from '../setup/routes.ts';
-import { updateRouter } from '../update/routes.ts';
+import { releaseRouter, updateRouter } from '../update/routes.ts';
 import { capabilitiesRouter, forwardCapabilities } from '../capabilities/routes.ts';
 import { skillsRouter, type SkillsRouterOptions } from '../skills/routes.ts';
 import { workspaceSkillsRouter } from '../skills/workspace-routes.ts';
@@ -33,7 +33,12 @@ import { shephrdRouter } from './shephrd-routes.ts';
 import { mcpRouter } from './mcp-routes.ts';
 import { artifactRouter } from '../artifacts/routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
+import { mountProdwatchConnect } from '../prodwatch/connect-route.ts';
+import { prodwatchSettingsRouter } from '../prodwatch/settings-route.ts';
 import { supervisorRouter } from '../supervisor/routes.ts';
+import { prodwatchRouter } from '../prodwatch/routes.ts';
+import { anomalyRouter } from '../prodwatch/anomaly-routes.ts';
+import { livePipeline } from '../prodwatch/pipeline-wire.ts';
 import { supervisorReplyReport } from '../supervisor/reply.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
@@ -450,6 +455,8 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(setupRouter());
   // Updates: how far this server and the Mac app are behind main, and applying it (update/).
   r.use(updateRouter());
+  // The Mac app's own updates are GitHub Releases: metadata and signed download addresses, never the token.
+  r.use(releaseRouter());
   // Agent tools: the MCP/skill inventory, each Workspace's policy, what each agent has, the skills link (capabilities/).
   // Mounted here at `/api`, never under `/mcp`: an agent's supervisor tools must not reach the policy write.
   r.use(capabilitiesRouter(fleet));
@@ -473,6 +480,15 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   workspaceAgents.agents.onSupervisorReply = (reply) => supervisor.agent.replied(reply, supervisorReplyReport(fleet, reply));
   onHarnessSettingsChange((next, previous) => { if (next.orchestrator !== previous.orchestrator) supervisor.agent.reconfigure(); });
   r.use(supervisor);
+  // Prod watch's settings write (prodwatch/settings-route.ts): Mac only, like the Supervisor's.
+  r.use(prodwatchSettingsRouter({ emit: (ev) => fleet.emit('event', ev) }));
+  const prodwatchConnect = mountProdwatchConnect(fleet);
+  r.use(prodwatchConnect);
+  // Prod watch (prodwatch/): the scanner's 60 s tick and `GET /prodwatch`; read-only, its own tables.
+  // Its pipeline (research brief, card, anomaly actions): mode `on` only; detect-only spawns nothing.
+  const prodwatchPipeline = livePipeline(fleet, workspaceAgents.agents);
+  r.use(prodwatchRouter(fleet, { pipeline: prodwatchPipeline, raiseCards: (id) => prodwatchConnect.connector.raiseCards(id) }));
+  r.use(anomalyRouter(prodwatchPipeline));
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));
   r.use(artifactRouter(fleet));

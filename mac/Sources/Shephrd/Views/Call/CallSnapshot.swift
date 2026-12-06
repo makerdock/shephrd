@@ -7,7 +7,7 @@ import SwiftUI
 extension CallController {
     /// The fixture rail for the demo call: two Needs-you items and three PRs (the demo Workspace's).
     static var demoRail: CallRail {
-        let gh = "https://github.com/Capacitr-Inc/capacitr-app/pull/"
+        let gh = "https://github.com/Lumen-Inc/lumen-app/pull/"
         return CallRail(
             needsYou: [
                 CallRailItem(id: "demo-ny-1", title: "Approve the share-links PR merge", detail: "Share links · #2477 · checks passing"),
@@ -29,7 +29,7 @@ extension CallController {
 
 /// `--call-demo`: the call screen alone in the window, running the scripted demo call.
 struct CallDemoWindow: View {
-    @StateObject private var controller = CallController(demoWorkspaceId: "wA", workspaceName: "capacitr-app", rail: CallController.demoRail)
+    @StateObject private var controller = CallController(demoWorkspaceId: "wA", workspaceName: "lumen-app", rail: CallController.demoRail)
 
     var body: some View {
         CallView(controller: controller, onClose: { NSApp.terminate(nil) })
@@ -46,7 +46,7 @@ enum CallSnapshot {
         let url = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         var ok = true
-        let controller = CallController(demoWorkspaceId: "wA", workspaceName: "capacitr-app", rail: CallController.demoRail)
+        let controller = CallController(demoWorkspaceId: "wA", workspaceName: "lumen-app", rail: CallController.demoRail)
         controller.start()
         /// Runs the demo until `state` holds (polling every 20 ms, at most `timeout` s), then renders: each frame shows
         /// the state it is named for, whatever the machine's speed. A state never reached fails the run.
@@ -72,7 +72,7 @@ enum CallSnapshot {
         when("call-6-muted.png") { $0.isMuted }
         controller.hangUp()
         when("call-7-ended.png") { $0.phase == .ended }
-        let noKey = CallController(demoWorkspaceId: "wA", workspaceName: "capacitr-app", rail: CallController.demoRail)
+        let noKey = CallController(demoWorkspaceId: "wA", workspaceName: "lumen-app", rail: CallController.demoRail)
         noKey.showStartError(CallController.noKeyMessage)
         ok = write(noKey, to: url, "call-8-no-key.png") && ok
         exit(ok ? 0 : 1)

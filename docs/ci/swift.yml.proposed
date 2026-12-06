@@ -1,0 +1,82 @@
+# PROPOSED: move to .github/workflows/swift.yml with a token that has the `workflow` scope (the Session that wrote it could not push there).
+# Swift checks on GitHub's macOS runners (free once the repo is public; docs/nomac.md says when to use NoMac instead).
+#
+# While the repo is PRIVATE, macOS minutes are paid (10x Linux), so this only runs by hand (Actions tab → "Run workflow")
+# or when a PR gets the `swift-ci` label. When the repo goes public, make it automatic: replace `types: [labeled]` with
+# `types: [opened, synchronize, reopened]`, add `paths:` (mac/**, mobile/**, this file), and drop the label `if:` below.
+#
+# `pull_request`, never `pull_request_target`: a PR from a fork must not get secrets or a write token. Nothing here needs
+# either, so the token is read-only.
+name: Swift
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swift-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac-test:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'swift-ci'
+    runs-on: macos-15
+    timeout-minutes: 30
+    outputs:
+      mobile: ${{ steps.changes.outputs.mobile }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@v4
+        with:
+          path: |
+            mac/.build
+            ~/.cache/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('mac/Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-${{ hashFiles('mac/Package.resolved') }}-
+            swiftpm-${{ runner.os }}-
+      # `swift test` builds first, so there is no separate `swift build`.
+      - name: swift test
+        working-directory: mac
+        run: swift test
+      # Whether the PR touches the iPhone app or the Mac files it compiles in (same list as testflight.yml). A manual run builds it.
+      - id: changes
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            files=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+            if echo "$files" | grep -Eq '^(mobile/|mac/Sources/Shephrd/(Models|Voice|Views/Components)/|mac/Sources/Shephrd/Networking/Pinning\.swift|\.github/workflows/swift\.yml)'; then
+              echo "mobile=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "mobile=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "mobile=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  ios-build:
+    needs: mac-test
+    if: needs.mac-test.outputs.mobile == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            mobile/build/dd/SourcePackages
+            ~/.cache/org.swift.swiftpm
+          key: swiftpm-ios-${{ runner.os }}-${{ hashFiles('mobile/project.yml') }}
+          restore-keys: swiftpm-ios-${{ runner.os }}-
+      - name: Build for the iOS Simulator
+        working-directory: mobile
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+          xcodebuild -scheme ShephrdMobile -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath build/dd build | tail -20

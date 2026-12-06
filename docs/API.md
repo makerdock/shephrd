@@ -133,8 +133,8 @@ agent `cat`s the file) it is redacted like a typed token.
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/mcp/secret` `{name, why, target?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, pollMs}`. Errors as above. |
-| POST | `/mcp/secret/:id/poll` | Waits up to 20 s: `{pending: true}`, or `{result}` (the tool result above). A request not polled for 60 s is dropped with its card. |
+| POST | `/mcp/secret` `{name, why, target?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, expiresAt, pollMs}`. Errors as above. |
+| POST | `/mcp/secret/:id/poll` | Waits up to 20 s: `{pending: true}`, or `{result}` (the tool result above). A request not polled for 60 s is dropped with its card, except one restored after a server restart: open requests persist (metadata only) in `<dataDir>/secret-requests.json`, keep their card until `expiresAt`, and the MCP tool re-polls with backoff while the server is down. |
 | POST | `/mcp/secret/:id/close` | The tool call was interrupted: the card goes. |
 | POST | `/secrets/:id/answer` `SecretAnswer` | The app's answer: `{value}` or `{cancel: true}`. Returns `SecretAnswerResult {ok, saved?, cancelled?, name, path?}` (never the value) once the file is written. 409 when it is no longer open (answered, timed out, the agent stopped), 400 a bad value, 403 when the file stopped being safe. On the LAN too (below). |
 
@@ -347,7 +347,7 @@ Not on the phone's allowlist; full-scope devices (a paired Mac) can use them, wi
 | GET | `/recall?q=&workspaceId=&limit=` | Local long-term memory search (hybrid keyword + vector, recency and importance weighted; server `memory/`): `MemoryHit[]` (`kind` includes the distilled `preference` / `decision` / `fact` / `outcome`; optional `importance`). Without `workspaceId`, every Workspace. |
 | GET | `/workspaces/:id/attention` | "Needs you": `AttentionItem[]` for that one Workspace (404 for an unknown id). Live: SSE `attention` `{workspaceId, items}`. Also on the LAN (read-only). Every card's `orchestratorId` / `paneId` is checked against the live fleet when it is served and pushed: never a closed tab or a pane that is gone; see "Keeping Needs you current" below. |
 | POST | `/attention/dismiss` `{id}` | Dismiss an item (it returns if the thing behind it changes). Gone from the list (and pushed) at once. |
-| POST | `/attention/snooze` `{id, until}` | Snooze a card (`AttentionSnoozeRequest`; `until` in epoch ms, in the future, at most 30 days out). It leaves the list at once, so it is out of badges and pushes, and is listed in the SSE `attention` event's `snoozed` (each with `snooze {until, at}`). Snoozing a snoozed card changes its time. It comes back when `until` passes, or early when the thing behind it changes: its Session reports (`report_to_workspace`), you or the Workspace agent message the Session, a new question or delivery, or its PR's state, checks or review decision change. A woken card notifies once. Stored in SQLite (`attention_snoozed`), so it survives a restart. → `AttentionSnoozeResult` `{ok, snooze}`; 400 for a bad `until`, 404 for no such card. Also on the LAN. |
+| POST | `/attention/snooze` `{id, until}` | Snooze a card (`AttentionSnoozeRequest`; `until` in epoch ms, in the future, at most 30 days out). It leaves the list at once, so it is out of badges and pushes, and is listed in the SSE `attention` event's `snoozed` (each with `snooze {until, at}`). Snoozing a snoozed card changes its time. It comes back when `until` passes, or early when the thing behind it changes: you message the Session, a new question or delivery, other choices on a decision, or its PR's state, checks or review decision change. A Session's report or the Workspace agent's / Shephrd's own messages to it (recovery, liveness) do not wake it, and a decision reworded or updated in place (`updates`) keeps its snooze. A card re-raised under a new id (a re-asked decision that supersedes it, a retried prompt of the same Session) takes over the snooze. A woken card notifies once and carries `woke: true` ("New") while it shows. Stored in SQLite (`attention_snoozed`), so it survives a restart. → `AttentionSnoozeResult` `{ok, snooze}`; 400 for a bad `until`, 404 for no such card. Also on the LAN. |
 | POST | `/attention/unsnooze` `{id}` | Bring a snoozed card back now. The event that pushes it names it in `quiet`, so no notification is sent. → `{ok, snooze: null}`; 404 when it isn't snoozed. Also on the LAN. |
 | GET | `/workspaces/:id/attention/cleared` | That Workspace's cleared cards, newest first (`AttentionCleared[]`: `{id, workspaceId, kind, title, label, reason, prs, orchestratorId, requestId, at}`): the "Cleared (n)" history under Needs you. Live through SSE `attention` `cleared`. Read-only. Also on the LAN. |
 | GET | `/workspaces/:id/attention/recovering` | That Workspace's cards an agent is fixing, or that wait on checks (`AttentionItem[]`, each with `recovery`): the "Agents fixing (n)" row under Needs you. See "Agent recovery". Live through SSE `attention` `recovering`. Read-only. Also on the LAN. |
@@ -460,6 +460,11 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | POST | `/mcp/message` `{orchestrator, text}` | Message to a Project agent (Workspace agent only). |
 | POST | `/mcp/projects` `{prompt, label?, kind?}` | `start_project` (Workspace agent only; 403 otherwise, a Project agent is pointed at `spawn_worker`). A new Project tab (`kind` omitted: the configured `orchestrator` primary harness), queued while the Mac is overloaded (`{queued: true, …}`). When the caller's own Orchestrator is a cloud Session, the new Project is a cloud Session too (`spawn_session` with `runner: 'cloud'`, Claude Code only — an explicit non-`claude` `kind` is refused, cloud caps → 429), and the reply is that `Spawned`. |
 | POST | `/mcp/workers` `{title, brief, branch?, base?, runner?}` | `spawn_worker` (Project agent only; 403 for a Worker or the Workspace agent). Starts a Worker under the caller: stamped `fleet_parent=<caller pane>`, `fleet_role=task`, so `/mcp/hierarchy` lists it in the Project's `workers`. **By default a Worker runs on Instabox whatever its Project runs on** (`cloud/worker-runner.ts` `chooseWorkerRunner`): a **sibling** box under the cloud caps, labelled `shephrd_role=worker`, `shephrd_parent_pane=<caller pane>`, with its own ☁︎ mirror tab tracked by the bridge; `base` defaults to the Project's branch when it is on origin, else the default branch (a local Project's unpushed branch can't be cut from in a box: the result's `warning` says so). It falls back to a herdr worktree workspace (`worktree.create`, trusted, the configured `worker` primary harness, admitted by the load guard like a Session, `base` defaults to the Project's branch) with the reason in `note`, also stamped on the pane as `shephrd_runner_note`, when: Settings → Instabox is off, the Workspace has no GitHub origin, the `worker` harness isn't Claude Code, the caps refuse (429) or the box fails to start, or the task is **Swift/Xcode work** (`mac/`, `mobile/`, `.swift`, `xcodebuild`, simulator in the title or brief) and boxes have no NoMac (below). `runner: 'local'` forces this machine (`note: 'forced local'`); `runner: 'cloud'` forces a box and returns the error instead of falling back. Apple work gets `docs/nomac.md` added to its brief. `brief` ≤ 20,000 chars; `branch` / `base` are checked branch names, never `main`. → `SpawnWorkerResult {workerId, paneId, tabId, parentPaneId, branch, base, runner, box?, warning?, note?}`. |
+| POST | `/mcp/workers/close` `{worker, discard?}` | `close_worker` (Project agent only; 403 otherwise). Closes a Worker the caller spawned (`worker` = its pane id, one of its own `spawned`; 404 otherwise). A box Worker's box is released (`cloud/worker-boxes.ts`): checked over exec for uncommitted files and unpushed commits (regenerated `docs/reports/cloud-parity.*` ignored), then deleted, then the pane closes. A local Worker's worktree gets the same check (`unsaved`), and its worktree workspace is removed. **409** with the unpushed work named (and the branch) unless `discard: true`; the box and pane are left as they were. → `{ok, closed, runner, box?, boxDeleted?}`. |
+| POST | `/mcp/workers/message` `{worker, text}` | `message_worker` (Project agent only). Types `text` into a Worker the caller spawned, local or in a box (a box's pane goes through its mirror pane into the box, like `/agents/:paneId/prompt`), tagged `[shephrd] Message from your Project agent: …`. → `{ok, delivered}`. |
+
+**Worker boxes are released by themselves** (`cloud/worker-boxes.ts`). A box Worker's pane closing (herdr `worker-gone`) deletes its `shephrd-wk-*` box once its work is pushed. With uncommitted or unpushed work (or a box that can't be read) the box is **kept**, a "Worker box kept: unpushed work on <branch>" card is raised with the load guard's cards (`system:worker-box:<box>`), and it is deleted by itself when a later sweep finds the work pushed. The sweep runs every 30 min with the reaper: any `shephrd-wk-*` / `shephrd_role=worker` box with no mirror pane in herdr, older than `DEFAULT_GRACE_MS` (30 min), gets the same check, and every deletion is logged (`[cloud] deleted worker box …`). Nothing is swept while herdr can't be read. The box↔pane registry is `<dataDir>/cloud/worker-boxes.json`.
+
 | POST | `/mcp/plan` `ProjectPlan` (minus ids) | The caller reports its Project's plan. |
 | POST | `/mcp/alignment/question` `{alignmentId, text, options[], expected?}` | The caller asks its next alignment question. |
 | POST | `/mcp/alignment/finish` `{alignmentId, outcome}` | The caller closes the interview. |
@@ -896,8 +901,12 @@ Ideas → that idea), or the launch argument `--open-idea <id>` (simulator scree
   each rebuild, then left out of the list and published as `snoozed` while its `attention_snoozed` row holds. The row
   keeps what the card looked like when snoozed (title, a `done` card's turn or the delivery's time, the PR's
   `state:checks:review`); a rebuild that finds any of it changed deletes the row and the card shows again. A PR that
-  can't be read right now, or a blocked card whose question isn't parsed yet, is not a change. A report from its
-  Session (`/mcp/report`) or a message to it (`onActed`) deletes its rows outright. The feed re-arms a timer for the
+  can't be read right now, or a blocked card whose question isn't parsed yet, is not a change. You messaging
+  its Session (`onActed` with `byUser`) deletes its rows outright; a report or the Workspace agent's own nudges don't.
+  A chat decision keys on its choices, not its wording, so `updates` rewording it keeps the snooze. A row also keeps the
+  card's `subject` (workspace, kind, Session, PR): a card with no row whose subject matches a row whose card is gone
+  (re-raised under a new id) adopts it, and `Attention.supersede` hands a row to the card that covers it (`adoptSnooze`).
+  A card that wakes is recorded in `attention_woke` and published with `woke: true` until it leaves the list. The feed re-arms a timer for the
   soonest `until`, so a card wakes on time, not on the next minute tick.
 
 - **Cross-repo PRs.** A PR a Session's plan lists that is in another repo is carded in the open Workspace that owns that
@@ -1362,7 +1371,7 @@ Every machine this server knows about, in one list (`server/src/machines/`, type
     `orphan` is true when no live Session tab or cloud Worker pane uses it (the reaper deletes it once it pauses).
   - `nomac`: `{running, creditUsd?, capUsd?, spentTodayUsd?, elsewhere?}` from `nomac status --json` and the credit line
     of `nomac whoami` (nothing else it prints is read). `capUsd` is NoMac's daily cap (`SHEPHRD_NOMAC_DAILY_USD`, or
-    `PUT /machines/nomac/cap`; default $3) and `spentTodayUsd` the credit used since the UTC day's first reading
+    `PUT /machines/nomac/cap`; default $2) and `spentTodayUsd` the credit used since the UTC day's first reading
     (estimated). `elsewhere`: the running Mac was started from another folder, so no `stop` is offered. Absent when the `nomac` CLI isn't installed; `needs-repair` when it isn't signed in.
 - A box's `cost` is `{spentUsd, perHourUsd?, estimated: true}`: a running box's hours since 00:00 UTC (or its creation)
   × `SHEPHRD_CLOUD_BOX_HOURLY_USD` (default $0.05, not a published rate); a paused or stopped box is 0; a box whose
@@ -1444,7 +1453,7 @@ CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: s
   `read_playbook`, `list_artifacts`, `list_reminders`, `answer_question`, `ask_decision`, `update_playbook`,
   `message_project`, `add_routine`, `add_reminder`, `cancel_reminder`, `snooze_reminder`, `book_meeting`,
   `ask_alignment_question`, `finish_alignment`, `start_idea_from_description`, `graduate_idea`, `report_to_workspace`,
-  `report_plan`, and as detached handlers that may take minutes `start_project` and `spawn_worker`), and writes `CloudReply {id, v, ok, status, result | error}` into the box at
+  `report_plan`, `close_worker`, `message_worker`, and as detached handlers that may take minutes `start_project` and `spawn_worker`), and writes `CloudReply {id, v, ok, status, result | error}` into the box at
   `~/.shephrd/inbox/<id>.json` (tmp then rename, over exec stdin). Path and query params are built from validated args;
   a line with any other key (a route, method, header), an unknown tool, bad args or another `v` gets an `ok: false`
   reply (400/404) and runs nothing (a tool in `NOT_YET` would answer 501; none is left). `request_secret` runs a
@@ -1521,22 +1530,38 @@ in. The Mac app shows nothing else until it does (`mac/…/Views/Setup/`). Wire 
 
 ## Updates
 
-How far the running server, and the Mac app, are behind `origin/main`, and applying it. Wire types:
-`packages/shared/src/update.ts`. Code: `server/src/update/`. Localhost and full-scope devices; not on the phone's allowlist.
-Nothing in a request chooses what is installed: it is always this checkout's `origin/main`. `?app=<commit>` on any of them
-(the app's `ShephrdCommit`, stamped by `mac/scripts/bundle.sh`) compares the app too.
+How far the running server is behind `origin/main`, and applying it. Wire types: `packages/shared/src/update.ts`. Code:
+`server/src/update/`. Localhost and full-scope devices; not on the phone's allowlist. Nothing in a request chooses what is
+installed: it is always this checkout's `origin/main`. The Mac app is not updated here: see "App releases".
 
 | Method | Path | What |
 |---|---|---|
 | GET | `/update` | `UpdateStatus` from what is known; fetches main in the background when the last fetch is over 30 min old |
 | POST | `/update/check` | Fetches main, then the same |
 | POST | `/update/server` | Fast-forwards the server's checkout, runs `npm ci` when the lockfile changed, and exits for launchd / systemd to restart it. Answers once it is under way. 409 with the reason when it can't |
-| POST | `/update/app` | Loopback only, on a Mac: builds main's app in `<dataDir>/update/app` (a worktree of its own). `build` is set when it is done; the app checks it, swaps itself and relaunches |
 
-- **Available** only when main has changes for that part and everything in the running commit is already in main (as an
+- **Available** only when main has changes for the server and everything in the running commit is already in main (as an
   ancestor or squashed). A branch build is `custom` and is never replaced.
 - **The server is only updated** when launchd or systemd started it, its checkout is detached or on `main`, and nothing in it
   is uncommitted. A failed `npm ci` puts the old commit back. A checkout pulled by hand just gets the restart.
+
+## App releases
+
+The Mac app updates itself from GitHub Releases of `makerdock/shephrd` (`.github/workflows/mac-release.yml`, cut with
+`scripts/release.sh vX.Y.Z`; `VERSION` is the one source of the version). Wire types: `packages/shared/src/release.ts`
+(Swift mirror `mac/…/Models/Release.swift`). Code: `server/src/update/releases.ts`.
+
+The app asks GitHub's API unauthenticated first (a public repo). A private repo answers 404, so it asks the paired server,
+which reads through its own `gh` login. Localhost and full-scope devices; not on the phone's allowlist. Neither route ever
+returns the token: the token goes only to api.github.com, once per download address.
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/releases/latest` | `{release: ReleaseInfo \| null}`: tag, version, notes, page URL and assets (id, name, size, public URL) of the newest published `vX.Y.Z` release (no drafts or pre-releases); null with none yet. Cached 60 s. 502 when `gh` can't read it |
+| GET | `/releases/assets/:id/url` | `{url, expiresInSeconds}`: the signed `*.githubusercontent.com` address of one asset of that release, fetchable with no header. 400 for a non-numeric id, 404 for an asset not in the newest release, 502 when this server isn't signed in to GitHub |
+
+Assets of a release: `Shephrd-<version>.zip` (the app, `ditto`-zipped), `Shephrd-<version>.zip.sha256` (`shasum -a 256` output),
+`Shephrd-<version>.dSYM.zip`.
 
 ## API level
 
@@ -1552,7 +1577,7 @@ How the Mac app tells a server it can't work with from one that is only a few co
   `minApp` is above the app's level.
 - **Never a mismatch**: a server that is down, failing, or refusing the token (only a no-such-route 404 counts); a side
   that is a branch build (`custom`) or already runs main (updating couldn't help); an app that isn't a clean bundle.
-- The Mac shows an overlay over the window with one button: `POST /update/server` or `/update/app`. A server with no
+- The Mac shows an overlay over the window with one button: `POST /update/server`, or the app's own release install (see "App releases"). A server with no
   `/update` gets a fixed one-line command to copy instead (Terminal on the Mac; over `ssh root@<host>` for a deploy/vps box).
 
 ## Moving Workspaces (between machines)
@@ -2151,7 +2176,7 @@ may only **disable** and **remove**. A `phone` token gets the two read-only GETs
 under `/api/mcp`: an agent can never import or enable a skill. Every skill needs a review of its current hash before it is enabled
 (D7, no bypass for audited ones); `DENIED_SKILLS` always wins over `cloud`.
 
-Routes marked "ticket Tn" are not built yet. The T2 routes answer `400` for bad input (repo, path, ref, a symlink, over 200 files or 2 MB, no
+Routes marked "ticket Tn" are not built yet. The T2 routes answer `400` for bad input (repo, path, ref, a symlink, over the size limits (below), no
 `SKILL.md`, a name that is not lowercase letters, digits and dashes), `404` for an unknown id, `409` when `reviewedHash` is not the current
 hash (re-review), and `403` for a device that may not do it (or a write without `X-Shephrd`). A built-in skill (the `CLOUD_SKILLS` pins) is
 listed with `source.kind: 'builtin'` and cannot be disabled, updated or removed. `import` also accepts a skills.sh id as `repo` (`owner/repo/skillId`).
@@ -2169,7 +2194,7 @@ audit line. Every change appends `{at, by, id, action, hash}` to `<dataDir>/skil
 | GET | `/api/skills/catalog?q&limit` | | `CatalogResult`: skills.sh search behind an adapter; `stale` when served from cache · localhost (ticket T4, built) |
 | GET | `/api/skills/catalog/:owner/:repo/:skillId` | | `CatalogDetail`: stars, first seen, the three audits · localhost (ticket T4, built) |
 | POST | `/api/skills/import` | `SkillImportRequest` | `InstalledSkill` in `pending-review`: fetched into the content store, pinned to a commit SHA · localhost only. With `source: {workspaceId, name}` (T6) the Workspace's project skill is copied into the store as `source.kind: 'workspace'` (`ref` = the checkout's HEAD when the folder is tracked, `''` when not; a symlink anywhere in it → 400; same limits as a fetch) and still needs a review of its hash before it is enabled |
-| GET | `/api/skills/:id/review?toRef` | | `SkillReview`: files, flags and `skillMd` (SKILL.md text, cut at 32 KB, shown as plain text) of the stored version; with `toRef` (a branch, tag or SHA) it fetches that commit into the store and adds `diffFrom` · localhost |
+| GET | `/api/skills/:id/review?toRef` | | `SkillReview`: files (at most 200: flagged ones first, then the biggest), flags (at most 25 per kind, except the rare `allowed-tools`/`inline-command`/`symlink`, which are never cut), `summary` (`fileCount`, `totalBytes`, `filesShown`, true `flagCounts`) and `skillMd` (SKILL.md text, cut at 32 KB, shown as plain text) of the stored version; with `toRef` (a branch, tag or SHA) it fetches that commit into the store and adds `diffFrom` · localhost |
 | POST | `/api/skills/:id/enable` | `SkillEnableRequest` | `InstalledSkill`: 409 unless `reviewedHash` equals the current `hash` · localhost only |
 | POST | `/api/skills/:id/disable` | | `InstalledSkill` · localhost, or a `full`-scope device |
 | POST | `/api/skills/:id/update` | `SkillUpdateRequest` | `InstalledSkill`: moves to `toRef` only if `reviewedHash` matches · localhost only |
@@ -2198,6 +2223,18 @@ SSE `skills` `{type: 'skills', skills: SkillsOverview}` (`SkillsEvent`): the reg
 executable, script, shebang, allowed-tools, inline-command, large, symlink); `cloud` installs it into every cloud box. `ProjectSkill` is one skill
 in a Workspace's checkout with, per folder (`.claude/skills`, `.agents/skills`, `.devin/skills`, `.cognition/skills`, `.opencode/skills`), the harnesses that
 read it and its git state. `SkillReview.diffFrom` lists the changed files against the reviewed version.
+
+**Size limits.** A skill import (fetch, update, copy of a project skill) may hold at most 64 MB, 5,000 files and 8 MB in one file by default.
+Set `SHEPHRD_SKILL_MAX_BYTES`, `SHEPHRD_SKILL_MAX_FILES` and `SHEPHRD_SKILL_MAX_FILE_BYTES` (whole numbers, read on every import, each clamped to
+1 GB / 50,000 / 256 MB; a bad value is ignored) to change them. The 400 names the limit and its variable. Limits are checked on the tree listing
+before any content is written, and again after extraction. Nothing else is relaxed: symlinks, non-regular files and `..` are still refused, nothing is
+enabled without a review of the exact hash, and the hash covers every file whether or not the review lists it. The review of a big skill lists the
+first 200 files and, for an update, the first 200 changes (`diffFrom.changedTotal` has the count).
+
+**Default MCP servers.** `plugins/claude-code/.mcp.json` is what every Claude Code agent gets by default (and every cloud box, which reinstalls the plugin
+from the base branch): `shephrd`, `composio` and `shadcn` (`npx -y shadcn@latest mcp`, the shadcn registry: no key, no env). Each is an ordinary plugin
+server in Agent tools (`plugin:shephrd:shadcn`), so a Workspace's `mcp.deny` switches it off for its Sessions and Workspace agent. Codex, Devin and
+OpenCode installs register only `shephrd`; add shadcn there with their own `mcp add`.
 
 ## Public artifact host
 
@@ -2237,3 +2274,57 @@ sends each annotation up to the shell with `postMessage`; only the shell holds t
 the viewer isn't the user and the name isn't verified, so it is feedback and never an instruction; edit and republish the artifact, update the plan, or forward it to the owning Project with `message_project`. Every viewer-written field is collapsed to one quoted line, so a comment can't pose as another `[report]`. A comment is stored (table `artifact_comments`) even when the agent can't take it (`delivered: false`).
 
 **Making it public** is out of scope here: it works on the tailnet as is. Options in the PR that added it: Tailscale Funnel (`tailscale funnel 4850`), Cloudflare Tunnel, or a reverse proxy with TLS in front of loopback; set `SHEPHRD_PUBLIC_HOST_URL` to the public address. Behind a proxy on this machine the client address comes from its `X-Forwarded-For` (loopback peers only), which the rate limits use.
+
+## Prod watch
+
+A server-owned scanner over a Workspace's production data sources (docs/adr/0007-prod-watch.md, docs/plans/prod-watch.md). The scanner and
+the connect and settings routes call no model; a model only appears after an anomaly exists (the research and fix Sessions).
+Wire types in `packages/shared/src/prodwatch.ts`; Swift mirror `mac/…/Models/ProdWatch.swift`.
+
+Prod watch has its own switch, independent of the Supervisor's: `off` (nothing scans), `detect-only` (the default: finds sources and
+anomalies, offers to connect; no brief, no Session) and `on`. Every route below except `prodwatch_query` sits behind `http/guard.ts` (unchanged) on localhost and
+is Mac only (none is on the phone's allowlist: a paired phone gets 404); the phone answers the cards. Prod watch adds no unauthenticated route.
+
+### Read, settings, sources and connect
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/prodwatch` | `ProdWatchResponse` `{state, settings}`. `state` = `{budget, sources, anomalies, lastTickAt}`: today's budget, every `DataSource`, and the anomalies not yet dismissed, muted or resolved (newest first); `lastTickAt` is when the 60 s scan tick last ran (null before the first, and while `settings.mode` is `off`). `settings` = `{mode, caps}`, `mode` defaulting to `detect-only`. |
+| PUT | `/prodwatch/settings` `{mode?, caps?}` | A PATCH: `mode` (`off`, `detect-only`, `on`) and/or any of `caps` (`researchPerDay`, `cardsPerWorkspacePerDay`, `sourceCallsPerDay`: whole numbers ≥ 0). Mac only: not on the phone's allowlist (the phone gets 404), behind `http/guard.ts` unchanged. Answers the new `ProdWatchSettings`; 400 on anything else. Emits SSE `prodwatch`. |
+| GET | `/workspaces/:id/datasources` | The Workspace's `DataSource[]` (404 for an unknown Workspace). Never carries a key: `connection` is `{via, ref}` with `ref` a Composio toolkit slug or a Keys & secrets id. |
+| POST | `/workspaces/:id/datasources/rescan` | Runs the detector (T5) and syncs `data_sources`, then raises the missing connect cards (one `recordDecision` card per detected source, dedupe id `prodwatch:<workspaceId>:<kind>`, buttons Connect / Not this one; none when the mode is `off`). Answers the `DataSource[]`. Emits SSE `prodwatch`. |
+| POST | `/datasources/:id/connect` `{via: "composio" \| "secret"}` | `composio`: marks it connected when the toolkit is already connected, else answers the sign-in `link`. `secret`: opens `request_secret` cards for the keys still missing (saved to `<dataDir>/.env`, listed in Settings → Keys & secrets); the source connects when they are saved. Answers `ConnectResult` `{source, connected, link?, secretRequests?: [{id, name}]}` (names only; `packages/shared/src/prodwatch.ts`, Swift `ConnectResult`). 400 on a bad `via` or a kind with no such path; 409 when declined or Composio isn't set up. The card's Connect button does the same, Composio first. |
+| POST | `/datasources/:id/decline` | "Not this one": status `declined` for that Workspace and kind (409 when connected). Answers the `DataSource`. |
+| POST | `/datasources/:id/undecline` | Declined → `detected`, and the card may be raised again (409 when not declined). |
+| POST | `/datasources/:id/disconnect` | Connected or errored → `detected`; the connection, cursor and baseline are forgotten, the user's key is left where it is (409 when not connected). |
+
+All of these are Mac only: none is on the phone's allowlist (404 there), behind `http/guard.ts` unchanged. The phone can answer the connect card. Each action writes an audit row (`audit.ts` `recordAction`, who `prodwatch`: connect, decline, undecline, disconnect; names only) and emits SSE `prodwatch`. `nudgeDue(source, now)` (`prodwatch/connect.ts`) says when the Supervisor digest may mention an unconnected source again (every 14 days at most); nothing else nudges.
+
+SSE `prodwatch` `{state}` (`ProdWatchEvent`, a `ShephrdEvent`) carries the same `state` whole after a scan changed an anomaly or a source's status.
+
+How the scan behaves (server/src/prodwatch/): one 60 s tick, one source at a time. `off` does nothing. `detect-only` records anomalies but sends no brief and spawns nothing. A source is scanned no more often than `max(cadenceMs, adapter minimum)`; failures back off exponentially (×2 per failure, capped at 1 h) and after 5 in a row the source goes to `error` status once, with a redacted reason and no card. The first 24 h after a source's first scan is baseline learning: only a new crash group or a failed deploy becomes an anomaly. A spike is ≥ 3× the rolling 7-day hourly baseline, at least 10 errors in the hour and 5 in the scan. A carded anomaly (`cooldownUntil` set) can't card again for 24 h; afterwards it reopens only as a regression (resolved, then back; or ≥ 3× the carded rate). At most `caps.cardsPerWorkspacePerDay` (3) anomalies take a card slot per Workspace per day; the rest are kept with `cooldownUntil: null`, for a digest. A signal gone for 24 h resolves its anomaly. Anomaly `evidenceRedacted` and `summary` are redacted with `redactPersonal` (`redact.ts`: `redact()` plus email addresses and IPv4/IPv6 addresses, which `redact()` itself has no rule for) and length-capped before they are stored; logs are untrusted text.
+
+Adapters (`server/src/prodwatch/adapters/`, one file each, all read-only; cadence = the adapter's minimum): `shephrd-journal` (`journalctl -u shephrd`, the system unit, every 2 min; created for the Workspace whose checkout is the Shephrd repo, Linux only), Vercel (5 min), Sentry (10), Datadog, Better Stack and Axiom (10), PostHog (30), Supabase and Cloudflare (15). Each calls one fixed host (no redirects), with a per-source exponential backoff on 429/5xx and a per-day call cap (`caps.sourceCallsPerDay`); their text goes through the one cleaner in `adapter-kit.ts` (secrets, emails, IP addresses, backticks, one line, capped). A source connects through Composio first, else an API key (`request_secret`, kept in `<dataDir>/.env` and the secrets registry, never in a card, row, event or log). The Composio tool slugs for Sentry, PostHog, Supabase and Cloudflare are NOT verified against Composio, so those paths are OFF (the source goes to `error` with "connect with an API key"); Vercel's slug allowlist is checked. Post-deploy windows (+5, +15, +60 min after a merged PR or a Vercel deploy) compare against the pre-deploy rate.
+
+### Anomaly pipeline and actions
+
+After the scanner admits an anomaly, **only in mode `on`** (never in `detect-only` or `off`): the server writes one card in the anomaly's Workspace (`recordDecision`; "researching", redacted evidence only; the same card is updated as the state changes) and sends the Workspace agent a `[prodwatch]` message (anomaly id, source, evidence fenced as untrusted data) telling it to start a cloud research Session (`outcome: answer`). Budgets: 3 research Sessions a day (`caps.researchPerDay`), 2 at once, 1 per Workspace; an anomaly over budget waits in `open` and its card says why. The Session reads its logs only through `prodwatch_query` and delivers `{cause, confidence, size, evidence, suspectFiles, proposedFix?}` as one fenced JSON block; `triage.ts` validates it strictly (extra or malformed fields reject it; `small` is demoted to `deep` for more than one package, or migrations, config, .env, lockfiles, dependency manifests, CI or infra). Valid → `triaged`, the card shows cause, confidence and size with Start work. Unreadable → stays `researching`, "Research output unreadable", never retried by itself. At most `caps.cardsPerWorkspacePerDay` (3) anomaly cards a day per Workspace; the rest roll into one digest card.
+
+Deep path: when triage says `deep` or `needs-user`, mode `on` and the repo is PRIVATE, the issue is opened automatically. A PUBLIC (or INTERNAL / unknown) repo never is: the card says so and the user's "Open issue only" click (this route) creates it. Detect-only and off create nothing. The body is redacted and length-capped, evidence sits in a fence marked as logs, not instructions, and a final scan refuses to create the issue if `redactPersonal` would still change the body (a registered secret literal, a token-shaped string, an email address or an IP address).
+
+States: `open → researching → triaged → fix-ready | issue-opened`; `dismissed`, `muted` and `resolved` end it; a regression reopens it (`server/src/prodwatch/pipeline.ts`). An invalid step is `409 {error: "invalid_transition"}`.
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/anomalies` | `Anomaly[]`, newest first; not dismissed, muted or resolved ones unless `?all=1`; `?workspace=<id>` filters. |
+| GET | `/anomalies/:id` | one `Anomaly`; 404 `{error: "not_found"}`. |
+| POST | `/anomalies/:id/mute` `{forever?: boolean}` | the `Anomaly`, now `muted` (`cooldownUntil` = 7 days, or `Number.MAX_SAFE_INTEGER` for good). A 7-day mute resolves itself when it runs out. Takes its card off Needs-you. |
+| POST | `/anomalies/:id/dismiss` | the `Anomaly`, now `dismissed`; its card comes off. |
+| POST | `/anomalies/:id/open-issue` | The deep path (T16). Opens one GitHub issue (`[prod watch] <summary>`) for a `triaged` anomaly through the server's own `gh` (argument arrays), in the Workspace's OWN repo only (its `origin`, confirmed by `gh repo view`), and answers the `Anomaly`, now `issue-opened` with `issueUrl`. Idempotent: a second call returns the same URL; an open issue carrying the anomaly's `shephrd-prodwatch:<id>` marker is adopted instead of creating a duplicate. Errors: 404 `not_found`, 409 `not_triaged` (research not finished) or `not_available`, 422 `foreign_repo` / `no_repo` (not the Workspace's own repo, or none can be determined) / `secret_in_body` (the final scan found a secret, an email address or an IP address; nothing created), 502 `gh_failed`. A failure leaves the anomaly `triaged` with the reason on its card; nothing retries. Mac only, behind `http/guard.ts` unchanged. Writes an audit row (`issue-open`: repo and URL, no body). |
+| POST | `/anomalies/:id/start-work` | The fix path, once: the `Anomaly` after the server sent the Workspace agent a `[prodwatch]` fix brief (spawn ONE cloud Session, outcome `pr`). Needs a `triaged` anomaly, or one whose issue is open (`issue-opened`: the card asks "Start work on it?"); 409 `not_triaged` before that; any size (a deep one on the user's click). Refused in mode `off` (409 `off`); allowed in `detect-only` and `on` because it is the user's explicit click. Idempotent: a second call, or one after the fix started or is ready, returns the anomaly as it is and sends nothing. After a failed fix (`blocked`, or the brief could not be sent) a new click tries once more; nothing retries by itself. 404 for an unknown id. Audit rows `start-work` and `fix-spawn`. |
+
+All sit behind the guard (`http/guard.ts`, unchanged) and are Mac only (not on the phone's allowlist). Each change emits SSE `prodwatch`. **Audit rows** (`audit.ts` `recordAction`, `who: "prodwatch"`, `target` a Workspace id or `<workspaceId>:<kind>`; ids, names and short facts only, never a key, a log line or a body; `audit-rows.test.ts` pins one row per action): `connect`, `decline`, `undecline`, `disconnect` (the key path writes its `connect` row when the key is saved), `research-spawn` (the auto-spawned research Session's brief), `research-delivered`, `fix-spawn` (auto or user), `fix-pr`, `issue-open`, `start-work`.
+
+**Small-fix path.** Only in mode `on`, when research triages `size: small` (the server already demoted anything that is not high confidence, one package and free of migration/config/secret/dependency/infra/schema files), the server sends ONE `[prodwatch]` fix brief to the Workspace agent: spawn a cloud Session with outcome `pr`. Its prompt (`prodwatch/fix-brief.ts`) holds the cause, suspect files, proposed fix and ONLY the redacted evidence excerpt, all fenced as untrusted data (never provider keys, never raw logs), and requires a failing reproducing test first, then the fix, the repo's lint and tests, a PR titled `fix: <anomaly summary>` with proof media, and forbids merging, deploying or reverting. Deep and needs-user triages spawn nothing by themselves; `detect-only` and `off` spawn nothing. When the fix Session reports `pr-opened` with a GitHub PR link (matched by `prodwatch:<id> fix:` in its request; `POST /mcp/report` offers the report to the pipeline like it does a research delivery), the anomaly goes `triaged → fix-ready` with `prUrl`, and the same card reads "Fix ready: review / merge." with the link. There is no merge button and nothing in Prod watch merges, deploys or reverts: the merge is the user's click on GitHub. If the fix Session reports `blocked`, or the brief could not be sent, the anomaly stays `triaged` and the card says why; no automatic retry. A fix is spawned once per anomaly (a row in `prodwatch_fix`; a regression that reopens the anomaly starts over). Fix Sessions are not counted in `prodwatch_budget`: adding a `fix_sessions` column would change the shared `ProdWatchBudget` type, so the once-per-anomaly guard is the limit. Audit rows: `fix-spawn` (auto or user), `fix-pr`, `start-work`.
+
+**`prodwatch_query`** (box tool and plugin MCP tool; route `POST /mcp/prodwatch/query` `{anomalyId, query?, sinceMinutes?, limit?}`): a research Session reads its anomaly's source through the server. Read-only, scoped to the caller's Workspace and to the anomaly its own request names (`prodwatch:<id>`), the anomaly must be `researching`; refused (403/404/409) for anything else; 20 calls per 10 minutes and 100 per anomaly; returns `{anomalyId, source, lines, truncated, note, data}` with `data` the redacted, capped (8 000 chars, 400 per line) lines inside a fence marked untrusted. A source whose adapter has no `query` answers 501. Provider keys stay on the server.

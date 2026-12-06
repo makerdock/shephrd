@@ -27,7 +27,7 @@ enum OutcomeCardsSnapshot {
                  ["approve", "request-changes", "dismiss"]),
             item(.ops, "req_ops_act", "Needs you to act: TestFlight upload",
                  OutcomeDelivery(outcome: .ops, summary: "Build 0.4.0 (57) is archived and signed. App Store Connect wants a fresh 2FA session before the upload, and that has to be you.",
-                                 artifactId: nil, path: nil, link: nil, details: nil, command: "asc auth login && asc builds upload --ipa build/Capacitr.ipa", orchestratorId: nil, deliveredAt: t0 - 60_000),
+                                 artifactId: nil, path: nil, link: nil, details: nil, command: "asc auth login && asc builds upload --ipa build/Lumen.ipa", orchestratorId: nil, deliveredAt: t0 - 60_000),
                  ["approve-step", "not-now", "done", "dismiss"]),
             item(.ops, "req_ops_done", "Done: TestFlight upload",
                  OutcomeDelivery(outcome: .ops, summary: "Uploaded and processed: the build is live for the internal testers group.",

@@ -70,15 +70,9 @@ describe('import', () => {
     await rejects(svc.import({ source: { workspaceId: 'w', name: 'x' } }, 'user'), 400);
   });
 
-  it('rejects symlinks, over 200 files, over 2 MB, a bad name', async () => {
+  it('rejects symlinks and a bad name (size limits: limits.test.ts)', async () => {
     fx.commit('acme/bad', { 'link/SKILL.md': SKILL_MD('link'), 'link/x': { link: '/etc/passwd' } });
     await rejects(svc.import({ source: { repo: 'acme/bad', path: 'link' } }, 'user'), 400, /symlink/);
-    const many: Record<string, string> = { 'many/SKILL.md': SKILL_MD('many') };
-    for (let i = 0; i < 200; i++) many[`many/f${i}.md`] = 'x';
-    fx.commit('acme/many', many);
-    await rejects(svc.import({ source: { repo: 'acme/many', path: 'many' } }, 'user'), 400, /files/);
-    fx.commit('acme/big', { 'big/SKILL.md': SKILL_MD('big'), 'big/blob.md': 'x'.repeat(2 * 1024 * 1024 + 1) });
-    await rejects(svc.import({ source: { repo: 'acme/big', path: 'big' } }, 'user'), 400, /2 MB/);
     fx.commit('acme/name', { 'n/SKILL.md': SKILL_MD('Bad Name') });
     await rejects(svc.import({ source: { repo: 'acme/name', path: 'n' } }, 'user'), 400, /name/);
     const f = await fetchSkill({ repo: 'acme/skills', path: 'skills/demo' }, { base: fx.base });

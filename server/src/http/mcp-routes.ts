@@ -9,6 +9,7 @@ import { ScopeError, canRead, describeScope, findInScope, resolveCaller, type Ca
 import { startProject, startProjectAs } from '../hierarchy/projects.ts';
 import { assertCanSpawnWorker, placeWorker, readWorkerArgs, spawnWorker } from '../hierarchy/workers.ts';
 import { CloudError } from '../cloud/lifecycle.ts';
+import { closeWorker, messageWorker, realControlDeps } from '../hierarchy/worker-control.ts';
 import { resolveRunner, spawnSession } from '../workspace-agent/sessions.ts';
 import { admitLocal } from '../system/launchers.ts';
 import { readInstaboxPrefs } from '../cloud/prefs.ts';
@@ -18,6 +19,8 @@ import { PlanError, getPlan, readPlan, savePlan } from '../store/plans.ts';
 import { PlaybookError } from '../playbook/store.ts';
 import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
 import { systemTurn } from '../transcripts/notice.ts';
+import { QueryError, prodwatchQuery } from '../prodwatch/query.ts';
+import { requestForSession } from '../workspace-agent/ledger.ts';
 
 /**
  * The supervisor tools, called by the `shephrd` MCP server (plugins/claude-code/mcp/server.ts, also loaded by OpenCode)
@@ -146,6 +149,39 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       res.json(out.queued ? out : out.result);
     } catch (err) {
       if (err instanceof CloudError) return void res.status(err.status).json({ error: err.message });
+      fail(res, err);
+    }
+  });
+
+  /**
+   * `prodwatch_query`: a research Session reads its anomaly's source through the server (prodwatch/query.ts): scoped to
+   * its Workspace, its anomaly and its source, read-only, rate-limited, redacted. No provider key ever reaches the caller.
+   */
+  r.post('/prodwatch/query', async (req, res) => {
+    try {
+      const c = caller(fleet, req);
+      const request = requestForSession(c.orchestrator.session?.requestId ?? null, c.orchestrator.leadPaneId);
+      res.json(await prodwatchQuery.run(req.body ?? {}, { workspaceId: c.workspace.id, requestText: request?.text ?? null }));
+    } catch (err) {
+      if (err instanceof QueryError) return void res.status(err.status).json({ error: err.message });
+      fail(res, err);
+    }
+  });
+
+  /** `close_worker`: a Project agent closes a Worker it spawned and releases its box (409 while it has unpushed work, unless `discard`). */
+  r.post('/workers/close', async (req, res) => {
+    try {
+      res.json(await closeWorker(caller(fleet, req), req.body ?? {}, realControlDeps(fleet)));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** `message_worker`: a Project agent writes to a Worker it spawned, local or in a box. */
+  r.post('/workers/message', async (req, res) => {
+    try {
+      res.json(await messageWorker(caller(fleet, req), req.body ?? {}, realControlDeps(fleet)));
+    } catch (err) {
       fail(res, err);
     }
   });

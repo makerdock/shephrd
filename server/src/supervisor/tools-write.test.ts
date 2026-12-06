@@ -219,7 +219,9 @@ describe('write tools', () => {
       }
     };
     for (const root of [repo, '~/repo', plain, worktree, outside, '../etc', `${home}/../x`, 'relative/path', path.join(home, 'missing'), '', '~']) {
-      assert.equal(await run(ctx, 'create_workspace', { root }), await viaRoute(root), `root ${JSON.stringify(root)}`);
+      // T17 adds a `prodWatch` onboarding line to a success; everything else is the route's.
+      const got = await run(ctx, 'create_workspace', { root });
+      assert.equal(got.startsWith('{') ? JSON.stringify({ workspaceId: JSON.parse(got).workspaceId }) : got, await viaRoute(root), `root ${JSON.stringify(root)}`);
     }
     assert.match(await run(ctx, 'create_workspace', { root: plain }), /not a git repo/);
     assert.match(await run(ctx, 'create_workspace', { root: outside }), /inside your home folder/);

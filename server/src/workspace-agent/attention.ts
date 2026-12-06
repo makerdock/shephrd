@@ -17,6 +17,7 @@ import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision }
 import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
 import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts';
+import { nomacLowNow } from '../cloud/nomac.ts';
 import { keptCard } from '../worktrees/sweep.ts';
 import { worktreeSweep } from '../worktrees/live.ts';
 import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
@@ -34,7 +35,7 @@ import { headlessEnv, spawnHeadless, prInScope, prRepo, reposResolved, workspace
 import { CardText, HEADLINE_MAX } from './card-text.ts';
 import { allSettled, clearedEntry, clearedFor, clearsOnMerge, endedRequest, saveCleared } from './cleared.ts';
 import { cardSink } from './chat-ask.ts';
-import { deleteSnooze, expireSnoozes, getSnooze, saveSnooze, snoozesFor, splitSnoozed, validUntil, wakeSession } from './snooze.ts';
+import { adoptSnooze, deleteSnooze, expireSnoozes, getSnooze, saveSnooze, snoozesFor, splitSnoozed, validUntil, wakeSession } from './snooze.ts';
 
 /**
  * "Needs you": the right column of the Workspace agent tab. Rebuilt whenever the fleet changes (debounced) and every
@@ -93,6 +94,13 @@ const forkPrs = new Set<string>();
 const prCache = new Map<string, { at: number; pr: AttentionPr | null }>();
 /** When each merged PR merged (ms epoch), from `gh`; kept here as the wire PR doesn't carry it. Auto-close compares it to your prompts. */
 const prMergedAt = new Map<string, number>();
+/** Told each time a PR read as merged (`gh pr view`): only PRs a card or Session tracks are read, so this is not every merge on GitHub. */
+export type PrMergedListener = (pr: AttentionPr, merged: { at: number; sha: string | null }) => void;
+const prMergedListeners = new Set<PrMergedListener>();
+export function onPrMerged(fn: PrMergedListener): () => void {
+  prMergedListeners.add(fn);
+  return () => void prMergedListeners.delete(fn);
+}
 /** The `gh pr view` running for each PR, so a burst of reads (cards coming into view on two apps) makes one call. */
 const prInflight = new Map<string, Promise<AttentionPr | null>>();
 /** How fresh a card's PR is when it comes into view (`GET /attention/pr-status?id=`). */
@@ -164,7 +172,7 @@ const AUTO_CLOSE_QUIET_MS = 60_000;
 
 const defaultBranches = new Map<string, string>();
 /** The repo's default branch (`origin/HEAD`), else `main`. */
-async function defaultBranch(root: string | null): Promise<string> {
+export async function defaultBranch(root: string | null): Promise<string> {
   if (!root) return 'main';
   const hit = defaultBranches.get(root);
   if (hit) return hit;
@@ -232,7 +240,17 @@ async function readPr(url: string): Promise<AttentionPr | null> {
       updatedAt: j.updatedAt ? Date.parse(j.updatedAt) || null : null,
     };
     const mergedAt = typeof j.mergedAt === 'string' ? Date.parse(j.mergedAt) : NaN;
-    if (pr.state === 'merged' && Number.isFinite(mergedAt)) prMergedAt.set(url, mergedAt);
+    if (pr.state === 'merged' && Number.isFinite(mergedAt)) {
+      prMergedAt.set(url, mergedAt);
+      const sha = typeof j.mergeCommit?.oid === 'string' ? j.mergeCommit.oid : null;
+      for (const fn of prMergedListeners) {
+        try {
+          fn(pr, { at: mergedAt, sha });
+        } catch {
+          /* a listener must not break the PR read */
+        }
+      }
+    }
     // Repo files are read at the merge commit once merged (the branch may be deleted), else at the head commit.
     if (j.isCrossRepository === true) forkPrs.add(url);
     const ref = (typeof j.mergeCommit?.oid === 'string' && j.mergeCommit.oid) || (typeof j.headRefOid === 'string' && j.headRefOid) || pr.head || null;
@@ -261,6 +279,9 @@ async function readPr(url: string): Promise<AttentionPr | null> {
  * into the history (cleared.ts), instead of waiting for the next PR-status read. Set by the `Attention` constructor.
  */
 export const prMerged: { fn: ((pr: AttentionPr) => void) | null } = { fn: null };
+
+/** NoMac's low-budget reading (cloud/nomac.ts `nomacLowNow`); replaced by tests, which must not run the CLI. */
+export const nomacLow: { fn: typeof nomacLowNow } = { fn: nomacLowNow };
 
 /**
  * The background fetch of a card's GitHub images (`cacheGithubImages`, github-media.ts), run by `mediaFor` so an image
@@ -418,9 +439,10 @@ export class Attention {
       if (ev.type === 'messages' && ev.paneIds.some((p) => this.cardPanes.has(p))) this.soon();
     });
     // You (or the Workspace agent) sent a Session something: its cards wait for its next turn, now rather than later.
-    onActed((orchestratorId) => {
-      // Messaging a Session wakes its snoozed cards: they come back with its next turn.
-      wakeSession(orchestratorId);
+    onActed((orchestratorId, byUser) => {
+      // You messaging a Session wakes its snoozed cards: they come back with its next turn. The Workspace agent's or
+      // Shephrd's own nudges (recovery, liveness) don't: that would undo every snooze.
+      if (byUser) wakeSession(orchestratorId);
       this.soon();
     });
     fleet.on('agent-status', (e: { orchestrator: Orchestrator; agent: Agent; from: AgentStatus; to: AgentStatus }) => this.onStatus(e));
@@ -552,11 +574,12 @@ export class Attention {
     return had;
   }
 
-  /** A Session reported (`/mcp/report`): its snoozed cards wake, since what's behind them moved. */
+  /** A Session reported (`/mcp/report`). */
   reported(orchestratorId: string, status?: string) {
     // Done after your last prompt makes a Session you talked to closable again (`autoCloseReason`).
     if (status === 'done' || status === 'delivered' || status === 'pr-opened') this.reportedDone.set(orchestratorId, Date.now());
-    if (wakeSession(orchestratorId).length) this.soon();
+    // A report doesn't wake its snoozed cards: what it changed on a card (a PR, a delivery, a turn) wakes that card.
+    this.soon();
   }
 
   /** A Session reported: its recovery hears it (a `blocked` one hands the failure to you, recovery.ts). */
@@ -739,7 +762,12 @@ export class Attention {
   supersede(item: AttentionItem, by: { card: string; title: string }) {
     const live = this.find(item.id) ?? item;
     if (!this.dismissed(live)) saveCleared(clearedEntry(live, 'superseded', [], Date.now(), by));
+    const snoozed = getSnooze(live.id);
     this.drop(live);
+    // The card that covers it takes over its snooze: re-asking something you snoozed doesn't bring it back.
+    if (!snoozed) return;
+    adoptSnooze(snoozed, by.card);
+    this.snoozedItems.set(live.workspaceId, (this.snoozedItems.get(live.workspaceId) ?? []).filter((i) => i.id !== live.id));
   }
 
   /**
@@ -1691,6 +1719,23 @@ export class Attention {
         });
       }
 
+      // NoMac's credit is low or the daily cap is near (cloud/nomac.ts): one card for the machine, on its first Workspace.
+      const lowNomac = this.fleet.state.workspaces[0] === ws ? await nomacLow.fn() : null;
+      if (lowNomac) {
+        items.push({
+          id: 'system:nomac-low',
+          workspaceId: ws.id,
+          kind: 'system',
+          ...lowNomac,
+          orchestratorId: null,
+          paneId: null,
+          requestId: null,
+          pr: null,
+          options: [],
+          actions: ['dismiss'],
+        });
+      }
+
       const chat = await this.chatCards(ws.id, ws.orchestrators);
       // A decision or answer that names a PR in this Workspace's repo carries it, so the card can offer Merge.
       for (const item of chat) {
@@ -1797,7 +1842,7 @@ export class Attention {
         .sort((a, b) => order[a.kind] - order[b.kind] || b.at - a.at);
       // Snoozed cards (snooze.ts) leave the list until their time is up or they change; the rest show.
       expireSnoozes();
-      const { visible, snoozed } = splitSnoozed(listed, snoozesFor(ws.id));
+      const { visible, snoozed } = splitSnoozed(listed, snoozesFor(ws.id), ws.id);
       this.items.set(ws.id, visible);
       this.snoozedItems.set(ws.id, snoozed);
       this.recoveringItems.set(ws.id, split.recovering.map((i) => retarget(i, this.targetsFor(i))));

@@ -34,6 +34,8 @@ import type { BoxProvider } from './provider.ts';
 import { type MirrorPane, MirrorReattach, ReattachError, promptBefore } from './reattach.ts';
 import { originRepo } from './repo.ts';
 import { redact } from './secrets.ts';
+import { WorkerBoxRegistry, WorkerBoxes, isWorkerBox } from './worker-boxes.ts';
+import { readInstaboxPrefs } from './prefs.ts';
 
 /** What a cloud Session's first message ends with (the local `REPORTING_FOOTER`, for a box). */
 export const CLOUD_FOOTER = [
@@ -60,7 +62,8 @@ export const cloudWorkerFooter = (parent: string, base: string) =>
 /** POSIX single-quote an argv for the pane's shell. */
 export const shellLine = (argv: string[]) => argv.map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`)).join(' ');
 
-let instance: { boxes: CloudBoxes; bridge: CloudBridge } | null = null;
+let instance: { boxes: CloudBoxes; bridge: CloudBridge; registry: WorkerBoxRegistry } | null = null;
+let released: WorkerBoxes | null = null;
 
 const offsetsFile = () => path.join(config.dataDir, 'cloud', 'offsets.json');
 function loadOffsets(): Record<string, number> {
@@ -98,7 +101,7 @@ export function cloud(provider: BoxProvider = new InstaboxProvider()) {
       },
     },
   });
-  instance = { boxes: new CloudBoxes(provider), bridge };
+  instance = { boxes: new CloudBoxes(provider), bridge, registry: new WorkerBoxRegistry(path.join(config.dataDir, 'cloud', 'worker-boxes.json')) };
   return instance;
 }
 
@@ -153,7 +156,29 @@ const realHerdr: MirrorHerdr = {
 export interface CloudRuntime {
   boxes: CloudBoxes;
   bridge: CloudBridge;
+  /** Which box is which Worker's (`worker-boxes.ts`); a test that doesn't care leaves it out. */
+  registry?: WorkerBoxRegistry;
 }
+
+/** The process-wide worker box releaser (`worker-boxes.ts`): the registry, the sweep, and the cards for kept boxes. */
+export function workerBoxes(): WorkerBoxes {
+  if (released) return released;
+  const rt = cloud();
+  released = new WorkerBoxes({
+    registry: rt.registry,
+    boxes: rt.boxes,
+    untrack: (b) => rt.bridge.untrack(b),
+    livePanes: () => {
+      const snap = liveSnapshot?.() ?? null;
+      return snap ? new Set(mirrorPanes(snap).map((m) => m.boxId)) : null;
+    },
+  });
+  return released;
+}
+let liveSnapshot: (() => Pick<HerdrSnapshot, 'panes'> | null | undefined) | null = null;
+
+/** Cards for Worker boxes kept because they hold unpushed work; empty before any box exists. */
+export const workerBoxCards = () => released?.cards() ?? [];
 
 /**
  * A started box's ☁︎ mirror tab in the Workspace: stamped with `tokens` (plus `shephrd_runner=cloud` / `shephrd_box`),
@@ -257,6 +282,7 @@ export async function startCloudWorker(input: CloudWorkerInput, rt: CloudRuntime
     context: { level: 'worker', workspace: input.ws.name, parent: input.parentPaneId, skill: 'shephrd-project' },
   });
   const tab = await openMirror(rt, herdr, box.id, input.ws, input.title, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task', [BRANCH_TOKEN]: input.branch, ...(input.chosenBy ? { [RUNNER_BY_TOKEN]: input.chosenBy } : {}) }, 'the cloud Worker');
+  rt.registry?.add({ paneId: tab.paneId, boxId: box.id, parentPaneId: input.parentPaneId, workspaceId: input.ws.id, repo: input.repo, branch: input.branch, startedAt: Date.now() });
   return { tabId: tab.tabId, paneId: tab.paneId, box: box.id, warning };
 }
 
@@ -296,8 +322,16 @@ export function mirrorPanes(snap: Pick<HerdrSnapshot, 'panes'> | null): MirrorPa
   return out;
 }
 
-/** The attach line a mirror pane runs: the provider's argv for `ATTACH_COMMAND`, shell-quoted. Only the box id varies. */
-export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: string) => shellLine(provider.attachArgv(boxId, ATTACH_COMMAND));
+/**
+ * Turns off the mouse and bracketed-paste modes (X10, button, any-motion, SGR, paste) that a remote tmux enabled and a
+ * dropped ssh left on in the pane's terminal: otherwise every mouse move types a report at the prompt.
+ */
+export const RESET_TERMINAL_MODES = String.raw`printf '\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l'`;
+/**
+ * The attach line a mirror pane runs: reset the terminal's modes, then the provider's argv for `ATTACH_COMMAND`,
+ * shell-quoted (through `instabox ssh`, which also renews an expired SSH cert). Only the box id varies.
+ */
+export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: string) => `${RESET_TERMINAL_MODES}; ${shellLine(provider.attachArgv(boxId, ATTACH_COMMAND))}`;
 
 let watch: MirrorReattach | null = null;
 
@@ -364,7 +398,13 @@ export function cloudActed(paneId: string) {
  * Server boot: pick up every cloud pane (Sessions from the fleet, Workers from the herdr snapshot), start the bridge,
  * take a spend reading, and reap orphans every 30 min. Without a snapshot the Workers are unknown, so nothing is reaped.
  */
-export function startCloud(fleet: { orchestrators(): Orchestrator[] } & MirrorFleet) {
+export function startCloud(fleet: { orchestrators(): Orchestrator[]; on?(event: 'worker-gone', fn: (e: { paneId: string }) => void): unknown } & MirrorFleet) {
+  liveSnapshot = () => fleet.snapshot;
+  // A Worker's pane closed: delete its box once its work is pushed (else keep it and raise a card).
+  fleet.on?.('worker-gone', (e) => {
+    if (!instance && !readInstaboxPrefs().enabled) return;
+    void workerBoxes().onWorkerGone(e.paneId).catch((err) => console.error('[cloud] releasing a worker box:', redact((err as Error).message)));
+  });
   // Dropped mirror tabs are put back from the first snapshot on, whether or not this server spawned them.
   const mirrors = mirrorWatch(fleet);
   fleet.cloudLink = (paneId) => mirrors.link(paneId);
@@ -373,13 +413,14 @@ export function startCloud(fleet: { orchestrators(): Orchestrator[] } & MirrorFl
     const os = fleet.orchestrators().filter((o) => o.session?.cloud);
     const snap = await getSnapshot().catch(() => null);
     const workers = snap ? cloudWorkerPanes(snap) : [];
-    if (!os.length && !workers.length && !instance) return;
+    if (!os.length && !workers.length && !instance && !readInstaboxPrefs().enabled) return;
     const { boxes, bridge } = cloud();
     for (const o of os) bridge.track(o.session!.cloud!.box, o.leadPaneId, o.status === 'working' ? 'working' : o.status === 'blocked' ? 'blocked' : 'idle');
     for (const w of workers) bridge.track(w.boxId, w.paneId, w.state);
     bridge.start();
     await boxes.check().catch(() => {});
     if (snap) await reap(fleet, workers.map((w) => w.boxId)).catch((err) => console.error('[cloud] reaper:', redact((err as Error).message)));
+    await workerBoxes().sweep().catch((err) => console.error('[cloud] worker box sweep:', redact((err as Error).message)));
   };
   setTimeout(() => void run(), 10_000).unref?.();
   setInterval(() => void run(), 30 * 60_000).unref?.();
@@ -393,7 +434,8 @@ async function reap(fleet: { orchestrators(): Orchestrator[] }, workerBoxes: str
   if (!instance) return;
   const live = new Set([...fleet.orchestrators().map((o) => o.session?.cloud?.box).filter(Boolean), ...workerBoxes]);
   for (const b of await instance.boxes.alive()) {
-    if (live.has(b.id) || b.state === 'running' || b.state === 'creating') continue;
+    // Worker boxes go through `worker-boxes.ts` (the pushed-work check first).
+    if (live.has(b.id) || isWorkerBox(b) || b.state === 'running' || b.state === 'creating') continue;
     console.error(`[cloud] reaping orphaned box ${b.id} (${b.state}, session ${b.meta.shephrd_session ?? '?'})`);
     await instance.boxes.provider.remove(b.id).catch((err) => console.error(`[cloud] reap ${b.id}:`, redact((err as Error).message)));
     instance.bridge.untrack(b.id);

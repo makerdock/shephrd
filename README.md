@@ -152,3 +152,7 @@ transcripts. Nothing is copied.
 
 The server can type into agents that run with bypassed permissions, so it binds to `127.0.0.1`, refuses non-loopback
 `Host` and cross-origin `Origin`, and requires `X-Shephrd: 1` on every write.
+
+## License
+
+[MIT](LICENSE). Vendored third-party code is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

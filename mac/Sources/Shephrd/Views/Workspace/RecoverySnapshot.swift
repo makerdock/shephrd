@@ -76,10 +76,10 @@ enum RecoverySnapshot {
             card(2633, pr(2633), recovery(.needsYou, "review", "Can't merge: it needs an approving review.", step: "Approve the PR on GitHub, or ask someone who can."), merge: true),
         ])
         shot("recovery-other-repo.png", items: [
-            card(2633, pr(2633, repo: "capacitr/capacitr-app"),
+            card(2633, pr(2633, repo: "lumen/lumen-app"),
                  recovery(.needsYou, "foreign-repo", "Align dependency versions tried, but the PR is still listed in the wrong Workspace.",
-                          tried: "The PR is mine and belongs in capacitr-app; that folder isn't open in Shephrd.",
-                          step: "Open capacitr/capacitr-app's folder as a Workspace and merge it there, or merge it on GitHub."), blocker: "other repo"),
+                          tried: "The PR is mine and belongs in lumen-app; that folder isn't open in Shephrd.",
+                          step: "Open lumen/lumen-app's folder as a Workspace and merge it there, or merge it on GitHub."), blocker: "other repo"),
         ])
         shot("recovery-fixed.png", items: [
             card(2633, pr(2633), recovery(.fixed, "conflicts", "Align dependency versions resolved the conflicts. Checked on GitHub."), merge: true),

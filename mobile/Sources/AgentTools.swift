@@ -602,7 +602,7 @@ struct AgentToolsFixtureScreen: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Theme.bg.ignoresSafeArea())
-                .navigationTitle("capacitr-app")
+                .navigationTitle("lumen-app")
                 .navigationBarTitleDisplayMode(.inline)
             }
             .sheet(isPresented: $showing) {

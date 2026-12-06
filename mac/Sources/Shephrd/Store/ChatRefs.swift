@@ -111,9 +111,18 @@ enum ChatRefs {
     static func namePattern(_ names: [String]) -> NSRegularExpression? {
         let usable = Set(names.map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.count >= 3 })
         guard !usable.isEmpty else { return nil }
+        // Every message of a chat asks for the same names: compile the alternation (one branch per Session, so
+        // hundreds) once, not once per message per redraw.
+        nameCacheLock.lock(); defer { nameCacheLock.unlock() }
+        if let hit = nameCache, hit.names == usable { return hit.pattern }
         let alternation = usable.sorted { $0.count > $1.count }.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
-        return try? NSRegularExpression(pattern: #"(?<![\w])(?:"# + alternation + #")(?![\w])"#, options: [.caseInsensitive])
+        let pattern = try? NSRegularExpression(pattern: #"(?<![\w])(?:"# + alternation + #")(?![\w])"#, options: [.caseInsensitive])
+        nameCache = (usable, pattern)
+        return pattern
     }
+
+    private static let nameCacheLock = NSLock()
+    nonisolated(unsafe) private static var nameCache: (names: Set<String>, pattern: NSRegularExpression?)?
 
     /// Ranges of inline code in markdown-parsed text (in `String(attr.characters)` UTF-16 offsets): chips never go there.
     static func codeRanges(in attr: AttributedString) -> [NSRange] {

@@ -138,8 +138,8 @@ struct PublicHostSettingsView: View {
 enum PublicHostSnapshot {
     static let fixtures: [(String, String)] = [
         ("artifact-host-off.png", #"{"enabled": false, "running": false, "port": 4850, "urls": [], "password": null, "error": null, "commentsToday": 0}"#),
-        ("artifact-host-on.png", #"{"enabled": true, "running": true, "port": 4850, "urls": ["http://100.121.84.20:4850", "http://shephrd-box.tail1234.ts.net:4850"], "password": "plum-harbor-71", "error": null, "commentsToday": 3}"#),
-        ("artifact-host-error.png", #"{"enabled": true, "running": false, "port": 4850, "urls": [], "password": "plum-harbor-71", "error": "listen EADDRINUSE: address already in use :::4850", "commentsToday": 0}"#),
+        ("artifact-host-on.png", #"{"enabled": true, "running": true, "port": 4850, "urls": ["http://100.64.0.1:4850", "http://shephrd-box.tail1234.ts.net:4850"], "password": "example-password-00", "error": null, "commentsToday": 3}"#),
+        ("artifact-host-error.png", #"{"enabled": true, "running": false, "port": 4850, "urls": [], "password": "example-password-00", "error": "listen EADDRINUSE: address already in use :::4850", "commentsToday": 0}"#),
     ]
 
     static func renderAndExit(to dir: String) -> Never {

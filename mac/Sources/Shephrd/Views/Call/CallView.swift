@@ -40,7 +40,7 @@ struct CallView: View {
 
 // MARK: Header
 
-/// "● capacitr-app  Workspace agent" over "In a voice call · 06:12".
+/// "● lumen-app  Workspace agent" over "In a voice call · 06:12".
 private struct CallHeader: View {
     var name: String
     var live: Bool

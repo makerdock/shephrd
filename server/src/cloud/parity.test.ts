@@ -219,6 +219,8 @@ const FIXTURES: Record<string, Fixture> = {
     check: (r) => assert.match(String(r.box), /^box-\d+$/),
     note: 'From a cloud Project both ways: a sibling Worker box (FakeProvider) and its ☁︎ tab. Detached handler.',
   },
+  close_worker: { caller: 'project', args: () => ({ worker: 'wP:p99' }), expect: { error: /no Worker wP:p99 under you/ }, note: "Same refusal both ways: the fixture's herdr has no Worker (the real close is in worker-control.test.ts)." },
+  message_worker: { caller: 'project', args: () => ({ worker: 'wP:p99', text: 'Parity check.' }), expect: { error: /no Worker wP:p99 under you/ }, note: 'Same refusal both ways (delivery is in worker-control.test.ts).' },
   start_idea_from_description: {
     caller: 'project',
     args: (c) => ({ description: 'A parity idea: check every tool from a box.', name: `parity-idea-${++c.n}` }),
@@ -292,6 +294,7 @@ const FIXTURES: Record<string, Fixture> = {
   list_reminders: { caller: 'workspace', args: () => ({}), expect: 'ok', note: 'Workspace-level caller.' },
   cancel_reminder: { caller: 'workspace', args: async (c) => ({ id: await reminder(c) }), expect: 'ok', note: 'Workspace-level caller; a fresh reminder each way.' },
   snooze_reminder: { caller: 'workspace', args: async (c) => ({ id: await reminder(c), for: '1h' }), expect: 'ok', note: 'Workspace-level caller; a fresh reminder each way.' },
+  prodwatch_query: { caller: 'project', args: () => ({ anomalyId: 'an-parity', query: 'error', sinceMinutes: 30, limit: 20 }), expect: { error: /No anomaly an-parity/ }, note: 'No such anomaly, so a 404 on both sides (the scope refusals are in prodwatch/query.test.ts).' },
   recall: { caller: 'project', args: () => ({ query: 'parity', limit: 3 }), expect: 'ok', note: '' },
   ask_alignment_question: { caller: 'project', args: async () => ({ alignmentId: await alignment(), text: 'Which tool first?', options: ['hierarchy', 'recall'] }), expect: 'ok', note: 'A fresh interview each way, started as the app starts one.' },
   finish_alignment: { caller: 'project', args: async () => ({ alignmentId: await alignment(), outcome: 'saved' }), expect: 'ok', note: 'A fresh interview each way.' },

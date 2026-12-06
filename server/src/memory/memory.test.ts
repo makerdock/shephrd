@@ -73,10 +73,10 @@ test('remember: same wording refreshes one row; secrets are redacted; scoped by 
 
 test('remember: a newer near-identical preference supersedes the older one', () => {
   const w = ws();
-  const old = remember({ kind: 'preference', ref: 'a', workspaceId: w, text: 'Always use npm for installs in the capacitr repo.', ts: Date.now() - 90 * DAY })!;
-  const neu = remember({ kind: 'preference', ref: 'b', workspaceId: w, text: 'Always use pnpm for installs in the capacitr repo.' })!;
+  const old = remember({ kind: 'preference', ref: 'a', workspaceId: w, text: 'Always use npm for installs in the lumen repo.', ts: Date.now() - 90 * DAY })!;
+  const neu = remember({ kind: 'preference', ref: 'b', workspaceId: w, text: 'Always use pnpm for installs in the lumen repo.' })!;
   assert.equal(status(old), 'merged');
-  const hits = recall('package manager installs capacitr', w, 5);
+  const hits = recall('package manager installs lumen', w, 5);
   assert.equal(hits[0]!.ref, 'b');
   assert.ok(!hits.some((h) => h.ref === 'a'));
   assert.equal(status(neu), 'active');

@@ -418,7 +418,7 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     var runnerDefault: String?
 
     var displayName: String { profile?.name ?? name }
-    /// The repo's folder name ("capacitr-app"), else the herdr label: what the monogram is made from.
+    /// The repo's folder name ("lumen-app"), else the herdr label: what the monogram is made from.
     var repoName: String { root.map { URL(fileURLWithPath: $0).lastPathComponent }.flatMap { $0.isEmpty ? nil : $0 } ?? name }
     /// The tile drawn until (or instead of) a logo.
     var monogram: Monogram { Monogram(name: repoName) }
@@ -1724,6 +1724,8 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var check: String? = nil
     /// Set only on a card in the snoozed list (SSE `attention` `snoozed`, `GET /workspaces/:id/attention/snoozed`).
     var snooze: AttentionSnooze? = nil
+    /// True on a visible card that came back from a snooze because something new happened on it (its label says "New").
+    var woke: Bool? = nil
     /// A `blocked` card for an agent stuck on a terminal prompt read off its screen (ScreenPrompt.swift): a Workspace's
     /// Lead or Worker (`blocked:<pane>:<prompt id>`) or an idea's agent (`stuck:<ideaId>:<prompt id>`). Answered with
     /// `POST /api/screen-prompts/:id/answer`.
@@ -2634,6 +2636,8 @@ enum ServerEvent: Decodable, Sendable {
     case workspaceAgent(WorkspaceAgentState)
     /// The Supervisor's status or state changed (`SupervisorEvent`, Supervisor.swift); its chat comes on `messages`.
     case supervisor(agent: WorkspaceAgentState, state: SupervisorState)
+    /// Prod watch's sources or anomalies changed (`ProdWatchEvent`, ProdWatch.swift): replaces `AppStore.prodWatchState` whole.
+    case prodwatch(ProdWatchState)
     /// `items` is the visible list; `snoozed` the Workspace's snoozed cards (nil from a server without snooze);
     /// `cleared` the cards the server took off by itself, newest first (nil from a server without it); `recovering` the
     /// cards an agent is fixing (nil from a server without it).
@@ -2682,6 +2686,7 @@ enum ServerEvent: Decodable, Sendable {
         case "alignment": self = .alignment(try c.decode(Alignment.self, forKey: .alignment))
         case "workspace-agent": self = .workspaceAgent(try c.decode(WorkspaceAgentState.self, forKey: .agent))
         case "supervisor": self = .supervisor(agent: try c.decode(WorkspaceAgentState.self, forKey: .agent), state: try c.decode(SupervisorState.self, forKey: .state))
+        case "prodwatch": self = .prodwatch(try c.decode(ProdWatchState.self, forKey: .state))
         case "attention":
             self = .attention(workspaceId: try c.decode(String.self, forKey: .workspaceId), items: DecodeIssues.list(c, .items),
                               snoozed: c.contains(.snoozed) ? DecodeIssues.list(c, .snoozed) : nil,

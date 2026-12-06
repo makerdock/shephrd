@@ -65,6 +65,9 @@ targets:
       # The Supervisor's wire models (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/Supervisor.swift
         group: Shared
+      # Prod watch's wire models (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/ProdWatch.swift
+        group: Shared
       # Ideas (`Idea` and its request/result types): the same Codable mirrors as the Mac's (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/Ideas.swift
         group: Shared

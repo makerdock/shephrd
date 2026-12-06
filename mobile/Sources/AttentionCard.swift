@@ -186,7 +186,7 @@ struct AttentionCard: View {
         .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 8)
     }
 
-    /// The kind in its colour ("Review", "Kiln asks", "Answer"), then the Session.
+    /// The kind in its colour ("Review", "Ember asks", "Answer"), then the Session.
     private func kindLine(session: String?) -> some View {
         HStack(spacing: 6) {
             // A terminal prompt: "Stuck on a prompt" (who is asking is the card's first line); an idea card: its item.
@@ -246,6 +246,11 @@ struct AttentionCard: View {
 
     /// The Mac card's kind label, at phone length.
     static func kindLabel(_ item: AttentionItem) -> String {
+        let base = baseKindLabel(item)
+        return item.woke == true ? "\(base) · New" : base
+    }
+
+    private static func baseKindLabel(_ item: AttentionItem) -> String {
         switch item.kind {
         case .approval: return item.chat?.isDecision == true ? "Decide" : "Workspace agent asks"
         case .blocked:

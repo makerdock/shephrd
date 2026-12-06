@@ -31,7 +31,7 @@ printf '%-58s %s\n' "GET  /api/state without a token"        "$(code "$URL/api/s
 printf '%-58s %s\n' "GET  /api/state with a bad token"        "$(code -H "Authorization: Bearer 0123456789abcdef.nope" "$URL/api/state")"
 printf '%-58s %s\n' "GET  /api/state with an Origin header"   "$(code -H "Authorization: Bearer $T" -H 'Origin: https://evil.example' "$URL/api/state")"
 printf '%-58s %s\n' "GET  /api/state, Host: evil.example"     "$(code -H "Authorization: Bearer $T" -H 'Host: evil.example' "$URL/api/state")"
-printf '%-58s %s\n' "localhost API from off-box Host (guard.ts unchanged)" "$(code -H 'Host: 100.121.84.20:4891' http://127.0.0.1:4891/api/state)"
+printf '%-58s %s\n' "localhost API from off-box Host (guard.ts unchanged)" "$(code -H 'Host: 100.64.0.1:4891' http://127.0.0.1:4891/api/state)"
 say "A phone token on the same listener (narrow scope) for comparison"
 PJ=$(SHEPHRD_PORT=4891 npm run -s pair -- --json); PC=$(node -e 'console.log(JSON.parse(process.argv[1]).code)' "$PJ")
 PT=$(curl -sk -X POST "$URL/lan/pair" -H 'Content-Type: application/json' -d "{\"code\":\"$PC\",\"deviceName\":\"iPhone\"}" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0)).token)')

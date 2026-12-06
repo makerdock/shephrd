@@ -24,6 +24,7 @@ import type { AgentBackend, BackendEvents } from '../workspace-agent/backend.ts'
 import { TurnBudget, markAnswered } from './limits.ts';
 import { buildSupervisorContext, buildSupervisorPrompt } from './prompt.ts';
 import { countSupervisorTurn, readSupervisorSettings, readSupervisorState, saveSupervisorSession, supervisorSession } from './store.ts';
+import { prodwatchContextLine } from './prodwatch-digest.ts';
 import { supervisorTools, type SupervisorToolContext } from './tools.ts';
 
 /**
@@ -67,6 +68,8 @@ export class SupervisorAgent {
   private readonly turn = new TurnBudget();
   /** The turn chain began with a message from the phone: its write tools follow `settings.phoneWrites`. Only a Mac message clears it. */
   private phoneTurn = false;
+  /** The turn running now is a prod watch digest (Shephrd started it): its tools run read-only, cards aside. Cleared by the next user message. */
+  private digestTurn = false;
   /** Test seam: the clone job's dependencies, passed to the write tools. */
   cloneDeps: Partial<CloneDeps> | undefined;
   private emit: (ev: ServerEvent) => void;
@@ -126,7 +129,7 @@ export class SupervisorAgent {
     }
     if (this.handoff) systemPrompt += `\n\n${this.handoff}`;
     const events = this.scopedEvents();
-    const contextForTurn = async () => buildSupervisorContext(this.fleet.state);
+    const contextForTurn = async () => buildSupervisorContext(this.fleet.state, Date.now(), prodwatchContextLine(this.fleet.state));
     if (this.makeBackend) {
       this.backend = this.makeBackend(events, { cwd, resume, systemPrompt, contextForTurn });
     } else if (harness.driver === 'acpx') {
@@ -226,6 +229,7 @@ export class SupervisorAgent {
     countSupervisorTurn();
     this.turn.reset();
     this.phoneTurn = !!opts.phone;
+    this.digestTurn = false;
     this.lastUser = message;
     this.state.queued++;
     this.set({ status: 'working' });
@@ -257,6 +261,33 @@ export class SupervisorAgent {
     });
   }
 
+  /**
+   * Prod watch's digest turn (prodwatch-digest.ts): Shephrd, not the user, asks the Supervisor to post one digest card. It
+   * counts as one of the day's turns like any other and is refused (false, nothing counted) when the Supervisor is Off or
+   * its daily cap is spent. The turn runs with the write tools read-only; the card tools still work (they run in every mode but Off).
+   */
+  digest(prompt: string): boolean {
+    const settings = readSupervisorSettings();
+    if (settings.mode === 'off') return false;
+    if (readSupervisorState().turnsToday >= settings.caps.turnsPerDay) return false;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    countSupervisorTurn();
+    this.turn.reset();
+    this.phoneTurn = false;
+    this.digestTurn = true;
+    this.lastUser = null;
+    this.state.queued++;
+    this.pushes = this.pushes.then(async () => {
+      if (!this.backend) this.start();
+      this.backend!.pushSystem(systemTurn('shephrd', redact(prompt)));
+      this.set({ status: 'working' });
+    }).catch((err) => {
+      this.state.queued = Math.max(0, this.state.queued - 1);
+      this.set({ error: (err as Error).message });
+    });
+    return true;
+  }
+
   /** A Workspace agent's reply to an instruction (or its failed turn): it stops counting as unanswered, then the Supervisor is told. */
   replied(reply: { workspaceId: string; requestId: string }, report: string) {
     markAnswered(reply.workspaceId, reply.requestId);
@@ -266,7 +297,7 @@ export class SupervisorAgent {
   /** The mode the tools see: a turn that began on the phone is read-only while Settings → Supervisor says the phone may not write. */
   private effectiveMode() {
     const s = readSupervisorSettings();
-    return s.mode === 'on' && this.phoneTurn && !s.phoneWrites ? 'read-only' : s.mode;
+    return s.mode === 'on' && (this.digestTurn || (this.phoneTurn && !s.phoneWrites)) ? 'read-only' : s.mode;
   }
 
   private async pushUser(message: string) {

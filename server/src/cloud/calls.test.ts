@@ -120,6 +120,7 @@ const ROUND_TRIPS: [tool: string, args: Record<string, unknown>, method: string,
   ['hierarchy', {}, 'GET', '/api/mcp/hierarchy'],
   ['read_agent', { paneId: 'wH:p12', lines: 50 }, 'GET', '/api/mcp/agents/wH%3Ap12?lines=50'],
   ['list_open_cards', {}, 'GET', '/api/mcp/cards'],
+  ['prodwatch_query', { anomalyId: 'an-1', query: 'boom', sinceMinutes: 30, method: 'GET' }, 'POST', '/api/mcp/prodwatch/query'],
   ['recall', { query: 'cache decision', limit: 5 }, 'GET', '/api/mcp/recall?q=cache+decision&limit=5'],
   ['read_playbook', { scope: 'global' }, 'GET', '/api/mcp/playbook?scope=global'],
   ['list_artifacts', {}, 'GET', '/api/mcp/artifacts'],
@@ -142,6 +143,8 @@ const ROUND_TRIPS: [tool: string, args: Record<string, unknown>, method: string,
   // #190: detached handlers (a box takes minutes), the same one route each.
   ['start_project', { prompt: 'Build it', label: 'It', route: '/api/evil' }, 'POST', '/api/mcp/projects'],
   ['spawn_worker', { title: 'Slice A', brief: 'Do A.', branch: 'feat/a', method: 'DELETE' }, 'POST', '/api/mcp/workers'],
+  ['close_worker', { worker: 'wH:p36', discard: true }, 'POST', '/api/mcp/workers/close'],
+  ['message_worker', { worker: 'wH:p36', text: 'rebase on main' }, 'POST', '/api/mcp/workers/message'],
 ];
 
 describe('cloud return channel end to end (plugin → outbox → bridge → loopback route → inbox → plugin)', () => {

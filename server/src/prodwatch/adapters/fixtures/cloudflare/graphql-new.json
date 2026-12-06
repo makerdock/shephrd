@@ -1,0 +1,99 @@
+{
+  "data": {
+    "viewer": {
+      "accounts": [
+        {
+          "workers": [
+            {
+              "sum": {
+                "requests": 3,
+                "errors": 3
+              },
+              "dimensions": {
+                "scriptName": "api-worker",
+                "status": "scriptThrewException",
+                "datetimeHour": "2026-12-05T09:00:00.000Z"
+              }
+            },
+            {
+              "sum": {
+                "requests": 4,
+                "errors": 4
+              },
+              "dimensions": {
+                "scriptName": "billing for jane.doe@example.com 198.51.100.7",
+                "status": "exceededResources",
+                "datetimeHour": "2026-12-05T10:00:00.000Z"
+              }
+            }
+          ]
+        }
+      ],
+      "zones": [
+        {
+          "total": [
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T09:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T08:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T07:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T06:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T05:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T04:00:00.000Z"
+              }
+            },
+            {
+              "count": 800,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T10:00:00.000Z"
+              }
+            }
+          ],
+          "errors": [
+            {
+              "count": 2,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T09:00:00.000Z",
+                "edgeResponseStatus": 502
+              }
+            },
+            {
+              "count": 3,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T10:00:00.000Z",
+                "edgeResponseStatus": 503
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "errors": null
+}

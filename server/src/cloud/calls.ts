@@ -339,6 +339,15 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   start_idea_from_description: post(`${MCP}/ideas`, { body: (a) => ({ description: a.description, ...(a.name ? { name: a.name } : {}) }) }),
   graduate_idea: { method: 'POST', route: (a) => `${MCP}/ideas/${encodeURIComponent(str(a, 'id', IDEA_RE, 'idea id'))}/graduate`, body: () => ({}) },
 
+  // Prod watch (prodwatch/query.ts): a research Session's read-only, server-proxied look at its anomaly's source.
+  prodwatch_query: post(`${MCP}/prodwatch/query`, {
+    body: (a) => {
+      const out: Record<string, unknown> = pick(a, { anomalyId: 64, query: 200 });
+      for (const k of ['sinceMinutes', 'limit']) if (a[k] !== undefined && a[k] !== null) out[k] = int(a, k, 1, 1440);
+      return out;
+    },
+  }),
+
   // Handlers. request_secret (#188): open → poll → close as the mirror pane; the value goes into the box only.
   request_secret: requestSecretCall(),
 
@@ -346,6 +355,10 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   // caller in a box gets a cloud Session / a sibling Worker box. Over the brief cap the route refuses (400).
   start_project: detachedPost(`${MCP}/projects`, (a) => pick(a, { prompt: 20_001, label: 200, kind: 20 })),
   spawn_worker: detachedPost(`${MCP}/workers`, (a) => pick(a, { title: 200, brief: 20_001, branch: 120, base: 120, runner: 10 })),
+
+  // Closing and messaging the Workers the caller spawned (hierarchy/worker-control.ts). Fixed routes, scope by the route.
+  close_worker: post(`${MCP}/workers/close`, { body: (a) => ({ ...pick(a, { worker: 40 }), discard: a.discard === true }) }),
+  message_worker: post(`${MCP}/workers/message`, { body: (a) => pick(a, { worker: 40, text: 20_001 }) }),
 
   // The prompt hook (plugins/claude-code/hooks/prompt.mjs in a box): AskUserQuestion / PermissionRequest cards, the
   // same three routes the local hook calls (server/src/prompts/routes.ts). Not MCP tools; only the hook calls them.

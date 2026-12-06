@@ -1,0 +1,10 @@
+{
+  "result": [
+    {
+      "timestamp": 1796463600000000,
+      "event_message": "TypeError: cannot read property id of undefined",
+      "level": "error",
+      "function_id": "fn-1"
+    }
+  ]
+}

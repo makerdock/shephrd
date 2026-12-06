@@ -14,6 +14,7 @@
     "cloud:e2e": "node --disable-warning=ExperimentalWarning scripts/cloud-e2e.ts",
     "qa:prompts": "node --disable-warning=ExperimentalWarning scripts/qa-prompts.ts",
     "qa:secrets": "node --disable-warning=ExperimentalWarning scripts/qa-secrets.ts",
+    "qa:prodwatch": "node --disable-warning=ExperimentalWarning scripts/qa-prodwatch.ts",
     "demo:artifacts": "node --disable-warning=ExperimentalWarning scripts/demo-artifacts.ts",
     "demo:public-host": "node --disable-warning=ExperimentalWarning scripts/demo-public-host.ts"
   },

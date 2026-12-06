@@ -118,7 +118,7 @@ export function audit(snap: HerdrSnapshot | null, state: FleetState, transcriptO
 export interface ActionAuditRow {
   id: number;
   at: number;
-  who: 'supervisor';
+  who: 'supervisor' | 'prodwatch';
   /** The tool: `create_workspace`, `message_workspace_agent`, `update_playbook`. */
   what: string;
   /** What it acted on: a Workspace id, a root, `owner/repo`. */

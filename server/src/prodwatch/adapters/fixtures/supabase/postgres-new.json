@@ -1,0 +1,19 @@
+{
+  "result": [
+    {
+      "timestamp": 1796465280000000,
+      "event_message": "FATAL: remaining connection slots are reserved for non-replication superuser connections (client 198.51.100.23, user jane.doe@example.com, fe80::1ff:fe23:4567:890a)",
+      "error_severity": "FATAL"
+    },
+    {
+      "timestamp": 1796465340000000,
+      "event_message": "FATAL: remaining connection slots are reserved for non-replication superuser connections (client 198.51.100.24, user bob@example.org, 2001:db8::7)",
+      "error_severity": "FATAL"
+    },
+    {
+      "timestamp": 1796463300000000,
+      "event_message": "relation \"public.invoices\" does not exist",
+      "error_severity": "ERROR"
+    }
+  ]
+}

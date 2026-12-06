@@ -43,6 +43,9 @@ struct RootView: View {
             StandupFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-slackFixture") {
             SlackFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-prodWatchFixture") {
+            // `-prodWatchFixture [open|folded]`: the Workspace's Prod watch group on made-up sources and anomalies (ProdWatchSection.swift).
+            ProdWatchFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-ideaRenameFixture") {
             // `-ideaRenameFixture [list|page|sheet|suggested|fallback]`: Rename and "Suggest a name" on fixture ideas (IdeaRenameFixtures.swift).
             IdeaRenameFixtureScreen()
@@ -154,8 +157,8 @@ struct SlackFixtureScreen: View {
     /// `-slackFixture empty`: nothing to triage, between Needs you and the projects: the Slack section is left out.
     private var empty: Bool { ProcessInfo.processInfo.arguments.contains("empty") }
     private let projects = [
-        Workspace(id: "wA", name: "capacitr-app", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil),
-        Workspace(id: "wB", name: "capacitr-contracts", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil),
+        Workspace(id: "wA", name: "lumen-app", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil),
+        Workspace(id: "wB", name: "lumen-contracts", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil),
         Workspace(id: "wC", name: "simfleet", root: nil, orchestrators: [], workspaceAgentId: nil, profile: nil),
     ]
 
