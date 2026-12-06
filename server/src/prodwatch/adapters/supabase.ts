@@ -220,7 +220,7 @@ export function createSupabaseAdapter(deps: SupabaseDeps = {}): SourceAdapter {
             severity: crash ? 'high' : 'medium',
             count: rs.length,
             crash,
-            evidence: rs.slice(0, MAX_EXCERPTS).map((r) => `${LABEL[stream]}: ${r.message}`.slice(0, EXCERPT_CHARS)),
+            evidence: [...new Set(rs.map((r) => `${LABEL[stream]}: ${r.message}`.slice(0, EXCERPT_CHARS)))].slice(0, MAX_EXCERPTS),
           });
         }
 
