@@ -44,6 +44,7 @@ export const CLOUD_FOOTER = [
   'You are a cloud Session started by the Workspace agent in Shephrd, in your own sandbox box on your own branch (already checked out). Work only on this branch; never push to main.',
   'Deliver through GitHub: commit, `git push -u origin HEAD`, and open the PR with `gh pr create`. Nothing on this box is copied back, so unpushed work is lost when the Session closes. The box is deleted 24 hours after it started whatever its state, so push your branch at every milestone and always before you stop to wait for the user.',
   'Report back with the shephrd MCP tool `report_to_workspace` when you start, when you are blocked on a decision, when you open a PR, and when you are done. Every shephrd tool works from a box: each call is queued and answered by Shephrd, and the request/response ones (hierarchy, recall, list_open_cards and the rest) may take a few seconds. If one returns `pending: true`, Shephrd has not answered yet; carry on and do not repeat it. `request_secret` writes the value into `~/.config/shephrd/env` in this box. To hand a slice of the work to a Worker, use `spawn_worker`: Shephrd starts it in its own sibling box on its own branch, under you in the hierarchy.',
+  'If `npm run lint` shows a missing tsc or 0-byte package files, check `df /tmp` first: this box sets TMPDIR=/data/tmp, so rerun `npm ci` in a shell that has it.',
   'When the work is delivered, end with a short summary of what changed and where (branch, PR).',
 ].join('\n');
 
@@ -56,6 +57,7 @@ export const cloudWorkerFooter = (parent: string, base: string) =>
     `You are a Worker in Shephrd, spawned by the Project agent "${parent}" into your own cloud box on your own branch (already checked out, cut from \`${base}\`). Work only on this branch; never push to main.`,
     `Deliver through GitHub: commit, \`git push -u origin HEAD\`, and open the PR with \`gh pr create --base ${base}\`. Nothing on this box is copied back, so unpushed work is lost when the box goes.`,
     'Report progress with the shephrd MCP tool `report_to_workspace` (it is posted on your Project) when you start, when you are blocked, and when your PR is open. Your Project agent can read your pane. Each call is queued and answered by Shephrd; if one returns `pending: true`, carry on and do not repeat it. You cannot spawn Workers yourself.',
+    'If `npm run lint` shows a missing tsc or 0-byte package files, check `df /tmp` first: this box sets TMPDIR=/data/tmp, so rerun `npm ci` in a shell that has it.',
     'When the work is delivered, end with a short summary of what changed and where (branch, PR).',
   ].join('\n');
 
