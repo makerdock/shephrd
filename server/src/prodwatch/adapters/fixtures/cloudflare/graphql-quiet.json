@@ -1,0 +1,90 @@
+{
+  "data": {
+    "viewer": {
+      "accounts": [
+        {
+          "workers": []
+        }
+      ],
+      "zones": [
+        {
+          "total": [
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T09:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T08:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T07:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T06:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T05:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T04:00:00.000Z"
+              }
+            },
+            {
+              "count": 800,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T10:00:00.000Z"
+              }
+            }
+          ],
+          "errors": [
+            {
+              "count": 2,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T09:00:00.000Z",
+                "edgeResponseStatus": 502
+              }
+            },
+            {
+              "count": 2,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T08:00:00.000Z",
+                "edgeResponseStatus": 502
+              }
+            },
+            {
+              "count": 1,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T07:00:00.000Z",
+                "edgeResponseStatus": 502
+              }
+            },
+            {
+              "count": 4,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T10:00:00.000Z",
+                "edgeResponseStatus": 502
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "errors": null
+}

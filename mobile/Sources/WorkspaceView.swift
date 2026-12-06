@@ -47,6 +47,8 @@ struct WorkspaceView: View {
                     if let scheduled = ws.scheduled, !scheduled.reminders.isEmpty || !scheduled.routines.isEmpty {
                         ScheduledSection(workspace: ws)
                     }
+                    // Prod watch sources (ProdWatchSection.swift): status only, from SSE; connecting is the Mac's.
+                    ProdWatchSection(workspaceId: workspaceId)
                     // Skills (SkillsView.swift): this Workspace's project and user skills, read-only.
                     NavigationLink { SkillsView(workspaceId: workspaceId) } label: {
                         HStack {

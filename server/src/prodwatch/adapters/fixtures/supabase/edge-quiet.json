@@ -1,0 +1,32 @@
+{
+  "result": [
+    {
+      "timestamp": 1796463000000000,
+      "event_message": "GET | 500 | 203.0.113.9 | /rest/v1/orders?select=*",
+      "method": "GET",
+      "path": "/rest/v1/orders?select=*",
+      "status_code": 500
+    },
+    {
+      "timestamp": 1796465100000000,
+      "event_message": "GET | 500 | 203.0.113.9 | /rest/v1/orders?select=*",
+      "method": "GET",
+      "path": "/rest/v1/orders?select=*",
+      "status_code": 500
+    },
+    {
+      "timestamp": 1796465160000000,
+      "event_message": "GET | 502 | 203.0.113.9 | /rest/v1/orders?select=*",
+      "method": "GET",
+      "path": "/rest/v1/orders?select=*",
+      "status_code": 502
+    },
+    {
+      "timestamp": 1796465220000000,
+      "event_message": "GET | 500 | 203.0.113.9 | /rest/v1/orders?select=*",
+      "method": "GET",
+      "path": "/rest/v1/orders?select=*",
+      "status_code": 500
+    }
+  ]
+}

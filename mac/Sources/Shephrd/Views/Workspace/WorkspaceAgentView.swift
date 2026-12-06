@@ -136,6 +136,7 @@ struct WorkspaceRightColumn: View {
                         // Projects, Sessions and closed ones as one nested todo list, Archived below (TodoListView.swift).
                         // #177: no longer here; the tab strip and ⌘K reach the Sessions.
                         ScheduledList(workspace: workspace)
+                        WorkspaceProdWatchSection(workspace: workspace)
                     }
                     .padding(.horizontal, 12)
                     .padding(.top, 2)

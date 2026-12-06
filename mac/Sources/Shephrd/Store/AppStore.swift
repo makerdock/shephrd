@@ -200,6 +200,8 @@ final class AppStore {
     /// The Supervisor's turn counters and settings (`GET /supervisor`, the SSE `supervisor` event; `SupervisorStore.swift`).
     var supervisorState: SupervisorState?
     var supervisorSettings: SupervisorSettings = .defaults
+    /// Prod watch's sources, open anomalies and budget (the SSE `prodwatch` event; `GET /prodwatch` comes with the Settings pane).
+    var prodWatchState: ProdWatchState?
     /// A `GET /slack-summary` or a Refresh is in flight.
     var loadingSlackSummary = false
     /// The main area shows the Overview page (the sidebar's first entry) instead of the selected Workspace.
@@ -587,6 +589,8 @@ final class AppStore {
         case .supervisor(let agent, let state):
             // Its chat arrives as ordinary `messages` events for pane `agent:supervisor`.
             applySupervisor(agent: agent, state: state)
+        case .prodwatch(let state):
+            if prodWatchState != state { prodWatchState = state }
         case .skills(let o):
             skillsOverview = o
         case .unknown:

@@ -1,0 +1,81 @@
+{
+  "data": {
+    "viewer": {
+      "accounts": [
+        {
+          "workers": [
+            {
+              "sum": {
+                "requests": 3,
+                "errors": 3
+              },
+              "dimensions": {
+                "scriptName": "api-worker",
+                "status": "scriptThrewException",
+                "datetimeHour": "2026-12-05T09:00:00.000Z"
+              }
+            }
+          ]
+        }
+      ],
+      "zones": [
+        {
+          "total": [
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T09:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T08:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T07:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T06:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T05:00:00.000Z"
+              }
+            },
+            {
+              "count": 1000,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T04:00:00.000Z"
+              }
+            },
+            {
+              "count": 500,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T10:00:00.000Z"
+              }
+            }
+          ],
+          "errors": [
+            {
+              "count": 2,
+              "dimensions": {
+                "datetimeHour": "2026-12-05T09:00:00.000Z",
+                "edgeResponseStatus": 502
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "errors": null
+}

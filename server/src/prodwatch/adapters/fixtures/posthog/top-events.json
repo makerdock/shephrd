@@ -1,0 +1,36 @@
+{
+  "columns": [
+    "event",
+    "c"
+  ],
+  "results": [
+    [
+      "$pageview",
+      91234
+    ],
+    [
+      "signup",
+      5120
+    ],
+    [
+      "$autocapture",
+      4000
+    ],
+    [
+      "checkout",
+      1500
+    ],
+    [
+      "bad`name'; DROP",
+      900
+    ],
+    [
+      "$exception",
+      300
+    ],
+    [
+      "invite_sent",
+      200
+    ]
+  ]
+}

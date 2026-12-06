@@ -19,6 +19,8 @@ import { PlanError, getPlan, readPlan, savePlan } from '../store/plans.ts';
 import { PlaybookError } from '../playbook/store.ts';
 import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
 import { systemTurn } from '../transcripts/notice.ts';
+import { QueryError, prodwatchQuery } from '../prodwatch/query.ts';
+import { requestForSession } from '../workspace-agent/ledger.ts';
 
 /**
  * The supervisor tools, called by the `shephrd` MCP server (plugins/claude-code/mcp/server.ts, also loaded by OpenCode)
@@ -147,6 +149,21 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       res.json(out.queued ? out : out.result);
     } catch (err) {
       if (err instanceof CloudError) return void res.status(err.status).json({ error: err.message });
+      fail(res, err);
+    }
+  });
+
+  /**
+   * `prodwatch_query`: a research Session reads its anomaly's source through the server (prodwatch/query.ts): scoped to
+   * its Workspace, its anomaly and its source, read-only, rate-limited, redacted. No provider key ever reaches the caller.
+   */
+  r.post('/prodwatch/query', async (req, res) => {
+    try {
+      const c = caller(fleet, req);
+      const request = requestForSession(c.orchestrator.session?.requestId ?? null, c.orchestrator.leadPaneId);
+      res.json(await prodwatchQuery.run(req.body ?? {}, { workspaceId: c.workspace.id, requestText: request?.text ?? null }));
+    } catch (err) {
+      if (err instanceof QueryError) return void res.status(err.status).json({ error: err.message });
       fail(res, err);
     }
   });

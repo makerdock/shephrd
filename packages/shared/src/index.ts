@@ -33,6 +33,8 @@ export type * from './migration.ts';
 export type * from './phone-settings.ts';
 export type * from './supervisor.ts';
 export { SUPERVISOR_ID, SUPERVISOR_PANE_ID, SUPERVISOR_DEFAULT_SETTINGS } from './supervisor.ts';
+export type * from './prodwatch.ts';
+export { PRODWATCH_DEFAULT_SETTINGS } from './prodwatch.ts';
 export type * from './machines.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';

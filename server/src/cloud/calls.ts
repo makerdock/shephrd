@@ -339,6 +339,15 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   start_idea_from_description: post(`${MCP}/ideas`, { body: (a) => ({ description: a.description, ...(a.name ? { name: a.name } : {}) }) }),
   graduate_idea: { method: 'POST', route: (a) => `${MCP}/ideas/${encodeURIComponent(str(a, 'id', IDEA_RE, 'idea id'))}/graduate`, body: () => ({}) },
 
+  // Prod watch (prodwatch/query.ts): a research Session's read-only, server-proxied look at its anomaly's source.
+  prodwatch_query: post(`${MCP}/prodwatch/query`, {
+    body: (a) => {
+      const out: Record<string, unknown> = pick(a, { anomalyId: 64, query: 200 });
+      for (const k of ['sinceMinutes', 'limit']) if (a[k] !== undefined && a[k] !== null) out[k] = int(a, k, 1, 1440);
+      return out;
+    },
+  }),
+
   // Handlers. request_secret (#188): open → poll → close as the mirror pane; the value goes into the box only.
   request_secret: requestSecretCall(),
 

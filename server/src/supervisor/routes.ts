@@ -11,6 +11,7 @@ import { MAX_UPLOAD_BYTES, UPLOADS_PER_MINUTE, UploadError, attachmentPaths, dec
 import { listActions } from '../audit.ts';
 import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { SupervisorAgent } from './agent.ts';
+import { runDigest } from './prodwatch-digest.ts';
 import type { SupervisorToolContext } from './tools.ts';
 import { parseSupervisorSettings, readSupervisorSettings, writeSupervisorSettings } from './store.ts';
 
@@ -24,7 +25,7 @@ import { parseSupervisorSettings, readSupervisorSettings, writeSupervisorSetting
 /** The upload folder name (`uploads/supervisor/`): the Supervisor is not a Workspace id, so it cannot collide with one. */
 const UPLOAD_KEY = 'supervisor';
 
-export function supervisorRouter(fleet: Pick<Fleet, 'state' | 'emit'>, opts: { agent?: SupervisorAgent; pollMs?: number; agents?: SupervisorToolContext['agents'] } = {}) {
+export function supervisorRouter(fleet: Pick<Fleet, 'state' | 'emit'>, opts: { agent?: SupervisorAgent; pollMs?: number; digestMs?: number; agents?: SupervisorToolContext['agents'] } = {}) {
   const r = express.Router();
   const emit = (ev: ServerEvent) => fleet.emit('event', ev);
   const agent = opts.agent ?? new SupervisorAgent(fleet, emit, opts.agents);
@@ -71,6 +72,17 @@ export function supervisorRouter(fleet: Pick<Fleet, 'state' | 'emit'>, opts: { a
     if (changed.size) emit({ type: 'messages', paneIds: [SUPERVISOR_PANE_ID], sessionId: t.sessionId, messages: messages.filter((m) => changed.has(m.id)) });
   }, opts.pollMs ?? 1500);
   poll.unref();
+
+  // Prod watch's digest: checked hourly (the first check an hour after start, so the fleet has loaded), at most one digest turn a
+  // day (prodwatch-digest.ts).
+  const digestTimer = setInterval(() => {
+    try {
+      runDigest(fleet, agent);
+    } catch (err) {
+      console.error('[supervisor] prodwatch digest:', (err as Error).message);
+    }
+  }, opts.digestMs ?? 60 * 60_000);
+  digestTimer.unref();
 
   r.get('/supervisor', async (req, res) => {
     res.json(await response(pageQuery(req.query)));

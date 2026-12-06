@@ -291,6 +291,7 @@ cat "$HOME/.shephrd/context.json" 2>/dev/null | sed 's/^/context=/'
     list_reminders: { args: {}, expect: WS_ONLY },
     cancel_reminder: { args: { id: 'rm-e2e-none' }, expect: WS_ONLY },
     snooze_reminder: { args: { id: 'rm-e2e-none', for: '1h' }, expect: WS_ONLY },
+    prodwatch_query: { args: { anomalyId: 'an-e2e-none' }, expect: { error: /No anomaly an-e2e-none/, why: 'no such anomaly: a 404, same as local' } },
     recall: { args: { query: 'parity', limit: 3 }, expect: 'ok' },
     ask_alignment_question: { args: { alignmentId: await alignment(), text: 'Which tool first?', options: ['hierarchy', 'recall'] }, expect: 'ok' },
     finish_alignment: { args: { alignmentId: await alignment(), outcome: 'saved' }, expect: 'ok' },

@@ -42,6 +42,8 @@ final class MobileStore {
     /// The Supervisor's counters and settings (`GET /api/supervisor`, then SSE `supervisor`); its agent status is
     /// `agents[Supervisor.id]` and its chat `chats[Supervisor.id]` (`ChatTarget.supervisor`). Nil until first read.
     private(set) var supervisorState: SupervisorState?
+    /// Prod watch's sources, open anomalies and budget (the SSE `prodwatch` event); read-only for now.
+    private(set) var prodWatchState: ProdWatchState?
     private(set) var supervisorSettings: SupervisorSettings?
     /// Messages sent from this phone that haven't come back in the transcript yet, by `ChatTarget.key` (PendingSend.swift).
     private(set) var sending: [String: [PendingSend]] = [:]
@@ -169,6 +171,9 @@ final class MobileStore {
     var workspaces: [Workspace] { state?.workspaces ?? [] }
 
     #if DEBUG
+    /// `-prodWatchFixture` (ProdWatchSection.swift): Prod watch's sources and anomalies without a server.
+    func seedProdWatch(_ state: ProdWatchState) { prodWatchState = state }
+
     /// `-homeFixture` (HomeFixtures.swift): fixed projects and chats, no server, for recordings of the home pager.
     func seedFixture(_ state: FleetState, chats: [String: [ChatMessage]]) {
         self.state = state
@@ -591,6 +596,8 @@ final class MobileStore {
             if list != ideas { ideas = list }
         case .load(let l):
             if l != systemLoad { systemLoad = l }
+        case .prodwatch(let state):
+            if prodWatchState != state { prodWatchState = state }
         case .capabilities(let agent):
             // Only agents a chat has opened: the rest are read when their chip appears.
             if capabilities[agent.paneId] != nil, capabilities[agent.paneId] != agent { capabilities[agent.paneId] = agent }

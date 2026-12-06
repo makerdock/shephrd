@@ -34,8 +34,8 @@ describe('secret requests across a restart', () => {
     const after = new SecretRequests(Date.now, file); // "restart"
     const cards = after.forWorkspace('w1').map(secretCard);
     assert.equal(cards.length, 1);
-    assert.equal(cards[0].id, `vault:${req.id}`);
-    assert.equal(cards[0].secret?.name, 'STRIPE_KEY');
+    assert.equal(cards[0]!.id, `vault:${req.id}`);
+    assert.equal(cards[0]!.secret?.name, 'STRIPE_KEY');
 
     const waiting = after.wait(req.id, 5000); // the bridge's retried poll
     await after.answer(req.id, { value: VALUE });
