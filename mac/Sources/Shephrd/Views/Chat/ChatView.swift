@@ -256,8 +256,6 @@ private struct ChatTranscriptRows: View, Equatable {
     var horizontalPadding: CGFloat
     var scrollGutter: CGFloat
     var style: ChatStyle = .regular
-    /// The row the scroll position is kept on (`scrollPosition(id:)`), so a page prepended above doesn't move it.
-    @State private var scrollAnchor: String?
     /// Where the end of the transcript is, for the ↓ button (`ScrollBottomState`, shared with the phone).
     @State private var bottom = ScrollBottomState()
     /// How many messages there were when you scrolled up, for the ↓ button's count of new ones.
@@ -287,19 +285,16 @@ private struct ChatTranscriptRows: View, Equatable {
     private var agent: Agent? { orchestrator?.agents.first { $0.paneId == paneId } }
     private var agentWorkspaceId: String? { AppStore.workspaceId(ofAgentPane: paneId) }
 
-    /// The ↓ button and your own sends: first to the newest row through the scroll position (it reaches rows the
-    /// lazy stack hasn't built), then onto the bottom marker after the new rows have been measured. The marker is
-    /// data in the lazy stack now, so the imperative second jump can realize it even after it was thrown away.
-    private func jumpToBottom(_ proxy: ScrollViewProxy, last: String?) {
+    /// The ↓ button and your own sends: onto the bottom marker now, and again after the new rows have been measured. The
+    /// marker is data in the lazy stack, so the imperative jump can realize it even after it was thrown away. One
+    /// `scrollTo` per jump: no `scrollPosition(id:)` binding is held, because SwiftUI re-resolves a held id against the
+    /// whole `ForEach` (builds every row's ID, string-compares) on every layout pass: the ~1 s main-thread hangs.
+    private func jumpToBottom(_ proxy: ScrollViewProxy) {
         bottom.follow()
         Task { @MainActor in
-            if let last {
-                scrollAnchor = nil
-                await Task.yield()
-                scrollAnchor = last
-            }
+            await Task.yield()
+            proxy.scrollTo("chat-bottom", anchor: .bottom)
             try? await Task.sleep(for: .milliseconds(250))
-            scrollAnchor = nil
             proxy.scrollTo("chat-bottom", anchor: .bottom)
         }
     }
@@ -350,14 +345,13 @@ private struct ChatTranscriptRows: View, Equatable {
                     } else if blocked {
                         PromptCard(paneId: paneId, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
                     }
-                    // Data in a `ForEach`, even though it is one fixed row: `scrollPosition` can realize the
+                    // Data in a `ForEach`, even though it is one fixed row: `scrollTo` can realize the
                     // marker while it is still unbuilt by the lazy stack. A stray view after the message rows cannot be.
                     ForEach(["chat-bottom"], id: \.self) { id in
                         Color.clear.frame(height: 1).id(id)
                             .marksScrollBottom($bottom)
                     }
                 }
-                .scrollTargetLayout()
                 .padding(.top, style.verticalPadding)
                 .frame(maxWidth: maxWidth, alignment: .leading)
                 .padding(.horizontal, horizontalPadding)
@@ -368,7 +362,6 @@ private struct ChatTranscriptRows: View, Equatable {
             .scrollIndicators(.automatic)
             // Opens at the newest message; an older page loading above keeps the rows you're reading in place.
             .opensAtBottom()
-            .scrollPosition(id: $scrollAnchor)
             .measuresScrollViewport($bottom)
             // While following, a streaming reply growing the content keeps the end in view; scrolled up, nothing
             // moves (ScrollBottom.swift).
@@ -387,18 +380,17 @@ private struct ChatTranscriptRows: View, Equatable {
                 // Your own: not a turn Shephrd wrote (a report, reminder, compaction summary: SystemChips.swift),
                 // which is a `user` line too but must not pull you down.
                 if let last = messages.last, last.role == .user, last.folded == nil {
-                    jumpToBottom(proxy, last: items.last?.id)
+                    jumpToBottom(proxy)
                 } else if bottom.following, bottom.atBottom(slack: 120) {
-                    // Following: no row to hold in place (`scrollPosition(id:)` keeps its row where it is as the
-                    // content grows), so the end stays in view.
-                    jumpToBottom(proxy, last: items.last?.id)
+                    // Following: the end stays in view.
+                    jumpToBottom(proxy)
                 }
             }
             // Scrolled up: a round ↓ at the bottom right of the transcript with the count of new messages.
             .overlay(alignment: .bottomTrailing) {
                 if !bottom.following {
                     JumpToBottomButton(newCount: countWhenLeft.map { n in messages.dropFirst(n).filter { $0.role != .user }.count } ?? 0) {
-                        jumpToBottom(proxy, last: items.last?.id)
+                        jumpToBottom(proxy)
                     }
                     .padding(.trailing, 16 + scrollGutter).padding(.bottom, 14)
                 }
@@ -406,12 +398,16 @@ private struct ChatTranscriptRows: View, Equatable {
             .animation(.snappy, value: bottom.following)
             .onChange(of: bottom.following) { _, now in
                 countWhenLeft = now ? nil : messages.count
-                // A hand scroll up must win over the bottom marker's anchor; the anchor is set again by ↓ or a send.
-                if !now { scrollAnchor = nil }
+            }
+            // A page prepended above (the window widening, an older page from the server) while you read: put the row
+            // that was first back at the top once, instead of holding an id through every layout pass.
+            .onChange(of: items.first?.id) { old, new in
+                guard let old, old != new, !bottom.following else { return }
+                DispatchQueue.main.async { proxy.scrollTo(old, anchor: .top) }
             }
             // A new question at the end: shown when you're following; scrolled up, the ↓ button takes you there.
-            .onChange(of: blocked) { if bottom.following { jumpToBottom(proxy, last: items.last?.id) } }
-            .onChange(of: approval?.id) { if bottom.following { jumpToBottom(proxy, last: items.last?.id) } }
+            .onChange(of: blocked) { if bottom.following { jumpToBottom(proxy) } }
+            .onChange(of: approval?.id) { if bottom.following { jumpToBottom(proxy) } }
             // A chat card's "Show in chat": scroll to its message (ChatCardViews.swift).
             .onChange(of: store.chatFocus[paneId]) { _, focus in
                 guard let focus, let id = revealFocus(focus) else { return }
