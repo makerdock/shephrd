@@ -7,6 +7,7 @@ import type { GhResult, GhRunner } from '../github/gh.ts';
 import { redact, redactPersonal } from '../redact.ts';
 import { db } from '../store/db.ts';
 import { createJournalAdapter } from './adapters/shephrd-journal.ts';
+import { anomalyCard, BUTTONS } from './card.ts';
 import { buildIssue, IssueOpener, leftoverSecret } from './issue.ts';
 import { ProdWatchPipeline } from './pipeline.ts';
 import { getResearch } from './pipeline-store.ts';
@@ -192,4 +193,12 @@ test('security: no fake secret, email or IP survives burst → anomaly → brief
   } finally {
     con.restore();
   }
+});
+
+test('the card offers Start work only once research has triaged the anomaly', () => {
+  const a: Anomaly = { id: 'an-card', workspaceId: WS, sourceId: 's', fingerprint: 'f', kind: 'new-error-group', severity: 'high', firstSeen: T0, lastSeen: T0, count: 2, state: 'triaged', cooldownUntil: T0, requestId: null, prUrl: null, issueUrl: null, cardId: null, summary: 'boom', evidenceRedacted: ['x'] };
+  const labels = (phase: Parameters<typeof anomalyCard>[2]) => (anomalyCard(a, { kind: 'shephrd-journal' }, phase).choices as { label: string }[]).map((c) => c.label);
+  const triage = { cause: 'c', confidence: 'high' as const, size: 'small' as const, evidence: [], suspectFiles: [] };
+  for (const phase of [{ kind: 'researching' }, { kind: 'fix-started' }, { kind: 'fix-ready', prUrl: null }] as const) assert.ok(!labels(phase).includes(BUTTONS.startWork), phase.kind);
+  for (const phase of [{ kind: 'triaged', triage }, { kind: 'issue-opened', issueUrl: null }, { kind: 'fix-failed', reason: 'x' }] as const) assert.ok(labels(phase as never).includes(BUTTONS.startWork), phase.kind);
 });

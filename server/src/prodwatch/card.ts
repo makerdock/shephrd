@@ -76,14 +76,15 @@ export function anomalyCard(a: Anomaly, source: Pick<DataSource, 'kind'> | null,
     data,
   ].join('\n');
   // Once a fix is under way or ready the card is about the PR: no second Start work.
-  const fixing = phase.kind === 'fix-started' || phase.kind === 'fix-ready';
+  // Start work needs research to have triaged it: no button while it is still researching (a click would be a 409).
+  const startable = phase.kind === 'triaged' || phase.kind === 'issue-failed' || phase.kind === 'issue-opened' || phase.kind === 'fix-failed';
   const recommended = phase.kind === 'triaged' || phase.kind === 'issue-failed' || phase.kind === 'issue-opened';
   return {
     question: clip(redactPersonal(`Prod watch: ${a.summary}`), 500),
     headline: statusLine(phase),
     context: clip(redactPersonal(context), 1000),
     choices: [
-      ...(fixing ? [] : [{ label: BUTTONS.startWork, ...(recommended ? { recommended: true } : {}), description: 'Prepare a fix and a PR. You merge it.' }]),
+      ...(!startable ? [] : [{ label: BUTTONS.startWork, ...(recommended ? { recommended: true } : {}), description: 'Prepare a fix and a PR. You merge it.' }]),
       { label: BUTTONS.openIssue, description: 'File a GitHub issue with the findings.' },
       { label: BUTTONS.mute, description: 'Silence this for 7 days.' },
       { label: BUTTONS.dismiss, description: 'Not a problem.' },
