@@ -1,7 +1,7 @@
 import './test-isolate.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PRODWATCH_DEFAULT_SETTINGS, type ServerEvent } from '@shephrd/shared';
+import { PRODWATCH_DEFAULT_SETTINGS, type Anomaly, type ServerEvent } from '@shephrd/shared';
 import { listActions } from '../audit.ts';
 import type { GhResult, GhRunner } from '../github/gh.ts';
 import { redact, redactPersonal } from '../redact.ts';
@@ -88,8 +88,8 @@ test('the issue final scan refuses a body that still holds an email or an IP add
   assert.equal(leftoverSecret('A clean body, web@1.4.2, line 12:30:00.'), null);
   for (const bad of [`contact ${SECRETS.email}`, `from ${SECRETS.ipv4}`, `from ${SECRETS.ipv6}`, `token ${SECRETS.github}`]) assert.ok(leftoverSecret(bad), bad);
   // buildIssue itself already strips them, so a real body passes the scan.
-  const a = { id: 'an-x', workspaceId: WS, sourceId: 's', fingerprint: 'f', kind: 'new-error-group', severity: 'high', firstSeen: T0, lastSeen: T0, count: 2, state: 'triaged', cooldownUntil: T0, requestId: null, prUrl: null, issueUrl: null, cardId: null, summary: `New error for ${SECRETS.email}`, evidenceRedacted: [line(1)] } as const;
-  const { body } = buildIssue({ ...a }, { cause: `from ${SECRETS.ipv4} ${SECRETS.email}`, confidence: 'high', size: 'deep', evidence: [line(2)], suspectFiles: [], proposedFix: undefined } as never, { kind: 'shephrd-journal' });
+  const a: Anomaly = { id: 'an-x', workspaceId: WS, sourceId: 's', fingerprint: 'f', kind: 'new-error-group', severity: 'high', firstSeen: T0, lastSeen: T0, count: 2, state: 'triaged', cooldownUntil: T0, requestId: null, prUrl: null, issueUrl: null, cardId: null, summary: `New error for ${SECRETS.email}`, evidenceRedacted: [line(1)] };
+  const { body } = buildIssue(a, { cause: `from ${SECRETS.ipv4} ${SECRETS.email}`, confidence: 'high', size: 'deep', evidence: [line(2)], suspectFiles: [], proposedFix: undefined } as never, { kind: 'shephrd-journal' });
   assert.equal(leftoverSecret(body), null);
   for (const bad of LITERALS) assert.ok(!body.includes(bad), `${bad} in the issue body`);
 });
