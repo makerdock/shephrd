@@ -170,7 +170,7 @@ enum WorkspaceArtifactsSnapshot {
         ]
         func extras(_ list: [Artifact], host: Bool) -> WorkspaceArtifacts {
             WorkspaceArtifacts(publicHostRunning: host, items: list.enumerated().map { i, a in
-                WorkspaceArtifactItem(artifact: a, commentCount: host ? [4, 0, 1, 0, 12, 0, 150][i % 7] : 0, missing: a.title.hasPrefix("Old"),
+                WorkspaceArtifactItem(artifact: a, commentCount: host ? [4, 0, 1, 0, 12, 0, 150][i % 7] : 0, missing: a.title.hasPrefix("Billing"),
                                       publicUrl: host ? "http://box.tail1.ts.net:4850/a/\(a.id)" : nil)
             })
         }
