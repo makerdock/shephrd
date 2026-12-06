@@ -125,3 +125,26 @@ test('instabox create argv carries names and flags only; env goes on stdin', () 
   assert.ok(!args.includes('--template'), 'a snapshot wins over the template');
   assert.equal(envFile(o.env), 'SHEPHRD_CLOUD=1\nSHEPHRD_SESSION=r_1\n');
 });
+
+test('one skills log line per box: the count synced, or why it was skipped; an error line when setup fails', async () => {
+  const logs: string[] = [];
+  const errs: string[] = [];
+  const log = console.log, error = console.error;
+  console.log = (...a: unknown[]) => void logs.push(a.join(' '));
+  console.error = (...a: unknown[]) => void errs.push(a.join(' '));
+  try {
+    const p = new FakeProvider();
+    p.handlers.push({ match: 'SHEPHRD_PREWORK_OK', reply: () => ({ code: 0, stdout: 'SHEPHRD_PREWORK_OK\n', stderr: '' }) });
+    const mk = (skills: () => never[]) => new CloudBoxes(p, { caps: () => ({ maxBoxes: 4, dailyUsd: 5 }), settings, nomac: async () => null, skills });
+    const a = (await mk(() => []).start(input(1))).box;
+    assert.ok(logs.some((l) => l.includes(`skills sync box=${a.id}: skipped`)), logs.join('\n'));
+    const b = (await new CloudBoxes(p, { caps: () => ({ maxBoxes: 4, dailyUsd: 5 }), settings, nomac: async () => null }).start(input(2))).box;
+    assert.ok(logs.some((l) => new RegExp(`skills sync box=${b.id}: \\d+ skills \\(`).test(l)), logs.join('\n'));
+    p.handlers.unshift({ match: 'SHEPHRD_PREWORK_OK', reply: () => ({ code: 1, stdout: '', stderr: 'boom' }) });
+    await assert.rejects(mk(() => []).start(input(3)));
+    assert.ok(errs.some((l) => /skills sync box=\S+ failed/.test(l)), errs.join('\n'));
+  } finally {
+    console.log = log;
+    console.error = error;
+  }
+});

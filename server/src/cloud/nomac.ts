@@ -83,6 +83,11 @@ export async function syncNomacSecret(provider: Pick<BoxProvider, 'putSecret' | 
   if (synced.fp === fp) {
     if (synced.ok) return name;
     if (now - synced.at < RETRY_MS) return null;
+    // A write failed before: the Secret may have been added in the dashboard since. Look first, so a present Secret ends the retries.
+    if (await provider.hasSecret?.(name, NOMAC_HOSTS).catch(() => false)) {
+      Object.assign(synced, { fp, ok: true, reason: null, at: now });
+      return name;
+    }
   }
   try {
     await provider.putSecret(name, key, NOMAC_HOSTS);

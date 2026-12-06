@@ -122,6 +122,7 @@ describe('Workspace agent tool options from the policy', () => {
     assert.ok(!opts.disallowedTools.includes('mcp__shephrd'));
     assert.deepEqual(opts.allowedTools, [], 'a bare allowedTools entry shadows canUseTool (SDK warning); guardDecision approves instead');
     assert.equal(guardDecision('mcp__shephrd__merge_pr', {})?.decision, 'allow');
+    assert.equal(guardDecision('Edit', {})?.decision, 'deny', 'the guard still gates edits');
     assert.equal(guardDecision('mcp__figma__x', {}), null);
   });
 

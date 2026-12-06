@@ -252,9 +252,10 @@ test('an API key cannot save the NoMac Secret: boxes get none, Swift Workers sta
   // A failure is not retried on every box (once per 10 minutes)...
   assert.equal(await syncNomacSecret(s.p, 'NOMAC_API_KEY', KEY, 2_000), null);
   assert.equal(s.p.calls.filter((c) => c.op === 'putSecret').length, 1);
-  // ...and a Secret the user then adds in the dashboard is found and attached.
+  // ...and a Secret the user then adds in the dashboard is found and attached, with no further write.
   s.p.existingSecrets.set('NOMAC_API_KEY', ['nomac.app']);
   assert.equal(await syncNomacSecret(s.p, 'NOMAC_API_KEY', KEY, 1_000 + 11 * 60_000), 'NOMAC_API_KEY');
+  assert.equal(s.p.calls.filter((c) => c.op === 'putSecret').length, 1, 'the present Secret ended the write retries');
   assert.equal(nomacBoxes().ok, true);
   assert.equal((await nomacInfo('/repo-b', async () => '', true, true))!.inBoxes, true);
   resetNomacSync();
