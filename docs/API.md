@@ -133,8 +133,8 @@ agent `cat`s the file) it is redacted like a typed token.
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/mcp/secret` `{name, why, target?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, pollMs}`. Errors as above. |
-| POST | `/mcp/secret/:id/poll` | Waits up to 20 s: `{pending: true}`, or `{result}` (the tool result above). A request not polled for 60 s is dropped with its card. |
+| POST | `/mcp/secret` `{name, why, target?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, expiresAt, pollMs}`. Errors as above. |
+| POST | `/mcp/secret/:id/poll` | Waits up to 20 s: `{pending: true}`, or `{result}` (the tool result above). A request not polled for 60 s is dropped with its card, except one restored after a server restart: open requests persist (metadata only) in `<dataDir>/secret-requests.json`, keep their card until `expiresAt`, and the MCP tool re-polls with backoff while the server is down. |
 | POST | `/mcp/secret/:id/close` | The tool call was interrupted: the card goes. |
 | POST | `/secrets/:id/answer` `SecretAnswer` | The app's answer: `{value}` or `{cancel: true}`. Returns `SecretAnswerResult {ok, saved?, cancelled?, name, path?}` (never the value) once the file is written. 409 when it is no longer open (answered, timed out, the agent stopped), 400 a bad value, 403 when the file stopped being safe. On the LAN too (below). |
 
@@ -1367,7 +1367,7 @@ Every machine this server knows about, in one list (`server/src/machines/`, type
     `orphan` is true when no live Session tab or cloud Worker pane uses it (the reaper deletes it once it pauses).
   - `nomac`: `{running, creditUsd?, capUsd?, spentTodayUsd?, elsewhere?}` from `nomac status --json` and the credit line
     of `nomac whoami` (nothing else it prints is read). `capUsd` is NoMac's daily cap (`SHEPHRD_NOMAC_DAILY_USD`, or
-    `PUT /machines/nomac/cap`; default $3) and `spentTodayUsd` the credit used since the UTC day's first reading
+    `PUT /machines/nomac/cap`; default $2) and `spentTodayUsd` the credit used since the UTC day's first reading
     (estimated). `elsewhere`: the running Mac was started from another folder, so no `stop` is offered. Absent when the `nomac` CLI isn't installed; `needs-repair` when it isn't signed in.
 - A box's `cost` is `{spentUsd, perHourUsd?, estimated: true}`: a running box's hours since 00:00 UTC (or its creation)
   × `SHEPHRD_CLOUD_BOX_HOURLY_USD` (default $0.05, not a published rate); a paused or stopped box is 0; a box whose

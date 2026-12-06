@@ -32,7 +32,7 @@ Captured: `?screen=<name>` (and `&theme=light`) at 452 × 924, `--still --pad 0`
 2. Counts disagreed (card "3 Sessions need you" vs. the Todo badge 2) → card is now "2 need you · 1 to review", text matches.
 3. Lime not the single accent → "Agent working" is now secondary ink (only waiting-on-you is amber), the pairing
    confirmation is lime. Status colours (amber, blue, violet, mint) stay: the brief asks for them distinct from the accent.
-4. Monogram colours (moneta and capacitr-web share teal) → kept: the same six-hue hash as the bar; a collision is possible
+4. Monogram colours (ledgerly and lumen-web share teal) → kept: the same six-hue hash as the bar; a collision is possible
    with six hues and is acceptable for a seam that real logos replace.
 5. Title repeats the selected tile → kept (iOS-correct; the tile scrolls out of view on longer lists).
 6. Light theme has no lime → by design: lime on ivory fails contrast, so `accent` is evergreen in light and lime becomes

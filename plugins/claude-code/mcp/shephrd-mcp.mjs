@@ -82,7 +82,7 @@ async function api(method, path, body) {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new Error(`Shephrd isn't running on 127.0.0.1:${PORT}. Start it with \`npm run dev\` in the shephrd repo, or open the Shephrd app.`);
+    throw Object.assign(new Error(`Shephrd isn't running on 127.0.0.1:${PORT}. Start it with \`npm run dev\` in the shephrd repo, or open the Shephrd app.`), { unreachable: true });
   }
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error ?? `Shephrd answered HTTP ${res.status}`);
@@ -96,9 +96,22 @@ async function api(method, path, body) {
  */
 async function requestSecret(a) {
   const opened = await api('POST', '/secret', { name: a.name, why: a.why, target: a.target });
+  // The server keeps open requests across a restart (secrets/requests.ts), so a restart or deploy mid-wait is not the end:
+  // poll again with backoff until the request resolves or its deadline (plus a grace) passes.
+  const deadline = (typeof opened.expiresAt === 'number' ? opened.expiresAt : Date.now() + 15 * 60_000) + 60_000;
+  let delay = 500;
   try {
     for (;;) {
-      const out = await api('POST', `/secret/${encodeURIComponent(opened.id)}/poll`);
+      let out;
+      try {
+        out = await api('POST', `/secret/${encodeURIComponent(opened.id)}/poll`);
+      } catch (err) {
+        if (!err.unreachable || Date.now() > deadline) throw err;
+        await new Promise((r) => setTimeout(r, delay));
+        delay = Math.min(delay * 2, 10_000);
+        continue;
+      }
+      delay = 500;
       if (out.result) return out.result;
       if (!out.pending) return { cancelled: true, reason: 'the request is gone' };
     }

@@ -169,21 +169,21 @@
         ]
       }
     ],
-    "ws-capacitr": [
+    "ws-lumen": [
       {
-        "id": "blocked:o-capacitr-checkout",
-        "workspaceId": "ws-capacitr",
+        "id": "blocked:o-lumen-checkout",
+        "workspaceId": "ws-lumen",
         "kind": "blocked",
         "title": "Stripe checkout for annual plans: Use the live or test price IDs for the annual plan?",
         "summary": "",
         "at": 1794998200000,
-        "orchestratorId": "o-capacitr-checkout",
+        "orchestratorId": "o-lumen-checkout",
         "paneId": null,
         "requestId": null,
         "pr": {
-          "url": "https://github.com/example/capacitr/pull/88",
+          "url": "https://github.com/example/lumen/pull/88",
           "number": 88,
-          "repo": "example/capacitr",
+          "repo": "example/lumen",
           "title": "Stripe checkout for annual plans",
           "additions": 310,
           "deletions": 44,
@@ -236,8 +236,8 @@
       "source": "model"
     },
     {
-      "id": "ws-capacitr",
-      "workspaceId": "ws-capacitr",
+      "id": "ws-lumen",
+      "workspaceId": "ws-lumen",
       "needsYou": true,
       "agents": 2,
       "done": [],
@@ -256,8 +256,8 @@
       "source": "model"
     },
     {
-      "id": "ws-sidequest",
-      "workspaceId": "ws-sidequest",
+      "id": "ws-sidetrack",
+      "workspaceId": "ws-sidetrack",
       "needsYou": false,
       "agents": 1,
       "done": [
@@ -274,8 +274,8 @@
       "source": "model"
     },
     {
-      "id": "ws-moneta",
-      "workspaceId": "ws-moneta",
+      "id": "ws-ledgerly",
+      "workspaceId": "ws-ledgerly",
       "needsYou": false,
       "agents": 1,
       "done": [
@@ -288,7 +288,7 @@
       ],
       "prs": [
         {
-          "url": "https://github.com/example/moneta/pull/112",
+          "url": "https://github.com/example/ledgerly/pull/112",
           "number": 112,
           "state": "merged",
           "checks": "passing"

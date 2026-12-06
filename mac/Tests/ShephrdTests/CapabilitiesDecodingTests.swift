@@ -40,11 +40,11 @@ final class CapabilitiesDecodingTests: XCTestCase {
     }
 
     func testDecodesWorkspaceCapabilitiesAndRoundTripsThePolicy() throws {
-        let json = #"{"workspaceId":"w1","policy":{"mcp":{"deny":["figma"],"optIn":["moneta"]},"skills":{"deny":["ship"]}},"inventory":"# + inventoryJSON + "}"
+        let json = #"{"workspaceId":"w1","policy":{"mcp":{"deny":["figma"],"optIn":["ledgerly"]},"skills":{"deny":["ship"]}},"inventory":"# + inventoryJSON + "}"
         let wc = try decode(WorkspaceCapabilities.self, json)
         XCTAssertEqual(wc.workspaceId, "w1")
         XCTAssertEqual(wc.policy.mcp.deny, ["figma"])
-        XCTAssertEqual(wc.policy.mcp.optIn, ["moneta"])
+        XCTAssertEqual(wc.policy.mcp.optIn, ["ledgerly"])
         XCTAssertEqual(wc.policy.skills.deny, ["ship"])
         XCTAssertEqual(wc.inventory.mcps.count, 2)
 
@@ -60,7 +60,7 @@ final class CapabilitiesDecodingTests: XCTestCase {
         let json = """
         {"type":"capabilities","agent":{"paneId":"workspace-agent:w1","workspaceId":"w1","harness":"claude",
          "mcps":[{"name":"figma","status":"connected","scope":"user"},{"name":"linear","status":"needs-auth","scope":"user"},
-                 {"name":"moneta","status":"denied","scope":"user","sensitive":true},{"name":"x","status":"brand-new","scope":"elsewhere"}],
+                 {"name":"ledgerly","status":"denied","scope":"user","sensitive":true},{"name":"x","status":"brand-new","scope":"elsewhere"}],
          "skills":[{"name":"fleet-task","scope":"user","enabled":true},{"name":"ship","scope":"plugin","enabled":false}],
          "pluginErrors":["vercel: failed to load"],"observedAt":1764000000000,"source":"live"}}
         """

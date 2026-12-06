@@ -2,10 +2,7 @@
 
 A QA pass on the real Shephrd iPhone app, then fixes. Layout first, polish second.
 
-- `before/`: the app as it shipped (main `fa4afcf`). `01`–`09` are from "Utkarsh's iPhone" (iOS 26), captured through
-  iPhone Mirroring (`screencapture -l <window id>`). Mirroring types with the Mac's keyboard, so the phone's keyboard
-  never shows there. `10-phone-chat-keyboard.png` is the user's own screenshot of the keyboard bug on the phone.
-  `sim-*` are the same build on an iPhone 17 simulator, with the software keyboard on.
+- `before/`: removed. They were real-device screenshots of the app as it shipped (main `fa4afcf`) and showed private project names and chat text.
 - `after/`: this branch on the iPhone 17 simulator (402 × 874 pt), paired to the fixture LAN server
   (`design/stageshow/mobile/fixture-server/`, demo data; never the real server).
 - `mockup-*.png`: the target screens, as Stageshow stills. Their sources are in `mockups/` and reuse the redesign's parts

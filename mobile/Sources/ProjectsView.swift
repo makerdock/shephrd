@@ -973,7 +973,7 @@ struct ProjectIcon: View {
         }
     }
 
-    /// "shephrd" → "SH", "capacitr-app" → "CA", "My Big Project" → "MB".
+    /// "shephrd" → "SH", "lumen-app" → "CA", "My Big Project" → "MB".
     static func initials(_ name: String) -> String {
         let words = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).filter { !$0.isEmpty }
         let letters = words.count >= 2 ? [words[0].first!, words[1].first!] : Array((words.first ?? Substring(name)).prefix(2))

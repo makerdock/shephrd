@@ -100,7 +100,7 @@ Checking the starting assumption:
 - Secrets: none needed. Tests use a temp `SHEPHRD_DATA_DIR`, and nothing calls the API in CI.
 - Code leaves the machine (private repo). This is the user's call.
 
-**Decision for the user: which owner.** `gh api user/orgs --jq '.[].login'` lists: `makerdock`, `ui-devtools`, `covidarmy`, `aptopaytech`, `nitrate-trade`, `PROPAGANDAnow`, `tryemerge`, `Capacitr-Inc`, plus the personal account `Utkarshbhimte`. Nothing was created. Before creating the repo, decide whether `main` should first fast-forward to the integration branch the server runs today (`feat/mobile-app-over-same-wi-fi-poc-8ed6`).
+**Decision for the user: which owner.** `gh api user/orgs --jq '.[].login'` lists: `makerdock`, `ui-devtools`, `covidarmy`, `aptopaytech`, `nitrate-trade`, `PROPAGANDAnow`, `tryemerge`, `Lumen-Inc`, plus the personal account `Utkarshbhimte`. Nothing was created. Before creating the repo, decide whether `main` should first fast-forward to the integration branch the server runs today (`feat/mobile-app-over-same-wi-fi-poc-8ed6`).
 
 ## 4. Server hot paths
 
@@ -170,7 +170,7 @@ M0 stands alone and should ship first. M1 and M2 are independent of each other. 
 
 ## Decisions for the user
 
-1. **Remote owner:** which of `Utkarshbhimte` (personal), `Capacitr-Inc`, `makerdock`, `ui-devtools`, `tryemerge`, `aptopaytech`, `nitrate-trade`, `PROPAGANDAnow`, `covidarmy`? Private repo?
+1. **Remote owner:** which of `Utkarshbhimte` (personal), `Lumen-Inc`, `makerdock`, `ui-devtools`, `tryemerge`, `aptopaytech`, `nitrate-trade`, `PROPAGANDAnow`, `covidarmy`? Private repo?
 2. **Seed `main`:** fast-forward `main` to the branch the server runs today (`feat/mobile-app-over-same-wi-fi-poc-8ed6`) before pushing, or push as-is and land the integration branch as the first PR?
 3. **CI scope:** include the macOS `swift build` job (billed macOS minutes), and `mobile/` `xcodebuild` too?
 4. **Idle reap threshold** for `mac/.build`: 24 h OK?

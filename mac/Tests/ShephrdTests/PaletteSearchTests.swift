@@ -9,7 +9,7 @@ final class PaletteSearchTests: XCTestCase {
     func testMatchesInOrderIgnoringCase() {
         XCTAssertNotNil(PaletteSearch.score("lvs", in: "levanto-sage"))
         XCTAssertNotNil(PaletteSearch.score("LEV", in: "levanto-sage"))
-        XCTAssertNotNil(PaletteSearch.score("Cap App", in: "capacitr-app"))
+        XCTAssertNotNil(PaletteSearch.score("Lum App", in: "lumen-app"))
         XCTAssertNil(PaletteSearch.score("svl", in: "levanto-sage"), "characters must appear in order")
         XCTAssertNil(PaletteSearch.score("levantoz", in: "levanto-sage"))
     }
@@ -25,14 +25,14 @@ final class PaletteSearchTests: XCTestCase {
         let scattered = PaletteSearch.score("lev", in: "billing-service")! // biLling-sErVice
         XCTAssertGreaterThan(prefix, inside)
         XCTAssertGreaterThan(inside, scattered)
-        XCTAssertGreaterThan(PaletteSearch.score("con", in: "capacitr-contracts")!, PaletteSearch.score("con", in: "coinbase-oracle")!)
+        XCTAssertGreaterThan(PaletteSearch.score("con", in: "lumen-contracts")!, PaletteSearch.score("con", in: "coinbase-oracle")!)
     }
 
     // MARK: PaletteSearch.workspaces
 
     private let candidates = [
-        PaletteSearch.Candidate(id: "a", name: "capacitr-app", visitedAt: 300, archived: false),
-        PaletteSearch.Candidate(id: "b", name: "capacitr-contracts", visitedAt: nil, archived: false),
+        PaletteSearch.Candidate(id: "a", name: "lumen-app", visitedAt: 300, archived: false),
+        PaletteSearch.Candidate(id: "b", name: "lumen-contracts", visitedAt: nil, archived: false),
         PaletteSearch.Candidate(id: "c", name: "levanto-sage", visitedAt: 200, archived: true),
         PaletteSearch.Candidate(id: "d", name: "simfleet", visitedAt: 100, archived: false),
         PaletteSearch.Candidate(id: "e", name: "docs-site", visitedAt: nil, archived: true),
@@ -50,8 +50,8 @@ final class PaletteSearchTests: XCTestCase {
 
     func testQueryFiltersAndRanksByMatch() {
         XCTAssertEqual(PaletteSearch.workspaces(candidates, current: "d", query: "lvs"), ["c"])
-        // Both start with "cap"; the shorter name is the closer match, current or not.
-        XCTAssertEqual(PaletteSearch.workspaces(candidates, current: "a", query: "cap"), ["a", "b"])
+        // Both start with "lum"; the shorter name is the closer match, current or not.
+        XCTAssertEqual(PaletteSearch.workspaces(candidates, current: "a", query: "lum"), ["a", "b"])
         // An equal match: the current one goes after.
         let twins = [PaletteSearch.Candidate(id: "x", name: "web-one", visitedAt: 1, archived: false),
                      PaletteSearch.Candidate(id: "y", name: "web-two", visitedAt: nil, archived: false)]
