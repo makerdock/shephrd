@@ -2111,6 +2111,8 @@ struct SecretRequest: Codable, Hashable, Sendable, Identifiable {
     /// The env var name, e.g. `OPENAI_API_KEY`.
     var name: String
     var why: String
+    /// Short markdown: numbered steps to create or find the secret, with links (`howTo` in packages/shared).
+    var howTo: String = ""
     /// The env file it goes into (absolute, gitignored).
     var target: String
     /// The file already sets `name`: Save replaces that line.

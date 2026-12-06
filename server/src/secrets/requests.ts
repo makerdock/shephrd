@@ -135,6 +135,12 @@ function whoOf(c: SecretCaller): string {
  * A request as its Needs-you card (`vault:<id>`, kind `blocked`). Carries no value: there is none to carry. Not
  * `secret:<id>`: render-side redaction reads `secret:<uuid>` as a credential and would blank the id.
  */
+/** Longest `howTo` kept (characters). */
+export const HOW_TO_MAX = 2000;
+
+export const HOW_TO_REQUIRED =
+  'howTo is required: short markdown with numbered steps to create or find the secret, each link written as [text](https://…) (a prefilled link where the service has one, e.g. https://github.com/settings/tokens/new?scopes=repo&description=Shephrd), naming the exact permission or scope, the resource and the expiry to pick. Call request_secret again with howTo.';
+
 export function secretCard(r: SecretRequest): AttentionItem {
   return {
     id: `vault:${r.id}`,
@@ -200,6 +206,7 @@ export class SecretRequests {
         id: r.id,
         name,
         why: typeof r.why === 'string' ? r.why.slice(0, 500) : '',
+        howTo: typeof r.howTo === 'string' ? r.howTo.slice(0, HOW_TO_MAX) : '',
         target: r.target,
         replaces: r.replaces === true,
         who: typeof r.who === 'string' ? r.who : 'An agent',
@@ -232,10 +239,12 @@ export class SecretRequests {
   }
 
   /** A new request, checked: a bad name or target is refused here, before any card shows. */
-  async open(c: SecretCaller, input: { name?: unknown; why?: unknown; target?: unknown; kind?: unknown; accept?: unknown }, roots: string[]): Promise<SecretRequest> {
+  async open(c: SecretCaller, input: { name?: unknown; why?: unknown; howTo?: unknown; target?: unknown; kind?: unknown; accept?: unknown }, roots: string[]): Promise<SecretRequest> {
     const name = checkName(input.name);
     const why = typeof input.why === 'string' && input.why.trim() ? input.why.trim().slice(0, 500) : null;
     if (!why) throw new SecretError(400, 'why is required: one line on what the secret is for');
+    const howTo = typeof input.howTo === 'string' && input.howTo.trim() ? input.howTo.trim().slice(0, HOW_TO_MAX) : null;
+    if (!howTo) throw new SecretError(400, HOW_TO_REQUIRED);
     const cloudBox = c.level !== 'workspace' && c.orchestrator?.session?.cloud?.box ? c.orchestrator.session.cloud.box : null;
     if (cloudBox && input.target != null && input.target !== BOX_ENV_PATH) {
       throw new SecretError(400, `in a cloud Session a secret always goes into ${BOX_ENV_PATH} in the box: leave target out`);
@@ -264,6 +273,7 @@ export class SecretRequests {
       id: randomUUID(),
       name,
       why,
+      howTo,
       target,
       // The box's file isn't readable from here without an exec; the card just doesn't say "replaces".
       replaces: cloudBox ? false : kind === 'file' ? fs.existsSync(target) : hasKey(target, name),

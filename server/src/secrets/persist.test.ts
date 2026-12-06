@@ -51,7 +51,7 @@ describe('secret requests have no time limit', () => {
 
   it('a card is still open, and answerable, hours after it was asked', async () => {
     const { r, c } = make(clock(), null);
-    const req = await r.open(caller, { name: 'APNS_KEY_ID', why: 'push', target: env }, [repo, tmp]);
+    const req = await r.open(caller, { name: 'APNS_KEY_ID', why: 'push', howTo: '1. Go.', target: env }, [repo, tmp]);
     assert.equal(await r.wait(req.id, 5), 'pending');
     assert.deepEqual(r.detach(req.id), 'pending');
     c.t += 15 * MIN + 1;
@@ -65,7 +65,7 @@ describe('secret requests have no time limit', () => {
 
   it('a late save tells the Workspace agent with {saved, name, path} and never the value', async () => {
     const { r, told } = make();
-    const req = await r.open(caller, { name: 'STRIPE_KEY', why: 'billing', target: env }, [repo, tmp]);
+    const req = await r.open(caller, { name: 'STRIPE_KEY', why: 'billing', howTo: '1. Go.', target: env }, [repo, tmp]);
     assert.equal((await waitInline(r, req.id, 10)).pending, true, 'the tool call returns at once with {pending, id}');
     assert.equal(told.length, 0);
     await r.answer(req.id, { value: VALUE });
@@ -81,7 +81,7 @@ describe('secret requests have no time limit', () => {
 
   it('a late cancel tells a Session by a message into its pane', async () => {
     const { r, told } = make();
-    const req = await r.open(sessionCaller, { name: 'OPENAI_API_KEY', why: 'x', target: env }, [repo, tmp]);
+    const req = await r.open(sessionCaller, { name: 'OPENAI_API_KEY', why: 'x', howTo: '1. Go.', target: env }, [repo, tmp]);
     assert.equal((await waitInline(r, req.id, 10)).pending, true);
     await r.answer(req.id, { cancel: true });
     assert.equal(told.length, 1);
@@ -91,7 +91,7 @@ describe('secret requests have no time limit', () => {
 
   it('a quick answer comes back inline and tells nobody', async () => {
     const { r, told } = make();
-    const req = await r.open(caller, { name: 'QUICK_KEY', why: 'x', target: env }, [repo, tmp]);
+    const req = await r.open(caller, { name: 'QUICK_KEY', why: 'x', howTo: '1. Go.', target: env }, [repo, tmp]);
     const inline = waitInline(r, req.id, 5000);
     await r.answer(req.id, { value: VALUE });
     assert.deepEqual(await inline, { saved: true, name: 'QUICK_KEY', path: env });
@@ -100,7 +100,7 @@ describe('secret requests have no time limit', () => {
 
   it('a caller that went away (stale) is detached, not dropped: its card stays and the answer is told', async () => {
     const { r, told, c } = make();
-    const req = await r.open(sessionCaller, { name: 'GONE_KEY', why: 'x', target: env }, [repo, tmp]);
+    const req = await r.open(sessionCaller, { name: 'GONE_KEY', why: 'x', howTo: '1. Go.', target: env }, [repo, tmp]);
     c.t += STALE_MS + 1;
     r.sweep();
     assert.equal(r.forWorkspace('w1').length, 1);
@@ -121,7 +121,7 @@ describe('secret requests have no time limit', () => {
       },
       sleep: async () => {},
     });
-    const req = await r.open(sessionCaller, { name: 'BUSY_KEY', why: 'x', target: env }, [repo, tmp]);
+    const req = await r.open(sessionCaller, { name: 'BUSY_KEY', why: 'x', howTo: '1. Go.', target: env }, [repo, tmp]);
     r.detach(req.id);
     await r.answer(req.id, { cancel: true });
     await new Promise((res) => setImmediate(res));
@@ -131,7 +131,7 @@ describe('secret requests have no time limit', () => {
 
   it('a pending request survives a restart: card restored, answer saves and notifies the requester', async () => {
     const a = make();
-    const req = await a.r.open(sessionCaller, { name: 'RESTART_KEY', why: 'billing', target: env }, [repo, tmp]);
+    const req = await a.r.open(sessionCaller, { name: 'RESTART_KEY', why: 'billing', howTo: '1. Go.', target: env }, [repo, tmp]);
     a.r.detach(req.id);
     assert.ok(!fs.readFileSync(file, 'utf8').includes(VALUE));
 
@@ -154,7 +154,7 @@ describe('secret requests have no time limit', () => {
   it('a cloud box request is persisted too, and answers through the box writer found by id', async () => {
     const cloudCaller = { ...sessionCaller, orchestrator: { id: 'o2', name: 'Box', agents: [], session: { cloud: { box: 'box-1' } } } as never, paneId: 'w1:box.lead' };
     const a = make();
-    const req = await a.r.open(cloudCaller, { name: 'BOX_KEY', why: 'x' }, [repo, tmp]);
+    const req = await a.r.open(cloudCaller, { name: 'BOX_KEY', why: 'x', howTo: '1. Go.' }, [repo, tmp]);
     a.r.detach(req.id);
     const b = make();
     const written: string[] = [];

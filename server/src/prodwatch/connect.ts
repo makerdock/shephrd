@@ -374,7 +374,7 @@ export class Connector {
       const spec = envSpec(id);
       const req = await this.requests.open(
         { workspace: ws, orchestrator: null, paneId: null, level: 'workspace' },
-        { name: spec.writeName, why: `Prod watch reads ${info.title} on this server to notice production problems. The key stays in Shephrd's .env: no agent sees it.` },
+        { name: spec.writeName, why: `Prod watch reads ${info.title} on this server to notice production problems. The key stays in Shephrd's .env: no agent sees it.`, howTo: `1. Open your ${info.title} dashboard and create or copy a read-only key for production.\n2. Paste it below. It is saved to Shephrd's .env on this server.` },
         roots,
       );
       asked.push({ id: req.id, name: req.name });

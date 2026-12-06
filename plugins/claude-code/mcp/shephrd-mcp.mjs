@@ -98,7 +98,7 @@ async function api(method, path, body) {
  * the inline time is up. The result never holds the value: the server never sends it.
  */
 async function requestSecret(a) {
-  const opened = await api('POST', '/secret', { name: a.name, why: a.why, target: a.target, kind: a.kind, accept: a.accept });
+  const opened = await api('POST', '/secret', { name: a.name, why: a.why, howTo: a.howTo, target: a.target, kind: a.kind, accept: a.accept });
   const id = encodeURIComponent(opened.id);
   const deadline = Date.now() + (typeof opened.inlineMs === 'number' ? opened.inlineMs : 60_000);
   let delay = 500;
@@ -464,17 +464,18 @@ const TOOLS = [
   {
     name: 'request_secret',
     description:
-      'Ask the user for an API key or other secret without it passing through you or the chat. Call this instead of asking the user to paste a key in chat. A "Needs you" card on their Mac and iPhone (with a push) shows the key name, why you need it and the file, with a secure paste field. When they save, Shephrd writes `NAME=value` into the env file (created if missing, other lines kept, mode 600) and you get only `{saved: true, name, path}`, or `{cancelled: true}` if they cancel. The call waits up to a minute for a quick answer; after that it returns `{pending: true, id}` and the card stays in Needs you with no time limit: when the user saves or cancels, Shephrd types the outcome into your pane (`{saved, name, path}` or cancelled, never the value). Do not ask again while it is pending; carry on with other work. The target defaults to `.env` at the root of your worktree; it must be an env file (.env, .env.local, name.env) inside your worktree, this Workspace\'s repo or Shephrd\'s data dir, and gitignored. Load the key from that file; never print, echo or log it. For a secret that is a file (an Apple push .p8, a .pem, a service-account .json) pass `kind: "file"` and/or `accept: [".p8"]`: the card takes a dropped or picked file (at most 1 MB, only those extensions) and saves it mode 600 to `<Shephrd data dir>/secrets/NAME<ext>`; you get `{saved: true, name, path}` with that path (add `target` to also put the file text into env var NAME there). Not available in a cloud Session. In a cloud Session the key always goes into `~/.config/shephrd/env` in your box (leave target out): `set -a; . ~/.config/shephrd/env; set +a` before the command that needs it.',
+      'Ask the user for an API key or other secret without it passing through you or the chat. Call this instead of asking the user to paste a key in chat. A "Needs you" card on their Mac and iPhone (with a push) shows the key name, why you need it and the file, with a secure paste field. Always pass `howTo`: short markdown with numbered steps for the user to create or find the secret, each link as [text](https://…) (the card renders it and the links are clickable). Give direct, prefilled links where the service supports them: GitHub\'s classic token page takes `?scopes=repo&description=…` (https://github.com/settings/tokens/new?scopes=repo&description=Shephrd), the fine-grained page is https://github.com/settings/personal-access-tokens/new. Name the exact permission, the scope or resource, and the expiry to pick. A request without `howTo` is refused. When they save, Shephrd writes `NAME=value` into the env file (created if missing, other lines kept, mode 600) and you get only `{saved: true, name, path}`, or `{cancelled: true}` if they cancel. The call waits up to a minute for a quick answer; after that it returns `{pending: true, id}` and the card stays in Needs you with no time limit: when the user saves or cancels, Shephrd types the outcome into your pane (`{saved, name, path}` or cancelled, never the value). Do not ask again while it is pending; carry on with other work. The target defaults to `.env` at the root of your worktree; it must be an env file (.env, .env.local, name.env) inside your worktree, this Workspace\'s repo or Shephrd\'s data dir, and gitignored. Load the key from that file; never print, echo or log it. For a secret that is a file (an Apple push .p8, a .pem, a service-account .json) pass `kind: "file"` and/or `accept: [".p8"]`: the card takes a dropped or picked file (at most 1 MB, only those extensions) and saves it mode 600 to `<Shephrd data dir>/secrets/NAME<ext>`; you get `{saved: true, name, path}` with that path (add `target` to also put the file text into env var NAME there). Not available in a cloud Session. In a cloud Session the key always goes into `~/.config/shephrd/env` in your box (leave target out): `set -a; . ~/.config/shephrd/env; set +a` before the command that needs it.',
     inputSchema: {
       type: 'object',
       properties: {
         name: { type: 'string', pattern: '^[A-Z][A-Z0-9_]*$', description: 'The env var name, upper case: OPENAI_API_KEY.' },
         why: { type: 'string', description: 'One line on what it is for, shown on the card.' },
+        howTo: { type: 'string', description: 'Required. Short markdown shown on the card: numbered steps to create or find the secret, with links as [text](https://…). Use direct, prefilled links where the service supports them; name the exact permission, the scope or resource and the expiry to pick.' },
         target: { type: 'string', description: 'The env file, absolute or relative to your worktree root. Default: .env there. With a file: an env file that also gets its text.' },
         kind: { type: 'string', enum: ['text', 'file'], description: "'file': the user uploads a file instead of pasting a value. Default 'text'." },
         accept: { type: 'array', items: { type: 'string' }, description: "With a file: the extensions the card takes, e.g. ['.p8']. Implies kind 'file'." },
       },
-      required: ['name', 'why'],
+      required: ['name', 'why', 'howTo'],
     },
     call: requestSecret,
   },
