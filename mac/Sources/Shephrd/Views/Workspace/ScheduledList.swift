@@ -7,6 +7,11 @@ import SwiftUI
 struct ScheduledList: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
+    /// Inside the side drawer (`DrawerSection`): the section header above says "Scheduled" and counts, so none here, and
+    /// a long list shows its first `Self.shownCount` rows until "Show all".
+    var embedded = false
+    static let shownCount = 6
+    @State private var showAll = false
     @AppStorage("scheduledCollapsed") private var collapsed = false
     /// `--render-workspace` always draws it open.
     @Environment(\.renderingSnapshot) private var snapshot
@@ -17,6 +22,9 @@ struct ScheduledList: View {
         let items = store.scheduled(workspace)
         let reminders = items.reminders.filter { !hidden.contains($0.id) }
         let routines = items.routines.filter { !hidden.contains($0.id) }
+        if embedded {
+            embeddedBody(reminders: reminders, routines: routines)
+        } else {
         VStack(alignment: .leading, spacing: 0) {
             Button { collapsed.toggle() } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -44,6 +52,37 @@ struct ScheduledList: View {
                 if reminders.isEmpty && routines.isEmpty {
                     Text("Nothing scheduled").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).padding(.vertical, 16)
                 }
+            }
+        }
+        }
+    }
+
+    /// Reminders then routines in one list, capped at `shownCount` until "Show all N".
+    private func embeddedBody(reminders: [Reminder], routines: [Routine]) -> some View {
+        let total = reminders.count + routines.count
+        let capped = !showAll && total > Self.shownCount
+        let shownReminders = capped ? Array(reminders.prefix(Self.shownCount)) : reminders
+        let shownRoutines = capped ? Array(routines.prefix(max(0, Self.shownCount - shownReminders.count))) : routines
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(shownReminders) { r in
+                ScheduledReminderRow(reminder: r, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
+                if r.id != shownReminders.last?.id || !shownRoutines.isEmpty { Rectangle().fill(Theme.lineFaint).frame(height: 1) }
+            }
+            ForEach(shownRoutines) { r in
+                ScheduledRoutineRow(routine: r, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
+                if r.id != shownRoutines.last?.id { Rectangle().fill(Theme.lineFaint).frame(height: 1) }
+            }
+            if total == 0 {
+                Text("Nothing scheduled. Ask the Workspace agent to remind you of something.")
+                    .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
+                    .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
+            } else if total > Self.shownCount {
+                Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                Button { withAnimation(DrawerMotion.content) { showAll.toggle() } } label: {
+                    Text(capped ? "Show all \(total)" : "Show fewer").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.accent)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
     }

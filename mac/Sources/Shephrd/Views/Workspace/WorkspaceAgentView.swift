@@ -4,8 +4,9 @@ import SwiftUI
 /// `agent:<id>`; the first message starts it). Right column: "Needs you" on top, then the collapsible Projects list.
 ///
 /// #177: the right column is now the floating Needs-you bar (`NeedsYouDock`, Views/Shell/NeedsYouDock.swift): Needs
-/// you and Scheduled, no Projects list (Sessions stay reachable from the tab strip and ⌘K; closed and archived ones from
-/// the sidebar's "Closed & archived", `ClosedSessionsSection`). Expanded it is an inset
+/// you and Artifacts, no Projects list (Sessions stay reachable from the tab strip and ⌘K; closed and archived ones from
+/// the sidebar's "Closed & archived", `ClosedSessionsSection`). The column keeps only Needs you and Artifacts; Scheduled,
+/// Prod watch, Standup, Requests and the Playbook are in the side drawer the header chip opens. Expanded it is an inset
 /// panel the chat reflows beside; collapsed (⌥⌘N, `LayoutPrefs.needsYouCollapsed`) a pill with the count at the chat's
 /// top-trailing corner. In voice mode the column is the alignment panel, in the old `ChatDetailSplit`.
 struct WorkspaceAgentView: View {
@@ -18,6 +19,11 @@ struct WorkspaceAgentView: View {
     private var detailPrefs = DetailColumnPrefs("workspace")
     /// Measured height of the composer's whole bottom section; the floating Needs-you panel stops above it.
     @State private var composerClearance: CGFloat = 96
+    /// The side drawer (WorkspaceDrawer.swift): Scheduled, Prod watch, Standup, Requests, Playbook. The header's chip opens it.
+    @State private var drawerOpen = false
+    /// One Prod watch read for the chip (its mode) and the drawer's section.
+    @State private var prodWatch = ProdWatchModel()
+    @AppStorage(DrawerSection.storageKey) private var drawerSections = DrawerSection.defaultOpen
 
     init(workspace: Workspace) { self.workspace = workspace }
 
@@ -42,7 +48,7 @@ struct WorkspaceAgentView: View {
                 NeedsYouDock(collapsed: collapsed, total: geo.size.width, height: geo.size.height, bottomClearance: composerClearance) {
                     VStack(alignment: .leading, spacing: 0) {
                         // No column toggle in the header: the bar's own collapse button and pill replace it.
-                        WorkspaceHeader(workspace: workspace, inVoice: false)
+                        WorkspaceHeader(workspace: workspace, inVoice: false, drawerOpen: $drawerOpen, prodWatch: prodWatch)
                         ChatView(
                             paneId: pane,
                             orchestrator: nil,
@@ -66,6 +72,15 @@ struct WorkspaceAgentView: View {
                     WorkspaceRightColumn(workspace: workspace)
                 }
             }
+        }
+        .modifier(WorkspaceDrawerHost(open: $drawerOpen, workspace: workspace, prodWatch: prodWatch))
+        .task(id: workspace.id) { await prodWatch.load(store) }
+        // The sidebar's "Standup" (and ⌘K) open that section of the drawer.
+        .onChange(of: store.standupFor, initial: true) {
+            guard store.standupFor == workspace.id, !inVoice else { return }
+            drawerSections = DrawerSection.raw(DrawerSection.parse(drawerSections).union([DrawerSection.standup.rawValue]))
+            drawerOpen = true
+            store.standupFor = nil
         }
         // "K need you" in the header scrolls to Needs you: open the column first when it is hidden.
         // (#177: the column is the floating bar, so that's expanding it from its pill.)
@@ -114,7 +129,7 @@ struct AgentStatusLabel: View {
 /// Needs you on top, then the Projects list (collapsible), Scheduled, and Closed. The header's "K need you" scrolls
 /// back here.
 ///
-/// #177: the floating Needs-you bar's content: its title row (count, collapse button), Needs you, then Scheduled. The
+/// #177: the floating Needs-you bar's content: its title row (count, collapse button), Needs you, then Artifacts. The
 /// Projects `TodoList` is gone from here (TodoListView.swift stays: `WorkspaceSnapshot` still draws it).
 struct WorkspaceRightColumn: View {
     @Environment(AppStore.self) private var store
@@ -132,11 +147,11 @@ struct WorkspaceRightColumn: View {
                     VStack(alignment: .leading, spacing: 22) {
                         // The load guard's cards (#181) concern every Workspace on this Mac: shown above this one's.
                         SystemNeedsYouGroup()
-                        NeedsYouView(workspace: workspace).id("needs-you")
+                        // The bar header above carries the title and count: the card shows only "1 of N".
+                        NeedsYouView(workspace: workspace, titled: false).id("needs-you")
                         // Projects, Sessions and closed ones as one nested todo list, Archived below (TodoListView.swift).
                         // #177: no longer here; the tab strip and ⌘K reach the Sessions.
-                        ScheduledList(workspace: workspace)
-                        WorkspaceProdWatchSection(workspace: workspace)
+                        // Scheduled, Prod watch, Standup, Requests and the Playbook: the side drawer (WorkspaceDrawer.swift).
                         WorkspaceArtifactsSection(workspace: workspace)
                     }
                     .padding(.horizontal, 12)

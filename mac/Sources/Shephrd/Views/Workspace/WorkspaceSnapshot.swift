@@ -124,6 +124,9 @@ enum WorkspaceSnapshot {
 struct WorkspaceTabSnapshot: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
+    /// `--render-workspace-drawer`: the drawer open over the page (all sections open), and the chip's Prod watch read.
+    var drawerOpen = false
+    var prodWatch: ProdWatchModel? = nil
 
     var body: some View {
         let pane = AppStore.agentPane(workspace.id)
@@ -131,7 +134,7 @@ struct WorkspaceTabSnapshot: View {
         let agent = store.agentState(workspace.id)
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                WorkspaceHeader(workspace: workspace, inVoice: false)
+                WorkspaceHeader(workspace: workspace, inVoice: false, drawerOpen: .constant(drawerOpen), prodWatch: prodWatch)
                 // An overlay doesn't size its container, so a long chat is clipped at the top like a view scrolled
                 // to the bottom, and the header stays put.
                 Color.clear
@@ -153,17 +156,42 @@ struct WorkspaceTabSnapshot: View {
             Rectangle().fill(Theme.line).frame(width: 1)
             Color.clear
                 .overlay(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 22) {
-                        NeedsYouView(workspace: workspace)
-                        TodoList(workspace: workspace, collapsed: .constant(false))
-                        ScheduledList(workspace: workspace)
-                    }
-                    .padding(.horizontal, 16).padding(.top, 24)
+                    WorkspaceColumnSnapshot(workspace: workspace)
+                        .padding(.horizontal, 12).padding(.top, 8)
                 }
                 .frame(width: Theme.rightPanelWidth)
                 .clipped()
         }
         .background(Theme.surface)
+        .overlay(alignment: .trailing) {
+            if drawerOpen, let prodWatch {
+                ZStack(alignment: .trailing) {
+                    Color.black.opacity(0.32)
+                    WorkspaceDrawer(workspace: workspace, prodWatch: prodWatch, close: {}, openOverride: [DrawerSection.scheduled.rawValue, DrawerSection.prodwatch.rawValue])
+                        .frame(width: WorkspaceDrawer.width).frame(maxHeight: .infinity, alignment: .top)
+                        .floatingPanel(overPage: true)
+                        .padding(.vertical, Theme.panelInset).padding(.trailing, Theme.panelInset)
+                }
+            }
+        }
+    }
+}
+
+/// The right column as it is now, without its ScrollView: the bar's title row (the one "Needs you" and count), the
+/// card (just "1 of N"), then Artifacts.
+struct WorkspaceColumnSnapshot: View {
+    @Environment(AppStore.self) private var store
+    var workspace: Workspace
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            NeedsYouBarHeader(count: store.attentionItems(workspace.id).count + store.systemCards.count)
+                .padding(.horizontal, 2).padding(.top, 8).padding(.bottom, 12)
+            VStack(alignment: .leading, spacing: 22) {
+                NeedsYouView(workspace: workspace, titled: false)
+                WorkspaceArtifactsSection(workspace: workspace)
+            }
+        }
     }
 }
 

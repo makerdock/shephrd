@@ -11,8 +11,11 @@ struct NeedsYouView: View {
     @Environment(AppStore.self) private var store
     /// A Workspace's id, `IdeaCards.scope` for the idea cards (#90: Overview's Ideas group), or `Supervisor.id`.
     var workspaceId: String
+    /// False where a header above already says "Needs you" and counts (the Workspace's right column): the card then
+    /// shows only "1 of N" and its actions, not the title a second time.
+    var titled = true
 
-    init(workspace: Workspace) { workspaceId = workspace.id }
+    init(workspace: Workspace, titled: Bool = true) { workspaceId = workspace.id; self.titled = titled }
 
     /// The paged card for a feed that isn't a Workspace's: `IdeaCards.scope`, `SystemCards.scope`, `Supervisor.id`.
     init(scope: String) { workspaceId = scope }
@@ -42,7 +45,7 @@ struct NeedsYouView: View {
             .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.ink1))
         } else {
             let index = min(store.currentAttentionIndex(workspaceId), items.count - 1)
-            NeedsYouCard(item: items[index], index: index, count: items.count)
+            NeedsYouCard(item: items[index], index: index, count: items.count, titled: titled)
                 .id(items[index].id)
         }
     }
@@ -54,6 +57,8 @@ struct NeedsYouCard: View {
     var item: AttentionItem
     var index: Int
     var count: Int
+    /// "Needs you" before the position; off when the section above already carries that title.
+    var titled = true
     /// The inline merge confirm is showing (`MergeControl`): the footer drops Dismiss to make room.
     /// `--render-merge-confirm` starts it true.
     @State var mergeArmed = false
@@ -211,8 +216,12 @@ struct NeedsYouCard: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Needs you").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-            Text("\(index + 1)/\(count)").font(Theme.font(12)).foregroundStyle(Theme.textFaint).monospacedDigit()
+            if titled {
+                Text("Needs you").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("\(index + 1)/\(count)").font(Theme.font(12)).foregroundStyle(Theme.textFaint).monospacedDigit()
+            } else {
+                Text("\(index + 1) of \(count)").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.text).monospacedDigit()
+            }
             Spacer(minLength: 4)
             if paging {
                 iconButton("chevron.up", "Previous") { store.pageAttention(item.workspaceId, by: -1) }.disabled(count < 2)
