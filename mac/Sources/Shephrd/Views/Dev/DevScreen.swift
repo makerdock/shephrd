@@ -138,7 +138,7 @@ private struct DevBar<Extra: View>: View {
 }
 
 /// One log line: time, level, text (selectable, four lines until you click it).
-private struct LogRow: View {
+private struct DevLogRow: View {
     let at: String
     let level: DevLogLevel
     let text: String
@@ -171,7 +171,7 @@ private struct LogRow: View {
 }
 
 /// A scrolling list that follows the newest line until you scroll away from the bottom (the Follow switch).
-private struct Follow<Row: Identifiable, Content: View>: View where Row.ID: Hashable {
+private struct DevFollow<Row: Identifiable, Content: View>: View where Row.ID: Hashable {
     let rows: [Row]
     @Binding var follow: Bool
     @ViewBuilder var content: (Row) -> Content
@@ -192,7 +192,7 @@ private struct Follow<Row: Identifiable, Content: View>: View where Row.ID: Hash
     }
 }
 
-private struct Empty: View {
+private struct DevEmpty: View {
     let text: String
     var body: some View {
         Text(text).font(Theme.font(12)).foregroundStyle(Theme.textFaint).multilineTextAlignment(.center)
@@ -220,10 +220,10 @@ struct AppLogsTab: View {
                 Button("Clear") { trace.clear() }.buttonStyle(.plain).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
             }
             if rows.isEmpty {
-                Empty(text: trace.lines.isEmpty ? "Nothing logged yet." : "No line matches.")
+                DevEmpty(text: trace.lines.isEmpty ? "Nothing logged yet." : "No line matches.")
             } else {
-                Follow(rows: Array(rows.suffix(DevStyle.window)), follow: $follow) { l in
-                    LogRow(at: DevStyle.time.string(from: l.at), level: l.level, text: l.text)
+                DevFollow(rows: Array(rows.suffix(DevStyle.window)), follow: $follow) { l in
+                    DevLogRow(at: DevStyle.time.string(from: l.at), level: l.level, text: l.text)
                 }
             }
         }
@@ -253,17 +253,17 @@ struct RequestsTab: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
             if rows.isEmpty {
-                Empty(text: trace.requests.isEmpty ? "No calls yet." : "No call matches.")
+                DevEmpty(text: trace.requests.isEmpty ? "No calls yet." : "No call matches.")
             } else {
-                Follow(rows: Array(rows.suffix(DevStyle.window)), follow: $follow) { r in
-                    RequestRow(request: r, onTrace: onTrace)
+                DevFollow(rows: Array(rows.suffix(DevStyle.window)), follow: $follow) { r in
+                    DevRequestRow(request: r, onTrace: onTrace)
                 }
             }
         }
     }
 }
 
-private struct RequestRow: View {
+private struct DevRequestRow: View {
     let request: DevTrace.Request
     var onTrace: (String) -> Void
 
@@ -331,10 +331,10 @@ struct ServerLogsTab: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.bottom, 4)
             }
             if rows.isEmpty {
-                Empty(text: tail.entries.isEmpty ? (tail.error == nil ? "Waiting for the server's log…" : "") : "No line matches.")
+                DevEmpty(text: tail.entries.isEmpty ? (tail.error == nil ? "Waiting for the server's log…" : "") : "No line matches.")
             } else {
-                Follow(rows: Array(rows.suffix(DevStyle.window)), follow: $follow) { e in
-                    LogRow(at: DevStyle.time.string(from: Date(timeIntervalSince1970: e.ts / 1000)), level: e.level, text: e.text,
+                DevFollow(rows: Array(rows.suffix(DevStyle.window)), follow: $follow) { e in
+                    DevLogRow(at: DevStyle.time.string(from: Date(timeIntervalSince1970: e.ts / 1000)), level: e.level, text: e.text,
                            requestId: e.requestId, onRequest: { focus = $0 })
                 }
             }
