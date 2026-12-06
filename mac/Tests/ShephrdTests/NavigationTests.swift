@@ -95,4 +95,28 @@ final class NavigationTests: XCTestCase {
         store.stepTab(1)
         XCTAssertNil(store.adjacentTab(1)) // a single Project: nowhere further
     }
+
+    // MARK: Open cards keep a Workspace out of Archive
+
+    @MainActor private func card(_ id: String, _ ws: String) -> AttentionItem {
+        AttentionItem(id: id, workspaceId: ws, kind: .approval, title: "t", summary: "s", at: 1,
+                      orchestratorId: nil, paneId: nil, requestId: nil, pr: nil, options: [], actions: ["dismiss"])
+    }
+
+    @MainActor func testOpenCardKeepsWorkspaceOutOfArchive() {
+        let store = demoStore()
+        let ws = store.state!.workspaces.first { $0.id == "wB" }!
+        // Archived by hand: archived until a card arrives, back to archived when the last one clears.
+        store.archivedWorkspaceKeys = [AppStore.archiveKey(ws)]
+        XCTAssertTrue(store.isArchived(ws))
+        store.attention["wB"] = [card("c1", "wB")]
+        XCTAssertFalse(store.isArchived(ws))
+        XCTAssertTrue(store.activeWorkspaces.contains { $0.id == "wB" })
+        store.attention["wB"] = []
+        XCTAssertTrue(store.isArchived(ws))
+        // A snoozed card still counts, quietly.
+        store.attentionSnoozed["wB"] = [card("c2", "wB")]
+        XCTAssertFalse(store.isArchived(ws))
+        XCTAssertEqual(store.attentionCount("wB"), 0)
+    }
 }

@@ -711,7 +711,17 @@ final class AppStore {
     var archivedWorkspaces: [Workspace] { workspaces.filter { isArchived($0) } }
 
     /// Archived by hand, or automatically: idle, nothing needs you, nothing unread, and not the open Workspace.
-    func isArchived(_ ws: Workspace) -> Bool { isManuallyArchived(ws) || isAutoArchived(ws) }
+    /// A Workspace with an open Needs-you card is never archived, by hand or not: the card brings it back, and the
+    /// archive rule applies again once the last card clears.
+    func isArchived(_ ws: Workspace) -> Bool {
+        !hasOpenCards(ws) && (isManuallyArchived(ws) || isAutoArchived(ws))
+    }
+
+    /// An open Needs-you card: a live one or a Project that needs you. A snoozed card counts too (quietly: no badge),
+    /// since it is still open and comes back.
+    func hasOpenCards(_ ws: Workspace) -> Bool {
+        attentionCount(ws.id) > 0 || !snoozedItems(ws.id).isEmpty || ws.orchestrators.contains(where: \.needsYou)
+    }
 
     func isManuallyArchived(_ ws: Workspace) -> Bool { archivedWorkspaceKeys.contains(Self.archiveKey(ws)) }
 
