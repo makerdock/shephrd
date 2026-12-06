@@ -152,9 +152,45 @@ extension AppStore {
                 try await api.sendToWorkspaceAgent(workspaceId, text: text, clientId: pendingId)
                 scheduleConfirm(pendingId, workspaceId: workspaceId)
             } catch {
-                pending[pane]?.removeAll { $0.id == pendingId }
-                pendingWire[pendingId] = nil
-                report(error)
+                // Not dropped: a restart or a respawn is what this usually is. It shows "Not sent" with the reason and Retry,
+                // and is sent again once by itself when the server is back (same id: never twice).
+                failSend(pendingId, error)
+            }
+        }
+    }
+
+    /// The send request itself failed: the bubble stays as "Not sent: <why>". Transient failures (the server
+    /// was unreachable or restarting, a 5xx, a timeout) are tried once more by themselves, on the next reconnect or in a few seconds.
+    func failSend(_ id: String, _ error: Error) {
+        guard (error as? URLError)?.code != .cancelled else { return }
+        pendingReason[id] = error.localizedDescription
+        pendingFailed.insert(id)
+        DevTrace.log(.warn, "send \(id.prefix(8)) not delivered: \(error.localizedDescription)")
+        if Self.isTransient(error), !autoRetried.contains(id), case .online = connection {
+            Task { [weak self] in
+                try? await Task.sleep(for: AppStore.autoRetryDelay)
+                await MainActor.run { self?.retryFailedPending(only: id) }
+            }
+        }
+    }
+
+    /// A failure a second try can fix: no answer at all, or the server's own "try again" statuses.
+    static func isTransient(_ error: Error) -> Bool {
+        if error is URLError { return true }
+        if case APIClient.APIError.http(let status, _) = error { return [408, 425, 429, 500, 502, 503, 504].contains(status) }
+        return false
+    }
+
+    static let autoRetryDelay: Duration = .seconds(4)
+
+    /// Sends the failed pending messages again, each once: on a reconnect, or (`only`) a few seconds after a transient failure.
+    /// The same id goes with it, so one the server did take is answered as a duplicate and not typed twice.
+    func retryFailedPending(only: String? = nil) {
+        for (pane, list) in pending {
+            for m in list where pendingFailed.contains(m.id) && !autoRetried.contains(m.id) && (only == nil || only == m.id) {
+                autoRetried.insert(m.id)
+                DevTrace.log(.info, "retrying send \(m.id.prefix(8)) once")
+                retryPending(m.id, paneId: pane)
             }
         }
     }
@@ -184,22 +220,37 @@ extension AppStore {
         guard isPending(id, workspaceId: workspaceId) else { pendingWire[id] = nil; return }
         let status = agentState(workspaceId).status
         if reached && (status == .working || status == .starting || status == .waiting) { return scheduleConfirm(id, workspaceId: workspaceId) }
+        // Sent (the server answered ok), but the chat never showed it: not "Not sent", so no reason on it.
+        pendingReason[id] = nil
         pendingFailed.insert(id)
     }
 
     /// Retry on a message not delivered: sent again under the same id, so the server doesn't take it twice if it did
     /// arrive (then the chat is read again for its echo).
     func retryPending(_ id: String, paneId: String) {
-        guard let workspaceId = AppStore.workspaceId(ofAgentPane: paneId), let text = pendingWire[id] else { return }
+        guard let text = pendingWire[id] else { return }
         pendingFailed.remove(id)
+        pendingReason[id] = nil
+        // A Session's Lead or a Worker: its own pane, until its echo comes back in that chat.
+        if let target = pendingTarget[id] {
+            Task {
+                do {
+                    let duplicate = try await api.prompt(paneId: target, text: text, clientId: id)
+                    if duplicate { await loadContent(paneId: paneId) }
+                } catch {
+                    if pending[paneId]?.contains(where: { $0.id == id }) == true { failSend(id, error) }
+                }
+            }
+            return
+        }
+        guard let workspaceId = AppStore.workspaceId(ofAgentPane: paneId) else { return }
         Task {
             do {
                 let duplicate = try await api.sendToWorkspaceAgent(workspaceId, text: text, clientId: id)
                 scheduleConfirm(id, workspaceId: workspaceId)
                 if duplicate { await loadAgent(workspaceId: workspaceId) }
             } catch {
-                if isPending(id, workspaceId: workspaceId) { pendingFailed.insert(id) }
-                report(error)
+                if isPending(id, workspaceId: workspaceId) { failSend(id, error) }
             }
         }
     }
@@ -208,12 +259,17 @@ extension AppStore {
     func dismissPending(_ id: String, paneId: String) {
         pending[paneId]?.removeAll { $0.id == id }
         pendingFailed.remove(id)
+        pendingReason[id] = nil
+        pendingTarget[id] = nil
+        autoRetried.remove(id)
         pendingWire[id] = nil
     }
 
     /// The chats with a message still waiting for its echo, read again (an event stream reconnect).
     func reloadPendingChats() async {
         for (pane, list) in pending where !list.isEmpty { await loadContent(paneId: pane) }
+        // What is still failed after that read (its echo did not turn up) goes again, once.
+        retryFailedPending()
     }
 
     func interruptAgent(workspaceId: String) {

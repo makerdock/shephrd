@@ -167,6 +167,20 @@ request whose handler is gone answers 409. The box gets `{saved: true, name, pat
 `{cancelled: true, name, reason?}`. The plugin waits up to 18 minutes for this tool (the server's 15 plus grace), and the
 bridge keeps the box on the 1 s poll and holds its lease while the handler runs.
 
+## Dev mode: request ids and the server log
+
+Every `/api` request gets an id: the app's `X-Request-Id` (6–64 of `[A-Za-z0-9._-]`) or a fresh one, answered in the `X-Request-Id` header and written on every log line made while the request is served. A request that ends in a 4xx/5xx (or that the client drops before the answer) is logged as `[http] METHOD /path → status in N ms (request <id>) — <the route's {error}>`: path only (no query), never a body. A chat send that fails also logs `[chat-send] <route> failed (<status>): <reason>` (no message text), including a Workspace-agent message the route accepted and the agent then could not take.
+
+### `GET /api/dev/logs?since=&limit=&level=&q=&requestId=`
+
+The server's own log, read-only: `DevLogPage` (`entries[]` oldest first `{seq, ts, level, text, requestId?}`, `next` = newest `seq`, `gap`). `since` = last `seq` seen (a tail), no `since` = the newest `limit` (≤ 2000, default 500). `level` is the minimum (`debug|info|warn|error`), `q` a case-insensitive text search, `requestId` one request's lines. Lines are redacted (`redact.ts`) when written, cut at 2000 characters, kept in a ring of the newest 5000, and the body goes through `redactJsonBodies` again. A restart starts `seq` over (`next` below your `since`: start again).
+
+Who can read it: the localhost listener (the guard), and over the LAN only a **full**-scope device. It is not on `LAN_ALLOWLIST`: a phone-scoped device gets 404, an unpaired caller 401. Tests: `server/src/devlog/devlog.test.ts`, `lan/lan.test.ts`.
+
+### Retrying a chat send
+
+`POST /api/agents/:paneId/prompt` takes `clientId` too (like `/workspaces/:id/agent/messages`, `/sessions/:id/messages`, `/ideas/:id/messages`): a repeat of an id already taken (for an hour) answers `{ok: true, duplicate: true}` and types nothing; a send that failed gives its id back. The Mac keeps a message whose send failed ("Not sent: <reason>"), sends it again once by itself when the event stream reconnects (or ~4 s after a transient failure), then leaves Retry / Dismiss to you.
+
 ## Harnesses
 
 A tab or Session runs one of four harnesses (`TabAgentKind`: `claude`, `codex`, `opencode`, `devin`), chosen by the app's

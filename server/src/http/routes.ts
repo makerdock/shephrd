@@ -53,6 +53,9 @@ import { markActed } from '../workspace-agent/phase.ts';
 import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { CorrectionError, VERDICTS } from '../triage/status-check.ts';
 import { redactJsonBodies, sseFrame } from './redact-out.ts';
+import { devLogRouter } from '../devlog/routes.ts';
+import { claimClientId, clientIdOf, releaseClientId } from './client-ids.ts';
+import { logSendFailure, requestLog } from '../devlog/request-log.ts';
 import { cloud, cloudActed, cloudLinkOf, reconnectMirror } from '../cloud/session.ts';
 import { ReattachError } from '../cloud/reattach.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
@@ -81,6 +84,7 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
     const o = fleet.orchestratorOf(paneId);
     if (o) markActed(o.id);
   };
+  r.use(requestLog);
   // A new tab's first Message can carry images (base64, up to 8 × 10 MB); every other body stays small.
   r.use('/workspaces/:id/tabs', express.json({ limit: '110mb' }));
   // An artifact published inline (`content`) can be a whole page with its images in it.
@@ -89,6 +93,8 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   // Render-side redaction: every JSON body this router sends (to the Mac app, and to paired phones through lan/app.ts)
   // is redacted again, whatever store or transcript it came from.
   r.use(redactJsonBodies);
+  // Dev mode: a request id on every call, failures logged (devlog/), and the server log for a full-scope device (devlog/routes.ts).
+  r.use(devLogRouter());
   const pa = new Pa((ev) => fleet.emit('event', ev), fleet);
   const prompts = new PromptParser();
 
@@ -206,6 +212,10 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
     if (!text) return void res.status(400).json({ error: 'text is required' });
     // Workers (stamped panes) can be messaged too: "@ a todo to talk to the subagent working on it".
     if (!fleet.channel(req.params.paneId) && !fleet.herdrAgent(req.params.paneId)) return void res.status(404).json({ error: 'agent not found' });
+    // A Retry of a message that did go through is not typed twice (client-ids.ts).
+    const clientId = clientIdOf(req.body);
+    const scope = `pane:${req.params.paneId}`;
+    if (!claimClientId(scope, clientId)) return void res.json({ ok: true, duplicate: true });
     try {
       await promptPane(req.params.paneId, text);
       // A reply to a herdr Workspace agent or a Session can answer a decision it asked (chat-ask.ts).
@@ -216,6 +226,8 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
       cloudActed(req.params.paneId);
       res.json({ ok: true });
     } catch (err) {
+      releaseClientId(scope, clientId);
+      logSendFailure(`pane ${req.params.paneId}`, (err as Error).message);
       fail(res, err);
     }
   });

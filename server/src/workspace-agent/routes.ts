@@ -60,6 +60,7 @@ import { callsRouter } from '../calls/routes.ts';
 import { openaiKey, openaiProvider } from '../calls/openai.ts';
 import { Standups, byPriority, projectFacts, summarizeWithHaiku, workspaceAgentActive, workspaceAgentFacts, workspaceRequests } from './standups.ts';
 import { claimClientId, claimedAt, clientIdOf, releaseClientId } from '../http/client-ids.ts';
+import { logSendFailure } from '../devlog/request-log.ts';
 
 /**
  * Routes for the headless Workspace agent, the ledger, local recall and the "Needs you" feed (docs/API.md), plus the
@@ -344,12 +345,17 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     releaseClientId(scope, clientId);
     claimClientId(scope, clientId);
     try {
-      agents.get(w.id).send(message);
+      agents.get(w.id).send(message, (err) => {
+        // The route already answered ok: the agent could not take it after all. Give the id back so Retry really sends.
+        releaseClientId(scope, clientId);
+        logSendFailure(`workspace agent ${w.id}`, `accepted, then not delivered: ${err.message}`);
+      });
       // A quick reply (or a typed choice) answers one of the agent's decision cards: the card goes away (chat-ask.ts).
       replyToDecision(fleet, w.id, text, agentPane(w.id));
       res.json({ ok: true, agent: agents.state(w.id) });
     } catch (err) {
       releaseClientId(scope, clientId);
+      logSendFailure(`workspace agent ${w.id}`, (err as Error).message, 409);
       res.status(409).json({ error: (err as Error).message });
     }
   });

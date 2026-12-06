@@ -120,6 +120,8 @@ struct APIClient: Sendable {
         req.httpMethod = method
         req.timeoutInterval = timeout
         if method != "GET" && method != "HEAD" { req.setValue("1", forHTTPHeaderField: "X-Shephrd") }
+        // The server logs a failed call under this id (and every line it writes while serving it): Dev mode's Requests tab.
+        req.setValue(DevTrace.newRequestId(), forHTTPHeaderField: "X-Request-Id")
         authorize(&req)
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -155,17 +157,50 @@ struct APIClient: Sendable {
             NSLog("[shephrd] read-only: dropped %@ %@", method, path)
             throw URLError(.cancelled)
         }
-        let (data, response) = try await session.data(for: request(method, path, query: query, body: body, timeout: timeout))
+        let req = request(method, path, query: query, body: body, timeout: timeout)
+        let id = req.value(forHTTPHeaderField: "X-Request-Id") ?? ""
+        let started = Date()
+        let ms = { Date().timeIntervalSince(started) * 1000 }
+        let result: (Data, URLResponse)
+        do {
+            result = try await session.data(for: req)
+        } catch {
+            // A cancelled call is the app's own doing (a switch, a view going away), not a failure.
+            if (error as? URLError)?.code != .cancelled {
+                DevTrace.record(id: id, method: method, path: "/" + path, status: nil, ms: ms(), error: error.localizedDescription)
+            }
+            throw error
+        }
+        let (data, response) = result
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            DevTrace.record(id: id, method: method, path: "/" + path, status: http.statusCode, ms: ms(), error: Self.serverReason(data))
             if http.statusCode == 401 && isRemote { onUnauthorized?() }
             throw APIError.http(status: http.statusCode, body: String(data: data, encoding: .utf8) ?? "")
         }
+        DevTrace.record(id: id, method: method, path: "/" + path, status: (response as? HTTPURLResponse)?.statusCode ?? 200, ms: ms(), error: nil)
         return data
+    }
+
+    /// The `{error}` text of a failed answer, for Dev mode (never the rest of the body).
+    private static func serverReason(_ data: Data) -> String? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let e = obj["error"] as? String else { return nil }
+        return String(e.prefix(200))
     }
 
     // MARK: Live state
 
     func state() async throws -> FleetState { try await send(FleetState.self, "GET", "state") }
+
+    /// `GET /dev/logs`: the server's log after `since` (a `seq`), read-only and redacted there. Localhost, or a full-scope
+    /// device; a paired phone gets 404. Nothing newer than `since` when it is nil asks for the newest `limit`.
+    func devLogs(since: Int?, level: DevLogLevel?, q: String, requestId: String?, limit: Int = 500) async throws -> DevLogPage {
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let since { query.append(URLQueryItem(name: "since", value: String(since))) }
+        if let level { query.append(URLQueryItem(name: "level", value: level.rawValue)) }
+        if !q.isEmpty { query.append(URLQueryItem(name: "q", value: q)) }
+        if let requestId, !requestId.isEmpty { query.append(URLQueryItem(name: "requestId", value: requestId)) }
+        return try await send(DevLogPage.self, "GET", "dev/logs", query: query)
+    }
 
     /// `GET /server`: which server this is, and what it works with.
     func serverInfo() async throws -> ServerInfo { try await send(ServerInfo.self, "GET", "server") }
@@ -214,8 +249,11 @@ struct APIClient: Sendable {
         try await send(PanePrompt.self, "GET", "agents/\(paneId)/prompt")
     }
 
-    func prompt(paneId: String, text: String) async throws {
-        try await raw("POST", "agents/\(paneId)/prompt", body: ["text": text])
+    /// `clientId`: the message's own id, the same on Retry; the server doesn't type a repeat twice. True when it had it already.
+    @discardableResult
+    func prompt(paneId: String, text: String, clientId: String? = nil) async throws -> Bool {
+        let data = try await raw("POST", "agents/\(paneId)/prompt", body: WorkspaceAgentMessageRequest(text: text, attachments: nil, clientId: clientId))
+        return (try? JSONDecoder().decode(MessageSendResult.self, from: data))?.duplicate == true
     }
 
     /// Answers a blocked agent's prompt by option (`optionIndex`, 0-based) or free text. `expect` is the question the app

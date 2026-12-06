@@ -84,6 +84,22 @@ describe('Session chat routes', () => {
     assert.equal((await post(port, '/sessions/w1:session/messages', {})).status, 400);
   });
 
+  // The agent (or herdr) is down while the Session restarts or respawns: the send fails, says why on the server, and a
+  // Retry under the same clientId must try again for real, not be answered as a duplicate of a message that never arrived.
+  it('a send while the agent is down fails, is logged with its reason, and its Retry sends again (not a duplicate)', async () => {
+    const { installConsoleCapture, read, resetRing } = await import('../devlog/ring.ts');
+    installConsoleCapture();
+    resetRing();
+    const body = { text: 'my private words', clientId: 'c-respawn-1' };
+    const first = await post(port, '/sessions/w1:session/messages', body);
+    assert.ok(first.status >= 500, `answered ${first.status}`);
+    const retry = await post(port, '/sessions/w1:session/messages', body);
+    assert.ok(retry.status >= 500 && retry.body.duplicate !== true, 'the failed claim was given back');
+    const lines = read().entries.map((e) => e.text);
+    assert.ok(lines.some((l) => l.startsWith('[chat-send] session w1:session failed')), lines.join('\n'));
+    assert.ok(!lines.some((l) => l.includes('private words')), 'never the message');
+  });
+
   it("takes only its own Workspace's uploads as attachments (uploads.ts)", async () => {
     const { storeUpload } = await import('../uploads/uploads.ts');
     const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cfc0f01f0005000201ffa65a2b0000000049454e44ae426082', 'hex');
