@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DataSource } from '@shephrd/shared';
 import { db, parseJson } from '../store/db.ts';
-import { redact } from '../redact.ts';
+import { redactPersonal } from '../redact.ts';
 import type { Signal } from './adapters/types.ts';
 import { HOUR_MS, baselineRate, isSpike, readBaseline, SPIKE_FACTOR } from './baseline.ts';
 import { getSettings, listSources } from './store.ts';
@@ -110,7 +110,7 @@ export function listDeploys(workspaceId?: string): DeployRow[] {
 /** What shows in evidence: the short sha when there is one, else the id. */
 export const deployLabel = (d: Pick<DeployRow, 'ref' | 'sha'>): string => (d.sha ? d.sha.slice(0, 7) : d.ref).slice(0, 40);
 
-const clean = (s: string, max: number) => redact(s).replace(/\s+/g, ' ').trim().slice(0, max);
+const clean = (s: string, max: number) => redactPersonal(s).replace(/\s+/g, ' ').trim().slice(0, max);
 
 export interface DeployInput {
   workspaceId: string;

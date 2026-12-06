@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { DataSource } from '@shephrd/shared';
-import { addLiteralSecret, redact } from '../../redact.ts';
+import { addLiteralSecret, redact, stripPersonal } from '../../redact.ts';
+import { createGuard } from '../adapter-kit.ts';
 import { SPIKE_FLOOR, isSpike } from '../baseline.ts';
 import { resolveConnection, type ResolvedConnection } from '../connect.ts';
 import { signatureOf } from '../fingerprint.ts';
@@ -97,10 +98,6 @@ const sqlTime = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace(
 
 // ---- Cleaning -------------------------------------------------------------------------------------------
 
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
-const IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)/g;
-// With `::` compression, or the full eight groups. Plain `a:b:c` runs (clock times) are not addresses.
-const IPV6 = /(?<![\w:])(?:(?:[A-Fa-f0-9]{1,4}:){1,7}:(?:[A-Fa-f0-9]{1,4}(?::[A-Fa-f0-9]{1,4}){0,6})?|::(?:[A-Fa-f0-9]{1,4}:){0,6}[A-Fa-f0-9]{1,4}|(?:[A-Fa-f0-9]{1,4}:){7}[A-Fa-f0-9]{1,4})(?![\w:])/g;
 /** `distinct_id=…`, `user_id: …`: a person's identifier written into a message. */
 const PERSON_ID = /\b((?:distinct|user|person|visitor|anon(?:ymous)?|session)[_-]?id|uid)(\s*[:=]\s*)["']?(?!\[id\])[^\s"',;)}\]]+["']?/gi;
 const URL_QUERY = /(\bhttps?:\/\/[^\s?#'"<>]+)[?#][^\s'"<>]*/gi;
@@ -108,12 +105,7 @@ const URL_QUERY = /(\bhttps?:\/\/[^\s?#'"<>]+)[?#][^\s'"<>]*/gi;
 /** A string safe to store or show: secrets and the key out, emails and IPs masked, URL queries cut, one line, no backticks, capped. */
 export function clean(text: unknown, max = EXCERPT_CHARS): string {
   if (typeof text !== 'string') return '';
-  return redact(text)
-    .replace(URL_QUERY, '$1')
-    .replace(PERSON_ID, '$1$2[id]')
-    .replace(EMAIL, '[email]')
-    .replace(IPV4, (m) => (m.split('.').every((o) => Number(o) <= 255) ? '[ip]' : m))
-    .replace(IPV6, '[ip]')
+  return stripPersonal(redact(text).replace(URL_QUERY, '$1').replace(PERSON_ID, '$1$2[id]'))
     .replace(/`/g, "'")
     .replace(/\s+/g, ' ')
     .trim()
@@ -197,29 +189,14 @@ export function createPostHogAdapter(deps: PostHogDeps = {}): SourceAdapter {
   const doFetch: Fetch = deps.fetch ?? ((url, init) => fetch(url, init) as ReturnType<Fetch>);
   const connect = deps.connection ?? resolveConnection;
   const cap = deps.callsPerDay ?? CALLS_PER_DAY;
-  const blocked = new Map<string, { until: number; failures: number }>();
-  const calls = new Map<string, { day: number; n: number }>();
+  const guard = createGuard({ name: 'PostHog', minIntervalMs: MIN_INTERVAL_MS, callsPerDay: cap, maxBackoffMs: MAX_BACKOFF_MS });
 
   type Ctx = { source: DataSource; now: number; conn: ResolvedConnection; origin: string };
-
-  function gate(sourceId: string, now: number) {
-    const b = blocked.get(sourceId);
-    if (b && now < b.until) throw new Error(`PostHog is backing off (retry in ${Math.ceil((b.until - now) / 1000)}s)`);
-    const day = Math.floor(now / 86_400_000);
-    const c = calls.get(sourceId);
-    if (!c || c.day !== day) calls.set(sourceId, { day, n: 0 });
-    if (calls.get(sourceId)!.n >= cap) throw new Error(`PostHog call cap reached for today (${cap})`);
-  }
-
-  function backoff(sourceId: string, now: number, retryAfterMs: number) {
-    const failures = (blocked.get(sourceId)?.failures ?? 0) + 1;
-    blocked.set(sourceId, { failures, until: now + Math.min(MAX_BACKOFF_MS, Math.max(retryAfterMs, MIN_INTERVAL_MS * 2 ** (failures - 1))) });
-  }
 
   /** One request to the PostHog API. The key is read for this call only and goes nowhere but the header. */
   async function call(ctx: Ctx, method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
     const { source, now, conn } = ctx;
-    gate(source.id, now);
+    guard.gate(source.id, now);
     if (conn.via === 'composio') {
       if (!(deps.composioVerified ?? COMPOSIO_SLUGS_VERIFIED)) throw new Error('PostHog through Composio is not verified yet (its tool slugs were not checked against Composio): connect PostHog with a personal API key');
       throw new Error('PostHog through Composio has no allowlisted read');
@@ -228,16 +205,16 @@ export function createPostHogAdapter(deps: PostHogDeps = {}): SourceAdapter {
     const token = conn.secret(TOKEN_ID);
     if (!token) throw new Error('POSTHOG_PERSONAL_API_KEY is not set');
     addLiteralSecret(token);
-    calls.get(source.id)!.n++;
+    guard.count(source.id);
     const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const res = await doFetch(`${ctx.origin}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}), redirect: 'error', signal: AbortSignal.timeout(30_000) });
     if (res.status === 429 || res.status >= 500) {
-      backoff(source.id, now, num(res.headers.get('retry-after')) * 1000);
+      guard.fail(source.id, now, num(res.headers.get('retry-after')) * 1000);
       throw new PostHogHttpError(res.status, `PostHog answered ${res.status}`);
     }
     if (!res.ok) throw new PostHogHttpError(res.status, `PostHog answered ${res.status}`);
-    blocked.delete(source.id);
+    guard.ok(source.id);
     return res.json();
   }
 

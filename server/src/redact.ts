@@ -185,3 +185,30 @@ export function redactStored(text: string): string {
   }
   return redact(text);
 }
+
+
+// ---- Personal data (prod watch) ----------------------------------------------------------------------------
+// `redact()` has no rule for email addresses or IP addresses, and changing it would alter every other feature's output.
+// Prod watch's boundaries (evidence, briefs, cards, issues, SSE) use `redactPersonal` instead.
+
+/** An address ends in an alphabetic TLD, so `web@1.4.2` (a release) and `pkg@2.0.0-beta.1` are not mistaken for one. */
+const EMAIL = /[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?![A-Za-z0-9-])/g;
+const OCTET = String.raw`(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)`;
+const IPV4 = new RegExp(String.raw`(?<![\w.])${OCTET}(?:\.${OCTET}){3}(?![\w]|\.\d)`, 'g');
+/** Full form (eight groups), or any form with `::` (hex groups around it, optionally an IPv4 tail). Plain `12:30:00` times match neither. */
+const H = '[0-9a-fA-F]{1,4}';
+const IPV6 = new RegExp(
+  String.raw`(?<![\w:])(?:::ffff:${OCTET}(?:\.${OCTET}){3}|(?:${H}:){7}${H}|(?:${H}:){1,7}:(?:${H}(?::${H}){0,6})?|::(?:${H}(?::${H}){0,6})?)(?![\w:])`,
+  'g',
+);
+
+/** Emails and IP addresses out of a string (redact.ts has no rule for them). */
+export function stripPersonal(text: string): string {
+  return text.replace(EMAIL, '[email]').replace(IPV6, '[ip]').replace(IPV4, '[ip]');
+}
+
+/** `redact()` plus emails and IP addresses out: what every prod watch output goes through. Idempotent. */
+export function redactPersonal<T extends string | null | undefined>(text: T): T {
+  if (!text) return text;
+  return stripPersonal(redact(text)) as T;
+}

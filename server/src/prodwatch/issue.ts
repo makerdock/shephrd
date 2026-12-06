@@ -1,7 +1,7 @@
 import type { Anomaly, DataSource } from '@shephrd/shared';
 import { originRepo } from '../cloud/repo.ts';
 import { defaultGhRunner, parseFullName, type GhRunner } from '../github/gh.ts';
-import { redact } from '../redact.ts';
+import { redactPersonal } from '../redact.ts';
 import { DATA_NOTE, fenceData } from './research-brief.ts';
 import type { Triage } from './triage.ts';
 
@@ -13,7 +13,7 @@ import type { Triage } from './triage.ts';
  *
  * - The repo is the Workspace's `origin` remote, confirmed by `gh repo view`; anything else is refused (never cross-repo).
  * - PRIVATE → created automatically (mode `on`); PUBLIC, INTERNAL or unknown → only on the user's click.
- * - The body is built from redacted, capped text, then scanned once more as a whole: if `redact` would still change it
+ * - The body is built from redacted, capped text, then scanned once more as a whole: if `redactPersonal` would still change it (a secret, an email or an IP address)
  *   (a registered literal secret or a token-shaped string), nothing is created.
  * - One issue per anomaly: the anomaly's `issue_url`, then a search of open issues for the marker, then create.
  */
@@ -37,8 +37,8 @@ export class IssueError extends Error {
   }
 }
 
-const oneLine = (s: string, max: number) => redact(s).replace(/\s+/g, ' ').trim().slice(0, max);
-const para = (s: string, max: number) => redact(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, max);
+const oneLine = (s: string, max: number) => redactPersonal(s).replace(/\s+/g, ' ').trim().slice(0, max);
+const para = (s: string, max: number) => redactPersonal(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, max);
 const iso = (ms: number) => new Date(ms).toISOString();
 
 export interface BuiltIssue {
@@ -80,9 +80,9 @@ export function buildIssue(a: Anomaly, triage: Triage, source: Pick<DataSource, 
   return { title, body: body.slice(0, BODY_CHARS) };
 }
 
-/** Why `text` may not be published: it still holds a registered secret or a token-shaped string. Null when clean. */
+/** Why `text` may not be published: it still holds a registered secret, a token-shaped string, an email address or an IP address. Null when clean. */
 export function leftoverSecret(text: string): string | null {
-  return redact(text) === text ? null : 'the issue still holds something that looks like a secret';
+  return redactPersonal(text) === text ? null : 'the issue still holds something that looks like a secret, an email address or an IP address';
 }
 
 export interface IssueDeps {
@@ -108,7 +108,7 @@ const lower = (s: string) => s.toLowerCase();
 export function whyFailed(err: unknown): string {
   const e = err as { stderr?: unknown; message?: unknown };
   const text = String(e?.stderr || e?.message || 'failed').trim().split('\n').find((l) => l.trim()) ?? 'failed';
-  return redact(text.replace(/:\/\/[^@/\s]+@/g, '://***@')).slice(0, 300);
+  return redactPersonal(text.replace(/:\/\/[^@/\s]+@/g, '://***@')).slice(0, 300);
 }
 
 export class IssueOpener {
