@@ -47,6 +47,17 @@ final class ProdWatchDecodingTests: XCTestCase {
         XCTAssertEqual(try decode(AnomalyKind.self, #""from-the-future""#), .unknown)
     }
 
+    func testAnomalyStatesTheOpenListShows() throws {
+        let json = #"[{"id": "a2", "workspaceId": "w1", "sourceId": "s1", "fingerprint": "fp2", "kind": "new-error-group", "severity": "medium", "firstSeen": 1, "lastSeen": 2, "count": 1, "state": "issue-opened", "cooldownUntil": null, "requestId": "r1", "prUrl": null, "issueUrl": "https://github.com/o/r/issues/9", "cardId": "ask:r1", "summary": "New error group", "evidenceRedacted": []}]"#
+        let a = try XCTUnwrap(try decode([Anomaly].self, json).first)
+        XCTAssertEqual(a.state, .issueOpened)
+        XCTAssertEqual(a.issueUrl, "https://github.com/o/r/issues/9")
+        XCTAssertNil(a.prUrl)
+        let active: [AnomalyState] = [.open, .researching, .triaged, .fixReady, .issueOpened, .unknown]
+        XCTAssertTrue(active.allSatisfy(\.isActive))
+        XCTAssertFalse([AnomalyState.dismissed, .resolved, .muted].contains(where: \.isActive))
+    }
+
     func testModeRawValues() throws {
         XCTAssertEqual(try decode(ProdWatchMode.self, #""detect-only""#), .detectOnly)
         XCTAssertEqual(ProdWatchMode.detectOnly.rawValue, "detect-only")

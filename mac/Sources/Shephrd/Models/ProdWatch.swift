@@ -44,6 +44,14 @@ enum AnomalyState: String, LenientEnum {
     case issueOpened = "issue-opened"
     case dismissed, resolved, muted, unknown
     static let unknownCase = AnomalyState.unknown
+
+    /// Still worth a look: not dismissed, resolved or muted (the phone's anomaly list shows these).
+    var isActive: Bool {
+        switch self {
+        case .open, .researching, .triaged, .fixReady, .issueOpened, .unknown: return true
+        case .dismissed, .resolved, .muted: return false
+        }
+    }
 }
 
 enum AnomalyKind: String, LenientEnum {
