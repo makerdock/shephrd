@@ -13,7 +13,7 @@ import { planPrInScope, workspaceRepos } from './scope.ts';
 import { stillRunning } from './phase.ts';
 import { openCardSummaries, recordAnswer, recordDecision, resolveCard } from './chat-ask.ts';
 import { SECRET_TOOL_HELP } from '../secrets/help.ts';
-import { allowedRoots, secretRequests, toolResult, waitFor } from '../secrets/requests.ts';
+import { allowedRoots, secretRequests, waitInline } from '../secrets/requests.ts';
 import { connectAppTool, listAppsTool } from '../composio/agent-tools.ts';
 import { composio } from '../composio/service.ts';
 import { IDEA_TOOL_HELP, newIdea } from '../ideas/agent.ts';
@@ -385,7 +385,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
             try {
               const ws = ctx.ws();
               const s = await secretRequests.open({ workspace: ws, orchestrator: null, paneId: null, level: 'workspace' }, a, allowedRoots(ctx.fleet.state.workspaces));
-              return text(JSON.stringify(toolResult(await waitFor(secretRequests, s.id))));
+              return text(JSON.stringify(await waitInline(secretRequests, s.id)));
             } catch (err) {
               return text((err as Error).message);
             }

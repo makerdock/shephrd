@@ -22,21 +22,22 @@ import { recordSaved } from './registry.ts';
  *   afterwards (the agent `cat`s the file) it is redacted like any typed token.
  * - Errors name the file, never the value; nothing here logs.
  *
- * Like hook-captured prompts (prompts/pending.ts), a request lives while its caller waits: the plugin's MCP tool and the
- * headless Workspace agent `open` one and then `wait` on it in short polls; a caller not heard from for `STALE_MS` is
- * gone and so is its card. A request not answered by `expiresAt` is cancelled (a timer clears the card at that moment).
+ * A request has no time limit: its card stays in Needs-you until the user saves or cancels it. The caller (the plugin's MCP
+ * tool, the headless Workspace agent's tool, a cloud box's call handler) `open`s one and `wait`s on it in short polls for
+ * up to `INLINE_MS`, so a quick answer comes back inline; then it `detach`es and gets `{pending: true, id}`. A caller not
+ * heard from for `STALE_MS` is detached the same way. When the user answers a detached request, `notify` tells the
+ * requester (`secrets/notify.ts`: a `[report]` to the Workspace agent, or a message typed into the Session's pane, local
+ * or a cloud mirror) with `{saved, name, path}` or `{cancelled, name}`, never the value.
  *
- * Open requests survive a server restart: their metadata (id, name, why, target, who, createdAt, expiresAt; never a value,
+ * Open requests survive a server restart: their metadata (id, name, why, target, who, createdAt, a box id; never a value,
  * there is none on a request) is written to `<dataDir>/secret-requests.json` on every change and reloaded by the next
- * `SecretRequests`. A restored request keeps its card until `expiresAt` even with no caller, so the plugin's MCP tool can
- * reconnect (it retries its poll with backoff) and the user can answer meanwhile; the answer writes the file as usual and
- * the reconnecting poll gets the outcome. Cloud-box requests are not persisted: their writer lives in the call handler.
+ * `SecretRequests` as detached requests, so the user can answer them and the requester is told.
  *
  * From a cloud Session (#188) the caller is the box's mirror pane (`cloud/calls.ts` drives open → poll → close on
  * loopback). Such a request's target is always the box's `~/.config/shephrd/env` (`BOX_ENV_PATH`), nothing is written
- * on this Mac: the call handler attaches a `BoxWriter` (`attachBoxWriter`) that sends the value into the box over exec
- * stdin (`cloud/envwrite.ts`), and `answer` hands the value to it instead of `upsertEnv`. No writer attached (the
- * handler is gone) → 409, never a fallback to a local file.
+ * on this Mac: a `BoxWriter` (the call handler's `attachBoxWriter`, else `boxWriterFor(boxId)` after a restart or once the
+ * handler has returned) sends the value into the box over exec stdin (`cloud/envwrite.ts`), and `answer` hands the value
+ * to it instead of `upsertEnv`. No writer → 409, never a fallback to a local file.
  */
 
 export type SecretOutcome = { saved: true; name: string; path: string } | { cancelled: true; name: string; reason?: string };
@@ -62,8 +63,8 @@ export function checkAccept(accept: unknown): string[] {
 
 export const POLL_MS = 20_000;
 export const STALE_MS = 60_000;
-/** How long the user has to paste it. */
-export const WAIT_MS = 15 * 60_000;
+/** How long a caller waits for a quick answer before it gets `{pending: true, id}` and the user answers whenever. */
+export const INLINE_MS = 60_000;
 
 const run = promisify(execFile);
 
@@ -79,9 +80,8 @@ type Entry = {
   waiters: Set<(o: SecretOutcome | 'pending' | 'gone') => void>;
   /** A cloud Session's request: the box id, and the writer its call handler attached. */
   box?: { id: string; writer: BoxWriter | null };
-  /** Loaded from disk after a restart and not polled since: kept until its deadline while its caller reconnects. */
-  restored?: boolean;
-  timer?: NodeJS.Timeout;
+  /** Nobody is waiting on it: whoever answers it later, the requester is told (`notify`). */
+  detached: boolean;
 };
 
 /** Where open requests are kept across restarts. */
@@ -161,6 +161,10 @@ export class SecretRequests {
   private readonly now: () => number;
   /** Called whenever the set of open requests changes (the fleet rebuilds Needs-you). */
   onChange: () => void = () => {};
+  /** Tells the requester of a detached request how it ended (`secrets/notify.ts`; wired in http/routes.ts). Never gets a value. */
+  notify: (req: SecretRequest, out: SecretOutcome) => void = () => {};
+  /** A box's writer when its call handler is gone (after a restart, or once it returned `pending`); wired in http/routes.ts. */
+  boxWriterFor: (boxId: string) => BoxWriter | null = () => null;
 
   private readonly file: string | null;
 
@@ -169,6 +173,7 @@ export class SecretRequests {
     this.now = now;
     this.file = file;
     this.restore();
+    setInterval(() => this.sweep(), POLL_MS).unref();
   }
 
   private restore() {
@@ -181,9 +186,10 @@ export class SecretRequests {
     }
     if (!Array.isArray(list)) return;
     const t = this.now();
-    for (const r of list as Partial<SecretRequest>[]) {
+    for (const rec of list as { req?: Partial<SecretRequest>; box?: unknown }[]) {
+      const r = rec?.req;
       // Only the known metadata fields come back, so nothing else in the file can reach a card.
-      if (!r || typeof r.id !== 'string' || typeof r.name !== 'string' || typeof r.target !== 'string' || typeof r.expiresAt !== 'number' || r.expiresAt <= t) continue;
+      if (!r || typeof r.id !== 'string' || typeof r.name !== 'string' || typeof r.target !== 'string') continue;
       let name: string;
       try {
         name = checkName(r.name);
@@ -201,22 +207,20 @@ export class SecretRequests {
         orchestratorId: typeof r.orchestratorId === 'string' ? r.orchestratorId : null,
         workspaceId: typeof r.workspaceId === 'string' ? r.workspaceId : '',
         createdAt: typeof r.createdAt === 'number' ? r.createdAt : t,
-        expiresAt: r.expiresAt,
         kind: r.kind === 'file' ? 'file' : 'text',
         accept: Array.isArray(r.accept) ? r.accept.filter((a): a is string => typeof a === 'string' && EXT_RE.test(a)) : [],
         maxBytes: MAX_FILE_BYTES,
         envTarget: r.kind === 'file' && typeof r.envTarget === 'string' ? r.envTarget : null,
       };
-      const e: Entry = { req, lastPoll: t, outcome: null, busy: false, waiters: new Set(), restored: true };
-      this.entries.set(req.id, e);
-      this.arm(req.id, e);
+      const box = typeof rec.box === 'string' && rec.box ? { id: rec.box, writer: null } : undefined;
+      this.entries.set(req.id, { req, lastPoll: t, outcome: null, busy: false, waiters: new Set(), detached: true, ...(box ? { box } : {}) });
     }
   }
 
   /** The open requests (no outcome, not a box's) go to disk. Best effort: a failed write never fails a request. */
   private persist() {
     if (!this.file) return;
-    const open = [...this.entries.values()].filter((e) => !e.outcome && !e.box).map((e) => e.req);
+    const open = [...this.entries.values()].filter((e) => !e.outcome).map((e) => ({ req: e.req, ...(e.box ? { box: e.box.id } : {}) }));
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
       const tmp = `${this.file}.${process.pid}.tmp`;
@@ -227,18 +231,8 @@ export class SecretRequests {
     }
   }
 
-  /** Clear the card at its deadline without anyone asking for it. */
-  private arm(id: string, e: Entry) {
-    const delay = Math.max(0, e.req.expiresAt - this.now()) + 50;
-    e.timer = setTimeout(() => {
-      const cur = this.entries.get(id);
-      if (cur === e && !e.outcome) this.finish(id, e, { cancelled: true, name: e.req.name, reason: 'timed out' });
-    }, Math.min(delay, 2 ** 31 - 1));
-    e.timer.unref?.();
-  }
-
   /** A new request, checked: a bad name or target is refused here, before any card shows. */
-  async open(c: SecretCaller, input: { name?: unknown; why?: unknown; target?: unknown; kind?: unknown; accept?: unknown }, roots: string[], waitMs = WAIT_MS): Promise<SecretRequest> {
+  async open(c: SecretCaller, input: { name?: unknown; why?: unknown; target?: unknown; kind?: unknown; accept?: unknown }, roots: string[]): Promise<SecretRequest> {
     const name = checkName(input.name);
     const why = typeof input.why === 'string' && input.why.trim() ? input.why.trim().slice(0, 500) : null;
     if (!why) throw new SecretError(400, 'why is required: one line on what the secret is for');
@@ -264,7 +258,7 @@ export class SecretRequests {
       if (!cloudBox) await checkGitSafe(target);
     }
     // One open request per key and file: asking again replaces the old card.
-    for (const [id, e] of this.entries) if (!e.outcome && e.req.name === name && e.req.target === target) this.finish(id, e, { cancelled: true, name, reason: 'asked again' });
+    for (const [id, e] of this.entries) if (!e.outcome && e.req.name === name && e.req.target === target) this.finish(id, e, { cancelled: true, name, reason: 'asked again' }, true);
     const now = this.now();
     const req: SecretRequest = {
       id: randomUUID(),
@@ -278,15 +272,13 @@ export class SecretRequests {
       orchestratorId: c.orchestrator?.id ?? null,
       workspaceId: c.workspace.id,
       createdAt: now,
-      expiresAt: now + waitMs,
       kind,
       accept,
       maxBytes: MAX_FILE_BYTES,
       envTarget,
     };
-    const entry: Entry = { req, lastPoll: now, outcome: null, busy: false, waiters: new Set(), ...(cloudBox ? { box: { id: cloudBox, writer: null } } : {}) };
+    const entry: Entry = { req, lastPoll: now, outcome: null, busy: false, waiters: new Set(), detached: false, ...(cloudBox ? { box: { id: cloudBox, writer: null } } : {}) };
     this.entries.set(req.id, entry);
-    this.arm(req.id, entry);
     this.changed();
     return req;
   }
@@ -307,8 +299,7 @@ export class SecretRequests {
     const e = this.entries.get(id);
     if (!e) return Promise.resolve('gone');
     e.lastPoll = this.now();
-    e.restored = false;
-    if (!e.outcome && this.now() > e.req.expiresAt) this.finish(id, e, { cancelled: true, name: e.req.name, reason: 'timed out' });
+    e.detached = false;
     if (e.outcome) return Promise.resolve(this.take(id, e));
     return new Promise((done) => {
       const timer = setTimeout(() => {
@@ -326,13 +317,27 @@ export class SecretRequests {
   }
 
   /**
+   * The caller stops waiting for now: the outcome when the user already answered, else `pending` and the request stays
+   * open, its card in Needs-you, and whoever answers it later, the requester is told (`notify`).
+   */
+  detach(id: string): SecretOutcome | 'pending' | 'gone' {
+    const e = this.entries.get(id);
+    if (!e) return 'gone';
+    if (e.outcome) return this.take(id, e);
+    e.detached = true;
+    for (const w of e.waiters) w('pending');
+    e.waiters.clear();
+    return 'pending';
+  }
+
+  /**
    * The user saved or cancelled on the card. A value is checked, registered for redaction, and written; the request then
    * resolves for its waiting agent. Throws `SecretError` 409 when it is no longer open, 400 for a bad value, 403 when the
    * target stopped being a safe place (it became a symlink, it is tracked now).
    */
   async answer(id: string, a: SecretAnswer): Promise<SecretOutcome> {
     const e = this.live(id);
-    if (!e || e.outcome) throw new SecretError(409, 'This request is no longer waiting: the agent stopped, it timed out, or it was already answered.');
+    if (!e || e.outcome) throw new SecretError(409, 'This request is no longer open: it was already answered or cancelled.');
     if (e.busy) throw new SecretError(409, 'This request is already being saved.');
     const { name, target } = e.req;
     if (a?.cancel === true) {
@@ -375,7 +380,7 @@ export class SecretRequests {
    */
   async answerFile(id: string, filename: string, bytes: Buffer): Promise<SecretOutcome> {
     const e = this.live(id);
-    if (!e || e.outcome) throw new SecretError(409, 'This request is no longer waiting: the agent stopped, it timed out, or it was already answered.');
+    if (!e || e.outcome) throw new SecretError(409, 'This request is no longer open: it was already answered or cancelled.');
     if (e.req.kind !== 'file') throw new SecretError(400, 'This request wants a pasted value, not a file.');
     if (e.busy) throw new SecretError(409, 'This request is already being saved.');
     const { name, accept, envTarget } = e.req;
@@ -423,7 +428,7 @@ export class SecretRequests {
   /** Save into a cloud box: through the attached writer only; nothing touches a file on this Mac. */
   private async answerBox(id: string, e: Entry, value: string): Promise<SecretOutcome> {
     const { name, target } = e.req;
-    const writer = e.box?.writer;
+    const writer = e.box?.writer ?? (e.box ? this.boxWriterFor(e.box.id) : null);
     if (!writer) throw new SecretError(409, 'The cloud Session is not connected to this request any more: ask it to request the secret again.');
     e.busy = true;
     try {
@@ -444,7 +449,6 @@ export class SecretRequests {
     const e = this.entries.get(id);
     if (!e) return;
     this.entries.delete(id);
-    clearTimeout(e.timer);
     for (const w of e.waiters) w('gone');
     this.changed();
   }
@@ -463,28 +467,41 @@ export class SecretRequests {
       .sort((a, b) => a.createdAt - b.createdAt);
   }
 
-  /** The entry while its caller is still there and before its deadline (plus a poll's grace to hear it timed out). */
+  /** The entry. A caller not heard from for `STALE_MS` is gone: the request is detached (or, already answered, its outcome is told to the requester). */
   private live(id: string): Entry | null {
     const e = this.entries.get(id);
     if (!e) return null;
-    const t = this.now();
-    if ((!e.waiters.size && !e.restored && t - e.lastPoll > STALE_MS) || t > e.req.expiresAt + STALE_MS) {
-      this.close(id);
-      return null;
+    if (!e.waiters.size && !e.detached && this.now() - e.lastPoll > STALE_MS) {
+      if (e.outcome) {
+        this.entries.delete(id);
+        this.persist();
+        this.notify(e.req, e.outcome);
+        return null;
+      }
+      e.detached = true;
     }
-    if (!e.outcome && t > e.req.expiresAt) this.finish(id, e, { cancelled: true, name: e.req.name, reason: 'timed out' });
     return e;
   }
 
-  /** Settle a request: a waiting caller gets it now, else it is kept for its next poll. The card goes either way. */
-  private finish(id: string, e: Entry, out: SecretOutcome) {
+  /** Looks at every request for a caller that went away (also runs from a timer). */
+  sweep() {
+    for (const id of [...this.entries.keys()]) this.live(id);
+  }
+
+  /**
+   * Settle a request: a waiting caller gets it now; a detached request's requester is told; else it is kept for the
+   * caller's next poll. The card goes either way. `quiet`: nobody is told (an old card replaced by a new ask).
+   */
+  private finish(id: string, e: Entry, out: SecretOutcome, quiet = false) {
     e.outcome = out;
-    clearTimeout(e.timer);
     if (e.waiters.size) {
       const ws = [...e.waiters];
       e.waiters.clear();
       this.entries.delete(id);
       for (const w of ws) w(out);
+    } else if (e.detached || quiet) {
+      this.entries.delete(id);
+      if (!quiet) this.notify(e.req, out);
     }
     this.changed();
   }
@@ -510,10 +527,31 @@ export function toolResult(o: SecretOutcome | 'gone'): Record<string, unknown> {
   return 'saved' in o ? { saved: true, name: o.name, path: o.path } : { cancelled: true, name: o.name, ...(o.reason ? { reason: o.reason } : {}) };
 }
 
-/** Wait for a request to settle, polling in-process (the headless Workspace agent's tool). */
+/** Wait for a request to settle, polling in-process (a server-side waiter such as Prod watch's key connect). */
 export async function waitFor(requests: SecretRequests, id: string): Promise<SecretOutcome | 'gone'> {
   for (;;) {
     const o = await requests.wait(id);
     if (o !== 'pending') return o;
   }
+}
+
+/**
+ * The Workspace agent's tool: wait up to `INLINE_MS` for a quick answer, then detach. `{pending: true, id}` means the card
+ * stays up and the agent gets a `[report]` when the user answers.
+ */
+export async function waitInline(requests: SecretRequests, id: string, ms = INLINE_MS): Promise<Record<string, unknown>> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const left = end - Date.now();
+    if (left <= 0) break;
+    const o = await requests.wait(id, Math.min(POLL_MS, left));
+    if (o !== 'pending') return toolResult(o);
+  }
+  const o = requests.detach(id);
+  return o === 'pending' ? pendingResult(id) : toolResult(o);
+}
+
+/** What a tool returns when the user hasn't answered yet. */
+export function pendingResult(id: string): Record<string, unknown> {
+  return { pending: true, id, note: 'The card stays in Needs you until the user saves or cancels it. You will be told then (a [report] or a message in your pane) with {saved, name, path} or cancelled. Do not ask again; carry on with other work.' };
 }

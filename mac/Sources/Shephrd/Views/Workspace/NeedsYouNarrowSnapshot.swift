@@ -47,7 +47,7 @@ enum NeedsYouNarrowSnapshot {
         promptItem.prompt = prompt
         let secret = SecretRequest(id: "sec1", name: "RAILWAY_TOKEN", why: "To redeploy the API from the release script.",
                                    target: NSHomeDirectory() + "/code/totalis/.env", who: "Release: handle Railway skip",
-                                   paneId: "wA:coinbase.lead", orchestratorId: "wA:coinbase", workspaceId: "wA", createdAt: now, expiresAt: now + 600_000)
+                                   paneId: "wA:coinbase.lead", orchestratorId: "wA:coinbase", workspaceId: "wA", createdAt: now)
         var secretItem = AttentionItem(id: "vault:sec1", workspaceId: "wA", kind: .blocked, title: "Release: handle Railway skip needs RAILWAY_TOKEN",
                                        summary: secret.why, at: now, orchestratorId: "wA:coinbase", paneId: "wA:coinbase.lead", requestId: nil,
                                        pr: nil, options: [], actions: [])

@@ -11,7 +11,7 @@ final class SecretRequestDecodingTests: XCTestCase {
          "requestId": null, "pr": null, "options": [], "actions": [],
          "secret": {"id": "s1", "name": "OPENAI_API_KEY", "why": "To call the API.", "target": "/Users/u/wt/.env",
                     "replaces": true, "who": "Payments", "paneId": "w1:p2", "orchestratorId": "w1:t2", "workspaceId": "w1",
-                    "createdAt": 1, "expiresAt": 2, "kind": "text", "accept": [], "maxBytes": 1048576, "envTarget": null}}
+                    "createdAt": 1, "kind": "text", "accept": [], "maxBytes": 1048576, "envTarget": null}}
         """
         let item = try JSONDecoder().decode(AttentionItem.self, from: Data(json.utf8))
         let s = try XCTUnwrap(item.secret)
@@ -25,7 +25,7 @@ final class SecretRequestDecodingTests: XCTestCase {
     func testFileRequestDecodesAndChecksFiles() throws {
         let json = """
         {"id": "s2", "name": "APNS_AUTH_KEY", "why": "Push.", "target": "/d/secrets/APNS_AUTH_KEY.p8", "replaces": false,
-         "who": "Push", "paneId": null, "orchestratorId": null, "workspaceId": "w1", "createdAt": 1, "expiresAt": 2,
+         "who": "Push", "paneId": null, "orchestratorId": null, "workspaceId": "w1", "createdAt": 1,
          "kind": "file", "accept": [".p8"], "maxBytes": 1048576, "envTarget": null}
         """
         let s = try JSONDecoder().decode(SecretRequest.self, from: Data(json.utf8))
@@ -46,7 +46,7 @@ final class SecretRequestDecodingTests: XCTestCase {
 
     func testDisplayTargetShortensHome() {
         let s = SecretRequest(id: "s", name: "A", why: "", target: NSHomeDirectory() + "/.shephrd/.env", who: "W",
-                              workspaceId: "w", createdAt: 0, expiresAt: 0)
+                              workspaceId: "w", createdAt: 0)
         XCTAssertEqual(s.displayTarget, "~/.shephrd/.env")
     }
 }

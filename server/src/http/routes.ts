@@ -14,7 +14,9 @@ import { ScreenPromptError, stuckPrompts } from '../prompts/stuck.ts';
 import { pendingPrompts } from '../prompts/pending.ts';
 import { promptRouter } from '../prompts/routes.ts';
 import { secretRequests } from '../secrets/requests.ts';
+import { secretNotifier } from '../secrets/notify.ts';
 import { secretRouter } from '../secrets/routes.ts';
+import { writeBoxEnv } from '../cloud/envwrite.ts';
 import { composioRouter } from '../composio/routes.ts';
 import { instaboxRouter } from '../cloud/routes.ts';
 import { setupRouter } from '../setup/routes.ts';
@@ -51,7 +53,7 @@ import { markActed } from '../workspace-agent/phase.ts';
 import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { CorrectionError, VERDICTS } from '../triage/status-check.ts';
 import { redactJsonBodies, sseFrame } from './redact-out.ts';
-import { cloudActed, cloudLinkOf, reconnectMirror } from '../cloud/session.ts';
+import { cloud, cloudActed, cloudLinkOf, reconnectMirror } from '../cloud/session.ts';
 import { ReattachError } from '../cloud/reattach.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { stats } from '../transcripts/stats.ts';
@@ -474,6 +476,9 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(machinesRouter(fleet));
   const workspaceAgents = workspaceAgentRouter(fleet, prompts);
   r.use(workspaceAgents);
+  // A secret answered after its agent stopped waiting: tell the agent (secrets/notify.ts), and write into a cloud box when its call handler is gone.
+  secretRequests.notify = secretNotifier({ report: (ws, text) => workspaceAgents.agents.get(ws).report(text), prompt: (pane, text) => promptPane(pane, text) });
+  secretRequests.boxWriterFor = (boxId) => (name, value) => writeBoxEnv(cloud().boxes.provider, boxId, name, value);
   // The Supervisor (supervisor/): one headless agent above every Workspace agent; its own tables, never `workspace_agents`.
   const supervisor = supervisorRouter(fleet, { agents: workspaceAgents.agents });
   // A Workspace agent's reply to a Supervisor instruction goes back as `[report] <Workspace> replied: …` (workspace-agent/agent.ts `instruct`).

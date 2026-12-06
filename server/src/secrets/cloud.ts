@@ -5,11 +5,12 @@
  *
  *   POST /api/mcp/secret {name, why}  → the request and its Needs-you card (target: the box's `~/.config/shephrd/env`)
  *   attach the box writer              → `secretRequests.attachBoxWriter(id, boxId, writeBoxEnv(provider, boxId, …))`
- *   POST /api/mcp/secret/:id/poll      → repeated (each held ≤ 20 s) until the user saves or cancels
- *   POST /api/mcp/secret/:id/close     → on any way out that isn't a settled result
+ *   POST /api/mcp/secret/:id/poll      → repeated (each held ≤ 20 s) for up to `INLINE_MS`
+ *   POST /api/mcp/secret/:id/detach    → then the result if it came meanwhile, else `{pending: true, id}`: the card stays
+ *                                        until the user answers, and the box is told then (`secrets/notify.ts`, into its pane)
  *
  * When the user saves, `SecretRequests.answer` calls the writer: the value goes into the box over exec stdin and is
- * never written on this Mac. The reply the box gets is `{saved: true, name, path}` or `{cancelled: true, …}`, as
+ * never written on this Mac. The reply the box gets is `{saved: true, name, path}`, `{cancelled: true, …}` or `{pending: true, id}`, as
  * locally; every error is passed through `redact` and capped. The bridge runs the handler detached and keeps the box
  * on the fast poll (and the pane's lease) while it waits.
  */
@@ -17,14 +18,14 @@ import type { CallContext, CallSpec, ReplyBody } from '../cloud/calls.ts';
 import { writeBoxEnv } from '../cloud/envwrite.ts';
 import { redact } from '../redact.ts';
 import { NAME_RE } from './envfile.ts';
-import { type SecretRequests, WAIT_MS, secretRequests } from './requests.ts';
+import { INLINE_MS, type SecretRequests, pendingResult, secretRequests } from './requests.ts';
 
 const MCP = '/api/mcp';
 const ID_RE = /^[0-9a-f-]{36}$/;
 /** One poll is held ≤ 20 s by the server; the loopback gives it room. */
 const POLL_TIMEOUT_MS = 30_000;
-/** Past the request's own deadline (it times out on the server first), the handler gives up. */
-const HANDLER_DEADLINE_MS = WAIT_MS + 2 * 60_000;
+/** The handler waits for a quick answer this long, then detaches: the card stays up and the box is told when the user answers. */
+const HANDLER_DEADLINE_MS = INLINE_MS + 60_000;
 const MAX_ERR = 500;
 
 const capErr = (s: string) => {
@@ -62,7 +63,7 @@ export function requestSecretCall(requests: SecretRequests = secretRequests, now
         await close();
         return { ok: false, status: 409, error: 'This pane is not the cloud Session that opened the request' };
       }
-      const deadline = now() + HANDLER_DEADLINE_MS;
+      const deadline = now() + INLINE_MS;
       try {
         while (now() < deadline) {
           const res = await ctx.loopback({ method: 'POST', route: `${MCP}/secret/${id}/poll`, paneId: ctx.paneId, body: {}, timeoutMs: POLL_TIMEOUT_MS });
@@ -74,10 +75,12 @@ export function requestSecretCall(requests: SecretRequests = secretRequests, now
           if (out.result) return { ok: true, status: 200, result: cleanResult(out.result) };
           if (!out.pending) return { ok: true, status: 200, result: { cancelled: true, reason: 'the request is gone' } };
         }
-        await close();
-        return { ok: true, status: 200, result: { cancelled: true, name, reason: 'timed out' } };
+        const res = await ctx.loopback({ method: 'POST', route: `${MCP}/secret/${id}/detach`, paneId: ctx.paneId, body: {}, timeoutMs: 15_000 });
+        if (res.status < 200 || res.status >= 300) return { ok: false, status: res.status, error: capErr(errorOf(res.body, res.status)) };
+        const out = (res.body ?? {}) as { result?: unknown };
+        return { ok: true, status: 200, result: out.result ? cleanResult(out.result) : pendingResult(id) };
       } catch (err) {
-        await close();
+        // The card stays: the user can still answer it, and the box is told then.
         return { ok: false, status: 502, error: capErr(`Shephrd couldn't run request_secret: ${(err as Error).message}`) };
       }
     },

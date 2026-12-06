@@ -34,10 +34,11 @@ const CLOUD = process.env.SHEPHRD_CLOUD === '1';
 export { appendOutbox };
 
 /**
- * request_secret waits for the user to paste the key: the server's own wait (15 min, secrets/requests.ts `WAIT_MS`)
- * plus its handler's grace, so the box hears the real outcome rather than `pending`.
+ * request_secret waits up to a minute for a quick answer (the server's `INLINE_MS`, secrets/requests.ts), then returns
+ * `{pending: true, id}`: the card has no time limit, and the requester is told when the user answers. The box hears the
+ * outcome or `pending` from the server's handler within about 80 s.
  */
-const REQUEST_SECRET_TIMEOUT_MS = 18 * 60_000;
+const REQUEST_SECRET_TIMEOUT_MS = 3 * 60_000;
 const SECRET_PENDING_NOTE = "Shephrd hasn't answered request_secret yet (the Mac may be asleep). Don't ask again; check ~/.config/shephrd/env later.";
 
 /** Per-tool wait for a reply in a box, when not the default 60 s. Reports return fast: they matter even unanswered. */
@@ -90,35 +91,33 @@ async function api(method, path, body) {
 }
 
 /**
- * `request_secret`: open the request, then wait for the user in short polls (each under the server's 20 s hold), so no
- * single HTTP call outlives a proxy or socket timeout. If this process is interrupted mid-wait, the server stops
- * hearing polls and drops the card on its own. The result never holds the value: the server never sends it.
+ * `request_secret`: open the request, then wait for a quick answer in short polls (each under the server's 20 s hold, for
+ * `INLINE_MS` in all) so no single HTTP call outlives a proxy or socket timeout. Then `detach`: the card stays in Needs-you
+ * with no time limit and the result is `{pending: true, id}`; when the user answers, Shephrd types the outcome into this
+ * pane. The server keeps open requests across a restart, so an unreachable server mid-wait is retried with backoff until
+ * the inline time is up. The result never holds the value: the server never sends it.
  */
 async function requestSecret(a) {
   const opened = await api('POST', '/secret', { name: a.name, why: a.why, target: a.target, kind: a.kind, accept: a.accept });
-  // The server keeps open requests across a restart (secrets/requests.ts), so a restart or deploy mid-wait is not the end:
-  // poll again with backoff until the request resolves or its deadline (plus a grace) passes.
-  const deadline = (typeof opened.expiresAt === 'number' ? opened.expiresAt : Date.now() + 15 * 60_000) + 60_000;
+  const id = encodeURIComponent(opened.id);
+  const deadline = Date.now() + (typeof opened.inlineMs === 'number' ? opened.inlineMs : 60_000);
   let delay = 500;
-  try {
-    for (;;) {
-      let out;
-      try {
-        out = await api('POST', `/secret/${encodeURIComponent(opened.id)}/poll`);
-      } catch (err) {
-        if (!err.unreachable || Date.now() > deadline) throw err;
-        await new Promise((r) => setTimeout(r, delay));
-        delay = Math.min(delay * 2, 10_000);
-        continue;
-      }
-      delay = 500;
-      if (out.result) return out.result;
-      if (!out.pending) return { cancelled: true, reason: 'the request is gone' };
+  while (Date.now() < deadline) {
+    let out;
+    try {
+      out = await api('POST', `/secret/${id}/poll`);
+    } catch (err) {
+      if (!err.unreachable) throw err;
+      await new Promise((r) => setTimeout(r, delay));
+      delay = Math.min(delay * 2, 10_000);
+      continue;
     }
-  } catch (err) {
-    await api('POST', `/secret/${encodeURIComponent(opened.id)}/close`).catch(() => {});
-    throw err;
+    delay = 500;
+    if (out.result) return out.result;
+    if (!out.pending) return { cancelled: true, reason: 'the request is gone' };
   }
+  const out = await api('POST', `/secret/${id}/detach`);
+  return out.result ?? out;
 }
 
 /** A one-tap choice for the user (`ask_decision`, `report_to_workspace` `choices`): a button under the message and on the card. */
@@ -465,7 +464,7 @@ const TOOLS = [
   {
     name: 'request_secret',
     description:
-      'Ask the user for an API key or other secret without it passing through you or the chat. Call this instead of asking the user to paste a key in chat. A "Needs you" card on their Mac and iPhone (with a push) shows the key name, why you need it and the file, with a secure paste field. When they save, Shephrd writes `NAME=value` into the env file (created if missing, other lines kept, mode 600) and you get only `{saved: true, name, path}`, or `{cancelled: true}` if they cancel or it times out (15 minutes). The call waits until then. The target defaults to `.env` at the root of your worktree; it must be an env file (.env, .env.local, name.env) inside your worktree, this Workspace\'s repo or Shephrd\'s data dir, and gitignored. Load the key from that file; never print, echo or log it. For a secret that is a file (an Apple push .p8, a .pem, a service-account .json) pass `kind: "file"` and/or `accept: [".p8"]`: the card takes a dropped or picked file (at most 1 MB, only those extensions) and saves it mode 600 to `<Shephrd data dir>/secrets/NAME<ext>`; you get `{saved: true, name, path}` with that path (add `target` to also put the file text into env var NAME there). Not available in a cloud Session. In a cloud Session the key always goes into `~/.config/shephrd/env` in your box (leave target out): `set -a; . ~/.config/shephrd/env; set +a` before the command that needs it.',
+      'Ask the user for an API key or other secret without it passing through you or the chat. Call this instead of asking the user to paste a key in chat. A "Needs you" card on their Mac and iPhone (with a push) shows the key name, why you need it and the file, with a secure paste field. When they save, Shephrd writes `NAME=value` into the env file (created if missing, other lines kept, mode 600) and you get only `{saved: true, name, path}`, or `{cancelled: true}` if they cancel. The call waits up to a minute for a quick answer; after that it returns `{pending: true, id}` and the card stays in Needs you with no time limit: when the user saves or cancels, Shephrd types the outcome into your pane (`{saved, name, path}` or cancelled, never the value). Do not ask again while it is pending; carry on with other work. The target defaults to `.env` at the root of your worktree; it must be an env file (.env, .env.local, name.env) inside your worktree, this Workspace\'s repo or Shephrd\'s data dir, and gitignored. Load the key from that file; never print, echo or log it. For a secret that is a file (an Apple push .p8, a .pem, a service-account .json) pass `kind: "file"` and/or `accept: [".p8"]`: the card takes a dropped or picked file (at most 1 MB, only those extensions) and saves it mode 600 to `<Shephrd data dir>/secrets/NAME<ext>`; you get `{saved: true, name, path}` with that path (add `target` to also put the file text into env var NAME there). Not available in a cloud Session. In a cloud Session the key always goes into `~/.config/shephrd/env` in your box (leave target out): `set -a; . ~/.config/shephrd/env; set +a` before the command that needs it.',
     inputSchema: {
       type: 'object',
       properties: {

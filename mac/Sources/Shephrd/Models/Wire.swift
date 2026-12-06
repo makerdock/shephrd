@@ -2121,7 +2121,6 @@ struct SecretRequest: Codable, Hashable, Sendable, Identifiable {
     var orchestratorId: String?
     var workspaceId: String
     var createdAt: Double
-    var expiresAt: Double
     /// `file`: the user uploads a file (drop, Choose file…, Files picker) instead of pasting; `target` is where it is stored.
     var kind: Kind = .text
     /// `file` only: the extensions the card takes (`[".p8"]`, lower case); empty = any.

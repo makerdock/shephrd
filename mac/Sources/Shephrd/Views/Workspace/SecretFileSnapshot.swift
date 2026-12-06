@@ -14,7 +14,7 @@ enum SecretFileSnapshot {
     static func request(accept: [String] = [".p8"]) -> SecretRequest {
         SecretRequest(id: "sec-file", name: "APNS_AUTH_KEY", why: "To sign Apple push notifications from the server.",
                       target: NSHomeDirectory() + "/.shephrd/secrets/APNS_AUTH_KEY.p8", who: "iPhone push on TestFlight",
-                      paneId: nil, orchestratorId: nil, workspaceId: "wA", createdAt: 0, expiresAt: 1, kind: .file, accept: accept)
+                      paneId: nil, orchestratorId: nil, workspaceId: "wA", createdAt: 0, kind: .file, accept: accept)
     }
 
     static func states() -> [(String, SecretFileForm)] {

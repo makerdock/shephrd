@@ -144,13 +144,14 @@ agent `cat`s the file) it is redacted like a typed token.
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/mcp/secret` `{name, why, target?, kind?, accept?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, expiresAt, pollMs}`. Errors as above. |
-| POST | `/mcp/secret/:id/poll` | Waits up to 20 s: `{pending: true}`, or `{result}` (the tool result above). A request not polled for 60 s is dropped with its card, except one restored after a server restart: open requests persist (metadata only) in `<dataDir>/secret-requests.json`, keep their card until `expiresAt`, and the MCP tool re-polls with backoff while the server is down. |
-| POST | `/mcp/secret/:id/close` | The tool call was interrupted: the card goes. |
-| POST | `/secrets/:id/answer` `SecretAnswer` | The app's answer: `{value}` or `{cancel: true}`. Returns `SecretAnswerResult {ok, saved?, cancelled?, name, path?}` (never the value) once the file is written. 409 when it is no longer open (answered, timed out, the agent stopped), 400 a bad value, 403 when the file stopped being safe. On the LAN too (below). |
+| POST | `/mcp/secret` `{name, why, target?, kind?, accept?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, pollMs, inlineMs}`. A request has no time limit: its card stays in Needs you until the user saves or cancels it. Errors as above. |
+| POST | `/mcp/secret/:id/poll` | Waits up to 20 s: `{pending: true}`, or `{result}` (the tool result above). The tool polls for `inlineMs` (60 s) so a quick answer returns inline. |
+| POST | `/mcp/secret/:id/detach` | The tool stops waiting: `{result}` if the user answered meanwhile, else `{pending: true, id, note}` and the request stays open. A caller not polling for 60 s is detached the same way. When the user later saves or cancels, the requester is told: a `[report]` to the Workspace agent (its own tool), or a `[shephrd]` message typed into the requesting Session's pane (a cloud Session's goes into its box), with `{saved: true, name, path}` or `{cancelled: true, name}`, never the value. A busy or blocked pane is retried a few times, then the Workspace agent is told to pass it on. Open requests (metadata only, boxes included) persist in `<dataDir>/secret-requests.json` and come back detached after a restart. |
+| POST | `/mcp/secret/:id/close` | Drops the request and its card (a cloud call that could not bind its box). |
+| POST | `/secrets/:id/answer` `SecretAnswer` | The app's answer: `{value}` or `{cancel: true}`. Returns `SecretAnswerResult {ok, saved?, cancelled?, name, path?}` (never the value) once the file is written. 409 when it is no longer open (answered or cancelled already), 400 a bad value, 403 when the file stopped being safe. On the LAN too (below). |
 
 The card: `kind: 'blocked'`, id `vault:<id>`, `secret: SecretRequest {id, name, why, target, replaces, who, paneId,
-orchestratorId, workspaceId, createdAt, expiresAt, kind, accept, maxBytes, envTarget}`, no options or actions. The notification title is `Secret · <who>
+orchestratorId, workspaceId, createdAt, kind, accept, maxBytes, envTarget}`, no options or actions. The notification title is `Secret · <who>
 needs <name>`.
 
 **From a cloud Session's box** (#188): the same tool, the same routes, the same card, but nothing is written on this
