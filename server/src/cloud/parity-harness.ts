@@ -77,6 +77,8 @@ export async function startParityCore(opts: ParityCoreOptions): Promise<ParityCo
   process.env.HOME = macHome;
   process.env.SHEPHRD_DATA_DIR = path.join(dir, 'data');
   fs.mkdirSync(process.env.SHEPHRD_DATA_DIR, { recursive: true });
+  // The local-agent limit defaults to the host's cores − 1 (1 on a 2-core box), so the second spawn of a run would queue.
+  fs.writeFileSync(path.join(process.env.SHEPHRD_DATA_DIR, 'local-agents.json'), JSON.stringify({ limit: 64 }));
   process.env.HERDR_SOCKET_PATH = path.join(dir, 'h.sock');
   process.env.SHEPHRD_HERDR_AUTOSTART = '0';
   process.env.SHEPHRD_ARTIFACT_TMP_ROOTS = '';

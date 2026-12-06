@@ -11,6 +11,16 @@ process.env.HERDR_SOCKET_PATH = path.join(dir, 'herdr.sock');
 const { LAUNCH_SETTLE_MS, launchPokeTimes, settleLaunch, startAgent } = await import('./client.ts');
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
+/** The watch's timer is unref'd (it never keeps herdr's client alive), so a test with no socket open holds the loop itself. */
+async function holdLoop<T>(run: () => Promise<T>): Promise<T> {
+  const keep = setInterval(() => {}, 1_000);
+  try {
+    return await run();
+  } finally {
+    clearInterval(keep);
+  }
+}
+
 /** A herdr that answers `agent.get` with these `launch_pending` values in turn (the last one repeats). */
 async function withHerdr(pending: (boolean | 'gone')[], run: (calls: string[]) => Promise<void>) {
   const calls: string[] = [];
@@ -86,13 +96,13 @@ test('a read herdr did not answer still leaves the next one owed', async () => {
     if (reads++ === 0) throw new HerdrError('timeout', 'herdr agent.get timed out');
     return false;
   };
-  await settleLaunch('wSettle:p7', 100, { settleMs: 20, pending }).done;
+  await holdLoop(() => settleLaunch('wSettle:p7', 100, { settleMs: 20, pending }).done);
   assert.equal(reads, 2);
 });
 
 test('herdr never saying the launch is over costs three reads, no more', async () => {
   let reads = 0;
-  await settleLaunch('wSettle:p4', 40, { settleMs: 10, pending: async () => (reads++, true) }).done;
+  await holdLoop(() => settleLaunch('wSettle:p4', 40, { settleMs: 10, pending: async () => (reads++, true) }).done);
   assert.equal(reads, launchPokeTimes(40, 10).length);
   assert.equal(reads, 3);
 });
@@ -102,7 +112,7 @@ test('a second start on the same pane replaces the first watch', async () => {
   let second = 0;
   const a = settleLaunch('wSettle:p5', 100, { settleMs: 20, pending: async () => (first++, false) });
   const b = settleLaunch('wSettle:p5', 100, { settleMs: 20, pending: async () => (second++, false) });
-  await Promise.all([a.done, b.done]);
+  await holdLoop(() => Promise.all([a.done, b.done]));
   assert.equal(first, 0);
   assert.equal(second, 1);
 });
