@@ -12,7 +12,7 @@ import { localOnly } from '../http/guard.ts';
 import { db } from '../store/db.ts';
 import { assistantLine, userLine } from '../workspace-agent/acpx-backend.ts';
 import type { AgentBackend, BackendEvents, BackendUserContent } from '../workspace-agent/backend.ts';
-import { SupervisorAgent, supervisorCwd, supervisorGuardDecision } from './agent.ts';
+import { SupervisorAgent, supervisorCwd, supervisorGuardDecision, supervisorToolOptions } from './agent.ts';
 import { buildSupervisorContext, buildSupervisorPrompt, CONTEXT_WORKSPACES } from './prompt.ts';
 import { supervisorRouter } from './routes.ts';
 import { readSupervisorSettings, readSupervisorState } from './store.ts';
@@ -236,6 +236,16 @@ describe('Supervisor hard rules and context', () => {
     assert.equal(supervisorGuardDecision('Bash', { command: 'git status' })!.decision, 'allow');
     assert.equal(supervisorGuardDecision('Bash', { command: 'gh pr list' })!.decision, 'allow');
     assert.equal(supervisorGuardDecision('Read', {}), null);
+    assert.equal(supervisorGuardDecision('mcp__shephrd__merge_pr', {})?.decision, 'allow', 'its own tools are approved by the guard, not a bare allowedTools entry');
+  });
+
+  it('no bare allowedTools entry shadows canUseTool; a gated tool still reaches a gate', () => {
+    assert.deepEqual(supervisorToolOptions().allowedTools, []);
+    // The SDK's shadow check: any allowedTools entry without "(" is bare.
+    assert.deepEqual(supervisorToolOptions().allowedTools.filter((r) => !r.includes('(')), []);
+    // Edits are still refused by the PreToolUse guard and the disallow list.
+    assert.equal(supervisorGuardDecision('Edit', {})?.decision, 'deny');
+    assert.ok(supervisorToolOptions().disallowedTools.includes('Edit'));
   });
 
   it('the prompt states the hard rules', () => {

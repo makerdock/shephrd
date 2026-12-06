@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { runCli } from './instabox.ts';
+import { runCli, secretCovers } from './instabox.ts';
 
 test('a CLI that exits without reading stdin is a result, not a crash (EPIPE)', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instabox-epipe-'));
@@ -60,4 +60,14 @@ test('apiAuth: nothing (no file, unreadable file, empty fields) is null', () => 
   assert.equal(apiAuth(NOW, withCreds(null)), null);
   assert.equal(apiAuth(NOW, withCreds({ apiKey: '', accessToken: '' })), null);
   assert.equal(apiAuth(NOW, withCreds('not an object')), null);
+});
+
+test('secretCovers: a dashboard Secret (wildcard host, no delivery field) counts; plain-env or host-less ones do not', () => {
+  const H = ['nomac.app'];
+  assert.equal(secretCovers([{ name: 'NOMAC_API_KEY', delivery: 'proxy', hosts: ['nomac.app'] }], 'NOMAC_API_KEY', H), true);
+  assert.equal(secretCovers([{ name: 'NOMAC_API_KEY', hosts: ['nomac.app', 'x.dev'] }], 'NOMAC_API_KEY', H), true);
+  assert.equal(secretCovers([{ name: 'NOMAC_API_KEY', delivery: 'proxy', hosts: ['*.nomac.app'] }], 'NOMAC_API_KEY', ['api.nomac.app']), true);
+  assert.equal(secretCovers([{ name: 'NOMAC_API_KEY', delivery: 'env', hosts: ['nomac.app'] }], 'NOMAC_API_KEY', H), false);
+  assert.equal(secretCovers([{ name: 'NOMAC_API_KEY', delivery: 'proxy' }], 'NOMAC_API_KEY', H), false);
+  assert.equal(secretCovers([{ name: 'OTHER', delivery: 'proxy', hosts: H }], 'NOMAC_API_KEY', H), false);
 });

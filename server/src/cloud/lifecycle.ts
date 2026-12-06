@@ -154,12 +154,16 @@ export class CloudBoxes {
       });
       return { box: created, warning: decision.warning, hasNomac: !!nomac };
     });
+    const skills = this.safeSkills();
+    // One line per box: whether the registry's skills (#328) went along with the setup script. Names only, no content.
+    console.log(skills.length ? `[cloud] skills sync box=${box.id}: ${skills.length} skills (${skills.map((k) => k.name).join(', ')})` : `[cloud] skills sync box=${box.id}: skipped, no skills to sync`);
     try {
-      const out = await this.provider.exec(box.id, preworkScript({ ...input, nomac: hasNomac, skills: this.safeSkills() }), { timeoutMs: 10 * 60_000 });
+      const out = await this.provider.exec(box.id, preworkScript({ ...input, nomac: hasNomac, skills }), { timeoutMs: 10 * 60_000 });
       if (out.code !== 0 || !out.stdout.includes('SHEPHRD_PREWORK_OK')) {
         throw new CloudError(502, `Setting up the box failed (exit ${out.code}): ${(out.stderr || out.stdout).trim().split('\n').slice(-6).join(' | ')}`);
       }
     } catch (err) {
+      console.error(`[cloud] skills sync box=${box.id} failed (box setup failed; box deleted):`, redact((err as Error).message));
       await this.provider.remove(box.id).catch((e) => console.error(`[cloud] couldn't delete ${box.id} after a failed setup:`, redact((e as Error).message)));
       throw err instanceof CloudError ? err : new CloudError(502, (err as Error).message);
     }

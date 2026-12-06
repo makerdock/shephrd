@@ -228,6 +228,16 @@ export function execResult(r: CliResult): ExecResult {
 /** ssh options on the mirror's attach line (`attachArgv`): short network drops survive, dead sessions end within 2 min. */
 export const KEEPALIVE_OPTIONS = ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=8'];
 
+/**
+ * Whether `secrets ls` shows a Secret `name` that the egress proxy delivers on every one of `hosts`. A Secret added in
+ * the dashboard may list a wildcard host (`*.nomac.app`) or omit `delivery`, so both count; a Secret delivered as plain
+ * env or without hosts does not (the key would not be swapped in on requests to `hosts`). Pure, for tests.
+ */
+export function secretCovers(items: { name?: string; delivery?: string; hosts?: string[] }[], name: string, hosts: string[]): boolean {
+  const covers = (pattern: string, host: string) => pattern === host || (pattern.startsWith('*.') && host.endsWith(pattern.slice(1)));
+  return items.some((i) => i.name === name && (i.delivery === undefined || i.delivery === 'proxy') && hosts.every((h) => i.hosts?.some((p) => covers(p, h))));
+}
+
 export class InstaboxProvider implements BoxProvider {
   readonly name = 'instabox';
 
@@ -258,8 +268,7 @@ export class InstaboxProvider implements BoxProvider {
 
   async hasSecret(name: string, hosts: string[]): Promise<boolean> {
     const out = await cliJson<{ items?: { name?: string; delivery?: string; hosts?: string[] }[] }>(['secrets', 'ls'], { timeoutMs: 30_000 });
-    const s = (out.items ?? []).find((i) => i.name === name && i.delivery === 'proxy');
-    return !!s && hosts.every((h) => s.hosts?.includes(h));
+    return secretCovers(out.items ?? [], name, hosts);
   }
 
   async remove(boxId: string): Promise<void> {

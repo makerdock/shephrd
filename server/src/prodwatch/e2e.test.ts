@@ -42,7 +42,7 @@ function rig(clock: { now: number }) {
   });
   fleet.on('event', (ev: ServerEvent) => events.push(ev));
   const agents = { get: (id: string) => ({ report: (text: string, tag: string) => void briefs.push({ workspaceId: id, text, tag }) }) };
-  const pipeline = livePipeline(fleet as never, agents as never);
+  const pipeline = livePipeline(fleet as never, agents as never, () => clock.now); // the pipeline's own clock too: it drops anomalies last seen over a day before the real now
   const run = async (args: string[]) => (args.includes('cat') ? QUERY_LINES : BURST);
   const adapter = createJournalAdapter(run);
   const scanner = new ProdWatchScanner({

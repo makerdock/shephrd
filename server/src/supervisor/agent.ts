@@ -51,11 +51,21 @@ export const supervisorCwd = () => path.join(config.dataDir, 'supervisor');
 /** The PreToolUse decision for one tool call: edits denied, destructive shell refused, the rest runs. Null: falls through. Pure. */
 export function supervisorGuardDecision(toolName: string, toolInput: unknown): { decision: 'allow' | 'deny'; reason: string } | null {
   if (WRITE_TOOLS.includes(toolName)) return { decision: 'deny', reason: 'The Supervisor does not edit files. Instruct a Workspace agent to make changes.' };
+  // Its own in-process tools are approved here, not by a bare `allowedTools` entry (which shadows `canUseTool`, SDK warning).
+  if (toolName.startsWith('mcp__shephrd__')) return { decision: 'allow', reason: "Shephrd's own tool" };
   if (toolName !== 'Bash') return null;
   const command = String((toolInput as { command?: unknown } | undefined)?.command ?? '');
   if (isReadOnlyCommand(command)) return { decision: 'allow', reason: 'read-only command' };
   if (DESTRUCTIVE_COMMAND.test(command)) return { decision: 'deny', reason: DESTRUCTIVE_REFUSAL };
   return { decision: 'allow', reason: 'yolo mode' };
+}
+
+/**
+ * The Supervisor's SDK tool lists. `allowedTools` stays empty: a bare entry (`mcp__shephrd__*`) auto-approves the whole
+ * tool before `canUseTool` is consulted, which is what the SDK's CLAUDE_SDK_CAN_USE_TOOL_SHADOWED warning says. Pure, for tests.
+ */
+export function supervisorToolOptions(): { allowedTools: string[]; disallowedTools: string[] } {
+  return { allowedTools: [], disallowedTools: [...WRITE_TOOLS, ...WORKSPACE_AGENT_DENIED_MCPS.map(mcpToolPrefix)] };
 }
 
 export class SupervisorAgent {
@@ -158,8 +168,7 @@ export class SupervisorAgent {
           tools: this.toolDefs(),
           httpMcpServers: composioMcpServer(SUPERVISOR_ID),
           canUseTool: this.canUseTool,
-          allowedTools: ['mcp__shephrd__*'],
-          disallowedTools: [...WRITE_TOOLS, ...WORKSPACE_AGENT_DENIED_MCPS.map(mcpToolPrefix)],
+          ...supervisorToolOptions(),
           skills: undefined,
           turnContext: async (input) => {
             if (input.hook_event_name !== 'UserPromptSubmit') return {};
