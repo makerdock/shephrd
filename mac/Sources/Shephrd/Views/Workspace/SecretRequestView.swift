@@ -1,10 +1,13 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// An agent's `request_secret` on its Needs-you card (`AttentionItem.secret`): who is asking, the key name, why, and the
 /// env file it goes into, with a secure paste field (an eye to show it), Save and Cancel. Save sends the value once with
 /// `POST /api/secrets/:id/answer`; the server writes it into the file and the agent only hears that it was saved. The
 /// value lives in this view's state until then and is cleared on Save, Cancel and when the card goes.
+/// A `file` request (`request.isFile`, e.g. an Apple push `.p8`) shows `SecretFileForm` instead: drop a file on the card or
+/// Choose file…, then Upload (`POST /api/secrets/:id/file`); a wrong type or a too-big file is refused on the card.
 struct SecretRequestView: View {
     @Environment(AppStore.self) private var store
     var request: SecretRequest
@@ -17,6 +20,10 @@ struct SecretRequestView: View {
     private var trimmed: String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
+        if request.isFile { SecretFileForm(request: request) } else { pasteForm }
+    }
+
+    private var pasteForm: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 PromptChip(text: request.name, system: "key.fill")
@@ -94,5 +101,163 @@ struct SecretRequestView: View {
             let failed = await store.answerSecret(request, value: v)
             if let failed { error = failed } else { value = ""; reveal = false }
         }
+    }
+}
+
+/// A file the user picked or dropped, held in memory until Upload and dropped with the card.
+struct PickedSecretFile: Equatable {
+    var name: String
+    var size: Int
+    var data: Data
+}
+
+/// The `file` half of a secret card: a drop target (dashed, tints to the accent while a file is over it) with a "Choose
+/// file…" button, the file once attached (name, size, a remove button), the refusal when it is the wrong type or too big,
+/// and Upload / Cancel. Nothing leaves the Mac until Upload; the bytes are not logged or kept after.
+struct SecretFileForm: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.renderingSnapshot) private var rendering
+    var request: SecretRequest
+    @State private var picked: PickedSecretFile?
+    @State private var error: String?
+    @State private var targeted = false
+    @State private var choosing = false
+
+    init(request: SecretRequest, picked: PickedSecretFile? = nil, error: String? = nil, targeted: Bool = false) {
+        self.request = request
+        _picked = State(initialValue: picked)
+        _error = State(initialValue: error)
+        _targeted = State(initialValue: targeted)
+    }
+
+    private var saving: Bool { store.savingSecrets.contains(request.id) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                PromptChip(text: request.name, system: "key.fill")
+                PromptChip(text: request.acceptLabel, system: "doc")
+                if request.replaces { PromptChip(text: "replaces the current file") }
+            }
+            Text(request.why).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 5) {
+                Image(systemName: "folder").font(.system(size: 10))
+                Text(request.displayTarget).font(Theme.mono(11)).lineLimit(1).truncationMode(.middle)
+            }
+            .foregroundStyle(Theme.textFaint)
+            .help(request.target)
+            dropZone
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill").font(Theme.font(11.5)).foregroundStyle(Theme.destructive)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "lock.fill").font(.system(size: 9.5))
+                Text("Stored on the server, mode 600. The agent only gets the path.").font(Theme.font(11))
+                Spacer()
+                if saving { Spinner(size: 11, color: Theme.text) }
+                Button("Cancel") { cancel() }
+                    .buttonStyle(QuietButtonStyle(fill: .clear, foreground: Theme.text, size: 12, horizontal: 8, vertical: 3))
+                Button("Upload") { upload() }
+                    .buttonStyle(QuietButtonStyle(fill: Theme.accent, foreground: .white, size: 12.5))
+                    .disabled(picked == nil)
+                    .opacity(picked == nil ? 0.45 : 1)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .foregroundStyle(Theme.textFaint)
+        }
+        .disabled(saving)
+        .opacity(saving ? 0.7 : 1)
+        .onDisappear { picked = nil }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: allowedTypes, allowsMultipleSelection: false) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                attach(url)
+            }
+        }
+    }
+
+    /// The zone, taking drops. An off-screen render draws a drop target as a "prohibited" sign, so a snapshot gets it bare.
+    @ViewBuilder private var dropZone: some View {
+        if rendering {
+            zone
+        } else {
+            zone.onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
+                guard let p = providers.first else { return false }
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    if let url { Task { @MainActor in attach(url) } }
+                }
+                return true
+            }
+        }
+    }
+
+    private var zone: some View {
+        VStack(spacing: 7) {
+            if let picked {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.fill").font(.system(size: 15)).foregroundStyle(Theme.accent)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(picked.name).font(Theme.mono(12)).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.middle)
+                        Text(SecretRequest.sizeText(picked.size)).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
+                    }
+                    Spacer(minLength: 8)
+                    Button("Replace") { choosing = true }
+                        .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 11.5, horizontal: 8, vertical: 3))
+                    Button { self.picked = nil; error = nil } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 13)) }
+                        .buttonStyle(.plain).foregroundStyle(Theme.textFaint).help("Remove the file")
+                }
+            } else {
+                Image(systemName: targeted ? "arrow.down.doc.fill" : "arrow.down.doc").font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(targeted ? Theme.accent : Theme.textFaint)
+                Text(targeted ? "Drop to attach" : "Drop \(request.acceptLabel) here").font(Theme.font(12.5, .medium))
+                    .foregroundStyle(targeted ? Theme.textStrong : Theme.text)
+                if !targeted {
+                    HStack(spacing: 5) {
+                        Text("or").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+                        Button("Choose file…") { choosing = true }
+                            .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 11.5, horizontal: 8, vertical: 3))
+                    }
+                    Text("Up to \(SecretRequest.sizeText(request.maxBytes))").font(Theme.font(10.5)).foregroundStyle(Theme.textFaint)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: picked == nil ? 92 : 48)
+        .padding(.horizontal, 10).padding(.vertical, picked == nil ? 10 : 8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(targeted ? Theme.accent.opacity(0.12) : Theme.ink1))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(targeted ? Theme.accent : (error != nil ? Theme.destructive.opacity(0.7) : Theme.line),
+                                                                 style: StrokeStyle(lineWidth: targeted ? 1.5 : 1, dash: picked == nil ? [5, 3] : [])))
+        .animation(rendering ? nil : .easeOut(duration: 0.15), value: targeted)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Drop a \(request.acceptLabel) file here")
+    }
+
+    private var allowedTypes: [UTType] {
+        let types = request.accept.compactMap { UTType(filenameExtension: String($0.dropFirst())) }
+        return types.count == request.accept.count && !types.isEmpty ? types : [.data]
+    }
+
+    /// Reads the file once it passes the card's checks (type and size, from the file's attributes first).
+    private func attach(_ url: URL) {
+        error = nil
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        if let why = request.problem(filename: url.lastPathComponent, size: size) { picked = nil; error = why; return }
+        guard let data = try? Data(contentsOf: url) else { picked = nil; error = "Couldn't read that file."; return }
+        picked = PickedSecretFile(name: url.lastPathComponent, size: data.count, data: data)
+    }
+
+    private func upload() {
+        guard let file = picked else { return }
+        error = nil
+        Task {
+            if let failed = await store.answerSecretFile(request, filename: file.name, data: file.data) { error = failed } else { picked = nil }
+        }
+    }
+
+    private func cancel() {
+        error = nil
+        Task { if let failed = await store.answerSecret(request, value: nil) { error = failed } }
     }
 }

@@ -140,6 +140,18 @@ export function formatValue(v: string): string {
   return `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/`/g, '\\`')}"`;
 }
 
+/**
+ * A text file's contents (a `.p8`, a `.pem`, a one-line JSON) as one env line's value: double-quoted with its newlines
+ * written as `\n` (dotenv expands them). Refuses a backslash (it would not survive the round trip), a NUL or a huge file.
+ */
+export function formatFileText(text: string): string {
+  const t = text.replace(/\r\n/g, '\n').trim();
+  if (!t) throw new SecretError(400, 'the file is empty');
+  if (t.length > MAX_VALUE) throw new SecretError(400, `the file is too long to put in an env var (${MAX_VALUE} characters): drop the env var and use the file's path`);
+  if (/[\\\0]/.test(t)) throw new SecretError(400, 'the file has a backslash or NUL, so it cannot go into an env var: drop the env var and use the file path');
+  return `"${t.replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/`/g, '\\`').replace(/\n/g, '\\n')}"`;
+}
+
 const lineFor = (name: string) => new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=`);
 
 /** Whether `file` already sets `name`. */
@@ -153,8 +165,8 @@ export function hasKey(file: string, name: string): boolean {
 }
 
 /** The file's text with `name` set to `value`: its first line replaced (later duplicates dropped), or one appended. */
-export function upsertText(text: string, name: string, value: string): string {
-  const line = `${name}=${formatValue(value)}`;
+export function upsertText(text: string, name: string, value: string, format: (v: string) => string = formatValue): string {
+  const line = `${name}=${format(value)}`;
   const re = lineFor(name);
   const lines = text === '' ? [] : text.split('\n');
   if (lines.length && lines[lines.length - 1] === '') lines.pop();
@@ -194,14 +206,14 @@ function writeAtomic(file: string, text: string): void {
 }
 
 /** Set `name=value` in `file` (created if missing), atomically, mode 600. */
-export function upsertEnv(file: string, name: string, value: string): void {
+export function upsertEnv(file: string, name: string, value: string, format?: (v: string) => string): void {
   let text = '';
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
   }
-  writeAtomic(file, upsertText(text, name, value));
+  writeAtomic(file, upsertText(text, name, value, format));
 }
 
 /** Drop `name` from `file`, atomically, mode 600. False when the file doesn't set it (nothing is written). */

@@ -3,11 +3,12 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { isUtf8 } from 'node:buffer';
 import type { AttentionItem, Orchestrator, SecretAnswer, SecretRequest, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { BOX_ENV_PATH } from '../cloud/envwrite.ts';
 import { addLiteralSecret, redact } from '../redact.ts';
-import { SecretError, checkGitSafe, checkName, checkValue, hasKey, realRoots, resolveTarget, upsertEnv } from './envfile.ts';
+import { SecretError, checkGitSafe, checkName, checkValue, formatFileText, hasKey, realRoots, resolveTarget, upsertEnv } from './envfile.ts';
 import { recordSaved } from './registry.ts';
 
 /**
@@ -39,6 +40,25 @@ import { recordSaved } from './registry.ts';
  */
 
 export type SecretOutcome = { saved: true; name: string; path: string } | { cancelled: true; name: string; reason?: string };
+
+/** The largest file a card takes. */
+export const MAX_FILE_BYTES = 1024 * 1024;
+/** Where uploaded secret files go (0700; each file 0600). Never under a git work tree: it is Shephrd's data dir. */
+export const secretFilesDir = () => path.join(config.dataDir, 'secrets');
+/** An extension in an `accept` list: `.p8`, lower case. */
+const EXT_RE = /^\.[a-z0-9]{1,10}$/;
+
+/** `accept` as given (`['.p8', 'PEM']`) → `['.p8', '.pem']`. */
+export function checkAccept(accept: unknown): string[] {
+  if (accept == null) return [];
+  if (!Array.isArray(accept) || accept.length > 12) throw new SecretError(400, 'accept must be a short list of file extensions like [".p8"]');
+  const out = accept.map((a) => {
+    const e = typeof a === 'string' ? (a.startsWith('.') ? a : `.${a}`).toLowerCase() : '';
+    if (!EXT_RE.test(e)) throw new SecretError(400, `accept: "${String(a)}" is not a file extension like .p8`);
+    return e;
+  });
+  return [...new Set(out)];
+}
 
 export const POLL_MS = 20_000;
 export const STALE_MS = 60_000;
@@ -121,7 +141,10 @@ export function secretCard(r: SecretRequest): AttentionItem {
     workspaceId: r.workspaceId,
     kind: 'blocked',
     title: `${r.who} needs ${r.name}`,
-    summary: `${r.why} Saved to ${r.target}${r.target === BOX_ENV_PATH ? ' in its cloud box' : ''}.`,
+    summary:
+      r.kind === 'file'
+        ? `${r.why} Upload a file${r.accept.length ? ` (${r.accept.join(', ')})` : ''}; saved to ${r.target}${r.envTarget ? ` and into ${r.name} in ${r.envTarget}` : ''}.`
+        : `${r.why} Saved to ${r.target}${r.target === BOX_ENV_PATH ? ' in its cloud box' : ''}.`,
     at: r.createdAt,
     orchestratorId: r.orchestratorId,
     paneId: r.paneId,
@@ -179,6 +202,10 @@ export class SecretRequests {
         workspaceId: typeof r.workspaceId === 'string' ? r.workspaceId : '',
         createdAt: typeof r.createdAt === 'number' ? r.createdAt : t,
         expiresAt: r.expiresAt,
+        kind: r.kind === 'file' ? 'file' : 'text',
+        accept: Array.isArray(r.accept) ? r.accept.filter((a): a is string => typeof a === 'string' && EXT_RE.test(a)) : [],
+        maxBytes: MAX_FILE_BYTES,
+        envTarget: r.kind === 'file' && typeof r.envTarget === 'string' ? r.envTarget : null,
       };
       const e: Entry = { req, lastPoll: t, outcome: null, busy: false, waiters: new Set(), restored: true };
       this.entries.set(req.id, e);
@@ -211,7 +238,7 @@ export class SecretRequests {
   }
 
   /** A new request, checked: a bad name or target is refused here, before any card shows. */
-  async open(c: SecretCaller, input: { name?: unknown; why?: unknown; target?: unknown }, roots: string[], waitMs = WAIT_MS): Promise<SecretRequest> {
+  async open(c: SecretCaller, input: { name?: unknown; why?: unknown; target?: unknown; kind?: unknown; accept?: unknown }, roots: string[], waitMs = WAIT_MS): Promise<SecretRequest> {
     const name = checkName(input.name);
     const why = typeof input.why === 'string' && input.why.trim() ? input.why.trim().slice(0, 500) : null;
     if (!why) throw new SecretError(400, 'why is required: one line on what the secret is for');
@@ -219,8 +246,23 @@ export class SecretRequests {
     if (cloudBox && input.target != null && input.target !== BOX_ENV_PATH) {
       throw new SecretError(400, `in a cloud Session a secret always goes into ${BOX_ENV_PATH} in the box: leave target out`);
     }
-    const target = cloudBox ? BOX_ENV_PATH : resolveTarget(input.target, await baseDir(c), roots);
-    if (!cloudBox) await checkGitSafe(target);
+    if (input.kind != null && input.kind !== 'text' && input.kind !== 'file') throw new SecretError(400, "kind must be 'text' or 'file'");
+    const accept = checkAccept(input.accept);
+    const kind: 'text' | 'file' = input.kind === 'file' || accept.length ? 'file' : 'text';
+    if (kind === 'file' && cloudBox) throw new SecretError(400, 'a file secret is not available in a cloud Session yet: ask for the value as text, or ask the Workspace agent');
+    let target: string;
+    let envTarget: string | null = null;
+    if (kind === 'file') {
+      // The file always goes into the data dir; `target` (optional) names an env file that also gets its text.
+      if (input.target != null) {
+        envTarget = resolveTarget(input.target, await baseDir(c), roots);
+        await checkGitSafe(envTarget);
+      }
+      target = path.join(secretFilesDir(), name) + (accept.length === 1 ? accept[0] : '');
+    } else {
+      target = cloudBox ? BOX_ENV_PATH : resolveTarget(input.target, await baseDir(c), roots);
+      if (!cloudBox) await checkGitSafe(target);
+    }
     // One open request per key and file: asking again replaces the old card.
     for (const [id, e] of this.entries) if (!e.outcome && e.req.name === name && e.req.target === target) this.finish(id, e, { cancelled: true, name, reason: 'asked again' });
     const now = this.now();
@@ -230,13 +272,17 @@ export class SecretRequests {
       why,
       target,
       // The box's file isn't readable from here without an exec; the card just doesn't say "replaces".
-      replaces: cloudBox ? false : hasKey(target, name),
+      replaces: cloudBox ? false : kind === 'file' ? fs.existsSync(target) : hasKey(target, name),
       who: whoOf(c),
       paneId: c.level === 'workspace' && !c.orchestrator ? null : c.paneId,
       orchestratorId: c.orchestrator?.id ?? null,
       workspaceId: c.workspace.id,
       createdAt: now,
       expiresAt: now + waitMs,
+      kind,
+      accept,
+      maxBytes: MAX_FILE_BYTES,
+      envTarget,
     };
     const entry: Entry = { req, lastPoll: now, outcome: null, busy: false, waiters: new Set(), ...(cloudBox ? { box: { id: cloudBox, writer: null } } : {}) };
     this.entries.set(req.id, entry);
@@ -294,6 +340,7 @@ export class SecretRequests {
       this.finish(id, e, out);
       return out;
     }
+    if (e.req.kind === 'file') throw new SecretError(400, 'This request wants a file: upload it, or cancel.');
     const value = checkValue(a?.value);
     if (e.box) return this.answerBox(id, e, value);
     e.busy = true;
@@ -317,6 +364,58 @@ export class SecretRequests {
       console.error('[secrets] could not index the saved key:', (err as NodeJS.ErrnoException).code ?? 'failed');
     }
     const out: SecretOutcome = { saved: true, name, path: target };
+    this.finish(id, e, out);
+    return out;
+  }
+
+  /**
+   * The user uploaded a file on a `file` card. Checked (open, type, size, not empty), registered for redaction when it
+   * is text, written 0600 to `<dataDir>/secrets/<NAME><ext>` through a temp file, and, when the request named an env
+   * file, its text goes under `NAME` there too. The agent hears `{saved, name, path}` only; nothing here logs a byte.
+   */
+  async answerFile(id: string, filename: string, bytes: Buffer): Promise<SecretOutcome> {
+    const e = this.live(id);
+    if (!e || e.outcome) throw new SecretError(409, 'This request is no longer waiting: the agent stopped, it timed out, or it was already answered.');
+    if (e.req.kind !== 'file') throw new SecretError(400, 'This request wants a pasted value, not a file.');
+    if (e.busy) throw new SecretError(409, 'This request is already being saved.');
+    const { name, accept, envTarget } = e.req;
+    if (bytes.length === 0) throw new SecretError(400, 'the file is empty');
+    if (bytes.length > e.req.maxBytes) throw new SecretError(413, `the file is larger than ${Math.round(e.req.maxBytes / 1024)} KB`);
+    const ext = path.extname(path.basename(filename)).toLowerCase();
+    if (accept.length && !accept.includes(ext)) throw new SecretError(400, `this card takes ${accept.join(' or ')} files, not ${ext || 'a file without an extension'}`);
+    const dest = path.join(secretFilesDir(), name) + (accept.length ? ext : '');
+    const text = isUtf8(bytes) ? bytes.toString('utf8') : null;
+    e.busy = true;
+    try {
+      if (envTarget && text === null) throw new SecretError(400, 'the file is not text, so it cannot go into an env var');
+      const line = envTarget && text !== null ? formatFileText(text) : null;
+      if (text !== null) {
+        addLiteralSecret(text.trim());
+        for (const l of text.split(/\r?\n/)) addLiteralSecret(l.trim());
+      }
+      fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+      const st = fs.lstatSync(dest, { throwIfNoEntry: false });
+      if (st && !st.isFile()) throw new SecretError(403, `${dest} is not a regular file: refusing to write a secret through it`);
+      const tmp = path.join(path.dirname(dest), `.${path.basename(dest)}.${randomUUID().slice(0, 8)}.tmp`);
+      try {
+        fs.writeFileSync(tmp, bytes, { mode: 0o600, flag: 'wx' });
+        fs.renameSync(tmp, dest);
+      } catch (err) {
+        fs.rmSync(tmp, { force: true });
+        throw err;
+      }
+      fs.chmodSync(dest, 0o600);
+      if (envTarget && line) {
+        const real = resolveTarget(envTarget, path.dirname(envTarget), [path.dirname(envTarget)]);
+        await checkGitSafe(real);
+        upsertEnv(real, name, '', () => line);
+      }
+    } catch (err) {
+      e.busy = false;
+      if (err instanceof SecretError) throw err;
+      throw new SecretError(500, `Could not write ${dest}: ${(err as NodeJS.ErrnoException).code ?? 'write failed'}`);
+    }
+    const out: SecretOutcome = { saved: true, name, path: dest };
     this.finish(id, e, out);
     return out;
   }

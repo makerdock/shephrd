@@ -64,7 +64,8 @@ the card goes when the screen no longer shows it.
 
 | Method | Path | Does |
 |---|---|---|
-| POST | `/screen-prompts/:id/answer` `ScreenPromptAnswer` | `{option: n}` (0-based) or `{text}` → `ScreenPromptAnswerResult {ok, keys, movedOn, prompt}` (`prompt`: what is on screen now when it didn't move on). 409 when the prompt left the screen or changed; 400 for an answer that doesn't fit it (text for a menu, no such option). Only a prompt Shephrd put on a card has an id here. On the LAN too (below). |
+| POST | `/screen-prompts/:id/answer` `ScreenPromptAnswer` | `{option: n}` (0-based) or `{text}` → `ScreenPromptAnswerResult {ok, keys, movedOn, prompt}` (`prompt`: what is on screen now when it didn't move on). 409 when the prompt left the screen or changed; 400 for an answer that doesn't fit it (text for a menu, no such option). Only a prompt Shephrd put on a card has an id here. On the LAN too (below). A `file` request takes no pasted value (400). |
+| POST | `/secrets/:id/file?filename=<name>` raw bytes (`application/octet-stream`) | The upload for a `file` request: same reply as `/answer`. 400 a wrong extension, an empty file or a text request, 413 over 1 MB, 409 not open, 403 an unsafe env target. Authenticated like every route (the Mac's `X-Shephrd` + token; a paired phone on the LAN, exact path on the allowlist). The body is never logged or echoed. |
 
 `GET /agents/:paneId/prompt` (the chat's blocked panel) answers a recognised menu or y/n question at once from the same
 parser, and asks the model only for other screens.
@@ -112,7 +113,7 @@ blocked card, which stays for prompts no hook holds (folder trust, Codex, Devin,
 
 ### Secret requests (`request_secret`: an agent asks for an API key)
 
-An agent that needs an API key calls `request_secret {name, why, target?}` (the plugin's MCP tool, or the headless
+An agent that needs an API key calls `request_secret {name, why, target?, kind?, accept?}` (the plugin's MCP tool, or the headless
 Workspace agent's own tool) instead of asking for it in chat. The user pastes it on a Needs-you card (Mac and iPhone,
 with the usual push) and the server writes `NAME=value` into the env file. The agent gets back only `{saved: true, name,
 path}` or `{cancelled: true, name, reason?}` (`reason`: `timed out` after 15 minutes, `asked again`). The value is never
@@ -130,16 +131,26 @@ agent `cat`s the file) it is redacted like a typed token.
 - Writing: the `NAME=` line (also `export NAME=`) is replaced and later duplicates dropped, or one is appended; every
   other line is kept. The value is trimmed and must be one line (≤ 16 KB); it is written bare when safe, else quoted.
   The file is written through a temp file and renamed, mode 600.
+- **A file instead of a value** (`kind: 'file'`, or any `accept`, e.g. `['.p8']`): the card takes a file (Mac: drop it on
+  the card or Choose file…; iPhone: the Files picker) and `POST /secrets/:id/file` stores it, mode 600, at
+  `<dataDir>/secrets/<NAME><ext>` (the folder is 700; the extension is the uploaded file's, only when `accept` is set;
+  a single `accept` entry shows the exact path on the card). The agent still hears only `{saved: true, name, path}` with
+  that path. `accept` is a list of lower-case extensions (≤ 12); anything else is refused (400), on the card and by the
+  server. Limit 1 MB (`maxBytes`; 413 over it, checked from `Content-Length` before the body is read). With `target`
+  (an env file, checked as above) a UTF-8 file also goes into `NAME` there as one double-quoted line with newlines as
+  `\n` (≤ 16 KB, no backslash); when that can't be done nothing is saved. The file's text is registered with `redact.ts`.
+  Not available in a cloud Session (400). The request, with `kind`, `accept`, `maxBytes` and `envTarget`, survives a
+  restart like any other.
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/mcp/secret` `{name, why, target?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, expiresAt, pollMs}`. Errors as above. |
+| POST | `/mcp/secret` `{name, why, target?, kind?, accept?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, expiresAt, pollMs}`. Errors as above. |
 | POST | `/mcp/secret/:id/poll` | Waits up to 20 s: `{pending: true}`, or `{result}` (the tool result above). A request not polled for 60 s is dropped with its card, except one restored after a server restart: open requests persist (metadata only) in `<dataDir>/secret-requests.json`, keep their card until `expiresAt`, and the MCP tool re-polls with backoff while the server is down. |
 | POST | `/mcp/secret/:id/close` | The tool call was interrupted: the card goes. |
 | POST | `/secrets/:id/answer` `SecretAnswer` | The app's answer: `{value}` or `{cancel: true}`. Returns `SecretAnswerResult {ok, saved?, cancelled?, name, path?}` (never the value) once the file is written. 409 when it is no longer open (answered, timed out, the agent stopped), 400 a bad value, 403 when the file stopped being safe. On the LAN too (below). |
 
 The card: `kind: 'blocked'`, id `vault:<id>`, `secret: SecretRequest {id, name, why, target, replaces, who, paneId,
-orchestratorId, workspaceId, createdAt, expiresAt}`, no options or actions. The notification title is `Secret · <who>
+orchestratorId, workspaceId, createdAt, expiresAt, kind, accept, maxBytes, envTarget}`, no options or actions. The notification title is `Secret · <who>
 needs <name>`.
 
 **From a cloud Session's box** (#188): the same tool, the same routes, the same card, but nothing is written on this

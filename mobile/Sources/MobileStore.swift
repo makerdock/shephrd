@@ -858,6 +858,25 @@ final class MobileStore {
         return nil
     }
 
+    /// Uploads the file for a `file` card (`POST /api/secrets/:id/file`). Returns the error to show, or nil; a 409 hides it too.
+    func answerSecretFile(_ request: SecretRequest, filename: String, data: Data) async -> String? {
+        guard let client else { return "Not connected to your Mac." }
+        savingSecrets.insert(request.id)
+        defer { savingSecrets.remove(request.id) }
+        do {
+            try await client.answerSecretFile(id: request.id, filename: filename, data: data)
+        } catch LanClient.Failure.http(409, _) {
+            hideSecret(request)
+            return nil
+        } catch LanClient.Failure.http(_, let body) {
+            return Self.serverError(body) ?? "Couldn't upload it."
+        } catch {
+            return error.localizedDescription
+        }
+        hideSecret(request)
+        return nil
+    }
+
     private func hideSecret(_ request: SecretRequest) {
         for ws in attention.keys { attention[ws]?.removeAll { $0.secret?.id == request.id } }
     }

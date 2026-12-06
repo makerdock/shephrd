@@ -57,6 +57,8 @@ import SwiftUI
 /// Session's transcript opened from it, and a reopen landing on the new tab (demo fixtures, `ClosedSessionsSnapshot`).
 /// `--render-needs-you-floating <dir>` renders the floating Needs-you bar (#177) on the Workspace agent tab and the
 /// Overview, expanded, collapsed to its pill, and beside the side chat (demo fixtures), then exits.
+/// `--render-secret-file <dir>` renders the file flavour of a `request_secret` card (empty, dragging over, attached, wrong
+/// type, too big, network error, long name; demo fixtures, `SecretFileSnapshot`), then exits.
 /// `--render-shell-side-chat <dir>` renders the shell with the real side chat in four states (both open on the Workspace
 /// agent's chat, left collapsed, hover-peek, a Worker's chat) for #172, then exits.
 /// `--render-server-windows <dir> --remote <api url> [--remote-name <name>] [--read-only]` renders real windows off screen
@@ -113,6 +115,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-card-json"), i + 2 < args.count { OutcomeCardsSnapshot.renderJSONAndExit(json: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-card-media"), i + 2 < args.count { CardMediaSnapshot.renderAndExit(json: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-needs-you-narrow"), i + 1 < args.count { NeedsYouNarrowSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-secret-file"), i + 1 < args.count { SecretFileSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-recovery"), i + 1 < args.count {
             let wire = args.firstIndex(of: "--wire").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
             RecoverySnapshot.renderAndExit(to: args[i + 1], wire: wire)

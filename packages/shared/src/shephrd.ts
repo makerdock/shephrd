@@ -1372,7 +1372,17 @@ export interface SecretRequest {
   createdAt: number;
   /** After this the request is cancelled and the agent hears `{cancelled: true}`. */
   expiresAt: number;
+  /** `text`: a pasted value into an env file. `file`: an uploaded file, stored 0600 at `target` (+ the file's extension). */
+  kind: SecretKind;
+  /** `file` only: the extensions it takes (`['.p8']`, lower case); empty = any. The card shows them and rejects others. */
+  accept: string[];
+  /** `file` only: the largest upload in bytes (1 MB). */
+  maxBytes: number;
+  /** `file` only: an env file that also gets the file's text under `name` (a `.p8`, `.pem` or `.json`), or null. */
+  envTarget: string | null;
 }
+
+export type SecretKind = 'text' | 'file';
 
 /** `POST /api/secrets/:id/answer`: the pasted value, or `cancel`. */
 export interface SecretAnswer {
@@ -1381,6 +1391,10 @@ export interface SecretAnswer {
 }
 
 /** The answer route's reply (also what the agent's tool returns, minus `ok`). Never carries the value. */
+/**
+ * `POST /api/secrets/:id/file?filename=<name>`: the file's raw bytes as the body (`application/octet-stream`, at most
+ * `SecretRequest.maxBytes`); answers `SecretAnswerResult`. 400 a wrong type or empty file, 413 too big, 409 not open.
+ */
 export interface SecretAnswerResult {
   ok: true;
   saved?: true;
