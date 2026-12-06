@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Anomaly, AnomalyKind, DataSource, ProdWatchBudget, ProdWatchState, ServerEvent } from '@shephrd/shared';
+import type { Anomaly, AnomalyKind, DataSource, ProdWatchBudget, ProdWatchSettings, ProdWatchState, ServerEvent } from '@shephrd/shared';
 import { redact } from '../redact.ts';
 import type { AdapterRegistry } from './adapters/registry.ts';
 import type { Signal, SourceAdapter } from './adapters/types.ts';
@@ -18,6 +18,7 @@ import {
   repeatOf,
   type SourceBaseline,
 } from './baseline.ts';
+import { recordDeploy, addDeployErrors, deployContext, deploySpike, dueWindows, markWindowDone, newGroupLines, recordVercelDeploys, type DeployContext } from './deploys.ts';
 import { fingerprint } from './fingerprint.ts';
 import {
   bumpBudget,
@@ -62,6 +63,8 @@ export interface ScannerDeps {
   onResolved?: (a: Anomaly) => void;
   /** Creates the rows for sources that need no detection (the local journal). Called each tick unless the mode is `off`. */
   ensureSources?: (now: number) => void;
+  /** Called each tick unless the mode is `off`: the detector's triggers (detect-triggers.ts). */
+  onTick?: (now: number) => void;
 }
 
 interface Health {
@@ -75,6 +78,8 @@ export class ProdWatchScanner {
   private lastTickAt: number | null = null;
   private registry: AdapterRegistry | null = null;
   private readonly health = new Map<string, Health>();
+  /** Sources a post-deploy window has already scanned (`<deploy>:<min>` → source ids), for a window that waits on a blocked one. */
+  private readonly windowed = new Map<string, Set<string>>();
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(deps: ScannerDeps) {
@@ -96,6 +101,11 @@ export class ProdWatchScanner {
     this.timer = null;
   }
 
+  /** A PR merged into a Workspace's default branch: records it once; the tick runs its +5/+15/+60 min windows. Mode `off` records nothing. */
+  recordMerge(workspaceId: string, ev: { ref: string; sha: string | null; at: number }): boolean {
+    return recordDeploy({ workspaceId, sourceId: null, kind: 'merge', ref: ev.ref, sha: ev.sha, at: ev.at }, this.now()) !== null;
+  }
+
   /** What `GET /prodwatch` and the SSE event carry. */
   state(): ProdWatchState {
     const budget: ProdWatchBudget = readBudget(this.now());
@@ -114,6 +124,7 @@ export class ProdWatchScanner {
       const settings = getSettings();
       if (settings.mode === 'off') return;
       this.deps.ensureSources?.(now);
+      this.deps.onTick?.(now);
       this.registry ??= await this.deps.adapters();
       this.lastTickAt = now;
       let changed = false;
@@ -124,6 +135,7 @@ export class ProdWatchScanner {
         if (adapter.external && readBudget(now).sourceCalls >= settings.caps.sourceCallsPerDay) continue;
         if (await this.scanOne(source, adapter, now, settings.mode === 'on', settings.caps.cardsPerWorkspacePerDay)) changed = true;
       }
+      if (await this.runWindows(now, settings.mode === 'on', settings.caps)) changed = true;
       if (changed) this.publish();
     } finally {
       this.running = false;
@@ -136,7 +148,7 @@ export class ProdWatchScanner {
   }
 
   /** Scans one source. True when something a client shows changed (an anomaly, or the source's status). */
-  private async scanOne(source: DataSource, adapter: SourceAdapter, now: number, live: boolean, cardCap: number): Promise<boolean> {
+  private async scanOne(source: DataSource, adapter: SourceAdapter, now: number, live: boolean, cardCap: number, window: { deployId: string; min: number } | null = null): Promise<boolean> {
     if (adapter.external) bumpBudget('sourceCalls', 1, now);
     let result;
     try {
@@ -145,8 +157,12 @@ export class ProdWatchScanner {
       return this.failed(source, adapter, now, err);
     }
     this.health.delete(source.id);
+    // Record a deploy before this scan's data reaches the baseline: its snapshot is the pre-deploy one.
+    recordVercelDeploys(source, result, now);
+    const dep = deployContext(source, now, window?.min ?? null, window?.deployId);
     const baseline = readBaseline(source.baseline, now);
-    const changed = this.ingest(source, baseline, result.signals, result.errorCount, now, live, cardCap);
+    const changed = this.ingest(source, baseline, result.signals, result.errorCount, now, live, cardCap, dep);
+    if (dep) addDeployErrors(dep.id, source.id, result.errorCount);
     recordScan(source.id, now, result.cursor, baseline);
     const recovered = source.status === 'error';
     if (recovered) setSourceStatus(source.id, 'connected', null);
@@ -163,7 +179,45 @@ export class ProdWatchScanner {
     return true;
   }
 
-  private ingest(source: DataSource, b: SourceBaseline, signals: Signal[], errorCount: number, now: number, live: boolean, cardCap: number): boolean {
+  /**
+   * Post-deploy windows (deploys.ts): for each due window, one extra scan of the Workspace's connected sources, under the
+   * same rules as a tick (the adapter's minimum interval, backoff, the day's call cap). A source that can't be scanned
+   * yet is tried again on the next tick until the window's grace runs out; then the window is given up, never run late.
+   */
+  private async runWindows(now: number, live: boolean, caps: ProdWatchSettings['caps']): Promise<boolean> {
+    if (!this.registry) return false;
+    let changed = false;
+    for (const { deploy, min, late } of dueWindows(now)) {
+      const key = `${deploy.id}:${min}`;
+      const done = this.windowed.get(key) ?? new Set<string>();
+      let waiting = false;
+      if (!late) {
+        for (const source of listSources(deploy.workspaceId)) {
+          if (source.status !== 'connected' || done.has(source.id)) continue;
+          const adapter = this.registry.get(source.kind);
+          if (!adapter) continue;
+          const blocked =
+            now < (this.health.get(source.id)?.nextAt ?? 0) ||
+            (source.lastScanAt !== null && now < source.lastScanAt + adapter.minIntervalMs) ||
+            (adapter.external && readBudget(now).sourceCalls >= caps.sourceCallsPerDay);
+          if (blocked) {
+            waiting = true;
+            continue;
+          }
+          done.add(source.id);
+          if (await this.scanOne(source, adapter, now, live, caps.cardsPerWorkspacePerDay, { deployId: deploy.id, min })) changed = true;
+        }
+      }
+      if (waiting) this.windowed.set(key, done);
+      else {
+        markWindowDone(deploy.id, min);
+        this.windowed.delete(key);
+      }
+    }
+    return changed;
+  }
+
+  private ingest(source: DataSource, b: SourceBaseline, signals: Signal[], errorCount: number, now: number, live: boolean, cardCap: number, dep: DeployContext | null = null): boolean {
     let changed = false;
     const learning = isLearning(b, now);
     addSamples(b, now, errorCount);
@@ -171,7 +225,9 @@ export class ProdWatchScanner {
     const all: { fp: string; sig: Signal }[] = [];
     for (const s of signals) all.push({ fp: fingerprint(source.kind, s.kind, s.signature), sig: s });
     const hourCount = currentHourCount(b, now);
-    if (!learning && isSpike({ hourCount, baseline: baselineRate(b, now), scanSample: errorCount })) {
+    const afterDeploy = learning || !dep ? null : deploySpike(dep, errorCount, now);
+    if (afterDeploy) all.push({ fp: fingerprint(source.kind, afterDeploy.kind, afterDeploy.signature), sig: afterDeploy });
+    else if (!learning && isSpike({ hourCount, baseline: baselineRate(b, now), scanSample: errorCount })) {
       const sig: Signal = {
         kind: 'error-spike',
         signature: 'error-rate',
@@ -190,6 +246,8 @@ export class ProdWatchScanner {
         const known = b.seen.includes(fp);
         markSeen(b, fp);
         if (known) continue;
+        // A group the pre-deploy baseline didn't have, seen after a deploy: name the deploy in its evidence.
+        if (dep && sig.kind === 'new-error-group') sig.evidence = [...sig.evidence.slice(0, 1), ...newGroupLines(dep, fp, now), ...sig.evidence.slice(1)];
         // Learning: only a brand-new crash group (or a failed deploy) may become an anomaly; the rest is learned as normal.
         if (learning && sig.kind !== 'failed-deploy' && !sig.crash) continue;
         this.create(source, b, fp, sig, now, live, cardCap);
