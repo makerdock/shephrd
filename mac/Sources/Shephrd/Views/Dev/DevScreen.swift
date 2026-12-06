@@ -149,7 +149,7 @@ private struct DevLogRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(at).foregroundStyle(Theme.textFaint)
-            Text(level.rawValue.uppercased().prefix(4)).foregroundStyle(DevStyle.color(level)).frame(width: 34, alignment: .leading)
+            Text(level.tag).foregroundStyle(DevStyle.color(level)).frame(width: 34, alignment: .leading)
             Text(text)
                 .foregroundStyle(level >= .warn ? DevStyle.color(level) : Theme.text)
                 .lineLimit(expanded ? nil : 4)
@@ -284,7 +284,8 @@ private struct DevRequestRow: View {
                 .frame(width: 32, alignment: .trailing)
             Text(request.isStream ? "stream" : "\(Int(request.ms)) ms")
                 .foregroundStyle(request.ms > 1000 ? Theme.warning : Theme.textFaint)
-                .frame(width: 58, alignment: .trailing)
+                .lineLimit(1)
+                .frame(width: 76, alignment: .trailing)
             Button(request.id) { onTrace(request.id) }
                 .buttonStyle(.plain).foregroundStyle(Theme.accent)
                 .help("Show the server's log lines for this request")

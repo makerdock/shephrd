@@ -4,6 +4,9 @@ import Foundation
 enum DevLogLevel: String, Codable, CaseIterable, Sendable, Comparable {
     case debug, info, warn, error
 
+    /// Four columns in the log: DBUG INFO WARN ERR.
+    var tag: String { switch self { case .debug: "DBUG"; case .info: "INFO"; case .warn: "WARN"; case .error: "ERR" } }
+
     private var rank: Int { switch self { case .debug: 0; case .info: 1; case .warn: 2; case .error: 3 } }
     static func < (a: DevLogLevel, b: DevLogLevel) -> Bool { a.rank < b.rank }
 }
