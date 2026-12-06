@@ -69,4 +69,29 @@ final class MachinesDecodingTests: XCTestCase {
         XCTAssertEqual(list.notes, [])
         XCTAssertNil(list.spend)
     }
+
+    func testOwnerLabelsAndMacRows() throws {
+        let json = """
+        {"serverId": "s", "machines": [
+          {"id": "box:b1", "kind": "box", "name": "b", "status": "ok",
+           "owner": {"sessionId": "w1:t4J", "workspaceName": "shephrd", "sessionTitle": "Chat bubbles show image thumbnails, not paths", "branch": "feat/x", "role": "worker", "sessionTodayUsd": 0.8},
+           "box": {"state": "running", "orphan": false, "worker": true}},
+          {"id": "box:b2", "kind": "box", "name": "o", "status": "paused", "box": {"state": "paused", "orphan": true, "worker": false, "workspaceName": "formpilot"}},
+          {"id": "nomac:ses_1", "kind": "nomac", "name": "NoMac Mac", "status": "ok",
+           "nomac": {"running": true, "mac": {"id": "ses_1", "state": "ready", "job": false, "startedAt": 1800000000000, "costUsd": 0.45, "stopsAt": 1800000900000, "attribution": "unknown"}}}
+        ]}
+        """
+        let list = try JSONDecoder().decode(MachineList.self, from: Data(json.utf8))
+        let owner = try XCTUnwrap(list.machines[0].owner)
+        XCTAssertEqual(owner.role, .worker)
+        XCTAssertEqual(owner.headline, "shephrd · Chat bubbles show image thumbnails, not paths")
+        XCTAssertEqual(owner.caption(), "Worker box, under this Session · feat/x · Session $0.80 today")
+        XCTAssertNil(list.machines[1].owner)
+        XCTAssertEqual(list.machines[1].box?.workspaceName, "formpilot")
+        let mac = try XCTUnwrap(list.machines[2].nomac?.mac)
+        XCTAssertEqual(mac.attribution, "unknown")
+        XCTAssertNil(list.machines[2].owner)
+        XCTAssertTrue(mac.detail(now: Date()).contains("$0.45 so far"))
+        XCTAssertEqual(MachineOwner(sessionId: "w1:t4J").headline, "w1:t4J", "no title: fall back to the id, never empty")
+    }
 }

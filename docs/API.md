@@ -1380,8 +1380,22 @@ Every machine this server knows about, in one list (`server/src/machines/`, type
     from the load guard. `unreachable` while herdr isn't connected; `paused` while Pause all is on; else the load level.
   - `device`: a paired phone or full-scope Mac, `{scope, lastSeenAt, expiresAt}`. Revoked devices are left out; an
     expired one is `needs-repair` (pair it again), and so is a phone marked `needsRepairAt` (detail "address changed: re-pair"; it clears when that phone gets through again).
-  - `box`: one of Shephrd's Instabox boxes (`instabox ls --meta shephrd=1`), `{state, ownerSessionId, orphan, worker}`.
-    `orphan` is true when no live Session tab or cloud Worker pane uses it (the reaper deletes it once it pauses).
+  - `box`: one of Shephrd's Instabox boxes (`instabox ls --meta shephrd=1`), `{state, ownerSessionId, orphan, worker, workspaceName?}`.
+    `orphan` is true when no live Session tab or cloud Worker pane uses it (the reaper deletes it once it pauses);
+    `workspaceName` (from the box's `shephrd_workspace` label) still says where an orphan came from.
+  - `owner` (on a box, and on a NoMac Mac row whose starter was recorded): who uses it, in words, `{sessionId, workspaceName,
+    sessionTitle, branch, role: 'session' | 'worker', sessionTodayUsd?}`. A Worker's box names its parent Session
+    (`role: 'worker'`; `sessionId` is the parent's, so tapping it opens that Session). `sessionTitle` is the plan title, else the tab name.
+    `sessionTodayUsd` sums that Session's boxes (its own and its Workers') for the UTC day, estimated. Absent on an orphan
+    (the Mac shows "No Session — safe to delete?") and on a Mac nobody recorded.
+  - `nomac:<session id>` rows (one per running Mac or job, from NoMac's `GET /api/v1/mac/sessions` with the server's key; the
+    plain `nomac` row stays the account row with credit, cap and Stop): `nomac.mac {id, state, job, startedAt?, costUsd?,
+    idleStopsAt?, stopsAt?, attribution: 'recorded' | 'unknown'}`. **Attribution is recorded, never guessed**: a box's
+    `nomac` shim (installed by prework in front of the real CLI) appends a `nomac_started {mac}` call to the outbox after a
+    successful `nomac start` / `attach`; the bridge runs it with the pane that box is tracked as and the server keeps
+    `<dataDir>/cloud/nomac-starters.json` (newest 50). The Mac's `owner` is that pane's Session (or its Worker's parent). A Mac
+    started by hand, from another machine, or before the shim, or whose Session is gone, is `unknown` and has no `owner`.
+    A failing NoMac list is a `notes` line ("NoMac Macs: …"), not an error.
   - `nomac`: `{running, creditUsd?, capUsd?, spentTodayUsd?, elsewhere?}` from `nomac status --json` and the credit line
     of `nomac whoami` (nothing else it prints is read). `capUsd` is NoMac's daily cap (`SHEPHRD_NOMAC_DAILY_USD`, or
     `PUT /machines/nomac/cap`; default $2) and `spentTodayUsd` the credit used since the UTC day's first reading

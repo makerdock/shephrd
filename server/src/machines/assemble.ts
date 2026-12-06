@@ -1,10 +1,11 @@
-import type { LanDevice, Machine, MachineList, MachineStatus, SystemLoad } from '@shephrd/shared';
+import type { LanDevice, Machine, MachineList, MachineOwner, MachineStatus, SystemLoad } from '@shephrd/shared';
 import type { Box, BoxProvider } from '../cloud/provider.ts';
 import { CliMissingError } from '../cloud/instabox.ts';
 import { APP_META } from '../cloud/lifecycle.ts';
 import { boxHourlyUsd, boxSpentTodayUsd, shephrdBoxesTodayUsd, spendWatch } from '../cloud/spend.ts';
 import { redact } from '../redact.ts';
 import { nomacMachine, type NomacRunner, type NomacSpendDeps } from '../cloud/nomac.ts';
+import { macMachine, type FetchMacs, type Starter } from './nomac-macs.ts';
 
 /**
  * `GET /api/machines` (docs/API.md "Machines"): one read of every source, assembled into a `MachineList`. Pure over its
@@ -17,9 +18,16 @@ export interface MachineDeps {
   herdrConnected: () => boolean;
   load: () => SystemLoad;
   /** The live spawned Sessions: Orchestrator id, and its box when it runs in one (null: a local worktree). */
-  sessions: () => { id: string; box: string | null }[];
+  sessions: () => SessionRef[];
   /** Boxes a live cloud Worker pane is attached to. */
   workerBoxes: () => string[];
+  /** The same Workers with their pane and their parent Session's pane, to name the Session a Worker's box belongs to. */
+  workerParents?: () => { boxId: string; paneId: string; parentPaneId: string }[];
+  /** A Workspace's name from its herdr id (a box's `shephrd_workspace` label), for a box whose Session is gone. */
+  workspaceName?: (id: string) => string | null;
+  /** NoMac's live Macs and jobs, and who ran `nomac start` for each (`nomac-macs.ts`); absent: no per-Mac rows. */
+  nomacMacs?: FetchMacs;
+  nomacStarters?: () => Record<string, Starter>;
   devices: () => LanDevice[];
   cloud: {
     provider: Pick<BoxProvider, 'list' | 'spentToday'>;
@@ -35,6 +43,17 @@ export interface MachineDeps {
   now: () => number;
   /** Per-source budget; a slower source counts as failed. Default 10 s. */
   timeoutMs?: number;
+}
+
+/** A live spawned Session, with the words the Machines page shows for it. */
+export interface SessionRef {
+  id: string;
+  box: string | null;
+  title?: string | null;
+  workspaceName?: string | null;
+  branch?: string | null;
+  /** Every pane of its tab (Lead and Co-located agents). */
+  panes?: string[];
 }
 
 type Soft<T> = { ok: true; value: T } | { ok: false; error: unknown };
@@ -118,7 +137,11 @@ function estimate(b: Box, now: number): Pick<Machine, 'cost'> | Record<string, n
   return { cost: { spentUsd, ...(b.state === 'running' ? { perHourUsd: boxHourlyUsd() } : {}), estimated: true } };
 }
 
-function boxMachine(b: Box, owners: string[], workerAlive: boolean, now: number): Machine {
+function ownerOf(s: SessionRef, role: MachineOwner['role']): MachineOwner {
+  return { sessionId: s.id, workspaceName: s.workspaceName ?? null, sessionTitle: s.title ?? null, branch: s.branch ?? null, role };
+}
+
+function boxMachine(b: Box, owners: string[], workerAlive: boolean, now: number, owner: MachineOwner | null, workspaceName: string | null): Machine {
   const worker = b.meta.shephrd_role === 'worker';
   const orphan = owners.length === 0 && !workerAlive;
   const status = BOX_STATUS[b.state] ?? 'unreachable';
@@ -133,8 +156,18 @@ function boxMachine(b: Box, owners: string[], workerAlive: boolean, now: number)
     // Stop only a running box; resume a paused or stopped one; delete either. The routes re-check the box is Shephrd's.
     actions: b.state === 'running' ? ['stop', 'delete'] : b.state === 'paused' || b.state === 'stopped' ? ['resume', 'delete'] : ['delete'],
     ...(estimate(b, now)),
-    box: { state: b.state, ownerSessionId: owners[0] ?? null, orphan, worker },
+    ...(owner ? { owner } : {}),
+    box: { state: b.state, ownerSessionId: owners[0] ?? null, orphan, worker, ...(workspaceName ? { workspaceName } : {}) },
   };
+}
+
+/** The Session a pane belongs to: its own tab (a Session) or its parent's tab (a Worker); null when that Session is gone. */
+function ownerOfPane(paneId: string, sessions: SessionRef[], workers: { paneId: string; parentPaneId: string }[]): MachineOwner | null {
+  const own = sessions.find((s) => s.panes?.includes(paneId));
+  if (own) return ownerOf(own, 'session');
+  const w = workers.find((x) => x.paneId === paneId);
+  const parent = w && sessions.find((s) => s.panes?.includes(w.parentPaneId));
+  return parent ? ownerOf(parent, 'worker') : null;
 }
 
 export async function assembleMachines(deps: MachineDeps): Promise<MachineList> {
@@ -146,13 +179,15 @@ export async function assembleMachines(deps: MachineDeps): Promise<MachineList> 
   const sessions = sessionsR.ok ? sessionsR.value : [];
   if (!sessionsR.ok) notes.push(`Sessions: ${why(sessionsR.error)}`);
 
-  const [loadR, devicesR, boxesR, spentR, workersR, nomacR] = await Promise.all([
+  const [loadR, devicesR, boxesR, spentR, workersR, nomacR, workerParentsR, macsR] = await Promise.all([
     soft(deps.load, ms),
     soft(deps.devices, ms),
     soft(() => deps.cloud.provider.list({ [APP_META]: '1' }), ms),
     soft(() => deps.cloud.provider.spentToday(), ms),
     soft(deps.workerBoxes, ms),
     soft(() => nomacMachine(deps.nomac, deps.nomacSpend), ms),
+    soft(() => deps.workerParents?.() ?? [], ms),
+    soft(async () => (deps.nomacMacs ? await deps.nomacMacs() : []), ms),
   ]);
 
   if (!loadR.ok) notes.push(`Load: ${why(loadR.error)}`);
@@ -169,11 +204,21 @@ export async function assembleMachines(deps: MachineDeps): Promise<MachineList> 
     if (!workersR.ok) notes.push(`Cloud Workers: ${why(workersR.error)}`);
     const mine = boxesR.value.filter((x) => x.state !== 'gone');
     shephrdToday = shephrdBoxesTodayUsd(mine, now);
+    const parents = workerParentsR.ok ? workerParentsR.value : [];
+    const first = machines.length;
     for (const b of mine) {
       const owners = sessions.filter((s) => s.box === b.id).map((s) => s.id);
+      const own = sessions.find((s) => s.box === b.id);
+      const w = parents.find((p) => p.boxId === b.id);
+      const parent = w && sessions.find((s) => s.panes?.includes(w.parentPaneId));
+      const owner = own ? ownerOf(own, 'session') : parent ? ownerOf(parent, 'worker') : null;
       // Without the Worker list a Worker's box would read as an orphan; call it owned rather than guess.
-      machines.push(boxMachine(b, owners, workers.has(b.id) || (!workersR.ok && b.meta.shephrd_role === 'worker'), now));
+      machines.push(boxMachine(b, owners, workers.has(b.id) || (!workersR.ok && b.meta.shephrd_role === 'worker'), now, owner, b.meta.shephrd_workspace ? (deps.workspaceName?.(b.meta.shephrd_workspace) ?? null) : null));
     }
+    // Each Session's cost today: its own box plus its Workers' boxes.
+    const perSession = new Map<string, number>();
+    for (const m of machines.slice(first)) if (m.owner && m.cost?.spentUsd != null) perSession.set(m.owner.sessionId, (perSession.get(m.owner.sessionId) ?? 0) + m.cost.spentUsd);
+    for (const m of machines.slice(first)) if (m.owner && perSession.has(m.owner.sessionId)) m.owner.sessionTodayUsd = Math.round(perSession.get(m.owner.sessionId)! * 100) / 100;
   } else if (deps.cloud.enabled() || !cliMissing) {
     notes.push(`Instabox: ${why(boxesR.error)}`);
   }
@@ -194,7 +239,19 @@ export async function assembleMachines(deps: MachineDeps): Promise<MachineList> 
   }
 
   if (nomacR.ok) {
-    if (nomacR.value) machines.push(nomacR.value);
+    if (nomacR.value) {
+      machines.push(nomacR.value);
+      if (macsR.ok) {
+        const starters = deps.nomacStarters?.() ?? {};
+        for (const mac of macsR.value) {
+          const st = starters[mac.id];
+          const owner = st && ownerOfPane(st.paneId, sessions, workerParentsR.ok ? workerParentsR.value : []);
+          const m = macMachine(mac, !!owner);
+          if (owner) m.owner = owner;
+          machines.push(m);
+        }
+      } else notes.push(`NoMac Macs: ${why(macsR.error)}`);
+    }
   } else notes.push(`NoMac: ${why(nomacR.error)}`);
 
   const { id, name } = deps.server();

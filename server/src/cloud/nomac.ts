@@ -112,11 +112,43 @@ export const nomacBoxes = () => ({ ok: synced.ok, reason: synced.reason });
 /** Test hook: forget what was synced. */
 export const resetNomacSync = () => void Object.assign(synced, { fp: '', ok: null, reason: null, at: 0 });
 
+/**
+ * The `nomac` shim a box gets (installed in front of the real CLI by `ensureNomacScript`). It runs the real `nomac`
+ * unchanged; after a successful `start` / `attach` it reads the Mac's id from `nomac status --json` and appends one
+ * `nomac_started` call to the outbox, so Shephrd can tell the Machines page which Session started the Mac
+ * (`machines/nomac-macs.ts`). Best effort: a failure here never changes the command's output or exit code.
+ */
+export const NOMAC_SHIM = String.raw`#!/bin/bash
+self="$(readlink -f "$0")"
+real=""
+IFS=:
+for d in $PATH; do
+  c="$d/nomac"
+  if [ -x "$c" ] && [ "$(readlink -f "$c")" != "$self" ]; then real="$c"; break; fi
+done
+unset IFS
+[ -n "$real" ] || { echo 'nomac: the CLI is not installed' >&2; exit 127; }
+"$real" "$@"
+rc=$?
+if [ $rc -eq 0 ] && { [ "$1" = start ] || [ "$1" = attach ]; } && [ -d "$HOME/.shephrd" ]; then
+  ( id="$("$real" status --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const i=JSON.parse(s).session.id;if(/^[A-Za-z0-9_-]{1,64}$/.test(i))console.log(i)}catch{}})' 2>/dev/null)"
+    [ -n "$id" ] && node -e 'const id=process.argv[1];require("fs").appendFileSync(process.env.HOME+"/.shephrd/outbox.jsonl",JSON.stringify({id:Date.now()+"-"+Math.random().toString(36).slice(2,10),v:1,ts:Date.now(),kind:"call",tool:"nomac_started",args:{mac:id}})+"\n")' "$id" ) >/dev/null 2>&1 || true
+fi
+exit $rc
+`;
+
 /** Bash for prework: the NoMac CLI in the box (the snapshot may have it). Best effort; Swift work can't start without it. */
 export function ensureNomacScript(): string {
   return `if ! command -v nomac >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
   echo 'prework: installing the NoMac CLI' >&2
   npm install -g --silent @nomac/cli >/dev/null 2>&1 || echo 'warning: the NoMac CLI did not install' >&2
+fi
+if command -v nomac >/dev/null 2>&1 && ! grep -q nomac_started "$(command -v nomac)" 2>/dev/null; then
+  cat > "$HOME/.nomac-shim" <<'SHEPHRD_NOMAC_SHIM'
+${NOMAC_SHIM}SHEPHRD_NOMAC_SHIM
+  chmod +x "$HOME/.nomac-shim"
+  (sudo -n install -m 0755 "$HOME/.nomac-shim" /usr/local/bin/nomac 2>/dev/null || { mkdir -p "$HOME/.local/bin" && install -m 0755 "$HOME/.nomac-shim" "$HOME/.local/bin/nomac"; }) || true
+  rm -f "$HOME/.nomac-shim"
 fi
 `;
 }

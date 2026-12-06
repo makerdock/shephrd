@@ -239,7 +239,11 @@ struct MachinesView: View {
                     HStack(spacing: 6) {
                         Text(Self.shortId(b.id)).font(.system(.footnote, design: .monospaced).weight(.medium)).foregroundStyle(Theme.text)
                         Text(b.name).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1)
-                        if orphan { MachinesTag("no Session owns it", warn: true) }
+                        if orphan { MachinesTag("No Session — safe to delete?", warn: true) }
+                    }
+                    if let owner = b.owner {
+                        Text(owner.headline).font(.footnote.weight(.medium)).foregroundStyle(Theme.text).lineLimit(2)
+                        Text(owner.caption()).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2)
                     }
                     Text(Self.boxDetail(b)).font(.footnote).foregroundStyle(Theme.text2)
                 }
@@ -277,8 +281,8 @@ struct MachinesView: View {
     /// "running · owned by wA:t2 · est. $0.12/h". The wire has no creation time, so there is no age.
     static func boxDetail(_ b: Machine) -> String {
         var bits = [b.box?.state ?? b.status.rawValue]
-        if let owner = b.box?.ownerSessionId { bits.append("owned by \(owner)") }
-        else if b.box?.worker == true { bits.append("a Session's Worker") }
+        if b.owner == nil, b.box?.worker == true { bits.append("a Session's Worker") }
+        if b.owner == nil, b.box?.orphan == true, let ws = b.box?.workspaceName { bits.append("made for \(ws)") }
         if let per = b.cost?.perHourUsd { bits.append("est. $" + String(format: "%.2f", per) + "/h") }
         else if let spent = b.cost?.spentUsd { bits.append("est. $" + String(format: "%.2f", spent)) }
         return bits.joined(separator: " · ")
@@ -287,8 +291,23 @@ struct MachinesView: View {
     // MARK: NoMac
 
     private func nomacSection(serverName: String, list: MachineList?) -> some View {
-        let mac = list?.machines.first { $0.kind == .nomac }
+        let mac = list?.machines.first { $0.kind == .nomac && $0.nomac?.mac == nil }
+        let macs = list?.machines.filter { $0.kind == .nomac && $0.nomac?.mac != nil } ?? []
         return MachinesGroup(title: "NoMac", subtitle: serverName) {
+            ForEach(macs) { m in
+                VStack(alignment: .leading, spacing: 3) {
+                    if let owner = m.owner {
+                        Text(owner.headline).font(.footnote.weight(.medium)).foregroundStyle(Theme.text).lineLimit(2)
+                        Text(owner.caption(kind: "Mac")).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2)
+                    } else {
+                        Text("Session unknown").font(.footnote.weight(.medium)).foregroundStyle(Theme.needs)
+                    }
+                    Text(m.nomac?.mac?.detail(now: now) ?? m.detail).font(.footnote).foregroundStyle(Theme.text2)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .machinesCard(warn: m.owner == nil)
+            }
             if let mac {
                 Text(Self.nomacDetail(mac)).font(.footnote).foregroundStyle(mac.status == .ok ? Theme.text2 : Theme.needs)
                     .padding(14)
@@ -407,7 +426,8 @@ struct MachinesFixtureScreen: View {
           {"id": "device:bb", "kind": "device", "name": "MacBook Air", "status": "ok", "detail": "", "sessions": [], "actions": ["revoke"],
            "device": {"scope": "full", "lastSeenAt": \(t - 7_200_000), "expiresAt": \(t + 25 * 86_400_000)}},
           {"id": "box:b1c2d3e4f5", "kind": "box", "name": "shephrd-m5-phone", "status": "ok", "detail": "running · wA:t2", "sessions": [], "actions": [],
-           "cost": {"perHourUsd": 0.12, "estimated": true}, "box": {"state": "running", "ownerSessionId": "wA:t2", "orphan": false, "worker": false}},
+           "cost": {"perHourUsd": 0.12, "estimated": true}, "box": {"state": "running", "ownerSessionId": "wA:t2", "orphan": false, "worker": false},
+           "owner": {"sessionId": "wA:t2", "workspaceName": "shephrd", "sessionTitle": "Chat bubbles show image thumbnails, not paths", "branch": "feat/chat-bubble-thumbnails", "role": "session", "sessionTodayUsd": 0.36}},
           {"id": "box:9f8e7d6c5b", "kind": "box", "name": "shephrd-old", "status": "paused", "detail": "paused · orphan: no Session owns it", "sessions": [], "actions": [],
            "box": {"state": "paused", "ownerSessionId": null, "orphan": true, "worker": false}},
           {"id": "nomac", "kind": "nomac", "name": "NoMac", "status": "ok", "detail": "", "sessions": [], "actions": [],

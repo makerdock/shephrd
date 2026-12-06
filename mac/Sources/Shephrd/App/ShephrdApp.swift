@@ -136,7 +136,7 @@ struct ShephrdApp: App {
         }
         if let i = args.firstIndex(of: "--render-instabox"), i + 1 < args.count { InstaboxSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
         if let i = args.firstIndex(of: "--render-repair-phones"), i + 1 < args.count { RepairPhonesSnapshot.renderAndExit(to: args[i + 1]) }
-        if let i = args.firstIndex(of: "--render-machines"), i + 1 < args.count { MachinesSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-machines"), i + 1 < args.count { MachinesSnapshot.renderAndExit(to: args[i + 1], worst: args.contains("--worst")) }
         if let i = args.firstIndex(of: "--render-mac-mode"), i + 1 < args.count { MacModeSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-setup"), i + 1 < args.count { SetupSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
         if let i = args.firstIndex(of: "--render-machine-move"), i + 1 < args.count { MachineMoveSnapshot.renderAndExit(to: args[i + 1]) }

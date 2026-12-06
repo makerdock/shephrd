@@ -65,6 +65,100 @@ struct MachineBoxInfo: Codable, Hashable, Sendable {
     /// No live Session or Worker owns it.
     var orphan: Bool = false
     var worker: Bool = false
+    /// The Workspace the box was made for, so an orphan still says where it came from.
+    var workspaceName: String?
+}
+
+/// Who uses a box or a NoMac Mac, in words (`MachineOwner`). A Worker's row names its parent Session.
+struct MachineOwner: Codable, Hashable, Sendable {
+    enum Role: String, LenientEnum {
+        case session, worker, unknown
+        static let unknownCase = Role.unknown
+    }
+
+    /// The Session's Orchestrator id (a Worker's parent Session): what "Open Session" opens.
+    var sessionId: String = ""
+    var workspaceName: String?
+    var sessionTitle: String?
+    var branch: String?
+    var role: Role = .session
+    /// What the Session's boxes (and its Workers') cost today, estimated.
+    var sessionTodayUsd: Double?
+
+    enum CodingKeys: String, CodingKey { case sessionId, workspaceName, sessionTitle, branch, role, sessionTodayUsd }
+
+    init(sessionId: String = "", workspaceName: String? = nil, sessionTitle: String? = nil, branch: String? = nil, role: Role = .session, sessionTodayUsd: Double? = nil) {
+        self.sessionId = sessionId
+        self.workspaceName = workspaceName
+        self.sessionTitle = sessionTitle
+        self.branch = branch
+        self.role = role
+        self.sessionTodayUsd = sessionTodayUsd
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = (try? c.decodeIfPresent(String.self, forKey: .sessionId)) ?? ""
+        workspaceName = try? c.decodeIfPresent(String.self, forKey: .workspaceName)
+        sessionTitle = try? c.decodeIfPresent(String.self, forKey: .sessionTitle)
+        branch = try? c.decodeIfPresent(String.self, forKey: .branch)
+        role = (try? c.decodeIfPresent(Role.self, forKey: .role)) ?? .session
+        sessionTodayUsd = try? c.decodeIfPresent(Double.self, forKey: .sessionTodayUsd)
+    }
+
+    /// "shephrd · Chat bubbles show image thumbnails, not paths": the line the page leads with.
+    var headline: String {
+        let title = (sessionTitle?.isEmpty == false ? sessionTitle : nil) ?? sessionId
+        guard let ws = workspaceName, !ws.isEmpty else { return title }
+        return "\(ws) · \(title)"
+    }
+
+    /// "Session box · feat/x · $0.12 today", or "Worker box (of this Session) · …".
+    func caption(kind: String = "box") -> String {
+        var bits = [role == .worker ? "Worker \(kind), under this Session" : "Session \(kind)"]
+        if let branch, !branch.isEmpty { bits.append(branch) }
+        if let usd = sessionTodayUsd { bits.append("Session $" + String(format: "%.2f", usd) + " today") }
+        return bits.joined(separator: " · ")
+    }
+}
+
+/// One running NoMac Mac or job (`NomacMacInfo`).
+struct MachineNomacMac: Codable, Hashable, Sendable {
+    var id: String = ""
+    var state: String = ""
+    var job: Bool = false
+    var startedAt: Double?
+    var costUsd: Double?
+    var idleStopsAt: Double?
+    var stopsAt: Double?
+    /// `recorded` (the owner is known) or `unknown`.
+    var attribution: String = "unknown"
+
+    enum CodingKeys: String, CodingKey { case id, state, job, startedAt, costUsd, idleStopsAt, stopsAt, attribution }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
+        state = (try? c.decodeIfPresent(String.self, forKey: .state)) ?? ""
+        job = (try? c.decodeIfPresent(Bool.self, forKey: .job)) ?? false
+        startedAt = try? c.decodeIfPresent(Double.self, forKey: .startedAt)
+        costUsd = try? c.decodeIfPresent(Double.self, forKey: .costUsd)
+        idleStopsAt = try? c.decodeIfPresent(Double.self, forKey: .idleStopsAt)
+        stopsAt = try? c.decodeIfPresent(Double.self, forKey: .stopsAt)
+        attribution = (try? c.decodeIfPresent(String.self, forKey: .attribution)) ?? "unknown"
+    }
+
+    /// "started 10:02 · $0.45 so far · stops by 10:17": what the row says about the Mac itself.
+    func detail(now: Date) -> String {
+        func clock(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.hour().minute()) }
+        var bits = [job ? "job" : "Mac"]
+        if let startedAt { bits.append("started \(clock(startedAt))") }
+        if let costUsd { bits.append("$" + String(format: "%.2f", costUsd) + " so far") }
+        if let stops = stopsAt ?? idleStopsAt { bits.append("stops by \(clock(stops))") }
+        return bits.joined(separator: " · ")
+    }
 }
 
 struct MachineNomacInfo: Codable, Hashable, Sendable {
@@ -75,8 +169,10 @@ struct MachineNomacInfo: Codable, Hashable, Sendable {
     var spentTodayUsd: Double?
     /// The running Mac was started from another folder: listed, never stopped by Shephrd.
     var elsewhere: Bool = false
+    /// Set on a per-Mac row (`nomac:<id>`), nil on the account row.
+    var mac: MachineNomacMac?
 
-    enum CodingKeys: String, CodingKey { case running, creditUsd, capUsd, spentTodayUsd, elsewhere }
+    enum CodingKeys: String, CodingKey { case running, creditUsd, capUsd, spentTodayUsd, elsewhere, mac }
 
     init() {}
     init(running: Bool = false, creditUsd: Double? = nil, capUsd: Double? = nil, spentTodayUsd: Double? = nil, elsewhere: Bool = false) {
@@ -94,6 +190,7 @@ struct MachineNomacInfo: Codable, Hashable, Sendable {
         capUsd = try? c.decodeIfPresent(Double.self, forKey: .capUsd)
         spentTodayUsd = try? c.decodeIfPresent(Double.self, forKey: .spentTodayUsd)
         elsewhere = (try? c.decodeIfPresent(Bool.self, forKey: .elsewhere)) ?? false
+        mac = try? c.decodeIfPresent(MachineNomacMac.self, forKey: .mac)
     }
 }
 
@@ -138,13 +235,15 @@ struct Machine: Codable, Hashable, Sendable, Identifiable {
     /// Orchestrator ids of the Sessions running there.
     var sessions: [String] = []
     var actions: [MachineAction] = []
+    /// Who uses it (boxes, and NoMac Macs whose starter was recorded).
+    var owner: MachineOwner?
     var server: MachineServerInfo?
     var device: MachineDeviceInfo?
     var box: MachineBoxInfo?
     var nomac: MachineNomacInfo?
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, name, status, detail, cost, sessions, actions, server, device, box, nomac
+        case id, kind, name, status, detail, cost, sessions, actions, owner, server, device, box, nomac
     }
 
     init(id: String, kind: MachineKind, name: String, status: MachineStatus, detail: String = "") {
@@ -165,6 +264,7 @@ struct Machine: Codable, Hashable, Sendable, Identifiable {
         cost = try? c.decodeIfPresent(MachineCost.self, forKey: .cost)
         sessions = (try? c.decodeIfPresent(DefaultEmpty<String>.self, forKey: .sessions))?.wrappedValue ?? []
         actions = (try? c.decodeIfPresent(DefaultEmpty<MachineAction>.self, forKey: .actions))?.wrappedValue ?? []
+        owner = try? c.decodeIfPresent(MachineOwner.self, forKey: .owner)
         server = try? c.decodeIfPresent(MachineServerInfo.self, forKey: .server)
         device = try? c.decodeIfPresent(MachineDeviceInfo.self, forKey: .device)
         box = try? c.decodeIfPresent(MachineBoxInfo.self, forKey: .box)

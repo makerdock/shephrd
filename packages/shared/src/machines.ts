@@ -80,6 +80,8 @@ export interface MachineBoxInfo {
   orphan: boolean;
   /** A cloud Worker's box (it belongs to a Session's Worker pane, not a Session tab). */
   worker: boolean;
+  /** The Workspace the box was made for (its `shephrd_workspace` label), so an orphan still says where it came from. */
+  workspaceName?: string;
 }
 
 export interface MachineNomacInfo {
@@ -92,10 +94,48 @@ export interface MachineNomacInfo {
   spentTodayUsd?: number;
   /** The running Mac was started from another folder: Shephrd lists it but won't stop it. */
   elsewhere?: boolean;
+  /** Set on a `nomac:<id>` row (one running Mac or job), absent on the account row. */
+  mac?: NomacMacInfo;
+}
+
+/** One running NoMac Mac or job, from NoMac's session list. */
+export interface NomacMacInfo {
+  /** NoMac's session id (`ses_…`). */
+  id: string;
+  /** `queued`, `provisioning` or `ready`. */
+  state: string;
+  /** A one-off `nomac run` job rather than a Mac a Session started. */
+  job: boolean;
+  /** Epoch ms; absent when NoMac didn't say. */
+  startedAt?: number;
+  /** Cost so far (what NoMac reports as accrued). */
+  costUsd?: number;
+  /** When it stops by itself: the idle deadline (epoch ms) and the hard limit. */
+  idleStopsAt?: number;
+  stopsAt?: number;
+  /** `recorded`: the box that ran `nomac start` told Shephrd (see `owner`). `unknown`: nobody did (started by hand, from another machine, or before this existed). */
+  attribution: 'recorded' | 'unknown';
+}
+
+/**
+ * Who uses a box or a NoMac Mac, in words (not tab ids). A Worker's box names its parent Session (`role: 'worker'`), so a
+ * tap opens that Session. Absent on a box nobody owns (`box.orphan`) and on a Mac whose starter wasn't recorded
+ * (`nomac.attribution: 'unknown'`).
+ */
+export interface MachineOwner {
+  /** The Session's Orchestrator id (for a Worker: its parent Session), what "Open Session" opens. */
+  sessionId: string;
+  workspaceName: string | null;
+  /** The Session's or Project's title (its plan title, else its tab name). */
+  sessionTitle: string | null;
+  branch: string | null;
+  role: 'session' | 'worker';
+  /** What this Session's boxes (its own and its Workers') cost today, summed from the box estimates; absent when none could be estimated. */
+  sessionTodayUsd?: number;
 }
 
 export interface Machine {
-  /** Stable per machine: the server id, `device:<id>`, `box:<id>`, `nomac`. */
+  /** Stable per machine: the server id, `device:<id>`, `box:<id>`, `nomac` (the account row), `nomac:<session id>` (one per running Mac or job). */
   id: string;
   kind: MachineKind;
   name: string;
@@ -106,6 +146,8 @@ export interface Machine {
   /** Ids (Orchestrator ids) of the Sessions running there. */
   sessions: string[];
   actions: MachineAction[];
+  /** Who uses it (boxes, and NoMac Macs whose starter was recorded). */
+  owner?: MachineOwner;
   /** Exactly one of these, matching `kind`. */
   server?: MachineServerInfo;
   device?: MachineDeviceInfo;
