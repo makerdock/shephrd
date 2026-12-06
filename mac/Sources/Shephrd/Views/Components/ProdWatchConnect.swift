@@ -44,12 +44,20 @@ struct DataSourceActions: View {
 struct ProdWatchConnectSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.renderingSnapshot) private var renderingSnapshot
     var model: ProdWatchModel
     var source: DataSource
 
-    private enum Step: Equatable { case choose, signIn(String), key([String]) }
-    @State private var step: Step = .choose
+    enum Step: Equatable { case choose, signIn(String), key([String]) }
+    @State private var step: Step
     @State private var working = false
+
+    /// `step` starts the sheet past the choice; only `--render-prodwatch-connect` passes it.
+    init(model: ProdWatchModel, source: DataSource, step: Step = .choose) {
+        self.model = model
+        self.source = source
+        _step = State(initialValue: step)
+    }
 
     private var live: DataSource { model.source(source.id) ?? source }
     private var title: String { source.kind.title }
@@ -72,7 +80,7 @@ struct ProdWatchConnectSheet: View {
         }
         .padding(20)
         .frame(width: 440, alignment: .leading)
-        .task(id: step) { await watch() }
+        .task(id: step) { if !renderingSnapshot { await watch() } }
         .onChange(of: live.status) { _, status in if status == .connected { dismiss() } }
     }
 
@@ -142,5 +150,44 @@ struct ProdWatchConnectSheet: View {
             if Task.isCancelled || live.status == .connected { return }
             await model.load(store)
         }
+    }
+}
+
+/// `--render-prodwatch-connect <dir>`: the Connect sheet off screen from `ProdWatchFixtures`, one PNG per step, then exits. No server.
+/// - `1-choose.png`: Composio or API key (Sentry has a toolkit). `2-choose-key-only.png`: Cloudflare, API key only.
+/// - `3-waiting-sign-in.png`: the browser sign-in is open. `4-key-requested.png`: the key card is asked for.
+@MainActor
+enum ProdWatchConnectSnapshot {
+    static func renderAndExit(to dir: String) -> Never {
+        let out = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let response = ProdWatchFixtures.detectOnly()
+        let sources = response.state.sources
+        guard let sentry = sources.first(where: { $0.kind == .sentry }), let supabase = sources.first(where: { $0.kind == .supabase }),
+              let cloudflare = sources.first(where: { $0.kind == .cloudflare }) else { exit(1) }
+        let model = ProdWatchModel(response)
+        draw("1-choose", model, sentry, .choose, out)
+        draw("2-choose-key-only", model, cloudflare, .choose, out)
+        draw("3-waiting-sign-in", model, sentry, .signIn("https://connect.composio.dev/link/lk_fixture"), out)
+        draw("4-key-requested", model, supabase, .key(["SUPABASE_ACCESS_TOKEN"]), out)
+        exit(0)
+    }
+
+    private static func draw(_ name: String, _ model: ProdWatchModel, _ source: DataSource, _ step: ProdWatchConnectSheet.Step, _ out: URL) {
+        let view = ProdWatchConnectSheet(model: model, source: source, step: step)
+            .environment(AppStore(demo: true)).environment(\.renderingSnapshot, true)
+            .background(Theme.surface).environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("\(name).png"))
+        print(name)
     }
 }

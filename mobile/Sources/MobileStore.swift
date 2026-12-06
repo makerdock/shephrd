@@ -171,6 +171,9 @@ final class MobileStore {
     var workspaces: [Workspace] { state?.workspaces ?? [] }
 
     #if DEBUG
+    /// `-prodWatchFixture` (ProdWatchSection.swift): Prod watch's sources and anomalies without a server.
+    func seedProdWatch(_ state: ProdWatchState) { prodWatchState = state }
+
     /// `-homeFixture` (HomeFixtures.swift): fixed projects and chats, no server, for recordings of the home pager.
     func seedFixture(_ state: FleetState, chats: [String: [ChatMessage]]) {
         self.state = state
