@@ -109,6 +109,9 @@ targets:
       # A busy made-up agent (22 MCP servers, 306 skills) for `-agentToolsFixture busy` screenshots.
       - path: ../mac/Sources/Shephrd/Models/AgentToolsBusyFixture.swift
         group: Shared
+      # One height, radius and wrapping layout for the composer's attachment thumbnails and chips (SwiftUI only).
+      - path: ../mac/Sources/Shephrd/Views/Chat/AttachmentFlow.swift
+        group: Shared
       # The composer's send rules: clear on send, Return sends, a failed send's words back (Foundation only; tested in
       # the Mac's test target).
       - path: ../mac/Sources/Shephrd/Models/ComposerSend.swift

@@ -148,15 +148,13 @@ struct AttachmentStrip: View {
     var onPreview: (ComposerAttachment) -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(items) { a in
-                    if a.isImage { AttachmentThumb(a: a, onRemove: onRemove, onRetry: onRetry, onPreview: onPreview) }
-                    else { AttachmentChip(a: a, onRemove: onRemove, onRetry: onRetry) }
-                }
+        AttachmentFlow {
+            ForEach(items) { a in
+                if a.isImage { AttachmentThumb(a: a, onRemove: onRemove, onRetry: onRetry, onPreview: onPreview) }
+                else { AttachmentChip(a: a, onRemove: onRemove, onRetry: onRetry) }
             }
-            .padding(.horizontal, 2).padding(.vertical, 4)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -171,7 +169,7 @@ private struct RemoveBadge: View {
     }
 }
 
-/// An image, 56 pt square and rounded. Click opens the viewer; a spinner while it uploads; a red retry on failure.
+/// An image, `AttachmentMetrics.height` square and rounded. Click opens the viewer; a spinner while it uploads; a red retry on failure.
 struct AttachmentThumb: View {
     var a: ComposerAttachment
     var onRemove: (UUID) -> Void
@@ -189,7 +187,7 @@ struct AttachmentThumb: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 9).fill(Theme.ink3)
+            RoundedRectangle(cornerRadius: AttachmentMetrics.radius).fill(Theme.ink3)
             if let image { Image(nsImage: image).resizable().scaledToFill() }
             if a.isUploading {
                 Color.black.opacity(0.4)
@@ -203,16 +201,16 @@ struct AttachmentThumb: View {
                 .buttonStyle(.plain).help("Couldn't upload: \(why). Click to retry.")
             }
         }
-        .frame(width: 56, height: 56)
-        .clipShape(RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(a.failure == nil ? Theme.line : Color.red.opacity(0.8), lineWidth: 1))
-        .contentShape(RoundedRectangle(cornerRadius: 9))
+        .frame(width: AttachmentMetrics.height, height: AttachmentMetrics.height)
+        .clipShape(RoundedRectangle(cornerRadius: AttachmentMetrics.radius))
+        .overlay(RoundedRectangle(cornerRadius: AttachmentMetrics.radius).strokeBorder(a.failure == nil ? Theme.line : Color.red.opacity(0.8), lineWidth: 1))
+        .contentShape(RoundedRectangle(cornerRadius: AttachmentMetrics.radius))
         .onTapGesture { if a.failure == nil { onPreview(a) } }
         .overlay(alignment: .topTrailing) { RemoveBadge { onRemove(a.id) }.offset(x: 5, y: -5) }
         .help(a.name)
         .accessibilityLabel(a.failure.map { "\(a.name), failed: \($0)" } ?? a.name)
         .task(id: a.file) { image = AttachmentThumb.thumbnail(a.file) }
-        .padding(.top, 5).padding(.trailing, 5)
+        .padding(.top, AttachmentMetrics.badgeRoom).padding(.trailing, AttachmentMetrics.badgeRoom)
     }
 
     private static let cache = NSCache<NSString, NSImage>()
@@ -259,12 +257,12 @@ struct AttachmentChip: View {
                 Button("Retry") { onRetry(a.id) }.buttonStyle(.plain).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.accent)
             }
         }
-        .padding(.horizontal, 10).frame(height: 44)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.ink3))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(a.failure == nil ? Theme.line : Color.red.opacity(0.8)))
+        .padding(.horizontal, 12).frame(height: AttachmentMetrics.height).frame(maxWidth: AttachmentMetrics.chipMaxWidth)
+        .background(RoundedRectangle(cornerRadius: AttachmentMetrics.radius).fill(Theme.ink3))
+        .overlay(RoundedRectangle(cornerRadius: AttachmentMetrics.radius).strokeBorder(a.failure == nil ? Theme.line : Color.red.opacity(0.8)))
         .overlay(alignment: .topTrailing) { RemoveBadge { onRemove(a.id) }.offset(x: 5, y: -5) }
         .help(a.name)
-        .padding(.top, 5).padding(.trailing, 5)
+        .padding(.top, AttachmentMetrics.badgeRoom).padding(.trailing, AttachmentMetrics.badgeRoom)
     }
 }
 
@@ -306,8 +304,8 @@ struct SentFileChip: View {
                     .font(Theme.font(11)).foregroundStyle(Theme.textFaint)
             }
         }
-        .padding(.horizontal, 10).frame(height: 44)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.ink3))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
+        .padding(.horizontal, 12).frame(height: AttachmentMetrics.height).frame(maxWidth: AttachmentMetrics.chipMaxWidth)
+        .background(RoundedRectangle(cornerRadius: AttachmentMetrics.radius).fill(Theme.ink3))
+        .overlay(RoundedRectangle(cornerRadius: AttachmentMetrics.radius).strokeBorder(Theme.line))
     }
 }
