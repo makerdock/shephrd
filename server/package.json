@@ -8,6 +8,7 @@
     "start": "NODE_ENV=production node --disable-warning=ExperimentalWarning src/index.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "SHEPHRD_DATA_DIR=$(mktemp -d) node --test --disable-warning=ExperimentalWarning --import ./src/test-setup.ts 'src/**/*.test.ts'",
+    "parity:report": "SHEPHRD_DATA_DIR=$(mktemp -d) PARITY_REPORT=1 node --test --disable-warning=ExperimentalWarning --import ./src/test-setup.ts src/cloud/parity.test.ts",
     "e2e:reminders": "node --disable-warning=ExperimentalWarning scripts/e2e-reminders.ts",
     "purge:secrets": "node --disable-warning=ExperimentalWarning scripts/purge-secrets.ts",
     "cloud:snapshot": "node --disable-warning=ExperimentalWarning scripts/cloud-snapshot.ts",
