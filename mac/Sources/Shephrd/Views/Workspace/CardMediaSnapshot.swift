@@ -7,6 +7,7 @@ import SwiftUI
 /// render draws the stored files the way This Mac does (from disk). Writes:
 /// - `card-media.png`: the PR card with its thumbnails.
 /// - `card-media-viewer.png`: the chat's viewer on the card's first image.
+/// - `card-media-unsaved.png`: two tiles the server reported but couldn't keep, with its own "Image not kept: …" text.
 /// - `card-media-missing.png`: the same card in the narrow lane with images that are really gone, for the one-line
 ///   "Image no longer available" placeholder (the file name truncates, the label does not wrap).
 @MainActor
@@ -49,6 +50,13 @@ enum CardMediaSnapshot {
                            caption: nil, width: nil, height: nil, source: "pr")
         }
         ok = write(NeedsYouCard(item: gone, index: 0, count: 1), store: store, to: url.appendingPathComponent("card-media-missing.png"), width: 380) && ok
+        // A box file the server couldn't pull at report time: its tile says why (`AttentionMedia.unavailable`).
+        var unsaved = card
+        unsaved.media = images.prefix(2).map { m in
+            AttentionMedia(kind: "image", url: "/api/media?path=" + ("unsaved/" + m.fileName).addingPercentEncoding(withAllowedCharacters: .alphanumerics)!,
+                           caption: nil, width: nil, height: nil, source: "report", unavailable: "Image not kept: no such file")
+        }
+        ok = write(NeedsYouCard(item: unsaved, index: 0, count: 1), store: store, to: url.appendingPathComponent("card-media-unsaved.png"), width: 380) && ok
         exit(ok ? 0 : 1)
     }
 

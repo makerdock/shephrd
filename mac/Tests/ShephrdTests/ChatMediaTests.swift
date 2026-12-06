@@ -185,7 +185,7 @@ final class ChatMediaViewerTests: XCTestCase {
 
     // MARK: Needs-you cards draw their media as chat media
 
-    func testCardMediaBecomesChatMedia() {
+    func testCardMediaBecomesChatMedia() throws {
         let stored = AttentionMedia(kind: "image", url: "/api/media?path=%2Fdata%2Fmedia%2Fab12.png&from=%2Ftmp%2Fclaude-1%2Fs%2Fafter.png",
                                     caption: nil, width: 1200, height: 800, source: "pr")
         let m = ChatMedia(attention: stored)
@@ -195,6 +195,11 @@ final class ChatMediaViewerTests: XCTestCase {
         XCTAssertEqual(m.fileName, "after.png", "the placeholder names the original")
         XCTAssertEqual(m.caption, "/tmp/claude-1/s/after.png")
         XCTAssertEqual(ChatMediaCache().pixelSize(m), CGSize(width: 1200, height: 800), "the card's size, before any bytes")
+
+        let json = #"{"kind":"image","url":"/api/media?path=unsaved%2Fa.png","source":"report","unavailable":"Image not kept: no such file"}"#
+        let unsaved = try JSONDecoder().decode(AttentionMedia.self, from: Data(json.utf8))
+        XCTAssertEqual(ChatMedia(attention: unsaved).unavailable, "Image not kept: no such file", "the placeholder says why the server couldn't keep it")
+        XCTAssertNil(m.unavailable)
 
         let captioned = ChatMedia(attention: AttentionMedia(kind: "video", url: "https://github.com/user-attachments/assets/abc", caption: "Flow"))
         XCTAssertEqual(captioned.kind, .video)
