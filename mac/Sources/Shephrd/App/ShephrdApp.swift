@@ -164,6 +164,7 @@ struct ShephrdApp: App {
             ServerWindowsSnapshot.renderAndExit(to: args[i + 1], remote: value("--remote") ?? "http://127.0.0.1:4872/api",
                                                 remoteName: value("--remote-name") ?? "Remote server", readOnly: args.contains("--read-only"))
         }
+        if let i = args.firstIndex(of: "--render-archive-cards"), i + 1 < args.count { ArchiveCardsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-sidebar-tabs"), i + 1 < args.count { SidebarTabsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-floating-shell"), i + 1 < args.count { FloatingShellSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-shell-side-chat"), i + 1 < args.count { FloatingShellSnapshot.renderSideChatAndExit(to: args[i + 1]) }
