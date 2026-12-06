@@ -53,7 +53,7 @@ function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: nu
       },
       sendKeys: async (_pane, k) => {
         keys.push(k);
-        if (k.includes('ctrl+c')) {
+        if (k.includes('ctrl+c') || k.includes('ctrl+u')) {
           term.input = '';
           term.screen[term.screen.length - 1] = PROMPT_FAILED;
         }
@@ -161,7 +161,7 @@ test('a dropped mirror is reattached by itself: the fixed attach line, once, aft
   assert.equal(h.w.link(PANE)?.canReconnect, false);
   await h.pass();
   assert.deepEqual(h.typed, [h.line]);
-  assert.deepEqual(h.keys, [['enter']]);
+  assert.deepEqual(h.keys, [['ctrl+u'], ['enter']]);
   assert.deepEqual(h.p.attachArgv(BOX, ATTACH_COMMAND).slice(0, 2), ['fake-ssh', BOX]);
   // Attached again: the link clears and herdr's agent state is reported afresh.
   await h.pass();
@@ -443,4 +443,45 @@ test('the Session card: paused or deleted box and Reconnect, instead of "waiting
   assert.deepEqual(detached.actions, ['answer', 'open']);
   assert.deepEqual(detached.options.map((x) => x.label), ['Reconnect']);
   assert.equal(detached.paneId, PANE);
+});
+
+// The 2026-12-05 drop (w1:p35): the SSH cert expired, the gateway cut the session, and the remote tmux's mouse mode was
+// left on in the local terminal, so every mouse move typed a report (`65;60;20M`) at the bare prompt.
+const MOUSE_JUNK = '65;60;20M65;61;20M65;61;21M35;62;21M35;63;22M';
+
+test('a drop whose prompt line is full of mouse-report junk is still reattached, with mouse tracking reset first', async () => {
+  const h = harness();
+  h.term.screen[h.term.screen.length - 1] = `${PROMPT_FAILED} ${MOUSE_JUNK}`;
+  h.term.input = MOUSE_JUNK;
+  await h.w.tick();
+  assert.equal(h.w.link(PANE)?.state, 'reconnecting');
+  await h.pass();
+  // Junk keeps arriving between looks: the screen still settles once it is stripped.
+  assert.deepEqual(h.typed, [h.line]);
+  // The junk was cleared before the line went in, so the shell ran exactly the attach line.
+  assert.deepEqual(h.keys, [['ctrl+u'], ['enter']]);
+  await h.pass();
+  assert.equal(h.w.link(PANE), null);
+  // The attach line resets the terminal's mouse and paste modes before ssh starts.
+  for (const mode of ['1000', '1002', '1003', '1006']) assert.ok(h.line.includes(`?${mode}l`), mode);
+  assert.match(h.line, /instabox|fake-ssh/);
+});
+
+test('mouse junk that keeps changing does not hand the tab to the user', async () => {
+  const h = harness();
+  const at = h.term.screen.length - 1;
+  for (let i = 0; i < 3; i++) {
+    h.term.screen[at] = `${PROMPT_FAILED} ${MOUSE_JUNK.slice(0, 8 + i * 4)}`;
+    await h.pass(1000);
+  }
+  assert.notEqual(h.w.link(PANE)?.state, 'detached');
+});
+
+test('text a person typed on the prompt line is still theirs, not junk', async () => {
+  const h = harness();
+  h.term.screen[h.term.screen.length - 1] = `${PROMPT_FAILED} ls -la`;
+  await h.w.tick();
+  await h.pass(61_000);
+  assert.deepEqual(h.typed, []);
+  assert.equal(h.w.link(PANE)?.state, 'detached');
 });
