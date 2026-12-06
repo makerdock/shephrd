@@ -480,11 +480,12 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(supervisor);
   // Prod watch's settings write (prodwatch/settings-route.ts): Mac only, like the Supervisor's.
   r.use(prodwatchSettingsRouter({ emit: (ev) => fleet.emit('event', ev) }));
-  r.use(mountProdwatchConnect(fleet));
+  const prodwatchConnect = mountProdwatchConnect(fleet);
+  r.use(prodwatchConnect);
   // Prod watch (prodwatch/): the scanner's 60 s tick and `GET /prodwatch`; read-only, its own tables.
   // Its pipeline (research brief, card, anomaly actions): mode `on` only; detect-only spawns nothing.
   const prodwatchPipeline = livePipeline(fleet, workspaceAgents.agents);
-  r.use(prodwatchRouter(fleet, { pipeline: prodwatchPipeline }));
+  r.use(prodwatchRouter(fleet, { pipeline: prodwatchPipeline, raiseCards: (id) => prodwatchConnect.connector.raiseCards(id) }));
   r.use(anomalyRouter(prodwatchPipeline));
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));

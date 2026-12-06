@@ -64,5 +64,5 @@ export function mountProdwatchConnect(fleet: Fleet) {
   };
   const connector = new Connector(deps);
   fleet.on('event', (ev) => void connector.onEvent(ev));
-  return prodwatchConnectRouter(connector, (id) => fleet.state.workspaces.some((w) => w.id === id));
+  return Object.assign(prodwatchConnectRouter(connector, (id) => fleet.state.workspaces.some((w) => w.id === id)), { connector });
 }

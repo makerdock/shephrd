@@ -4,7 +4,10 @@ import express from 'express';
 import type { DataSource, ProdWatchResponse, ServerEvent, Workspace } from '@shephrd/shared';
 import { loadAdapters } from './adapters/registry.ts';
 import type { ProdWatchPipeline } from './pipeline.ts';
+import { defaultBranch, onPrMerged } from '../workspace-agent/attention.ts';
+import { workspaceRepos } from '../workspace-agent/scope.ts';
 import { ProdWatchScanner } from './scanner.ts';
+import { DetectTriggers, mergeListener } from './triggers.ts';
 import { getSettings, getSourceByKind, upsertSource } from './store.ts';
 
 /**
@@ -39,19 +42,32 @@ export function ensureJournalSource(workspaceIds: readonly string[], now: number
   });
 }
 
-export function prodwatchRouter(fleet: { state: { workspaces: Workspace[] }; emit: (event: 'event', ev: ServerEvent) => unknown }, opts: { scanner?: ProdWatchScanner; start?: boolean; pipeline?: ProdWatchPipeline } = {}) {
+export function prodwatchRouter(fleet: { state: { workspaces: Workspace[] }; emit: (event: 'event', ev: ServerEvent) => unknown }, opts: { scanner?: ProdWatchScanner; start?: boolean; pipeline?: ProdWatchPipeline; raiseCards?: (workspaceId: string) => unknown } = {}) {
   const r = express.Router();
+  const triggers = new DetectTriggers({ workspaces: () => fleet.state.workspaces, rescanned: opts.raiseCards });
   const scanner =
     opts.scanner ??
     new ProdWatchScanner({
       adapters: loadAdapters,
       emit: (ev) => fleet.emit('event', ev),
       ensureSources: (now) => void ensureJournalSource(shephrdWorkspaces(fleet.state.workspaces), now),
+      onTick: (now) => triggers.onTick(now),
       onAdmitted: (a) => opts.pipeline?.onAdmitted(a),
       onResolved: (a) => opts.pipeline?.onResolved(a),
     });
   if (opts.pipeline) opts.pipeline.publish = () => fleet.emit('event', { type: 'prodwatch', state: scanner.state() });
   if (opts.start !== false) {
+    onPrMerged(
+      mergeListener({
+        workspaces: () => fleet.state.workspaces,
+        repos: workspaceRepos,
+        defaultBranch,
+        merged: (workspaceId, ev) => {
+          scanner.recordMerge(workspaceId, ev);
+          triggers.onMerge(workspaceId, Date.now());
+        },
+      }),
+    );
     scanner.start();
     opts.pipeline?.start();
   }

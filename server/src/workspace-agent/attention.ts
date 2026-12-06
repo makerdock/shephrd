@@ -93,6 +93,13 @@ const forkPrs = new Set<string>();
 const prCache = new Map<string, { at: number; pr: AttentionPr | null }>();
 /** When each merged PR merged (ms epoch), from `gh`; kept here as the wire PR doesn't carry it. Auto-close compares it to your prompts. */
 const prMergedAt = new Map<string, number>();
+/** Told each time a PR read as merged (`gh pr view`): only PRs a card or Session tracks are read, so this is not every merge on GitHub. */
+export type PrMergedListener = (pr: AttentionPr, merged: { at: number; sha: string | null }) => void;
+const prMergedListeners = new Set<PrMergedListener>();
+export function onPrMerged(fn: PrMergedListener): () => void {
+  prMergedListeners.add(fn);
+  return () => void prMergedListeners.delete(fn);
+}
 /** The `gh pr view` running for each PR, so a burst of reads (cards coming into view on two apps) makes one call. */
 const prInflight = new Map<string, Promise<AttentionPr | null>>();
 /** How fresh a card's PR is when it comes into view (`GET /attention/pr-status?id=`). */
@@ -164,7 +171,7 @@ const AUTO_CLOSE_QUIET_MS = 60_000;
 
 const defaultBranches = new Map<string, string>();
 /** The repo's default branch (`origin/HEAD`), else `main`. */
-async function defaultBranch(root: string | null): Promise<string> {
+export async function defaultBranch(root: string | null): Promise<string> {
   if (!root) return 'main';
   const hit = defaultBranches.get(root);
   if (hit) return hit;
@@ -232,7 +239,17 @@ async function readPr(url: string): Promise<AttentionPr | null> {
       updatedAt: j.updatedAt ? Date.parse(j.updatedAt) || null : null,
     };
     const mergedAt = typeof j.mergedAt === 'string' ? Date.parse(j.mergedAt) : NaN;
-    if (pr.state === 'merged' && Number.isFinite(mergedAt)) prMergedAt.set(url, mergedAt);
+    if (pr.state === 'merged' && Number.isFinite(mergedAt)) {
+      prMergedAt.set(url, mergedAt);
+      const sha = typeof j.mergeCommit?.oid === 'string' ? j.mergeCommit.oid : null;
+      for (const fn of prMergedListeners) {
+        try {
+          fn(pr, { at: mergedAt, sha });
+        } catch {
+          /* a listener must not break the PR read */
+        }
+      }
+    }
     // Repo files are read at the merge commit once merged (the branch may be deleted), else at the head commit.
     if (j.isCrossRepository === true) forkPrs.add(url);
     const ref = (typeof j.mergeCommit?.oid === 'string' && j.mergeCommit.oid) || (typeof j.headRefOid === 'string' && j.headRefOid) || pr.head || null;
