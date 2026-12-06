@@ -1,0 +1,16 @@
+{
+  "result": [
+    {
+      "timestamp": 1796465400000000,
+      "event_message": "Error: stripe failed for jane.doe@example.com sk_live_FAKEstripeKEY0123456789 from 192.0.2.44 SUPABASE_ACCESS_TOKEN=sbp_FAKEfakeFAKE0123456789abcdef0123456789",
+      "level": "error",
+      "function_id": "fn-2"
+    },
+    {
+      "timestamp": 1796463600000000,
+      "event_message": "TypeError: cannot read property id of undefined",
+      "level": "error",
+      "function_id": "fn-1"
+    }
+  ]
+}

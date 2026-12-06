@@ -1,0 +1,9 @@
+{
+  "result": [
+    {
+      "timestamp": 1796463300000000,
+      "event_message": "relation \"public.invoices\" does not exist",
+      "error_severity": "ERROR"
+    }
+  ]
+}
