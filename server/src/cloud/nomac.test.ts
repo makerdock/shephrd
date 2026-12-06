@@ -94,7 +94,8 @@ describe('the low-budget card', () => {
     assert.equal(first.at, 1_000);
     assert.deepEqual(await nomacLowNow(runner, spendOf(2, 0), true, 60_000), first);
     assert.equal(calls, 1);
-    assert.equal((await nomacLowNow(runner, spendOf(2, 0), true, 1_000 + 121_000))!.at, 122_000);
+    // The card's age is when the condition began, not the last refresh.
+    assert.equal((await nomacLowNow(runner, spendOf(2, 0), true, 1_000 + 121_000))!.at, 1_000);
     assert.equal(calls, 2);
     resetNomacBudget();
     assert.equal(await nomacLowNow(runner, spendOf(2, 0), false, 1), null);

@@ -1187,13 +1187,13 @@ export class Attention {
 
   /**
    * The phone's Dismiss (`POST /attention/pr-dismiss`): a card whose PR is merged or closed, or an informational
-   * `report` card (an agent's feedback, which nothing else on the phone could clear). Any other card is refused, so the
+   * `report` card (an agent's feedback, which nothing else on the phone could clear), or a `system` card. Any other card is refused, so the
    * LAN can clear finished and informational cards and nothing else; the Mac's Dismiss is `/attention/dismiss`.
    */
   dismissSettled(id: string): boolean {
     const item = this.find(id);
     if (!item) return false;
-    if (!settled(item.pr) && item.kind !== 'report') throw new OutcomeError(400, 'only a merged or closed PR card or an agent feedback card can be dismissed here');
+    if (!settled(item.pr) && item.kind !== 'report' && item.kind !== 'system') throw new OutcomeError(400, 'only a merged or closed PR card, an agent feedback card or a system card can be dismissed here');
     return this.dismiss(id);
   }
 
@@ -1421,7 +1421,10 @@ export class Attention {
 
   private dismissed(i: AttentionItem): boolean {
     const row = db.prepare(`SELECT fingerprint FROM attention_dismissed WHERE id = ?`).get(i.id) as { fingerprint: string } | undefined;
-    return !!row && (row.fingerprint === this.fingerprint(i) || row.fingerprint === this.stableKeys.get(i.id)?.legacy);
+    const now = this.fingerprint(i);
+    // NoMac's card: dismissed until it gets worse (a higher severity), so it never comes back for a number that moved.
+    if (row && now.startsWith('nomac|')) return row.fingerprint.startsWith('nomac|') && Number(row.fingerprint.slice(6)) >= Number(now.slice(6));
+    return !!row && (row.fingerprint === now || row.fingerprint === this.stableKeys.get(i.id)?.legacy);
   }
 
   /** Panes with a screen-prompt card (prompts/stuck.ts) in this rebuild and the last one. */
@@ -1722,11 +1725,14 @@ export class Attention {
       // NoMac's credit is low or the daily cap is near (cloud/nomac.ts): one card for the machine, on its first Workspace.
       const lowNomac = this.fleet.state.workspaces[0] === ws ? await nomacLow.fn() : null;
       if (lowNomac) {
+        const { severity, ...text } = lowNomac;
+        // A dismissal holds until it gets worse (`dismissed`), not while the numbers move.
+        this.stableKeys.set('system:nomac-low', { key: `nomac|${severity}`, legacy: '' });
         items.push({
           id: 'system:nomac-low',
           workspaceId: ws.id,
           kind: 'system',
-          ...lowNomac,
+          ...text,
           orchestratorId: null,
           paneId: null,
           requestId: null,
@@ -1734,6 +1740,12 @@ export class Attention {
           options: [],
           actions: ['dismiss'],
         });
+      }
+
+      else if (this.fleet.state.workspaces[0] === ws) {
+        // The condition cleared: a dismissal ends with it, so the card shows again if it comes back.
+        this.stableKeys.delete('system:nomac-low');
+        db.prepare(`DELETE FROM attention_dismissed WHERE id = 'system:nomac-low'`).run();
       }
 
       const chat = await this.chatCards(ws.id, ws.orchestrators);

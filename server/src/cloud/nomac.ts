@@ -277,7 +277,7 @@ export function checkNomacCredit(creditUsd: number | null): NomacCapDecision {
  * spend is at 80% of the cap (`checkNomacCap`'s warning level). Both reasons share one card (the same id), and the summary
  * starts with a fixed phrase so a dismissed card stays dismissed while the numbers move.
  */
-export function nomacLowCard(creditUsd: number | null, spentToday: number | null, capUsd: number | null): { title: string; headline: string; summary: string } | null {
+export function nomacLowCard(creditUsd: number | null, spentToday: number | null, capUsd: number | null): { title: string; headline: string; summary: string; severity: number } | null {
   const lowCredit = creditUsd !== null && creditUsd < LOW_CREDIT_USD;
   const nearCap = capUsd !== null && spentToday !== null && spentToday >= capUsd * 0.8;
   if (!lowCredit && !nearCap) return null;
@@ -288,6 +288,8 @@ export function nomacLowCard(creditUsd: number | null, spentToday: number | null
     title: lowCredit ? 'NoMac credit is running low' : 'NoMac is near its daily cap',
     headline: lowCredit ? 'Top up NoMac, or Swift work stops.' : 'Swift work will stop at the daily cap; raise it on the Machines page if needed.',
     summary: `NoMac budget.\n${lines.join('\n')}`,
+    // How bad: a dismissal holds while this doesn't rise (credit under $1 and the cap reached count as worse; drifting numbers don't).
+    severity: (lowCredit ? (creditUsd < NO_BOXES_CREDIT_USD ? 2 : 1) : 0) + (nearCap ? (spentToday >= capUsd ? 2 : 1) : 0),
   };
 }
 
@@ -322,9 +324,11 @@ export async function nomacWithinCap(runner: NomacRunner = realNomac, spend: Nom
 const BUDGET_TTL_MS = 2 * 60_000;
 type LowCard = NonNullable<ReturnType<typeof nomacLowCard>>;
 let budget: { at: number; v: (LowCard & { at: number }) | null } | null = null;
+/** When the low-budget condition began; kept while it lasts so the card's age doesn't reset on each refresh. */
+let lowSince: number | null = null;
 
 /** Test hook: forget the cached budget reading. */
-export const resetNomacBudget = () => void (budget = null);
+export const resetNomacBudget = () => void ((budget = null), (lowSince = null));
 
 /**
  * The low-budget card's text now (null: all well, or NoMac isn't signed in / readable), cached for 2 minutes because the
@@ -336,7 +340,8 @@ export async function nomacLowNow(runner: NomacRunner = realNomac, spend: NomacS
   const credit = await readNomacCredit(runner);
   const spent = await spend.today(credit).catch(() => null);
   const card = nomacLowCard(credit, spent, spend.capUsd());
-  const v = card && { ...card, at: now };
+  lowSince = card ? (lowSince ?? now) : null;
+  const v = card && { ...card, at: lowSince! };
   budget = { at: now, v };
   return v;
 }
