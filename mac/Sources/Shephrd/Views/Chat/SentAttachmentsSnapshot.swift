@@ -16,7 +16,7 @@ enum SentAttachmentsSnapshot {
         func hex(_ n: Int) -> String { String(format: "%016x", 0x727f10ef17df8c6c &+ n &* 0x1010101) }
         func image(_ n: Int, width: Int = 480, height: Int = 320) -> String {
             let path = uploads.appendingPathComponent(hex(n) + ".png").path
-            draw(to: path, width: width, height: height, hue: CGFloat(n) * 0.11)
+            draw(to: path, width: width, height: height, hue: (CGFloat(n) * 0.11).truncatingRemainder(dividingBy: 0.8))
             return path
         }
         func pdf(_ n: Int) -> String {

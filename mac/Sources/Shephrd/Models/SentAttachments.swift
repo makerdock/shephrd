@@ -35,7 +35,7 @@ enum SentAttachments {
     /// A server upload path anywhere in the text. Not the tail of a longer path or a URL; no spaces (the server names the
     /// file itself), so a path in prose ends where the word does.
     private static let pattern = try! NSRegularExpression(
-        pattern: #"(?<![\w/.~:-])(?:~/|/)(?:[^\s"'<>`()\[\]]*?/)?uploads/[^/\s"'<>`]+/[0-9a-f]{16}\.(?:png|jpe?g|webp|heic|gif|pdf|txt)(?![\w/])"#)
+        pattern: #"(?<![\w/.~:-])(?:~/|/)(?:[^\s"'<>`()\[\]]*?/)?uploads/[^/\s"'<>`]+/[0-9a-f]{16}\.(?:png|jpe?g|webp|heic|gif|pdf|txt)(?![\w/]|\.\w)"#)
 
     /// The words without the upload paths (blank lines they leave collapsed), and the attachments in order, each once.
     static func split(_ text: String) -> (text: String, items: [SentAttachment]) {
