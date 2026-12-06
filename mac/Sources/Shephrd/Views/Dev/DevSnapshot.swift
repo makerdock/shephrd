@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// `--render-dev <dir>`: the Developer Tools tabs and a failed-then-retried send, off screen from fixtures, then exits.
-/// 1-app-logs, 2-requests, 3-server-logs (one failed send traced by its request id), 4-server-logs-request (narrowed to it),
+/// 0-before-send-dropped (what a failed send did before: the bubble vanished), 1-app-logs, 2-requests, 3-server-logs (one failed send traced by its request id), 4-server-logs-request (narrowed to it),
 /// 5-worst-case (a 100,000-line burst of errors and a very long line), 6-send-failed, 7-send-retried.
 @MainActor
 enum DevSnapshot {
@@ -90,15 +90,26 @@ enum DevSnapshot {
     private struct SendFixture: View {
         let store: AppStore
         let failed: Bool
+        /// The behaviour before this fix, for the "before" picture: the request failed, the bubble was removed and a toast was all you got.
+        var dropped = false
 
         var body: some View {
             VStack(alignment: .trailing, spacing: 6) {
-                Text("ship the dev tools PR when CI is green")
+                if dropped {
+                    Text("Your message is gone from the chat.")
+                        .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                    Text("Could not connect to the server.")
+                        .font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Theme.raised, in: Capsule())
+                }
+                if !dropped { Text("ship the dev tools PR when CI is green")
                     .font(Theme.font(13))
                     .foregroundStyle(Theme.textStrong)
                     .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(Theme.accent.opacity(0.28), in: RoundedRectangle(cornerRadius: 12))
-                if failed {
+                    .background(Theme.accent.opacity(0.28), in: RoundedRectangle(cornerRadius: 12)) }
+                if dropped {
+                } else if failed {
                     PendingFailedRow(messageId: "c1", paneId: "agent:w1")
                 } else {
                     Label("Delivered once the server was back (sent again automatically)", systemImage: "checkmark.circle.fill")
@@ -129,6 +140,7 @@ enum DevSnapshot {
         store.pending["agent:w1"] = [ChatMessage(id: "c1", role: .user, text: "ship the dev tools PR when CI is green", ts: 1)]
         store.pendingFailed = ["c1"]
         store.pendingReason["c1"] = "Could not connect to the server."
+        draw("0-before-send-dropped", out, width: 560, height: nil, SendFixture(store: store, failed: false, dropped: true))
         draw("6-send-failed", out, width: 560, height: nil, SendFixture(store: store, failed: true))
         store.pendingFailed = []
         store.pendingReason["c1"] = nil
