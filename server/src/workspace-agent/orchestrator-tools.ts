@@ -377,7 +377,9 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
           {
             name: z.string().describe('The env var name, upper case: OPENAI_API_KEY.'),
             why: z.string().describe('One line on what it is for, shown on the card: "To call the OpenAI API from the summariser."'),
-            target: z.string().optional().describe("The env file: absolute or ~/…; default Shephrd's own ~/.shephrd/.env. It must be in Shephrd's data dir or a repo/worktree of this Workspace, and gitignored there."),
+            target: z.string().optional().describe("The env file: absolute or ~/…; default Shephrd's own ~/.shephrd/.env. It must be in Shephrd's data dir or a repo/worktree of this Workspace, and gitignored there. With kind 'file': an env file that also gets the file's text under `name`."),
+            kind: z.enum(['text', 'file']).optional().describe("'file': the user uploads a file (drag, Choose file, Files picker) instead of pasting; it is saved mode 600 under the data dir's secrets/. Default 'text'."),
+            accept: z.array(z.string()).optional().describe("With a file: the extensions the card takes, e.g. ['.p8']. Implies kind 'file'."),
           },
           async (a) => {
             try {

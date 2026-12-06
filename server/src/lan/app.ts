@@ -61,7 +61,8 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * Answer a Session's hook-captured prompt (`/prompts/:id/answer`: AskUserQuestion or a permission, by id, while it waits).
  * Answer a terminal prompt a stuck agent is waiting on (`/screen-prompts/:id/answer`: a menu option, y/n or a reply, by the
  * card's prompt id, while that prompt is still on screen).
- * Paste an API key an agent asked for (`/secrets/:id/answer`: by id, while it waits, into the file it already names).
+ * Paste an API key an agent asked for (`/secrets/:id/answer`: by id, while it waits, into the file it already names), or
+ * upload the file it asked for (`/secrets/:id/file`: same id check, 1 MB, the card's extensions).
  * The Settings page (`/settings/phone`): read and change the harness, model and Instabox switch and caps; never a key,
  * token, endpoint URL or Instabox sign-in.
  * Start, read, use, resume (after a dropped socket) and end a voice call with a Workspace's agent (`/calls`, `/calls/:id`,
@@ -130,6 +131,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // Save or cancel an agent's `request_secret` (secrets/requests.ts): by id, only while that request is open, into the env
   // file the request already names (the body has no path). The value is written and never sent back or logged.
   route('POST', '/api/secrets/:id/answer'),
+  // The same request's file upload (raw bytes, at most 1 MB, only the extensions the card names): written to the data dir's secrets/ at mode 600.
+  route('POST', '/api/secrets/:id/file'),
   // A Needs-you card's Merge, after the phone's explicit confirm tap: the same route the Mac's card uses (no second
   // merge path). It merges only the card's own PR (`url` must match it), in the Workspace's repo, and only when it is
   // open, not a draft, without conflicts and not failing checks (merge-gate.ts). Dismiss, close and discard stay on the Mac.

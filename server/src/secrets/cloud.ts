@@ -52,7 +52,7 @@ export function requestSecretCall(requests: SecretRequests = secretRequests, now
       if (!NAME_RE.test(name) || name.length > 128) return { ok: false, status: 400, error: 'name must be an env var name: upper case letters, digits and _, starting with a letter (e.g. OPENAI_API_KEY)' };
       const why = typeof args.why === 'string' ? args.why.slice(0, 500) : args.why;
       // `target` is passed through only so the route can refuse anything but the box's file with its own message.
-      const body: Record<string, unknown> = { name, why, ...(args.target != null ? { target: typeof args.target === 'string' ? args.target.slice(0, 500) : args.target } : {}) };
+      const body: Record<string, unknown> = { name, why, ...(args.kind != null ? { kind: args.kind } : {}), ...(args.accept != null ? { accept: args.accept } : {}), ...(args.target != null ? { target: typeof args.target === 'string' ? args.target.slice(0, 500) : args.target } : {}) };
       const opened = await ctx.loopback({ method: 'POST', route: `${MCP}/secret`, paneId: ctx.paneId, body, timeoutMs: 15_000 });
       if (opened.status < 200 || opened.status >= 300) return { ok: false, status: opened.status, error: capErr(errorOf(opened.body, opened.status)) };
       const id = (opened.body as { id?: unknown } | null)?.id;

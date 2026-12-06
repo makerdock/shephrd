@@ -1,11 +1,22 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// An agent's `request_secret` on the phone (`AttentionItem.secret`), as the Mac's `SecretRequestView`: the key name,
 /// why, the env file, a secure paste field with a show/hide eye and a Paste button, Save and Cancel. Save sends the value
 /// once through `MobileStore.answerSecret` (`POST /api/secrets/:id/answer`, on the LAN allowlist); the Mac writes it into
 /// the file and the agent only hears that it was saved. The value lives in this view's state until then.
+/// A `file` request shows `SecretFileCard` instead: a Files picker (limited to the card's extensions and 1 MB), the picked
+/// file's name and size, and Upload (`POST /api/secrets/:id/file`, on the LAN allowlist for paired phones only).
 struct SecretRequestCard: View {
+    let request: SecretRequest
+
+    var body: some View {
+        if request.isFile { SecretFileCard(request: request) } else { SecretPasteCard(request: request) }
+    }
+}
+
+private struct SecretPasteCard: View {
     @Environment(MobileStore.self) private var store
     let request: SecretRequest
     @State private var value = ""
@@ -83,5 +94,98 @@ struct SecretRequestCard: View {
         Task {
             if let err = await store.answerSecret(request, value: v) { failure = err } else { value = ""; reveal = false }
         }
+    }
+}
+
+private struct SecretFileCard: View {
+    @Environment(MobileStore.self) private var store
+    let request: SecretRequest
+    @State private var picking = false
+    @State private var file: (name: String, data: Data)?
+    @State private var failure: String?
+
+    private var saving: Bool { store.savingSecrets.contains(request.id) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Pill(text: request.name, color: Theme.needs, systemImage: "key.fill")
+                Pill(text: request.acceptLabel, color: .secondary, systemImage: "doc")
+                if request.replaces { Pill(text: "replaces", color: .secondary) }
+            }
+            Text(request.why).font(.subheadline).foregroundStyle(Theme.text2)
+                .fixedSize(horizontal: false, vertical: true)
+            Label(request.target, systemImage: "folder")
+                .font(.caption.monospaced()).foregroundStyle(Theme.text3)
+                .lineLimit(1).truncationMode(.middle)
+            Button { picking = true } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: file == nil ? "folder.badge.plus" : "doc.fill").font(.title3).foregroundStyle(Theme.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(file?.name ?? "Choose from Files").font(.callout.weight(.medium)).foregroundStyle(Theme.text)
+                            .lineLimit(1).truncationMode(.middle)
+                        Text(file.map { SecretRequest.sizeText($0.data.count) } ?? "\(request.acceptLabel), up to \(SecretRequest.sizeText(request.maxBytes))")
+                            .font(.caption).foregroundStyle(Theme.text3)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface2))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(failure != nil ? Theme.destructive.opacity(0.7) : Theme.line,
+                                                                         style: StrokeStyle(lineWidth: 1, dash: file == nil ? [5, 3] : [])))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(file == nil ? "Choose a file from Files" : "Replace the chosen file")
+            if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
+            }
+            Label("Stored on the server, mode 600. The agent only gets the path.", systemImage: "lock.fill")
+                .font(.caption).foregroundStyle(Theme.text3)
+            HStack(spacing: 8) {
+                Button("Cancel") { cancel() }
+                    .buttonStyle(CapsuleButtonStyle(filled: false, height: 34))
+                Spacer()
+                if saving { ProgressView() }
+                Button("Upload") { upload() }
+                    .buttonStyle(CapsuleButtonStyle(filled: true, height: 34))
+                    .disabled(file == nil)
+            }
+        }
+        .disabled(saving)
+        .opacity(saving ? 0.7 : 1)
+        .onDisappear { file = nil }
+        .fileImporter(isPresented: $picking, allowedContentTypes: allowedTypes, allowsMultipleSelection: false) { result in
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            attach(url)
+        }
+    }
+
+    private var allowedTypes: [UTType] {
+        let types = request.accept.compactMap { UTType(filenameExtension: String($0.dropFirst())) }
+        return types.count == request.accept.count && !types.isEmpty ? types : [.data]
+    }
+
+    private func attach(_ url: URL) {
+        failure = nil
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        if let why = request.problem(filename: url.lastPathComponent, size: size) { file = nil; failure = why; return }
+        guard let data = try? Data(contentsOf: url) else { file = nil; failure = "Couldn't read that file."; return }
+        file = (url.lastPathComponent, data)
+    }
+
+    private func upload() {
+        guard let f = file else { return }
+        failure = nil
+        Task {
+            if let err = await store.answerSecretFile(request, filename: f.name, data: f.data) { failure = err } else { file = nil }
+        }
+    }
+
+    private func cancel() {
+        failure = nil
+        Task { if let err = await store.answerSecret(request, value: nil) { failure = err } }
     }
 }

@@ -2122,6 +2122,37 @@ struct SecretRequest: Codable, Hashable, Sendable, Identifiable {
     var workspaceId: String
     var createdAt: Double
     var expiresAt: Double
+    /// `file`: the user uploads a file (drop, Choose file…, Files picker) instead of pasting; `target` is where it is stored.
+    var kind: Kind = .text
+    /// `file` only: the extensions the card takes (`[".p8"]`, lower case); empty = any.
+    var accept: [String] = []
+    /// `file` only: the largest upload in bytes (1 MB).
+    var maxBytes: Int = 1_048_576
+    /// `file` only: an env file that also gets the file's text under `name`.
+    var envTarget: String?
+
+    enum Kind: String, Codable, Hashable, Sendable { case text, file }
+
+    var isFile: Bool { kind == .file }
+
+    /// "`.p8`" or "`.pem` or `.json`", for the card; "any file" when it takes any.
+    var acceptLabel: String { accept.isEmpty ? "any file" : accept.joined(separator: " or ") }
+
+    /// Why `filename` (`size` bytes) can't go on this card, as one plain line, or nil when it can. The server checks the
+    /// same, so this only saves the trip.
+    func problem(filename: String, size: Int) -> String? {
+        let ext = (filename as NSString).pathExtension.lowercased()
+        if !accept.isEmpty && !accept.contains("." + ext) {
+            return "This card takes \(acceptLabel) files, not \(ext.isEmpty ? "a file without an extension" : ".\(ext)")."
+        }
+        if size == 0 { return "That file is empty." }
+        if size > maxBytes { return "That file is \(Self.sizeText(size)); the limit is \(Self.sizeText(maxBytes))." }
+        return nil
+    }
+
+    static func sizeText(_ bytes: Int) -> String {
+        bytes >= 1_000_000 ? String(format: "%.1f MB", Double(bytes) / 1_048_576) : bytes >= 1000 ? "\(Int((Double(bytes) / 1024).rounded())) KB" : "\(bytes) B"
+    }
 
     /// The target with the home folder as `~`.
     var displayTarget: String {

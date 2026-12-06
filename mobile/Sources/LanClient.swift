@@ -360,6 +360,19 @@ final class LanClient: @unchecked Sendable {
         _ = try await send(Ok.self, "POST", "api/secrets/\(id)/answer", body: answer)
     }
 
+    /// `POST /api/secrets/:id/file?filename=` (on the LAN allowlist): the file a `file` secret card asked for, as raw bytes
+    /// (at most the card's `maxBytes`). The server stores it at mode 600; the reply carries no content.
+    func answerSecretFile(id: String, filename: String, data: Data) async throws {
+        var req = request("POST", "api/secrets/\(id)/file", query: [URLQueryItem(name: "filename", value: filename)], timeout: 60)
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let (body, response) = try await session.upload(for: req, from: data)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            if http.statusCode == 401 && token != nil { throw Failure.unauthorized }
+            let message = (try? JSONDecoder().decode([String: String].self, from: body))?["error"] ?? String(decoding: body, as: UTF8.self)
+            throw Failure.http(http.statusCode, message)
+        }
+    }
+
     /// `POST /api/attention/merge` (on the LAN allowlist): squash-merge a card's PR after the confirm tap. `url` pins the
     /// PR the confirm showed; the Mac refuses any other, and any PR that is a draft, conflicting or failing checks.
     /// `gh pr merge` can take a while, so this waits longer than the session's 15 s.

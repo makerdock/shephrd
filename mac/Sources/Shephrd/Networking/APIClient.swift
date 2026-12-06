@@ -236,6 +236,19 @@ struct APIClient: Sendable {
         try await raw("POST", "secrets/\(id)/answer", body: answer)
     }
 
+    /// Uploads the file a `file` secret card asked for (`POST /secrets/:id/file?filename=`): raw bytes, at most the card's
+    /// `maxBytes`. The server stores it at mode 600 and the agent only hears the path. 400 a wrong type, 413 too big, 409 not waiting.
+    func answerSecretFile(id: String, filename: String, data: Data) async throws {
+        var req = request("POST", "secrets/\(id)/file", query: [URLQueryItem(name: "filename", value: filename)])
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 60
+        let (body, response) = try await session.upload(for: req, from: data)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            if http.statusCode == 401 && isRemote { onUnauthorized?() }
+            throw APIError.http(status: http.statusCode, body: String(data: body, encoding: .utf8) ?? "")
+        }
+    }
+
     /// Raw keys only (an "Esc" or "Interrupt" control); prompt cards answer through `answerPrompt`.
     func keys(paneId: String, keys: [String]) async throws {
         try await raw("POST", "agents/\(paneId)/keys", body: ["keys": keys])
