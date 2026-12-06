@@ -1,5 +1,5 @@
 import type { MachineActionRefusal } from '@shephrd/shared';
-import { APP_META } from '../cloud/lifecycle.ts';
+import { APP_META, ownershipOf } from '../cloud/lifecycle.ts';
 import { describeUnpushed, parseUnpushed, unpushedScript } from '../cloud/prework.ts';
 import type { Box, BoxProvider } from '../cloud/provider.ts';
 import { redact } from '../redact.ts';
@@ -22,6 +22,8 @@ export interface BoxControlDeps {
   repoOf: (box: Box) => Promise<string | null>;
   /** The box is gone: stop mirroring it. */
   removed?: (boxId: string) => void;
+  /** This instance's id: another instance's box is never acted on (an untagged one, made before labels, can be removed by hand). */
+  instanceId?: string;
 }
 
 export type BoxControlResult = { status: 200; body: { ok: true } } | { status: 404 | 409 | 502; body: MachineActionRefusal };
@@ -54,6 +56,7 @@ export async function controlBox(deps: BoxControlDeps, id: string, action: 'stop
     return refuse(502, 'failed', `Couldn't list the boxes: ${why(err)}`);
   }
   if (!box) return refuse(404, 'not-shephrd', 'That is not a box Shephrd made.');
+  if (deps.instanceId && ownershipOf(box, deps.instanceId) === 'foreign') return refuse(404, 'not-shephrd', "That box belongs to another Shephrd instance, so this one won't touch it.");
   try {
     if (action === 'resume') {
       if (box.state === 'running') return { status: 200, body: { ok: true } };

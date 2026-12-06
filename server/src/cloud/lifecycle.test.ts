@@ -23,7 +23,8 @@ test('start creates from the snapshot with labels, Secret names and plain env, t
   assert.equal(create.snapshot, 'shephrd-base-1');
   assert.equal(create.template, null);
   assert.deepEqual(create.secrets, ['CLAUDE_CODE_OAUTH_TOKEN', 'GH_TOKEN']);
-  assert.deepEqual(create.meta, { shephrd: '1', shephrd_session: 'r_1', shephrd_workspace: 'wH' });
+  assert.deepEqual(create.meta, { shephrd: '1', shephrd_instance: boxes.instanceId, shephrd_session: 'r_1', shephrd_workspace: 'wH' });
+  assert.equal(create.env.SHEPHRD_INSTANCE, boxes.instanceId);
   assert.equal(create.env.SHEPHRD_CLOUD, '1');
   assert.equal(create.env.SHEPHRD_BRANCH, 'feat/docs-tweak-1abc');
   const exec = p.calls.find((c) => c.op === 'exec')!;

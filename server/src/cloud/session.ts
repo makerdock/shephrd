@@ -28,6 +28,7 @@ import type { HerdrSnapshot } from '../herdr/types.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
 import { type Loopback, httpLoopback } from './calls.ts';
 import { InstaboxProvider } from './instabox.ts';
+import { instanceId } from './instance-id.ts';
 import { type CloseBoxOutcome, CloudBoxes, CloudError } from './lifecycle.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
@@ -103,7 +104,7 @@ export function cloud(provider: BoxProvider = new InstaboxProvider()) {
       },
     },
   });
-  instance = { boxes: new CloudBoxes(provider), bridge, registry: new WorkerBoxRegistry(path.join(config.dataDir, 'cloud', 'worker-boxes.json')) };
+  instance = { boxes: new CloudBoxes(provider, { instanceId: instanceId(config.dataDir) }), bridge, registry: new WorkerBoxRegistry(path.join(config.dataDir, 'cloud', 'worker-boxes.json')) };
   return instance;
 }
 
@@ -435,7 +436,7 @@ export function startCloud(fleet: { orchestrators(): Orchestrator[]; on?(event: 
 async function reap(fleet: { orchestrators(): Orchestrator[] }, workerBoxes: string[]) {
   if (!instance) return;
   const live = new Set([...fleet.orchestrators().map((o) => o.session?.cloud?.box).filter(Boolean), ...workerBoxes]);
-  for (const b of await instance.boxes.alive()) {
+  for (const b of await instance.boxes.ours()) {
     // Worker boxes go through `worker-boxes.ts` (the pushed-work check first).
     if (live.has(b.id) || isWorkerBox(b) || b.state === 'running' || b.state === 'creating') continue;
     console.error(`[cloud] reaping orphaned box ${b.id} (${b.state}, session ${b.meta.shephrd_session ?? '?'})`);

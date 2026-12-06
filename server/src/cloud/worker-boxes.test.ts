@@ -111,3 +111,32 @@ test('the pushed-work check ignores regenerated cloud-parity reports', async () 
   writeFileSync(`${dir}/real.txt`, 'x');
   assert.equal(run().uncommitted, 1);
 });
+
+test('two instances share one provider: the sweep of A never deletes B\'s boxes or untagged ones', async () => {
+  const p = new FakeProvider();
+  p.handlers.push({ match: 'SHEPHRD_PREWORK_OK', reply: () => ({ code: 0, stdout: 'SHEPHRD_PREWORK_OK\n', stderr: '' }) });
+  p.handlers.push({ match: 'git rev-list --count', reply: () => ({ code: 0, stdout: `${PUSHED}\n`, stderr: '' }) });
+  const mk = (instanceId: string) => new CloudBoxes(p, { instanceId, caps: () => ({ maxBoxes: 9, dailyUsd: 5 }), settings, nomac: async () => null });
+  const a = mk('inst-a');
+  const b = mk('inst-b');
+  const start = (c: CloudBoxes, id: string) => c.start({ sessionId: id, workspaceId: 'wH', parentPaneId: 'wH:p5', branch: `feat/${id}`, base: 'main', repo: 'makerdock/shephrd', brief: 'x' } as never);
+  const boxA = (await start(a, 'a1')).box;
+  const boxB = (await start(b, 'b1')).box;
+  // A worker box with no instance label (made before labels existed), old enough to be swept.
+  p.boxes.set('box-old', { id: 'box-old', name: 'shephrd-wk-old', state: 'running', meta: { shephrd: '1', shephrd_role: 'worker' }, createdAt: 1 });
+  assert.equal(p.boxes.get(boxA.id)!.meta.shephrd_instance, 'inst-a');
+  let t = Date.now();
+  const sweepA = new WorkerBoxes({ registry: new WorkerBoxRegistry(null), boxes: a, untrack: () => {}, livePanes: () => new Set(), now: () => t, log: () => {} });
+  await sweepA.sweep();
+  t += 3 * 3600_000;
+  assert.deepEqual(await sweepA.sweep(), [boxA.id]);
+  assert.ok(p.boxes.has(boxB.id), "B's box survives A's sweep");
+  assert.ok(p.boxes.has('box-old'), 'an untagged box survives');
+  // Closing by id is refused for a foreign or untagged box too, even with discard.
+  for (const id of [boxB.id, 'box-old']) {
+    const out = await a.close(id, 'makerdock/shephrd', { discard: true });
+    assert.equal(out.closed, false);
+  }
+  assert.ok(p.boxes.has(boxB.id) && p.boxes.has('box-old'));
+  assert.equal(p.calls.filter((c) => c.op === 'remove').length, 1);
+});

@@ -91,7 +91,7 @@ test('spawn_worker from a box: a second, sibling box labelled with its parent, i
   assert.notEqual(out.box, parent.box.id);
   const creates = s.p.calls.filter((c) => c.op === 'create').map((c) => c.args[0] as CreateBoxOptions);
   assert.equal(creates.length, 2);
-  assert.deepEqual(creates[1]!.meta, { shephrd: '1', shephrd_session: 'wk_00000001', shephrd_workspace: 'wH', shephrd_role: 'worker', shephrd_parent_pane: parent.paneId });
+  assert.deepEqual(creates[1]!.meta, { shephrd: '1', shephrd_instance: s.rt.boxes.instanceId, shephrd_session: 'wk_00000001', shephrd_workspace: 'wH', shephrd_role: 'worker', shephrd_parent_pane: parent.paneId });
   assert.equal(creates[1]!.env.SHEPHRD_PARENT_PANE, parent.paneId);
   assert.equal(creates[1]!.env.SHEPHRD_ROLE, 'worker');
   // The box gets Secret names only: no Instabox credential, nothing that could make a box.

@@ -10,6 +10,7 @@
  * close: unless discarding, read uncommitted / unpushed work over exec and refuse if there is any (or if the box can't
  *        be read). Then delete the box.
  */
+import { randomUUID } from 'node:crypto';
 import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from './caps.ts';
 import { type BoxPlan, readInstaboxPrefs } from './prefs.ts';
 import { enabledCloudSkills } from '../skills/cloud-spec.ts';
@@ -25,6 +26,12 @@ export const APP_META = 'shephrd';
 /** A Worker's box (`spawn_worker`): `shephrd_role=worker` and the Project pane it works for. A Session's box has neither. */
 export const ROLE_META = 'shephrd_role';
 export const PARENT_PANE_META = 'shephrd_parent_pane';
+/** Which Shephrd instance (data dir) made the box: every sweep and delete is limited to boxes carrying its own id. */
+export const INSTANCE_META = 'shephrd_instance';
+
+/** Whose box this is, from its label: ours, another instance's, or untagged (made before the label existed). */
+export type BoxOwnership = 'ours' | 'foreign' | 'untagged';
+export const ownershipOf = (b: Pick<Box, 'meta'>, instanceId: string): BoxOwnership => (b.meta[INSTANCE_META] === undefined ? 'untagged' : b.meta[INSTANCE_META] === instanceId ? 'ours' : 'foreign');
 
 export interface CloudSettings {
   snapshot: string | null;
@@ -83,9 +90,12 @@ export class CloudBoxes {
   private readonly nomac: (name: string) => Promise<string | null>;
   private readonly skills: () => readonly BoxSkillSpec[];
   private readonly gate = new CapGate();
+  /** This instance's id (`instance-id.ts`). The default is a throwaway one, so a caller that forgets it owns nothing. */
+  readonly instanceId: string;
 
-  constructor(provider: BoxProvider, opts: { caps?: () => CloudCaps; settings?: () => CloudSettings; secrets?: () => CloudSecretNames; nomac?: (name: string) => Promise<string | null>; skills?: () => readonly BoxSkillSpec[] } = {}) {
+  constructor(provider: BoxProvider, opts: { instanceId?: string; caps?: () => CloudCaps; settings?: () => CloudSettings; secrets?: () => CloudSecretNames; nomac?: (name: string) => Promise<string | null>; skills?: () => readonly BoxSkillSpec[] } = {}) {
     this.provider = provider;
+    this.instanceId = opts.instanceId ?? `ephemeral-${randomUUID()}`;
     this.caps = opts.caps ?? (() => readCaps(process.env, readInstaboxPrefs()));
     this.settings = opts.settings ?? (() => readSettings(process.env, readInstaboxPrefs().plan));
     this.secrets = opts.secrets ?? (() => secretNames());
@@ -111,6 +121,11 @@ export class CloudBoxes {
     return this.provider.list({ [APP_META]: '1' }).then((all) => all.filter((b) => b.state !== 'gone'));
   }
 
+  /** The boxes this instance made. The only list a sweep or an orphan check may delete from. */
+  async ours(): Promise<Box[]> {
+    return (await this.alive()).filter((b) => ownershipOf(b, this.instanceId) === 'ours');
+  }
+
   /** The cap decision for one more box, without starting it. */
   async check(): Promise<CapDecision> {
     const [alive, spent] = await Promise.all([this.alive(), this.provider.spentToday().catch(() => null)]);
@@ -129,6 +144,7 @@ export class CloudBoxes {
       const nomac = await this.nomac(names.nomac);
       const env = plainEnv({
         SHEPHRD_CLOUD: '1',
+        SHEPHRD_INSTANCE: this.instanceId,
         SHEPHRD_SESSION: input.sessionId,
         SHEPHRD_WORKSPACE: input.workspaceId,
         SHEPHRD_BRANCH: input.branch,
@@ -145,6 +161,7 @@ export class CloudBoxes {
         secrets: [names.claude, names.github, ...(nomac ? [nomac] : [])],
         meta: {
           [APP_META]: '1',
+          [INSTANCE_META]: this.instanceId,
           [SESSION_META]: input.sessionId,
           shephrd_workspace: input.workspaceId,
           ...(input.parentPaneId ? { [ROLE_META]: 'worker', [PARENT_PANE_META]: input.parentPaneId } : {}),
@@ -175,8 +192,12 @@ export class CloudBoxes {
    * read (a box that's gone has nothing to lose). With `discard`, deletes regardless.
    */
   async close(boxId: string, repo: string | undefined, opts: { discard: boolean }): Promise<CloseBoxOutcome> {
-    const exists = (await this.alive().catch(() => null))?.some((b) => b.id === boxId);
-    if (exists === false) return { closed: true, deleted: false };
+    // Only a box this instance made is ever deleted: a foreign or untagged one (or an unreadable list) is left alone.
+    const mine = await this.alive().catch(() => null);
+    if (!mine) return { closed: false, reason: "the provider's box list can't be read, so it can't be checked that the box is this instance's" };
+    const box = mine.find((b) => b.id === boxId);
+    if (!box) return { closed: true, deleted: false };
+    if (ownershipOf(box, this.instanceId) !== 'ours') return { closed: false, reason: `the box ${boxId} was not made by this Shephrd instance, so it is left alone` };
     if (!opts.discard) {
       const out = await this.provider.exec(boxId, unpushedScript(repo), { timeoutMs: 60_000 }).catch(() => null);
       const facts = parseUnpushed(out?.code === 0 ? out.stdout : '');

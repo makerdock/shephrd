@@ -2,6 +2,8 @@ import express from 'express';
 import type { Fleet } from '../fleet.ts';
 import { readCaps } from '../cloud/caps.ts';
 import { InstaboxProvider, hasLeaseCredential } from '../cloud/instabox.ts';
+import { instanceId } from '../cloud/instance-id.ts';
+import { config } from '../config.ts';
 import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { cloudWorkerPanes } from '../cloud/session.ts';
 import { LanDevices } from '../lan/devices.ts';
@@ -49,6 +51,7 @@ export function liveMachineDeps(fleet: Fleet): MachineDeps {
       enabled: () => readInstaboxPrefs().enabled,
       capUsd: () => readCaps(process.env, readInstaboxPrefs()).dailyUsd,
     },
+    instanceId: () => instanceId(config.dataDir),
     nomac: realNomac,
     leaseCredential: hasLeaseCredential,
     nomacSpend: liveNomacSpend,
@@ -88,6 +91,7 @@ export function machinesRouter(fleet: Fleet, deps: MachineDeps = liveMachineDeps
 export function liveBoxControl(fleet: Fleet): BoxControlDeps {
   return {
     provider: new InstaboxProvider(),
+    instanceId: instanceId(config.dataDir),
     repoOf: async (b) => {
       const o = fleet.orchestrators().find((x) => x.session?.cloud?.box === b.id);
       const root = o?.session?.path || fleet.state.workspaces.find((w) => w.id === b.meta.shephrd_workspace)?.root || '';

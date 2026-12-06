@@ -1416,7 +1416,7 @@ is on `LAN_ALLOWLIST`, so a paired phone gets 404 on every one**.
 
 - `POST /machines/boxes/:id/stop` `{force?}`, `POST /machines/boxes/:id/resume`, `DELETE /machines/boxes/:id` `{force?}`
   (`:id` is the provider's box id, without the list's `box:` prefix). Only boxes Shephrd made (the `shephrd=1` label)
-  can be acted on; any other id is `404 {reason: 'not-shephrd'}` and never reaches the provider. Stop (of a running box)
+  can be acted on; any other id, and any box labelled `shephrd_instance` with another instance's id, is `404 {reason: 'not-shephrd'}` and never reaches the provider (a box with no instance label can still be deleted by hand). Stop (of a running box)
   and delete run the same unpushed-work check as closing a Session and refuse with
   `409 {error, reason: 'unpushed' | 'unreadable', lost?: ["2 uncommitted files", "1 unpushed commit"]}` while the box
   has uncommitted or unpushed work, can't be read, or its repo can't be worked out. The Mac asks the user, then sends
