@@ -8,3 +8,4 @@ mac/.build
 mac/build
 *.xcuserstate
 .nomac-manifest
+nomac-out

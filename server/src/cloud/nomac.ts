@@ -140,7 +140,8 @@ export const nomacFooter = (where: 'box' | 'local') =>
     '- Batch: write all the Swift first and use ONE NoMac run per Session, near the end, not one per commit or PR.',
     '- One shared Mac: run `nomac status` first. If a Mac is running, `nomac attach <id>` to it or wait; never start a second one.',
     `- Start it with \`${NOMAC_START}\`. Then run everything through the helper, which starts from a clean tree: \`mac/scripts/nomac-run.sh "cd mac && swift test --filter <Suite>"\`. It does \`nomac sync . --overwrite --delete\` and removes the stale files other Sessions' branches left on the shared Mac (a bare \`nomac sync\` never deletes them, so their tests and sources got compiled into other branches' builds). Run only the relevant tests, and skip the separate \`swift build\` (\`swift test\` builds anyway).`,
-    '- Always `nomac stop` when done (billing runs until then).',
+    '- Put everything you want back (snapshot PNGs, logs, xcresult) in the out dir `nomac-out/` (`$NOMAC_OUT` on the Mac). The helper pulls it to `./nomac-out` after the command, even when the command failed, before it stops anything. Pass `--stop` as the helper\'s last run (`nomac-run.sh --stop "…"`) to pull, then stop. NEVER `nomac stop` and start another Mac just to fetch files: they are deleted when the Mac stops.',
+    '- Always `nomac stop` when done (billing runs until then); `--stop` does it for you after the pull.',
     '- A change you can check on Linux (server, docs, shared TypeScript) never touches NoMac.',
   ].join('\n');
 

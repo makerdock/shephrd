@@ -23,7 +23,8 @@ also shows the credit left. Never print the key or commit it.
    is broad. Build the iPhone app only when `mobile/` or the Mac files it compiles in changed.
 5. **Short limits.** `--max-duration 900 --max-cost 0.5` is the default. Raise them only for a first build with no
    cache, and say why in the PR.
-6. **Always `nomac stop` when done.** Billing runs until then; the limits are a backstop, not the plan.
+6. **Always `nomac stop` when done.** Billing runs until then; the limits are a backstop, not the plan. **But pull first:**
+   put snapshots in `nomac-out/`, the helper pulls it before stopping (`--stop`). Never stop then restart a Mac to fetch files.
 
 Shephrd also guards the account: a daily cap (default $2, the Machines page), one "Needs you" card when the credit is
 under $3 or the day's spend reaches 80% of the cap, and no NoMac key for new boxes once the credit is under $1 or the cap
@@ -42,7 +43,7 @@ nomac exec --wait 600 -- bash -c 'cd mac && swift test --filter SideChatMountTes
 nomac exec --wait 600 -- bash -c 'cd mobile && (command -v xcodegen || brew install xcodegen) >/dev/null &&
   xcodegen generate && xcodebuild -scheme ShephrdMobile -sdk iphonesimulator \
   -destination "generic/platform=iOS Simulator" -derivedDataPath build/dd build | tail -5'
-nomac stop                                     # always: billing runs until it stops (it stops itself at --max-duration)
+nomac stop                                     # (or `nomac-run.sh --stop …` on the last run) always: billing runs until it stops (it stops itself at --max-duration)
 ```
 
 **Always start from a clean tree.** The Mac's project folder is shared and kept between Sessions, and `nomac sync` never
@@ -51,7 +52,21 @@ run, and it came out invalid). `mac/scripts/nomac-run.sh` does `nomac sync . --o
 replaces a file changed on the Mac since, which a plain sync skips), then `mac/scripts/nomac-prune.sh` on the Mac removes
 every file under `mac/` and `mobile/` that this worktree doesn't have (it uploads the list as `.nomac-manifest`; build
 caches stay), then runs your command. Use it for every run; don't call a bare `nomac sync` + `nomac exec`. It needs no
-Mac to test: `server/src/cloud/nomac-clean.test.ts`.
+Mac to test: `server/src/cloud/nomac-clean.test.ts`, `nomac-run.test.ts`.
+
+**Get your files back before the Mac stops.** Everything on the Mac is deleted when it stops, so a snapshot PNG you
+forgot to fetch costs a whole new Mac. Write what you want back (snapshots, logs, `.xcresult`) into the out dir
+`nomac-out/` in the project folder (`$NOMAC_OUT` on the Mac; `--out DIR` picks another). The helper empties it before the
+command, and after the command (**even when the command failed**) runs `nomac pull ./nomac-out`, prints where the files
+landed (`./nomac-out`, git-ignored), and only then stops the Mac when you gave `--stop`:
+
+```bash
+mac/scripts/nomac-run.sh --stop "cd mac && SNAPSHOT_DIR=\$NOMAC_OUT swift test --filter SnapshotTests"
+ls nomac-out
+```
+
+Never `nomac stop` and then start another Mac just to fetch files. Its exit code is the command's; a failed pull only
+warns (the files are still on the Mac, so don't stop it by hand until you have them).
 
 `nomac exec` keeps the command's exit code. It prints `still running` past `--wait`, and `nomac job <id> --wait 600`
 picks the job up again. A first build takes a few minutes. Later Macs reuse `.build` from the drive, so they only
