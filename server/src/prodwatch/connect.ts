@@ -1,4 +1,4 @@
-import type { DataSource, DataSourceConnection, DataSourceKind, ServerEvent, Workspace } from '@shephrd/shared';
+import type { ConnectResult, DataSource, DataSourceConnection, DataSourceKind, ServerEvent, Workspace } from '@shephrd/shared';
 import { recordAction } from '../audit.ts';
 import { isReadOnlySlug } from '../composio/gate.ts';
 import { composio as defaultComposio } from '../composio/service.ts';
@@ -23,6 +23,8 @@ import { storedState } from './settings-route.ts';
  * card, a store row, an SSE event, an audit row or a log: a source's `connection` is `{via, ref}` with `ref` a registry id.
  * Card text carries the kind and the detector's evidence strings (names, never values) only.
  */
+
+export type { ConnectResult };
 
 const DAY = 24 * 60 * 60 * 1000;
 /** An unconnected source is re-nudged (through the Supervisor digest only) at most this often. */
@@ -161,15 +163,6 @@ export class ConnectError extends Error {
     super(message);
     this.status = status;
   }
-}
-
-export interface ConnectResult {
-  source: DataSource;
-  connected: boolean;
-  /** Composio's sign-in page, when the source isn't connected there yet. */
-  link?: string;
-  /** Open `request_secret` requests (ids and variable names only), when a key is needed. */
-  secretRequests?: { id: string; name: string }[];
 }
 
 export interface ConnectDeps {

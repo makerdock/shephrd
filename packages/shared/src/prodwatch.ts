@@ -140,3 +140,13 @@ export interface ProdWatchEvent {
   type: 'prodwatch';
   state: ProdWatchState;
 }
+
+/** `POST /datasources/:id/connect`: the source, whether it is connected now, and what the user has to do next. Names only: never a key. */
+export interface ConnectResult {
+  source: DataSource;
+  connected: boolean;
+  /** Composio's sign-in page, when the source isn't connected there yet. */
+  link?: string;
+  /** Open `request_secret` requests (ids and variable names only), when a key is needed. */
+  secretRequests?: { id: string; name: string }[];
+}

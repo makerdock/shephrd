@@ -2,9 +2,9 @@ import Foundation
 import Observation
 
 // Prod watch on the Mac (docs/adr/0007-prod-watch.md): Settings → Prod watch and a "Prod watch" section on each Workspace
-// page. The wire models are `Models/ProdWatch.swift`; the SSE `prodwatch` event is `AppStore.prodWatchState` once T2's
-// ServerEvent case is on the branch. Until the later tickets' routes exist the Rescan and Allow-again buttons stay disabled
-// (`ProdWatchActions.available`); `APIClient` already has their calls so they only need that flag turned on.
+// page. The wire models are `Models/ProdWatch.swift`; the SSE `prodwatch` event is `AppStore.prodWatchState`. The connect
+// routes are T6's (docs/API.md "Prod watch"). A key is never typed or held here: "API key" asks the server to open a
+// `request_secret` card, whose secure paste field is the only place it is entered.
 
 extension APIClient {
     /// `GET /prodwatch`: the sources, open anomalies, today's budget and the settings.
@@ -15,32 +15,90 @@ extension APIClient {
         try await send(ProdWatchSettings.self, "PUT", "prodwatch/settings", body: update)
     }
 
-    /// `POST /workspaces/:id/datasources/rescan` (a later ticket's route): look for sources in the repo again.
+    /// `POST /workspaces/:id/datasources/rescan`: look for sources in the repo again; answers the Workspace's sources.
     func rescanDataSources(workspaceId: String) async throws -> [DataSource] {
         try await send([DataSource].self, "POST", "workspaces/\(workspaceId)/datasources/rescan", body: EmptyBody())
     }
 
-    /// `POST /datasources/:id/undecline` (a later ticket's route; the plan names only `decline`): put a declined source back to detected.
+    /// `POST /datasources/:id/connect` `{via}`: Composio answers a sign-in `link` (or connects at once); a key opens `request_secret` cards.
+    func connectDataSource(id: String, via: ProdWatchConnectVia) async throws -> ConnectResult {
+        try await send(ConnectResult.self, "POST", "datasources/\(id)/connect", body: ConnectBody(via: via.rawValue))
+    }
+
+    /// `POST /datasources/:id/decline`: "Not this one" (per Workspace and kind).
+    func declineDataSource(id: String) async throws -> DataSource {
+        try await send(DataSource.self, "POST", "datasources/\(id)/decline", body: EmptyBody())
+    }
+
+    /// `POST /datasources/:id/undecline`: put a declined source back to detected.
     func undeclineDataSource(id: String) async throws -> DataSource {
         try await send(DataSource.self, "POST", "datasources/\(id)/undecline", body: EmptyBody())
     }
+
+    /// `POST /datasources/:id/disconnect`: connected or errored → detected (the user's key stays where it is).
+    func disconnectDataSource(id: String) async throws -> DataSource {
+        try await send(DataSource.self, "POST", "datasources/\(id)/disconnect", body: EmptyBody())
+    }
 }
 
+enum ProdWatchConnectVia: String { case composio, secret }
+
+private struct ConnectBody: Encodable { var via: String }
 private struct EmptyBody: Encodable {}
-
-/// Which of the pane's actions have a server route yet. Rescan and un-decline come with the connect cards (T6).
-enum ProdWatchActions {
-    static let available = false
-    static let note = "Rescan and Allow again come with connect cards."
-}
 
 /// What the Settings pane and the Workspace section show: one `GET /prodwatch` read.
 @MainActor @Observable
 final class ProdWatchModel {
     var response: ProdWatchResponse?
     var error: String?
+    /// Source ids with a request in flight, so a button can't fire twice.
+    var busy: Set<String> = []
+    /// The last action's failure (the server's own message), shown under the list.
+    var actionError: String?
+    /// The source whose Connect sheet is open.
+    var connecting: DataSource?
 
     init(_ response: ProdWatchResponse? = nil) { self.response = response }
+
+    func source(_ id: String) -> DataSource? { response?.state.sources.first { $0.id == id } }
+
+    /// Composio can read this kind (the server's `KINDS` table); the others need an API key.
+    static func hasComposio(_ kind: DataSourceKind) -> Bool { [.vercel, .posthog, .sentry, .supabase].contains(kind) }
+    /// Crashlytics has no connection path yet (wave 3 of the plan).
+    static func connectable(_ kind: DataSourceKind) -> Bool { kind != .firebaseCrashlytics && kind != .unknown }
+
+    /// Runs one action against `key` (a Workspace or source id), then reads the state again. Never throws: the failure lands in `actionError`.
+    func act(_ key: String, _ store: AppStore, _ work: (APIClient) async throws -> Void) async {
+        guard !store.demo, !busy.contains(key) else { return }
+        busy.insert(key)
+        defer { busy.remove(key) }
+        do { try await work(store.api); actionError = nil } catch { actionError = error.localizedDescription }
+        await load(store)
+    }
+
+    func rescan(_ workspaceId: String, _ store: AppStore) async {
+        await act(workspaceId, store) { _ = try await $0.rescanDataSources(workspaceId: workspaceId) }
+    }
+
+    func decline(_ s: DataSource, _ store: AppStore) async { await act(s.id, store) { _ = try await $0.declineDataSource(id: s.id) } }
+    func undecline(_ s: DataSource, _ store: AppStore) async { await act(s.id, store) { _ = try await $0.undeclineDataSource(id: s.id) } }
+    func disconnect(_ s: DataSource, _ store: AppStore) async { await act(s.id, store) { _ = try await $0.disconnectDataSource(id: s.id) } }
+
+    /// Connect: answers the server's result (sign-in link or the keys it asked for), or nil with `actionError` set.
+    func connect(_ s: DataSource, via: ProdWatchConnectVia, _ store: AppStore) async -> ConnectResult? {
+        guard !store.demo, !busy.contains(s.id) else { return nil }
+        busy.insert(s.id)
+        defer { busy.remove(s.id) }
+        do {
+            let r = try await store.api.connectDataSource(id: s.id, via: via)
+            actionError = nil
+            await load(store)
+            return r
+        } catch {
+            actionError = error.localizedDescription
+            return nil
+        }
+    }
 
     func load(_ store: AppStore) async {
         if store.demo { response = ProdWatchFixtures.detectOnly(); return }

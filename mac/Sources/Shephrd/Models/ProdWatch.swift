@@ -134,3 +134,16 @@ struct ProdWatchEvent: Codable, Hashable, Sendable {
     var type: String
     var state: ProdWatchState
 }
+
+/// `POST /datasources/:id/connect`. Names only: never a key. `link` is Composio's sign-in page; `secretRequests` are the
+/// open `request_secret` cards (their secure paste field is the only place a key is typed).
+struct ConnectResult: Codable, Hashable, Sendable {
+    struct SecretRequestRef: Codable, Hashable, Sendable {
+        var id: String
+        var name: String
+    }
+    var source: DataSource
+    var connected: Bool
+    var link: String?
+    var secretRequests: [SecretRequestRef]?
+}

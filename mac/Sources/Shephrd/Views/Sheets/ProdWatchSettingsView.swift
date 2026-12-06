@@ -55,13 +55,10 @@ struct ProdWatchSettingsView: View {
                     Text("No Workspaces open.").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
                 } else {
                     ForEach(workspaces, id: \.id) { w in workspaceBlock(w) }
-                    if !ProdWatchActions.available {
-                        Text(ProdWatchActions.note).font(Theme.font(12)).foregroundStyle(Theme.textFaint)
-                    }
                 }
             }
 
-            if let message = error ?? model.error {
+            if let message = error ?? model.actionError ?? model.error {
                 Text(message).font(Theme.font(12)).foregroundStyle(Theme.warning).textSelection(.enabled)
             }
         }
@@ -69,6 +66,7 @@ struct ProdWatchSettingsView: View {
         .frame(width: 600, alignment: .leading)
         .frame(minHeight: 420, alignment: .top)
         .task(id: store.serverId) { if !snapshot { await model.load(store) } }
+        .sheet(item: $model.connecting) { s in ProdWatchConnectSheet(model: model, source: s).environment(store) }
     }
 
     private func workspaceBlock(_ w: (id: String, name: String)) -> some View {
@@ -77,10 +75,10 @@ struct ProdWatchSettingsView: View {
             HStack {
                 Text(w.name).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
                 Spacer()
-                Button { rescan(w.id) } label: { Label("Rescan", systemImage: "arrow.clockwise") }
+                Button { Task { await model.rescan(w.id, store) } } label: { Label("Rescan", systemImage: "arrow.clockwise") }
                     .controlSize(.small)
-                    .disabled(!ProdWatchActions.available || busy)
-                    .help(ProdWatchActions.available ? "Look for data sources in this repo again" : ProdWatchActions.note)
+                    .disabled(snapshot || model.busy.contains(w.id))
+                    .help("Look for data sources in this repo again")
             }
             if sources.isEmpty {
                 Text("No data sources detected in this Workspace.").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
@@ -99,14 +97,10 @@ struct ProdWatchSettingsView: View {
                 Text(s.kind.title).font(Theme.font(13)).foregroundStyle(s.status == .declined ? Theme.textFaint : Theme.textStrong)
                 ProdWatchChip(text: s.status.title, color: s.status.color)
                 Spacer()
-                if s.status == .declined {
-                    Button("Allow again") { undecline(s) }
-                        .controlSize(.small)
-                        .disabled(!ProdWatchActions.available || busy)
-                        .help(ProdWatchActions.available ? "Offer to connect \(s.kind.title) again" : ProdWatchActions.note)
-                } else if let at = s.lastScanAt {
+                if let at = s.lastScanAt, s.status != .declined {
                     Text("scanned \(ProdWatchTime.ago(at))").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
                 }
+                DataSourceActions(model: model, source: s, disabled: snapshot)
             }
             if let e = s.error {
                 Text(e).font(Theme.font(12)).foregroundStyle(Theme.destructive).fixedSize(horizontal: false, vertical: true)
@@ -158,24 +152,6 @@ struct ProdWatchSettingsView: View {
             } catch {
                 self.error = error.localizedDescription
             }
-        }
-    }
-
-    private func rescan(_ workspaceId: String) {
-        guard ProdWatchActions.available, !snapshot else { return }
-        run { _ = try await store.api.rescanDataSources(workspaceId: workspaceId); await model.load(store) }
-    }
-
-    private func undecline(_ s: DataSource) {
-        guard ProdWatchActions.available, !snapshot else { return }
-        run { _ = try await store.api.undeclineDataSource(id: s.id); await model.load(store) }
-    }
-
-    private func run(_ work: @escaping () async throws -> Void) {
-        busy = true
-        Task {
-            defer { busy = false }
-            do { try await work(); error = nil } catch { self.error = error.localizedDescription }
         }
     }
 }

@@ -65,4 +65,26 @@ final class ProdWatchDecodingTests: XCTestCase {
         XCTAssertEqual(state.budget.cards, 1)
         XCTAssertEqual(state.lastTickAt, 5)
     }
+
+    private let src = #"{"id": "s1", "workspaceId": "w1", "kind": "datadog", "status": "detected", "evidence": ["package.json: dd-trace"], "connection": null, "cadenceMs": 600000, "lastScanAt": null, "error": null, "createdAt": 1}"#
+
+    /// `POST /datasources/:id/connect`: the Composio sign-in link (no key anywhere in it).
+    func testConnectResultWithLink() throws {
+        let r = try decode(ConnectResult.self, #"{"source": \#(src), "connected": false, "link": "https://connect.composio.dev/x"}"#)
+        XCTAssertFalse(r.connected)
+        XCTAssertEqual(r.link, "https://connect.composio.dev/x")
+        XCTAssertNil(r.secretRequests)
+    }
+
+    /// The API-key path: request ids and variable names only.
+    func testConnectResultWithSecretRequests() throws {
+        let r = try decode(ConnectResult.self, #"{"source": \#(src), "connected": false, "secretRequests": [{"id": "req_1", "name": "DD_API_KEY"}, {"id": "req_2", "name": "DD_APP_KEY"}]}"#)
+        XCTAssertEqual(r.secretRequests?.map(\.name), ["DD_API_KEY", "DD_APP_KEY"])
+        XCTAssertNil(r.link)
+    }
+
+    func testConnectResultAlreadyConnected() throws {
+        let r = try decode(ConnectResult.self, #"{"source": \#(src), "connected": true}"#)
+        XCTAssertTrue(r.connected)
+    }
 }

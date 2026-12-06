@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 /// "Prod watch" in a Workspace's right column, under Scheduled: this Workspace's data sources as chips and its anomalies
-/// (state, severity, count, summary, first and last seen), read from `GET /prodwatch`. It only reads: connecting a source,
-/// Start work and Mute come with their own tickets. Empty states say which of "off", "nothing detected" and "all quiet" it is.
+/// (state, severity, count, summary, first and last seen), read from `GET /prodwatch`. Connect, Not this one, Disconnect and Allow again are on a
+/// chip's context menu (the full rows are in Settings → Prod watch). Empty states say which of "off", "nothing detected" and "all quiet" it is.
 struct WorkspaceProdWatchSection: View {
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var rendering
@@ -38,7 +38,12 @@ struct WorkspaceProdWatchSection: View {
                 if sources.isEmpty {
                     Text("No data sources found in this repo.").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).padding(.vertical, 14)
                 } else {
-                    ProdWatchFlow { ForEach(sources) { DataSourceChip(source: $0) } }.padding(.vertical, 12)
+                    ProdWatchFlow {
+                        ForEach(sources) { s in
+                            DataSourceChip(source: s)
+                                .contextMenu { DataSourceActions(model: model, source: s, disabled: rendering) }
+                        }
+                    }.padding(.vertical, 12)
                 }
                 Rectangle().fill(Theme.lineFaint).frame(height: 1)
                 if anomalies.isEmpty {
@@ -53,6 +58,7 @@ struct WorkspaceProdWatchSection: View {
             }
         }
         .task(id: workspace.id) { if !rendering { await model.load(store) } }
+        .sheet(item: $model.connecting) { s in ProdWatchConnectSheet(model: model, source: s).environment(store) }
     }
 
     private func emptyAnomalies(mode: ProdWatchMode?, sources: [DataSource]) -> String {
