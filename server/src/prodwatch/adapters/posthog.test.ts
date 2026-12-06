@@ -210,6 +210,7 @@ test('clean() strips emails, IPv4 and IPv6, URL queries and backticks, and keeps
   assert.match(out, /https:\/\/h\.dev\/p(?!\?)/);
   assert.match(out, /Foo::bar/);
   assert.equal(clean('999.1.1.1'), '999.1.1.1', 'not an address');
+  assert.equal(clean(clean('user_id=0190a1b2 and distinct_id: "abc"')), 'user_id=[id] and distinct_id: [id]', 'idempotent');
   assert.equal(clean('x'.repeat(1000), 50).length, 50);
 });
 

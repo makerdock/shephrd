@@ -102,7 +102,7 @@ const IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)/g;
 // With `::` compression, or the full eight groups. Plain `a:b:c` runs (clock times) are not addresses.
 const IPV6 = /(?<![\w:])(?:(?:[A-Fa-f0-9]{1,4}:){1,7}:(?:[A-Fa-f0-9]{1,4}(?::[A-Fa-f0-9]{1,4}){0,6})?|::(?:[A-Fa-f0-9]{1,4}:){0,6}[A-Fa-f0-9]{1,4}|(?:[A-Fa-f0-9]{1,4}:){7}[A-Fa-f0-9]{1,4})(?![\w:])/g;
 /** `distinct_id=…`, `user_id: …`: a person's identifier written into a message. */
-const PERSON_ID = /\b((?:distinct|user|person|visitor|anon(?:ymous)?|session)[_-]?id|uid)(\s*[:=]\s*)["']?[^\s"',;)}\]]+/gi;
+const PERSON_ID = /\b((?:distinct|user|person|visitor|anon(?:ymous)?|session)[_-]?id|uid)(\s*[:=]\s*)["']?(?!\[id\])[^\s"',;)}\]]+["']?/gi;
 const URL_QUERY = /(\bhttps?:\/\/[^\s?#'"<>]+)[?#][^\s'"<>]*/gi;
 
 /** A string safe to store or show: secrets and the key out, emails and IPs masked, URL queries cut, one line, no backticks, capped. */
