@@ -328,7 +328,8 @@ export class Connector {
     const info = KINDS[s.kind];
     try {
       const result = await this.connectVia(s, info, via);
-      await this.audit('connect', s, 'ok', result.connected ? `connected via ${result.source.connection?.via}` : result.link ? 'sign-in link' : 'waiting for a key');
+      // Waiting for a key is no connect yet: `finishKeys` writes the one row when the user saves it (or none if they never do).
+      if (result.connected || result.link) await this.audit('connect', s, 'ok', result.connected ? `connected via ${result.source.connection?.via}` : 'sign-in link');
       return result;
     } catch (err) {
       await this.audit('connect', s, 'error', (err as Error).message);
