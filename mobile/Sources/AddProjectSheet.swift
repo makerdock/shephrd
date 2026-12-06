@@ -8,7 +8,7 @@ import SwiftUI
 struct AddProjectSheet: View {
     enum Mode: String, CaseIterable { case folder = "Folder or URL", github = "GitHub" }
 
-    init(fixture: AddProjectFixture? = nil, onOpened: @escaping (String) -> Void) {
+    @MainActor init(fixture: AddProjectFixture? = nil, onOpened: @escaping (String) -> Void) {
         self.onOpened = onOpened
         self.fixture = fixture
         _mode = State(initialValue: fixture?.mode ?? .folder)
