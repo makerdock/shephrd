@@ -1,4 +1,4 @@
-import { redact } from '../redact.ts';
+import { redactPersonal } from '../redact.ts';
 
 /**
  * The research Session's delivery, parsed (docs/plans/prod-watch.md §4). The Session ends its answer with ONE fenced JSON
@@ -45,7 +45,7 @@ export function lastFence(text: string): string | null {
   return last;
 }
 
-const clean = (s: string, max: number) => redact(s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')).trim().slice(0, max);
+const clean = (s: string, max: number) => redactPersonal(s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')).trim().slice(0, max);
 
 function strings(v: unknown, maxItems: number, maxChars: number, what: string): string[] | string {
   if (!Array.isArray(v)) return `${what} must be an array of strings`;

@@ -1,4 +1,4 @@
-import { redact } from '../redact.ts';
+import { redactPersonal } from '../redact.ts';
 import { loadAdapters, type AdapterRegistry } from './adapters/registry.ts';
 import { MARKER, fenceData } from './research-brief.ts';
 import { bumpBudget, getAnomaly, getSettings, getSource, readBudget } from './store.ts';
@@ -102,11 +102,11 @@ export class ProdwatchQuery {
     try {
       lines = await adapter.query({ source, now, query: q || undefined, sinceMinutes, limit });
     } catch (err) {
-      throw new QueryError(502, redact(`The ${source.kind} read failed: ${(err as Error).message}`).slice(0, 300));
+      throw new QueryError(502, redactPersonal(`The ${source.kind} read failed: ${(err as Error).message}`).slice(0, 300));
     }
     let text = lines
       .slice(0, limit)
-      .map((l) => redact(String(l)).slice(0, QUERY_LIMITS.lineChars))
+      .map((l) => redactPersonal(String(l)).slice(0, QUERY_LIMITS.lineChars))
       .join('\n');
     const truncated = lines.length > limit || text.length > QUERY_LIMITS.maxChars;
     if (text.length > QUERY_LIMITS.maxChars) text = text.slice(0, QUERY_LIMITS.maxChars);

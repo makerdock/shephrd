@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Anomaly, AnomalyKind, DataSource, ProdWatchBudget, ProdWatchSettings, ProdWatchState, ServerEvent } from '@shephrd/shared';
-import { redact } from '../redact.ts';
+import { redactPersonal } from '../redact.ts';
 import type { AdapterRegistry } from './adapters/registry.ts';
 import type { Signal, SourceAdapter } from './adapters/types.ts';
 import {
@@ -175,7 +175,7 @@ export class ProdWatchScanner {
     this.health.set(source.id, { failures, nextAt: now + Math.min(MAX_BACKOFF_MS, interval * 2 ** failures) });
     if (failures < ERROR_AFTER || source.status === 'error') return false;
     // The one transition: no card, only the status and a redacted reason for Settings.
-    setSourceStatus(source.id, 'error', redact((err as Error).message ?? String(err)).slice(0, 300));
+    setSourceStatus(source.id, 'error', redactPersonal((err as Error).message ?? String(err)).slice(0, 300));
     return true;
   }
 
@@ -311,7 +311,7 @@ export class ProdWatchScanner {
   }
 }
 
-const cleanEvidence = (lines: readonly string[]): string[] => lines.slice(0, 5).map((l) => redact(l).slice(0, 400));
+const cleanEvidence = (lines: readonly string[]): string[] => lines.slice(0, 5).map((l) => redactPersonal(l).slice(0, 400));
 
 const KIND_TITLE: Record<AnomalyKind, string> = {
   'new-error-group': 'New error',
@@ -324,5 +324,5 @@ const KIND_TITLE: Record<AnomalyKind, string> = {
 
 function summarise(source: DataSource, sig: Signal): string {
   const first = (sig.evidence[0] ?? sig.signature).split('\n')[0] ?? '';
-  return redact(`${KIND_TITLE[sig.kind]} in ${source.kind}: ${first}`).slice(0, SUMMARY_CHARS);
+  return redactPersonal(`${KIND_TITLE[sig.kind]} in ${source.kind}: ${first}`).slice(0, SUMMARY_CHARS);
 }

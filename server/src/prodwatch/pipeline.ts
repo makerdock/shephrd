@@ -1,6 +1,6 @@
 import type { Anomaly, AnomalyState, ServerEvent } from '@shephrd/shared';
 import { recordAction } from '../audit.ts';
-import { redact } from '../redact.ts';
+import { redactPersonal } from '../redact.ts';
 import { BUTTONS, anomalyCard, digestCard, type CardPhase } from './card.ts';
 import { DAY_MS, startOfDay } from './baseline.ts';
 import { clearFix, failFix, getDigestCard, getFix, getResearch, researchStartedSince, saveTriage, saveUnreadable, setDigestCard, startFix, startResearch } from './pipeline-store.ts';
@@ -351,7 +351,7 @@ export class ProdWatchPipeline {
         await this.sync(id);
         this.audit('fix-pr', a, 'ok', `PR ${url}`);
       } else {
-        const why = redact(r.needs || r.summary).replace(/\s+/g, ' ').trim().slice(0, 200) || 'the fix Session could not finish';
+        const why = redactPersonal(r.needs || r.summary).replace(/\s+/g, ' ').trim().slice(0, 200) || 'the fix Session could not finish';
         failFix(id, why);
         this.audit('fix-pr', a, 'error', `blocked: ${why}`);
         await this.sync(id);
@@ -517,7 +517,7 @@ export class ProdWatchPipeline {
   }
 
   private audit(what: string, a: Anomaly, outcome: 'ok' | 'error', detail: string) {
-    void (this.d.audit ?? recordAction)({ who: 'prodwatch', what, target: a.workspaceId, outcome, detail: redact(`${a.id}: ${detail}`) }, this.now()).catch(() => {});
+    void (this.d.audit ?? recordAction)({ who: 'prodwatch', what, target: a.workspaceId, outcome, detail: redactPersonal(`${a.id}: ${detail}`) }, this.now()).catch(() => {});
   }
 }
 

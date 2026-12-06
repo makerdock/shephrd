@@ -1,4 +1,4 @@
-import { redact } from '../../redact.ts';
+import { cleanText, createGuard } from '../adapter-kit.ts';
 import { resolveConnection, type ResolvedConnection } from '../connect.ts';
 import type { AdapterQuery, ScanContext, ScanResult, Signal, SourceAdapter } from './types.ts';
 import type { DataSource } from '@shephrd/shared';
@@ -77,39 +77,25 @@ export interface VercelDeps {
   callsPerDay?: number;
 }
 
-const dayOf = (t: number) => new Date(t).toISOString().slice(0, 10);
 
 export function createVercelAdapter(deps: VercelDeps = {}): SourceAdapter {
   const doFetch: FetchLike = deps.fetch ?? ((url, init) => fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(20_000) }));
   const resolve = deps.resolve ?? ((s: DataSource) => resolveConnection(s));
   const cap = deps.callsPerDay ?? DEFAULT_CALLS_PER_DAY;
-  const health = new Map<string, { failures: number; nextAt: number }>();
-  const calls = { day: '', n: 0 };
+  const guard = createGuard({ name: 'Vercel', minIntervalMs: BASE_BACKOFF_MS, callsPerDay: cap, maxBackoffMs: MAX_BACKOFF_MS });
 
   /** A string safe to store or show: the token out, secrets redacted, one line, no backticks, cut. */
   let knownToken: string | null = null;
-  const cleaner = (token: string | null) => (text: string, max = EXCERPT_CHARS) => {
-    let t = String(text);
-    for (const k of new Set([token, knownToken])) if (k) t = t.split(k).join('[redacted]');
-    return redact(t).replace(/`/g, "'").replace(/\s+/g, ' ').trim().slice(0, max);
-  };
+  const cleaner = (token: string | null) => (text: string, max = EXCERPT_CHARS) => cleanText(text, max, [token, knownToken]);
 
-  const backoff = (sourceId: string, now: number, retryAfterMs: number | null) => {
-    const failures = (health.get(sourceId)?.failures ?? 0) + 1;
-    const wait = Math.min(MAX_BACKOFF_MS, Math.max(retryAfterMs ?? 0, BASE_BACKOFF_MS * 2 ** (failures - 1)));
-    health.set(sourceId, { failures, nextAt: now + wait });
-  };
+  const backoff = (sourceId: string, now: number, retryAfterMs: number | null) => guard.fail(sourceId, now, retryAfterMs ?? 0);
 
   /** One read of the deployment list, through whichever connection the source has. Counts a call; applies backoff and the day cap. */
   async function list(source: DataSource, now: number, since: number, limit: number): Promise<Deployment[]> {
-    const wait = health.get(source.id);
-    if (wait && now < wait.nextAt) throw new Error(`Vercel: backing off for ${Math.ceil((wait.nextAt - now) / 1000)}s after ${wait.failures} failed call(s)`);
+    guard.gate(source.id, now);
     const conn = resolve(source);
     if (!conn || conn.via === 'local') throw new Error('Vercel is not connected');
-    const day = dayOf(now);
-    if (calls.day !== day) Object.assign(calls, { day, n: 0 });
-    if (calls.n >= cap) throw new Error(`Vercel: daily call cap (${cap}) reached`);
-    calls.n++;
+    guard.count(source.id);
 
     const projectId = source.evidence.map((e) => /\bprj_[A-Za-z0-9]+/.exec(e)?.[0]).find(Boolean);
     const teamId = source.evidence.map((e) => /\bteam_[A-Za-z0-9]+/.exec(e)?.[0]).find(Boolean);
@@ -117,7 +103,7 @@ export function createVercelAdapter(deps: VercelDeps = {}): SourceAdapter {
     if (conn.via === 'composio') {
       try {
         const out = await composioRead(conn, COMPOSIO_SLUGS[0]!, { limit, since, ...(projectId ? { projectId } : {}), ...(teamId ? { teamId } : {}) });
-        health.delete(source.id);
+        guard.ok(source.id);
         return deploymentsOf(out);
       } catch (err) {
         backoff(source.id, now, null);
@@ -149,7 +135,7 @@ export function createVercelAdapter(deps: VercelDeps = {}): SourceAdapter {
       backoff(source.id, now, null);
       throw new Error(`Vercel API ${res.status}${res.status === 401 || res.status === 403 ? ' (token rejected or lacks access)' : ''}`);
     }
-    health.delete(source.id);
+    guard.ok(source.id);
     return deploymentsOf(await res.json());
   }
 

@@ -1,5 +1,5 @@
 import type { Anomaly, DataSource } from '@shephrd/shared';
-import { redact } from '../redact.ts';
+import { redactPersonal } from '../redact.ts';
 import { evidenceBlock, fenceData } from './research-brief.ts';
 import type { Triage } from './triage.ts';
 
@@ -79,9 +79,9 @@ export function anomalyCard(a: Anomaly, source: Pick<DataSource, 'kind'> | null,
   const fixing = phase.kind === 'fix-started' || phase.kind === 'fix-ready';
   const recommended = phase.kind === 'triaged' || phase.kind === 'issue-failed' || phase.kind === 'issue-opened';
   return {
-    question: clip(redact(`Prod watch: ${a.summary}`), 500),
+    question: clip(redactPersonal(`Prod watch: ${a.summary}`), 500),
     headline: statusLine(phase),
-    context: clip(redact(context), 1000),
+    context: clip(redactPersonal(context), 1000),
     choices: [
       ...(fixing ? [] : [{ label: BUTTONS.startWork, ...(recommended ? { recommended: true } : {}), description: 'Prepare a fix and a PR. You merge it.' }]),
       { label: BUTTONS.openIssue, description: 'File a GitHub issue with the findings.' },
@@ -94,7 +94,7 @@ export function anomalyCard(a: Anomaly, source: Pick<DataSource, 'kind'> | null,
 /** The one digest card of a Workspace's day: the anomalies that didn't get a card of their own. */
 export function digestCard(workspaceName: string, anomalies: readonly Pick<Anomaly, 'summary' | 'kind'>[]): Record<string, unknown> {
   const n = anomalies.length;
-  const list = anomalies.slice(0, 8).map((a) => `- ${redact(a.summary).slice(0, 100)}`);
+  const list = anomalies.slice(0, 8).map((a) => `- ${redactPersonal(a.summary).slice(0, 100)}`);
   return {
     question: clip(`Prod watch: ${n} more anomal${n === 1 ? 'y' : 'ies'} today in ${workspaceName}`, 500),
     headline: clip(`${n} more production anomal${n === 1 ? 'y' : 'ies'} today, past the 3-a-day card limit.`, 140),

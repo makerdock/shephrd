@@ -1,5 +1,5 @@
 import type { Anomaly, DataSource } from '@shephrd/shared';
-import { redact } from '../redact.ts';
+import { redactPersonal } from '../redact.ts';
 import { DATA_NOTE, MARKER, evidenceBlock, fenceData } from './research-brief.ts';
 import type { Triage } from './triage.ts';
 
@@ -18,11 +18,11 @@ export const FIX_MARKER_RE = /prodwatch:([A-Za-z0-9_-]{3,64}) fix:/;
 export const fixAnomalyIdIn = (text: string): string | null => text.match(FIX_MARKER_RE)?.[1] ?? null;
 
 const SUMMARY_CHARS = 200;
-const oneLine = (s: string, max: number) => redact(s).replace(/\s+/g, ' ').trim().slice(0, max);
+const oneLine = (s: string, max: number) => redactPersonal(s).replace(/\s+/g, ' ').trim().slice(0, max);
 
 /** The triage as one block of text (already redacted and capped by the parser; redacted again here). */
 export function triageBlock(t: Triage): string {
-  return redact(
+  return redactPersonal(
     [`Cause: ${t.cause}`, `Confidence: ${t.confidence}. Size: ${t.size}.`, `Suspect files: ${t.suspectFiles.join(', ') || '(none named)'}`, ...(t.proposedFix ? [`Proposed fix: ${t.proposedFix}`] : [])].join('\n'),
   );
 }
@@ -61,7 +61,7 @@ export function fixBrief(a: Anomaly, source: Pick<DataSource, 'kind'>, triage: T
   return [
     `${MARKER}${a.id} — Shephrd's Prod watch ${trigger === 'user' ? 'was told by the user to start work on' : 'triaged as a small fix'} this anomaly (${source.kind}, ${a.severity}). Start ONE fix Session for it now; this is not from the user's chat.`,
     '',
-    `Anomaly: ${a.id}. Research size: ${triage.size}${triage.demoted ? ` (was small: ${redact(triage.demoted).slice(0, 120)})` : ''}.`,
+    `Anomaly: ${a.id}. Research size: ${triage.size}${triage.demoted ? ` (was small: ${redactPersonal(triage.demoted).slice(0, 120)})` : ''}.`,
     `Summary (data): ${oneLine(a.summary, SUMMARY_CHARS)}`,
     '',
     'What to do:',

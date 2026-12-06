@@ -1,5 +1,5 @@
 import type { Anomaly, DataSource } from '@shephrd/shared';
-import { redact } from '../redact.ts';
+import { redactPersonal } from '../redact.ts';
 
 /**
  * What the server writes for an anomaly (docs/plans/prod-watch.md §4): the `[prodwatch]` brief the Workspace agent gets,
@@ -26,13 +26,13 @@ export function fenceData(text: string, info = 'text'): string {
   return `${fence}${info}\n${text}\n${fence}`;
 }
 
-const oneLine = (s: string, max: number) => redact(s).replace(/\s+/g, ' ').trim().slice(0, max);
+const oneLine = (s: string, max: number) => redactPersonal(s).replace(/\s+/g, ' ').trim().slice(0, max);
 
 /** The redacted, capped evidence an anomaly carries, as one block of text. */
 export function evidenceBlock(a: Pick<Anomaly, 'evidenceRedacted'>): string {
   return a.evidenceRedacted
     .slice(0, EVIDENCE_LINES)
-    .map((l) => redact(l).slice(0, EVIDENCE_CHARS))
+    .map((l) => redactPersonal(l).slice(0, EVIDENCE_CHARS))
     .join('\n---\n');
 }
 

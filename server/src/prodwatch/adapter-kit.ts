@@ -1,4 +1,4 @@
-import { redact } from '../redact.ts';
+import { redact, stripPersonal } from '../redact.ts';
 
 /**
  * Shared mechanics for the read-only provider adapters (Supabase, Cloudflare): a text cleaner that is stricter than
@@ -6,20 +6,7 @@ import { redact } from '../redact.ts';
  * No state of its own beyond the guard an adapter creates.
  */
 
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
-const OCTET = String.raw`(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)`;
-const IPV4 = new RegExp(String.raw`(?<![\w.])${OCTET}(?:\.${OCTET}){3}(?![\w]|\.\d)`, 'g');
-/** Full form (eight groups), or any form with `::` (hex groups around it, optionally an IPv4 tail). Plain `12:30:00` times match neither. */
-const H = '[0-9a-fA-F]{1,4}';
-const IPV6 = new RegExp(
-  String.raw`(?<![\w:])(?:::ffff:${OCTET}(?:\.${OCTET}){3}|(?:${H}:){7}${H}|(?:${H}:){1,7}:(?:${H}(?::${H}){0,6})?|::(?:${H}(?::${H}){0,6})?)(?![\w:])`,
-  'g',
-);
-
-/** Emails and IP addresses out of a string (redact.ts has no rule for them). */
-export function stripPersonal(text: string): string {
-  return text.replace(EMAIL, '[email]').replace(IPV6, '[ip]').replace(IPV4, '[ip]');
-}
+export { stripPersonal };
 
 /**
  * Provider text made safe to store or show: the literal secrets out, `redact()`, then what redact.ts has no rule for
@@ -80,7 +67,7 @@ export function createGuard(opts: { name: string; minIntervalMs: number; callsPe
     gate(id, now) {
       const b = blocked.get(id);
       if (b && now < b.until) throw new Error(`${opts.name} is backing off (retry in ${Math.ceil((b.until - now) / 1000)}s)`);
-      if (today(id, now).n >= opts.callsPerDay) throw new Error(`${opts.name} call cap reached for today (${opts.callsPerDay})`);
+      if (today(id, now).n >= opts.callsPerDay) throw new Error(`${opts.name}: daily call cap (${opts.callsPerDay}) reached`);
     },
     count(id) {
       const c = calls.get(id);

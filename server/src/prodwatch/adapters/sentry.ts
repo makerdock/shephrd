@@ -1,4 +1,5 @@
-import { redact } from '../../redact.ts';
+import { redactPersonal } from '../../redact.ts';
+import { HttpError, cleanText, createGuard } from '../adapter-kit.ts';
 import { SPIKE_FLOOR, isSpike } from '../baseline.ts';
 import { resolveConnection, type ResolvedConnection } from '../connect.ts';
 import { signatureOf } from '../fingerprint.ts';
@@ -80,15 +81,7 @@ interface Cursor {
   counts: Record<string, number>;
 }
 
-class SentryHttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
-const cap = (s: unknown, n: number) => (typeof s === 'string' ? redact(s).replace(/\s+/g, ' ').trim().slice(0, n) : '');
+const cap = (s: unknown, n: number) => (typeof s === 'string' ? cleanText(s, n) : '');
 const num = (v: unknown) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
@@ -120,33 +113,13 @@ function listOf(raw: unknown): unknown[] {
 export function createSentryAdapter(deps: SentryDeps = {}): SourceAdapter {
   const doFetch: Fetch = deps.fetch ?? ((url, init) => fetch(url, init) as ReturnType<Fetch>);
   const connect = deps.connection ?? resolveConnection;
-  /** Per source: no calls before `until` (after a 429/5xx), and how many failures in a row. */
-  const blocked = new Map<string, { until: number; failures: number }>();
-  const calls = new Map<string, { day: number; n: number }>();
-
-  function gate(sourceId: string, now: number) {
-    const b = blocked.get(sourceId);
-    if (b && now < b.until) throw new Error(`Sentry is backing off (retry in ${Math.ceil((b.until - now) / 1000)}s)`);
-    const day = Math.floor(now / 86_400_000);
-    const c = calls.get(sourceId);
-    if (!c || c.day !== day) calls.set(sourceId, { day, n: 0 });
-    if (calls.get(sourceId)!.n >= CALLS_PER_DAY) throw new Error(`Sentry call cap reached for today (${CALLS_PER_DAY})`);
-  }
-
-  function counted(sourceId: string) {
-    calls.get(sourceId)!.n++;
-  }
-
-  function backoff(sourceId: string, now: number, retryAfterMs: number) {
-    const failures = (blocked.get(sourceId)?.failures ?? 0) + 1;
-    blocked.set(sourceId, { failures, until: now + Math.min(MAX_BACKOFF_MS, Math.max(retryAfterMs, MIN_INTERVAL_MS * 2 ** (failures - 1))) });
-  }
+  const guard = createGuard({ name: 'Sentry', minIntervalMs: MIN_INTERVAL_MS, callsPerDay: CALLS_PER_DAY, maxBackoffMs: MAX_BACKOFF_MS });
 
   /** One GET against the Sentry API, or one allowlisted Composio read. Returns parsed JSON. */
   async function get(ctx: { sourceId: string; now: number; conn: ResolvedConnection }, path: string, composio: { slug: string; args: Record<string, unknown> }): Promise<unknown> {
     const { sourceId, now, conn } = ctx;
-    gate(sourceId, now);
-    counted(sourceId);
+    guard.gate(sourceId, now);
+    guard.count(sourceId);
     if (conn.via === 'composio') {
       if (!(deps.composioVerified ?? COMPOSIO_SLUGS_VERIFIED)) throw new Error('Sentry through Composio is not verified yet (its tool slugs were not checked against Composio): connect Sentry with an auth token');
       if (!COMPOSIO_READ_SLUGS.has(composio.slug)) throw new Error(`Prod watch's Sentry adapter does not call ${composio.slug}`);
@@ -158,11 +131,11 @@ export function createSentryAdapter(deps: SentryDeps = {}): SourceAdapter {
     const res = await doFetch(`${API}${path}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(20_000) });
     if (res.status === 429 || res.status >= 500) {
       const ra = num(res.headers.get('retry-after')) * 1000;
-      backoff(sourceId, now, ra);
-      throw new SentryHttpError(res.status, `Sentry answered ${res.status}`);
+      guard.fail(sourceId, now, ra);
+      throw new HttpError(res.status, `Sentry answered ${res.status}`);
     }
-    if (!res.ok) throw new SentryHttpError(res.status, `Sentry answered ${res.status}`);
-    blocked.delete(sourceId);
+    if (!res.ok) throw new HttpError(res.status, `Sentry answered ${res.status}`);
+    guard.ok(sourceId);
     return res.json();
   }
 
@@ -199,7 +172,7 @@ export function createSentryAdapter(deps: SentryDeps = {}): SourceAdapter {
     ]
       .filter(Boolean)
       .join('; ');
-    return [cap(i.title, TITLE_CHARS), redact(detail).slice(0, EXCERPT_CHARS)];
+    return [cap(i.title, TITLE_CHARS), cleanText(detail, EXCERPT_CHARS).slice(0, EXCERPT_CHARS)];
   }
 
   /** Events this hour against the issue's own mean over the 23 hours before it (Sentry's `stats` hourly buckets). */
@@ -218,7 +191,7 @@ export function createSentryAdapter(deps: SentryDeps = {}): SourceAdapter {
     try {
       raw = await get(ctx, `/organizations/${org}/sessions/?field=${encodeURIComponent('crash_free_rate(session)')}&statsPeriod=24h&interval=1h`, { slug: '', args: {} });
     } catch (err) {
-      if (err instanceof SentryHttpError && err.status >= 400 && err.status < 500 && err.status !== 429) return null; // no release health
+      if (err instanceof HttpError && err.status >= 400 && err.status < 500 && err.status !== 429) return null; // no release health
       throw err;
     }
     const series = (raw as { groups?: { series?: Record<string, (number | null)[]> }[] })?.groups?.[0]?.series?.['crash_free_rate(session)'];
@@ -307,7 +280,7 @@ export function createSentryAdapter(deps: SentryDeps = {}): SourceAdapter {
       const issues = await listIssues(c, org, `${text}`.trim(), period);
       const lines = issues.map((i) => {
         const [title, detail] = describe(i);
-        return redact(`${i.shortId ?? i.id}: ${title} (${detail}; last seen ${cap(i.lastSeen, 30)})`).slice(0, EXCERPT_CHARS);
+        return redactPersonal(`${i.shortId ?? i.id}: ${title} (${detail}; last seen ${cap(i.lastSeen, 30)})`).slice(0, EXCERPT_CHARS);
       });
       return lines.slice(0, q.limit);
     },
