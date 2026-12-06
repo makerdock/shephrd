@@ -1,0 +1,229 @@
+{
+  "columns": [
+    "t",
+    "m",
+    "h",
+    "c",
+    "recent",
+    "first_at",
+    "unhandled"
+  ],
+  "results": [
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796382000,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796385600,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796389200,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796392800,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796396400,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796400000,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796403600,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796407200,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796410800,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796414400,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796418000,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796421600,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796425200,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796428800,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796432400,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796436000,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796439600,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796443200,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796446800,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796450400,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796454000,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796457600,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796461200,
+      2,
+      0,
+      1796034600,
+      0
+    ],
+    [
+      "TypeError",
+      "Cannot read properties of undefined (reading 'id')",
+      1796464800,
+      2,
+      2,
+      1796034600,
+      0
+    ]
+  ]
+}
