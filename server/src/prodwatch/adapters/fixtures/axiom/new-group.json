@@ -1,0 +1,559 @@
+{
+ "matches": [
+  {
+   "_time": "2026-12-04T10:05:00.000Z",
+   "_rowId": "r0",
+   "data": {
+    "level": "error",
+    "message": "Cache miss storm for tenant 8812",
+    "stack": "Error: miss\n    at lookup (/srv/app/cache.ts:7:1)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T10:10:00.000Z",
+   "_rowId": "r1",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T10:30:00.000Z",
+   "_rowId": "r2",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T11:10:00.000Z",
+   "_rowId": "r3",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T11:30:00.000Z",
+   "_rowId": "r4",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T12:10:00.000Z",
+   "_rowId": "r5",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T12:30:00.000Z",
+   "_rowId": "r6",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T13:10:00.000Z",
+   "_rowId": "r7",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T13:30:00.000Z",
+   "_rowId": "r8",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T14:10:00.000Z",
+   "_rowId": "r9",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T14:30:00.000Z",
+   "_rowId": "r10",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T15:10:00.000Z",
+   "_rowId": "r11",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T15:30:00.000Z",
+   "_rowId": "r12",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T16:05:00.000Z",
+   "_rowId": "r13",
+   "data": {
+    "level": "error",
+    "message": "Cache miss storm for tenant 8812",
+    "stack": "Error: miss\n    at lookup (/srv/app/cache.ts:7:1)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T16:10:00.000Z",
+   "_rowId": "r14",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T16:30:00.000Z",
+   "_rowId": "r15",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T17:10:00.000Z",
+   "_rowId": "r16",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T17:30:00.000Z",
+   "_rowId": "r17",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T18:10:00.000Z",
+   "_rowId": "r18",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T18:30:00.000Z",
+   "_rowId": "r19",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T19:10:00.000Z",
+   "_rowId": "r20",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T19:30:00.000Z",
+   "_rowId": "r21",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T20:10:00.000Z",
+   "_rowId": "r22",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T20:30:00.000Z",
+   "_rowId": "r23",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T21:10:00.000Z",
+   "_rowId": "r24",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T21:30:00.000Z",
+   "_rowId": "r25",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T22:05:00.000Z",
+   "_rowId": "r26",
+   "data": {
+    "level": "error",
+    "message": "Cache miss storm for tenant 8812",
+    "stack": "Error: miss\n    at lookup (/srv/app/cache.ts:7:1)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T22:10:00.000Z",
+   "_rowId": "r27",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T22:30:00.000Z",
+   "_rowId": "r28",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T23:10:00.000Z",
+   "_rowId": "r29",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-04T23:30:00.000Z",
+   "_rowId": "r30",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T00:10:00.000Z",
+   "_rowId": "r31",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T00:30:00.000Z",
+   "_rowId": "r32",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T01:10:00.000Z",
+   "_rowId": "r33",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T01:30:00.000Z",
+   "_rowId": "r34",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T02:10:00.000Z",
+   "_rowId": "r35",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T02:30:00.000Z",
+   "_rowId": "r36",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T03:10:00.000Z",
+   "_rowId": "r37",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T03:30:00.000Z",
+   "_rowId": "r38",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T04:05:00.000Z",
+   "_rowId": "r39",
+   "data": {
+    "level": "error",
+    "message": "Cache miss storm for tenant 8812",
+    "stack": "Error: miss\n    at lookup (/srv/app/cache.ts:7:1)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T04:10:00.000Z",
+   "_rowId": "r40",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T04:30:00.000Z",
+   "_rowId": "r41",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T05:10:00.000Z",
+   "_rowId": "r42",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T05:30:00.000Z",
+   "_rowId": "r43",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T06:10:00.000Z",
+   "_rowId": "r44",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T06:30:00.000Z",
+   "_rowId": "r45",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T07:10:00.000Z",
+   "_rowId": "r46",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T07:30:00.000Z",
+   "_rowId": "r47",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T08:00:00.000Z",
+   "_rowId": "r48",
+   "data": {
+    "level": "info",
+    "message": "GET /health 200",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T08:10:00.000Z",
+   "_rowId": "r49",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T08:30:00.000Z",
+   "_rowId": "r50",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T09:10:00.000Z",
+   "_rowId": "r51",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T09:30:00.000Z",
+   "_rowId": "r52",
+   "data": {
+    "level": "error",
+    "message": "Connection timeout to db host 10.2.3.4 after 3000 ms",
+    "stack": "Error: timeout\n    at connect (/srv/app/db.ts:41:9)\n    at handler (/srv/app/api.ts:10:3)",
+    "service": "api"
+   }
+  },
+  {
+   "_time": "2026-12-05T10:05:00.000Z",
+   "_rowId": "r53",
+   "data": {
+    "level": "fatal",
+    "message": "Payment failed for jane.doe@example.com from 203.0.113.77 and 2001:db8::8a2e:370:7334 using FAKEKEYSECRET",
+    "stack": "Error: charge declined\n    at charge (/srv/app/pay.ts:88:5)",
+    "service": "billing"
+   }
+  },
+  {
+   "_time": "2026-12-05T10:06:00.000Z",
+   "_rowId": "r54",
+   "data": {
+    "level": "fatal",
+    "message": "Payment failed for jane.doe@example.com from 203.0.113.77 and 2001:db8::8a2e:370:7334 using FAKEKEYSECRET",
+    "stack": "Error: charge declined\n    at charge (/srv/app/pay.ts:88:5)",
+    "service": "billing"
+   }
+  }
+ ],
+ "buckets": {
+  "totals": []
+ },
+ "status": {
+  "rowsMatched": 55
+ }
+}
