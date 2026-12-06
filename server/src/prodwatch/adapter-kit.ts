@@ -6,17 +6,20 @@ import { redact } from '../redact.ts';
  * No state of its own beyond the guard an adapter creates.
  */
 
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 const OCTET = String.raw`(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)`;
 const IPV4 = new RegExp(String.raw`(?<![\w.])${OCTET}(?:\.${OCTET}){3}(?![\w]|\.\d)`, 'g');
+/** Full form (eight groups), or any form with `::` (hex groups around it, optionally an IPv4 tail). Plain `12:30:00` times match neither. */
 const H = '[0-9a-fA-F]{1,4}';
-// IPv6: full form, `::` compressed forms (`fe80::1`, `2001:db8::`, `::1`). A clock time (`10:00:00`) has no `::` and never matches.
-const IPV6 = [
-  new RegExp(String.raw`(?<![\w:])(?:${H}:){7}${H}(?![\w:])`, 'g'),
-  new RegExp(String.raw`(?<![\w:])(?:${H}:){1,6}(?::${H}){1,6}(?![\w:])`, 'g'),
-  new RegExp(String.raw`(?<![\w:])(?:${H}:){1,7}:(?![\w:])`, 'g'),
-  new RegExp(String.raw`(?<![\w:])::(?:${H}:){0,6}${H}(?![\w:])`, 'g'),
-];
+const IPV6 = new RegExp(
+  String.raw`(?<![\w:])(?:::ffff:${OCTET}(?:\.${OCTET}){3}|(?:${H}:){7}${H}|(?:${H}:){1,7}:(?:${H}(?::${H}){0,6})?|::(?:${H}(?::${H}){0,6})?)(?![\w:])`,
+  'g',
+);
+
+/** Emails and IP addresses out of a string (redact.ts has no rule for them). */
+export function stripPersonal(text: string): string {
+  return text.replace(EMAIL, '[email]').replace(IPV6, '[ip]').replace(IPV4, '[ip]');
+}
 
 /**
  * Provider text made safe to store or show: the literal secrets out, `redact()`, then what redact.ts has no rule for
@@ -26,9 +29,7 @@ const IPV6 = [
 export function cleanText(text: unknown, max: number, secrets: readonly (string | null | undefined)[] = []): string {
   let t = typeof text === 'string' ? text : text == null ? '' : String(text);
   for (const s of secrets) if (s && s.length >= 4) t = t.split(s).join('[redacted]');
-  t = redact(t);
-  t = t.replace(EMAIL, '[email]').replace(IPV4, '[ip]');
-  for (const re of IPV6) t = t.replace(re, '[ip]');
+  t = stripPersonal(redact(t));
   return t.replace(/`/g, "'").replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
