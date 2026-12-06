@@ -49,3 +49,21 @@ export interface ArtifactComment {
   /** The Workspace agent was handed it as a `[report]`. */
   delivered: boolean;
 }
+
+/** One row of a Workspace's artifact list on the Mac (`GET /api/public-host/artifacts?workspace=`). */
+export interface WorkspaceArtifactItem {
+  artifact: import('./artifacts.ts').Artifact;
+  /** Comments viewers left on the public host (0 when it has never been on). */
+  commentCount: number;
+  /** The entry page is gone from the artifact's folder: the viewer would 404. */
+  missing: boolean;
+  /** `<host url>/a/<id>` while the public host is running, else null. */
+  publicUrl: string | null;
+}
+
+/** `GET /api/public-host/artifacts?workspace=<id>`: the Workspace's artifacts newest first, with what the public host adds. Localhost only. */
+export interface WorkspaceArtifacts {
+  /** The public host is bound and answering, so `publicUrl` is set on every item. */
+  publicHostRunning: boolean;
+  items: WorkspaceArtifactItem[];
+}

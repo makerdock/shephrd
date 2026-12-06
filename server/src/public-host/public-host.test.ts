@@ -482,3 +482,53 @@ describe('the listener', () => {
     for (let i = 0; i < 50; i++) assert.match(generatePassword(), /^([a-hjkmnp-z2-9]{4}-){3}[a-hjkmnp-z2-9]{4}$/);
   });
 });
+
+describe('the Mac\'s Workspace artifact list', () => {
+  const serve = async (running: boolean) => {
+    const { publicHostRouter } = await import('./routes.ts');
+    const express = (await import('express')).default;
+    const a = express();
+    a.use('/api/public-host', publicHostRouter({ status: () => ({ running, urls: ['http://localhost:4850/'] }) } as never));
+    const s = await new Promise<Server>((resolve) => {
+      const x = a.listen(0, '127.0.0.1', () => resolve(x));
+    });
+    return { s, url: `http://127.0.0.1:${(s.address() as AddressInfo).port}/api/public-host/artifacts` };
+  };
+
+  it('lists newest first with comment counts, public links and missing pages', async () => {
+    const older = publish('Older');
+    const newer = publish('Newer');
+    store.publishArtifact({ title: 'Gone', content: '<p>x</p>' }, { workspaceId: 'w-list', orchestratorId: null, ownerName: 'Workspace agent', isWorkspaceAgent: true, roots: [checkout] });
+    const { storeComment } = await import('./comments.ts');
+    const input = { artifactId: newer.id, name: 'Sam', comment: 'Hi', element: null, elementPath: null, selectedText: null, nearbyText: null, page: null };
+    storeComment(input, newer);
+    storeComment(input, newer);
+    fs.rmSync(store.artifactDir(older), { recursive: true });
+    const { s, url } = await serve(true);
+    try {
+      const body = (await (await fetch(`${url}?workspace=w1`)).json()) as import('@shephrd/shared').WorkspaceArtifacts;
+      const mine = body.items.filter((i) => [older.id, newer.id].includes(i.artifact.id));
+      assert.equal(body.publicHostRunning, true);
+      assert.ok(body.items.map((i) => i.artifact.updatedAt).every((t, i, all) => i === 0 || all[i - 1]! >= t), 'newest first');
+      assert.deepEqual(mine.map((i) => [i.artifact.id, i.commentCount, i.missing, i.publicUrl]).sort(), [
+        [newer.id, 2, false, `http://localhost:4850/a/${newer.id}`],
+        [older.id, 0, true, `http://localhost:4850/a/${older.id}`],
+      ].sort());
+      assert.equal((await (await fetch(`${url}?workspace=w-none`)).json() as import('@shephrd/shared').WorkspaceArtifacts).items.length, 0);
+      assert.equal((await fetch(url)).status, 400);
+    } finally {
+      s.close();
+    }
+  });
+
+  it('has no public links while the host is off', async () => {
+    const { s, url } = await serve(false);
+    try {
+      const body = (await (await fetch(`${url}?workspace=w1`)).json()) as import('@shephrd/shared').WorkspaceArtifacts;
+      assert.equal(body.publicHostRunning, false);
+      assert.ok(body.items.every((i) => i.publicUrl === null));
+    } finally {
+      s.close();
+    }
+  });
+});
