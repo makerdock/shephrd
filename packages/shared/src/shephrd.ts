@@ -565,7 +565,7 @@ export interface UploadedImage {
   id: string;
   path: string;
   url: string;
-  contentType: 'image/png' | 'image/jpeg' | 'text/plain';
+  contentType: 'image/png' | 'image/jpeg' | 'text/plain' | 'application/pdf';
   bytes: number;
   width: number | null;
   height: number | null;

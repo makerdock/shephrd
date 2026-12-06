@@ -239,10 +239,13 @@ struct MessageView: View, Equatable {
             // under the bubble (ChatMediaViews.swift), and the bubble keeps the words.
             let segments = MediaText.segments(message.text)
             let media = segments.flatMap { s -> [ChatMedia] in if case .media(let m) = s { return m } else { return [] } }
-            let text = segments.compactMap { s -> String? in
+            let rawText = segments.compactMap { s -> String? in
                 if case .text(let t) = s { return ChatMediaParser.removingBare(t, media) } else { return nil }
             }
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
+            // Files the composer attached (a PDF, a text file) are chips under the bubble, like the composer showed them.
+            let sent = SentFiles.split(rawText)
+            let text = sent.text
             // A decision's button you pressed: "↩︎ <choice>", compact, with the question on hover (SystemChips.swift).
             let pick = message.replyTo?.pickLabel(text)
             VStack(alignment: .trailing, spacing: 6) {
@@ -271,6 +274,9 @@ struct MessageView: View, Equatable {
                 if !media.isEmpty {
                     MediaGroupView(items: media, siblings: media.filter { $0.kind == .image })
                         .frame(maxWidth: MediaLayout.maxWidth, alignment: .trailing)
+                }
+                if !sent.files.isEmpty {
+                    HStack(spacing: 8) { ForEach(sent.files, id: \.self) { SentFileChip(path: $0) } }
                 }
                 HStack(spacing: 4) {
                     AgoText(prefix: "You · ", ts: message.ts)

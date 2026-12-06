@@ -1178,7 +1178,7 @@ struct UploadedImage: Codable, Hashable, Sendable {
     var id: String
     var path: String
     var url: String
-    /// `image/png`, `image/jpeg`, or `text/plain` (the Mac composer's paste offloading).
+    /// `image/png`, `image/jpeg`, `image/heic`, `image/webp`, `application/pdf` or `text/plain` (a file, or the Mac composer's paste offloading).
     var contentType: String
     var bytes: Int
     var width: Double?

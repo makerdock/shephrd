@@ -25,7 +25,8 @@ import { mediaUrl } from '../media/media.ts';
  * and APP13 (IPTC) segments, and PNG text, time and eXIf chunks. Location lives there, so it never reaches the disk. A
  * JPEG's Exif orientation survives as a one-tag Exif block, so a phone photo isn't drawn sideways.
  *
- * A Workspace upload may also be `text/plain` (the Mac composer's large pastes, PasteOffload.swift): valid UTF-8, stored
+ * A Workspace upload may also be an `application/pdf` (`%PDF-` magic, stored byte for byte as `<id>.pdf`, 0600, for the agent
+ * to read by its path; the Mac composer's file chips), or `text/plain` (the Mac composer's large pastes, PasteOffload.swift): valid UTF-8, stored
  * byte for byte as `<id>.txt` (0600), for the agent to read by its path. Nothing in it is redacted, as nothing in the
  * typed text an agent gets is; `/api/media` serves no `.txt`, and `attachments` still names images only. Idea uploads
  * (ideas/routes.ts) take images only: they use `declaredType`.
@@ -43,7 +44,7 @@ export const UPLOADS_PER_MINUTE = 30;
 export const UPLOAD_TYPES = ['image/png', 'image/jpeg', 'image/heic', 'image/webp'] as const;
 type UploadType = (typeof UPLOAD_TYPES)[number];
 /** What a Workspace upload takes: an image, or a text paste. */
-export const WORKSPACE_UPLOAD_TYPES = [...UPLOAD_TYPES, 'text/plain'] as const;
+export const WORKSPACE_UPLOAD_TYPES = [...UPLOAD_TYPES, 'text/plain', 'application/pdf'] as const;
 
 export class UploadError extends Error {
   status: number;
@@ -64,8 +65,9 @@ export function declaredType(header: string | undefined): UploadType | null {
 }
 
 /** The type a Workspace upload's header names: an image type, or `text/plain` (UTF-8 when it says a charset), or null. */
-export function declaredWorkspaceType(header: string | undefined): UploadType | 'text/plain' | null {
+export function declaredWorkspaceType(header: string | undefined): UploadType | 'text/plain' | 'application/pdf' | null {
   const [type, ...params] = (header ?? '').split(';').map((s) => s.trim().toLowerCase());
+  if (type === 'application/pdf') return 'application/pdf';
   if (type !== 'text/plain') return declaredType(header);
   const charset = params.find((p) => p.startsWith('charset='))?.slice('charset='.length).replace(/"/g, '');
   return !charset || charset === 'utf-8' || charset === 'utf8' || charset === 'us-ascii' ? 'text/plain' : null;
@@ -259,9 +261,14 @@ export function uploadDir(workspaceId: string, dataDir = config.dataDir): string
 }
 
 /** Cleans and stores one upload. Text is stored as it is, once it is known to be UTF-8. */
-export async function storeUpload(workspaceId: string, raw: Buffer, declared: UploadType | 'text/plain', dataDir = config.dataDir): Promise<UploadedImage> {
+export async function storeUpload(workspaceId: string, raw: Buffer, declared: UploadType | 'text/plain' | 'application/pdf', dataDir = config.dataDir): Promise<UploadedImage> {
   if (raw.length === 0) throw new UploadError(400, 'an empty body');
   if (raw.length > MAX_UPLOAD_BYTES) throw new UploadError(413, `over ${MAX_UPLOAD_BYTES / 1048576} MB`);
+  if (declared === 'application/pdf') {
+    if (raw.length < 5 || raw.toString('latin1', 0, 5) !== '%PDF-') throw new UploadError(415, 'not a PDF');
+    const stored = writeUpload(workspaceId, raw, 'pdf', dataDir);
+    return { ...stored, url: '', contentType: 'application/pdf', bytes: raw.length, width: null, height: null };
+  }
   if (declared === 'text/plain') {
     if (!isUtf8(raw)) throw new UploadError(415, 'not UTF-8 text');
     const stored = writeUpload(workspaceId, raw, 'txt', dataDir);
@@ -273,7 +280,7 @@ export async function storeUpload(workspaceId: string, raw: Buffer, declared: Up
 }
 
 /** Writes one upload under a new id, readable by this user only. `path` is its real path. */
-function writeUpload(workspaceId: string, bytes: Buffer, ext: 'png' | 'jpg' | 'txt', dataDir: string): { id: string; path: string } {
+function writeUpload(workspaceId: string, bytes: Buffer, ext: 'png' | 'jpg' | 'txt' | 'pdf', dataDir: string): { id: string; path: string } {
   const dir = uploadDir(workspaceId, dataDir);
   fs.mkdirSync(dir, { recursive: true });
   const id = crypto.randomBytes(8).toString('hex');

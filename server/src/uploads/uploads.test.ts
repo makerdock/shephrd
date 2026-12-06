@@ -336,3 +336,15 @@ test('POST /workspaces/:id/uploads', async (t) => {
   clock += 60_000;
   assert.equal((await post(port, '/api/workspaces/w1/uploads', png, 'image/png', { 'x-device': 'phone1' })).status, 200, 'a minute later');
 });
+
+test('storeUpload: a PDF is stored byte for byte as .pdf, never served or taken as an image attachment', async () => {
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n');
+  const up = await u.storeUpload('wsA', pdf, 'application/pdf');
+  assert.match(path.basename(up.path), /^[0-9a-f]{16}\.pdf$/);
+  assert.equal(up.contentType, 'application/pdf');
+  assert.deepEqual(fs.readFileSync(up.path), pdf);
+  assert.equal(u.declaredWorkspaceType('application/pdf'), 'application/pdf');
+  assert.equal(u.declaredType('application/pdf'), null, 'idea uploads stay images only');
+  await assert.rejects(u.storeUpload('wsA', Buffer.from('not a pdf'), 'application/pdf'), (e: any) => e.status === 415);
+  assert.throws(() => u.attachmentPaths('wsA', [up.path]), (e: any) => e.status === 400);
+});

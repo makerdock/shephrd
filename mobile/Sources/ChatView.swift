@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import PhotosUI
 import SwiftUI
 
@@ -36,6 +37,7 @@ struct ChatView: View {
     @State private var picking: PHPickerFilter?
     @State private var picked: [PhotosPickerItem] = []
     @State private var camera = false
+    @State private var pickingFiles = false
     /// Showing the newest message as the keyboard started to go away: it is brought back into view once it's gone.
     @State private var bottomWhenKeyboardHid = false
     /// The message a tapped reply quote scrolled to, tinted for a moment.
@@ -291,6 +293,10 @@ struct ChatView: View {
                 tray.add(data, workspaceId: workspaceId, store: store)
             }
         }
+        // "+" → Files: PDFs and text files, up to what's left of five; only where the agent can read them (`canOffloadPastes`).
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.pdf, .plainText], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { tray.addFiles(urls, workspaceId: workspaceId, store: store) }
+        }
         .fullScreenCover(isPresented: $camera) {
             CameraPicker { data in
                 camera = false
@@ -424,7 +430,7 @@ struct ChatView: View {
                     // project's, and both are built).
                     .shortcut(.send, enabled: focused)
                     .accessibilityLabel("Send")
-                    .accessibilityHint(!empty && !tray.ready ? "Waits for the images to upload" : "")
+                    .accessibilityHint(!empty && !tray.ready ? "Waits for the attachments to upload" : "")
                     .padding(.bottom, 4)
                 }
             }
@@ -504,11 +510,14 @@ struct ChatView: View {
         pasteUpload = nil
     }
 
-    /// "+": where to attach images from. Up to five per message.
+    /// "+": where to attach images and files from. Up to five per message.
     private var attachMenu: some View {
         Menu {
             Button { picking = .images } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
             Button { picking = .screenshots } label: { Label("Screenshots", systemImage: "camera.viewfinder") }
+            if canOffloadPastes {
+                Button { pickingFiles = true } label: { Label("Files", systemImage: "doc") }
+            }
             if CameraPicker.available {
                 Button { camera = true } label: { Label("Take Photo", systemImage: "camera") }
             }
@@ -523,8 +532,8 @@ struct ChatView: View {
                 .contentShape(Circle())
         }
         .disabled(tray.room == 0)
-        .accessibilityLabel("Attach images")
-        .accessibilityHint(tray.room == 0 ? "Five images is the most for one message" : "Photo library, screenshots, camera or paste")
+        .accessibilityLabel("Attach images or files")
+        .accessibilityHint(tray.room == 0 ? "Five attachments is the most for one message" : "Photo library, screenshots, files, camera or paste")
     }
 }
 

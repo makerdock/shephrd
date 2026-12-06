@@ -9,6 +9,7 @@ import SwiftUI
 /// `--render-chat <paneId> <dir>` loads that pane's live content and renders its chat off screen to PNGs, then exits.
 /// `--render-tab-close <dir>` renders the tab close button and its confirmation sheet off screen (demo fixtures).
 /// `--render-todo-open <dir>` renders what clicking a closed todo and a sub-todo opens (demo fixtures).
+/// `--render-attachments <dir>` renders the composer's attachment strip (mixed images and files, worst-case names and counts) off screen, then exits.
 /// `--render-project-header <dir>` renders the Session/Project tab header at a normal and a narrow width, plus the execution indicator in each state (own fixture), then exits.
 /// `--render-workspace-header <dir>` renders the Workspace agent tab header at 840, 600 and 420 pt (demo fixtures), then exits.
 /// `--test-notification` posts one sample Needs-you notification locally, with Shephrd's sound (bundled app only).
@@ -97,6 +98,7 @@ struct ShephrdApp: App {
         }
         if let i = args.firstIndex(of: "--render-tab-close"), i + 1 < args.count { TabCloseSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-todo-open"), i + 1 < args.count { TodoOpenSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-attachments"), i + 1 < args.count { AttachmentsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-project-header"), i + 1 < args.count { ProjectHeaderSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-header"), i + 1 < args.count { WorkspaceHeaderSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-notification-open"), i + 1 < args.count { NotificationOpenSnapshot.renderAndExit(to: args[i + 1]) }

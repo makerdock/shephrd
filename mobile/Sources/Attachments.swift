@@ -4,10 +4,12 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// Images attached in the chat composer: picked (photo library, screenshots, camera, paste), shrunk on the phone to
-// `ImagePrep.maxSide` on the longest side and re-encoded with no metadata, then uploaded to the Mac right away
-// (`POST /api/workspaces/:id/uploads`), each with its own progress, × to remove and tap-to-retry. Send waits until all
-// are up and passes their Mac paths as `attachments`; the agent gets the paths, which Claude Code reads.
+// Images and files attached in the chat composer: images are picked (photo library, screenshots, camera, paste), shrunk on
+// the phone to `ImagePrep.maxSide` on the longest side and re-encoded with no metadata; files (PDF, plain text) are picked
+// from the Files app and sent as they are. Each uploads to the Mac right away (`POST /api/workspaces/:id/uploads`, the
+// route a pasted text already uses), with its own progress, × to remove and tap-to-retry. Images show as thumbnails and files
+// as chips, all one height (`AttachmentMetrics`), wrapping onto rows. Send waits until all are up and passes their Mac paths
+// as `attachments`; the agent gets the paths, which Claude Code reads.
 
 /// One image in the composer.
 struct ComposerAttachment: Identifiable {
@@ -19,10 +21,17 @@ struct ComposerAttachment: Identifiable {
     }
 
     let id = UUID()
+    var name = "Photo"
     var thumbnail: UIImage?
     var data: Data?
     var contentType = "image/jpeg"
     var phase: Phase = .preparing
+
+    /// A PDF or text file (a chip), as opposed to an image (a thumbnail).
+    var isFile: Bool { !contentType.hasPrefix("image/") }
+    var bytes: Int { data?.count ?? 0 }
+    var sizeLabel: String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
+    var symbol: String { contentType == "application/pdf" ? "doc.richtext" : "doc.text" }
 
     var path: String? { if case .uploaded(let u) = phase { return u.path } else { return nil } }
     var failed: Bool { if case .failed = phase { return true } else { return false } }
@@ -62,6 +71,29 @@ final class AttachmentTray {
         }
     }
 
+    /// Adds files picked from the Files app: a PDF or a plain-text file up to the server's 15 MB, read off the main thread.
+    /// One that can't go is shown failed (with why) so it can be removed, not dropped silently.
+    func addFiles(_ urls: [URL], workspaceId: String, store: MobileStore) {
+        for url in urls.prefix(room) {
+            var item = ComposerAttachment()
+            item.name = url.lastPathComponent
+            item.contentType = FilePrep.contentType(for: url) ?? ""
+            items.append(item)
+            let id = item.id
+            Task {
+                let result = await Task.detached(priority: .userInitiated) { FilePrep.read(url) }.value
+                guard let i = index(id) else { return }
+                switch result {
+                case .success(let data):
+                    items[i].data = data
+                    await upload(id, workspaceId: workspaceId, store: store)
+                case .failure(let why):
+                    items[i].phase = .failed(why.message)
+                }
+            }
+        }
+    }
+
     func retry(_ id: UUID, workspaceId: String, store: MobileStore) {
         Task { await upload(id, workspaceId: workspaceId, store: store) }
     }
@@ -79,6 +111,11 @@ final class AttachmentTray {
     func restore(_ taken: [ComposerAttachment]) {
         items = Array((taken + items).prefix(Self.maxCount))
     }
+
+    #if DEBUG
+    /// Made-up attachments for `-attachmentsFixture` screenshots (AttachmentsFixture.swift); nothing uploads.
+    func seed(_ fixture: [ComposerAttachment]) { items = fixture }
+    #endif
 
     private func index(_ id: UUID) -> Int? { items.firstIndex { $0.id == id } }
 
@@ -137,21 +174,122 @@ enum ImagePrep {
     }
 }
 
-/// The row of thumbnails above the composer's field.
+/// Reading a picked file for upload, off the main thread.
+enum FilePrep {
+    /// The server's cap on an upload (`MAX_UPLOAD_BYTES`).
+    static let maxBytes = 15 * 1024 * 1024
+
+    struct Rejected: Error { var message: String }
+
+    static func contentType(for url: URL) -> String? {
+        switch url.pathExtension.lowercased() {
+        case "pdf": return "application/pdf"
+        case "txt", "text", "md", "log": return "text/plain"
+        default: return nil
+        }
+    }
+
+    static func read(_ url: URL) -> Result<Data, Rejected> {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard contentType(for: url) != nil else { return .failure(Rejected(message: "Only PDF and text files can be attached")) }
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maxBytes {
+            return .failure(Rejected(message: "Too large (15 MB at most)"))
+        }
+        guard let data = try? Data(contentsOf: url) else { return .failure(Rejected(message: "Couldn't read that file")) }
+        if data.isEmpty { return .failure(Rejected(message: "That file is empty")) }
+        return .success(data)
+    }
+}
+
+/// The attachments above the composer's field: a thumbnail per image, a chip per file, one height, wrapping onto rows.
 struct AttachmentStrip: View {
     let tray: AttachmentTray
     let retry: (UUID) -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(tray.items) { item in
-                    AttachmentThumb(item: item, remove: { withAnimation(.snappy) { tray.remove(item.id) } }, retry: { retry(item.id) })
-                }
+        AttachmentFlow {
+            ForEach(tray.items) { item in
+                let remove = { withAnimation(.snappy) { tray.remove(item.id) } }
+                if item.isFile { AttachmentChip(item: item, remove: remove, retry: { retry(item.id) }) }
+                else { AttachmentThumb(item: item, remove: remove, retry: { retry(item.id) }) }
             }
-            .padding(.top, 10).padding(.horizontal, 2)
         }
-        .scrollClipDisabled()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 4)
+    }
+}
+
+/// The × on an attachment's corner, with a bigger tap target than it looks.
+private struct RemoveBadge: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .heavy))
+                .foregroundStyle(.white)
+                .frame(width: 20, height: 20)
+                .background(Color.black.opacity(0.7), in: Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1))
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .offset(x: 10, y: -10)
+        .accessibilityLabel(label)
+    }
+}
+
+/// A file: an icon by type (a ring while it uploads, a warning on failure), the name cut in the middle, its size or why it failed.
+struct AttachmentChip: View {
+    let item: ComposerAttachment
+    let remove: () -> Void
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            icon.frame(width: 24, height: 24)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.name).font(.footnote.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                Text(caption).font(.caption2).foregroundStyle(item.failed ? Theme.destructive : Theme.text3).lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: AttachmentMetrics.height)
+        .frame(maxWidth: AttachmentMetrics.chipMaxWidth)
+        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: AttachmentMetrics.radius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: AttachmentMetrics.radius, style: .continuous)
+            .strokeBorder(item.failed ? Theme.destructive : Theme.line, lineWidth: item.failed ? 1.5 : Theme.hairline))
+        .contentShape(Rectangle())
+        .onTapGesture { if item.failed, item.data != nil { retry() } }
+        .overlay(alignment: .topTrailing) { RemoveBadge(label: "Remove \(item.name)", action: remove) }
+        .padding(.top, AttachmentMetrics.badgeRoom).padding(.trailing, AttachmentMetrics.badgeRoom)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch item.phase {
+        case .preparing: ProgressView().controlSize(.small)
+        case .uploading(let f): ProgressRing(fraction: f, track: Theme.text3.opacity(0.4), tint: Theme.accent).frame(width: 20, height: 20)
+        case .failed: Image(systemName: item.data == nil ? "exclamationmark.triangle" : "arrow.clockwise").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.destructive)
+        case .uploaded: Image(systemName: item.symbol).font(.system(size: 20)).foregroundStyle(Theme.text2)
+        }
+    }
+
+    private var caption: String {
+        if case .failed(let why) = item.phase { return item.data == nil ? why : "Tap to retry" }
+        return item.sizeLabel
+    }
+
+    private var label: String {
+        switch item.phase {
+        case .preparing, .uploading: return "\(item.name), uploading"
+        case .uploaded: return "\(item.name), \(item.sizeLabel), ready"
+        case .failed(let e): return "\(item.name), upload failed: \(e)\(item.data == nil ? "" : ". Tap to retry")"
+        }
     }
 }
 
@@ -159,7 +297,7 @@ struct AttachmentThumb: View {
     let item: ComposerAttachment
     let remove: () -> Void
     let retry: () -> Void
-    static let side: CGFloat = 60
+    static let side = AttachmentMetrics.height
 
     var body: some View {
         ZStack {
@@ -171,25 +309,12 @@ struct AttachmentThumb: View {
             overlay
         }
         .frame(width: Self.side, height: Self.side)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(item.failed ? Theme.destructive : Theme.line, lineWidth: item.failed ? 1.5 : Theme.hairline))
+        .clipShape(RoundedRectangle(cornerRadius: AttachmentMetrics.radius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: AttachmentMetrics.radius, style: .continuous).strokeBorder(item.failed ? Theme.destructive : Theme.line, lineWidth: item.failed ? 1.5 : Theme.hairline))
         .contentShape(Rectangle())
         .onTapGesture { if item.failed { retry() } }
-        .overlay(alignment: .topTrailing) {
-            Button(action: remove) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .heavy))
-                    .foregroundStyle(.white)
-                    .frame(width: 20, height: 20)
-                    .background(Color.black.opacity(0.7), in: Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1))
-                    .frame(width: 32, height: 32) // a bigger tap target than it looks
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .offset(x: 10, y: -10)
-            .accessibilityLabel("Remove image")
-        }
+        .overlay(alignment: .topTrailing) { RemoveBadge(label: "Remove image", action: remove) }
+        .padding(.top, AttachmentMetrics.badgeRoom).padding(.trailing, AttachmentMetrics.badgeRoom)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }
@@ -227,10 +352,12 @@ struct AttachmentThumb: View {
 /// A small determinate ring.
 struct ProgressRing: View {
     let fraction: Double
+    var track = Color.white.opacity(0.35)
+    var tint = Color.white
     var body: some View {
         ZStack {
-            Circle().stroke(Color.white.opacity(0.35), lineWidth: 3)
-            Circle().trim(from: 0, to: max(0.04, fraction)).stroke(Color.white, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
+            Circle().stroke(track, lineWidth: 3)
+            Circle().trim(from: 0, to: max(0.04, fraction)).stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
         }
         .animation(.linear(duration: 0.15), value: fraction)
     }
