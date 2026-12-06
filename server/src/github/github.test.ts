@@ -474,6 +474,12 @@ describe('github routes', () => {
       const bad = await fetch(`${base}/github/clone`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fullName: '../x' }) });
       assert.equal(bad.status, 400);
       assert.deepEqual(await bad.json(), { error: 'That isn’t a GitHub repo name.' });
+      // A repo this login doesn't list is refused, whatever its owner (a stranger's, an org the login isn't in, an unlisted repo of yours).
+      for (const fullName of ['stranger/tool', 'octo/not-listed', 'https://github.com/octo/web', 'octo/web/../../x']) {
+        const refused = await fetch(`${base}/github/clone`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fullName }) });
+        assert.ok([400, 403].includes(refused.status), `${fullName}: ${refused.status}`);
+      }
+      assert.equal((await fetch(`${base}/github/clone`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fullName: 'stranger/tool' }) })).status, 403);
       assert.equal((await fetch(`${base}/github/clone/nope`)).status, 404);
     } finally {
       close();
@@ -485,7 +491,7 @@ describe('github routes', () => {
     const dir = tmpDir();
     const router = githubRouter(
       { open: () => [], known: () => [], openWorkspace: async () => 'ws-new', codeDir: () => dir, codeDirSetting: () => dir },
-      { gh: new Gh({ run: fakeGh({}).run, installed: () => true }), remote: async () => null, cloneDeps: { clone: fakeClone(path.dirname(dir)), origin: async () => null, gh: () => null } },
+      { gh: new Gh({ run: fakeGh({ user: ME, 'user/memberships/orgs': http(200, []), 'user/repos?affiliation=owner': http(200, [repo('octo', 'tiny', '2026-03-01T00:00:00Z')]) }).run, installed: () => true }), remote: async () => null, cloneDeps: { clone: fakeClone(path.dirname(dir)), origin: async () => null, gh: () => null } },
     );
     const { base, close } = await serve(router);
     try {
@@ -503,7 +509,8 @@ describe('github routes', () => {
     }
   });
 
-  it('stays off the phone allowlist', () => {
-    for (const [m, p] of [['GET', '/api/github/owners'], ['GET', '/api/github/owners/octo/repos'], ['POST', '/api/github/clone'], ['GET', '/api/github/clone/x']] as const) assert.equal(isAllowed(m, p), false, p);
+  it('is on the phone allowlist, as exactly these four routes', () => {
+    for (const [m, p] of [['GET', '/api/github/owners'], ['GET', '/api/github/owners/octo/repos'], ['POST', '/api/github/clone'], ['GET', '/api/github/clone/x']] as const) assert.equal(isAllowed(m, p), true, p);
+    for (const [m, p] of [['POST', '/api/github/owners'], ['PUT', '/api/github/clone'], ['DELETE', '/api/github/clone/x']] as const) assert.equal(isAllowed(m, p), false, p);
   });
 });

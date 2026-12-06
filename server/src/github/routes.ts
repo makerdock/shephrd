@@ -5,12 +5,12 @@ import { projectsDirSetting, resolveProjectsDir } from '../ideas/graduate.ts';
 import { which } from '../pa/acpx.ts';
 import { RootError } from '../workspaces/open.ts';
 import { Clones, originOf, type CloneDeps } from './clone.ts';
-import { Gh, GithubError, matches } from './gh.ts';
+import { Gh, GithubError, matches, parseFullName } from './gh.ts';
 
 /**
  * `/api/github/*` (docs/API.md "GitHub"): owners, repos and "add from GitHub". Mounted by `http/routes.ts`, so it sits
- * behind `guard.ts` on localhost like every other route. Not on the phone's allowlist; full-scope devices can use them
- * (lan/app.ts). Signing in is not here.
+ * behind `guard.ts` on localhost like every other route, and on the phone's LAN allowlist (lan/app.ts): cloning takes only
+ * an `owner/repo` this login lists, never a URL or path. Signing in is not here.
  */
 
 /** What the routes need from the Fleet: the Workspaces open now, the reopenable ones, and opening one. */
@@ -123,9 +123,16 @@ export function githubRouter(host: GithubHost, services: GithubServices = {}) {
     }
   });
 
-  r.post('/github/clone', (req, res) => {
+  r.post('/github/clone', async (req, res) => {
     try {
-      res.status(202).json(clones.start(req.body?.fullName));
+      // Only a repo this login lists (you or one of your orgs): the phone's LAN allowlist leans on this, so a paired
+      // device can't make the server clone an arbitrary repo, URL or path. The name is re-spelled as GitHub lists it.
+      const parsed = parseFullName(req.body?.fullName);
+      if (!parsed) throw new GithubError(400, 'That isn’t a GitHub repo name.');
+      const mine = (await gh.owners()).owners.find((o) => o.login.toLowerCase() === parsed.owner.toLowerCase());
+      const listed = mine && (await gh.repos(mine.login)).repos.find((x) => x.fullName.toLowerCase() === `${parsed.owner}/${parsed.name}`.toLowerCase());
+      if (!listed) throw new GithubError(403, 'That repo isn’t in your GitHub account’s list. Add it by URL instead.');
+      res.status(202).json(clones.start(listed.fullName));
     } catch (err) {
       fail(res, err);
     }
