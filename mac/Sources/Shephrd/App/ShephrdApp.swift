@@ -133,6 +133,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-machine-move"), i + 1 < args.count { MachineMoveSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-supervisor-settings"), i + 1 < args.count { SupervisorSettingsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-prodwatch-settings"), i + 1 < args.count { ProdWatchSettingsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-prodwatch-connect"), i + 1 < args.count { ProdWatchConnectSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-prodwatch"), i + 1 < args.count { WorkspaceProdWatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-mismatch"), i + 1 < args.count { VersionMismatchSnapshot.renderAndExit(to: args[i + 1]) }

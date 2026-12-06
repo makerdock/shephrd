@@ -43,6 +43,9 @@ struct RootView: View {
             StandupFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-slackFixture") {
             SlackFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-prodWatchFixture") {
+            // `-prodWatchFixture [open|folded]`: the Workspace's Prod watch group on made-up sources and anomalies (ProdWatchSection.swift).
+            ProdWatchFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-ideaRenameFixture") {
             // `-ideaRenameFixture [list|page|sheet|suggested|fallback]`: Rename and "Suggest a name" on fixture ideas (IdeaRenameFixtures.swift).
             IdeaRenameFixtureScreen()

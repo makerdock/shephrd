@@ -11,7 +11,13 @@ import SwiftUI
 struct ProdWatchSection: View {
     let workspaceId: String
     @Environment(MobileStore.self) private var store
-    @State private var open = false
+    @State private var open: Bool
+
+    /// `startOpen`: only `-prodWatchFixture` passes it, so the folded group can be drawn open.
+    init(workspaceId: String, startOpen: Bool = false) {
+        self.workspaceId = workspaceId
+        _open = State(initialValue: startOpen)
+    }
 
     var body: some View {
         let sources = (store.prodWatchState?.sources ?? []).filter { $0.workspaceId == workspaceId }
@@ -216,3 +222,49 @@ extension DataSourceKind {
         }
     }
 }
+
+#if DEBUG
+/// `-prodWatchFixture [open|folded]`: the Workspace's Prod watch group (sources and open anomalies) on made-up data, no server.
+struct ProdWatchFixtureScreen: View {
+    @Environment(MobileStore.self) private var store
+
+    var body: some View {
+        let args = ProcessInfo.processInfo.arguments
+        let open = !(args.firstIndex(of: "-prodWatchFixture").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } == "folded")
+        ScrollView {
+            ProdWatchSection(workspaceId: "wA", startOpen: open).padding(16)
+        }
+        .background(Theme.bg)
+        .onAppear { store.seedProdWatch(Self.state()) }
+    }
+
+    static func state(now: Double = Date().timeIntervalSince1970 * 1000) -> ProdWatchState {
+        let hour = 3_600_000.0
+        func source(_ id: String, _ kind: DataSourceKind, _ status: DataSourceStatus, _ evidence: String, via: String? = nil, error: String? = nil) -> DataSource {
+            DataSource(id: id, workspaceId: "wA", kind: kind, status: status, evidence: [evidence],
+                       connection: via.map { DataSourceConnection(via: $0, ref: nil) }, cadenceMs: 600_000,
+                       lastScanAt: status == .connected ? now - 240_000 : nil, error: error, createdAt: now - 48 * hour)
+        }
+        func anomaly(_ id: String, _ kind: AnomalyKind, _ severity: AnomalySeverity, _ state: AnomalyState, count: Int, first: Double, last: Double,
+                     summary: String, pr: String? = nil, issue: String? = nil) -> Anomaly {
+            Anomaly(id: id, workspaceId: "wA", sourceId: "s-sentry", fingerprint: "fp-\(id)", kind: kind, severity: severity, firstSeen: now - first * hour,
+                    lastSeen: now - last * hour, count: count, state: state, cooldownUntil: nil, requestId: nil, prUrl: pr, issueUrl: issue, cardId: nil,
+                    summary: summary, evidenceRedacted: [])
+        }
+        return ProdWatchState(
+            budget: ProdWatchBudget(day: "2026-12-05", researchSessions: 2, sourceCalls: 120, cards: 3),
+            sources: [
+                source("s-sentry", .sentry, .connected, "package.json: @sentry/nextjs", via: "composio"),
+                source("s-vercel", .vercel, .declined, "vercel.json"),
+                source("s-posthog", .posthog, .error, "package.json: posthog-js", via: "secret", error: "401 from PostHog: the personal API key was rejected"),
+                source("s-supabase", .supabase, .detected, "supabase/config.toml"),
+            ],
+            anomalies: [
+                anomaly("a1", .errorSpike, .high, .open, count: 214, first: 1.5, last: 0.1, summary: "TypeError: Cannot read properties of undefined (reading 'plan') in /api/checkout"),
+                anomaly("a3", .latencyRegression, .medium, .fixReady, count: 40, first: 20, last: 2, summary: "p95 of GET /api/projects 1.9 s, was 480 ms", pr: "https://github.com/acme/capacitr-app/pull/812"),
+                anomaly("a4", .failedDeploy, .high, .issueOpened, count: 1, first: 30, last: 30, summary: "Vercel deploy failed: build exceeded memory limit", issue: "https://github.com/acme/capacitr-app/issues/430"),
+            ],
+            lastTickAt: now - 30_000)
+    }
+}
+#endif
