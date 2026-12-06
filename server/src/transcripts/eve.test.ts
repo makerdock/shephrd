@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { EveFold, EveTracker, chatTool, userText, type EveEvent } from './eve.ts';
+import { EveFold, EveTracker, chatTool, eventTs, userText, type EveEvent } from './eve.ts';
 
 /**
  * The eve chat fold (transcripts/eve.ts): eve's session events in, the same ChatMessages the Claude tracker builds out.
@@ -79,5 +79,40 @@ describe('eve chat fold', () => {
     const changed = await t.refresh();
     assert.deepEqual(changed.map((m) => m.text), ['more']);
     assert.deepEqual(reads, [0, 2]);
+  });
+});
+
+describe('eve chat timestamps and usage', () => {
+  it('never leaves a message at ts 0: epoch, empty, garbage or missing event times fall back to receipt time', () => {
+    const f = new EveFold();
+    const before = Date.now();
+    const bad = (line: number, type: string, data: Record<string, unknown>, at?: string): EveEvent => ({ type, data, meta: { position: { line, index: 0 }, ...(at === undefined ? {} : { at }) } });
+    f.apply(bad(0, 'content.delta', { partId: 'p1', kind: 'text', delta: 'one' }, new Date(0).toISOString()));
+    f.apply(bad(1, 'content.completed', { partId: 'p2', kind: 'text', value: 'two' }, ''));
+    f.apply(bad(2, 'content.completed', { partId: 'p3', kind: 'text', value: 'three' }, 'not a date'));
+    f.apply({ type: 'content.completed', data: { partId: 'p4', kind: 'text', value: 'four' } });
+    f.apply(bad(4, 'call.requested', { callId: 'c', capability: { kind: 'tool', name: 'read_file' }, input: {} }, '1970-01-01T00:00:00.000Z'));
+    f.apply(bad(5, 'session.ended', {}, new Date(0).toISOString()));
+    assert.equal(f.messages.length, 6);
+    for (const m of f.messages) assert.ok(m.ts >= before, `${m.id} ts ${m.ts}`);
+  });
+
+  it('keeps eve\'s own time when it is a real one', () => {
+    assert.equal(eventTs(ev(3, 'x', {})), 1_700_000_003_000);
+    const f = new EveFold();
+    f.apply(ev(0, 'content.completed', { partId: 'p', kind: 'text', value: 'hi' }));
+    assert.equal(f.messages[0]!.ts, 1_700_000_000_000);
+  });
+
+  it('sums usage.recorded per turn and reports it once the turn settles', () => {
+    const f = new EveFold();
+    const seen: Array<[string, number, number]> = [];
+    f.onTurnUsage = (id, u) => seen.push([id, u.inputTokens, u.outputTokens]);
+    const usage = (line: number, inputTokens: number, outputTokens: number): EveEvent => ({ ...ev(line, 'usage.recorded', { kind: 'model', owner: { runId: 'r' }, usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 } }), scope: { turnId: 't1' } });
+    f.apply(usage(0, 1000, 20));
+    f.apply(usage(1, 1500, 35));
+    assert.deepEqual(f.usage.get('t1'), { inputTokens: 2500, outputTokens: 55, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, calls: 2 });
+    f.apply(ev(2, 'turn.settled', { turnId: 't1', outcome: 'completed' }));
+    assert.deepEqual(seen, [['t1', 2500, 55]]);
   });
 });

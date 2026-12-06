@@ -1,5 +1,7 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { wrapLanguageModel } from 'ai';
 import { defineAgent } from 'eve';
+import { modelGuard } from './lib/model-guard.ts';
 import { env } from './lib/shephrd.ts';
 
 /**
@@ -22,6 +24,7 @@ const provider = createOpenAICompatible({
 const contextTokens = Number(env('SHEPHRD_EVE_CONTEXT_TOKENS') ?? '');
 
 export default defineAgent({
-  model: provider(env('SHEPHRD_EVE_MODEL') ?? 'subq-savant-1.4'),
+  // modelGuard: one retry of an early-ended stream or transient failure, and a usage line per call (lib/model-guard.ts).
+  model: wrapLanguageModel({ model: provider(env('SHEPHRD_EVE_MODEL') ?? 'subq-savant-1.4'), middleware: modelGuard() }),
   modelContextWindowTokens: Number.isInteger(contextTokens) && contextTokens >= 16_000 ? contextTokens : 400_000,
 });

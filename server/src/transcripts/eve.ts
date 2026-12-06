@@ -28,6 +28,7 @@ type Json = unknown;
 export interface EveEvent {
   readonly type: string;
   readonly data?: unknown;
+  readonly scope?: { readonly turnId?: string };
   readonly meta?: { readonly position?: { readonly line: number; readonly index: number }; readonly at?: string; readonly next?: number };
 }
 
@@ -63,11 +64,38 @@ function outputText(output: Json): string {
 
 const str = (v: Json) => (typeof v === 'string' ? v : '');
 
+/** Anything earlier than this is not a real event time (eve stamps progress records before its first commit with the epoch). */
+const MIN_REAL_TS = Date.UTC(2020, 0, 1);
+
+/** When an event happened: eve's own time when it is a real one, else the moment we read it. Never 0. Pure. */
+export function eventTs(ev: EveEvent, now = Date.now()): number {
+  const t = ev.meta?.at ? Date.parse(ev.meta.at) : NaN;
+  return Number.isFinite(t) && t >= MIN_REAL_TS ? t : now;
+}
+
+/** Tokens one turn spent, summed over its model calls (eve's `usage.recorded`). */
+export interface TurnUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number;
+  calls: number;
+}
+
+const num = (v: Json) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
 /** The fold: eve events in, chat messages out. Pure state, no I/O, for tests. */
 export class EveFold {
   messages: ChatMessage[] = [];
   readonly sessionTargets = new Map<string, string>();
   readonly apiErrors = new Set<string>();
+  /** Token usage per turn id (`''` when eve gave the usage no turn), from `usage.recorded`. */
+  readonly usage = new Map<string, TurnUsage>();
+  /** Time of the latest event applied. */
+  lastEventTs = 0;
+  /** Called once per settled turn with its usage, if any (the tracker logs it). */
+  onTurnUsage?: (turnId: string, usage: TurnUsage) => void;
   /** A text part's kind, from its announcing delta; reasoning parts are skipped. */
   private readonly partKinds = new Map<string, string>();
   private readonly calls = new Map<string, { msg: ChatMessage; call: ToolCall }>();
@@ -75,7 +103,8 @@ export class EveFold {
   /** Apply one event; the messages it added or changed. */
   apply(ev: EveEvent): ChatMessage[] {
     const d = (ev.data && typeof ev.data === 'object' ? ev.data : {}) as Record<string, Json>;
-    const ts = ev.meta?.at ? Date.parse(ev.meta.at) : Date.now();
+    const ts = eventTs(ev);
+    this.lastEventTs = ts;
     switch (ev.type) {
       case 'delivery.consumed': {
         const text = userText(d.parts);
@@ -144,7 +173,22 @@ export class EveFold {
         hit.msg.tools = [...(hit.msg.tools ?? [])];
         return [hit.msg];
       }
+      case 'usage.recorded': {
+        const u = (d.usage ?? {}) as Record<string, Json>;
+        const turnId = ev.scope?.turnId ?? '';
+        const t = this.usage.get(turnId) ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, calls: 0 };
+        t.inputTokens += num(u.inputTokens);
+        t.outputTokens += num(u.outputTokens);
+        t.cacheReadTokens += num(u.cacheReadTokens);
+        t.cacheWriteTokens += num(u.cacheWriteTokens);
+        t.costUsd += num(u.costUsd);
+        t.calls += 1;
+        this.usage.set(turnId, t);
+        return [];
+      }
       case 'turn.settled': {
+        const spent = this.usage.get(str(d.turnId)) ?? this.usage.get(ev.scope?.turnId ?? '');
+        if (spent) this.onTurnUsage?.(str(d.turnId), spent);
         if (d.outcome !== 'failed') return [];
         const err = (d.error ?? {}) as { message?: unknown; code?: unknown };
         const id = `eve:turn:${str(d.turnId)}`;
@@ -160,6 +204,7 @@ export class EveFold {
   }
 
   private push(m: ChatMessage): ChatMessage {
+    if (!(m.ts >= MIN_REAL_TS)) m.ts = Date.now();
     this.messages.push(m);
     if (this.messages.length > config.maxMessagesPerSession) this.messages = this.messages.slice(-config.maxMessagesPerSession);
     return m;
@@ -184,6 +229,11 @@ export class EveTracker {
     this.sessionId = sessionId;
     this.workspaceId = workspaceId;
     this.read = read;
+    // One log line per settled turn, only for a turn that just happened (not a replay of old history).
+    this.fold.onTurnUsage = (turnId, u) => {
+      if (Date.now() - this.fold.lastEventTs > 5 * 60_000) return;
+      console.log(`[eve] usage session=${sessionId} turn=${turnId} input=${u.inputTokens} output=${u.outputTokens} cacheRead=${u.cacheReadTokens} calls=${u.calls}${u.costUsd ? ` cost=$${u.costUsd.toFixed(4)}` : ''}`);
+    };
   }
 
   get messages(): ChatMessage[] {
@@ -194,6 +244,10 @@ export class EveTracker {
   }
   get apiErrors() {
     return this.fold.apiErrors;
+  }
+  /** Token usage per turn id, for a cost surface. */
+  get usage() {
+    return this.fold.usage;
   }
 
   refresh(): Promise<ChatMessage[]> {
