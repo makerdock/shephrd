@@ -6,7 +6,7 @@
 #      /events; prints a JSON summary; exit 1 on any decode failure or missing agent),
 #   4. launches the app live, waits, screenshots its window to build/verify/<timestamp>.png, and quits it,
 #   5. prints the server audit summary.
-# Extra args go to the launched app, e.g. `scripts/verify-live.sh --workspace capacitr-app --tab 1`.
+# Extra args go to the launched app, e.g. `scripts/verify-live.sh --workspace lumen-app --tab 1`.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 

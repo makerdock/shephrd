@@ -9,6 +9,7 @@ import { ScopeError, canRead, describeScope, findInScope, resolveCaller, type Ca
 import { startProject, startProjectAs } from '../hierarchy/projects.ts';
 import { assertCanSpawnWorker, placeWorker, readWorkerArgs, spawnWorker } from '../hierarchy/workers.ts';
 import { CloudError } from '../cloud/lifecycle.ts';
+import { closeWorker, messageWorker, realControlDeps } from '../hierarchy/worker-control.ts';
 import { resolveRunner, spawnSession } from '../workspace-agent/sessions.ts';
 import { admitLocal } from '../system/launchers.ts';
 import { readInstaboxPrefs } from '../cloud/prefs.ts';
@@ -163,6 +164,24 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       res.json(await prodwatchQuery.run(req.body ?? {}, { workspaceId: c.workspace.id, requestText: request?.text ?? null }));
     } catch (err) {
       if (err instanceof QueryError) return void res.status(err.status).json({ error: err.message });
+      fail(res, err);
+    }
+  });
+
+  /** `close_worker`: a Project agent closes a Worker it spawned and releases its box (409 while it has unpushed work, unless `discard`). */
+  r.post('/workers/close', async (req, res) => {
+    try {
+      res.json(await closeWorker(caller(fleet, req), req.body ?? {}, realControlDeps(fleet)));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** `message_worker`: a Project agent writes to a Worker it spawned, local or in a box. */
+  r.post('/workers/message', async (req, res) => {
+    try {
+      res.json(await messageWorker(caller(fleet, req), req.body ?? {}, realControlDeps(fleet)));
+    } catch (err) {
       fail(res, err);
     }
   });

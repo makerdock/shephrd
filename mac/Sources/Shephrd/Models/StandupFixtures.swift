@@ -3,11 +3,11 @@ import Foundation
 /// Demo project standups (Foundation only): the Mac's `--demo` and `--render-overview` / `--render-workspace-standup`
 /// renders, and the iPhone's `-standupFixture` screen (compiled in through mobile/project.yml). Nothing private.
 enum StandupFixtures {
-    /// One standup per project: wA capacitr-app, wB capacitr-contracts, wC levanto-sage (the demo Workspaces), then wD,
+    /// One standup per project: wA lumen-app, wB lumen-contracts, wC levanto-sage (the demo Workspaces), then wD,
     /// wE docs-site and wF billing-service, long and short, so the masonry grid has cards of mixed heights to pack.
     static func standups(now: Double = Date().timeIntervalSince1970 * 1000) -> [Standup] {
         func ago(_ minutes: Double) -> Double { now - minutes * 60_000 }
-        let gh = "https://github.com/Capacitr-Inc/capacitr-app/pull/"
+        let gh = "https://github.com/Lumen-Inc/lumen-app/pull/"
         return [
             Standup(id: "wA", workspaceId: "wA", needsYou: true, agents: 4,
                     done: ["Merged the share-link preview API and its cache (#2471)", "Wallet connect retry shipped and closed",

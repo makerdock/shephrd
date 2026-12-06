@@ -316,6 +316,15 @@ struct APIClient: Sendable {
         try await send(PlaybookEditResult.self, "POST", "playbook/undo", body: PlaybookUndo(changeId: changeId, workspaceId: workspaceId))
     }
 
+    // MARK: Public artifact host (docs/API.md "Public artifact host")
+
+    func publicHostStatus() async throws -> PublicHostStatus { try await send(PublicHostStatus.self, "GET", "public-host") }
+
+    /// `PUT /public-host`: turns the host on or off (persisted), or makes a new viewer password.
+    func updatePublicHost(_ update: PublicHostUpdate) async throws -> PublicHostStatus {
+        try await send(PublicHostStatus.self, "PUT", "public-host", body: update, timeout: APIClient.slowTimeout)
+    }
+
     // MARK: Phone access (LAN listener, docs/API.md "Phone access (LAN)")
 
     func lanStatus() async throws -> LanStatus { try await send(LanStatus.self, "GET", "lan") }
@@ -422,22 +431,21 @@ struct APIClient: Sendable {
         try await send(SetupStatus.self, "POST", "setup/\(tool)/code", body: SetupCodeRequest(code: code), timeout: APIClient.slowTimeout)
     }
 
-    // MARK: Updates (docs/API.md "Updates"). `app`: the commit this app was built from, to compare it too.
+    // MARK: Updates (docs/API.md "Updates"): this server's own checkout against main.
 
-    private func appQuery(_ app: String?) -> [URLQueryItem] { app.map { [URLQueryItem(name: "app", value: $0)] } ?? [] }
-
-    func updateStatus(app: String?) async throws -> UpdateStatus { try await send(UpdateStatus.self, "GET", "update", query: appQuery(app)) }
+    func updateStatus() async throws -> UpdateStatus { try await send(UpdateStatus.self, "GET", "update") }
 
     /// `POST /update/check`: fetches main first.
-    func checkUpdates(app: String?) async throws -> UpdateStatus {
-        try await send(UpdateStatus.self, "POST", "update/check", query: appQuery(app), timeout: 90)
-    }
+    func checkUpdates() async throws -> UpdateStatus { try await send(UpdateStatus.self, "POST", "update/check", timeout: 90) }
 
     /// `POST /update/server`: answers once it is under way; the server then restarts.
     func updateServer() async throws -> UpdateStatus { try await send(UpdateStatus.self, "POST", "update/server", timeout: 90) }
 
-    /// `POST /update/app`: starts building main's app (the server on this Mac only).
-    func updateApp(app: String) async throws -> UpdateStatus { try await send(UpdateStatus.self, "POST", "update/app", query: appQuery(app), timeout: 90) }
+    // MARK: App releases (docs/API.md "App releases"): for a private repo, through this server's GitHub login.
+
+    func latestRelease() async throws -> LatestRelease { try await send(LatestRelease.self, "GET", "releases/latest", timeout: 30) }
+
+    func releaseDownload(id: Int) async throws -> ReleaseDownload { try await send(ReleaseDownload.self, "GET", "releases/assets/\(id)/url", timeout: 30) }
 
     // MARK: Instabox (Sessions in cloud boxes, docs/API.md "Instabox"). Tokens go to the server once and never come back.
 

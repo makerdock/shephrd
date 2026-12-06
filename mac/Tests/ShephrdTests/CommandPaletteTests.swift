@@ -142,7 +142,7 @@ final class CommandPaletteTests: XCTestCase {
         let cached = Flag(), live = Flag()
         withObservationTracking {
             _ = cache.rows(for: "", in: store)
-            _ = cache.rows(for: "cap", in: store)
+            _ = cache.rows(for: "lum", in: store)
         } onChange: { cached.set() }
         // The control: ranking straight from the store (what the palette's body did before) is invalidated.
         withObservationTracking { _ = store.paletteWorkspaces(query: "") } onChange: { live.set() }
@@ -156,9 +156,9 @@ final class CommandPaletteTests: XCTestCase {
     func testRowsAreMemoizedPerQuery() {
         let store = demoStore()
         let cache = PaletteRowsCache()
-        let a = cache.rows(for: "cap", in: store).ids
+        let a = cache.rows(for: "lum", in: store).ids
         store.state?.workspaces.removeAll()
-        XCTAssertEqual(cache.rows(for: "cap", in: store).ids, a, "the same query returns the cached rows")
+        XCTAssertEqual(cache.rows(for: "lum", in: store).ids, a, "the same query returns the cached rows")
         XCTAssertFalse(cache.rows(for: "", in: store).isEmpty, "a new query ranks the opening's snapshot, not the live store")
     }
 
@@ -169,7 +169,7 @@ final class CommandPaletteTests: XCTestCase {
         store.state?.workspaces = (0..<100).map { i in
             var ws = base
             ws.id = "w\(i)"
-            ws.name = "workspace-\(i)-\(["capacitr", "levanto", "simfleet", "shephrd"][i % 4])"
+            ws.name = "workspace-\(i)-\(["lumen", "levanto", "simfleet", "shephrd"][i % 4])"
             ws.root = "/tmp/ws\(i)"
             var o = template
             o.id = "w\(i):t1"

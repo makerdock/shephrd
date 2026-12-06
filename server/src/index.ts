@@ -12,6 +12,9 @@ import { localOnly } from './http/guard.ts';
 import { apiRouter } from './http/routes.ts';
 import { LanListener } from './lan/listener.ts';
 import { lanRouter } from './lan/routes.ts';
+import { deliverToWorkspaceAgent } from './public-host/delivery.ts';
+import { PublicHost } from './public-host/listener.ts';
+import { publicHostRouter } from './public-host/routes.ts';
 import { instaboxKeys, keysRouter } from './secrets/keys-routes.ts';
 import { Apns } from './notify/apns.ts';
 import { wireNotifications } from './notify/wire.ts';
@@ -103,6 +106,16 @@ const lan = new LanListener({
 // Needs-you notifications: a `notify` event for the Mac and an APNs push for paired phones, once per new card.
 wireNotifications(fleet, lan.devices, apns);
 app.use('/api/lan', lanRouter(lan));
+// The public artifact host (public-host/): its own listener and Express app, off unless turned on. Its management
+// routes (they show the viewer password) are on this localhost listener only, never on the API router the LAN reaches.
+const publicHost = new PublicHost({
+  dir: path.join(config.dataDir, 'public-host'),
+  deps: {
+    workspaceName: (id) => fleet.state.workspaces.find((w) => w.id === id)?.name ?? id,
+    deliver: deliverToWorkspaceAgent,
+  },
+});
+app.use('/api/public-host', publicHostRouter(publicHost));
 // Settings → Keys & secrets (secrets/keys-routes.ts): on the API router, so the LAN app's allowlist and denylist apply.
 api.use(keysRouter({ devices: () => lan.status().devices, instabox: instaboxKeys }));
 app.use('/api', api);
@@ -129,6 +142,7 @@ if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
 app.listen(config.port, config.host, () => {
   console.log(`[shephrd] listening on http://localhost:${config.port}  (herdr socket: ${config.herdrSocket})`);
   void lan.init();
+  void publicHost.init().catch((err) => console.error('[shephrd] public host:', (err as Error).message));
   registerServer({ id: serverIdentity().id, pid: process.pid, port: config.port, dataDir: config.dataDir, startedAt: Date.now() });
   // The first launch of a new Claude CLI binary is slow; pay it now, not on the first unnamed idea (ideas/naming.ts).
   void warmCheapModel().then((ms) => ms !== null && console.log(`[shephrd] cheap model warmed in ${ms} ms`));

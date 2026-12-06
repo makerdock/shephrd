@@ -66,7 +66,7 @@ final class CallKitBridge: NSObject {
         return renderer.uiImage?.pngData()
     }
 
-    /// What the system call UI and Recents show: "Shephrd · capacitr-app".
+    /// What the system call UI and Recents show: "Shephrd · lumen-app".
     static func handleName(_ workspaceName: String) -> String { "Shephrd · \(workspaceName)" }
 
     // MARK: Requests (the app's buttons)

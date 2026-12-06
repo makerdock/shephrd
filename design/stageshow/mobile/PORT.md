@@ -5,18 +5,18 @@ the LAN client (`LanClient`, `MobileStore`, `Connection`) are unchanged.
 
 ## Before and after
 
-"Before" is the current app (`docs/mobile/`). "After" is the design target. No simulator screenshots were taken of the
+"Before" was the app as it shipped (the real-device screenshots are no longer checked in). "After" is the design target. No simulator screenshots were taken of the
 ported app: the Mac was under heavy load, so the only check was one `xcodebuild build` (generic iOS Simulator), and it
 passed.
 
-| Screen | Before | Design target (ported) |
-|---|---|---|
-| Pairing | ![](../../../docs/mobile/1-pairing.png) | ![](stills/pairing.png) |
-| Chat | ![](../../../docs/mobile/5-project-bar-chat.png) | ![](stills/chat.png) |
-| Chat, rich UI | ![](../../../docs/mobile/4-chat.png) | ![](stills/chat-rich.png) |
-| Todo | ![](../../../docs/mobile/8-todo.png) | ![](stills/todo.png) |
-| Bar, scrolled to "+" | ![](../../../docs/mobile/16-bar-end.png) | ![](stills/bar.png) |
-| "+" sheet | ![](../../../docs/mobile/10-add-sheet.png) | ![](stills/add-sheet.png) |
+| Screen | Design target (ported) |
+|---|---|
+| Pairing | ![](stills/pairing.png) |
+| Chat | ![](stills/chat.png) |
+| Chat, rich UI | ![](stills/chat-rich.png) |
+| Todo | ![](stills/todo.png) |
+| Bar, scrolled to "+" | ![](stills/bar.png) |
+| "+" sheet | ![](stills/add-sheet.png) |
 
 To take the "after" set later without touching the live server, run `fixture-server/` (127.0.0.1:4877) and pair a
 simulator you have claimed with `shephrd-mobile://pair?url=http://127.0.0.1:4877&code=DEMO`.

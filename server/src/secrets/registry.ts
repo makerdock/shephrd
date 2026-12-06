@@ -145,6 +145,8 @@ interface EnvSpec extends Common {
   /** Where a new value goes when none is set yet. */
   home: 'env-file' | 'host-env-file' | 'app-file';
   json?: { file: AppFileName; field: string };
+  /** A password Shephrd hands out on purpose (the artifact host's): its value is not registered for redaction, so the Mac can show it. */
+  shared?: boolean;
 }
 
 /** A CLI's own sign-in file. */
@@ -343,6 +345,18 @@ export const CATALOG: readonly Spec[] = [
     usedBy: ['Instabox'],
     breaks: 'Box activity leases fall back to the API key or access token in the Instabox CLI sign-in; without any of them, idle boxes may pause under a working Session.',
     note: 'Revoke it at the source on Instabox\'s API keys page (dashboard.instabox.sh/api-keys).',
+  },
+  {
+    kind: 'env',
+    id: 'public-host-password',
+    title: 'Artifact host password',
+    names: ['SHEPHRD_PUBLIC_HOST_PASSWORD'],
+    writeName: 'SHEPHRD_PUBLIC_HOST_PASSWORD',
+    home: 'env-file',
+    shared: true,
+    usedBy: ['Public artifact host'],
+    breaks: 'Nobody can open the public artifact pages until a new password is set (the host makes one when it starts and none is set).',
+    note: 'The one password every viewer types once; changing it signs every viewer out. Settings → Artifact host shows it.',
   },
   {
     kind: 'login',
@@ -713,8 +727,8 @@ function writeEnvFile(file: string, name: string, value: string) {
 export async function setKey(id: string, raw: unknown, opts: { instabox?: InstaboxKeys | null; env?: Env } = {}): Promise<void> {
   const env = opts.env ?? process.env;
   const value = checkValue(raw);
-  addLiteralSecret(value);
   const spec = specOf(id);
+  if (!(spec?.kind === 'env' && spec.shared)) addLiteralSecret(value);
   if (!spec) {
     const row = fileRow(id, env);
     if (!row) throw new SecretError(404, 'No such key.');

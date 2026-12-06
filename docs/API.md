@@ -133,8 +133,8 @@ agent `cat`s the file) it is redacted like a typed token.
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/mcp/secret` `{name, why, target?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, pollMs}`. Errors as above. |
-| POST | `/mcp/secret/:id/poll` | Waits up to 20 s: `{pending: true}`, or `{result}` (the tool result above). A request not polled for 60 s is dropped with its card. |
+| POST | `/mcp/secret` `{name, why, target?}` (`X-Shephrd-Pane`) | The plugin opens a request: `{id, name, path, replaces, expiresAt, pollMs}`. Errors as above. |
+| POST | `/mcp/secret/:id/poll` | Waits up to 20 s: `{pending: true}`, or `{result}` (the tool result above). A request not polled for 60 s is dropped with its card, except one restored after a server restart: open requests persist (metadata only) in `<dataDir>/secret-requests.json`, keep their card until `expiresAt`, and the MCP tool re-polls with backoff while the server is down. |
 | POST | `/mcp/secret/:id/close` | The tool call was interrupted: the card goes. |
 | POST | `/secrets/:id/answer` `SecretAnswer` | The app's answer: `{value}` or `{cancel: true}`. Returns `SecretAnswerResult {ok, saved?, cancelled?, name, path?}` (never the value) once the file is written. 409 when it is no longer open (answered, timed out, the agent stopped), 400 a bad value, 403 when the file stopped being safe. On the LAN too (below). |
 
@@ -460,6 +460,11 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | POST | `/mcp/message` `{orchestrator, text}` | Message to a Project agent (Workspace agent only). |
 | POST | `/mcp/projects` `{prompt, label?, kind?}` | `start_project` (Workspace agent only; 403 otherwise, a Project agent is pointed at `spawn_worker`). A new Project tab (`kind` omitted: the configured `orchestrator` primary harness), queued while the Mac is overloaded (`{queued: true, …}`). When the caller's own Orchestrator is a cloud Session, the new Project is a cloud Session too (`spawn_session` with `runner: 'cloud'`, Claude Code only — an explicit non-`claude` `kind` is refused, cloud caps → 429), and the reply is that `Spawned`. |
 | POST | `/mcp/workers` `{title, brief, branch?, base?, runner?}` | `spawn_worker` (Project agent only; 403 for a Worker or the Workspace agent). Starts a Worker under the caller: stamped `fleet_parent=<caller pane>`, `fleet_role=task`, so `/mcp/hierarchy` lists it in the Project's `workers`. **By default a Worker runs on Instabox whatever its Project runs on** (`cloud/worker-runner.ts` `chooseWorkerRunner`): a **sibling** box under the cloud caps, labelled `shephrd_role=worker`, `shephrd_parent_pane=<caller pane>`, with its own ☁︎ mirror tab tracked by the bridge; `base` defaults to the Project's branch when it is on origin, else the default branch (a local Project's unpushed branch can't be cut from in a box: the result's `warning` says so). It falls back to a herdr worktree workspace (`worktree.create`, trusted, the configured `worker` primary harness, admitted by the load guard like a Session, `base` defaults to the Project's branch) with the reason in `note`, also stamped on the pane as `shephrd_runner_note`, when: Settings → Instabox is off, the Workspace has no GitHub origin, the `worker` harness isn't Claude Code, the caps refuse (429) or the box fails to start, or the task is **Swift/Xcode work** (`mac/`, `mobile/`, `.swift`, `xcodebuild`, simulator in the title or brief) and boxes have no NoMac (below). `runner: 'local'` forces this machine (`note: 'forced local'`); `runner: 'cloud'` forces a box and returns the error instead of falling back. Apple work gets `docs/nomac.md` added to its brief. `brief` ≤ 20,000 chars; `branch` / `base` are checked branch names, never `main`. → `SpawnWorkerResult {workerId, paneId, tabId, parentPaneId, branch, base, runner, box?, warning?, note?}`. |
+| POST | `/mcp/workers/close` `{worker, discard?}` | `close_worker` (Project agent only; 403 otherwise). Closes a Worker the caller spawned (`worker` = its pane id, one of its own `spawned`; 404 otherwise). A box Worker's box is released (`cloud/worker-boxes.ts`): checked over exec for uncommitted files and unpushed commits (regenerated `docs/reports/cloud-parity.*` ignored), then deleted, then the pane closes. A local Worker's worktree gets the same check (`unsaved`), and its worktree workspace is removed. **409** with the unpushed work named (and the branch) unless `discard: true`; the box and pane are left as they were. → `{ok, closed, runner, box?, boxDeleted?}`. |
+| POST | `/mcp/workers/message` `{worker, text}` | `message_worker` (Project agent only). Types `text` into a Worker the caller spawned, local or in a box (a box's pane goes through its mirror pane into the box, like `/agents/:paneId/prompt`), tagged `[shephrd] Message from your Project agent: …`. → `{ok, delivered}`. |
+
+**Worker boxes are released by themselves** (`cloud/worker-boxes.ts`). A box Worker's pane closing (herdr `worker-gone`) deletes its `shephrd-wk-*` box once its work is pushed. With uncommitted or unpushed work (or a box that can't be read) the box is **kept**, a "Worker box kept: unpushed work on <branch>" card is raised with the load guard's cards (`system:worker-box:<box>`), and it is deleted by itself when a later sweep finds the work pushed. The sweep runs every 30 min with the reaper: any `shephrd-wk-*` / `shephrd_role=worker` box with no mirror pane in herdr, older than `DEFAULT_GRACE_MS` (30 min), gets the same check, and every deletion is logged (`[cloud] deleted worker box …`). Nothing is swept while herdr can't be read. The box↔pane registry is `<dataDir>/cloud/worker-boxes.json`.
+
 | POST | `/mcp/plan` `ProjectPlan` (minus ids) | The caller reports its Project's plan. |
 | POST | `/mcp/alignment/question` `{alignmentId, text, options[], expected?}` | The caller asks its next alignment question. |
 | POST | `/mcp/alignment/finish` `{alignmentId, outcome}` | The caller closes the interview. |
@@ -1362,7 +1367,7 @@ Every machine this server knows about, in one list (`server/src/machines/`, type
     `orphan` is true when no live Session tab or cloud Worker pane uses it (the reaper deletes it once it pauses).
   - `nomac`: `{running, creditUsd?, capUsd?, spentTodayUsd?, elsewhere?}` from `nomac status --json` and the credit line
     of `nomac whoami` (nothing else it prints is read). `capUsd` is NoMac's daily cap (`SHEPHRD_NOMAC_DAILY_USD`, or
-    `PUT /machines/nomac/cap`; default $3) and `spentTodayUsd` the credit used since the UTC day's first reading
+    `PUT /machines/nomac/cap`; default $2) and `spentTodayUsd` the credit used since the UTC day's first reading
     (estimated). `elsewhere`: the running Mac was started from another folder, so no `stop` is offered. Absent when the `nomac` CLI isn't installed; `needs-repair` when it isn't signed in.
 - A box's `cost` is `{spentUsd, perHourUsd?, estimated: true}`: a running box's hours since 00:00 UTC (or its creation)
   × `SHEPHRD_CLOUD_BOX_HOURLY_USD` (default $0.05, not a published rate); a paused or stopped box is 0; a box whose
@@ -1444,7 +1449,7 @@ CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: s
   `read_playbook`, `list_artifacts`, `list_reminders`, `answer_question`, `ask_decision`, `update_playbook`,
   `message_project`, `add_routine`, `add_reminder`, `cancel_reminder`, `snooze_reminder`, `book_meeting`,
   `ask_alignment_question`, `finish_alignment`, `start_idea_from_description`, `graduate_idea`, `report_to_workspace`,
-  `report_plan`, and as detached handlers that may take minutes `start_project` and `spawn_worker`), and writes `CloudReply {id, v, ok, status, result | error}` into the box at
+  `report_plan`, `close_worker`, `message_worker`, and as detached handlers that may take minutes `start_project` and `spawn_worker`), and writes `CloudReply {id, v, ok, status, result | error}` into the box at
   `~/.shephrd/inbox/<id>.json` (tmp then rename, over exec stdin). Path and query params are built from validated args;
   a line with any other key (a route, method, header), an unknown tool, bad args or another `v` gets an `ok: false`
   reply (400/404) and runs nothing (a tool in `NOT_YET` would answer 501; none is left). `request_secret` runs a
@@ -1521,22 +1526,38 @@ in. The Mac app shows nothing else until it does (`mac/…/Views/Setup/`). Wire 
 
 ## Updates
 
-How far the running server, and the Mac app, are behind `origin/main`, and applying it. Wire types:
-`packages/shared/src/update.ts`. Code: `server/src/update/`. Localhost and full-scope devices; not on the phone's allowlist.
-Nothing in a request chooses what is installed: it is always this checkout's `origin/main`. `?app=<commit>` on any of them
-(the app's `ShephrdCommit`, stamped by `mac/scripts/bundle.sh`) compares the app too.
+How far the running server is behind `origin/main`, and applying it. Wire types: `packages/shared/src/update.ts`. Code:
+`server/src/update/`. Localhost and full-scope devices; not on the phone's allowlist. Nothing in a request chooses what is
+installed: it is always this checkout's `origin/main`. The Mac app is not updated here: see "App releases".
 
 | Method | Path | What |
 |---|---|---|
 | GET | `/update` | `UpdateStatus` from what is known; fetches main in the background when the last fetch is over 30 min old |
 | POST | `/update/check` | Fetches main, then the same |
 | POST | `/update/server` | Fast-forwards the server's checkout, runs `npm ci` when the lockfile changed, and exits for launchd / systemd to restart it. Answers once it is under way. 409 with the reason when it can't |
-| POST | `/update/app` | Loopback only, on a Mac: builds main's app in `<dataDir>/update/app` (a worktree of its own). `build` is set when it is done; the app checks it, swaps itself and relaunches |
 
-- **Available** only when main has changes for that part and everything in the running commit is already in main (as an
+- **Available** only when main has changes for the server and everything in the running commit is already in main (as an
   ancestor or squashed). A branch build is `custom` and is never replaced.
 - **The server is only updated** when launchd or systemd started it, its checkout is detached or on `main`, and nothing in it
   is uncommitted. A failed `npm ci` puts the old commit back. A checkout pulled by hand just gets the restart.
+
+## App releases
+
+The Mac app updates itself from GitHub Releases of `makerdock/shephrd` (`.github/workflows/mac-release.yml`, cut with
+`scripts/release.sh vX.Y.Z`; `VERSION` is the one source of the version). Wire types: `packages/shared/src/release.ts`
+(Swift mirror `mac/…/Models/Release.swift`). Code: `server/src/update/releases.ts`.
+
+The app asks GitHub's API unauthenticated first (a public repo). A private repo answers 404, so it asks the paired server,
+which reads through its own `gh` login. Localhost and full-scope devices; not on the phone's allowlist. Neither route ever
+returns the token: the token goes only to api.github.com, once per download address.
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/releases/latest` | `{release: ReleaseInfo \| null}`: tag, version, notes, page URL and assets (id, name, size, public URL) of the newest published `vX.Y.Z` release (no drafts or pre-releases); null with none yet. Cached 60 s. 502 when `gh` can't read it |
+| GET | `/releases/assets/:id/url` | `{url, expiresInSeconds}`: the signed `*.githubusercontent.com` address of one asset of that release, fetchable with no header. 400 for a non-numeric id, 404 for an asset not in the newest release, 502 when this server isn't signed in to GitHub |
+
+Assets of a release: `Shephrd-<version>.zip` (the app, `ditto`-zipped), `Shephrd-<version>.zip.sha256` (`shasum -a 256` output),
+`Shephrd-<version>.dSYM.zip`.
 
 ## API level
 
@@ -1552,7 +1573,7 @@ How the Mac app tells a server it can't work with from one that is only a few co
   `minApp` is above the app's level.
 - **Never a mismatch**: a server that is down, failing, or refusing the token (only a no-such-route 404 counts); a side
   that is a branch build (`custom`) or already runs main (updating couldn't help); an app that isn't a clean bundle.
-- The Mac shows an overlay over the window with one button: `POST /update/server` or `/update/app`. A server with no
+- The Mac shows an overlay over the window with one button: `POST /update/server`, or the app's own release install (see "App releases"). A server with no
   `/update` gets a fixed one-line command to copy instead (Terminal on the Mac; over `ssh root@<host>` for a deploy/vps box).
 
 ## Moving Workspaces (between machines)
@@ -2151,7 +2172,7 @@ may only **disable** and **remove**. A `phone` token gets the two read-only GETs
 under `/api/mcp`: an agent can never import or enable a skill. Every skill needs a review of its current hash before it is enabled
 (D7, no bypass for audited ones); `DENIED_SKILLS` always wins over `cloud`.
 
-Routes marked "ticket Tn" are not built yet. The T2 routes answer `400` for bad input (repo, path, ref, a symlink, over 200 files or 2 MB, no
+Routes marked "ticket Tn" are not built yet. The T2 routes answer `400` for bad input (repo, path, ref, a symlink, over the size limits (below), no
 `SKILL.md`, a name that is not lowercase letters, digits and dashes), `404` for an unknown id, `409` when `reviewedHash` is not the current
 hash (re-review), and `403` for a device that may not do it (or a write without `X-Shephrd`). A built-in skill (the `CLOUD_SKILLS` pins) is
 listed with `source.kind: 'builtin'` and cannot be disabled, updated or removed. `import` also accepts a skills.sh id as `repo` (`owner/repo/skillId`).
@@ -2169,7 +2190,7 @@ audit line. Every change appends `{at, by, id, action, hash}` to `<dataDir>/skil
 | GET | `/api/skills/catalog?q&limit` | | `CatalogResult`: skills.sh search behind an adapter; `stale` when served from cache · localhost (ticket T4, built) |
 | GET | `/api/skills/catalog/:owner/:repo/:skillId` | | `CatalogDetail`: stars, first seen, the three audits · localhost (ticket T4, built) |
 | POST | `/api/skills/import` | `SkillImportRequest` | `InstalledSkill` in `pending-review`: fetched into the content store, pinned to a commit SHA · localhost only. With `source: {workspaceId, name}` (T6) the Workspace's project skill is copied into the store as `source.kind: 'workspace'` (`ref` = the checkout's HEAD when the folder is tracked, `''` when not; a symlink anywhere in it → 400; same limits as a fetch) and still needs a review of its hash before it is enabled |
-| GET | `/api/skills/:id/review?toRef` | | `SkillReview`: files, flags and `skillMd` (SKILL.md text, cut at 32 KB, shown as plain text) of the stored version; with `toRef` (a branch, tag or SHA) it fetches that commit into the store and adds `diffFrom` · localhost |
+| GET | `/api/skills/:id/review?toRef` | | `SkillReview`: files (at most 200: flagged ones first, then the biggest), flags (at most 25 per kind, except the rare `allowed-tools`/`inline-command`/`symlink`, which are never cut), `summary` (`fileCount`, `totalBytes`, `filesShown`, true `flagCounts`) and `skillMd` (SKILL.md text, cut at 32 KB, shown as plain text) of the stored version; with `toRef` (a branch, tag or SHA) it fetches that commit into the store and adds `diffFrom` · localhost |
 | POST | `/api/skills/:id/enable` | `SkillEnableRequest` | `InstalledSkill`: 409 unless `reviewedHash` equals the current `hash` · localhost only |
 | POST | `/api/skills/:id/disable` | | `InstalledSkill` · localhost, or a `full`-scope device |
 | POST | `/api/skills/:id/update` | `SkillUpdateRequest` | `InstalledSkill`: moves to `toRef` only if `reviewedHash` matches · localhost only |
@@ -2198,6 +2219,57 @@ SSE `skills` `{type: 'skills', skills: SkillsOverview}` (`SkillsEvent`): the reg
 executable, script, shebang, allowed-tools, inline-command, large, symlink); `cloud` installs it into every cloud box. `ProjectSkill` is one skill
 in a Workspace's checkout with, per folder (`.claude/skills`, `.agents/skills`, `.devin/skills`, `.cognition/skills`, `.opencode/skills`), the harnesses that
 read it and its git state. `SkillReview.diffFrom` lists the changed files against the reviewed version.
+
+**Size limits.** A skill import (fetch, update, copy of a project skill) may hold at most 64 MB, 5,000 files and 8 MB in one file by default.
+Set `SHEPHRD_SKILL_MAX_BYTES`, `SHEPHRD_SKILL_MAX_FILES` and `SHEPHRD_SKILL_MAX_FILE_BYTES` (whole numbers, read on every import, each clamped to
+1 GB / 50,000 / 256 MB; a bad value is ignored) to change them. The 400 names the limit and its variable. Limits are checked on the tree listing
+before any content is written, and again after extraction. Nothing else is relaxed: symlinks, non-regular files and `..` are still refused, nothing is
+enabled without a review of the exact hash, and the hash covers every file whether or not the review lists it. The review of a big skill lists the
+first 200 files and, for an update, the first 200 changes (`diffFrom.changedTotal` has the count).
+
+**Default MCP servers.** `plugins/claude-code/.mcp.json` is what every Claude Code agent gets by default (and every cloud box, which reinstalls the plugin
+from the base branch): `shephrd`, `composio` and `shadcn` (`npx -y shadcn@latest mcp`, the shadcn registry: no key, no env). Each is an ordinary plugin
+server in Agent tools (`plugin:shephrd:shadcn`), so a Workspace's `mcp.deny` switches it off for its Sessions and Workspace agent. Codex, Devin and
+OpenCode installs register only `shephrd`; add shadcn there with their own `mcp add`.
+
+## Public artifact host
+
+A separate, opt-in web server that hosts every published artifact read-only behind one shared password, with the
+Agentation toolbar on each page so anyone with the password can comment. Types: `packages/shared/src/public-host.ts`
+(`PublicHostStatus`, `PublicHostUpdate`, `ArtifactComment`; Swift mirror `mac/…/Models/PublicHost.swift`). Code:
+`server/src/public-host/`. Off by default.
+
+**Management** (localhost listener only, behind `http/guard.ts`; shows the password, so none of it is on the LAN allowlist):
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/public-host` | `PublicHostStatus` `{enabled, running, port, urls[], password, error, commentsToday}`. `urls`: `SHEPHRD_PUBLIC_HOST_URL`, the `*.ts.net` name from `SHEPHRD_REMOTE_HOSTNAMES`, the bound Tailscale address, localhost. `password` is null until the host has been on once. |
+| PUT | `/public-host` `PublicHostUpdate` | `{enabled?: boolean, regeneratePassword?: boolean}` → the new status. `enabled` is persisted (`<dataDir>/public-host/settings.json`) and starts or stops the listener now; `regeneratePassword` makes a new password and signs every viewer out. 400 for a wrong type. |
+| GET | `/public-host/comments?artifact=<id>` | `ArtifactComment[]` for one artifact, newest first. 404 for an unknown artifact. |
+
+**The listener** is its own Express app on its own port: `SHEPHRD_PUBLIC_HOST_PORT` (default 4850; 3000, the API's 4848 and the LAN's 4849 are refused and fall back to it),
+`SHEPHRD_PUBLIC_HOST=1` to start it without the setting. It binds loopback plus this machine's Tailscale address when there is one, or exactly
+`SHEPHRD_PUBLIC_HOST_BIND` (comma-separated); never 0.0.0.0 unless you list it. Plain HTTP (the tailnet encrypts; a Funnel adds TLS). It mounts no main
+API route, shares nothing with `http/guard.ts` or the LAN allowlist, and answers 404 to everything below that it doesn't list.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/` | The index of every artifact in every Workspace (title, kind, Workspace, owner, version, updated), 401 with the password page without the viewer token. |
+| GET | `/a/:id` | One artifact: a shell page (viewer token, name, comment POST) around a sandboxed iframe (`sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals"`, no `allow-same-origin`). 401 password page without the token, 404 unknown id. |
+| GET | `/c/:cap/:id/<file>` | The artifact's own files, as published (HTML gets the meta CSP and the Agentation script appended). `:cap` is a URL capability for that one artifact (HMAC of the id and a 24 h expiry): the sandboxed frame sends no cookies. Same traversal rules as `/artifacts/:id/…`. Served under the app viewer's CSP (`connect-src 'none'`, opaque origin) with `frame-ancestors 'self'`. Bad or expired `:cap` → 404. |
+| POST | `/api/unlock` `{password}` or `{token}` | `{ok, token}` and the `shephrd_viewer` cookie (HttpOnly, SameSite=Lax, 1 year, `Secure` over HTTPS). A wrong password is 401 and counts: 5 per client per 10 minutes and 60 for all clients, then 429 with `Retry-After` and `{retryAfter}` (the right password is refused while blocked). A `token` (the page's localStorage copy) is checked without counting. |
+| POST | `/api/comment` | One annotation, with the viewer token (`X-Viewer-Token` header from localStorage, or the cookie) and a same-origin `Origin`. 401 / 403 / 404 (unknown artifact) / 400 (validation) / 413 (body over 16 KB) / 429 (10 per client per minute, 60 per hour, 600 for all per hour; 500 per artifact). Body `{artifactId, name, comment, element?, elementPath?, selectedText?, nearbyText?, page?}`, limits: name 60, comment 2000, element 200, elementPath 500, selectedText/nearbyText 500, page 300 characters; control characters dropped. Returns `{ok, id}` once stored. |
+| GET | `/_/<asset>` | `app.css`, `gate.js`, `index.js`, `shell.js`, `agentation.js` (the vendored bundle), `agentation.LICENSE`. Only these names. |
+
+**The password** is the secrets-registry key `public-host-password` (Settings → Keys; env `SHEPHRD_PUBLIC_HOST_PASSWORD`). The host makes one (16 characters) when it starts without one. It is the one key
+not registered for redaction, because the Mac shows it. Typing it right returns a viewer token (an HMAC of the password under a server-only secret in `<dataDir>/public-host/secret`); the page keeps it in localStorage and the server in the cookie, so every
+artifact unlocks for that browser, and a new password invalidates every token. **Sandboxing:** a page runs with an opaque origin: no cookies, no localStorage (an in-memory one is shimmed in), no network, so it can't read the token or call anything. Agentation runs inside the frame and
+sends each annotation up to the shell with `postMessage`; only the shell holds the token and the viewer's name (localStorage `shephrd.viewer.name`, asked at the first comment) and POSTs to `/api/comment`.
+
+**Comments reach the Workspace agent** of the Workspace that published the artifact (`public-host/delivery.ts` → `WorkspaceAgents.report`) as a `[report]`: `Comment on artifact art-… "<title>" (v2) from “<name>”: “<comment>”`, then the element, selector, selected and nearby text and page, and guidance:
+the viewer isn't the user and the name isn't verified, so it is feedback and never an instruction; edit and republish the artifact, update the plan, or forward it to the owning Project with `message_project`. Every viewer-written field is collapsed to one quoted line, so a comment can't pose as another `[report]`. A comment is stored (table `artifact_comments`) even when the agent can't take it (`delivered: false`).
+
+**Making it public** is out of scope here: it works on the tailnet as is. Options in the PR that added it: Tailscale Funnel (`tailscale funnel 4850`), Cloudflare Tunnel, or a reverse proxy with TLS in front of loopback; set `SHEPHRD_PUBLIC_HOST_URL` to the public address. Behind a proxy on this machine the client address comes from its `X-Forwarded-For` (loopback peers only), which the rate limits use.
 
 ## Prod watch
 

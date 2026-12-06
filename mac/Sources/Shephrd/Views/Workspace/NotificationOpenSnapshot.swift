@@ -4,8 +4,8 @@ import SwiftUI
 /// `--render-notification-open <dir>`: where clicking a Needs-you notification lands, from the demo fixtures, rendered
 /// off screen (`ImageRenderer`; no window, no notification posted). It opens the same link the click sends
 /// (`Links.attention`, `AppStore.open`), checks where that took the app, then draws:
-/// - `notification-before.png`: the Overview, open on capacitr-app, before the click.
-/// - `notification-open.png`: after the click on the Coinbase card: capacitr-app's Workspace agent tab, Needs you on
+/// - `notification-before.png`: the Overview, open on lumen-app, before the click.
+/// - `notification-open.png`: after the click on the Coinbase card: lumen-app's Workspace agent tab, Needs you on
 ///   that card (not the PR card it showed before), outlined.
 @MainActor
 enum NotificationOpenSnapshot {

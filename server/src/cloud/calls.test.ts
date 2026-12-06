@@ -143,6 +143,8 @@ const ROUND_TRIPS: [tool: string, args: Record<string, unknown>, method: string,
   // #190: detached handlers (a box takes minutes), the same one route each.
   ['start_project', { prompt: 'Build it', label: 'It', route: '/api/evil' }, 'POST', '/api/mcp/projects'],
   ['spawn_worker', { title: 'Slice A', brief: 'Do A.', branch: 'feat/a', method: 'DELETE' }, 'POST', '/api/mcp/workers'],
+  ['close_worker', { worker: 'wH:p36', discard: true }, 'POST', '/api/mcp/workers/close'],
+  ['message_worker', { worker: 'wH:p36', text: 'rebase on main' }, 'POST', '/api/mcp/workers/message'],
 ];
 
 describe('cloud return channel end to end (plugin → outbox → bridge → loopback route → inbox → plugin)', () => {

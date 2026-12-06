@@ -377,11 +377,15 @@ export function parseOutboxRead(stdout: string): OutboxRead | null {
   return { size, chunk: nl < 0 ? '' : stdout.slice(nl + 1) };
 }
 
-/** Uncommitted files and commits not on the remote, in the Session's checkout, as one JSON line. */
-export function unpushedScript(repo: string): string {
-  const dir = repoDir(repo);
-  return `cd '${dir}' 2>/dev/null || { echo '{"readable":false}'; exit 0; }
-u=$(git status --porcelain | wc -l | tr -d ' ')
+/**
+ * Uncommitted files and commits not on the remote, in the Session's checkout, as one JSON line. Regenerated reports
+ * (`docs/reports/cloud-parity.*`) don't count as work. Without `repo` (a box Shephrd has no record of) the checkout is
+ * the first git repo under the work root.
+ */
+export function unpushedScript(repo?: string): string {
+  const find = repo ? `cd '${repoDir(repo)}' 2>/dev/null` : `cd "$(dirname "$(ls -d ${WORK_ROOT}/*/.git 2>/dev/null | head -1)")" 2>/dev/null`;
+  return `${find} || { echo '{"readable":false}'; exit 0; }
+u=$(git status --porcelain -uall | grep -v -E ' "?docs/reports/cloud-parity\\.' | wc -l | tr -d ' ')
 if a=$(git rev-list --count '@{u}..HEAD' 2>/dev/null); then up=1; else up=0; a=$(git rev-list --count HEAD --not --remotes 2>/dev/null || echo 1); fi
 b=$(git rev-parse --abbrev-ref HEAD)
 echo "{\\"readable\\":true,\\"uncommitted\\":$u,\\"unpushed\\":$a,\\"upstream\\":$up,\\"branch\\":\\"$b\\"}"

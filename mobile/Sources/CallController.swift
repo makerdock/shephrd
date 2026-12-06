@@ -463,7 +463,7 @@ final class CallController: Identifiable {
     static func demo(callKit: Bool = false) -> CallController {
         let now = Date().timeIntervalSince1970 * 1000
         let session = CallSession(
-            id: "call_fixture", workspaceId: "ws_fixture", workspaceName: "capacitr-app", provider: "openai",
+            id: "call_fixture", workspaceId: "ws_fixture", workspaceName: "lumen-app", provider: "openai",
             model: "gpt-realtime-2.1", voice: "marin", clientSecret: nil, expiresAt: now + 60_000,
             url: "wss://example.invalid/v1/realtime", startedAt: now, maxDurationSec: 1800,
             rail: CallRail(

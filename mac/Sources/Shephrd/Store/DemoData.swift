@@ -5,7 +5,7 @@ import Foundation
 /// Nothing here is used when the app talks to a real server.
 @MainActor
 enum DemoData {
-    static let repo = "https://github.com/capacitr/capacitr-app"
+    static let repo = "https://github.com/lumen/lumen-app"
 
     private static var now: Double { Date().timeIntervalSince1970 * 1000 }
     private static func ago(minutes: Double) -> Double { now - minutes * 60_000 }
@@ -47,7 +47,7 @@ enum DemoData {
             store.attention["wA"]?[k].media = media
         }
         // Open on the PR card, the one shaped like the design reference.
-        store.attentionCurrent["wA"] = "pr:Capacitr-Inc/capacitr-app#2477"
+        store.attentionCurrent["wA"] = "pr:Lumen-Inc/lumen-app#2477"
         store.requests["wA"] = requestRecords()
         store.prStatus = prStatus()
         store.demoCards = cards()
@@ -61,7 +61,7 @@ enum DemoData {
     // MARK: Fleet
 
     private static func agent(_ pane: String, _ name: String, _ status: AgentStatus, kind: String = "claude") -> Agent {
-        Agent(paneId: pane, tabId: nil, workspaceId: "wA", kind: kind, name: name, topic: name, status: status, cwd: "~/code/capacitr-app",
+        Agent(paneId: pane, tabId: nil, workspaceId: "wA", kind: kind, name: name, topic: name, status: status, cwd: "~/code/lumen-app",
               sessionId: nil, hasTranscript: true, lastActivityAt: ago(minutes: 2), handle: kind)
     }
 
@@ -75,7 +75,7 @@ enum DemoData {
             lastActivityAt: ago(minutes: lastActivity), spawnCount: nil, spawned: spawned, needsYou: needsYou,
             verdict: verdictFact.map { Verdict(checkId: nil, orchestratorId: id, verdict: .needsYou, confidence: 1, fact: $0, checkedAt: now) },
             level: level, plan: plan,
-            session: branch.map { SessionInfo(herdrWorkspaceId: "w-\(id)", branch: $0, path: "~/code/capacitr-app.worktrees/\($0)", requestId: "r-\(id)") }
+            session: branch.map { SessionInfo(herdrWorkspaceId: "w-\(id)", branch: $0, path: "~/code/lumen-app.worktrees/\($0)", requestId: "r-\(id)") }
         )
     }
 
@@ -95,7 +95,7 @@ enum DemoData {
     static func sharePlan() -> ProjectPlan {
         ProjectPlan(
             orchestratorId: "wA:share", workspaceId: "wA", title: "Share links staging", status: .running,
-            branch: "fleet/share-links", prd: "CAP-212", prdUrl: "https://linear.app/capacitr/issue/CAP-212",
+            branch: "fleet/share-links", prd: "CAP-212", prdUrl: "https://linear.app/lumen/issue/CAP-212",
             waves: [
                 Wave(n: 1, summary: "Share token table, public preview route, OG image renderer", status: .merged, note: nil, todos: [
                     todo("t1", "Share token table", .merged, pr: 412), todo("t2", "Public preview route", .merged, pr: 413),
@@ -171,7 +171,7 @@ enum DemoData {
         func closed(_ id: String, _ name: String, branch: String?, closedAgo: Double, archivedAgo: Double?, auto: Bool, plan: ProjectPlan?) -> ClosedSession {
             let closedAt = ago(minutes: closedAgo)
             return ClosedSession(id: "cs_\(id)", workspaceId: "wA", name: name, orchestratorId: "wA:\(id)", agentKind: "claude", agentSessionId: nil,
-                                 cwd: "~/code/capacitr-app", branch: branch, isWorktree: branch != nil, worktreeKept: false, kept: [], requestId: nil,
+                                 cwd: "~/code/lumen-app", branch: branch, isWorktree: branch != nil, worktreeKept: false, kept: [], requestId: nil,
                                  kind: "feature", prs: [], reason: auto ? "PR merged to main" : "Closed by you", auto: auto, closedAt: closedAt,
                                  completedAt: closedAt, archivedAt: archivedAgo.map { ago(minutes: $0) },
                                  progress: plan.map { ItemProgress(done: $0.doneCount, total: $0.totalCount) }, plan: plan)
@@ -188,8 +188,8 @@ enum DemoData {
         var levantoPlan = stamped(simplePlan("wA:levanto", "Levanto gate verdicts", status: .done, waves: [(.merged, 2, 2), (.merged, 2, 2)]), endAgo: 35)
         levantoPlan.completedAt = ago(minutes: 35)
         levantoPlan.finalPr = PullRequest(number: 401, title: "Levanto gate verdicts", url: "\(repo)/pull/401", detail: nil, state: .merged, additions: nil, deletions: nil)
-        let capacitr = Workspace(
-            id: "wA", name: "capacitr-app", root: "~/code/capacitr-app",
+        let lumen = Workspace(
+            id: "wA", name: "lumen-app", root: "~/code/lumen-app",
             orchestrators: ([
                 orch("wA:share", "wA", "Share links staging", .working,
                      spawned: [worker("wA:share.w2", "Show scan details on the shared signal", .working),
@@ -212,7 +212,7 @@ enum DemoData {
             },
             workspaceAgentId: nil, workspaceAgent: agentState(), closedSessions: closedSessions(), scheduled: scheduled(), profile: nil
         )
-        let contracts = Workspace(id: "wB", name: "capacitr-contracts", root: nil, orchestrators: [
+        let contracts = Workspace(id: "wB", name: "lumen-contracts", root: nil, orchestrators: [
             orch("wB:vault", "wB", "Vault upgrade", .working),
             orch("wB:audit", "wB", "Audit fixes", .working),
         ], workspaceAgentId: nil, profile: nil)
@@ -222,12 +222,12 @@ enum DemoData {
         let simfleet = Workspace(id: "wD", name: "simfleet", root: nil, orchestrators: [
             orch("wD:slim", "wD", "Slim boot", .idle), orch("wD:lanes", "wD", "Metro lanes", .idle), orch("wD:cache", "wD", "Build cache", .idle),
         ], workspaceAgentId: nil, profile: nil)
-        return [capacitr, contracts, levanto, simfleet]
+        return [lumen, contracts, levanto, simfleet]
     }
 
     // MARK: Scheduled: reminders and routines
 
-    /// The capacitr Workspace's Scheduled section: the built-in health check, one user reminder, one routine.
+    /// The lumen Workspace's Scheduled section: the built-in health check, one user reminder, one routine.
     static func scheduled() -> ScheduledItems {
         let hour = 3_600_000.0
         let health = Reminder(
@@ -276,11 +276,11 @@ enum DemoData {
                           options: [PromptOption(key: "1", label: "Backfill old rows", description: "Rewrites the 41,208 rows in one migration."),
                                     PromptOption(key: "2", label: "New writes only", description: nil)],
                           actions: ["answer", "open", "dismiss"]),
-            AttentionItem(id: "pr:Capacitr-Inc/capacitr-app#2477", workspaceId: "wA", kind: .pr,
+            AttentionItem(id: "pr:Lumen-Inc/lumen-app#2477", workspaceId: "wA", kind: .pr,
                           title: "fix(mobile): calm Identity layout while keyboard is open",
                           summary: "The Identity screen no longer jumps when the keyboard opens: the avatar and name stay put and only the form scrolls. Checks pass; it's ready to merge.",
                           at: ago(minutes: 2 * 24 * 60), orchestratorId: "wA:feed", paneId: nil, requestId: "r2",
-                          pr: AttentionPr(url: "https://github.com/Capacitr-Inc/capacitr-app/pull/2477", number: 2477, repo: "Capacitr-Inc/capacitr-app",
+                          pr: AttentionPr(url: "https://github.com/Lumen-Inc/lumen-app/pull/2477", number: 2477, repo: "Lumen-Inc/lumen-app",
                                           title: "fix(mobile): calm Identity layout while keyboard is open", additions: 104, deletions: 18,
                                           author: "Utkarshbhimte", state: "open", checks: "passing", reviewDecision: nil, mergeable: true),
                           options: [], actions: ["merge", "open", "dismiss"]),
@@ -296,7 +296,7 @@ enum DemoData {
                           sessions: [], prs: [], createdAt: ago(minutes: 7), updatedAt: ago(minutes: 7)),
             RequestRecord(id: "r2", workspaceId: "wA", text: "Calm the Identity screen while the keyboard is open", prompt: nil, status: .review,
                           sessions: [RequestSession(orchestratorId: "wA:feed", paneId: "wA:feed.lead", label: "Feed ranking v2")],
-                          prs: [RequestPR(url: "https://github.com/Capacitr-Inc/capacitr-app/pull/2477", number: 2477, title: "calm Identity layout")],
+                          prs: [RequestPR(url: "https://github.com/Lumen-Inc/lumen-app/pull/2477", number: 2477, title: "calm Identity layout")],
                           createdAt: ago(minutes: 3000), updatedAt: ago(minutes: 2)),
             RequestRecord(id: "r1", workspaceId: "wA", text: "Levanto gate verdicts", prompt: nil, status: .done,
                           sessions: [RequestSession(orchestratorId: "wA:levanto", paneId: "wA:levanto.lead", label: "Levanto gate verdicts")],
@@ -316,7 +316,7 @@ enum DemoData {
         [
             msg("s0", .user, "What's in flight across everything?", 12),
             msg("s0t", .tool, "", 11.8, tools: [shephrdTool("list_workspaces", [:]), shephrdTool("list_sessions", [:])]),
-            msg("s1", .assistant, "3 Workspaces have live work. **capacitr-app** has 6 agents on 3 projects; the Coinbase schema fix is waiting on you (backfill the 41,208 old rows, or only new writes). **docs-site** and **billing-service** are quiet.", 11),
+            msg("s1", .assistant, "3 Workspaces have live work. **lumen-app** has 6 agents on 3 projects; the Coinbase schema fix is waiting on you (backfill the 41,208 old rows, or only new writes). **docs-site** and **billing-service** are quiet.", 11),
             msg("s2", .user, "Open makerdock/shephrd-site as a Workspace and have its agent audit the landing page copy.", 6),
             msg("s3", .tool, "", 5.5, tools: [ToolCall(name: "Bash", hint: "git clone makerdock/shephrd-site"), shephrdTool("open_workspace", ["path": "~/code/shephrd-site"]),
                                                 shephrdTool("instruct_workspace_agent", ["workspace": "shephrd-site", "text": "Audit the landing page copy and list what to tighten."])]),
@@ -345,7 +345,7 @@ enum DemoData {
                 msg("w10", .user, "[reminder] Session health check: 1 stuck · 1 waiting on you · 1 done\n- Feed ranking v2 is stuck: the same failing test for 40 minutes.\n- Coinbase schema fix is still waiting on you: backfill or only new writes?\n- Levanto gate verdicts is done: final PR merged.", 1),
                 // Chips: a parenthesised Session id, PR numbers (one with a thousands separator), and code that stays code.
                 msg("w11", .assistant, "I sent those changes to the Feed ranking session (Feed ranking v2): it opened PR #2,477 and it's green. The Island fix from [Share links staging] landed as #423; **#424** is next. Text in code stays text: `gh pr view #424`, and `#fff` is a colour.", 1.5,
-                    prUrl: "https://github.com/Capacitr-Inc/capacitr-app/pull/2477"),
+                    prUrl: "https://github.com/Lumen-Inc/lumen-app/pull/2477"),
                 msg("w12", .assistant, "Merged: (PR #423) is in main.", 1, prUrl: "\(repo)/pull/423"),
             ] + RichDemo.messages(at: ago(minutes: 1)),
             // A closed Session's transcript (todo list → Wallet connect retry), read-only in `ClosedSessionView`.
@@ -368,12 +368,12 @@ enum DemoData {
 
     /// Live PR status as `GET /prs` returns it: one open and green (Merge shows), one merged.
     private static func prStatus() -> [String: AttentionPr] {
-        let open = AttentionPr(url: "https://github.com/Capacitr-Inc/capacitr-app/pull/2477", number: 2477, repo: "Capacitr-Inc/capacitr-app",
+        let open = AttentionPr(url: "https://github.com/Lumen-Inc/lumen-app/pull/2477", number: 2477, repo: "Lumen-Inc/lumen-app",
                                title: "fix(mobile): calm Identity layout while keyboard is open", additions: 104, deletions: 18,
                                author: "Utkarshbhimte", state: "open", checks: "passing", reviewDecision: "APPROVED", mergeable: true,
                                base: "main", head: "fleet/feed-ranking-v2", checkCounts: .init(passing: 9, failing: 0, pending: 0),
                                updatedAt: ago(minutes: 4))
-        let merged = AttentionPr(url: "\(repo)/pull/423", number: 423, repo: "capacitr/capacitr-app",
+        let merged = AttentionPr(url: "\(repo)/pull/423", number: 423, repo: "lumen/lumen-app",
                                  title: "Fix share sheet under the Dynamic Island", additions: 86, deletions: 21,
                                  author: "Utkarshbhimte", state: "merged", checks: "passing", reviewDecision: "APPROVED", mergeable: nil,
                                  base: "main", head: "fleet/share-links-island", checkCounts: .init(passing: 22, failing: 0, pending: 0),
@@ -385,7 +385,7 @@ enum DemoData {
         [
             "w1": [.waiting(orchestratorId: "wA:coinbase")],
             "w4": [.prd(title: "Price alerts for signals", id: "CAP-219", summary: "9 todos in 3 waves", branch: "fleet/price-alerts",
-                        url: "https://linear.app/capacitr/issue/CAP-219",
+                        url: "https://linear.app/lumen/issue/CAP-219",
                         prompt: "Run the plan in CAP-219 (Price alerts for signals) on fleet/price-alerts, wave by wave.")],
             "s4": [.todo(title: "Smoke test share links on staging", note: "Blocks wave 4")],
         ]
@@ -592,7 +592,7 @@ extension DemoData {
 
     """
 
-    /// The demo history: the agent rewrote a section yesterday and added a rule today; you created capacitr-app's
+    /// The demo history: the agent rewrote a section yesterday and added a rule today; you created lumen-app's
     /// override, the agent removed one of its rules and you undid that.
     static func playbook() -> DemoPlaybook {
         let now = Date().timeIntervalSince1970 * 1000

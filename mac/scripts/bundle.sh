@@ -1,11 +1,21 @@
 #!/usr/bin/env bash
 # Builds Shephrd in release and assembles build/Shephrd.app (Info.plist with the microphone and
-# speech-recognition usage strings voice mode needs), then signs it ad hoc.
+# speech-recognition usage strings voice mode needs), then signs it.
+#
+# Version: the repo's VERSION file (SHEPHRD_VERSION overrides it, which the release workflow sets from the tag), build
+# number = commits on this branch (SHEPHRD_BUILD overrides). Signing: ad hoc unless SIGN_IDENTITY names a Developer ID
+# Application certificate, then with the hardened runtime and a timestamp, ready to notarize.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift build -c release
-BIN="$(swift build -c release --show-bin-path)/Shephrd"
+VERSION="${SHEPHRD_VERSION:-$(tr -d '[:space:]' < ../VERSION)}"
+BUILD="${SHEPHRD_BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION must be MAJOR.MINOR.PATCH, got '$VERSION'" >&2; exit 1; }
+
+# Symbols stay: `-g` keeps DWARF, nothing is stripped, and a dSYM is written next to the bundle (build/Shephrd.app.dSYM),
+# so a spindump or hang report names Shephrd's own frames instead of bare addresses.
+swift build -c release -Xswiftc -g
+BIN="$(swift build -c release -Xswiftc -g --show-bin-path)/Shephrd"
 
 APP=build/Shephrd.app
 rm -rf "$APP"
@@ -31,8 +41,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>Shephrd</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
   <key>ShephrdCommit</key><string>$COMMIT</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -64,7 +74,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign - "$APP"
+dsymutil "$BIN" -o build/Shephrd.app.dSYM 2>/dev/null || echo "dsymutil failed: no dSYM"
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+  codesign --force --options runtime --timestamp --entitlements Resources/Shephrd.entitlements --sign "$SIGN_IDENTITY" "$APP"
+else
+  codesign --force --sign - "$APP"
+fi
 # Register the shephrd:// scheme with Launch Services (no-op when already registered).
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" 2>/dev/null || true
-echo "Built $APP"
+echo "Built $APP $VERSION ($BUILD, ${COMMIT:0:7})"

@@ -17,6 +17,7 @@ import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision }
 import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
 import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts';
+import { nomacLowNow } from '../cloud/nomac.ts';
 import { keptCard } from '../worktrees/sweep.ts';
 import { worktreeSweep } from '../worktrees/live.ts';
 import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
@@ -278,6 +279,9 @@ async function readPr(url: string): Promise<AttentionPr | null> {
  * into the history (cleared.ts), instead of waiting for the next PR-status read. Set by the `Attention` constructor.
  */
 export const prMerged: { fn: ((pr: AttentionPr) => void) | null } = { fn: null };
+
+/** NoMac's low-budget reading (cloud/nomac.ts `nomacLowNow`); replaced by tests, which must not run the CLI. */
+export const nomacLow: { fn: typeof nomacLowNow } = { fn: nomacLowNow };
 
 /**
  * The background fetch of a card's GitHub images (`cacheGithubImages`, github-media.ts), run by `mediaFor` so an image
@@ -1699,6 +1703,23 @@ export class Attention {
           kind: 'system',
           ...leftCard,
           at: worktreeSweep.keptAt(left),
+          orchestratorId: null,
+          paneId: null,
+          requestId: null,
+          pr: null,
+          options: [],
+          actions: ['dismiss'],
+        });
+      }
+
+      // NoMac's credit is low or the daily cap is near (cloud/nomac.ts): one card for the machine, on its first Workspace.
+      const lowNomac = this.fleet.state.workspaces[0] === ws ? await nomacLow.fn() : null;
+      if (lowNomac) {
+        items.push({
+          id: 'system:nomac-low',
+          workspaceId: ws.id,
+          kind: 'system',
+          ...lowNomac,
           orchestratorId: null,
           paneId: null,
           requestId: null,

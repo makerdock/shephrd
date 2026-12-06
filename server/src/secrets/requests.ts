@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { AttentionItem, Orchestrator, SecretAnswer, SecretRequest, Workspace } from '@shephrd/shared';
@@ -22,7 +23,13 @@ import { recordSaved } from './registry.ts';
  *
  * Like hook-captured prompts (prompts/pending.ts), a request lives while its caller waits: the plugin's MCP tool and the
  * headless Workspace agent `open` one and then `wait` on it in short polls; a caller not heard from for `STALE_MS` is
- * gone and so is its card. A request not answered by `expiresAt` is cancelled. Nothing is persisted.
+ * gone and so is its card. A request not answered by `expiresAt` is cancelled (a timer clears the card at that moment).
+ *
+ * Open requests survive a server restart: their metadata (id, name, why, target, who, createdAt, expiresAt; never a value,
+ * there is none on a request) is written to `<dataDir>/secret-requests.json` on every change and reloaded by the next
+ * `SecretRequests`. A restored request keeps its card until `expiresAt` even with no caller, so the plugin's MCP tool can
+ * reconnect (it retries its poll with backoff) and the user can answer meanwhile; the answer writes the file as usual and
+ * the reconnecting poll gets the outcome. Cloud-box requests are not persisted: their writer lives in the call handler.
  *
  * From a cloud Session (#188) the caller is the box's mirror pane (`cloud/calls.ts` drives open → poll → close on
  * loopback). Such a request's target is always the box's `~/.config/shephrd/env` (`BOX_ENV_PATH`), nothing is written
@@ -52,7 +59,13 @@ type Entry = {
   waiters: Set<(o: SecretOutcome | 'pending' | 'gone') => void>;
   /** A cloud Session's request: the box id, and the writer its call handler attached. */
   box?: { id: string; writer: BoxWriter | null };
+  /** Loaded from disk after a restart and not polled since: kept until its deadline while its caller reconnects. */
+  restored?: boolean;
+  timer?: NodeJS.Timeout;
 };
+
+/** Where open requests are kept across restarts. */
+export const requestsFile = () => path.join(config.dataDir, 'secret-requests.json');
 
 /** Who's asking, as the request needs it. */
 export interface SecretCaller {
@@ -126,8 +139,75 @@ export class SecretRequests {
   /** Called whenever the set of open requests changes (the fleet rebuilds Needs-you). */
   onChange: () => void = () => {};
 
-  constructor(now: () => number = Date.now) {
+  private readonly file: string | null;
+
+  /** `file`: where open requests persist (null: nowhere). Any still-open request in it comes back as a card. */
+  constructor(now: () => number = Date.now, file: string | null = requestsFile()) {
     this.now = now;
+    this.file = file;
+    this.restore();
+  }
+
+  private restore() {
+    if (!this.file) return;
+    let list: unknown;
+    try {
+      list = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+    } catch {
+      return;
+    }
+    if (!Array.isArray(list)) return;
+    const t = this.now();
+    for (const r of list as Partial<SecretRequest>[]) {
+      // Only the known metadata fields come back, so nothing else in the file can reach a card.
+      if (!r || typeof r.id !== 'string' || typeof r.name !== 'string' || typeof r.target !== 'string' || typeof r.expiresAt !== 'number' || r.expiresAt <= t) continue;
+      let name: string;
+      try {
+        name = checkName(r.name);
+      } catch {
+        continue;
+      }
+      const req: SecretRequest = {
+        id: r.id,
+        name,
+        why: typeof r.why === 'string' ? r.why.slice(0, 500) : '',
+        target: r.target,
+        replaces: r.replaces === true,
+        who: typeof r.who === 'string' ? r.who : 'An agent',
+        paneId: typeof r.paneId === 'string' ? r.paneId : null,
+        orchestratorId: typeof r.orchestratorId === 'string' ? r.orchestratorId : null,
+        workspaceId: typeof r.workspaceId === 'string' ? r.workspaceId : '',
+        createdAt: typeof r.createdAt === 'number' ? r.createdAt : t,
+        expiresAt: r.expiresAt,
+      };
+      const e: Entry = { req, lastPoll: t, outcome: null, busy: false, waiters: new Set(), restored: true };
+      this.entries.set(req.id, e);
+      this.arm(req.id, e);
+    }
+  }
+
+  /** The open requests (no outcome, not a box's) go to disk. Best effort: a failed write never fails a request. */
+  private persist() {
+    if (!this.file) return;
+    const open = [...this.entries.values()].filter((e) => !e.outcome && !e.box).map((e) => e.req);
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      const tmp = `${this.file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(open), { mode: 0o600 });
+      fs.renameSync(tmp, this.file);
+    } catch {
+      // nothing to say that is safe and useful
+    }
+  }
+
+  /** Clear the card at its deadline without anyone asking for it. */
+  private arm(id: string, e: Entry) {
+    const delay = Math.max(0, e.req.expiresAt - this.now()) + 50;
+    e.timer = setTimeout(() => {
+      const cur = this.entries.get(id);
+      if (cur === e && !e.outcome) this.finish(id, e, { cancelled: true, name: e.req.name, reason: 'timed out' });
+    }, Math.min(delay, 2 ** 31 - 1));
+    e.timer.unref?.();
   }
 
   /** A new request, checked: a bad name or target is refused here, before any card shows. */
@@ -158,8 +238,10 @@ export class SecretRequests {
       createdAt: now,
       expiresAt: now + waitMs,
     };
-    this.entries.set(req.id, { req, lastPoll: now, outcome: null, busy: false, waiters: new Set(), ...(cloudBox ? { box: { id: cloudBox, writer: null } } : {}) });
-    this.onChange();
+    const entry: Entry = { req, lastPoll: now, outcome: null, busy: false, waiters: new Set(), ...(cloudBox ? { box: { id: cloudBox, writer: null } } : {}) };
+    this.entries.set(req.id, entry);
+    this.arm(req.id, entry);
+    this.changed();
     return req;
   }
 
@@ -179,6 +261,7 @@ export class SecretRequests {
     const e = this.entries.get(id);
     if (!e) return Promise.resolve('gone');
     e.lastPoll = this.now();
+    e.restored = false;
     if (!e.outcome && this.now() > e.req.expiresAt) this.finish(id, e, { cancelled: true, name: e.req.name, reason: 'timed out' });
     if (e.outcome) return Promise.resolve(this.take(id, e));
     return new Promise((done) => {
@@ -262,8 +345,9 @@ export class SecretRequests {
     const e = this.entries.get(id);
     if (!e) return;
     this.entries.delete(id);
+    clearTimeout(e.timer);
     for (const w of e.waiters) w('gone');
-    this.onChange();
+    this.changed();
   }
 
   get(id: string): SecretRequest | null {
@@ -285,7 +369,7 @@ export class SecretRequests {
     const e = this.entries.get(id);
     if (!e) return null;
     const t = this.now();
-    if ((!e.waiters.size && t - e.lastPoll > STALE_MS) || t > e.req.expiresAt + STALE_MS) {
+    if ((!e.waiters.size && !e.restored && t - e.lastPoll > STALE_MS) || t > e.req.expiresAt + STALE_MS) {
       this.close(id);
       return null;
     }
@@ -296,17 +380,24 @@ export class SecretRequests {
   /** Settle a request: a waiting caller gets it now, else it is kept for its next poll. The card goes either way. */
   private finish(id: string, e: Entry, out: SecretOutcome) {
     e.outcome = out;
+    clearTimeout(e.timer);
     if (e.waiters.size) {
       const ws = [...e.waiters];
       e.waiters.clear();
       this.entries.delete(id);
       for (const w of ws) w(out);
     }
+    this.changed();
+  }
+
+  private changed() {
+    this.persist();
     this.onChange();
   }
 
   private take(id: string, e: Entry): SecretOutcome {
     this.entries.delete(id);
+    this.persist();
     return e.outcome!;
   }
 }

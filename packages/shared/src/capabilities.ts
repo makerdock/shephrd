@@ -19,7 +19,7 @@ export type McpTransport = 'stdio' | 'http' | 'sse' | 'unknown';
 
 /**
  * Why an MCP server is in the sensitive (opt-in) class:
- * - `private-data`: reads the screen, mail, meetings or private notes, or drives the computer (moneta, granola, cua…);
+ * - `private-data`: reads the screen, mail, meetings or private notes, or drives the computer (ledgerly, granola, cua…);
  * - `external-write`: can write to an outside service (linear, railway, figma, vercel…);
  * - `holds-secrets`: its config carries env vars, headers or a URL query string (values never read into Shephrd).
  */

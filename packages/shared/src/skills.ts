@@ -126,12 +126,16 @@ export interface CatalogDetail extends CatalogSkill {
 /** `GET /api/skills/:id/review`: what the reviewer sees before enabling or updating. */
 export interface SkillReview {
   skill: InstalledSkill;
+  /** At most 200: the flagged ones first, then the biggest (`summary` says how many there are). */
   files: { path: string; size: number; flag?: SkillFlag }[];
+  /** Capped per kind except the rare critical ones; `summary.flagCounts` has the true counts. */
   flags: SkillFlag[];
+  /** The whole skill in numbers, so a long file list can be summarised. */
+  summary?: { fileCount: number; totalBytes: number; filesShown: number; flagCounts: Partial<Record<SkillFlag['kind'], number>> };
   /** The version's SKILL.md, cut at 32 KB. Show it as plain text, never render it. */
   skillMd?: string;
   /** For an update: what changed against the reviewed version. */
-  diffFrom?: { ref: string; hash: string; changed: { path: string; status: 'added' | 'modified' | 'removed' }[] };
+  diffFrom?: { ref: string; hash: string; changed: { path: string; status: 'added' | 'modified' | 'removed' }[]; /** All changes when `changed` is cut at 200. */ changedTotal?: number };
 }
 
 /** `POST /api/skills/import`: fetch into the store as `pending-review`. */

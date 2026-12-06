@@ -4,7 +4,7 @@ import SwiftUI
 /// `--render-command-palette <dir>`: the ⌘K palette off screen with `ImageRenderer`, on the demo fixtures (plus the
 /// Overview's two extra Workspaces), then exits. No window, no server. The search field is drawn as text
 /// (`renderingSnapshot`), since an AppKit text field doesn't render off screen.
-/// - `command-palette.png`: an empty query, capacitr-app open; Workspaces you opened most recently come first.
+/// - `command-palette.png`: an empty query, lumen-app open; Workspaces you opened most recently come first.
 /// - `command-palette-query.png`: "lvs" typed, a fuzzy match for levanto-sage.
 @MainActor
 enum CommandPaletteSnapshot {
@@ -18,7 +18,7 @@ enum CommandPaletteSnapshot {
         DemoData.load(into: store)
         store.connection = .demo
         store.state?.workspaces += OverviewSnapshot.moreWorkspaces()
-        // Opened simfleet, then levanto-sage, then capacitr-app (open now).
+        // Opened simfleet, then levanto-sage, then lumen-app (open now).
         for id in ["wD", "wC", "wA"] { store.select(workspace: id) }
         var ok = write(query: "", store: store, to: url.appendingPathComponent("command-palette.png"))
         ok = write(query: "lvs", store: store, to: url.appendingPathComponent("command-palette-query.png")) && ok

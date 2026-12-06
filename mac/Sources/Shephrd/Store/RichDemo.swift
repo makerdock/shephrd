@@ -125,14 +125,14 @@ enum RichDemo {
         {"type": "Callout", "props": {"tone": "error", "title": "Error", "text": "The backfill stopped at row 18,402."}},
         {"type": "Card", "props": {"title": "Card", "subtitle": "A container with a header", "tone": "success"}, "children": [
           {"type": "Markdown", "props": {"text": "Cards hold any nodes. This one has markdown, a PR and a session."}},
-          {"type": "PRRef", "props": {"url": "https://github.com/capacitr/capacitr-app/pull/2477", "title": "Feed ranking v2", "state": "open", "additions": 1240, "deletions": 318}},
+          {"type": "PRRef", "props": {"url": "https://github.com/lumen/lumen-app/pull/2477", "title": "Feed ranking v2", "state": "open", "additions": 1240, "deletions": 318}},
           {"type": "SessionRef", "props": {"name": "Share links staging", "branch": "fleet/share-links", "tabId": "wA:share", "status": "working"}}
         ]},
         {"type": "Code", "props": {"language": "diff", "path": "server/src/feeds.ts", "code": "@@ -12,7 +12,8 @@ export function feeds() {\n   const rows = db.select('rss_feeds');\n-  return rows.filter(r => r.enabled);\n+  return rows\n+    .filter(r => r.enabled)\n+    .filter(r => !r.tags.includes('picks_only') || picks);\n }\n"}},
         {"type": "Code", "props": {"language": "sql", "title": "Code", "code": "UPDATE rss_feeds SET enabled = true, tags = '{picks_only}' WHERE label = 'CoinDesk';"}},
         {"type": "Markdown", "props": {"text": "A **Markdown** node with a link to https://json-render.dev and a path `server/src/rich-ui/parse.ts`."}},
-        {"type": "PRRef", "props": {"url": "https://github.com/capacitr/capacitr-app/pull/2471", "title": "Price alerts: schema", "state": "merged", "additions": 86, "deletions": 4}},
-        {"type": "PRRef", "props": {"url": "https://github.com/capacitr/capacitr-app/pull/2470", "state": "draft"}},
+        {"type": "PRRef", "props": {"url": "https://github.com/lumen/lumen-app/pull/2471", "title": "Price alerts: schema", "state": "merged", "additions": 86, "deletions": 4}},
+        {"type": "PRRef", "props": {"url": "https://github.com/lumen/lumen-app/pull/2470", "state": "draft"}},
         {"type": "SessionRef", "props": {"name": "Coinbase schema fix", "branch": "fix/coinbase-schema", "status": "blocked"}},
         {"type": "Chart", "props": {"series": [1, 2, 3]}}
       ]},

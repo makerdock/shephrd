@@ -3,9 +3,9 @@
 The mark is a shepherd's crook sheltering three flock dots: one calm overseer, many agents working under it.
 Codex generated it (through `acpx`). The masters are hand-written SVG; every raster icon is generated from them.
 
-| Mac (Finder) | iPhone home screen | iPhone pairing screen |
-|---|---|---|
-| ![](screenshots/macos-finder.png) | ![](screenshots/ios-home.png) | ![](screenshots/ios-pairing.png) |
+| Mac (Finder) | iPhone pairing screen |
+|---|---|
+| ![](screenshots/macos-finder.png) | ![](screenshots/ios-pairing.png) |
 
 ## Files
 

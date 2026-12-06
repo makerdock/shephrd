@@ -11,7 +11,7 @@ enum PaletteSearch {
         let q = Array(query.lowercased().filter { !$0.isWhitespace })
         guard !q.isEmpty else { return 0 }
         let t = Array(text.lowercased())
-        // Greedy from each place the first character occurs, keeping the best: "con" in "capacitr-contracts" scores
+        // Greedy from each place the first character occurs, keeping the best: "con" in "lumen-contracts" scores
         // the "con" run, not the c at the start.
         let best = t.indices.filter { t[$0] == q[0] }.compactMap { greedy(q, t, from: $0) }.max()
         // Of two equal matches, the shorter name is the closer one.

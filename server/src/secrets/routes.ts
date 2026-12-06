@@ -24,7 +24,7 @@ export function secretRouter(fleet: FleetLike, requests: SecretRequests) {
   const r = express.Router();
   requests.onChange = () => fleet.refreshNow();
 
-  /** `{name, why, target?}` → `{id, name, path, replaces, pollMs}`; 400 a bad name/target, 403 a target outside the roots. */
+  /** `{name, why, target?}` → `{id, name, path, replaces, expiresAt, pollMs}`; 400 a bad name/target, 403 a target outside the roots. */
   r.post('/mcp/secret', async (req: Request, res: Response) => {
     try {
       const pane = req.headers['x-shephrd-pane'];
@@ -35,7 +35,7 @@ export function secretRouter(fleet: FleetLike, requests: SecretRequests) {
         { name: body.name, why: body.why, target: body.target },
         allowedRoots(fleet.state.workspaces),
       );
-      res.json({ id: s.id, name: s.name, path: s.target, replaces: s.replaces, pollMs: POLL_MS });
+      res.json({ id: s.id, name: s.name, path: s.target, replaces: s.replaces, expiresAt: s.expiresAt, pollMs: POLL_MS });
     } catch (err) {
       fail(res, err);
     }

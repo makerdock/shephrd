@@ -22,6 +22,7 @@ import SwiftUI
 /// `--render-card-media <media.json> <dir>` renders a PR card with a server-produced media list (`CardMediaSnapshot`), then exits.
 /// `--demo --card-media <media.json>` puts that media list on the demo PR card, to try the card's media live.
 /// `--render-phone-access <dir>` renders Settings → Phone (phone access over Wi-Fi) from the live `/api/lan`, then exits.
+/// `--render-public-host <dir>` renders Settings → Artifact host off, on and failed (fixtures, no server), then exits.
 /// `--render-keys <dir> [--json <file>]` renders Settings → Keys & secrets from a saved `GET /api/keys` body (else the live one), then exits.
 /// `--render-instabox <dir> [--live]` renders Settings → Instabox in each state (fixtures, or the live server's), then exits.
 /// `--render-setup <dir> [--live]` renders the server setup screen in each state (fixtures, or the live server's), then exits.
@@ -115,6 +116,7 @@ struct ShephrdApp: App {
             RecoverySnapshot.renderAndExit(to: args[i + 1], wire: wire)
         }
         if let i = args.firstIndex(of: "--render-phone-access"), i + 1 < args.count { PhoneAccessSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-public-host"), i + 1 < args.count { PublicHostSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-keys"), i + 1 < args.count {
             let json = args.firstIndex(of: "--json").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
             KeysSnapshot.renderAndExit(to: args[i + 1], json: json)
@@ -341,6 +343,7 @@ struct SettingsView: View {
                     Tab("Supervisor", systemImage: "eye", value: SettingsTab.supervisor) { SupervisorSettingsView() }
                     Tab("Prod watch", systemImage: "waveform.path.ecg", value: SettingsTab.prodwatch) { ProdWatchSettingsView() }
                     Tab("Orchestrator", systemImage: "cpu", value: SettingsTab.orchestrator) { OrchestratorSettingsView() }
+                    Tab("Artifact host", systemImage: "globe", value: SettingsTab.artifactHost) { PublicHostSettingsView() }
                 }
             }
         } else {
@@ -399,6 +402,10 @@ struct SettingsView: View {
                 OrchestratorSettingsView()
                     .tabItem { Label("Orchestrator", systemImage: "cpu") }
                     .tag(SettingsTab.orchestrator)
+
+                PublicHostSettingsView()
+                    .tabItem { Label("Artifact host", systemImage: "globe") }
+                    .tag(SettingsTab.artifactHost)
 
                 MachineMoveView()
                     .tabItem { Label("Move", systemImage: "arrow.left.arrow.right") }
@@ -482,10 +489,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         // Needs-you notifications: become their delegate before a click that launched the app is delivered.
         MacNotifications.shared.install()
+        HangWatchdog.start()
         if CommandLine.arguments.contains("--test-notification") { MacNotifications.shared.postTest() }
         // `SHEPHRD_NO_ACTIVATE=1`: open the window without taking focus (measurement and screenshot runs while you work).
         if ProcessInfo.processInfo.environment["SHEPHRD_NO_ACTIVATE"] != "1" { NSApp.activate(ignoringOtherApps: true) }
         applyWindowSize()
+        // Releases: now, then every 4 hours (also says to a relaunch helper that this version started).
+        MainActor.assumeIsolated { AppUpdate.shared.startChecking() }
     }
 
     /// Screenshot helper: `--window-size <w>x<h>` (points) resizes the main window once it exists.

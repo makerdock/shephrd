@@ -210,7 +210,7 @@ final class MacModeTests: XCTestCase {
 
     func testOnboardingLinkRoundTrips() throws {
         let fp = String(repeating: "ab", count: 32)
-        let link = ServerPairLink(url: URL(string: "https://100.121.84.20:4859")!, code: "ABCDEFGHJK", fingerprint: fp, name: "my box")
+        let link = ServerPairLink(url: URL(string: "https://100.64.0.1:4859")!, code: "ABCDEFGHJK", fingerprint: fp, name: "my box")
         XCTAssertEqual(ServerPairLink(text: MacModeView.text(link)), link)
     }
 }

@@ -18,7 +18,7 @@ import type { Orchestrator } from '@shephrd/shared';
  * - `headlessEnv()`: the environment for the server's own Claude processes (the Agent SDK Workspace agent and Haiku
  *   turns). herdr's Claude hook binds a session to the pane named by `HERDR_PANE_ID`, so a server started inside a herdr
  *   pane would otherwise hand that pane every headless session: the pane's transcript, PRs and reports would then be
- *   another Workspace's. This was the cause of the shephrd tab carrying capacitr's PRs.
+ *   another Workspace's. This was the cause of the shephrd tab carrying lumen's PRs.
  * - `spawnHeadless()`: how the SDK starts those Claude processes: in their own process group. herdr detects an agent
  *   from a pane's foreground process group, so a server started inside a herdr pane otherwise made that pane a
  *   "claude" agent whenever its Workspace agent ran, and "closed" it when the agent idled out (the tab flapping).

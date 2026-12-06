@@ -6,7 +6,7 @@ enum AgentToolsBusyFixture {
     /// The agent from the user's report (#150's popover screenshot): 22 MCP servers, 4 claude.ai connectors never
     /// connected, 2 servers that need sign-in, 4 that failed, and 306 skills across their own and 5 plugins.
     static func agent(workspaceId: String) -> AgentCapabilities {
-        let connected = ["claude.ai Claude Docs", "composio", "figma", "granola", "lazyweb", "mobbin", "moneta",
+        let connected = ["claude.ai Claude Docs", "composio", "figma", "granola", "lazyweb", "mobbin", "ledgerly",
                          "plugin:posthog:posthog", "railway", "shephrd", "wispr-flow", "wonder"]
         var mcps = connected.map { AgentMcp(name: $0, status: .connected, scope: $0.hasPrefix("claude.ai") ? .claudeai : .user) }
         mcps += ["claude.ai Appllama", "claude.ai Gmail", "claude.ai Google Calendar", "claude.ai Google Drive"]

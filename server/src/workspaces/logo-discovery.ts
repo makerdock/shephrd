@@ -103,7 +103,7 @@ export const TEMPLATE_DEFAULTS = new Map<string, string>([
   ['7a667804bb80a6a424a5daf18a2599c4f32237cf06fe78fc0de45dbb09e0eccf', 'create-expo-app assets/images/icon.png'],
 ]);
 
-/** Lowercase name tokens of a project, for `otherBrand` and `foreignFolder` ("capacitr-app" → capacitr, app, capacitrapp). */
+/** Lowercase name tokens of a project, for `otherBrand` and `foreignFolder` ("lumen-app" → lumen, app, lumenapp). */
 export function nameTokens(names: (string | null | undefined)[]): Set<string> {
   const out = new Set<string>();
   for (const name of names) {

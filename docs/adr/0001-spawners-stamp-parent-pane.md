@@ -9,6 +9,6 @@ Fleet HQ counts the **Spawned agents** of each **Orchestrator**, but herdr has n
 
 ## Consequences
 
-- The contract spans the fleet-skills repo, capacitr-app's `docs/skills/fleet-orchestration.md`, and this repo. Changing a token name means changing all three.
+- The contract spans the fleet-skills repo, lumen-app's `docs/skills/fleet-orchestration.md`, and this repo. Changing a token name means changing all three.
 - Agents launched before this change, or by hand, are always unattributed.
 - Planners that fleet-planner runs in-process through Claude Code's `Workflow` tool have no pane. The orchestrator declares them on its own pane as `fleet_planners=<2N+1>` for the length of the Workflow call. The count covers the whole run, not only the planners alive at that moment, because the orchestrator cannot touch herdr while the Workflow runs.

@@ -116,15 +116,27 @@ fi
 `;
 }
 
-/** What a Worker's brief says about NoMac when its task is Apple work. */
+/** The run limits every brief gives `nomac start`: short and cheap, since one run per Session is enough (`docs/nomac.md`). */
+export const NOMAC_START = 'nomac start --max-duration 900 --max-cost 0.5';
+
+/**
+ * What a Worker's brief says about NoMac when its task is Apple work. The rules are the ones in `docs/nomac.md`: one
+ * batched run near the end, one shared Mac, only the relevant tests, short limits, always stop.
+ */
 export const nomacFooter = (where: 'box' | 'local') =>
   [
     '',
     '',
     '---',
     where === 'box'
-      ? 'This task needs macOS tooling (Swift, Xcode, the simulator). This Linux box cannot run it: use NoMac, a cloud Mac. The `nomac` CLI is installed and its key is attached as a Secret (`NOMAC_API_KEY` holds a placeholder, so `nomac` works with no login; never print or write it). Read `docs/nomac.md` and follow it: `nomac start --max-cost 2 --max-duration 3600`, `nomac sync .`, `nomac exec --wait 600 -- bash -c \'cd mac && swift build\'`, and `nomac stop` when done (billing runs until then).'
-      : 'This task needs macOS tooling (Swift, Xcode, the simulator). If this machine is not a Mac, use NoMac, a cloud Mac: the `nomac` CLI is signed in here. Read `docs/nomac.md` and follow it (`nomac start --max-cost 2 --max-duration 3600`, `nomac sync .`, `nomac exec …`, and `nomac stop` when done).',
+      ? 'This task needs macOS tooling (Swift, Xcode, the simulator). This Linux box cannot run it: use NoMac, a cloud Mac ($0.90/h, so spend it sparingly). The `nomac` CLI is installed and its key is attached as a Secret (`NOMAC_API_KEY` holds a placeholder, so `nomac` works with no login; never print or write it).'
+      : 'This task needs macOS tooling (Swift, Xcode, the simulator). If this machine is not a Mac, use NoMac, a cloud Mac ($0.90/h, so spend it sparingly): the `nomac` CLI is signed in here.',
+    'Read `docs/nomac.md` and follow it:',
+    '- Batch: write all the Swift first and use ONE NoMac run per Session, near the end, not one per commit or PR.',
+    '- One shared Mac: run `nomac status` first. If a Mac is running, `nomac attach <id>` to it or wait; never start a second one.',
+    `- Start it with \`${NOMAC_START}\`. Then run everything through the helper, which starts from a clean tree: \`mac/scripts/nomac-run.sh "cd mac && swift test --filter <Suite>"\`. It does \`nomac sync . --overwrite --delete\` and removes the stale files other Sessions' branches left on the shared Mac (a bare \`nomac sync\` never deletes them, so their tests and sources got compiled into other branches' builds). Run only the relevant tests, and skip the separate \`swift build\` (\`swift test\` builds anyway).`,
+    '- Always `nomac stop` when done (billing runs until then).',
+    '- A change you can check on Linux (server, docs, shared TypeScript) never touches NoMac.',
   ].join('\n');
 
 const cache = new Map<string, { at: number; v: NomacInfo | null }>();
@@ -201,10 +213,10 @@ const isMissing = (err: unknown) => (err as NodeJS.ErrnoException | null)?.code 
 
 /**
  * NoMac's daily spend cap (USD, UTC day), `SHEPHRD_NOMAC_DAILY_USD` or `<dataDir>/nomac.json` (the file wins, like
- * Settings → Instabox). Default $3 of the ~$8 account credit. The credit is the meter: spent today = credit at the day's
+ * Settings → Instabox). Default $2 of the ~$8 account credit. The credit is the meter: spent today = credit at the day's
  * first reading − credit now (a top-up resets the baseline, so it never reads as negative spend).
  */
-export const DEFAULT_NOMAC_DAILY_USD = 3;
+export const DEFAULT_NOMAC_DAILY_USD = 2;
 export const MAX_NOMAC_DAILY_USD = 500;
 const prefsFile = () => path.join(config.dataDir, 'nomac.json');
 export const validNomacCap = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= MAX_NOMAC_DAILY_USD;
@@ -243,6 +255,36 @@ export function checkNomacCap(capUsd: number, spentToday: number | null): NomacC
   return { ok: true, warning: spentToday >= capUsd * 0.8 ? `NoMac spend today is about $${spentToday.toFixed(2)} of the $${capUsd.toFixed(2)} daily cap.` : null };
 }
 
+/** Under this much credit left, one "Needs you" card says to top up (`nomacLowCard`). */
+export const LOW_CREDIT_USD = 3;
+/** Under this much credit left, boxes stop getting the NoMac key (`nomacWithinCap`). */
+export const NO_BOXES_CREDIT_USD = 1;
+
+/** Pure credit check: under `NO_BOXES_CREDIT_USD` refuses. Unknown credit isn't blocked. */
+export function checkNomacCredit(creditUsd: number | null): NomacCapDecision {
+  if (creditUsd !== null && creditUsd < NO_BOXES_CREDIT_USD) return { ok: false, reason: `NoMac has only $${creditUsd.toFixed(2)} of credit left. No new box gets NoMac until it is topped up.` };
+  return { ok: true, warning: null };
+}
+
+/**
+ * The one low-budget "Needs you" card's text, or null while all is well: the credit is under `LOW_CREDIT_USD`, or today's
+ * spend is at 80% of the cap (`checkNomacCap`'s warning level). Both reasons share one card (the same id), and the summary
+ * starts with a fixed phrase so a dismissed card stays dismissed while the numbers move.
+ */
+export function nomacLowCard(creditUsd: number | null, spentToday: number | null, capUsd: number | null): { title: string; headline: string; summary: string } | null {
+  const lowCredit = creditUsd !== null && creditUsd < LOW_CREDIT_USD;
+  const nearCap = capUsd !== null && spentToday !== null && spentToday >= capUsd * 0.8;
+  if (!lowCredit && !nearCap) return null;
+  const lines: string[] = [];
+  if (lowCredit) lines.push(`Credit left: $${creditUsd.toFixed(2)}.${creditUsd < NO_BOXES_CREDIT_USD ? ' Boxes no longer get NoMac.' : ` Under $${NO_BOXES_CREDIT_USD.toFixed(2)}, boxes stop getting NoMac.`}`);
+  if (nearCap) lines.push(`Spent today: about $${spentToday.toFixed(2)} of the $${capUsd.toFixed(2)} daily cap${spentToday >= capUsd ? ' (reached: no new box gets NoMac until tomorrow, UTC)' : ''}.`);
+  return {
+    title: lowCredit ? 'NoMac credit is running low' : 'NoMac is near its daily cap',
+    headline: lowCredit ? 'Top up NoMac, or Swift work stops.' : 'Swift work will stop at the daily cap; raise it on the Machines page if needed.',
+    summary: `NoMac budget.\n${lines.join('\n')}`,
+  };
+}
+
 export interface NomacSpendDeps {
   capUsd: () => number | null;
   today: (creditUsd: number | null) => Promise<number | null>;
@@ -262,10 +304,35 @@ export async function readNomacCredit(runner: NomacRunner = realNomac): Promise<
 
 /** Whether Shephrd may hand NoMac to one more box: false when today's credit use is at the cap. Never throws. */
 export async function nomacWithinCap(runner: NomacRunner = realNomac, spend: NomacSpendDeps = liveNomacSpend): Promise<NomacCapDecision> {
+  const credit = await readNomacCredit(runner);
+  const low = checkNomacCredit(credit);
+  if (!low.ok) return low;
   const cap = spend.capUsd();
   if (cap == null) return { ok: true, warning: null };
-  const spent = await spend.today(await readNomacCredit(runner)).catch(() => null);
+  const spent = await spend.today(credit).catch(() => null);
   return checkNomacCap(cap, spent);
+}
+
+const BUDGET_TTL_MS = 2 * 60_000;
+type LowCard = NonNullable<ReturnType<typeof nomacLowCard>>;
+let budget: { at: number; v: (LowCard & { at: number }) | null } | null = null;
+
+/** Test hook: forget the cached budget reading. */
+export const resetNomacBudget = () => void (budget = null);
+
+/**
+ * The low-budget card's text now (null: all well, or NoMac isn't signed in / readable), cached for 2 minutes because the
+ * attention list is rebuilt often and each reading runs `nomac whoami`. Never throws.
+ */
+export async function nomacLowNow(runner: NomacRunner = realNomac, spend: NomacSpendDeps = liveNomacSpend, signedIn = nomacSignedIn(), now = Date.now()): Promise<(LowCard & { at: number }) | null> {
+  if (!signedIn) return null;
+  if (budget && now - budget.at < BUDGET_TTL_MS) return budget.v;
+  const credit = await readNomacCredit(runner);
+  const spent = await spend.today(credit).catch(() => null);
+  const card = nomacLowCard(credit, spent, spend.capUsd());
+  const v = card && { ...card, at: now };
+  budget = { at: now, v };
+  return v;
 }
 
 /** The NoMac machine, or null when the CLI isn't installed here. Never throws. */

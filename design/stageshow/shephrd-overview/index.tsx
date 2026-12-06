@@ -70,9 +70,9 @@ function AppSidebar() {
       <div className="so-side-meet"><span className="so-faint">22:06</span><span>Standup with workspace…</span></div>
       <div className="so-side-label">Workspaces <span>4</span></div>
       <Ws mark="S" tone="#34D399" name="Shephrd" sub="6 projects" pip={clear ? 0 : 1} />
-      <Ws mark="Y" tone="#A371F7" name="YOLO" sub="2 projects" pip={clear ? 0 : 2} />
-      <Ws mark="K" tone="#F97316" name="Kiln Apps" sub="2 projects" />
-      <Ws mark="E" tone="#ECECEE" name="Exo" sub="1 project" />
+      <Ws mark="Z" tone="#A371F7" name="Zephyr" sub="2 projects" pip={clear ? 0 : 2} />
+      <Ws mark="K" tone="#F97316" name="Ember Apps" sub="2 projects" />
+      <Ws mark="E" tone="#ECECEE" name="Orbit" sub="1 project" />
       <div className="so-side-label">Archived <span>8</span></div>
       {[120, 96, 132, 104].map((w, i) => (
         <div key={i} className="so-side-filler"><Bar w={20} h={20} r={5} tone={2} /><span><Bar w={w} h={8} r={4} tone={2} /><Bar w={64} h={7} r={3.5} tone={1} /></span></div>
@@ -101,15 +101,15 @@ const STANDUPS: StandupT[] = [
     done: ['Chat no longer snaps to the bottom while a reply streams, Mac and iPhone (#72)', 'Server, Mac app and iPhone redeployed on 198e853'],
     doing: ['Overview: Needs you moves to a right sidebar', 'System chips in Needs-you cards (#73)'],
     next: ['Hook-question cards land after #73'], prs: [{ n: 72, s: 'merged' }, { n: 73, s: 'open' }] },
-  { ws: 'YOLO', mark: 'Y', tone: '#A371F7', meta: '3 agents · 1m', needs: !clear,
+  { ws: 'Zephyr', mark: 'Z', tone: '#A371F7', meta: '3 agents · 1m', needs: !clear,
     done: ['PR #400 restores 23 pnpm-lock.yaml lines lost in #390 and #386'],
     doing: ['iOS TestFlight release of main 0d6ff2a, held until the production key is found'],
     blocked: clear ? [] : ['DOTENV_PRIVATE_KEY_PRODUCTION is on neither Railway nor EAS'], prs: [{ n: 400, s: 'open' }] },
-  { ws: 'Kiln Apps', mark: 'K', tone: '#F97316', meta: '3 agents · 12m',
+  { ws: 'Ember Apps', mark: 'K', tone: '#F97316', meta: '3 agents · 12m',
     doing: ['App rename: candidates proposed, none checked against the App Store yet'],
-    blocked: ['Local Kiln server (:8787) is off, so the simulator app can\'t load'],
+    blocked: ['Local Ember server (:8787) is off, so the simulator app can\'t load'],
     next: ['Pick a name, then trademark search'] },
-  { ws: 'Exo', mark: 'E', tone: '#ECECEE', meta: '1 agent · 3h',
+  { ws: 'Orbit', mark: 'E', tone: '#ECECEE', meta: '1 agent · 3h',
     done: ['Gate rules plan approved and parked'], next: ['Wave 2 once the verdict table lands'], prs: [{ n: 18, s: 'draft' }] },
 ]
 
@@ -169,7 +169,7 @@ function NeedsYouSidebar({ drawer }: { drawer?: boolean }) {
       </div>
       {clear ? <AllClear /> : (
         <div className="so-needs-scroll">
-          <Group mark="Y" tone="#A371F7" name="YOLO" detail="2 waiting">
+          <Group mark="Z" tone="#A371F7" name="Zephyr" detail="2 waiting">
             <DeckCard index={1} count={2} title="The production key isn't on Railway or EAS. How do we get it?" age="20 minutes ago"
               body="DOTENV_PRIVATE_KEY_PRODUCTION isn't stored on either hosting provider, so I've stopped as briefed. Nothing was deployed or uploaded."
               options={[['Ask a teammate', 'Fastest; keeps the encrypted .env.production.'], ['Rotate the key', 'New key pair, every value re-set with pnpm env:set.'], ['Stop for now', 'Nothing was changed. Resume later.']]} />

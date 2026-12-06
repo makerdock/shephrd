@@ -28,9 +28,9 @@ enum VersionMismatch: Equatable {
         var missing: Set<RequiredRoute> = []
         /// What it says of itself; nil when it can't say.
         var server: UpdateTarget?
-        /// This app against main, from the server on this Mac; nil when it can't say.
-        var app: UpdateTarget?
-        /// This process is an app bundle of a clean commit: one that can be swapped.
+        /// A newer release is published (true), this app is the newest (false), or no check has answered (nil).
+        var appUpdate: Bool?
+        /// This process is an app bundle: one that can be swapped.
         var appReplaceable = true
         var appLevel = AppCompat.level
         var minServer = AppCompat.minServer
@@ -41,8 +41,8 @@ enum VersionMismatch: Equatable {
         var appBehind: Bool { (api?.minApp ?? 1) > appLevel }
     }
 
-    /// Being some commits behind main is not a mismatch: both sides have to be unable to work together, and main has to be
-    /// able to fix it. So a branch build (`custom`) never counts, and neither does a side that already runs main.
+    /// Being some commits behind main is not a mismatch: both sides have to be unable to work together, and an update has to be
+    /// able to fix it. So a server branch build (`custom`) never counts, and neither does an app that is the newest release.
     static func decide(_ f: Facts) -> VersionMismatch? {
         guard f.answering else { return nil }
         if f.serverBehind {
@@ -51,7 +51,7 @@ enum VersionMismatch: Equatable {
             guard let t = f.server, t.mainWouldHelp else { return nil }
             return .server
         }
-        if f.appBehind, f.appReplaceable, f.app?.mainWouldHelp != false { return .app }
+        if f.appBehind, f.appReplaceable, f.appUpdate != false { return .app }
         return nil
     }
 
@@ -107,7 +107,7 @@ extension AppStore {
         guard !demo, state != nil else { return nil }
         // Down, refusing the token (`.offline`) or reconnecting: not answering, so never a mismatch. Mid-update it is.
         return VersionMismatch.decide(.init(
-            answering: connection == .online || serverUpdating, api: serverApi, missing: missingRoutes, server: serverUpdate?.server, app: AppUpdate.shared.status?.app,
+            answering: connection == .online || serverUpdating, api: serverApi, missing: missingRoutes, server: serverUpdate?.server, appUpdate: AppUpdate.shared.updateKnown,
             appReplaceable: AppUpdate.isReplaceable))
     }
 
@@ -123,12 +123,9 @@ extension AppStore {
             return .ready
         case .app:
             let updater = AppUpdate.shared
-            // Client only: no server on this Mac builds the app.
-            if AppUpdate.clientOnly { return .failed(AppUpdate.clientOnlyNote) }
             if let step = updater.step { return .updating(step) }
-            // The server on this Mac builds the app, so it goes first.
-            if updater.localServerTooOld { return .command(UpdateCommand.text(host: nil, os: nil)) }
-            if let problem = updater.error ?? updater.status?.app?.blocked { return .failed(problem) }
+            if let problem = updater.error ?? updater.checkError { return .failed(problem) }
+            if !updater.available { return .failed("No newer release of the app is published yet.") }
             return .ready
         }
     }
@@ -144,7 +141,7 @@ extension AppStore {
     func applyUpdate(_ m: VersionMismatch) async {
         switch m {
         case .server: await updateServer()
-        case .app: await AppUpdate.shared.update()
+        case .app: await AppUpdate.shared.install()
         }
     }
 
@@ -163,13 +160,14 @@ extension AppStore {
         if let info { serverApi = info.api }
         await loadServerUpdate()
         guard serverGeneration == generation else { return }
-        await AppUpdate.shared.load()
+        AppUpdate.shared.proxy = ReleaseProxy(api: api)
+        if AppUpdate.shared.checkedAt == nil { await AppUpdate.shared.check() }
         guard serverGeneration == generation else { return }
         // "Current" may be as of an old fetch of main: look again before believing it.
         let facts = VersionMismatch.Facts(api: serverApi, missing: missingRoutes)
-        if facts.serverBehind, serverUpdate?.server.state == "current", let s = try? await api.checkUpdates(app: nil),
+        if facts.serverBehind, serverUpdate?.server.state == "current", let s = try? await api.checkUpdates(),
            serverGeneration == generation { serverUpdate = s }
-        if facts.appBehind, AppUpdate.shared.status?.app?.state == "current" { await AppUpdate.shared.load(check: true) }
+        if facts.appBehind, !AppUpdate.shared.available { await AppUpdate.shared.check() }
     }
 
     /// While the overlay is up: it goes away by itself, also when the update ran somewhere else.
