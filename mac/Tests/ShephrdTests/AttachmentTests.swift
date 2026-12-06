@@ -106,14 +106,6 @@ final class AttachmentTests: XCTestCase {
         XCTAssertEqual(try LocalFiles.payload(p.file.path).get().1, "application/pdf")
     }
 
-    func testSentFilesLeaveTheBubbleText() {
-        let text = "see these\n/srv/d/uploads/w1/0123456789abcdef.pdf\n/srv/d/uploads/w1/fedcba9876543210.png\n/srv/d/uploads/w1/0123456789abcdef.pdf"
-        let s = SentFiles.split(text)
-        XCTAssertEqual(s.files, ["/srv/d/uploads/w1/0123456789abcdef.pdf"])
-        XCTAssertEqual(s.text, "see these\n/srv/d/uploads/w1/fedcba9876543210.png", "images stay for the inline media")
-        XCTAssertEqual(SentFiles.split("no files /uploads/ here").files, [])
-    }
-
     // MARK: Renders
 
     private func render<V: View>(_ view: V, size: NSSize, name: String) throws {

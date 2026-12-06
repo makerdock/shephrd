@@ -635,9 +635,10 @@ struct UserBubble: View {
 
     var body: some View {
         // Images and videos you named show under the bubble, not as long paths (ChatMediaViews.swift).
-        let segments = MediaText.segments(text)
+        let sent = SentAttachments.split(text)
+        let segments = MediaText.segments(sent.text)
         let media = segments.flatMap { s -> [ChatMedia] in if case .media(let m) = s { return m } else { return [] } }
-        let words = media.isEmpty ? text : segments.compactMap { s -> String? in
+        let words = media.isEmpty ? sent.text : segments.compactMap { s -> String? in
             if case .text(let t) = s { return ChatMediaParser.removingBare(t, media) } else { return nil }
         }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         VStack(alignment: .trailing, spacing: 6) {
@@ -674,6 +675,10 @@ struct UserBubble: View {
             }
             if !media.isEmpty {
                 MediaGroup(items: media, siblings: media.filter { $0.kind == .image }).padding(.leading, 56)
+            }
+            // Uploaded attachments: thumbnails and file chips, the composer's look (SentAttachmentViews.swift).
+            if !sent.items.isEmpty {
+                SentAttachmentRow(items: sent.items).frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 56)
             }
             // "👍 Sent to …", for a turn that answered with tool calls only (the Mac's `AckLine`).
             if let ack, let line = Self.line(ack) {
