@@ -258,7 +258,8 @@ export function analyse(allEvents: readonly LogEvent[], cursor: LogCursor | null
     }
     for (const h of Object.keys(hours)) if (Number(h) < nowHour - 24) delete hours[h];
     const first = g.events[0]!;
-    const frame = first.stack[0] ? `top frame: ${first.stack[0]}` : '';
+    const top = first.stack.find((l) => /^at\s/.test(l));
+    const frame = top ? `top frame: ${top}` : '';
     const detail = [`${g.events.length} events since the last scan`, first.service ? `service: ${first.service}` : '', frame].filter(Boolean).join('; ');
     if (cursor && !known) {
       const crash = g.events.some((e) => /^(?:fatal|critical|crit|alert|emerg(?:ency)?|panic)$/i.test(e.level) || CRASH_TEXT.test(e.message));
