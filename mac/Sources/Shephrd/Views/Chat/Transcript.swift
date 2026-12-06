@@ -237,15 +237,16 @@ struct MessageView: View, Equatable {
         case .user:
             // Pasted image paths show as previews, not as long paths. Images and videos the message names are drawn
             // under the bubble (ChatMediaViews.swift), and the bubble keeps the words.
-            let segments = MediaText.segments(message.text)
+            // Uploaded attachments (the server paths the composer appended) leave the words and show as thumbnails and file chips
+            // under the bubble (SentAttachmentViews.swift); the stored message keeps the paths for the agent.
+            let sent = SentAttachments.split(message.text)
+            let segments = MediaText.segments(sent.text, remote: store.isRemote)
             let media = segments.flatMap { s -> [ChatMedia] in if case .media(let m) = s { return m } else { return [] } }
             let rawText = segments.compactMap { s -> String? in
                 if case .text(let t) = s { return ChatMediaParser.removingBare(t, media) } else { return nil }
             }
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
-            // Files the composer attached (a PDF, a text file) are chips under the bubble, like the composer showed them.
-            let sent = SentFiles.split(rawText)
-            let text = sent.text
+            let text = rawText
             // A decision's button you pressed: "↩︎ <choice>", compact, with the question on hover (SystemChips.swift).
             let pick = message.replyTo?.pickLabel(text)
             VStack(alignment: .trailing, spacing: 6) {
@@ -275,8 +276,8 @@ struct MessageView: View, Equatable {
                     MediaGroupView(items: media, siblings: media.filter { $0.kind == .image })
                         .frame(maxWidth: MediaLayout.maxWidth, alignment: .trailing)
                 }
-                if !sent.files.isEmpty {
-                    HStack(spacing: 8) { ForEach(sent.files, id: \.self) { SentFileChip(path: $0) } }
+                if !sent.items.isEmpty {
+                    SentAttachmentRow(items: sent.items).frame(maxWidth: 460, alignment: .trailing)
                 }
                 HStack(spacing: 4) {
                     AgoText(prefix: "You · ", ts: message.ts)
