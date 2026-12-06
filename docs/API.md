@@ -316,6 +316,8 @@ Not on the phone's allowlist; full-scope devices (a paired Mac) can use them, wi
 | POST | `/github/clone` `{fullName}` | 202 `GithubCloneJob`. Clones into `<codeDir>/<repo>` with `POST /workspaces`' `cloneRepo`, over the protocol `gh` is set to. A folder there whose `origin` is the same repo is **reused** (`reused: true`); one holding anything else moves the clone to `<repo>-2`, `-3`… For HTTPS, git asks `gh auth git-credential` for github.com only, over a pipe: no token in argv, the URL, a log or the checkout. Then the Workspace opens as `POST /workspaces` opens one (an already-open one is the answer). One job per repo at a time: a second POST returns the running one. 400 for a name that isn't `owner/repo`, or whose repo starts with a dot or dash. |
 | GET | `/github/clone/:id` | The `GithubCloneJob`: `cloning` (`phase` Preparing / Downloading / Unpacking / Checking out files, `percent` 0–100 over the whole clone, 15 min limit) → `opening` → `done` (`workspaceId`) or `failed` (`error`; git's own text only goes to the server log, redacted). A failed clone leaves no folder; one whose Workspace didn't open is kept and named. Jobs live in memory for 30 minutes. 404 for an unknown id. |
 
+All four `/github/*` routes are also on the phone's LAN allowlist (the iPhone's Add project → GitHub tab): the phone sends only an `owner/repo` name, the server builds the URL and folder. `POST /github/clone` also refuses (403) any repo the `gh` login doesn't list under you or one of your orgs.
+
 ## PA (one global chat, reachable from any Workspace)
 
 | Method | Path | Does |

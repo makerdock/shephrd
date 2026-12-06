@@ -67,6 +67,9 @@ struct RootView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-homeFixture") {
             // `-homeFixture`: the projects pager and bar on made-up projects with long chats (HomeFixtures.swift).
             HomeFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-addProjectFixture") {
+            // `-addProjectFixture [list|search|clone|failed|signedout|nogh|access|offline|worst|folder]`: Add project's GitHub tab on made-up repos (AddProjectFixtures.swift).
+            AddProjectFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-skillsFixture") {
             // `-skillsFixture [list|search|unavailable]`: the Workspace Skills page on made-up skills, phone scope (SkillsView.swift).
             SkillsFixtureScreen()

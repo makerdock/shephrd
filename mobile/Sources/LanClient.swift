@@ -522,6 +522,26 @@ final class LanClient: @unchecked Sendable {
                        body: OpenWorkspaceRequest(repoUrl: repoUrl, parentDir: parentDir), timeout: 360)
     }
 
+    // MARK: Add from GitHub (docs/API.md "GitHub"): the Mac's own `gh` login lists; the phone only names `owner/repo`.
+
+    /// `GET /api/github/owners`: you and your orgs, or why there are none (no `gh`, signed out).
+    func githubOwners() async throws -> GithubOwners { try await send(GithubOwners.self, "GET", "api/github/owners", timeout: 60) }
+
+    /// `GET /api/github/owners/:owner/repos`: one page, most recently pushed first, filtered by `query`.
+    func githubRepos(owner: String, query: String, page: Int) async throws -> GithubRepoPage {
+        var q = [URLQueryItem(name: "page", value: String(page)), URLQueryItem(name: "perPage", value: "30")]
+        if !query.isEmpty { q.append(URLQueryItem(name: "q", value: query)) }
+        let owner = owner.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? owner
+        return try await send(GithubRepoPage.self, "GET", "api/github/owners/\(owner)/repos", query: q, timeout: 60)
+    }
+
+    /// `POST /api/github/clone`: starts cloning `fullName` into the Mac's code folder and opening it (poll `githubCloneJob`).
+    func githubClone(fullName: String) async throws -> GithubCloneJob {
+        try await send(GithubCloneJob.self, "POST", "api/github/clone", body: GithubCloneRequest(fullName: fullName))
+    }
+
+    func githubCloneJob(id: String) async throws -> GithubCloneJob { try await send(GithubCloneJob.self, "GET", "api/github/clone/\(id)") }
+
     /// Raw bytes from the Mac (an image, e.g. a project logo): `url` is absolute or a path on `base`. The token is only
     /// sent to the Mac's own address; anything else is refused rather than fetched without the pin.
     func data(_ url: URL) async throws -> Data {
