@@ -47,7 +47,7 @@ describe('a NoMac run starts from a clean tree (no Mac needed)', () => {
     const r = spawnSync('bash', [path.join(scripts, 'nomac-run.sh'), 'cd mac && swift test --filter X'], { cwd: repo, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOG: log } });
     assert.equal(r.status, 0, r.stderr);
     const calls = fs.readFileSync(log, 'utf8').trim().split('\n');
-    assert.deepEqual(calls, ['nomac sync . --overwrite --delete', "nomac exec --wait 600 -- bash -c bash mac/scripts/nomac-prune.sh && cd mac && swift test --filter X"]);
+    assert.deepEqual(calls, ['nomac sync . --overwrite --delete', "nomac exec --wait 600 -- bash -c export NOMAC_OUT='nomac-out'; rm -rf 'nomac-out' && mkdir -p 'nomac-out' && bash mac/scripts/nomac-prune.sh && cd mac && swift test --filter X", 'nomac pull ./nomac-out']);
     assert.deepEqual(fs.readFileSync(path.join(repo, '.nomac-manifest'), 'utf8').trim().split('\n').sort(), ['mac/Sources/A.swift', 'untracked.txt']);
   });
 
