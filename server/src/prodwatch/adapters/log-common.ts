@@ -1,4 +1,5 @@
 import { redact } from '../../redact.ts';
+import { HttpError, createGuard, stripPersonal, type KitFetch } from '../adapter-kit.ts';
 import { SPIKE_FLOOR, isSpike } from '../baseline.ts';
 import type { ResolvedConnection } from '../connect.ts';
 import { fingerprint, signatureOf } from '../fingerprint.ts';
@@ -28,21 +29,6 @@ const EXCERPT_CHARS = 400;
 const STACK_LINES = 8;
 
 // ---- Cleaning -----------------------------------------------------------------------------------------
-
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
-const OCTET = String.raw`(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)`;
-const IPV4 = new RegExp(String.raw`(?<![\w.])${OCTET}(?:\.${OCTET}){3}(?![\w]|\.\d)`, 'g');
-/** Full form (eight groups), or any form with `::` (hex groups around it, optionally an IPv4 tail). Plain `12:30:00` times match neither. */
-const H = '[0-9a-fA-F]{1,4}';
-const IPV6 = new RegExp(
-  String.raw`(?<![\w:])(?:::ffff:${OCTET}(?:\.${OCTET}){3}|(?:${H}:){7}${H}|(?:${H}:){1,7}:(?:${H}(?::${H}){0,6})?|::(?:${H}(?::${H}){0,6})?)(?![\w:])`,
-  'g',
-);
-
-/** Emails and IP addresses out of a string. */
-export function stripPersonal(text: string): string {
-  return text.replace(EMAIL, '[email]').replace(IPV6, '[ip]').replace(IPV4, '[ip]');
-}
 
 /** A one-line, redacted, bounded version of untrusted text, with `secrets` (this call's literal keys) removed wherever they appear. */
 export function createClean(secrets: readonly string[]): (text: unknown, max: number) => string {
@@ -105,18 +91,9 @@ export function filterLines(events: readonly LogEvent[], text: string | undefine
 
 // ---- HTTP, backoff, call cap -------------------------------------------------------------------------
 
-export type LogFetch = (
-  url: string,
-  init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string; redirect: 'error'; signal: AbortSignal },
-) => Promise<{ status: number; ok: boolean; headers: { get(name: string): string | null }; json(): Promise<unknown> }>;
+export type LogFetch = KitFetch;
 
-export class HttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
+export { HttpError, stripPersonal };
 
 const num = (v: unknown) => {
   const n = Number(v);
@@ -148,22 +125,7 @@ export function createLogClient(opts: LogClientOptions) {
   const { label, hosts } = opts;
   const cap = opts.callsPerDay ?? CALLS_PER_DAY;
   const doFetch: LogFetch = opts.fetch ?? ((url, init) => fetch(url, init) as ReturnType<LogFetch>);
-  const blocked = new Map<string, { until: number; failures: number }>();
-  const calls = new Map<string, { day: number; n: number }>();
-
-  function gate(sourceId: string, now: number) {
-    const b = blocked.get(sourceId);
-    if (b && now < b.until) throw new Error(`${label} is backing off (retry in ${Math.ceil((b.until - now) / 1000)}s)`);
-    const day = Math.floor(now / DAY_MS);
-    const c = calls.get(sourceId);
-    if (!c || c.day !== day) calls.set(sourceId, { day, n: 0 });
-    if (calls.get(sourceId)!.n >= cap) throw new Error(`${label} call cap reached for today (${cap})`);
-  }
-
-  function backoff(sourceId: string, now: number, retryAfterMs: number) {
-    const failures = (blocked.get(sourceId)?.failures ?? 0) + 1;
-    blocked.set(sourceId, { failures, until: now + Math.min(MAX_BACKOFF_MS, Math.max(retryAfterMs, MIN_INTERVAL_MS * 2 ** (failures - 1))) });
-  }
+  const guard = createGuard({ name: label, minIntervalMs: MIN_INTERVAL_MS, callsPerDay: cap, maxBackoffMs: MAX_BACKOFF_MS });
 
   return {
     /**
@@ -174,7 +136,7 @@ export function createLogClient(opts: LogClientOptions) {
     async call<T>(c: Callee, keyIds: readonly string[], build: (keys: string[]) => Request, parse: (json: unknown, clean: ReturnType<typeof createClean>) => T): Promise<T> {
       if (!c.conn) throw new Error(`${label} is not connected`);
       if (c.conn.via !== 'secret') throw new Error(`${label} connects with an API key only`);
-      gate(c.sourceId, c.now);
+      guard.gate(c.sourceId, c.now);
       let keys: string[] = keyIds.map((id) => (c.conn as Extract<ResolvedConnection, { via: 'secret' }>).secret(id) ?? '');
       const missing = keyIds.filter((_, i) => !keys[i]);
       if (missing.length) {
@@ -186,14 +148,14 @@ export function createLogClient(opts: LogClientOptions) {
         const req = build(keys);
         const host = new URL(req.url).hostname;
         if (!hosts.has(host)) throw new Error(`${label}: ${host} is not an allowed host`);
-        calls.get(c.sourceId)!.n++;
+        guard.count(c.sourceId);
         const res = await doFetch(req.url, { method: req.method, headers: req.headers, body: req.body, redirect: 'error', signal: AbortSignal.timeout(20_000) });
         if (res.status === 429 || res.status >= 500) {
-          backoff(c.sourceId, c.now, num(res.headers.get('retry-after')) * 1000);
+          guard.fail(c.sourceId, c.now, num(res.headers.get('retry-after')) * 1000);
           throw new HttpError(res.status, `${label} answered ${res.status}`);
         }
         if (!res.ok) throw new HttpError(res.status, `${label} answered ${res.status}`);
-        blocked.delete(c.sourceId);
+        guard.ok(c.sourceId);
         return parse(await res.json(), clean);
       } catch (err) {
         if (err instanceof HttpError) throw err;
