@@ -169,7 +169,7 @@ test('a missing key, or a Composio connection, is refused without a call', async
   const { f, seen } = fake(() => fixture('history'));
   const noKey = createDatadogAdapter({ fetch: f as never, connection: () => ({ via: 'secret', ids: [], secret: (id) => (id === 'prodwatch-datadog-api' ? API : null) }) });
   await assert.rejects(scan(noKey, null, T0), /key not set \(prodwatch-datadog-app\)/);
-  const viaComposio = createDatadogAdapter({ fetch: f as never, connection: () => ({ via: 'composio', toolkit: 'datadog', execute: async () => ({}) }) });
+  const viaComposio = createDatadogAdapter({ fetch: f as never, connection: () => ({ via: 'composio', toolkit: 'datadog', execute: (async () => ({})) as never }) });
   await assert.rejects(scan(viaComposio, null, T0), /API key only/);
   const none = createDatadogAdapter({ fetch: f as never, connection: () => null });
   await assert.rejects(scan(none, null, T0), /not connected/);

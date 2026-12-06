@@ -158,7 +158,7 @@ test('the token goes only in the header, and appears nowhere in signals, errors,
 test('a missing token or a Composio connection is refused without a call', async () => {
   const { f, seen } = fake(() => fixture('history'));
   await assert.rejects(scan(createBetterStackAdapter({ fetch: f as never, connection: () => ({ via: 'secret', ids: [], secret: () => null }) }), null, T0), /key not set/);
-  await assert.rejects(scan(createBetterStackAdapter({ fetch: f as never, connection: () => ({ via: 'composio', toolkit: 'x', execute: async () => ({}) }) }), null, T0), /API key only/);
+  await assert.rejects(scan(createBetterStackAdapter({ fetch: f as never, connection: () => ({ via: 'composio', toolkit: 'x', execute: (async () => ({})) as never }) }), null, T0), /API key only/);
   await assert.rejects(scan(createBetterStackAdapter({ fetch: f as never, connection: () => null }), null, T0), /not connected/);
   assert.equal(seen.length, 0);
 });
