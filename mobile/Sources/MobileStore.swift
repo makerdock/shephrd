@@ -1389,6 +1389,28 @@ final class MobileStore {
         return result.workspaceId
     }
 
+    // MARK: Add from GitHub
+
+    /// The tab's reads and clone, through the paired connection.
+    var githubFeed: GitHubFeed {
+        GitHubFeed(
+            owners: { try await self.pairedClient().githubOwners() },
+            repos: { owner, query, page in try await self.pairedClient().githubRepos(owner: owner, query: query, page: page) },
+            clone: { name in try await self.pairedClient().githubClone(fullName: name) },
+            job: { id in try await self.pairedClient().githubCloneJob(id: id) })
+    }
+
+    private func pairedClient() throws -> LanClient {
+        guard let client else { throw LanClient.Failure.http(0, "Not connected") }
+        return client
+    }
+
+    /// A clone finished on the Mac: reload `state` so the new project is there to select.
+    func reloadAfterOpen() async {
+        guard let client, let s = try? await client.state() else { return }
+        if isCurrent(client) { state = s }
+    }
+
     /// Bytes for an image the Mac serves (`ProjectIcon`'s logo seam); nil when unavailable, so the caller keeps its fallback.
     func imageData(_ url: URL) async -> Data? {
         try? await client?.data(url)

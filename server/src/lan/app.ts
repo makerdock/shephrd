@@ -47,7 +47,7 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
 /**
  * The routes a paired phone can use: read Workspaces, Sessions and plans, read and write the Workspace agent chat, and
  * attach images to that chat (`/uploads`: an image or text file into the data dir, nothing else), open a Workspace on an existing repo under home (list the reopenable ones, open one; workspaces/open.ts checks the
- * path), read one Workspace's "Needs you" feed (the Mac's card; scoped to that Workspace's id, 404 for an unknown one),
+ * path), browse the `gh` login's repos and clone one (`/github/*`), read one Workspace's "Needs you" feed (the Mac's card; scoped to that Workspace's id, 404 for an unknown one),
  * list and view HTML artifacts (read-only) and run one of an artifact's quick actions (by index), and read the projects' standups (the Overview page; read-only, each
  * Workspace's card built from its own facts).
  * view the QA media on cards and in chat (`/api/media`, read-only: image and video files under the data dir or a
@@ -109,6 +109,13 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/lan/me'),
   route('GET', '/api/workspaces/known'),
   route('POST', '/api/workspaces'),
+  // "Add from GitHub" (github/routes.ts): the owners and repos the server's own `gh` login can list, and clone one by its
+  // `owner/repo` name into the code folder (never a URL or a path from the phone: the server builds both) and open it.
+  // Signing in stays on the Mac; no token is ever sent.
+  route('GET', '/api/github/owners'),
+  route('GET', '/api/github/owners/:owner/repos'),
+  route('POST', '/api/github/clone'),
+  route('GET', '/api/github/clone/:id'),
   route('GET', '/api/workspaces/:id/attention'),
   // A delivered plan/ops/answer card's decision (approve / request changes, done / retry, got it): recorded on its
   // request and passed to its Session, as a message would be. Nothing merges, discards or force-closes.

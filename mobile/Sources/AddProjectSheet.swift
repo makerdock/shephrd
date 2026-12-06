@@ -4,7 +4,24 @@ import SwiftUI
 /// one on another repo on the Mac. Both go through the Mac's own routes (`GET /api/workspaces/known`,
 /// `POST /api/workspaces`), which open a Workspace only on an existing git repo inside the Mac user's home — or clone an
 /// HTTPS or SSH git URL into a folder inside it (the same route, `repoUrl` + `parentDir`; the server checks both).
+/// The **GitHub** tab (AddProjectGitHub.swift) is the Mac's: pick you or an org, search, Add (clone + open) or Open.
 struct AddProjectSheet: View {
+    enum Mode: String, CaseIterable { case folder = "Folder or URL", github = "GitHub" }
+
+    init(fixture: AddProjectFixture? = nil, onOpened: @escaping (String) -> Void) {
+        self.onOpened = onOpened
+        self.fixture = fixture
+        _mode = State(initialValue: fixture?.mode ?? .folder)
+        _known = State(initialValue: fixture?.known)
+        let b = GitHubBrowser()
+        fixture?.seed?(b)
+        _browser = State(initialValue: b)
+    }
+
+    private let fixture: AddProjectFixture?
+    @State private var mode: Mode
+    @State private var browser: GitHubBrowser
+    private var feed: GitHubFeed { fixture?.feed ?? store.githubFeed }
     @Environment(MobileStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let onOpened: (String) -> Void
@@ -32,6 +49,23 @@ struct AddProjectSheet: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 List {
+                    Section {
+                        Picker("Add from", selection: $mode) {
+                            ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        .listRowBackground(Color.clear)
+                    }
+
+                    if mode == .github {
+                        GitHubSections(browser: browser, feed: feed, home: known?.home, reopening: busy,
+                                       onAdd: { r in Task { await browser.start(feed, r) } },
+                                       onOpen: { reopen($0) })
+                        if let error {
+                            Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.needs).listRowBackground(Theme.surface1) }
+                        }
+                    } else {
                     Section {
                         if let known {
                             if known.known.isEmpty {
@@ -132,6 +166,7 @@ struct AddProjectSheet: View {
                     if let error {
                         Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.needs).listRowBackground(Theme.surface1) }
                     }
+                    }
                 }
                 .scrollContentBackground(.hidden)
                 .background(Theme.sheet)
@@ -140,11 +175,23 @@ struct AddProjectSheet: View {
                 .scrollDismissesKeyboard(.interactively)
                 .keepsVisible(pathFocused ? "path" : nil, in: proxy)
                 .onChange(of: pathFocused) { _, f in if f { detent = .large } }
+                // A list of repos wants the height (and the keyboard for its search); drag down for the short sheet.
+                .onChange(of: mode) { _, m in if m == .github { detent = .large } }
+                .onAppear { if mode == .github { detent = .large } }
                 .navigationTitle("Add a project")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.fontWeight(.semibold).tint(Theme.accent) } }
                 .task { await load() }
-                .refreshable { await load() }
+                .refreshable {
+                    await load()
+                    if mode == .github { await browser.loadOwners(feed) }
+                }
+                // A clone the GitHub tab started: follow it until it settles, then open the project it made.
+                .task(id: browser.job?.id) {
+                    guard browser.running, let id = await browser.follow(feed) else { return }
+                    await store.reloadAfterOpen()
+                    onOpened(id)
+                }
             }
         }
         // Content height rather than a full-height sheet with half of it empty; drag up for the rest.
@@ -154,6 +201,7 @@ struct AddProjectSheet: View {
     }
 
     private func load() async {
+        guard fixture == nil else { return }
         do {
             known = try await store.knownWorkspaces()
             loadError = nil
@@ -183,6 +231,21 @@ struct AddProjectSheet: View {
             } catch {
                 self.error = error.localizedDescription
             }
+            busy = nil
+        }
+    }
+
+    /// A repo that was already a project: go to the open one, or reopen the one that had a Workspace.
+    private func reopen(_ ws: GithubRepoWorkspace) {
+        if ws.state == .open, let id = ws.workspaceId {
+            onOpened(id)
+            return
+        }
+        guard busy == nil else { return }
+        busy = ws.root
+        error = nil
+        Task {
+            do { onOpened(try await store.openWorkspace(root: ws.root)) } catch { self.error = error.localizedDescription }
             busy = nil
         }
     }
