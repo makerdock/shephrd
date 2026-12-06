@@ -140,3 +140,26 @@ test('two instances share one provider: the sweep of A never deletes B\'s boxes 
   assert.ok(p.boxes.has(boxB.id) && p.boxes.has('box-old'));
   assert.equal(p.calls.filter((c) => c.op === 'remove').length, 1);
 });
+
+test("an untagged box recorded in A's data dir is reaped by A, and never touched by B", async () => {
+  const p = new FakeProvider();
+  p.handlers.push({ match: 'git rev-list --count', reply: () => ({ code: 0, stdout: `${PUSHED}\n`, stderr: '' }) });
+  // Made before the instance label existed: no shephrd_instance. A's registry records it; B's data dir has never seen it.
+  p.boxes.set('box-old', { id: 'box-old', name: 'shephrd-wk-old', state: 'running', meta: { shephrd: '1', shephrd_role: 'worker' } });
+  p.boxes.set('box-unknown', { id: 'box-unknown', name: 'shephrd-wk-x', state: 'running', meta: { shephrd: '1', shephrd_role: 'worker' } });
+  const regA = new WorkerBoxRegistry(null);
+  regA.add({ paneId: 'wH:p9', boxId: 'box-old', parentPaneId: 'wH:p5', workspaceId: 'wH', repo: 'makerdock/shephrd', branch: 'feat/old', startedAt: Date.now() });
+  const regB = new WorkerBoxRegistry(null);
+  const mk = (instanceId: string, reg: WorkerBoxRegistry) => new CloudBoxes(p, { instanceId, recorded: () => new Set(reg.all().map((e) => e.boxId)), settings });
+  let t = Date.now();
+  const sweep = (c: CloudBoxes, reg: WorkerBoxRegistry) => new WorkerBoxes({ registry: reg, boxes: c, untrack: () => {}, livePanes: () => new Set(), now: () => t, log: () => {} });
+  const b = sweep(mk('inst-b', regB), regB);
+  const a = sweep(mk('inst-a', regA), regA);
+  await b.sweep();
+  await a.sweep();
+  t += 3 * 3600_000;
+  assert.deepEqual(await b.sweep(), []);
+  assert.equal(p.boxes.size, 2, 'B deletes nothing');
+  assert.deepEqual(await a.sweep(), ['box-old']);
+  assert.ok(p.boxes.has('box-unknown'), "an unrecorded untagged box is still left alone by A");
+});

@@ -38,6 +38,8 @@ export interface MachineDeps {
   nomac: NomacRunner;
   /** This instance's id; a box with another id, or none, is shown as "not ours" (never swept). Absent: not marked. */
   instanceId?: () => string;
+  /** Whether this instance's own data dir records the box (made before labels existed): then it is ours. */
+  recorded?: (boxId: string) => boolean;
   /** Whether box activity leases have an Instabox REST credential; absent: not checked. */
   leaseCredential?: () => boolean;
   /** NoMac's daily cap and credit used today; absent: the row shows credit only. */
@@ -215,7 +217,7 @@ export async function assembleMachines(deps: MachineDeps): Promise<MachineList> 
       const parent = w && sessions.find((s) => s.panes?.includes(w.parentPaneId));
       const owner = own ? ownerOf(own, 'session') : parent ? ownerOf(parent, 'worker') : null;
       // Without the Worker list a Worker's box would read as an orphan; call it owned rather than guess.
-      machines.push(boxMachine(b, owners, workers.has(b.id) || (!workersR.ok && b.meta.shephrd_role === 'worker'), now, owner, b.meta.shephrd_workspace ? (deps.workspaceName?.(b.meta.shephrd_workspace) ?? null) : null, deps.instanceId ? ownershipOf(b, deps.instanceId()) : 'ours'));
+      machines.push(boxMachine(b, owners, workers.has(b.id) || (!workersR.ok && b.meta.shephrd_role === 'worker'), now, owner, b.meta.shephrd_workspace ? (deps.workspaceName?.(b.meta.shephrd_workspace) ?? null) : null, deps.instanceId ? ownershipOf(b, deps.instanceId(), deps.recorded) : 'ours'));
     }
     // Each Session's cost today: its own box plus its Workers' boxes.
     const perSession = new Map<string, number>();

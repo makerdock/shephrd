@@ -29,9 +29,13 @@ export const PARENT_PANE_META = 'shephrd_parent_pane';
 /** Which Shephrd instance (data dir) made the box: every sweep and delete is limited to boxes carrying its own id. */
 export const INSTANCE_META = 'shephrd_instance';
 
-/** Whose box this is, from its label: ours, another instance's, or untagged (made before the label existed). */
+/**
+ * Whose box this is: ours (our label, or no label but recorded in this instance's own data dir, e.g. made before the
+ * label existed), another instance's (never ours, recorded or not), or untagged and unrecorded (left alone).
+ */
 export type BoxOwnership = 'ours' | 'foreign' | 'untagged';
-export const ownershipOf = (b: Pick<Box, 'meta'>, instanceId: string): BoxOwnership => (b.meta[INSTANCE_META] === undefined ? 'untagged' : b.meta[INSTANCE_META] === instanceId ? 'ours' : 'foreign');
+export const ownershipOf = (b: Pick<Box, 'id' | 'meta'>, instanceId: string, recorded?: (boxId: string) => boolean): BoxOwnership =>
+  b.meta[INSTANCE_META] === undefined ? (recorded?.(b.id) ? 'ours' : 'untagged') : b.meta[INSTANCE_META] === instanceId ? 'ours' : 'foreign';
 
 export interface CloudSettings {
   snapshot: string | null;
@@ -92,10 +96,13 @@ export class CloudBoxes {
   private readonly gate = new CapGate();
   /** This instance's id (`instance-id.ts`). The default is a throwaway one, so a caller that forgets it owns nothing. */
   readonly instanceId: string;
+  /** Ids of boxes this instance's own data dir / herdr records (its Workers' registry, bridge offsets, its Sessions' panes). */
+  private readonly recorded: () => ReadonlySet<string>;
 
-  constructor(provider: BoxProvider, opts: { instanceId?: string; caps?: () => CloudCaps; settings?: () => CloudSettings; secrets?: () => CloudSecretNames; nomac?: (name: string) => Promise<string | null>; skills?: () => readonly BoxSkillSpec[] } = {}) {
+  constructor(provider: BoxProvider, opts: { instanceId?: string; recorded?: () => ReadonlySet<string>; caps?: () => CloudCaps; settings?: () => CloudSettings; secrets?: () => CloudSecretNames; nomac?: (name: string) => Promise<string | null>; skills?: () => readonly BoxSkillSpec[] } = {}) {
     this.provider = provider;
     this.instanceId = opts.instanceId ?? `ephemeral-${randomUUID()}`;
+    this.recorded = opts.recorded ?? (() => new Set());
     this.caps = opts.caps ?? (() => readCaps(process.env, readInstaboxPrefs()));
     this.settings = opts.settings ?? (() => readSettings(process.env, readInstaboxPrefs().plan));
     this.secrets = opts.secrets ?? (() => secretNames());
@@ -121,9 +128,14 @@ export class CloudBoxes {
     return this.provider.list({ [APP_META]: '1' }).then((all) => all.filter((b) => b.state !== 'gone'));
   }
 
+  owns(b: Pick<Box, 'id' | 'meta'>): boolean {
+    const rec = this.recorded();
+    return ownershipOf(b, this.instanceId, (id) => rec.has(id)) === 'ours';
+  }
+
   /** The boxes this instance made. The only list a sweep or an orphan check may delete from. */
   async ours(): Promise<Box[]> {
-    return (await this.alive()).filter((b) => ownershipOf(b, this.instanceId) === 'ours');
+    return (await this.alive()).filter((b) => this.owns(b));
   }
 
   /** The cap decision for one more box, without starting it. */
@@ -197,7 +209,7 @@ export class CloudBoxes {
     if (!mine) return { closed: false, reason: "the provider's box list can't be read, so it can't be checked that the box is this instance's" };
     const box = mine.find((b) => b.id === boxId);
     if (!box) return { closed: true, deleted: false };
-    if (ownershipOf(box, this.instanceId) !== 'ours') return { closed: false, reason: `the box ${boxId} was not made by this Shephrd instance, so it is left alone` };
+    if (!this.owns(box)) return { closed: false, reason: `the box ${boxId} was not made by this Shephrd instance, so it is left alone` };
     if (!opts.discard) {
       const out = await this.provider.exec(boxId, unpushedScript(repo), { timeoutMs: 60_000 }).catch(() => null);
       const facts = parseUnpushed(out?.code === 0 ? out.stdout : '');

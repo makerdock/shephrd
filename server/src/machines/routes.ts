@@ -52,6 +52,7 @@ export function liveMachineDeps(fleet: Fleet): MachineDeps {
       capUsd: () => readCaps(process.env, readInstaboxPrefs()).dailyUsd,
     },
     instanceId: () => instanceId(config.dataDir),
+    recorded: (id) => cloud().boxes.owns({ id, meta: {} }),
     nomac: realNomac,
     leaseCredential: hasLeaseCredential,
     nomacSpend: liveNomacSpend,
