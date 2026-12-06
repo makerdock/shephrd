@@ -1724,6 +1724,8 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     var check: String? = nil
     /// Set only on a card in the snoozed list (SSE `attention` `snoozed`, `GET /workspaces/:id/attention/snoozed`).
     var snooze: AttentionSnooze? = nil
+    /// True on a visible card that came back from a snooze because something new happened on it (its label says "New").
+    var woke: Bool? = nil
     /// A `blocked` card for an agent stuck on a terminal prompt read off its screen (ScreenPrompt.swift): a Workspace's
     /// Lead or Worker (`blocked:<pane>:<prompt id>`) or an idea's agent (`stuck:<ideaId>:<prompt id>`). Answered with
     /// `POST /api/screen-prompts/:id/answer`.

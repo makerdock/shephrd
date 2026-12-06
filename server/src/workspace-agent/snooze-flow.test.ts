@@ -124,13 +124,14 @@ test('a snoozed card hides until its time, its PR, its Session or you wake it', 
   await until(shown, 'woken by the PR');
   assert.equal(getSnooze(id), null);
 
-  // Its Session reports: it wakes.
+  // Its Session reports, or the Workspace agent nudges it (recovery, liveness): nothing is new, it stays snoozed.
   attention.snooze(id, hour);
-  attention.reported('t-snooze');
-  await until(shown, 'woken by a report');
+  attention.reported('t-snooze', 'progress');
+  markActed('t-snooze', Date.now(), false);
+  await settle();
+  assert.equal(shown(), false, 'a report or an agent nudge does not wake it');
 
   // You message its Session: it wakes.
-  attention.snooze(id, hour);
   markActed('t-snooze');
   await until(shown, 'woken by a message');
 

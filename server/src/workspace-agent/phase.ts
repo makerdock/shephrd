@@ -24,18 +24,18 @@ const upsertDone = db.prepare(
 );
 const read = db.prepare(`SELECT acted_at, done_at FROM session_phase WHERE orchestrator_id = ?`);
 
-const actedListeners = new Set<(orchestratorId: string) => void>();
+const actedListeners = new Set<(orchestratorId: string, byUser: boolean) => void>();
 
 /** Called on every `markActed` (attention.ts re-evaluates "Needs you" at once). Returns the unsubscribe. */
-export function onActed(fn: (orchestratorId: string) => void): () => void {
+export function onActed(fn: (orchestratorId: string, byUser: boolean) => void): () => void {
   actedListeners.add(fn);
   return () => actedListeners.delete(fn);
 }
 
-/** You (or the Workspace agent) sent it something: the ball is in its court. */
-export function markActed(orchestratorId: string, at = Date.now()) {
+/** You (or the Workspace agent: `byUser` false) sent it something: the ball is in its court. */
+export function markActed(orchestratorId: string, at = Date.now(), byUser = true) {
   upsertActed.run(orchestratorId, at);
-  for (const fn of actedListeners) fn(orchestratorId);
+  for (const fn of actedListeners) fn(orchestratorId, byUser);
 }
 
 /** Its lead finished a turn after working. */
