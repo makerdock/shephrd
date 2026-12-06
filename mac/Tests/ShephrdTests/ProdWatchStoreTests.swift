@@ -33,7 +33,16 @@ final class ProdWatchStoreTests: XCTestCase {
         XCTAssertNil(json?["caps"])
     }
 
-    func testUnavailableActionsStayOff() {
-        XCTAssertFalse(ProdWatchActions.available)
+    func testComposioOnlyForKindsWithAToolkit() {
+        for k in [DataSourceKind.vercel, .posthog, .sentry, .supabase] { XCTAssertTrue(ProdWatchModel.hasComposio(k)) }
+        for k in [DataSourceKind.datadog, .axiom, .betterstack, .cloudflare, .appstore, .shephrdJournal] { XCTAssertFalse(ProdWatchModel.hasComposio(k)) }
+        XCTAssertFalse(ProdWatchModel.connectable(.firebaseCrashlytics))
+        XCTAssertTrue(ProdWatchModel.connectable(.datadog))
+    }
+
+    func testSourceLookupFindsTheLiveRow() {
+        let m = ProdWatchModel(ProdWatchFixtures.detectOnly())
+        XCTAssertEqual(m.source("s-wA-supabase")?.status, .detected)
+        XCTAssertNil(m.source("nope"))
     }
 }
