@@ -23,6 +23,7 @@ import { config } from '../config.ts';
 import { MEDIA_TYPES, storeMediaFile } from '../media/media.ts';
 import { type CallEntry, OUTBOX_ROUTES } from './outbox.ts';
 import type { BoxProvider } from './provider.ts';
+import { recordMacStarter } from '../machines/nomac-macs.ts';
 import { requestSecretCall } from '../secrets/cloud.ts';
 import { PULL_ARTIFACT_MAX_BYTES, PULL_MEDIA_MAX_BYTES, PullError, checkCwd, cloudPullDir, pullPath, safeRel } from './pull.ts';
 
@@ -79,6 +80,7 @@ const MAX_ERROR_CHARS = 2000;
 
 const MCP = '/api/mcp';
 const PANE_RE = /^[A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{1,32}$/;
+const MAC_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const REMINDER_RE = /^rm-[A-Za-z0-9-]{1,40}$/;
 const IDEA_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
@@ -281,6 +283,16 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   report_to_workspace: post(OUTBOX_ROUTES.report, { handler: reportFromBox }),
   report_plan: post(OUTBOX_ROUTES.plan),
   submit_feedback: post(`${MCP}/feedback`),
+
+  // The box's `nomac` shim after a successful `nomac start` / `attach`: who started the Mac, for the Machines page.
+  nomac_started: {
+    method: 'POST',
+    route: () => '',
+    handler: async (a, ctx) => {
+      recordMacStarter(str(a, 'mac', MAC_RE, 'NoMac session id'), ctx.paneId, ctx.boxId);
+      return { ok: true, status: 200, result: { ok: true } };
+    },
+  },
 
   // Request / response.
   hierarchy: get(`${MCP}/hierarchy`),

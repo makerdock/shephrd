@@ -212,16 +212,18 @@ struct MachinesView: View {
             ForEach(boxes) { b in
                 MachinesRow(warn: b.box?.orphan == true) {
                     VStack(alignment: .leading, spacing: 3) {
+                        ownerLines(b.owner, kind: "box", orphan: b.box?.orphan == true, workspaceName: b.box?.workspaceName, workerWithoutOwner: b.box?.worker == true)
                         HStack(spacing: 6) {
-                            Text(Self.shortId(b.id)).font(.system(size: 12.5, weight: .medium, design: .monospaced)).foregroundStyle(Theme.textStrong)
+                            Text(Self.shortId(b.id)).font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(Theme.text)
                             Text(b.name).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
-                            if b.box?.orphan == true { MachinesTag("no Session owns it", warn: true) }
                         }
                         Text(Self.boxDetail(b)).font(Theme.font(12)).foregroundStyle(Theme.text)
                         if let why = b.box?.ownerSessionId.flatMap({ store.orchestrator($0) })?.execution?.whyLine { Text(why).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint) }
                     }
+                    .contentShape(Rectangle())
+                    .onTapGesture { if let id = b.owner?.sessionId ?? b.box?.ownerSessionId { store.openSession(id) } }
                 } actions: {
-                    if let owner = b.box?.ownerSessionId { Button("Open Session") { store.openSession(owner) } }
+                    if let owner = b.owner?.sessionId ?? b.box?.ownerSessionId { Button("Open Session") { store.openSession(owner) } }
                     if b.actions.contains(.resume) { Button("Resume") { run(b, .resume) } }
                     if b.actions.contains(.stop) { Button("Stop") { confirming = Confirm(machine: b, action: .stop) } }
                     if b.actions.contains(.delete) { Button("Delete…", role: .destructive) { confirming = Confirm(machine: b, action: .delete) } }
@@ -229,6 +231,25 @@ struct MachinesView: View {
                 .disabled(machines.busy.contains(b.id))
             }
             if let error = machines.actionError { Text(error).font(Theme.font(12)).foregroundStyle(Theme.destructive) }
+        }
+    }
+
+    /// Who uses it, in words: the Workspace and Session title, then role · branch · the Session's cost today. A box nobody
+    /// owns says so, and says it can probably go; a Mac nobody recorded says "unknown" rather than guess.
+    @ViewBuilder
+    private func ownerLines(_ owner: MachineOwner?, kind: String, orphan: Bool = false, workspaceName: String? = nil, workerWithoutOwner: Bool = false) -> some View {
+        if let owner {
+            Text(owner.headline).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong).lineLimit(2)
+            Text(owner.caption(kind: kind)).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+        } else if orphan {
+            HStack(spacing: 6) {
+                MachinesTag("No Session — safe to delete?", warn: true)
+                if let workspaceName { Text("made for \(workspaceName)").font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1) }
+            }
+        } else if workerWithoutOwner {
+            Text("A Worker's box (its Session isn't listed)").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
+        } else {
+            Text("Session unknown").font(Theme.font(13, .medium)).foregroundStyle(Theme.warning)
         }
     }
 
@@ -264,7 +285,8 @@ struct MachinesView: View {
     /// Names the box and its Session, and says what would be lost; the server checks and says exactly what it found.
     static func confirmMessage(_ c: Confirm) -> String {
         if c.machine.kind == .nomac { return "Billing stops. Anything running on the Mac, such as a build or a simulator, ends." }
-        let who = c.machine.box?.ownerSessionId.map { "It runs Session \($0)." }
+        let who = c.machine.owner.map { "It runs \($0.headline)\($0.role == .worker ? " (a Worker)" : "")." }
+            ?? c.machine.box?.ownerSessionId.map { "It runs Session \($0)." }
             ?? (c.machine.box?.worker == true ? "It is a Session's Worker." : "No Session owns it.")
         let loss = c.action == .delete
             ? "Deleting it loses its disk, including anything not pushed to GitHub."
@@ -302,11 +324,9 @@ struct MachinesView: View {
         return raw.count > 8 ? String(raw.prefix(8)) : raw
     }
 
-    /// "running · owned by wA:t2 · est. $0.12/h".
+    /// "running · est. $0.12/h": the box's own state and cost (the owner has its own lines above).
     static func boxDetail(_ b: Machine) -> String {
         var bits = [b.box?.state ?? b.status.rawValue]
-        if let owner = b.box?.ownerSessionId { bits.append("owned by \(owner)") }
-        else if b.box?.worker == true { bits.append("a Session's Worker") }
         if let per = b.cost?.perHourUsd { bits.append("est. $" + String(format: "%.2f", per) + "/h") }
         else if let spent = b.cost?.spentUsd { bits.append("est. $" + String(format: "%.2f", spent)) }
         return bits.joined(separator: " · ")
@@ -315,7 +335,8 @@ struct MachinesView: View {
     // MARK: NoMac
 
     private func nomacSection(serverName: String, list: MachineList?) -> some View {
-        let mac = list?.machines.first { $0.kind == .nomac }
+        let mac = list?.machines.first { $0.kind == .nomac && $0.nomac?.mac == nil }
+        let macs = list?.machines.filter { $0.kind == .nomac && $0.nomac?.mac != nil } ?? []
         return MachinesSection(title: "NoMac", subtitle: serverName) {
             if let mac {
                 let over = Self.nomacOverCap(mac)
@@ -328,6 +349,19 @@ struct MachinesView: View {
                     if mac.actions.contains(.stop) { Button("Stop", role: .destructive) { confirming = Confirm(machine: mac, action: .stop) } }
                 }
                 .disabled(machines.busy.contains("nomac"))
+                ForEach(macs) { m in
+                    MachinesRow(warn: m.owner == nil) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ownerLines(m.owner, kind: "Mac")
+                            Text(m.nomac?.mac?.detail(now: now) ?? m.detail).font(Theme.font(12)).foregroundStyle(Theme.text)
+                            if m.owner == nil { Text("Nobody recorded who ran nomac start (started by hand, or elsewhere).").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint) }
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { if let id = m.owner?.sessionId { store.openSession(id) } }
+                    } actions: {
+                        if let owner = m.owner?.sessionId { Button("Open Session") { store.openSession(owner) } }
+                    }
+                }
             } else {
                 Text(list == nil ? "Not read from this server." : "NoMac isn't installed on this server.")
                     .font(Theme.font(12.5)).foregroundStyle(Theme.text)
@@ -411,9 +445,8 @@ struct MachinesRow<Detail: View, Actions: View>: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            detail
-            Spacer(minLength: 8)
-            actions.buttonStyle(.bordered).controlSize(.small)
+            detail.frame(maxWidth: .infinity, alignment: .leading)
+            actions.buttonStyle(.bordered).controlSize(.small).fixedSize()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)

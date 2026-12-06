@@ -13,6 +13,7 @@ import { cloud } from '../cloud/session.ts';
 import { stopNomac, nomacWithinCap, readNomacCap, validNomacCap, writeNomacCap } from '../cloud/nomac.ts';
 import { type BoxControlDeps, controlBox } from './control.ts';
 import { assembleMachines, type MachineDeps } from './assemble.ts';
+import { fetchLiveMacs, readStarters } from './nomac-macs.ts';
 import { liveNomacSpend, realNomac } from '../cloud/nomac.ts';
 
 /**
@@ -28,8 +29,20 @@ export function liveMachineDeps(fleet: Fleet): MachineDeps {
     server: () => ({ id: serverIdentity().id, name: serverIdentity().name }),
     herdrConnected: () => fleet.state.herdrConnected,
     load: () => loadGuard.snapshot(),
-    sessions: () => fleet.orchestrators().filter((o) => o.session).map((o) => ({ id: o.id, box: o.session?.cloud?.box ?? null })),
+    sessions: () =>
+      fleet.orchestrators().filter((o) => o.session).map((o) => ({
+        id: o.id,
+        box: o.session?.cloud?.box ?? null,
+        title: o.plan?.title || o.name,
+        workspaceName: fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.name ?? null,
+        branch: o.session?.branch ?? null,
+        panes: [o.leadPaneId, ...o.agents.map((a) => a.paneId)],
+      })),
     workerBoxes: () => (fleet.snapshot ? cloudWorkerPanes(fleet.snapshot).map((w) => w.boxId) : []),
+    workerParents: () => (fleet.snapshot ? cloudWorkerPanes(fleet.snapshot).map((w) => ({ boxId: w.boxId, paneId: w.paneId, parentPaneId: w.parentPaneId })) : []),
+    workspaceName: (id) => fleet.state.workspaces.find((w) => w.id === id)?.name ?? null,
+    nomacMacs: fetchLiveMacs,
+    nomacStarters: readStarters,
     devices: () => devices.list(),
     cloud: {
       provider,
