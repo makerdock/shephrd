@@ -9,11 +9,18 @@ struct WorkspaceProdWatchSection: View {
     @Environment(\.renderingSnapshot) private var rendering
     @State private var model: ProdWatchModel
     var workspace: Workspace
+    /// Inside the side drawer: its section header carries the title, the count and the mode, so none here.
+    var embedded = false
+    /// Anomalies shown before "Show all" (a Workspace with dozens of open ones).
+    static let shownAnomalies = 4
+    @State private var showAllAnomalies = false
 
-    /// `--render-workspace-prodwatch` passes the response in, since `.task` doesn't run off screen.
-    init(workspace: Workspace, initial: ProdWatchResponse? = nil) {
+    /// `--render-workspace-prodwatch` passes the response in, since `.task` doesn't run off screen. The drawer passes the
+    /// model it shares with the top bar's chip (which shows the mode), so both read one response.
+    init(workspace: Workspace, initial: ProdWatchResponse? = nil, model: ProdWatchModel? = nil, embedded: Bool = false) {
         self.workspace = workspace
-        _model = State(initialValue: ProdWatchModel(initial))
+        self.embedded = embedded
+        _model = State(initialValue: model ?? ProdWatchModel(initial))
     }
 
     var body: some View {
@@ -21,14 +28,16 @@ struct WorkspaceProdWatchSection: View {
         let anomalies = model.anomalies(in: workspace.id)
         let mode = model.response?.settings.mode
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Prod watch").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-                if !anomalies.isEmpty { Text("\(anomalies.count)").font(Theme.font(13)).foregroundStyle(Theme.text) }
-                Spacer()
-                if let mode { Text(mode.title).font(Theme.font(12.5)).foregroundStyle(Theme.text) }
+            if !embedded {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Prod watch").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
+                    if !anomalies.isEmpty { Text("\(anomalies.count)").font(Theme.font(13)).foregroundStyle(Theme.text) }
+                    Spacer()
+                    if let mode { Text(mode.title).font(Theme.font(12.5)).foregroundStyle(Theme.text) }
+                }
+                .padding(.bottom, 12)
+                Rectangle().fill(Theme.lineFaint).frame(height: 1)
             }
-            .padding(.bottom, 12)
-            Rectangle().fill(Theme.lineFaint).frame(height: 1)
 
             if let e = model.error, model.response == nil {
                 Text(e).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).padding(.vertical, 16)
@@ -50,9 +59,17 @@ struct WorkspaceProdWatchSection: View {
                     Text(emptyAnomalies(mode: mode, sources: sources)).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
                         .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
                 } else {
-                    ForEach(anomalies) { a in
+                    let capped = !showAllAnomalies && anomalies.count > Self.shownAnomalies
+                    ForEach(capped ? Array(anomalies.prefix(Self.shownAnomalies)) : anomalies) { a in
                         AnomalyRow(anomaly: a)
                         Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                    }
+                    if anomalies.count > Self.shownAnomalies {
+                        Button { withAnimation(DrawerMotion.content) { showAllAnomalies.toggle() } } label: {
+                            Text(capped ? "Show all \(anomalies.count)" : "Show fewer").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.accent)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }

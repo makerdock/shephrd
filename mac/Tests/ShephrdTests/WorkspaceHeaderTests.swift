@@ -30,7 +30,7 @@ final class WorkspaceHeaderTests: XCTestCase {
             WorkspaceLogoView(workspace: ws, size: 28)
         } actions: {
             WorkspaceHeaderActions(workspace: ws, detail: nil, total: 0, compact: compact,
-                                   showStandup: .constant(false), showRequests: .constant(false))
+                                   drawerOpen: .constant(false))
         }
     }
 
@@ -58,9 +58,9 @@ final class WorkspaceHeaderTests: XCTestCase {
     func testActionsFoldToIconsBeforeTheNameIsSqueezed() throws {
         let s = store()
         let ws = try XCTUnwrap(s.workspaces.first)
-        XCTAssertGreaterThan(fitting(line(ws, compact: false), store: s).width, content(420), "420 pt can't keep the labels")
+        XCTAssertGreaterThan(fitting(line(ws, compact: false), store: s).width, content(320), "320 pt can't keep the chip's text")
         let compact = fitting(WorkspaceHeaderActions(workspace: ws, detail: nil, total: 0, compact: true,
-                                                     showStandup: .constant(false), showRequests: .constant(false)), store: s).width
+                                                     drawerOpen: .constant(false)), store: s).width
         let name = fitting(Text("Shephrd").font(Theme.font(23, .semibold))).width
         XCTAssertLessThanOrEqual(28 + 12 + name + 16 + compact, content(420), "with icons, the name shows in full")
     }

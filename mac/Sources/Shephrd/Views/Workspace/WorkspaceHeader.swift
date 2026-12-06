@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// "lumen-app  Workspace agent   [Playbook] [Standup] [Requests]" and "N sessions · M working · K need you · <agent status>".
+/// "lumen-app  Workspace agent   [3 scheduled · Prod watch off]" and "N sessions · M working · K need you · <agent status>".
 ///
 /// Two lines, the same pattern as the Session/Project header (`ProjectHeader`, #155):
 /// 1. The logo and the Workspace's name in full (`ProjectHeaderTitleLine`), the actions on the right
@@ -17,9 +17,19 @@ struct WorkspaceHeader: View {
     /// The right column's show/hide toggle (nil: no toggle, e.g. off-screen renders).
     var detail: DetailColumn? = nil
     var total: CGFloat = 0
-    @State private var showRequests = false
-    /// The Standup popover is open: follows `AppStore.standupFor`, so the sidebar can open it too.
-    @State private var showStandup = false
+    /// The side drawer is open (owned by `WorkspaceAgentView`, which draws it); off-screen renders have none.
+    @Binding var drawerOpen: Bool
+    var prodWatch: ProdWatchModel? = nil
+
+    init(workspace: Workspace, inVoice: Bool, detail: DetailColumn? = nil, total: CGFloat = 0,
+         drawerOpen: Binding<Bool> = .constant(false), prodWatch: ProdWatchModel? = nil) {
+        self.workspace = workspace
+        self.inVoice = inVoice
+        self.detail = detail
+        self.total = total
+        _drawerOpen = drawerOpen
+        self.prodWatch = prodWatch
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -33,14 +43,8 @@ struct WorkspaceHeader: View {
         .padding(.horizontal, 40)
         .padding(.top, 28)
         .padding(.bottom, 12)
-        .onChange(of: store.standupFor, initial: true) { showStandup = store.standupFor == workspace.id }
-        .onChange(of: showStandup) {
-            // Closed by a click outside or Esc: clear it, and give the composer its focus back.
-            guard !showStandup, store.standupFor == workspace.id else { return }
-            store.standupFor = nil
-            store.requestComposerFocus(force: true)
-        }
-        .onChange(of: showRequests) { if !showRequests { store.requestComposerFocus(force: true) } }
+        // The drawer closing (Esc, a click outside, the chip) gives the composer its focus back.
+        .onChange(of: drawerOpen) { if !drawerOpen { store.requestComposerFocus(force: true) } }
     }
 
     private func titleLine(titleMinWidth: CGFloat?, compact: Bool) -> some View {
@@ -48,7 +52,7 @@ struct WorkspaceHeader: View {
             WorkspaceLogoView(workspace: workspace, size: 28).padding(.top, 2)
         } actions: {
             WorkspaceHeaderActions(workspace: workspace, detail: detail, total: total, compact: compact,
-                                   showStandup: $showStandup, showRequests: $showRequests)
+                                   drawerOpen: $drawerOpen, prodWatch: prodWatch)
         }
     }
 }
