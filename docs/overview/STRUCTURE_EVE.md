@@ -23,6 +23,7 @@ It is a separate npm workspace, run as its own Node process: eve builds the `age
 | File | Purpose |
 |---|---|
 | `agent/agent.ts` | The model: `createOpenAICompatible` from `SHEPHRD_EVE_BASE_URL` / `SHEPHRD_EVE_MODEL` / `SHEPHRD_EVE_API_KEY` (set by the server, `server/src/eve/settings.ts`), compaction window `SHEPHRD_EVE_CONTEXT_TOKENS` (default 400k). |
+| `agent/lib/model-guard.ts` | Middleware around the model call (`wrapLanguageModel` in `agent.ts`): a stream that ends without a finish reason, a 5xx/408/429 or a network drop is retried once after 1.5 s; a second failure throws "The model stopped mid-reply, retry?" (the chat's failed-turn line). 4xx pass through. Text and reasoning chunks stream live; tool calls and finish are held until the call finishes. If text had already streamed when it failed, a `\uE000` restart delta precedes the retry's text; the chat fold keeps only the text after the last one (replace, never double), and `transformParams` strips it from the history sent back to the model. Logs `[eve-agent] usage input=… output=…` per call. Tests: `test/model-guard.test.ts`. |
 | `agent/channels/eve.ts` | Route auth: only `Authorization: Bearer $SHEPHRD_EVE_SECRET` (constant time), never a browser (`Origin` → 403), `X-Shephrd-Workspace` required and recorded as the session's principal (`workspace:<id>`, attribute `workspaceId`). No `localDev()`, no `none()`. |
 | `agent/instructions.ts` | Dynamic instructions: the server's system prompt for the Workspace, read once per turn. |
 | `agent/sandbox.ts` | `HostSandbox` in the Workspace folder (from the server), env not inherited (HOME, PATH only). |
@@ -31,6 +32,12 @@ It is a separate npm workspace, run as its own Node process: eve builds the `age
 | `agent/lib/shephrd.ts` | The contract with the server: env names, `workspaceOf(session)`, `shephrd()` (loopback, `X-Shephrd: 1`, `X-Shephrd-Eve`). |
 | `agent/tools/shephrd.ts` | Dynamic tools: shephrd's catalog per turn (memoized), each call forwarded to `/agent/tools/call`; an `isError` result is thrown so the model reads and corrects it. |
 | `agent/tools/{bash,write_file,edit_file}.ts` | Disabled: no edits, and the shell is shephrd's `run_command` (server-side shell rules), as on every driver. `read_file` and `web_fetch` stay. |
+
+**Timestamps and usage** (`server/src/transcripts/eve.ts`): a message's `ts` is eve's event time (`meta.at`) when it is a real
+one, else receipt time — eve stamps progress records (streamed text) with the epoch before its first commit, which used to
+land as `ts: 0`; `push` also guarantees no message is below 2020. eve's `usage.recorded` events are summed per turn
+(`EveFold.usage`, `EveTracker.usage`: input, output, cache tokens, cost when the provider gives one) and one
+`[eve] usage session=… turn=… input=… output=…` line goes to the server log when a turn settles. No UI shows it yet.
 
 **Security** (parity with `server/src/http/guard.ts`): eve binds 127.0.0.1 only; a fresh secret per start; its env is
 built by the runtime (no server keys); clients never reach eve, only shephrd's guarded routes; the one eve-only shephrd
