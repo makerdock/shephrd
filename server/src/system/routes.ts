@@ -68,7 +68,8 @@ export function systemRouter(guard: LoadGuard, slots: LocalSlotQueue, limit: { w
   r.post('/attention/dismiss', (req, res, next) => {
     const id = String(req.body?.id ?? '');
     if (!id.startsWith('system:')) return next();
-    if (!guard.dismiss(id)) return void res.status(404).json({ error: 'no such item' });
+    // Not one of the guard's own cards (e.g. `system:nomac-low`, built by the attention feed): the Workspace agent router has it.
+    if (!guard.dismiss(id)) return next();
     res.json({ ok: true });
   });
   return r;
