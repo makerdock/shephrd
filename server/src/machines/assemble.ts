@@ -1,7 +1,7 @@
 import type { LanDevice, Machine, MachineList, MachineOwner, MachineStatus, SystemLoad } from '@shephrd/shared';
 import type { Box, BoxProvider } from '../cloud/provider.ts';
 import { CliMissingError } from '../cloud/instabox.ts';
-import { APP_META } from '../cloud/lifecycle.ts';
+import { APP_META, type BoxOwnership, ownershipOf } from '../cloud/lifecycle.ts';
 import { boxHourlyUsd, boxSpentTodayUsd, shephrdBoxesTodayUsd, spendWatch } from '../cloud/spend.ts';
 import { redact } from '../redact.ts';
 import { nomacMachine, type NomacRunner, type NomacSpendDeps } from '../cloud/nomac.ts';
@@ -38,6 +38,10 @@ export interface MachineDeps {
     capUsd: () => number;
   };
   nomac: NomacRunner;
+  /** This instance's id; a box with another id, or none, is shown as "not ours" (never swept). Absent: not marked. */
+  instanceId?: () => string;
+  /** Whether this instance's own data dir records the box (made before labels existed): then it is ours. */
+  recorded?: (boxId: string) => boolean;
   /** Whether box activity leases have an Instabox REST credential; absent: not checked. */
   leaseCredential?: () => boolean;
   /** NoMac's daily cap and credit used today; absent: the row shows credit only. */
@@ -143,11 +147,11 @@ function ownerOf(s: SessionRef, role: MachineOwner['role']): MachineOwner {
   return { sessionId: s.id, workspaceName: s.workspaceName ?? null, sessionTitle: s.title ?? null, branch: s.branch ?? null, role };
 }
 
-function boxMachine(b: Box, owners: string[], workerAlive: boolean, now: number, owner: MachineOwner | null, workspaceName: string | null): Machine {
+function boxMachine(b: Box, owners: string[], workerAlive: boolean, now: number, owner: MachineOwner | null, workspaceName: string | null, own: BoxOwnership = 'ours'): Machine {
   const worker = b.meta.shephrd_role === 'worker';
-  const orphan = owners.length === 0 && !workerAlive;
+  const orphan = own === 'ours' && owners.length === 0 && !workerAlive;
   const status = BOX_STATUS[b.state] ?? 'unreachable';
-  const who = orphan ? 'orphan: no Session owns it' : worker ? "a Session's Worker" : owners.length === 1 ? '1 Session' : `${owners.length} Sessions`;
+  const who = own === 'foreign' ? "not ours: another Shephrd instance's box, never swept here" : own === 'untagged' ? 'not ours: no instance label, never swept; delete it by hand if unwanted' : orphan ? 'orphan: no Session owns it' : worker ? "a Session's Worker" : owners.length === 1 ? '1 Session' : `${owners.length} Sessions`;
   return {
     id: `box:${b.id}`,
     kind: 'box',
@@ -156,7 +160,7 @@ function boxMachine(b: Box, owners: string[], workerAlive: boolean, now: number,
     detail: `${b.state} · ${who}`,
     sessions: owners,
     // Stop only a running box; resume a paused or stopped one; delete either. The routes re-check the box is Shephrd's.
-    actions: b.state === 'running' ? ['stop', 'delete'] : b.state === 'paused' || b.state === 'stopped' ? ['resume', 'delete'] : ['delete'],
+    actions: own === 'foreign' ? [] : b.state === 'running' ? ['stop', 'delete'] : b.state === 'paused' || b.state === 'stopped' ? ['resume', 'delete'] : ['delete'],
     ...(estimate(b, now)),
     ...(owner ? { owner } : {}),
     box: { state: b.state, ownerSessionId: owners[0] ?? null, orphan, worker, ...(workspaceName ? { workspaceName } : {}) },
@@ -215,7 +219,7 @@ export async function assembleMachines(deps: MachineDeps): Promise<MachineList> 
       const parent = w && sessions.find((s) => s.panes?.includes(w.parentPaneId));
       const owner = own ? ownerOf(own, 'session') : parent ? ownerOf(parent, 'worker') : null;
       // Without the Worker list a Worker's box would read as an orphan; call it owned rather than guess.
-      machines.push(boxMachine(b, owners, workers.has(b.id) || (!workersR.ok && b.meta.shephrd_role === 'worker'), now, owner, b.meta.shephrd_workspace ? (deps.workspaceName?.(b.meta.shephrd_workspace) ?? null) : null));
+      machines.push(boxMachine(b, owners, workers.has(b.id) || (!workersR.ok && b.meta.shephrd_role === 'worker'), now, owner, b.meta.shephrd_workspace ? (deps.workspaceName?.(b.meta.shephrd_workspace) ?? null) : null, deps.instanceId ? ownershipOf(b, deps.instanceId(), deps.recorded) : 'ours'));
     }
     // Each Session's cost today: its own box plus its Workers' boxes.
     const perSession = new Map<string, number>();

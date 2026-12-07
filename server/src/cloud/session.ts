@@ -28,6 +28,7 @@ import type { HerdrSnapshot } from '../herdr/types.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
 import { type Loopback, httpLoopback } from './calls.ts';
 import { InstaboxProvider } from './instabox.ts';
+import { instanceId } from './instance-id.ts';
 import { type CloseBoxOutcome, CloudBoxes, CloudError } from './lifecycle.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
@@ -103,9 +104,20 @@ export function cloud(provider: BoxProvider = new InstaboxProvider()) {
       },
     },
   });
-  instance = { boxes: new CloudBoxes(provider), bridge, registry: new WorkerBoxRegistry(path.join(config.dataDir, 'cloud', 'worker-boxes.json')) };
+  const registry = new WorkerBoxRegistry(path.join(config.dataDir, 'cloud', 'worker-boxes.json'));
+  instance = { boxes: new CloudBoxes(provider, { instanceId: instanceId(config.dataDir), recorded: () => recordedBoxes(registry, offsets) }), bridge, registry };
   return instance;
 }
+
+/**
+ * Boxes this instance's own state records, so a box made before the instance label existed is still cleaned up by the
+ * instance that made it (and never by another one, whose data dir and herdr don't list it): the Workers' registry, the
+ * bridge's offsets file, and the boxes its live Sessions and Workers are attached to.
+ */
+export function recordedBoxes(registry: WorkerBoxRegistry, offsets: Record<string, number>, live: string[] = liveBoxes?.() ?? []): Set<string> {
+  return new Set([...registry.all().map((e) => e.boxId), ...Object.keys(offsets), ...live]);
+}
+let liveBoxes: (() => string[]) | null = null;
 
 export interface CloudSpawnInput {
   ws: Workspace;
@@ -402,6 +414,7 @@ export function cloudActed(paneId: string) {
  */
 export function startCloud(fleet: { orchestrators(): Orchestrator[]; on?(event: 'worker-gone', fn: (e: { paneId: string }) => void): unknown } & MirrorFleet) {
   liveSnapshot = () => fleet.snapshot;
+  liveBoxes = () => [...fleet.orchestrators().map((o) => o.session?.cloud?.box).filter((b): b is string => !!b), ...(fleet.snapshot ? cloudWorkerPanes(fleet.snapshot as HerdrSnapshot).map((w) => w.boxId) : [])];
   // A Worker's pane closed: delete its box once its work is pushed (else keep it and raise a card).
   fleet.on?.('worker-gone', (e) => {
     if (!instance && !readInstaboxPrefs().enabled) return;
@@ -435,7 +448,7 @@ export function startCloud(fleet: { orchestrators(): Orchestrator[]; on?(event: 
 async function reap(fleet: { orchestrators(): Orchestrator[] }, workerBoxes: string[]) {
   if (!instance) return;
   const live = new Set([...fleet.orchestrators().map((o) => o.session?.cloud?.box).filter(Boolean), ...workerBoxes]);
-  for (const b of await instance.boxes.alive()) {
+  for (const b of await instance.boxes.ours()) {
     // Worker boxes go through `worker-boxes.ts` (the pushed-work check first).
     if (live.has(b.id) || isWorkerBox(b) || b.state === 'running' || b.state === 'creating') continue;
     console.error(`[cloud] reaping orphaned box ${b.id} (${b.state}, session ${b.meta.shephrd_session ?? '?'})`);

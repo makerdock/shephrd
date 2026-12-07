@@ -89,7 +89,7 @@ export interface KeptBox {
 
 export interface WorkerBoxDeps {
   registry: WorkerBoxRegistry;
-  boxes: { alive(): Promise<Box[]>; close(boxId: string, repo: string | undefined, opts: { discard: boolean }): Promise<CloseBoxOutcome> };
+  boxes: { ours(): Promise<Box[]>; close(boxId: string, repo: string | undefined, opts: { discard: boolean }): Promise<CloseBoxOutcome> };
   /** The bridge stops polling a box that is gone. */
   untrack(boxId: string): void;
   /** Box ids that still have a mirror pane in herdr; null when herdr can't be read (nothing is swept then). */
@@ -158,7 +158,7 @@ export class WorkerBoxes {
   async sweep(): Promise<string[]> {
     const live = this.deps.livePanes();
     if (!live) return [];
-    const workerBoxes = (await this.deps.boxes.alive()).filter(isWorkerBox);
+    const workerBoxes = (await this.deps.boxes.ours()).filter(isWorkerBox);
     const ids = new Set(workerBoxes.map((b) => b.id));
     for (const e of this.registry.all()) if (!ids.has(e.boxId)) this.registry.remove(e.boxId);
     for (const id of [...this.kept.keys()]) if (!ids.has(id)) this.kept.delete(id);
