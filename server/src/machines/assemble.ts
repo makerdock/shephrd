@@ -5,7 +5,7 @@ import { APP_META } from '../cloud/lifecycle.ts';
 import { boxHourlyUsd, boxSpentTodayUsd, shephrdBoxesTodayUsd, spendWatch } from '../cloud/spend.ts';
 import { redact } from '../redact.ts';
 import { nomacMachine, type NomacRunner, type NomacSpendDeps } from '../cloud/nomac.ts';
-import { macMachine, type FetchMacs, type Starter } from './nomac-macs.ts';
+import { LEASE_SHOWN_MS, macMachine, type FetchMacs, type Lease, type Starter } from './nomac-macs.ts';
 
 /**
  * `GET /api/machines` (docs/API.md "Machines"): one read of every source, assembled into a `MachineList`. Pure over its
@@ -28,6 +28,8 @@ export interface MachineDeps {
   /** NoMac's live Macs and jobs, and who ran `nomac start` for each (`nomac-macs.ts`); absent: no per-Mac rows. */
   nomacMacs?: FetchMacs;
   nomacStarters?: () => Record<string, Starter>;
+  /** Who holds a lease on each Mac (`nomac_lease` calls); absent: the rows don't name holders. */
+  nomacLeases?: () => Record<string, Record<string, Lease>>;
   devices: () => LanDevice[];
   cloud: {
     provider: Pick<BoxProvider, 'list' | 'spentToday'>;
@@ -248,6 +250,10 @@ export async function assembleMachines(deps: MachineDeps): Promise<MachineList> 
           const owner = st && ownerOfPane(st.paneId, sessions, workerParentsR.ok ? workerParentsR.value : []);
           const m = macMachine(mac, !!owner);
           if (owner) m.owner = owner;
+          const holders = Object.entries(deps.nomacLeases?.()[mac.id] ?? {})
+            .filter(([, l]) => now - l.at < LEASE_SHOWN_MS)
+            .map(([key, l]) => ownerOfPane(l.paneId, sessions, workerParentsR.ok ? workerParentsR.value : [])?.sessionTitle ?? key);
+          if (holders.length) m.detail += ` · leased by ${[...new Set(holders)].join(', ')}`;
           machines.push(m);
         }
       } else notes.push(`NoMac Macs: ${why(macsR.error)}`);

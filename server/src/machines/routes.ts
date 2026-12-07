@@ -13,7 +13,7 @@ import { cloud } from '../cloud/session.ts';
 import { stopNomac, nomacWithinCap, readNomacCap, validNomacCap, writeNomacCap } from '../cloud/nomac.ts';
 import { type BoxControlDeps, controlBox } from './control.ts';
 import { assembleMachines, type MachineDeps } from './assemble.ts';
-import { fetchLiveMacs, readStarters } from './nomac-macs.ts';
+import { fetchLiveMacs, readLeases, readStarters } from './nomac-macs.ts';
 import { liveNomacSpend, realNomac } from '../cloud/nomac.ts';
 
 /**
@@ -43,6 +43,7 @@ export function liveMachineDeps(fleet: Fleet): MachineDeps {
     workspaceName: (id) => fleet.state.workspaces.find((w) => w.id === id)?.name ?? null,
     nomacMacs: fetchLiveMacs,
     nomacStarters: readStarters,
+    nomacLeases: readLeases,
     devices: () => devices.list(),
     cloud: {
       provider,

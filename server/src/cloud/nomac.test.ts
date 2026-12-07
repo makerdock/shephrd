@@ -7,23 +7,17 @@ const spendOf = (cap: number | null, spent: number | null): NomacSpendDeps => ({
 
 describe('nomacFooter', () => {
   for (const where of ['box', 'local'] as const) {
-    it(`${where}: batches, shares one Mac, runs only relevant tests, short limits, stops`, () => {
+    it(`${where}: batches, calls only the helper, runs only relevant tests, releases with --done`, () => {
       const t = nomacFooter(where);
       assert.match(t, /docs\/nomac\.md/);
-      assert.match(t, /ONE NoMac run per Session, near the end/);
-      assert.match(t, /`nomac status` first.*`nomac attach <id>`.*never start a second one/);
-      assert.match(t, /nomac start --max-duration 900 --max-cost 0\.5/);
+      assert.match(t, /ONE run per Session, near the end/);
+      assert.match(t, /call `mac\/scripts\/nomac-run\.sh "<command>"` and nothing else/);
+      assert.match(t, /Never run `nomac start`, `attach`, `stop`/);
       assert.match(t, /swift test --filter <Suite>/);
-      assert.match(t, /nomac-run\.sh/);
       assert.match(t, /skip the separate `swift build`/i);
-      assert.match(t, /Always `nomac stop` when done/);
+      assert.match(t, /`--done` on your last run/);
+      assert.match(t, /Never stop a Mac yourself/);
       assert.match(t, /Linux \(server, docs, shared TypeScript\) never touches NoMac|check on Linux.*never touches NoMac/);
-    });
-    it(`${where}: no longer recommends the old limits or a separate build`, () => {
-      const t = nomacFooter(where);
-      assert.ok(!t.includes('--max-duration 3600'));
-      assert.ok(!t.includes('--max-cost 2'));
-      assert.ok(!t.includes("&& swift build'"));
     });
   }
   it('a box is told its key is a placeholder; local is not', () => {

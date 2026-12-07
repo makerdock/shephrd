@@ -1,39 +1,110 @@
 #!/usr/bin/env bash
-# The one way to run something on the NoMac Mac from a clean tree. Run it from the worktree, with a Mac already started
-# (`nomac status` / `nomac start --max-duration 900 --max-cost 0.5`, docs/nomac.md):
+# The one way to use the NoMac Mac. Run it from the worktree and nothing else: it finds or waits for the shared Mac (never
+# starts a second one), takes this Session's lease on it, uploads the worktree to this Session's own folder on the Mac,
+# runs the command, pulls the results back, and (with --done) releases the lease:
 #   mac/scripts/nomac-run.sh "cd mac && swift test --filter SideChatMountTests"
-# It uploads the worktree with `nomac sync . --overwrite --delete` (--overwrite: a file edited on the shared Mac by an earlier
-# Session is replaced, not skipped), then prunes what the worktree doesn't have (nomac-prune.sh), then runs the command.
+#   mac/scripts/nomac-run.sh --done "cd mac && swift test --filter SnapshotTests"     # the last run
 #
-# Files the command makes (snapshot PNGs, logs, xcresult) go in the out dir, `nomac-out/` in the project folder (also in
-# $NOMAC_OUT on the Mac; `--out DIR` picks another one, relative to the project folder). The helper pulls it back to the same
-# path here AFTER the command, whether the command passed or failed, and only then stops the Mac when given `--stop`.
-# Never `nomac stop` and start another Mac just to fetch files: they are deleted when the Mac stops.
-#   mac/scripts/nomac-run.sh --stop "cd mac && swift test --filter SnapshotTests"   # then look in ./nomac-out
-# The exit code is the command's (a failed pull only warns).
+# - One Mac, shared: `nomac status` says whether one runs. One started from another folder is attached; one still starting is
+#   waited for; only when none exists is one started (`nomac start`, flags below). Never `--parallel`.
+# - A lease per Session (key: the branch, or $NOMAC_SESSION), kept on the Mac (nomac-lease.sh). The Mac is stopped only by the
+#   `--done` that releases the last live lease. A Session that never says --done (or crashes) times out after 15 minutes, and the
+#   Mac stops itself 10 minutes after its last command (--idle-timeout). Nobody stops a Mac another Session still holds.
+# - A folder per Session: the worktree's files are staged under $NOMAC_WS_ROOT (default $TMPDIR/nomac-ws) as <repo>-<key> and
+#   synced from there, so on the Mac the folder is ~/drive/src/<repo>-<key> and no Session's build sees another's files.
+# - Files the command makes (snapshot PNGs, logs, xcresult) go in the out dir `nomac-out/` in the project folder (also in
+#   $NOMAC_OUT on the Mac; `--out DIR` picks another one, relative to the project folder). They are pulled back to the same path
+#   here AFTER the command, passed or failed, and before any release. Never stop a Mac to fetch files: they die with it.
+# The exit code is the command's (a failed pull only warns; 75 if no Mac could be had within 20 minutes).
 
 set -uo pipefail
-out=nomac-out stop=0
+out=nomac-out done=0
 while [ $# -gt 1 ]; do
   case "$1" in
     --out) out="$2"; shift 2 ;;
-    --stop) stop=1; shift ;;
+    --done) done=1; shift ;;
     *) break ;;
   esac
 done
-[ $# -eq 1 ] || { echo "usage: nomac-run.sh [--out DIR] [--stop] '<command to run on the Mac from the project folder>'" >&2; exit 64; }
+[ $# -eq 1 ] || { echo "usage: nomac-run.sh [--out DIR] [--done] '<command to run on the Mac from the project folder>'" >&2; exit 64; }
 case "$out" in /*|*..*|'') echo "nomac-run: --out must be a relative path inside the project folder" >&2; exit 64 ;; esac
-cd "$(git rev-parse --show-toplevel)" || exit 1
-git ls-files --cached --others --exclude-standard | grep -v '^\.nomac-manifest$' > .nomac-manifest
-nomac sync . --overwrite --delete || exit $?
-# A fresh, empty out dir, so a pull holds only this run's files.
-nomac exec --wait 600 -- bash -c "export NOMAC_OUT='$out'; rm -rf '$out' && mkdir -p '$out' && bash mac/scripts/nomac-prune.sh && $1"
+repo=$(git rev-parse --show-toplevel) || exit 1
+cd "$repo" || exit 1
+lease_sh="$repo/mac/scripts/nomac-lease.sh"
+poll=${NOMAC_POLL_SECS:-10} heartbeat=${NOMAC_HEARTBEAT_SECS:-60} wait_secs=${NOMAC_WAIT_SECS:-1200}
+start_flags=(--max-duration 3600 --max-cost 1.5 --idle-timeout 600)
+
+key=${NOMAC_SESSION:-$(git branch --show-current)}
+[ -n "$key" ] || key="detached-$(git rev-parse --short HEAD)"
+key=$(printf %s "$key" | tr -c 'A-Za-z0-9._-' '-' | cut -c1-60)
+prefix="$(basename "$repo")-"
+ws="${NOMAC_WS_ROOT:-${TMPDIR:-/tmp}/nomac-ws}/$prefix$key"
+
+say() { echo "nomac-run: $*" >&2; }
+emit() { # emit ACTION MAC: tell Shephrd (Machines page) who holds the Mac. Best effort, like the nomac shim's nomac_started.
+  [ -d "$HOME/.shephrd" ] || return 0
+  node -e 'const[a,m,k]=process.argv.slice(1);require("fs").appendFileSync(process.env.HOME+"/.shephrd/outbox.jsonl",JSON.stringify({id:Date.now()+"-"+Math.random().toString(36).slice(2,10),v:1,ts:Date.now(),kind:"call",tool:"nomac_lease",args:{mac:m,action:a,key:k}})+"\n")' "$1" "$2" "$key" >/dev/null 2>&1 || true
+}
+lease() { nomac exec --wait 60 -- bash -s -- "$@" < "$lease_sh"; }
+
+# The worktree's files, as hard links in this Session's own folder (copies if the disk differs); files it no longer has are removed.
+mkdir -p "$ws" || exit 1
+git ls-files --cached --others --exclude-standard | grep -v '^\.nomac-manifest$' | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done > "$ws/.nomac-manifest"
+( cd "$ws" && find . -type f ! -path './.nomac*' ! -path "./$out/*" | sed 's|^\./||' | grep -vxFf .nomac-manifest | tr '\n' '\0' | xargs -0 -r rm -f -- )
+tr '\n' '\0' < "$ws/.nomac-manifest" | xargs -0 -r cp --parents -lf -t "$ws" 2>/dev/null \
+  || tr '\n' '\0' < "$ws/.nomac-manifest" | xargs -0 -r cp --parents -pf -t "$ws" || { say "could not stage the worktree in $ws"; exit 1; }
+cd "$ws" || exit 1
+
+# `nomac status --json` as one line: `ready ID`, `starting ID`, `elsewhere ID` (running, started from another folder), `none`, `unknown`.
+mac_state() {
+  nomac status --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);if(j.session){const t=j.session.state;console.log((!t||t==="ready"?"ready ":"starting ")+j.session.id)}else if(j.running_elsewhere)console.log("elsewhere "+j.running_elsewhere);else console.log("none")}catch{console.log("unknown")}})' 2>/dev/null || echo unknown
+}
+
+# Get a Mac this folder can use and hold this Session's lease on it; sets $mac. Waits for one that is starting or that another
+# Session holds the lease on; starts one only when there is none.
+deadline=$(( $(date +%s) + wait_secs ))
+mac=""
+while :; do
+  [ "$(date +%s)" -lt "$deadline" ] || { say "no Mac available after ${wait_secs}s"; exit 75; }
+  read -r st id <<< "$(mac_state)"
+  case "$st" in
+    ready) ;;
+    elsewhere) say "attaching to the running Mac $id"; nomac attach "$id" >/dev/null 2>&1 || { say "Mac $id is not ready yet, waiting"; sleep "$poll"; continue; } ;;
+    starting) say "Mac $id is starting, waiting"; nomac start --wait 300 "${start_flags[@]}" >/dev/null 2>&1 || sleep "$poll"; continue ;;
+    none) say "no Mac running, starting one"; nomac start --queue 600 "${start_flags[@]}" >&2 || sleep "$poll"; continue ;;
+    *) sleep "$poll"; continue ;;
+  esac
+  [ -n "$id" ] || read -r _ id <<< "$(mac_state)"
+  got=$(lease acquire "$key" "$prefix" 2>/dev/null); rc=$?
+  if [ $rc -eq 0 ]; then mac="$id"; say "lease taken on Mac $mac ($got) for $key"; break; fi
+  say "the Mac is being stopped by another Session (${got:-no answer}), waiting for a fresh one"
+  sleep "$poll"
+done
+emit acquire "$mac"
+
+release() {
+  [ "$done" = 1 ] || return 0
+  local r; r=$(lease release "$key" 2>/dev/null)
+  case "$r" in
+    stop) say "last lease released, stopping the Mac"; nomac stop || say "WARNING: nomac stop failed, the Mac idles out in 10 minutes" ;;
+    held*) say "lease released; the Mac stays up for the other Sessions ($r)" ;;
+    *) say "WARNING: could not release the lease (it times out in 15 minutes)" ;;
+  esac
+  emit release "$mac"
+}
+
+nomac sync . --overwrite --delete || { code=$?; release; exit $code; }
+# A fresh, empty out dir, so a pull holds only this run's files; the heartbeat keeps the lease alive while the command runs.
+beat="while sleep $heartbeat; do touch \"\$HOME/.shephrd-nomac/leases/$key\" 2>/dev/null; done >/dev/null 2>&1 & hb=\$!; trap 'pkill -P \$hb 2>/dev/null; kill \$hb 2>/dev/null' EXIT"
+nomac exec --wait 600 -- bash -c "$beat; export NOMAC_OUT='$out'; rm -rf '$out' && mkdir -p '$out' && bash mac/scripts/nomac-prune.sh && $1"
 code=$?
-# Always pull, even when the command failed, and before any stop.
+# Always pull, even when the command failed, and before any release.
+rm -rf "$ws/$out"
 if nomac pull "./$out"; then
-  echo "nomac-run: pulled $out/ from the Mac to $PWD/$out/" >&2
+  say "pulled $out/ from the Mac to $repo/$out/"
+  rm -rf "$repo/$out" && mkdir -p "$ws/$out" "$repo/$out" && cp -R "$ws/$out/." "$repo/$out/"
 else
-  echo "nomac-run: WARNING: could not pull $out/ from the Mac (it is still there until the Mac stops)" >&2
+  say "WARNING: could not pull $out/ from the Mac (it is still there until the Mac stops)"
 fi
-if [ "$stop" = 1 ]; then nomac stop || echo "nomac-run: WARNING: nomac stop failed, stop it yourself" >&2; fi
+release
 exit $code

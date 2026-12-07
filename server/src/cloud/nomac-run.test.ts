@@ -1,93 +1,287 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { nomacFooter } from './nomac.ts';
 
-const helper = path.resolve(import.meta.dirname, '../../../mac/scripts/nomac-run.sh');
+const scripts = path.resolve(import.meta.dirname, '../../../mac/scripts');
+const runSh = path.join(scripts, 'nomac-run.sh');
+const leaseSh = path.join(scripts, 'nomac-lease.sh');
 
-/** A fake `nomac`: logs each call; `exec` exits with $EXEC_CODE; `pull` fails once `stop` has run, like a deleted Mac. */
-function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nomac-pull-'));
+/**
+ * A fake NoMac account with ONE Mac that every "box" (repo dir) shares. `$FAKE` holds the account (the `mac` file exists while a
+ * Mac runs, `log` records every call as `<folder> <args>`), `$FAKE/machome` is the Mac's home (its leases, its ~/drive/src
+ * folders). `exec` runs the command there with the folder's name as project folder, like the real one; `sync` copies the
+ * folder; `pull` fails once the Mac is gone. A Mac started by another folder shows as `running_elsewhere` until `attach`.
+ */
+function world() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nomac-world-'));
+  const fake = path.join(root, 'fake');
   const bin = path.join(root, 'bin');
+  fs.mkdirSync(path.join(fake, 'machome', 'drive', 'src'), { recursive: true });
   fs.mkdirSync(bin);
   fs.writeFileSync(
     path.join(bin, 'nomac'),
-    `#!/bin/sh
-echo "$1" >> "$LOG"
+    `#!/bin/bash
+f=$(basename "$PWD")
+echo "$f $*" >> "$FAKE/log"
+proj="$FAKE/machome/drive/src/$f"
 case "$1" in
-  exec) exit "\${EXEC_CODE:-0}" ;;
-  stop) touch "$LOG.stopped" ;;
-  pull) [ -n "$PULL_FAIL" ] && exit 1; [ -e "$LOG.stopped" ] && { echo "the Mac is gone" >&2; exit 1; } ;;
+  status)
+    if [ ! -e "$FAKE/mac" ]; then echo '{"session":null}'
+    elif [ -e "$FAKE/attached.$f" ]; then echo '{"session":{"id":"ses_fake","state":"ready"}}'
+    else echo '{"session":null,"running_elsewhere":"ses_fake"}'; fi ;;
+  start) [ -e "$FAKE/mac" ] && { echo "a Mac is running elsewhere" >&2; exit 1; }; touch "$FAKE/mac" "$FAKE/attached.$f" ;;
+  attach)
+    if [ -s "$FAKE/booting" ]; then n=$(cat "$FAKE/booting"); if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$FAKE/booting"; exit 1; fi; fi
+    touch "$FAKE/attached.$f" ;;
+  stop) [ -e "$FAKE/mac" ] || exit 1; rm -rf "$FAKE/mac" "$FAKE/machome/.shephrd-nomac" "$FAKE"/attached.* ;;
+  sync) [ -e "$FAKE/mac" ] || { echo "no Mac" >&2; exit 1; }; rm -rf "$proj"; mkdir -p "$proj"; cp -R . "$proj" ;;
+  exec)
+    [ -e "$FAKE/mac" ] || { echo "no Mac" >&2; exit 1; }
+    shift; [ "$1" = --wait ] && shift 2; shift
+    mkdir -p "$proj"; cd "$proj" && HOME="$FAKE/machome" NOMAC_LEASE_TTL_MIN=15 "$@"; exit $? ;;
+  pull) [ -e "$FAKE/mac" ] || { echo "the Mac is gone" >&2; exit 1; }; [ -n "$PULL_FAIL" ] && exit 1; [ -n "$(ls -A "$proj/$2" 2>/dev/null)" ] && { mkdir -p "$2"; cp -R "$proj/$2/." "$2/"; }; true ;;
 esac
 exit 0
 `,
     { mode: 0o755 },
   );
-  const repo = path.join(root, 'repo');
-  fs.mkdirSync(repo);
-  execFileSync('git', ['init', '-q'], { cwd: repo });
-  fs.writeFileSync(path.join(repo, 'a.txt'), 'x');
-  const log = path.join(root, 'log');
-  const run = (args: string[], execCode = 0, extra: Record<string, string> = {}) => {
-    const r = spawnSync('bash', [helper, ...args], { cwd: repo, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOG: log, EXEC_CODE: String(execCode), ...extra } });
-    return { ...r, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [] };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE: fake, NOMAC_POLL_SECS: '0.1', NOMAC_HEARTBEAT_SECS: '1', NOMAC_WAIT_SECS: '8', NOMAC_WS_ROOT: path.join(root, 'ws'), HOME: path.join(root, 'boxhome') };
+  /** A box: a git repo (same name for every box, like /data/work/shephrd) on `branch`. */
+  const box = (branch: string, files: Record<string, string> = {}) => {
+    const repo = path.join(root, branch.replaceAll('/', '_'), 'shephrd');
+    fs.mkdirSync(repo, { recursive: true });
+    execFileSync('git', ['init', '-q', '-b', branch], { cwd: repo });
+    fs.mkdirSync(path.join(repo, 'mac', 'scripts'), { recursive: true });
+    fs.copyFileSync(path.join(scripts, 'nomac-prune.sh'), path.join(repo, 'mac', 'scripts', 'nomac-prune.sh'));
+    fs.copyFileSync(leaseSh, path.join(repo, 'mac', 'scripts', 'nomac-lease.sh'));
+    for (const [f, c] of Object.entries({ 'a.txt': 'x', ...files })) fs.writeFileSync(path.join(repo, f), c);
+    const args = (a: string[], extra: Record<string, string> = {}) => [{ cwd: repo, env: { ...env, ...extra }, encoding: 'utf8' as const }, ['bash', runSh, ...a]] as const;
+    return {
+      repo,
+      run: (a: string[], extra: Record<string, string> = {}) => {
+        const [o, c] = args(a, extra);
+        return spawnSync(c[0], c.slice(1), o);
+      },
+      /** Same, in the background: resolves when it exits. */
+      start: (a: string[], extra: Record<string, string> = {}) => {
+        const [o, c] = args(a, extra);
+        return new Promise<{ status: number | null; stderr: string }>((res) => {
+          const p = spawn(c[0], c.slice(1), o);
+          let stderr = '';
+          p.stderr.on('data', (d) => (stderr += d));
+          p.on('close', (status) => res({ status, stderr }));
+        });
+      },
+    };
   };
-  return { run };
+  const log = () => (fs.existsSync(path.join(fake, 'log')) ? fs.readFileSync(path.join(fake, 'log'), 'utf8').trim().split('\n') : []);
+  const count = (verb: string) => log().filter((l) => l.split(' ')[1] === verb).length;
+  return { fake, root, box, log, count, running: () => fs.existsSync(path.join(fake, 'mac')), macHome: path.join(fake, 'machome') };
 }
 
-describe('nomac-run.sh pulls the out dir before it stops the Mac (fake nomac)', () => {
-  it('success: sync, exec, pull, then stop, and says where the files landed', () => {
-    const r = fixture().run(['--stop', 'echo ok']);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe('nomac-run.sh: Sessions share one Mac by lease (fake NoMac account)', () => {
+  it('two Sessions overlap: one is done and the Mac keeps running; the last one done stops it, and exactly one Mac was started', async () => {
+    const w = world();
+    const a = w.box('fix/a');
+    const b = w.box('fix/b');
+    // A's command is long; B starts in the middle of it, finishes first and says --done.
+    const runA = a.start(['--done', 'sleep 2; echo A-ran > nomac-out/a.txt']);
+    await sleep(700);
+    const rb = b.run(['--done', 'echo B-ran > nomac-out/b.txt']);
+    assert.equal(rb.status, 0, rb.stderr);
+    assert.match(rb.stderr, /lease released; the Mac stays up for the other Sessions/);
+    assert.equal(w.count('stop'), 0, 'B must not stop the Mac A still holds');
+    assert.ok(w.running());
+    const ra = await runA;
+    assert.equal(ra.status, 0, ra.stderr);
+    assert.match(ra.stderr, /last lease released, stopping the Mac/);
+    assert.equal(w.count('stop'), 1);
+    assert.equal(w.count('start'), 1, 'one Mac for both Sessions (B attached instead of starting its own)');
+    assert.equal(w.count('attach'), 1);
+    assert.ok(!w.running());
+    // A's result came back before the stop.
+    assert.equal(fs.readFileSync(path.join(a.repo, 'nomac-out', 'a.txt'), 'utf8').trim(), 'A-ran');
+    assert.equal(fs.readFileSync(path.join(b.repo, 'nomac-out', 'b.txt'), 'utf8').trim(), 'B-ran');
+  });
+
+  it('each Session works in its own folder on the Mac, so its build never sees another branch\'s files', () => {
+    const w = world();
+    const a = w.box('feat/a', { 'only-a.swift': 'a' });
+    const b = w.box('feat/b', { 'only-b.swift': 'b' });
+    assert.equal(a.run(['ls > nomac-out/ls.txt']).status, 0);
+    assert.equal(b.run(['--done', 'ls > nomac-out/ls.txt']).status, 0);
+    const lsA = fs.readFileSync(path.join(a.repo, 'nomac-out', 'ls.txt'), 'utf8');
+    const lsB = fs.readFileSync(path.join(b.repo, 'nomac-out', 'ls.txt'), 'utf8');
+    assert.match(lsA, /only-a\.swift/);
+    assert.doesNotMatch(lsA, /only-b/);
+    assert.match(lsB, /only-b\.swift/);
+    assert.doesNotMatch(lsB, /only-a/);
+    const folders = new Set(w.log().filter((l) => / sync /.test(l)).map((l) => l.split(' ')[0]));
+    assert.deepEqual([...folders].sort(), ['shephrd-feat-a', 'shephrd-feat-b']);
+    // A is still holding its lease (no --done): the Mac is up, and B's --done did not stop it.
+    assert.ok(w.running());
+    assert.equal(w.count('stop'), 0);
+  });
+
+  it('a Mac that is still starting is waited for, not duplicated', () => {
+    const w = world();
+    // Another folder started the Mac; attaching fails twice while it boots.
+    fs.writeFileSync(path.join(w.fake, 'mac'), '');
+    fs.writeFileSync(path.join(w.fake, 'booting'), '2');
+    const r = w.box('fix/c').run(['--done', 'true']);
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(r.calls, ['sync', 'exec', 'pull', 'stop']);
-    assert.match(r.stderr, /pulled nomac-out\/ from the Mac to .*\/repo\/nomac-out\//);
+    assert.equal(w.count('start'), 0);
+    assert.equal(w.count('attach'), 3);
+    assert.doesNotMatch(r.stderr, /cannot stat|No such file/, 'a command that wrote nothing to the out dir is not an error');
+    assert.match(r.stderr, /is not ready yet, waiting/);
   });
 
-  it('failure: the command\'s exit code is kept, the pull still happens, before the stop', () => {
-    const r = fixture().run(['--stop', 'swift test'], 7);
+  it('a crashed holder times out: its stale lease does not keep the Mac alive past the last live Session', () => {
+    const w = world();
+    const b = w.box('fix/b');
+    assert.equal(b.run(['true']).status, 0); // the Mac is up and B holds a lease
+    const leases = path.join(w.macHome, '.shephrd-nomac', 'leases');
+    const dead = path.join(leases, 'crashed-session');
+    fs.writeFileSync(dead, 'x');
+    const old = new Date(Date.now() - 2 * 3600_000);
+    fs.utimesSync(dead, old, old);
+    const r = b.run(['--done', 'true']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(w.count('stop'), 1);
+    assert.ok(!w.running());
+  });
+
+  it('a live lease from a Session that did not say --done keeps the Mac up for the others', () => {
+    const w = world();
+    assert.equal(w.box('fix/a').run(['true']).status, 0);
+    const rb = w.box('fix/b').run(['--done', 'true']);
+    assert.equal(rb.status, 0, rb.stderr);
+    assert.equal(w.count('stop'), 0);
+    assert.ok(w.running());
+  });
+
+  it('while a release is stopping the Mac, a new Session waits and then starts a fresh one instead of losing its run', async () => {
+    const w = world();
+    const a = w.box('fix/a');
+    assert.equal(a.run(['true']).status, 0);
+    // The Mac is "closing" (A released the last lease; its `nomac stop` has not happened yet).
+    fs.writeFileSync(path.join(w.macHome, '.shephrd-nomac', 'closing'), '');
+    const b = w.box('fix/b');
+    const rb = b.start(['--done', 'echo hi']);
+    await sleep(500);
+    // The stop lands; B's next try starts a new Mac.
+    fs.rmSync(path.join(w.fake, 'mac'));
+    fs.rmSync(path.join(w.fake, 'machome', '.shephrd-nomac'), { recursive: true });
+    const r = await rb;
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /being stopped by another Session/);
+    assert.equal(w.count('start'), 2);
+  });
+
+  it('pulls the out dir before it stops, keeps the command\'s exit code, and a failed pull only warns', () => {
+    const w = world();
+    const r = w.box('fix/a').run(['--done', 'echo x > nomac-out/f; exit 7']);
     assert.equal(r.status, 7);
-    assert.deepEqual(r.calls, ['sync', 'exec', 'pull', 'stop']);
-    assert.match(r.stderr, /pulled nomac-out\//);
-  });
-
-  it('without --stop it pulls and leaves the Mac running (success and failure)', () => {
-    for (const code of [0, 3]) {
-      const r = fixture().run(['echo ok'], code);
-      assert.equal(r.status, code);
-      assert.deepEqual(r.calls, ['sync', 'exec', 'pull']);
-    }
+    const verbs = w.log().map((l) => l.split(' ')[1]);
+    assert.ok(verbs.indexOf('pull') < verbs.indexOf('stop'), verbs.join(','));
+    assert.match(r.stderr, /pulled nomac-out\/ from the Mac to .*\/shephrd\/nomac-out\//);
+    const w2 = world();
+    const r2 = w2.box('fix/a').run(['--done', 'true'], { PULL_FAIL: '1' });
+    assert.equal(r2.status, 0);
+    assert.match(r2.stderr, /WARNING: could not pull nomac-out\//);
+    assert.equal(w2.count('stop'), 1);
   });
 
   it('--out picks another dir; an absolute or escaping dir is refused before anything runs', () => {
-    const f = fixture();
-    const ok = f.run(['--out', 'shots', 'echo ok']);
-    assert.match(ok.stderr, /pulled shots\//);
+    const w = world();
+    assert.match(w.box('fix/a').run(['--out', 'shots', 'true']).stderr, /pulled shots\//);
     for (const bad of ['/tmp/x', '../x']) {
-      const r = fixture().run(['--out', bad, 'echo ok']);
+      const w2 = world();
+      const r = w2.box('fix/a').run(['--out', bad, 'true']);
       assert.equal(r.status, 64);
-      assert.deepEqual(r.calls, []);
+      assert.deepEqual(w2.log(), []);
     }
   });
 
-  it('a failed pull only warns: the command\'s code is kept and the Mac is still stopped', () => {
-    const r = fixture().run(['--stop', 'echo ok'], 5, { PULL_FAIL: '1' });
-    assert.equal(r.status, 5);
-    assert.deepEqual(r.calls, ['sync', 'exec', 'pull', 'stop']);
-    assert.match(r.stderr, /WARNING: could not pull nomac-out\//);
-  });
-
-  it('the brief and the docs say: put snapshots in the out dir, the helper pulls before stopping, never restart to fetch', () => {
+  it('the brief and the docs say: just call nomac-run.sh; --done on the last run; never fetch files by restarting', () => {
     for (const where of ['box', 'local'] as const) {
       const t = nomacFooter(where);
-      assert.match(t, /nomac-out/);
-      assert.match(t, /pulls it/);
-      assert.match(t, /NEVER `nomac stop` and start another Mac just to fetch files/);
+      assert.match(t, /nomac-run\.sh/);
+      assert.match(t, /--done/);
+      assert.match(t, /lease/);
+      assert.match(t, /NEVER `nomac stop`/);
+      assert.doesNotMatch(t, /--stop|nomac status/);
     }
     const doc = fs.readFileSync(path.resolve(import.meta.dirname, '../../../docs/nomac.md'), 'utf8');
     assert.match(doc, /nomac-out/);
-    assert.match(doc, /Never `nomac stop` and then start another Mac just to fetch files/);
+    assert.match(doc, /lease/);
+    assert.match(doc, /--done/);
+  });
+});
+
+describe('nomac-lease.sh (the lease book on the Mac)', () => {
+  const book = () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'nomac-lease-'));
+    const lease = (...a: string[]) => {
+      const r = spawnSync('bash', [leaseSh, ...a], { encoding: 'utf8', env: { ...process.env, HOME: home } });
+      return { code: r.status, out: r.stdout.trim() };
+    };
+    return { home, lease };
+  };
+
+  it('two Sessions overlap; the first releases and the Mac keeps running; the last releases and it is told to stop', () => {
+    const { lease } = book();
+    assert.deepEqual(lease('acquire', 'a'), { code: 0, out: 'leased 1' });
+    assert.deepEqual(lease('acquire', 'b'), { code: 0, out: 'leased 2' });
+    assert.deepEqual(lease('release', 'a'), { code: 0, out: 'held 1' });
+    assert.deepEqual(lease('release', 'b'), { code: 0, out: 'stop' });
+  });
+
+  it('renewing is idempotent and releasing twice never counts a Session twice', () => {
+    const { lease } = book();
+    lease('acquire', 'a');
+    assert.equal(lease('acquire', 'a').out, 'leased 1');
+    lease('acquire', 'b');
+    assert.equal(lease('release', 'a').out, 'held 1');
+    assert.equal(lease('release', 'a').out, 'held 1');
+  });
+
+  it('a holder that crashed (no renewal for the TTL) counts for nothing', () => {
+    const { home, lease } = book();
+    lease('acquire', 'crashed');
+    lease('acquire', 'b');
+    const f = path.join(home, '.shephrd-nomac', 'leases', 'crashed');
+    const old = new Date(Date.now() - 20 * 60_000);
+    fs.utimesSync(f, old, old);
+    assert.equal(lease('list').out.split('\n').filter((l) => l.startsWith('crashed')).length, 0);
+    assert.equal(lease('release', 'b').out, 'stop');
+  });
+
+  it('after the last release, acquiring says closing (exit 75) until the Mac is gone; a stale closing mark expires', () => {
+    const { home, lease } = book();
+    lease('acquire', 'a');
+    lease('release', 'a');
+    assert.deepEqual(lease('acquire', 'b'), { code: 75, out: 'closing' });
+    const closing = path.join(home, '.shephrd-nomac', 'closing');
+    const old = new Date(Date.now() - 10 * 60_000);
+    fs.utimesSync(closing, old, old);
+    assert.equal(lease('acquire', 'b').out, 'leased 1');
+  });
+
+  it('refuses a key that could escape the book, and deletes only old workspaces of its own prefix', () => {
+    const { home, lease } = book();
+    assert.equal(lease('acquire', '../x').code, 64);
+    const src = path.join(home, 'drive', 'src');
+    for (const d of ['shephrd-old', 'shephrd-new', 'other-old']) fs.mkdirSync(path.join(src, d), { recursive: true });
+    const old = new Date(Date.now() - 5 * 86_400_000);
+    for (const d of ['shephrd-old', 'other-old']) fs.utimesSync(path.join(src, d), old, old);
+    lease('acquire', 'a', 'shephrd-');
+    assert.deepEqual(fs.readdirSync(src).sort(), ['other-old', 'shephrd-new']);
   });
 });

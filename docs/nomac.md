@@ -10,71 +10,73 @@ The CLI is logged in with an API key (Shephrd Settings, or `nomac login nmk_…`
 `~/.nomac/credentials.json`, and `NOMAC_API_KEY` in the environment overrides it. Check it with `nomac whoami`, which
 also shows the credit left. Never print the key or commit it.
 
-## The rules (a Mac costs $0.90/hour)
+## The rule: call `mac/scripts/nomac-run.sh`, nothing else
+
+Several Sessions share one NoMac account, so one Mac, and prompt discipline did not hold ("one Mac at a time" was ignored: a
+Session stopped a Mac under another, builds saw another branch's files, Sessions started their own Macs, one extended
+other Sessions' Macs). Now `mac/scripts/nomac-run.sh` does all of it. **Never run `nomac start`, `attach`, `stop`, `extend` or
+`sync` yourself.**
+
+```bash
+mac/scripts/nomac-run.sh "cd mac && swift test --filter SideChatMountTests"          # a run
+mac/scripts/nomac-run.sh --done "cd mac && SNAPSHOT_DIR=\$NOMAC_OUT swift test --filter SnapshotTests"   # your last run
+ls nomac-out                                                                          # what the command wrote to $NOMAC_OUT
+```
+
+What one call does:
+
+1. **One shared Mac.** `nomac status --json` for this Session's folder: a Mac that is running is used (one started from
+   another folder is `nomac attach`ed); one that is still starting is waited for; only when there is none is one started
+   (`--max-duration 3600 --max-cost 1.5 --idle-timeout 600`, in line up to 10 minutes). Never `--parallel`. Up to 20 minutes of
+   waiting, then exit 75.
+2. **A lease.** The Session (key: its branch, or `$NOMAC_SESSION`) takes a lease in the lease book on the Mac
+   (`mac/scripts/nomac-lease.sh`, `~/.shephrd-nomac`, under a `mkdir` lock, so two boxes never race; it dies with the Mac). A
+   running command renews it every minute. A lease nobody renewed for 15 minutes (a crashed Session) is dead.
+3. **Its own folder.** The worktree's files (tracked and untracked, not ignored) are staged under `$TMPDIR/nomac-ws/<repo>-<key>`
+   and synced from there (`nomac sync . --overwrite --delete`), so on the Mac the folder is `~/drive/src/<repo>-<key>` and no
+   Session's build sees another's files (`nomac-prune.sh` still removes anything under `mac/` and `mobile/` the worktree
+   does not have). Workspaces untouched for 3 days are deleted. A Session's first build there is cold; later runs reuse its `.build`.
+4. **Runs the command, then pulls** `nomac-out/` (even when the command failed), then, with `--done`, **releases the lease**.
+   The release that finds no other live lease runs `nomac stop`; any other release leaves the Mac up. While it is being stopped,
+   other Sessions wait for it to be gone and start a fresh one, rather than lose a run.
+5. **Idle.** A Session that never says `--done` holds its lease at most 15 minutes, and NoMac stops the Mac itself 10 minutes
+   after its last command (`--idle-timeout 600`; `--max-duration 3600` is the hard backstop).
+
+The Machines page names the Sessions holding a lease on each Mac ("leased by …"; the helper reports each take and release to Shephrd).
+
+Rules for spending ($0.90/hour):
 
 1. **Linux-checkable work never touches NoMac.** Server, shared TypeScript, docs and workflows are checked with
    `npm run lint` and `npm test` on Linux. Only Swift, Xcode and the simulator need a Mac.
-2. **Batch.** Write all the Swift first. Use **one NoMac run per Session, near the end**, not one per commit or per PR.
-   A Worker that is one slice of a bigger change leaves the run to the Session unless its own PR must be proven alone.
-3. **One shared Mac.** Run `nomac status` first. If a Mac is running, `nomac attach <id>` to it, or wait for it to stop.
-   **Never start a second one.** (`nomac start` refuses and names the running Mac anyway.)
-4. **Run only what proves the change.** `swift test` builds first, so skip the separate `swift build`. Pass
+2. **Batch.** Write all the Swift first. Use **one run per Session, near the end** (with `--done`), not one per commit or per
+   PR. A Worker that is one slice of a bigger change leaves the run to the Session unless its own PR must be proven alone.
+3. **Run only what proves the change.** `swift test` builds first, so skip the separate `swift build`. Pass
    `--filter <Suite>` (or `Suite/testName`) for the tests the change touches, and run the full suite only when the change
    is broad. Build the iPhone app only when `mobile/` or the Mac files it compiles in changed.
-5. **Short limits.** `--max-duration 900 --max-cost 0.5` is the default. Raise them only for a first build with no
-   cache, and say why in the PR.
-6. **Always `nomac stop` when done.** Billing runs until then; the limits are a backstop, not the plan. **But pull first:**
-   put snapshots in `nomac-out/`, the helper pulls it before stopping (`--stop`). Never stop then restart a Mac to fetch files.
+4. **Get your files back before the Mac stops.** Everything on the Mac except `~/drive` is deleted when it stops. Write what you want
+   back (snapshots, logs, `.xcresult`) into `nomac-out/` (`$NOMAC_OUT` on the Mac; `--out DIR` picks another, relative to the
+   project folder). The helper empties it before the command and pulls it to `./nomac-out` (git-ignored) after, even when the
+   command failed, before any release. Never stop a Mac and start another just to fetch files. The exit code is the command's; a
+   failed pull only warns.
 
 Shephrd also guards the account: a daily cap (default $2, the Machines page), one "Needs you" card when the credit is
 under $3 or the day's spend reaches 80% of the cap, and no NoMac key for new boxes once the credit is under $1 or the cap
 is reached. On a PR, GitHub's macOS runner (`.github/workflows/swift.yml`, below; proposed in `docs/ci/swift.yml.proposed`) is the cheaper check.
 
-## Build and test a branch
-
-From your worktree root, once, near the end:
+The iPhone app, only when `mobile/` changed (the same helper):
 
 ```bash
-nomac status                                   # a Mac already running? `nomac attach <id>` instead of starting one
-nomac start --max-duration 900 --max-cost 0.5  # ~1 min; the project folder is ~/drive/src/<this folder's name>
-nomac sync .                                   # upload the worktree (not .git, not secrets); run it again after edits
-nomac exec --wait 600 -- bash -c 'cd mac && swift test --filter SideChatMountTests'   # only the relevant suites
-# iPhone app, only when mobile/ changed:
-nomac exec --wait 600 -- bash -c 'cd mobile && (command -v xcodegen || brew install xcodegen) >/dev/null &&
+mac/scripts/nomac-run.sh "cd mobile && (command -v xcodegen || brew install xcodegen) >/dev/null &&
   xcodegen generate && xcodebuild -scheme ShephrdMobile -sdk iphonesimulator \
-  -destination "generic/platform=iOS Simulator" -derivedDataPath build/dd build | tail -5'
-nomac stop                                     # (or `nomac-run.sh --stop …` on the last run) always: billing runs until it stops (it stops itself at --max-duration)
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd build | tail -5"
 ```
 
-**Always start from a clean tree.** The Mac's project folder is shared and kept between Sessions, and `nomac sync` never
-deletes a file another Session's branch left there (a test and a source file from other branches were compiled into one
-run, and it came out invalid). `mac/scripts/nomac-run.sh` does `nomac sync . --overwrite --delete` (`--overwrite`
-replaces a file changed on the Mac since, which a plain sync skips), then `mac/scripts/nomac-prune.sh` on the Mac removes
-every file under `mac/` and `mobile/` that this worktree doesn't have (it uploads the list as `.nomac-manifest`; build
-caches stay), then runs your command. Use it for every run; don't call a bare `nomac sync` + `nomac exec`. It needs no
-Mac to test: `server/src/cloud/nomac-clean.test.ts`, `nomac-run.test.ts`.
+`nomac exec` (inside the helper) prints `still running` past `--wait` (600 s), and `nomac job <id> --wait 600`
+picks the job up again. A first build takes a few minutes. `nomac run -- bash -lc '…'` (one command on a Mac of its own, stopped
+afterwards) is for a CI system, not for Sessions: it starts a second Mac.
 
-**Get your files back before the Mac stops.** Everything on the Mac is deleted when it stops, so a snapshot PNG you
-forgot to fetch costs a whole new Mac. Write what you want back (snapshots, logs, `.xcresult`) into the out dir
-`nomac-out/` in the project folder (`$NOMAC_OUT` on the Mac; `--out DIR` picks another). The helper empties it before the
-command, and after the command (**even when the command failed**) runs `nomac pull ./nomac-out`, prints where the files
-landed (`./nomac-out`, git-ignored), and only then stops the Mac when you gave `--stop`:
-
-```bash
-mac/scripts/nomac-run.sh --stop "cd mac && SNAPSHOT_DIR=\$NOMAC_OUT swift test --filter SnapshotTests"
-ls nomac-out
-```
-
-Never `nomac stop` and then start another Mac just to fetch files. Its exit code is the command's; a failed pull only
-warns (the files are still on the Mac, so don't stop it by hand until you have them).
-
-`nomac exec` keeps the command's exit code. It prints `still running` past `--wait`, and `nomac job <id> --wait 600`
-picks the job up again. A first build takes a few minutes. Later Macs reuse `.build` from the drive, so they only
-build what changed.
-
-If another Session's Mac is running, `nomac start` refuses and names that Mac: `nomac attach <id>` to share it. Use
-`nomac run -- bash -lc '…'` (one command on a Mac of its own, stopped afterwards; `--pull PATH` copies results back)
-only for a single short command when no Mac is running.
+The helper needs no Mac to test: `server/src/cloud/nomac-run.test.ts` runs two Sessions against a fake NoMac account
+(overlap, last release stops, crashed holder, starting Mac, separate folders) and `nomac-clean.test.ts` the prune script.
 
 ## GitHub's macOS runner
 
@@ -87,15 +89,14 @@ run it on every PR, and then it replaces most NoMac runs.
 ## Screenshots for PRs
 
 ```bash
-# after the simulator build above (the product is Shephrd.app, bundle id app.shephrd.mobile)
-nomac exec --wait 300 -- bash -c 'D=$(xcrun simctl list devices available | grep -m1 iPhone | sed -E "s/.*\(([0-9A-F-]{36})\).*/\1/");
+# after the simulator build above (the product is Shephrd.app, bundle id app.shephrd.mobile); the shot lands in ./nomac-out
+mac/scripts/nomac-run.sh --done 'D=$(xcrun simctl list devices available | grep -m1 iPhone | sed -E "s/.*\(([0-9A-F-]{36})\).*/\1/");
   xcrun simctl boot $D; open -a Simulator; xcrun simctl bootstatus $D -b >/dev/null;
   xcrun simctl install $D mobile/build/dd/Build/Products/Debug-iphonesimulator/Shephrd.app;
-  xcrun simctl launch $D app.shephrd.mobile; sleep 6'
-nomac screenshot --simulator -o shot.jpg       # or plain `nomac screenshot` for the Mac's screen (the Mac app)
+  xcrun simctl launch $D app.shephrd.mobile; sleep 6; xcrun simctl io $D screenshot $NOMAC_OUT/shot.png'
 ```
 
-`nomac record --simulator` / `nomac record stop` captures a video. `nomac desktop` opens the Mac's screen in a browser.
+`xcrun simctl io $D recordVideo` captures a video the same way (write it under `$NOMAC_OUT`).
 
 ## Workers and boxes
 
@@ -112,5 +113,5 @@ stay local, and the tab's hover says so. Fix it once: run `instabox login` on th
 
 ## Before you finish
 
-Run `nomac stop`, then `nomac status`. It should say `No Mac in this folder` or `stopped`. Check `nomac credits` before
-long runs, and ask the user before spending more than a few dollars.
+Your last `nomac-run.sh` had `--done`. That is all: if you forgot, the lease times out and the Mac idles out by itself. Check
+`nomac credits` before long runs, and ask the user before spending more than a few dollars.

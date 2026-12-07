@@ -8,7 +8,7 @@ import type { SystemLoad } from '@shephrd/shared';
 import { FakeProvider } from '../cloud/provider.ts';
 import { NOMAC_SHIM } from '../cloud/nomac.ts';
 import { assembleMachines, type MachineDeps } from './assemble.ts';
-import { macInfo, type LiveMac } from './nomac-macs.ts';
+import { macInfo, readLeases, recordMacLease, type LiveMac } from './nomac-macs.ts';
 
 const NOW = 1_800_000_000_000;
 
@@ -72,6 +72,23 @@ describe('machines: owner labels', () => {
     assert.equal(m.machines.find((x) => x.id === 'nomac:ses_a')!.nomac?.mac?.attribution, 'unknown');
     const bad = await assembleMachines(deps({ nomacMacs: async () => { throw new Error('HTTP 500'); } }));
     assert.ok(bad.notes.some((n) => n.startsWith('NoMac Macs:')));
+  });
+
+  it('names the Sessions holding a lease on a Mac, and drops released or old ones', async () => {
+    const leases = { ses_a: { 'fix-a': { paneId: 'wA:p1', boxId: 'b1', at: NOW - 60_000 }, 'fix-old': { paneId: 'wA:p1', boxId: 'b1', at: NOW - 2 * 3600_000 }, 'fix-gone': { paneId: 'wZ:p1', boxId: 'bx', at: NOW } } };
+    const { machines } = await assembleMachines(deps({ nomacMacs: async () => [{ id: 'ses_a', state: 'ready' }, { id: 'ses_b', state: 'ready' }], nomacLeases: () => leases }));
+    assert.match(machines.find((m) => m.id === 'nomac:ses_a')!.detail, /leased by Chat bubbles show image thumbnails, not paths, fix-gone$/);
+    assert.doesNotMatch(machines.find((m) => m.id === 'nomac:ses_b')!.detail, /leased/);
+  });
+
+  it('the lease ledger: acquire adds a holder, release removes it, a Mac with none is forgotten', () => {
+    recordMacLease('ses_x', 'fix-a', 'acquire', 'wA:p1', 'b1', NOW);
+    recordMacLease('ses_x', 'fix-b', 'acquire', 'wA:p2', 'b2', NOW);
+    assert.deepEqual(Object.keys(readLeases().ses_x ?? {}).sort(), ['fix-a', 'fix-b']);
+    recordMacLease('ses_x', 'fix-a', 'release', 'wA:p1', 'b1', NOW);
+    assert.deepEqual(Object.keys(readLeases().ses_x ?? {}), ['fix-b']);
+    recordMacLease('ses_x', 'fix-b', 'release', 'wA:p2', 'b2', NOW);
+    assert.equal(readLeases().ses_x, undefined);
   });
 
   it('macInfo tolerates missing fields', () => {

@@ -42,6 +42,43 @@ export function recordMacStarter(macId: string, paneId: string, boxId: string, n
   fs.renameSync(tmp, file());
 }
 
+/**
+ * Who holds a lease on a Mac (`mac/scripts/nomac-run.sh`): the box's helper appends a `nomac_lease {mac, action, key}` call
+ * when it takes or releases one. The lease book itself lives on the Mac (`nomac-lease.sh`); this copy only lets the Machines
+ * page name the holders, so it shows a lease for `LEASE_SHOWN_MS` after it was taken (the helper's own timeout is 15 minutes of
+ * silence, but a long run renews on the Mac only) unless it was released.
+ */
+export interface Lease {
+  paneId: string;
+  boxId: string;
+  at: number;
+}
+export const LEASE_SHOWN_MS = 60 * 60_000;
+const leaseFile = () => path.join(config.dataDir, 'cloud', 'nomac-leases.json');
+
+export function readLeases(): Record<string, Record<string, Lease>> {
+  try {
+    const j = JSON.parse(fs.readFileSync(leaseFile(), 'utf8')) as Record<string, Record<string, Lease>>;
+    return j && typeof j === 'object' ? j : {};
+  } catch {
+    return {};
+  }
+}
+
+export function recordMacLease(macId: string, key: string, action: 'acquire' | 'release', paneId: string, boxId: string, now = Date.now()): void {
+  const all = readLeases();
+  const mine = { ...all[macId] };
+  if (action === 'acquire') mine[key] = { paneId, boxId, at: now };
+  else delete mine[key];
+  const next = { ...all, [macId]: mine };
+  // Forget Macs with no recent lease; the ledger never grows past the last few.
+  for (const [id, held] of Object.entries(next)) if (!Object.values(held).some((l) => now - l.at < LEASE_SHOWN_MS)) delete next[id];
+  fs.mkdirSync(path.dirname(leaseFile()), { recursive: true });
+  const tmp = `${leaseFile()}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, leaseFile());
+}
+
 /** What NoMac's `GET /api/v1/mac/sessions` says about one live session (only the fields read here). */
 export interface LiveMac {
   id: string;

@@ -1396,6 +1396,9 @@ Every machine this server knows about, in one list (`server/src/machines/`, type
     successful `nomac start` / `attach`; the bridge runs it with the pane that box is tracked as and the server keeps
     `<dataDir>/cloud/nomac-starters.json` (newest 50). The Mac's `owner` is that pane's Session (or its Worker's parent). A Mac
     started by hand, from another machine, or before the shim, or whose Session is gone, is `unknown` and has no `owner`.
+    Leases: `mac/scripts/nomac-run.sh` appends `nomac_lease {mac, action: 'acquire'|'release', key}` when a Session takes or
+    releases its lease on the shared Mac (the lease book itself lives on the Mac, `docs/nomac.md`); the server keeps
+    `<dataDir>/cloud/nomac-leases.json` and the row's `detail` ends " · leased by <Session title>, …" (leases taken in the last hour).
     A failing NoMac list is a `notes` line ("NoMac Macs: …"), not an error.
   - `nomac`: `{running, creditUsd?, capUsd?, spentTodayUsd?, elsewhere?}` from `nomac status --json` and the credit line
     of `nomac whoami` (nothing else it prints is read). `capUsd` is NoMac's daily cap (`SHEPHRD_NOMAC_DAILY_USD`, or
