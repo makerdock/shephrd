@@ -13,7 +13,7 @@ import { planPrInScope, workspaceRepos } from './scope.ts';
 import { stillRunning } from './phase.ts';
 import { openCardSummaries, recordAnswer, recordDecision, resolveCard } from './chat-ask.ts';
 import { SECRET_TOOL_HELP } from '../secrets/help.ts';
-import { allowedRoots, secretRequests, toolResult, waitFor } from '../secrets/requests.ts';
+import { allowedRoots, secretRequests, waitInline } from '../secrets/requests.ts';
 import { connectAppTool, listAppsTool } from '../composio/agent-tools.ts';
 import { composio } from '../composio/service.ts';
 import { IDEA_TOOL_HELP, newIdea } from '../ideas/agent.ts';
@@ -377,6 +377,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
           {
             name: z.string().describe('The env var name, upper case: OPENAI_API_KEY.'),
             why: z.string().describe('One line on what it is for, shown on the card: "To call the OpenAI API from the summariser."'),
+            howTo: z.string().describe('Required. Short markdown shown on the card: numbered steps to create or find the secret, with links as [text](https://…). Use direct, prefilled links where the service supports them; name the exact permission, the scope or resource and the expiry to pick.'),
             target: z.string().optional().describe("The env file: absolute or ~/…; default Shephrd's own ~/.shephrd/.env. It must be in Shephrd's data dir or a repo/worktree of this Workspace, and gitignored there. With kind 'file': an env file that also gets the file's text under `name`."),
             kind: z.enum(['text', 'file']).optional().describe("'file': the user uploads a file (drag, Choose file, Files picker) instead of pasting; it is saved mode 600 under the data dir's secrets/. Default 'text'."),
             accept: z.array(z.string()).optional().describe("With a file: the extensions the card takes, e.g. ['.p8']. Implies kind 'file'."),
@@ -385,7 +386,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
             try {
               const ws = ctx.ws();
               const s = await secretRequests.open({ workspace: ws, orchestrator: null, paneId: null, level: 'workspace' }, a, allowedRoots(ctx.fleet.state.workspaces));
-              return text(JSON.stringify(toolResult(await waitFor(secretRequests, s.id))));
+              return text(JSON.stringify(await waitInline(secretRequests, s.id)));
             } catch (err) {
               return text((err as Error).message);
             }

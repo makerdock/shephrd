@@ -259,7 +259,7 @@ const FIXTURES: Record<string, Fixture> = {
   resolve_card: { caller: 'workspace', args: () => ({ card: 'feedback:fb-parity', reason: 'Parity check.' }), expect: { error: /No open card feedback:fb-parity/ }, note: 'Workspace-level caller (Workspace-only tool); no such open card, so 404 on both sides.' },
   request_secret: {
     caller: 'project',
-    args: () => ({ name: 'PARITY_API_KEY', why: 'The parity suite needs a key.' }),
+    args: () => ({ name: 'PARITY_API_KEY', why: 'The parity suite needs a key.', howTo: '1. Make one.' }),
     expect: 'ok',
     local: false,
     during: async (c) => {

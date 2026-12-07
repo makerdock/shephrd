@@ -180,7 +180,7 @@ describe('request_secret from a cloud box', () => {
   });
 
   it('request → card → save: the value lands only in the box env file, and leaks nowhere', async () => {
-    const call = mcp.call('request_secret', { name: 'OPENAI_API_KEY', why: 'Embeddings for search.' });
+    const call = mcp.call('request_secret', { name: 'OPENAI_API_KEY', why: 'Embeddings for search.', howTo: '1. Open [OpenAI](https://platform.openai.com/api-keys).' });
     const req = await until(() => secretRequests.forWorkspace('w1')[0]);
     assert.equal(req.target, BOX_ENV_PATH);
     assert.equal(req.paneId, 'w1:p9');
@@ -233,7 +233,7 @@ describe('request_secret from a cloud box', () => {
   it('cancel returns {cancelled: true} and writes nothing', async () => {
     const before = fs.readFileSync(path.join(home, '.config/shephrd/env'), 'utf8');
     const n = execs.filter((e) => e.script.includes('SHEPHRD_ENV_OK')).length;
-    const call = mcp.call('request_secret', { name: 'STRIPE_KEY', why: 'Checkout.' });
+    const call = mcp.call('request_secret', { name: 'STRIPE_KEY', why: 'Checkout.', howTo: '1. Go.' });
     const req = await until(() => secretRequests.forWorkspace('w1')[0]);
     const res = await post(port, `/api/secrets/${req.id}/answer`, { cancel: true });
     assert.equal(res.status, 200);
@@ -245,10 +245,10 @@ describe('request_secret from a cloud box', () => {
   });
 
   it('refuses a bad name and any target but the box file, before a card shows', async () => {
-    const bad = await mcp.call('request_secret', { name: 'lower', why: 'x' });
+    const bad = await mcp.call('request_secret', { name: 'lower', why: 'x', howTo: '1. Go.' });
     assert.equal(bad.isError, true);
     assert.match(bad.text, /env var name/);
-    const target = await mcp.call('request_secret', { name: 'A_KEY', why: 'x', target: '/etc/passwd.env' });
+    const target = await mcp.call('request_secret', { name: 'A_KEY', why: 'x', howTo: '1. Go.', target: '/etc/passwd.env' });
     assert.equal(target.isError, true);
     assert.match(target.text, /always goes into ~\/\.config\/shephrd\/env/);
     assert.equal(secretRequests.forWorkspace('w1').length, 0);
@@ -287,7 +287,7 @@ describe('envwrite', () => {
   it('a failed box write answers 502 without the value, and the request stays open to retry', async () => {
     const reqs = new SecretRequests();
     const c = { workspace: workspaces[0] as never, orchestrator: session as never, paneId: 'w1:p9', level: 'project' as const };
-    const r = await reqs.open(c, { name: 'MY_KEY', why: 'x' }, []);
+    const r = await reqs.open(c, { name: 'MY_KEY', why: 'x', howTo: '1. Go.' }, []);
     // No writer attached yet: nothing is written anywhere.
     await assert.rejects(reqs.answer(r.id, { value: SECRET }), (e: Error & { status?: number }) => e.status === 409);
     assert.equal(reqs.attachBoxWriter(r.id, 'box-other', async () => {}), false);

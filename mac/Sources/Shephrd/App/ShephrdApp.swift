@@ -120,6 +120,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-card-media"), i + 2 < args.count { CardMediaSnapshot.renderAndExit(json: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-needs-you-narrow"), i + 1 < args.count { NeedsYouNarrowSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-secret-file"), i + 1 < args.count { SecretFileSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-secret-howto"), i + 1 < args.count { SecretHowToSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-recovery"), i + 1 < args.count {
             let wire = args.firstIndex(of: "--wire").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
             RecoverySnapshot.renderAndExit(to: args[i + 1], wire: wire)

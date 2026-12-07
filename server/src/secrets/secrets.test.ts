@@ -174,7 +174,7 @@ describe('request_secret end to end', () => {
   const PLAIN = 'correct horse battery staple 42';
 
   it('a Session asks, the card shows on the Mac, Save writes the file, and the agent hears only {saved: true}', async () => {
-    const call = callPlugin(localPort, { name: 'OPENAI_API_KEY', why: 'To call the OpenAI API from the summariser.' });
+    const call = callPlugin(localPort, { name: 'OPENAI_API_KEY', why: 'To call the OpenAI API from the summariser.', howTo: '1. Open [keys](https://platform.openai.com/api-keys).' });
     const card = await cardShows('OPENAI_API_KEY');
     assert.equal(card.id, `vault:${card.secret!.id}`);
     // The card as the apps get it, after render-side redaction: its id and request id survive intact.
@@ -208,7 +208,7 @@ describe('request_secret end to end', () => {
     const paired = await post(lanPort, '/lan/pair', { code, deviceName: 'test phone' });
     const auth = { authorization: `Bearer ${paired.body.token}` };
 
-    const call = callPlugin(localPort, { name: 'OPENAI_API_KEY', why: 'Rotated.', target: '.env' });
+    const call = callPlugin(localPort, { name: 'OPENAI_API_KEY', why: 'Rotated.', howTo: '1. Go.', target: '.env' });
     const card = await cardShows('OPENAI_API_KEY');
     assert.equal(card.secret!.replaces, true);
     const url = `/api/secrets/${card.secret!.id}/answer`;
@@ -224,7 +224,7 @@ describe('request_secret end to end', () => {
 
   it('Cancel: the agent hears {cancelled: true} and the file is untouched', async () => {
     const before = fs.readFileSync(path.join(worktree, '.env'), 'utf8');
-    const call = callPlugin(localPort, { name: 'STRIPE_SECRET_KEY', why: 'Test-mode checkout.' });
+    const call = callPlugin(localPort, { name: 'STRIPE_SECRET_KEY', why: 'Test-mode checkout.', howTo: '1. Go.' });
     const card = await cardShows('STRIPE_SECRET_KEY');
     const r = await post(localPort, `/api/secrets/${card.secret!.id}/answer`, { cancel: true }, mac);
     assert.deepEqual(r.body, { ok: true, cancelled: true, name: 'STRIPE_SECRET_KEY' });
@@ -234,7 +234,7 @@ describe('request_secret end to end', () => {
 
   it('refuses targets outside the roots, traversal, symlinks, non-env files and files git would commit', async () => {
     const refused = async (args: Record<string, unknown>, re: RegExp) => {
-      const out = await callPlugin(localPort, { name: 'API_KEY', why: 'x', ...args });
+      const out = await callPlugin(localPort, { name: 'API_KEY', why: 'x', howTo: '1. Go.', ...args });
       assert.ok(out.isError, `${JSON.stringify(args)} should be refused`);
       assert.match(out.text, re);
     };
@@ -256,12 +256,21 @@ describe('request_secret end to end', () => {
     assert.equal(requests.forWorkspace('w1').length, 0, 'no card for a refused request');
   });
 
+  it('refuses a request with no or an empty howTo, with an error that tells the agent to retry with steps', async () => {
+    for (const howTo of [undefined, '', '   \n', 42]) {
+      const out = await callPlugin(localPort, { name: 'API_KEY', why: 'x', howTo });
+      assert.ok(out.isError, `howTo ${JSON.stringify(howTo)} should be refused`);
+      assert.match(out.text, /howTo is required.*numbered steps.*Call request_secret again/s);
+    }
+    assert.equal(requests.forWorkspace('w1').length, 0, 'no card for a refused request');
+  });
+
   it('the roots are the data dir, the checkout and the Session worktree', () => {
     assert.deepEqual(allowedRoots(workspaces as never).sort(), [fs.realpathSync(process.env.SHEPHRD_DATA_DIR!), root, worktree].sort());
   });
 
   it("the Workspace agent's default is Shephrd's data dir", async () => {
-    const call = callPlugin(localPort, { name: 'RESEND_API_KEY', why: 'Email the standups.' }, 'w1:p1');
+    const call = callPlugin(localPort, { name: 'RESEND_API_KEY', why: 'Email the standups.', howTo: '1. Go.' }, 'w1:p1');
     const card = await cardShows('RESEND_API_KEY');
     assert.equal(card.secret!.who, 'Workspace agent');
     assert.equal(card.secret!.target, path.join(fs.realpathSync(process.env.SHEPHRD_DATA_DIR!), '.env'));

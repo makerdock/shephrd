@@ -34,6 +34,15 @@ Submit it and **carry on with your own task** — do not wait for the triage, do
 for progress, blockers the user must decide (that is `report_to_workspace` with `choices`), or ordinary bugs in your
 own code, which you just fix.
 
+## Ask for a key with `request_secret`
+
+Never ask for an API key or token in chat: call `request_secret {name, why, howTo, target?}`. `howTo` is required: short
+markdown with numbered steps for the user to create or find the secret, links as `[text](https://…)` (they are clickable
+on the Mac and iPhone card). Use direct, prefilled links where the service supports them (GitHub classic token:
+`https://github.com/settings/tokens/new?scopes=repo&description=Shephrd`; fine-grained:
+`https://github.com/settings/personal-access-tokens/new`) and name the exact permission, the scope or resource, and the
+expiry to pick. A request without `howTo` is refused with an error: retry with the steps.
+
 ## Ask with choices, not open questions
 
 Before you ask the user to decide anything, do the homework: look at the code, the options and their trade-offs, then

@@ -2111,6 +2111,8 @@ struct SecretRequest: Codable, Hashable, Sendable, Identifiable {
     /// The env var name, e.g. `OPENAI_API_KEY`.
     var name: String
     var why: String
+    /// Short markdown: numbered steps to create or find the secret, with links (`howTo` in packages/shared).
+    var howTo: String = ""
     /// The env file it goes into (absolute, gitignored).
     var target: String
     /// The file already sets `name`: Save replaces that line.
@@ -2121,7 +2123,6 @@ struct SecretRequest: Codable, Hashable, Sendable, Identifiable {
     var orchestratorId: String?
     var workspaceId: String
     var createdAt: Double
-    var expiresAt: Double
     /// `file`: the user uploads a file (drop, Choose file…, Files picker) instead of pasting; `target` is where it is stored.
     var kind: Kind = .text
     /// `file` only: the extensions the card takes (`[".p8"]`, lower case); empty = any.

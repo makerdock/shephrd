@@ -3,7 +3,7 @@ import type { SecretAnswerResult } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { SecretError } from './envfile.ts';
-import { MAX_FILE_BYTES, POLL_MS, allowedRoots, toolResult, type SecretRequests } from './requests.ts';
+import { INLINE_MS, MAX_FILE_BYTES, POLL_MS, pendingResult, allowedRoots, toolResult, type SecretRequests } from './requests.ts';
 
 /**
  * `request_secret` (requests.ts, docs/API.md "Secret requests"). The plugin's MCP tool opens a request and long-polls it
@@ -25,7 +25,7 @@ export function secretRouter(fleet: FleetLike, requests: SecretRequests) {
   const r = express.Router();
   requests.onChange = () => fleet.refreshNow();
 
-  /** `{name, why, target?}` → `{id, name, path, replaces, expiresAt, pollMs}`; 400 a bad name/target, 403 a target outside the roots. */
+  /** `{name, why, howTo, target?}` → `{id, name, path, replaces, pollMs, inlineMs}`; 400 a bad name/target, 403 a target outside the roots. */
   r.post('/mcp/secret', async (req: Request, res: Response) => {
     try {
       const pane = req.headers['x-shephrd-pane'];
@@ -33,19 +33,26 @@ export function secretRouter(fleet: FleetLike, requests: SecretRequests) {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const s = await requests.open(
         { workspace: c.workspace, orchestrator: c.orchestrator, paneId: c.paneId, level: c.level },
-        { name: body.name, why: body.why, target: body.target, kind: body.kind, accept: body.accept },
+        { name: body.name, why: body.why, howTo: body.howTo, target: body.target, kind: body.kind, accept: body.accept },
         allowedRoots(fleet.state.workspaces),
       );
-      res.json({ id: s.id, name: s.name, path: s.target, replaces: s.replaces, expiresAt: s.expiresAt, pollMs: POLL_MS });
+      res.json({ id: s.id, name: s.name, path: s.target, replaces: s.replaces, pollMs: POLL_MS, inlineMs: INLINE_MS });
     } catch (err) {
       fail(res, err);
     }
   });
 
-  /** The tool waits: `{pending}` after a while, `{result}` once the user saved or cancelled (never the value). */
+  /** The tool waits (each poll ≤ 20 s, for `inlineMs` in all): `{pending}` after a while, `{result}` once the user saved or cancelled (never the value). */
   r.post('/mcp/secret/:id/poll', async (req, res) => {
     const out = await requests.wait(req.params.id);
     if (out === 'pending') return void res.json({ pending: true });
+    res.json({ result: toolResult(out) });
+  });
+
+  /** The tool stops waiting: `{result}` if the user answered meanwhile, else `{pending: true, id, note}` and the card stays up until they do. */
+  r.post('/mcp/secret/:id/detach', (req, res) => {
+    const out = requests.detach(req.params.id);
+    if (out === 'pending') return void res.json({ ...pendingResult(req.params.id) });
     res.json({ result: toolResult(out) });
   });
 

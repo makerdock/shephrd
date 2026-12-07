@@ -1359,6 +1359,8 @@ export interface SecretRequest {
   name: string;
   /** Why the agent needs it, in its words. */
   why: string;
+  /** Short markdown: numbered steps to create or find the secret, with links (required; the card renders it, links clickable). */
+  howTo: string;
   /** The env file it goes into: absolute, resolved (no symlinks), gitignored when inside a git repo. */
   target: string;
   /** Whether `target` already sets `name` (Save replaces that line). */
@@ -1369,9 +1371,8 @@ export interface SecretRequest {
   paneId: string | null;
   orchestratorId: string | null;
   workspaceId: string;
+  /** A request has no deadline: its card stays until the user saves or cancels it. */
   createdAt: number;
-  /** After this the request is cancelled and the agent hears `{cancelled: true}`. */
-  expiresAt: number;
   /** `text`: a pasted value into an env file. `file`: an uploaded file, stored 0600 at `target` (+ the file's extension). */
   kind: SecretKind;
   /** `file` only: the extensions it takes (`['.p8']`, lower case); empty = any. The card shows them and rejects others. */

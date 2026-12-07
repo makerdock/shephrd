@@ -101,8 +101,8 @@ the tool's one fixed route (`server/src/cloud/calls.ts`); it deletes the file af
 `start_project` and `spawn_worker` work from a box (#190): the core makes the new box (a box never makes one); they wait
 up to 12 minutes (`CLOUD_TIMEOUTS`) and their pending note (`CLOUD_NOTES`) says to check `hierarchy` rather than call
 again.
-`request_secret` works from a box (#188): `CLOUD_TIMEOUTS.request_secret` is 18 minutes (the server's 15-minute wait plus
-grace) with its own pending note; the server writes the value into the box's `~/.config/shephrd/env`, never on the Mac.
+`request_secret` works from a box (#188): `CLOUD_TIMEOUTS.request_secret` is 3 minutes (the handler's 60 s inline wait plus
+grace) with its own pending note, and the handler then returns `{pending: true, id}`: the card has no time limit and the box's pane is told when the user answers; the server writes the value into the box's `~/.config/shephrd/env`, never on the Mac.
 `publish_artifact` (with a `path`) and `report_to_workspace` (with `media`) get the box's `cwd` added (`cloudArgs`), so
 the server pulls those files out of the box and resolves relative paths there (`server/src/cloud/pull.ts`); a publish
 waits up to 180 s (`CLOUD_LONG_TIMEOUTS`).
@@ -173,7 +173,7 @@ asks for, on the user's "Needs you" card (docs/API.md "Chat cards"). `skills/she
 and decisions") says when to call them: every factual answer, every ask for a decision, never small talk.
 
 `request_secret {name, why, target?}` (any level) → `POST /api/mcp/secret`, then `POST /api/mcp/secret/:id/poll` in a
-loop (closing it if the call is interrupted): an API key the user pastes on a Needs-you card, written by the server into
+loop for 60 s, then `/detach` (`{pending: true, id}`: the card stays and the outcome is typed into the pane later): an API key the user pastes on a Needs-you card, written by the server into
 the env file (default `.env` at the caller's worktree root). The tool result is only `{saved: true, name, path}` or
 `{cancelled: true}`; the value never passes through the plugin (docs/API.md "Secret requests").
 
