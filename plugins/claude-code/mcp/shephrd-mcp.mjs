@@ -373,7 +373,7 @@ const TOOLS = [
           type: 'array',
           maxItems: 20,
           description:
-            'QA screenshots and screen recordings for the user\'s "Needs you" card (any status: send them with pr-opened and delivered). Required for feature and bug work: a pr-opened report with no media (here or on an earlier report) comes back with a `warning` asking for it; plan, ops and answer work is exempt. Each `{path | url, kind?, caption?, width?, height?}`: `path` is a file in your checkout or scratch dir (png, jpg, gif, webp, heic, mp4, mov, m4v, webm; copied into Shephrd), `url` an https link. Images in your PR body are picked up too.',
+            'QA screenshots and screen recordings for the user\'s "Needs you" card (any status: send them with pr-opened and delivered). Required for feature and bug work: a pr-opened report with no media (here or on an earlier report) comes back with a `warning` asking for it; plan, ops and answer work is exempt. Each `{path | url, kind?, caption?, width?, height?}`: `path` is a file in your checkout or scratch dir (png, jpg, gif, webp, heic, mp4, mov, m4v, webm; copied into Shephrd), `url` an https link. Captured at report time: each file is copied the moment you call this (from a cloud box too, under your home, /tmp, $TMPDIR or the checkout), so the box closing later does not lose it; a file that cannot be copied is named in `mediaSkipped` and shows as "Image not kept". Images in your PR body are picked up too, but only real repo paths (committed files) and GitHub uploads: never `$VAR/x.png`, a box path or a private-repo blob link.',
           items: {
             type: 'object',
             properties: {

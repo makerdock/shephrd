@@ -207,7 +207,7 @@ export async function prInfo(url: string, maxAgeMs = PR_TTL_MS): Promise<Attenti
 async function readPr(url: string): Promise<AttentionPr | null> {
   let pr: AttentionPr | null = null;
   try {
-    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,headRepository,headRepositoryOwner,isCrossRepository,baseRefName,headRefName,headRefOid,mergeCommit,mergedAt,updatedAt,body'], {
+    const { stdout } = await run('gh', ['pr', 'view', url, '--json', 'number,title,additions,deletions,author,state,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,headRepository,headRepositoryOwner,isCrossRepository,baseRefName,headRefName,headRefOid,mergeCommit,mergedAt,updatedAt,body,files'], {
       timeout: 15_000,
       env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' },
     });
@@ -254,7 +254,7 @@ async function readPr(url: string): Promise<AttentionPr | null> {
     // Repo files are read at the merge commit once merged (the branch may be deleted), else at the head commit.
     if (j.isCrossRepository === true) forkPrs.add(url);
     const ref = (typeof j.mergeCommit?.oid === 'string' && j.mergeCommit.oid) || (typeof j.headRefOid === 'string' && j.headRefOid) || pr.head || null;
-    const media = prBodyMedia(typeof j.body === 'string' ? j.body : '', pr.repo, pr.head ?? null, ref);
+    const media = prBodyMedia(typeof j.body === 'string' ? j.body : '', pr.repo, pr.head ?? null, ref, Array.isArray(j.files) ? j.files.flatMap((f: { path?: unknown }) => (typeof f?.path === 'string' ? [f.path] : [])) : []);
     prMediaCache.set(url, media);
     // A private repo's images don't load in the apps without a token: fetch them here with the user's GitHub login and
     // store them (github-media.ts). The cards rebuild when one lands (`githubMediaEvents`).

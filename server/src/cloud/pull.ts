@@ -33,6 +33,13 @@ export const CHUNK_BYTES = 4 * 1024 * 1024;
 const MAX_RAW_PATH = 1000;
 const MAX_ERR = 300;
 
+/**
+ * Where a Session leaves its proof besides `$HOME` and the checkout: /tmp, the box's `$TMPDIR` (a cloud box sets
+ * /data/tmp) and the persistent work dir. A screenshot in /tmp/proof is the common case; refusing it made the card's
+ * image vanish.
+ */
+export const BOX_SCRATCH_ROOTS = ['/tmp', '/data/tmp', '/data/workspace'] as const;
+
 export class PullError extends Error {}
 
 const b64 = (s: string) => Buffer.from(s, 'utf8').toString('base64');
@@ -86,10 +93,12 @@ esac
 real=$(realpath -e -- "$abs" 2>/dev/null) || { echo 'SHEPHRD_PULL_ERR no such file'; exit 0; }
 home=$(realpath -e -- "$HOME" 2>/dev/null || printf %s "$HOME")
 work=$(realpath -m -- '${WORK_ROOT}')
-case "$real" in
-  "$home"/*|"$work"/*) ;;
-  *) echo 'SHEPHRD_PULL_ERR outside the box home and checkout'; exit 0 ;;
-esac
+ok=''
+for root in "$home" "$work"${BOX_SCRATCH_ROOTS.map((r) => ` '${r}'`).join('')} "\${TMPDIR:-/tmp}"; do
+  root=$(realpath -m -- "$root")
+  case "$real" in "$root"/*) ok=1 ;; esac
+done
+[ -n "$ok" ] || { echo 'SHEPHRD_PULL_ERR outside the box home and checkout'; exit 0; }
 if [ -f "$real" ]; then
   printf 'SHEPHRD_PULL_FILE %s %s\\n' "$(stat -c %s -- "$real")" "$(printf %s "$real" | base64 -w0)"
 elif [ -d "$real" ]; then

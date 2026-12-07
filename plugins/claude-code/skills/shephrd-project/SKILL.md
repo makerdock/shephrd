@@ -141,7 +141,13 @@ Attach the media with `media` on the same `report_to_workspace` call:
 - Images and videos in your PR body (`![caption](docs/screens/x.png)`, GitHub uploads) and images inside an artifact you
   delivered show up on the card too. You don't need to send them twice.
 - The card shows the first three as thumbnails with "+N" for the rest. Lead with the shot that proves the change.
-- An entry Shephrd can't use is skipped and named in the tool result (`mediaSkipped`); the rest of the report still goes.
+- **Captured at report time.** Shephrd copies each file the moment the report arrives, from a cloud box too (under your
+  home, `/tmp`, `$TMPDIR`, `/data/workspace` or the checkout), so report your media before you stop: a box closes and its files go.
+  Never rely on a box path or a GitHub blob URL in a private repo to show later.
+- In the PR body use real repo paths to files you committed (`![x](docs/media/x.png)`). A shell variable that a quoted
+  heredoc left as text (`$R/x.png`) is a broken image.
+- An entry Shephrd can't use is skipped and named in the tool result (`mediaSkipped`); one that is a box file it couldn't
+  copy still gets a tile saying "Image not kept: <why>", so the gap isn't silent. The rest of the report still goes.
 
 ## Workers from a cloud box (`spawn_worker`)
 
