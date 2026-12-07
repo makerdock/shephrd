@@ -8,6 +8,7 @@ export { OPS_STEP_DECISIONS, OUTCOME_DECISION_KINDS, OUTCOME_DECISIONS, SESSION_
 export { OUTBOX_PROTOCOL_VERSION } from './cloud.ts';
 export type { CloudCall, CloudReply, SpawnWorkerResult } from './cloud.ts';
 export type * from './shephrd.ts';
+export type * from './devlog.ts';
 export type * from './playbook.ts';
 export type * from './rich-ui.ts';
 export type * from './lan.ts';

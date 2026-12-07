@@ -665,7 +665,7 @@ export class WorkspaceAgent {
    * A message from you (priority `next`). Starts the agent on first use. Image files whose paths you pasted (a
    * screenshot from CleanShot, say) go along as image blocks, so the agent sees them; the text keeps the paths.
    */
-  send(message: string) {
+  send(message: string, onFail?: (err: Error) => void) {
     // Whatever reaches here is the user's (or Shephrd's own) text, never the Supervisor's: only `instruct` writes that tag.
     message = stripSupervisorTag(message);
     if (this.idleTimer) clearTimeout(this.idleTimer);
@@ -677,6 +677,8 @@ export class WorkspaceAgent {
       // A message that never reached the inbox also never gets a result: count it down here.
       this.state.queued = Math.max(0, this.state.queued - 1);
       this.set({ error: (err as Error).message });
+      // Accepted by the route, never handed to the agent (it failed to start, say): say so, so the send can be retried.
+      onFail?.(err as Error);
     }).finally(() => { this.unsentInputs--; });
   }
 

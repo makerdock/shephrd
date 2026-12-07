@@ -760,6 +760,18 @@ describe('LAN device scopes', () => {
     assert.equal((await request(port, 'GET', '/state', auth(full))).status, 404);
   });
 
+  it('the server log (Dev mode) is for a full-scope device only: no token 401, a phone 404, a full token reaches it', async () => {
+    hits.length = 0;
+    assert.ok(!isAllowed('GET', '/api/dev/logs'), 'not a phone route');
+    assert.equal((await request(port, 'GET', '/api/dev/logs')).status, 401);
+    assert.equal((await request(port, 'GET', '/api/dev/logs', auth('not-a-token'))).status, 401);
+    assert.equal((await request(port, 'GET', '/api/dev/logs?since=0', auth(phone))).status, 404);
+    assert.equal((await request(port, 'GET', '/api/DEV/logs', auth(phone))).status, 404);
+    assert.deepEqual(hits, [], 'the router never saw those');
+    assert.equal((await request(port, 'GET', '/api/dev/logs?since=0', auth(full))).status, 200);
+    assert.deepEqual(hits, ['GET /api/dev/logs?since=0']);
+  });
+
   it('both scopes reach GET /api/server; neither can write to it', async () => {
     hits.length = 0;
     assert.equal((await request(port, 'GET', '/api/server', auth(phone))).status, 200);

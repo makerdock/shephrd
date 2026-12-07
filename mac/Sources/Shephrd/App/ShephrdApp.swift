@@ -32,6 +32,7 @@ import SwiftUI
 /// `--render-machines <dir>` renders the Machines page from fixtures to machines.png, then exits.
 /// `--render-mac-mode <dir>` renders onboarding's "How should this Mac run Shephrd?" and Settings' mode row (fixtures), then exits.
 /// `--render-updates <dir>` renders Settings → Updates in each state (fixtures), then exits.
+/// `--render-dev <dir>` renders the Developer Tools tabs (App logs, Requests, Server logs, a worst-case burst) and a failed-then-retried send (fixtures), then exits.
 /// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
 /// `--render-prodwatch-settings <dir>` renders Settings → Prod watch (detect-only, empty, on) from fixtures, then exits.
 /// `--render-workspace-drawer <dir>` renders the Workspace right column before and after, the drawer chip and the side drawer (all sections, worst case, empty) from fixtures, then exits.
@@ -148,6 +149,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-workspace-drawer"), i + 1 < args.count { WorkspaceDrawerSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-artifacts"), i + 1 < args.count { WorkspaceArtifactsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-dev"), i + 1 < args.count { DevSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-mismatch"), i + 1 < args.count { VersionMismatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-skills"), i + 1 < args.count { SkillsSnapshot.renderAndExit(to: args[i + 1]) }
@@ -214,6 +216,9 @@ struct ShephrdApp: App {
         .commands { ShephrdCommands(registry: registry) }
         // Settings → Phone, Apps and Agent tools talk to the server of the window used last.
         Settings { SettingsRoot().environment(registry) }
+        // Dev mode (Settings → General): this app's log, its requests and the server's log. Opened from the View menu.
+        Window("Developer Tools", id: "dev") { DevRoot().environment(registry) }
+            .defaultSize(width: 980, height: 620)
     }
 }
 
@@ -225,6 +230,7 @@ struct ShephrdCommands: Commands {
     @FocusedValue(\.windowLayout) private var layout
     @FocusedValue(\.windowServer) private var windowServer
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(DevMode.key) private var devMode = false
 
     /// ⌘N: a new window on the key window's server, else on the server used last.
     static func newWindowRequest(from keyWindowServer: String?, registry: StoreRegistry) -> WindowRequest {
@@ -252,6 +258,10 @@ struct ShephrdCommands: Commands {
                 .disabled(store?.closableSelectedTab == nil || store?.tabClose != nil)
         }
         CommandGroup(after: .toolbar) {
+            // Only while Developer mode is on (Settings → General).
+            Button("Developer Tools") { openWindow(id: "dev") }
+                .shortcut(.devTools)
+                .disabled(!devMode)
             // The floating shell (`LayoutPrefs`): ⌃⌘S is macOS's sidebar shortcut (⌘S stays Save's).
             Button("Toggle Sidebar") { layout?.toggleSidebar() }
                 .shortcut(.toggleSidebar)
@@ -332,6 +342,8 @@ struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("editor") private var editor = Links.Editor.auto.rawValue
     @AppStorage(MacNotifications.mutedKey) private var notificationsMuted = false
+    @AppStorage(DevMode.key) private var devMode = false
+    @Environment(\.openWindow) private var openWindow
     /// `GET /api/settings`: nil until it loads (or on a server without the route — then the pickers stay hidden).
     @State private var harness: HarnessSettings?
     @State private var savingHarness = false
@@ -441,6 +453,13 @@ struct SettingsView: View {
             // This Mac only: the phone has its own switch (and the server stops pushing to it while it is off).
             Toggle("Notify me when something needs me", isOn: Binding(get: { !notificationsMuted }, set: { notificationsMuted = !$0 }))
                 .help("A notification for each new Needs-you card: a decision, an answer, a PR or plan ready, a blocked Session.")
+            Toggle("Developer mode", isOn: $devMode)
+                .help("Adds Developer Tools to the View menu (⌥⌘L): this app's log, its requests to the server, and the server's own log.")
+            if devMode {
+                Button("Open Developer Tools") { openWindow(id: "dev") }
+                Text("Shows this app's log, every call it makes to the server (method, path, status, time, request id; never a body) and the server's log, read-only and redacted. Click a request id to see the server's lines for that call.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
 
             if let harness {
                 Picker("Primary agent", selection: Binding(

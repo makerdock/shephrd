@@ -12,7 +12,7 @@ enum ShortcutAction: String, CaseIterable, Sendable {
     // The Mac only: the window, sidebar and side chat have no phone counterpart, and closing tabs, booking time and the
     // Playbook use routes that are not on the phone's LAN allowlist.
     case newWindow, closeTab, toggleSidebar, toggleSideChat, showWorkspaces, showIdeas, previousSidebarTab, nextSidebarTab
-    case bookTime, playbook, machines
+    case bookTime, playbook, machines, devTools
     // The phone only: the Workspaces list's search, the artifact browser and the media viewer.
     case search, back, forward, reload, find, previousItem, nextItem, dismiss, open
 }
@@ -83,6 +83,7 @@ enum ShortcutCatalog {
         Shortcut(action: .bookTime, key: "b", modifiers: [.command, .shift], title: "Book Time with an Agent…", platform: .mac),
         Shortcut(action: .playbook, key: "p", modifiers: [.command, .shift], title: "Playbook…", platform: .mac),
         Shortcut(action: .machines, key: "m", modifiers: [.command, .shift], title: "Machines", platform: .mac),
+        Shortcut(action: .devTools, key: "l", modifiers: [.option, .command], title: "Developer Tools", platform: .mac),
 
         Shortcut(action: .search, key: "f", modifiers: .command, title: "Search Workspaces", platform: .phone),
         Shortcut(action: .back, key: "[", modifiers: .command, title: "Back", platform: .phone),

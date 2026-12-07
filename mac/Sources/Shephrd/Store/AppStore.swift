@@ -284,6 +284,13 @@ final class AppStore {
     var pendingFailed: Set<String> = []
     /// What a pending message to the Workspace agent sent (with any reply header), for Retry, by pending message id.
     @ObservationIgnored var pendingWire: [String: String] = [:]
+    /// Why a failed pending message failed when the send itself failed ("Couldn't reach the server"); no entry means it was
+    /// sent but never came back in the chat. By pending message id.
+    var pendingReason: [String: String] = [:]
+    /// The pane a pending message goes to (a Session's Lead, a Worker), for Retry. Workspace agent messages have none.
+    @ObservationIgnored var pendingTarget: [String: String] = [:]
+    /// Failed pending messages already sent again by themselves once (`retryFailedPending`): after that it is up to you.
+    @ObservationIgnored var autoRetried: Set<String> = []
     /// Workspaces archived from the sidebar, by `archiveKey` (the root path, which outlives herdr's ids). Kept in
     /// UserDefaults; sending a message to an archived Workspace's agent unarchives it.
     var archivedWorkspaceKeys: Set<String> = []
@@ -654,6 +661,9 @@ final class AppStore {
             if !gone.isEmpty { pending[paneId] = p }
             for id in gone {
                 if pendingFailed.contains(id) { pendingFailed.remove(id) }
+                pendingReason[id] = nil
+                pendingTarget[id] = nil
+                autoRetried.remove(id)
                 pendingWire[id] = nil
             }
         }
@@ -961,6 +971,8 @@ final class AppStore {
         let msg = ChatMessage(id: "local-\(UUID().uuidString)", role: .user, text: reply?.text ?? trimmed,
                               ts: Date().timeIntervalSince1970 * 1000, replyTo: reply?.ref)
         pending[chatPane, default: []].append(msg)
+        pendingWire[msg.id] = trimmed
+        if AppStore.workspaceId(ofAgentPane: paneId) == nil { pendingTarget[msg.id] = paneId }
         // Talking to an archived Workspace's agent brings the Workspace back.
         if let ws = workspaces.first(where: { isArchived($0) && AppStore.agentPane($0.id) == paneId }) {
             unarchive(ws)
@@ -975,9 +987,9 @@ final class AppStore {
             return
         }
         Task {
-            do { try await api.prompt(paneId: paneId, text: trimmed) } catch {
-                pending[chatPane]?.removeAll { $0.id == msg.id }
-                report(error)
+            do { try await api.prompt(paneId: paneId, text: trimmed, clientId: msg.id) } catch {
+                // Kept, not dropped: it shows "Not sent" with Retry, and goes again by itself once the server is back.
+                failSend(msg.id, error)
             }
         }
     }
@@ -1196,6 +1208,7 @@ final class AppStore {
     // MARK: - Errors
 
     func report(_ error: Error) {
+        DevTrace.log(.error, "error: \(error.localizedDescription)")
         if case APIClient.APIError.decoding(let line) = error {
             DecodeDiagnostics.log(line)
             decodeFailures.append(line)

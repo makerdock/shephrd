@@ -9,6 +9,7 @@ import { closedContent } from '../workspace-agent/archive.ts';
 import { markActed } from '../workspace-agent/phase.ts';
 import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
+import { logSendFailure } from '../devlog/request-log.ts';
 import { claimClientId, clientIdOf, releaseClientId } from './client-ids.ts';
 
 /**
@@ -85,6 +86,7 @@ export function sessionChatRouter(fleet: Fleet) {
       res.json({ ok: true });
     } catch (err) {
       releaseClientId(scope, clientId);
+      logSendFailure(`session ${o.id}`, (err as Error).message);
       fail(res, err);
     }
   });
