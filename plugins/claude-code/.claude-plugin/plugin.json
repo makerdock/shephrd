@@ -1,5 +1,5 @@
 {
   "name": "shephrd",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Connects Claude Code agents in herdr to the Shephrd Mac app: Workspace agents supervise Projects, Project agents report plans, and anyone can run voice alignment interviews and book time on the calendar."
 }
