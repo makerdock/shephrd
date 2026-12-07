@@ -40,6 +40,9 @@ const MAX_ERR = 300;
  */
 export const BOX_SCRATCH_ROOTS = ['/tmp', '/data/tmp', '/data/workspace'] as const;
 
+/** The `case` patterns a real path in a box may match: the same roots the manifest allows, for the read and hash scripts. */
+const ROOT_CASE = ['"$home"/*', '"$work"/*', ...BOX_SCRATCH_ROOTS.map((r) => `'${r}'/*`), '"${TMPDIR:-/tmp}"/*'].join('|');
+
 export class PullError extends Error {}
 
 const b64 = (s: string) => Buffer.from(s, 'utf8').toString('base64');
@@ -165,7 +168,7 @@ export function readScript(slices: Slice[]): string {
   const lines = ['set -u', `home=$(realpath -e -- "$HOME" 2>/dev/null || printf %s "$HOME")`, `work=$(realpath -m -- '${WORK_ROOT}')`];
   lines.push('rd() {', '  f=$(printf %s "$1" | base64 -d)', '  r=$(realpath -e -- "$f" 2>/dev/null) || { echo SHEPHRD_PULL_ERR; return; }');
   lines.push('  [ "$r" = "$f" ] && [ -f "$r" ] && [ ! -L "$f" ] || { echo SHEPHRD_PULL_ERR; return; }');
-  lines.push('  case "$r" in "$home"/*|"$work"/*) ;; *) echo SHEPHRD_PULL_ERR; return ;; esac');
+  lines.push(`  case "$r" in ${ROOT_CASE}) ;; *) echo SHEPHRD_PULL_ERR; return ;; esac`);
   lines.push('  tail -c +$(( $2 + 1 )) -- "$r" | head -c "$3" | base64 -w0 | tr -d "\\n"; echo', '}');
   for (const s of slices) {
     const off = Math.max(0, Math.floor(s.offset));
@@ -271,3 +274,35 @@ export async function pullPath(provider: BoxProvider, boxId: string, rawPath: st
  * Session's mirror pane only, so a local pane can't publish from it.
  */
 export const cloudPullDir = (dataDir: string) => path.join(dataDir, 'cloud', 'pull');
+
+/**
+ * The hash script for `upload_artifact`: re-checks the file like a read does (its realpath equals the manifest's, a
+ * regular file, no symlink, inside the allowed roots), then prints `SHEPHRD_PULL_SHA <sha256> <size>` or
+ * `SHEPHRD_PULL_ERR`.
+ */
+export function hashScript(file: string): string {
+  return `set -u
+home=$(realpath -e -- "$HOME" 2>/dev/null || printf %s "$HOME")
+work=$(realpath -m -- '${WORK_ROOT}')
+f=$(printf %s '${b64(file)}' | base64 -d)
+r=$(realpath -e -- "$f" 2>/dev/null) || { echo SHEPHRD_PULL_ERR; exit 0; }
+[ "$r" = "$f" ] && [ -f "$r" ] && [ ! -L "$f" ] || { echo SHEPHRD_PULL_ERR; exit 0; }
+case "$r" in ${ROOT_CASE}) ;; *) echo SHEPHRD_PULL_ERR; exit 0 ;; esac
+printf 'SHEPHRD_PULL_SHA %s %s\n' "$(sha256sum -- "$r" | cut -d' ' -f1)" "$(stat -c %s -- "$r")"
+`;
+}
+
+/** Parse the hash script's stdout. Throws `PullError` on a refusal or anything malformed. */
+export function parseHash(stdout: string): { sha256: string; size: number } {
+  const m = /^SHEPHRD_PULL_SHA ([0-9a-f]{64}) (\d{1,15})$/m.exec(stdout);
+  if (!m) throw new PullError('the file changed or became unreadable in the box before it could be hashed');
+  return { sha256: m[1]!, size: Number(m[2]) };
+}
+
+/** One slice of a file as raw bytes, through the read script. Throws `PullError` like `readFiles`. */
+export async function readSlice(provider: BoxProvider, boxId: string, file: string, offset: number, length: number): Promise<Buffer> {
+  const slices = [{ file, offset, length }];
+  const out = await provider.exec(boxId, readScript(slices), { timeoutMs: 120_000 });
+  if (out.code !== 0) throw new PullError(`the box couldn't read the file (exit ${out.code})`);
+  return parseRead(out.stdout, slices)[0]!;
+}

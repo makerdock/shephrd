@@ -21,6 +21,7 @@ import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.
 import { systemTurn } from '../transcripts/notice.ts';
 import { QueryError, prodwatchQuery } from '../prodwatch/query.ts';
 import { requestForSession } from '../workspace-agent/ledger.ts';
+import { handoffRouter } from '../handoff/routes.ts';
 
 /**
  * The supervisor tools, called by the `shephrd` MCP server (plugins/claude-code/mcp/server.ts, also loaded by OpenCode)
@@ -44,6 +45,8 @@ const truncate = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}
 
 export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Scheduler) {
   const r = express.Router();
+  // File hand-off (handoff/): upload_artifact's chunk route and attach_release_asset.
+  r.use(handoffRouter(fleet));
 
   r.get('/hierarchy', (req, res) => {
     try {

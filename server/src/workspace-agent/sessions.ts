@@ -28,6 +28,7 @@ import { askHaiku } from './cheap-model.ts';
 import { firstMessageArgs, launchArgs, rolePreamble, setupWarning, trustWorktreeFolder, unattendedArgs, writePromptFile } from '../hierarchy/harness.ts';
 import { armSession } from './liveness.ts';
 import { hasCommits, refuseWorkspaceRoot } from '../worktrees/primary-guard.ts';
+import { inFlightFor, inFlightNote } from '../handoff/store.ts';
 import { CLOUD_FOOTER, closeCloud, cloudActed, spawnCloud } from '../cloud/session.ts';
 import { originDefault, originRepo } from '../cloud/repo.ts';
 import { type RunnerChoice, chooseRunner } from '../cloud/default-runner.ts';
@@ -543,6 +544,9 @@ async function closeNow(
   o: Orchestrator,
   opts: { reason: string; auto?: boolean; prs?: ClosedSession['prs']; discard?: boolean; stop?: boolean },
 ): Promise<CloseOutcome> {
+  // A file the Session is handing to Shephrd (upload_artifact) must land first, `discard` or not.
+  const uploading = inFlightFor({ orchestratorId: o.id, boxId: o.session?.cloud?.box });
+  if (uploading.length) return { closed: false, reason: `"${o.name}": ${inFlightNote(uploading)}.` };
   const { lead, cwd, isWorktree, main, branch, shared } = await closeTarget(fleet, o);
   if (lead?.status === 'working' && !opts.stop) return { closed: false, reason: `"${o.name}" is working right now; closing would cut it off.` };
   // A worktree another tab is in stays, so closing this tab loses nothing in it.

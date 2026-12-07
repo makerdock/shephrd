@@ -8,6 +8,7 @@
  * fake. Not used by the server itself.
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { FakeProvider } from './provider.ts';
@@ -136,6 +137,22 @@ export function fakeBoxes(): FakeBoxes {
         out.push(fs.readFileSync(r).subarray(Number(m[2]), Number(m[2]) + Number(m[3])).toString('base64'));
       }
       return ok(`${out.join('\n')}\nSHEPHRD_PULL_OK\n`);
+    },
+  });
+  // pull.ts hashScript (upload_artifact): the same re-check as a read, then sha256 and size.
+  provider.handlers.push({
+    match: 'SHEPHRD_PULL_SHA',
+    reply: (boxId, script) => {
+      const home = homes.get(boxId) ?? '/nonexistent';
+      const f = unb64(/f=\$\(printf %s '([^']*)'/.exec(script)![1]!);
+      try {
+        const r = fs.realpathSync(f);
+        if (r !== f || !fs.statSync(r).isFile() || !r.startsWith(`${home}/`)) return ok('SHEPHRD_PULL_ERR\n');
+        const buf = fs.readFileSync(r);
+        return ok(`SHEPHRD_PULL_SHA ${createHash('sha256').update(buf).digest('hex')} ${buf.length}\n`);
+      } catch {
+        return ok('SHEPHRD_PULL_ERR\n');
+      }
     },
   });
   return { provider, homes, execs };

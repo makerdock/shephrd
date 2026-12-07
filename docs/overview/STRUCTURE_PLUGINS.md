@@ -12,6 +12,7 @@ plugins/
                           `X-Shephrd-Pane: ${HERDR_PANE_ID:-}`). It has tools only in a Session of a Workspace with
                           Composio turned on; everywhere else it is an empty server (docs/API.md "Composio")
     mcp/shephrd-mcp.mjs   stdio MCP server, no deps; also used by OpenCode
+    mcp/upload-client.mjs chunked, resumable upload_artifact client for a local Session (handoff/routes.ts)
     mcp/cloud-call.mjs    the box side of the cloud return channel (`cloudCall`, `appendOutbox`, `takeLateNotes`), no
                           deps, nothing on import
     hooks/hooks.json      SessionStart → hooks/session-start.mjs; UserPromptSubmit, PostToolUse, Notification, Stop,

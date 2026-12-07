@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import readline from 'node:readline';
 import { appendOutbox, cloudCall } from './cloud-call.mjs';
+import { uploadFile } from './upload-client.mjs';
+import path from 'node:path';
 
 /**
  * The `shephrd` MCP server: supervisor tools for agents running in herdr panes (Claude Code, OpenCode, any MCP host).
@@ -47,7 +49,7 @@ const CLOUD_TIMEOUTS = { report_to_workspace: 15_000, report_plan: 15_000, reque
 const SPAWN_NOTE = "Shephrd is still starting it in its own cloud box (it can take several minutes, or the Mac may be asleep). Don't call it again: check `hierarchy` in a few minutes for the new pane.";
 const CLOUD_NOTES = { request_secret: SECRET_PENDING_NOTE, start_project: SPAWN_NOTE, spawn_worker: SPAWN_NOTE };
 /** A publish pulls the page out of the box first (up to 16 MB), so it may take longer than the default. */
-const CLOUD_LONG_TIMEOUTS = { publish_artifact: 180_000 };
+const CLOUD_LONG_TIMEOUTS = { publish_artifact: 180_000, upload_artifact: 20 * 60_000, attach_release_asset: 12 * 60_000 };
 
 /**
  * The box's own working directory, for the tools whose paths are the box's (`publish_artifact` `path`,
@@ -55,7 +57,7 @@ const CLOUD_LONG_TIMEOUTS = { publish_artifact: 180_000 };
  * relative path against this cwd **in the box**, never on the Mac. A report without media paths is sent unchanged.
  */
 function cloudArgs(name, args) {
-  if (name === 'publish_artifact' && args.path) return { ...args, cwd: process.cwd() };
+  if ((name === 'publish_artifact' || name === 'upload_artifact') && args.path) return { ...args, cwd: process.cwd() };
   if (name === 'report_to_workspace' && Array.isArray(args.media) && args.media.length) return { ...args, cwd: process.cwd() };
   return args;
 }
@@ -503,6 +505,40 @@ const TOOLS = [
       required: ['title'],
     },
     call: (a) => api('POST', '/artifacts', { ...a, cwd: process.cwd() }),
+  },
+  {
+    name: 'upload_artifact',
+    description:
+      "Hand a file (up to 200 MB: a release zip, a build, a log bundle) to the Shephrd server, which keeps it for 14 days, after you and your box are gone. It is streamed in chunks and resumes if the connection drops (call again with the same path to resume), and the sha256 is checked at the end. Returns `{id, path, sha256, size}`: pass the `id` to `attach_release_asset` to put it on a GitHub Release (your own token cannot upload release assets). A Session isn't closed, and its box isn't deleted, while an upload is running. A folder must be zipped or tarred first.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'The file: relative to your working directory, or absolute (inside your checkout, home, /tmp or the work dir).' },
+        purpose: { type: 'string', description: 'One line on what it is for, e.g. "Mac v0.2.1 release zip".' },
+      },
+      required: ['path'],
+    },
+    call: (a) => {
+      const file = path.resolve(process.cwd(), String(a.path ?? ''));
+      return uploadFile({ file, purpose: a.purpose, base: BASE, pane: PANE });
+    },
+  },
+  {
+    name: 'attach_release_asset',
+    description:
+      "Attach an uploaded file (`upload_artifact`'s id) to a GitHub Release, using the server's own `gh` login: the Release's `repo` must be one of this Workspace's repos. Give the release's `tag` (or its numeric `releaseId`). Replaces an asset of the same name unless `clobber: false`. Returns the repo, tag, asset name and its URL.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        artifactId: { type: 'string', description: 'The id upload_artifact returned (up-…).' },
+        repo: { type: 'string', description: 'owner/name, one of the Workspace\'s repos.' },
+        tag: { type: 'string', description: 'The release tag, e.g. v0.2.1.' },
+        releaseId: { type: 'number', description: 'The release\'s numeric id, instead of tag.' },
+        clobber: { type: 'boolean', description: 'Replace an existing asset of the same name. Default true.' },
+      },
+      required: ['artifactId', 'repo'],
+    },
+    call: (a) => api('POST', '/release-assets', a),
   },
   {
     name: 'list_artifacts',

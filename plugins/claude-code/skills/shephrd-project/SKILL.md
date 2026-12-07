@@ -203,6 +203,15 @@ slot today) with the questions as its `prompt`, and tell the user in one line th
   and answer, after you reported it `delivered` (above); and nothing left in your plan (no live Workers, no unmerged todos). While a fleet run is mid-way, report `progress` with where it stands.
 - Shephrd sees your tool calls live through the plugin's hooks, so you don't need to narrate routine steps.
 
+## Handing a file to the server (release zips, builds)
+
+Nothing on your box survives the Session, and your `GH_TOKEN` can't upload release assets. To deliver a file (a release
+zip, a build, a bundle), call `upload_artifact {path, purpose?}` (≤ 200 MB; resumable: after a failure call it again with
+the same path). It returns `{id, path, sha256, size}`; check `sha256` against your build's. Then
+`attach_release_asset {artifactId, repo, tag | releaseId}` attaches it to a GitHub Release with the server's own `gh`
+login, for this Workspace's repos only. The server keeps the file 14 days and won't close you or delete your box while an
+upload is running. Never ask the user to paste a token, and never copy files out through `exec` in base64.
+
 ## HTML artifacts (the in-app browser)
 
 `publish_artifact` puts a page you made in front of the user: the Mac app lists it on your Project and opens it in its
