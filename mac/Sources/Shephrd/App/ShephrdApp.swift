@@ -91,6 +91,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-needs-you-floating"), i + 1 < args.count { FloatingShellSnapshot.renderNeedsYouAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-orbs"), i + 1 < args.count { OrbSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-shell-steps"), i + 1 < args.count { ShellStepsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-streaming"), i + 1 < args.count { StreamingSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-rich"), i + 1 < args.count { RichSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-call"), i + 1 < args.count { CallSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-media"), i + 1 < args.count { MediaSnapshot.renderAndExit(to: args[i + 1]) }

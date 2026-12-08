@@ -59,6 +59,8 @@ interface Queued {
 
 /** Events that mean the agent is visibly working. */
 const ACTIVITY = /^(content\.|call\.|model\.|turn\.started|task\.)/;
+/** Events that change what the chat shows: text growing, a tool step starting or settling. */
+const CHAT = /^(content\.|call\.|turn\.settled)/;
 
 /** A send that failed because eve no longer has the session: answered by a fresh session. */
 export function isGoneSession(err: unknown): boolean {
@@ -159,7 +161,10 @@ export class EveBackend implements AgentBackend {
         this.events.sessionReady(this.session.id);
         delivery = await this.session.send(message, { turnPolicy: policy });
       }
-      for await (const ev of delivery.stream()) if (ACTIVITY.test(ev.type)) this.events.turnActivity();
+      for await (const ev of delivery.stream()) {
+        if (ACTIVITY.test(ev.type)) this.events.turnActivity();
+        if (CHAT.test(ev.type)) this.events.chatChanged?.();
+      }
       const result = await delivery.result();
       if (result.status === 'failed') errorDetail = result.error?.message ?? 'The turn failed';
       else if (result.status === 'awaiting-input') {

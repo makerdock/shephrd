@@ -63,6 +63,7 @@ function harness(opts: { gone?: Set<string>; status?: string; ensureFails?: bool
   const events: BackendEvents = {
     sessionReady: (id) => log.push(`ready:${id}`),
     turnActivity: () => log.push('activity'),
+    chatChanged: () => log.push('chat'),
     turnEnded: (err) => {
       ended.push(err);
       done();
@@ -95,6 +96,7 @@ describe('eve backend', () => {
     assert.match(h.sent[0]!.message, /^<shephrd-context now="x">ctx<\/shephrd-context>\n\nhello$/);
     assert.deepEqual(h.ended, [null, null]);
     assert.ok(h.log.includes('activity'));
+    assert.ok(h.log.includes('chat'), 'a text delta tells the agent to read the chat now, not at the next poll');
   });
 
   it('starts a fresh session when none is saved, and replaces one eve no longer has', async () => {

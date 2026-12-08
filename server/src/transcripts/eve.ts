@@ -127,9 +127,10 @@ export class EveFold {
         const existing = this.messages.find((m) => m.id === id);
         if (existing) {
           existing.text = afterRestart(existing.text + str(d.delta));
+          existing.streaming = true;
           return [withRich(existing, { streaming: true })];
         }
-        return [this.push(withRich({ id, role: 'assistant', text: afterRestart(str(d.delta)), ts }, { streaming: true }))];
+        return [this.push(withRich({ id, role: 'assistant', text: afterRestart(str(d.delta)), ts, streaming: true }, { streaming: true }))];
       }
       case 'content.completed': {
         const partId = str(d.partId);
@@ -144,6 +145,7 @@ export class EveFold {
             return [];
           }
           if (value !== null) existing.text = value;
+          delete existing.streaming;
           return [withRich(existing)];
         }
         if (!value?.trim()) return [];
@@ -199,14 +201,17 @@ export class EveFold {
         return [];
       }
       case 'turn.settled': {
+        // A reply cut off mid-text (a failed turn) is no longer arriving.
+        const stale = this.messages.filter((m) => m.streaming);
+        for (const m of stale) delete m.streaming;
         const spent = this.usage.get(str(d.turnId)) ?? this.usage.get(ev.scope?.turnId ?? '');
         if (spent) this.onTurnUsage?.(str(d.turnId), spent);
-        if (d.outcome !== 'failed') return [];
+        if (d.outcome !== 'failed') return stale.map((m) => withRich(m));
         const err = (d.error ?? {}) as { message?: unknown; code?: unknown };
         const id = `eve:turn:${str(d.turnId)}`;
         const msg = this.push({ id, role: 'assistant', text: `The turn failed: ${str(err.message) || str(err.code) || 'unknown error'}`, ts });
         this.apiErrors.add(id);
-        return [msg];
+        return [...stale, msg];
       }
       case 'session.ended':
         return [this.push({ id: `eve:ended:${ev.meta?.position?.line ?? ts}`, role: 'system', text: 'This conversation ended.', ts })];

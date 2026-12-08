@@ -593,7 +593,11 @@ struct MessageView: View {
         } else if message.role == .tool {
             // A tool result's images (a Read of a .png, a screenshot tool), under the same viewer as a reply's.
             let media = message.toolMedia
-            MediaGroup(items: media, siblings: media)
+            VStack(alignment: .leading, spacing: 8) {
+                // What the agent is doing, live: a row of its steps (the Mac's work block), then any images they returned.
+                if let tools = message.tools, !tools.isEmpty { ToolStepsRow(tools: tools) }
+                MediaGroup(items: media, siblings: media)
+            }
         } else if message.role == .user {
             UserBubble(text: message.text, pending: false, ack: message.ack, replyTo: message.replyTo, onQuote: onQuote,
                        time: showsTime ? message.ts : nil)
@@ -608,13 +612,14 @@ struct MessageView: View {
                     // Markdown, with any images and videos it names drawn inline (ChatMediaViews.swift).
                     MediaText(text: message.text)
                 }
+                if message.streaming == true { StreamingCaret() }
                 // Its choices, when it asked you to decide (ChatCards.swift).
                 if let d = message.decision, !d.choices.isEmpty, let workspaceId {
                     DecisionChoices(decision: d, workspaceId: workspaceId, showQuestion: message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 ArtifactChips(text: message.text)
-                // No list of its tool calls: the Mac folds them into a closed "Worked for … · N steps" block, and the
-                // phone already leaves out a Claude agent's `tool` turns. Only an OpenCode reply carried them here.
+                // Its tool calls are the `.tool` turns around it (`ToolStepsRow`), as the Mac folds them into a "Worked for … · N steps" block;
+                // only an OpenCode reply carried them in the reply itself.
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

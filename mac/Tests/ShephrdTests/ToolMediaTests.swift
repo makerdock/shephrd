@@ -19,13 +19,22 @@ final class ToolMediaTests: XCTestCase {
         XCTAssertTrue(m.showsOnPhone)
     }
 
+    func testStreamingFlagDecodes() throws {
+        XCTAssertEqual(try message(#"{"id":"s","role":"assistant","text":"Hel","ts":1,"streaming":true}"#).streaming, true)
+        XCTAssertNil(try message(#"{"id":"s","role":"assistant","text":"Hello","ts":1}"#).streaming)
+        // A flag this build can't read never costs the message.
+        XCTAssertEqual(try message(#"{"id":"s","role":"assistant","text":"Hi","ts":1,"streaming":"yes"}"#).text, "Hi")
+    }
+
     func testBadImagesDontDropTheToolCall() throws {
         let m = try message("""
         {"id":"w1","role":"tool","text":"","ts":1,"tools":[{"name":"Bash","hint":"ls","images":"nope"}]}
         """)
         XCTAssertEqual(m.tools?.first?.name, "Bash")
         XCTAssertTrue(m.toolMedia.isEmpty)
-        XCTAssertFalse(m.showsOnPhone)
+        // The phone shows the step itself (ToolStepsRow), image or not.
+        XCTAssertTrue(m.showsOnPhone)
+        XCTAssertFalse(try message(#"{"id":"w2","role":"tool","text":"","ts":1}"#).showsOnPhone)
     }
 
     func testTranscriptDrawsToolImagesAfterTheirWorkBlock() {

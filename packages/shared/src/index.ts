@@ -430,6 +430,8 @@ export interface ChatMessage {
   prUrl?: string;
   /** `text` split into markdown and validated ```ui blocks (rich-ui.ts). Absent when the text has no rich UI. */
   rich?: RichSegment[];
+  /** True while this reply is still arriving (the text grows): the apps show a caret. Absent once it is whole. */
+  streaming?: boolean;
   /**
    * The Workspace agent's acknowledgment of one of your messages (its chat only; absent everywhere else, and on
    * `[report]` / `[reminder]` turns). Derived on the server from the transcript and the agent's live status.

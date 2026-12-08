@@ -301,6 +301,7 @@ struct MessageView: View, Equatable {
                     // Markdown, with any images and videos it names drawn inline (ChatMediaViews.swift).
                     MediaText(text: message.text, workspaceId: workspaceId)
                 }
+                if message.streaming == true { StreamingCaret() }
                 // Its choices, when it asked the user to decide (DecisionButtons.swift).
                 if let d = message.decision, !d.choices.isEmpty {
                     DecisionButtons(decision: d, paneId: paneId ?? "", showQuestion: message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

@@ -31,6 +31,20 @@ describe('eve chat fold', () => {
     assert.deepEqual(f.messages.map((m) => [m.role, m.text]), [['assistant', 'Hello there.']]);
   });
 
+  it('flags a reply as streaming until its part completes or its turn settles', () => {
+    const f = new EveFold();
+    const [a] = f.apply(ev(0, 'content.delta', { partId: 'p1', kind: 'text', delta: 'Hel' }));
+    assert.equal(a!.streaming, true);
+    assert.equal(f.apply(ev(1, 'content.delta', { partId: 'p1', delta: 'lo' }))[0]!.streaming, true);
+    const [done] = f.apply(ev(2, 'content.completed', { partId: 'p1', kind: 'text', value: 'Hello.' }));
+    assert.equal(done!.streaming, undefined);
+    // A reply cut off by a failed turn stops streaming too, and the change is sent.
+    f.apply(ev(3, 'content.delta', { partId: 'p2', kind: 'text', delta: 'Partial' }));
+    const sent = f.apply(ev(4, 'turn.settled', { turnId: 't', outcome: 'failed', error: { message: 'x' } }));
+    assert.equal(f.messages.find((m) => m.id === 'eve:p2')!.streaming, undefined);
+    assert.ok(sent.some((m) => m.id === 'eve:p2'));
+  });
+
   it('names tools the Claude way, keeps shell output, and records the Session a spawn acted on', () => {
     const f = new EveFold();
     f.apply(ev(0, 'call.requested', { callId: 'c1', owner: { runId: 'r' }, capability: { kind: 'tool', name: 'run_command' }, input: { command: 'git status' } }));
