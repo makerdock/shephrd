@@ -282,14 +282,15 @@ struct TerminalTab: View {
 struct NewTabMenu: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
-    @State private var agent: TabAgentKind?
+    @State private var agent: NewProjectKind?
 
     var body: some View {
         Menu {
             Button { store.openTerminal(in: workspace) } label: { Label("Terminal", systemImage: "terminal") }
             Divider()
+            Button { agent = .instabox } label: { Label("Instabox Session…", systemImage: "cloud") }
             ForEach(TabAgentKind.allCases, id: \.self) { kind in
-                Button("\(kind.displayName) project…") { agent = kind }
+                Button("\(kind.displayName) project…") { agent = .local(kind) }
             }
         } label: {
             Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon)
@@ -299,24 +300,38 @@ struct NewTabMenu: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .padding(.bottom, 5)
-        .help("New tab: a Terminal on the server's machine, or a Project")
+        .help("New tab: a Terminal on the server's machine, an Instabox Session, or a local Project")
         .sheet(item: $agent) { kind in NewProjectSheet(workspace: workspace, kind: kind).environment(store).preferredColorScheme(.dark) }
     }
 }
 
-extension TabAgentKind: Identifiable { var id: String { rawValue } }
+/// What the + menu's agent entries start.
+enum NewProjectKind: Identifiable {
+    case local(TabAgentKind)
+    /// A cloud Session: Claude Code in its own Instabox box, on its own branch, ending in a PR.
+    case instabox
+
+    var id: String { switch self { case .local(let k): k.rawValue; case .instabox: "instabox" } }
+    var title: String { switch self { case .local(let k): "New \(k.displayName) project"; case .instabox: "New Instabox Session" } }
+    var detail: String {
+        switch self {
+        case .local: "It starts as a tab on this machine with this as its first message."
+        case .instabox: "Claude Code in its own Instabox box, on its own branch, ending in a PR. Needs Instabox on in Settings."
+        }
+    }
+}
 
 private struct NewProjectSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     var workspace: Workspace
-    var kind: TabAgentKind
+    var kind: NewProjectKind
     @State private var prompt = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("New \(kind.displayName) project").font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
-            Text("In \(workspace.displayName). It starts as a tab with this as its first message.").font(Theme.font(12)).foregroundStyle(Theme.text)
+            Text(kind.title).font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
+            Text("In \(workspace.displayName). \(kind.detail)").font(Theme.font(12)).foregroundStyle(Theme.text)
             TextEditor(text: $prompt)
                 .font(Theme.font(13)).scrollContentBackground(.hidden)
                 .padding(8).frame(height: 120)
@@ -325,7 +340,11 @@ private struct NewProjectSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Start") {
-                    store.startProject(in: workspace, prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind)
+                    let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                    switch kind {
+                    case .local(let k): store.startProject(in: workspace, prompt: text, kind: k)
+                    case .instabox: store.startProject(in: workspace, prompt: text, cloud: true)
+                    }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

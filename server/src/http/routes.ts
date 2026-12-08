@@ -28,6 +28,7 @@ import { slackSummaryRouter } from '../slack/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
 import { RootError, openWorkspaceRequest } from '../workspaces/open.ts';
 import { startProject } from '../hierarchy/projects.ts';
+import { startCloudTab } from '../tabs/cloud-tab.ts';
 import { onHarnessSettingsChange, readHarnessSettings } from '../settings.ts';
 import { Interviews } from '../alignment/interview.ts';
 import { Scheduler } from '../calendar/scheduler.ts';
@@ -362,7 +363,10 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.post('/workspaces/:id/tabs', async (req, res) => {
     const ws = fleet.state.workspaces.find((w) => w.id === req.params.id);
     if (!ws) return void res.status(404).json({ error: 'Workspace not found' });
-    const kind = (req.body?.kind ?? readHarnessSettings().orchestrator) as TabAgentKind;
+    const cloudRunner = req.body?.runner === 'cloud';
+    if (req.body?.runner !== undefined && req.body.runner !== 'cloud' && req.body.runner !== 'local') return void res.status(400).json({ error: "runner must be 'cloud' or 'local'" });
+    const kind = (req.body?.kind ?? (cloudRunner ? 'claude' : readHarnessSettings().orchestrator)) as TabAgentKind;
+    if (cloudRunner && kind !== 'claude') return void res.status(400).json({ error: 'An Instabox Session runs Claude Code only.' });
     if (!TAB_KINDS.includes(kind)) return void res.status(400).json({ error: `kind must be one of ${TAB_KINDS.join(', ')}` });
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
     if (!prompt) return void res.status(400).json({ error: 'prompt is required' });
@@ -371,6 +375,10 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
       images = checkImages(req.body?.images);
     } catch (err) {
       return void res.status(400).json({ error: (err as Error).message });
+    }
+    if (cloudRunner) {
+      const out = await startCloudTab(ws, prompt);
+      return void res.status(out.status).json(out.body);
     }
     try {
       const imagePaths = await saveImages(images);
