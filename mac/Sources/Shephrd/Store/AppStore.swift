@@ -1090,10 +1090,11 @@ final class AppStore {
 
     /// Starts a Project: a new tab whose agent gets `prompt` as its first Message. `kind` nil → the server's configured
     /// `orchestrator` primary harness (`HarnessSettings`), Claude Code until changed in Settings → General.
-    func startProject(in ws: Workspace, prompt: String, kind: TabAgentKind? = nil) {
-        if demo { toast = "Starting a new \(kind?.displayName ?? "agent") project tab (demo)"; return }
+    /// `cloud`: an Instabox Session (a box of its own) instead of a local tab.
+    func startProject(in ws: Workspace, prompt: String, kind: TabAgentKind? = nil, cloud: Bool = false) {
+        if demo { toast = "Starting a new \(cloud ? "Instabox" : kind?.displayName ?? "agent") project tab (demo)"; return }
         Task {
-            do { _ = try await api.newProject(workspaceId: ws.id, kind: kind, prompt: prompt) } catch { report(error) }
+            do { _ = try await api.newProject(workspaceId: ws.id, kind: kind, prompt: prompt, cloud: cloud) } catch { report(error) }
         }
     }
 
