@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// What the server adds to a Workspace's artifacts beyond the list the store keeps live: comment counts, a missing entry
-/// page and the public link (`GET /api/public-host/artifacts`, localhost only). Read on appear and whenever the list changes.
+/// page and the public link (`GET /api/public-host/artifacts`, full scope over the LAN). Read on appear and whenever the list changes.
 @MainActor
 @Observable
 final class WorkspaceArtifactsModel {
@@ -13,7 +13,7 @@ final class WorkspaceArtifactsModel {
         if let extras { self.extras = Dictionary(extras.items.map { ($0.artifact.id, $0) }, uniquingKeysWith: { a, _ in a }) }
     }
 
-    /// A remote server answers 404 here (the route is not on the LAN): the rows then simply carry no counts or links.
+    /// A failed read leaves the rows without counts or links.
     func load(_ store: AppStore, workspaceId: String) async {
         guard !store.demo else { return }
         let r = try? await store.api.send(WorkspaceArtifacts.self, "GET", "public-host/artifacts", query: [URLQueryItem(name: "workspace", value: workspaceId)])

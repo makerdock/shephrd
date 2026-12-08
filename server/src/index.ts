@@ -15,7 +15,7 @@ import { LanListener } from './lan/listener.ts';
 import { lanRouter } from './lan/routes.ts';
 import { deliverToWorkspaceAgent } from './public-host/delivery.ts';
 import { PublicHost } from './public-host/listener.ts';
-import { publicHostRouter } from './public-host/routes.ts';
+import { publicHostArtifactsRouter, publicHostRouter } from './public-host/routes.ts';
 import { instaboxKeys, keysRouter } from './secrets/keys-routes.ts';
 import { Apns } from './notify/apns.ts';
 import { wireNotifications } from './notify/wire.ts';
@@ -121,6 +121,8 @@ const publicHost = new PublicHost({
   },
 });
 app.use('/api/public-host', publicHostRouter(publicHost));
+// The Workspace's artifact list for the Mac (no password in it): on the API router, so a full-scope LAN device gets it, a phone does not.
+api.use('/public-host', publicHostArtifactsRouter(publicHost));
 // Settings → Keys & secrets (secrets/keys-routes.ts): on the API router, so the LAN app's allowlist and denylist apply.
 api.use(keysRouter({ devices: () => lan.status().devices, instabox: instaboxKeys }));
 app.use('/api', api);

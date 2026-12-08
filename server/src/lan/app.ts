@@ -102,6 +102,7 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   subtree('GET', '/api/artifacts/:id'),
   // An artifact's quick actions: read them, and run one by index. The body is `{index, version}`, never text: the
   // server sends the action's own prompt to the artifact's owner, so the phone can only replay what the artifact offers.
+  // (`/api/public-host/artifacts`, the Mac's Workspace list with comment counts and public links, is full scope only: not here.)
   route('GET', '/api/artifact-actions/:id'),
   route('POST', '/api/artifact-actions/:id'),
   // Skills, read-only: the registry overview and a Workspace's project skills. Every write stays on localhost.
