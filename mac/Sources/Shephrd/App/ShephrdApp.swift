@@ -32,6 +32,7 @@ import SwiftUI
 /// `--render-machines <dir>` renders the Machines page from fixtures to machines.png, then exits.
 /// `--render-mac-mode <dir>` renders onboarding's "How should this Mac run Shephrd?" and Settings' mode row (fixtures), then exits.
 /// `--render-updates <dir>` renders Settings → Updates in each state (fixtures), then exits.
+/// `--render-terminal <dir>` renders the Terminal window (a session, a running command, stopped, worst-case output, no token, shell ended) from fixtures, then exits.
 /// `--render-dev <dir>` renders the Developer Tools tabs (App logs, Requests, Server logs, a worst-case burst) and a failed-then-retried send (fixtures), then exits.
 /// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
 /// `--render-prodwatch-settings <dir>` renders Settings → Prod watch (detect-only, empty, on) from fixtures, then exits.
@@ -149,6 +150,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-workspace-drawer"), i + 1 < args.count { WorkspaceDrawerSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-artifacts"), i + 1 < args.count { WorkspaceArtifactsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-terminal"), i + 1 < args.count { TerminalSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-dev"), i + 1 < args.count { DevSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-mismatch"), i + 1 < args.count { VersionMismatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
@@ -219,6 +221,9 @@ struct ShephrdApp: App {
         // Dev mode (Settings → General): this app's log, its requests and the server's log. Opened from the View menu.
         Window("Developer Tools", id: "dev") { DevRoot().environment(registry) }
             .defaultSize(width: 980, height: 620)
+        // A shell on the machine running the server (View → Terminal): its own window, so it sits beside any page.
+        Window("Terminal", id: "terminal") { TerminalRoot().environment(registry) }
+            .defaultSize(width: 860, height: 520)
     }
 }
 
@@ -262,6 +267,8 @@ struct ShephrdCommands: Commands {
             Button("Developer Tools") { openWindow(id: "dev") }
                 .shortcut(.devTools)
                 .disabled(!devMode)
+            Button("Terminal") { openWindow(id: "terminal") }
+                .shortcut(.terminal)
             // The floating shell (`LayoutPrefs`): ⌃⌘S is macOS's sidebar shortcut (⌘S stays Save's).
             Button("Toggle Sidebar") { layout?.toggleSidebar() }
                 .shortcut(.toggleSidebar)

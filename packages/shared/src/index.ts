@@ -9,6 +9,7 @@ export { OUTBOX_PROTOCOL_VERSION } from './cloud.ts';
 export type { CloudCall, CloudReply, SpawnWorkerResult } from './cloud.ts';
 export type * from './shephrd.ts';
 export type * from './devlog.ts';
+export type * from './terminal.ts';
 export type * from './playbook.ts';
 export type * from './rich-ui.ts';
 export type * from './lan.ts';
