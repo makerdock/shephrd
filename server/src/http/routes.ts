@@ -65,6 +65,7 @@ import { migrationRouter } from '../machine-move/routes.ts';
 import { loadGuard, localSlots, userLimit } from '../system/live.ts';
 import { systemRouter } from '../system/routes.ts';
 import { machinesRouter } from '../machines/routes.ts';
+import { terminalRouter } from '../terminal/routes.ts';
 
 /** Keys the UI may send to a blocked agent (approval menus, interrupts). */
 /** Harnesses a tab opened from the app can start. */
@@ -509,6 +510,8 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));
   r.use(artifactRouter(fleet));
+  // Shells on this machine: the Mac app's Terminal (terminal/routes.ts). Full-scope devices only over the LAN.
+  r.use(terminalRouter());
   r.use('/mcp', mcpRouter(fleet, interviews, scheduler));
 
   r.post('/pa/cancel', async (_req, res) => {
