@@ -115,3 +115,19 @@ stay local, and the tab's hover says so. Fix it once: run `instabox login` on th
 
 Your last `nomac-run.sh` had `--done`. That is all: if you forgot, the lease times out and the Mac idles out by itself. Check
 `nomac credits` before long runs, and ask the user before spending more than a few dollars.
+
+## Release builds: hand the zip to the server
+
+A Session that builds a release zip on its box (Mac app via the helper above, then `nomac-out/`) must not try to attach
+it to the GitHub Release itself: the box's `GH_TOKEN` can't upload release assets, and the box is deleted when the
+Session is closed after `delivered`. Hand it to the server instead:
+
+1. `upload_artifact {path: "nomac-out/Shephrd-0.2.1.zip", purpose: "Mac v0.2.1 release"}` (up to 200 MB; it resumes if
+   interrupted, so just call it again with the same path). It returns `{id, path, sha256, size}`: compare `sha256` with the
+   one the build printed.
+2. `attach_release_asset {artifactId: <id>, repo: "<owner>/<repo>", tag: "v0.2.1"}`: the server runs `gh release
+   upload` with its own login, for this Workspace's repos only. Then check the release lists the asset.
+3. Only then report `delivered`. The Session is kept open while an upload runs; the file stays on the server for 14 days
+   either way, so the Workspace agent can run step 2 itself (it has the same tool) if you were closed first.
+
+Never ask the user for a GitHub token and never copy a file out of a box through `instabox exec` in base64 chunks.

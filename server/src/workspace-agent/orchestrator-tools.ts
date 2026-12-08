@@ -6,6 +6,7 @@ import { compactArtifact, listArtifacts } from '../artifacts/store.ts';
 import type { Fleet } from '../fleet.ts';
 import { createMeeting, readMeeting } from '../store/meetings.ts';
 import { getRequest, recallAsync, remember, saveRequest } from './ledger.ts';
+import { attachReleaseAsset } from '../handoff/release.ts';
 import { closeSession, readAgentText, sendToSession, resolveRunner, spawnSession } from './sessions.ts';
 import { reopenSession } from './archive.ts';
 import { mergePr } from './attention.ts';
@@ -535,6 +536,25 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
               const roots = [ws.root, ...ws.orchestrators.map((o) => o.session?.path), ...tempRoots()].filter((r): r is string => !!r);
               const pub = { workspaceId: ws.id, orchestratorId: null, ownerName: 'Workspace agent', isWorkspaceAgent: true, roots };
               return text(JSON.stringify(publishReply(publishAndAnnounce(ctx.fleet, { ...a, cwd: ws.root ?? undefined }, pub))));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        def(
+          'attach_release_asset',
+          "Attach a file a Session uploaded (`upload_artifact`'s id, `up-…`) to a GitHub Release with the server's own `gh` login. `repo` must be one of this Workspace's repos; give the release `tag` or `releaseId`. Replaces a same-named asset unless `clobber: false`. Use it for a release zip a cloud Session built: its box has no token that can upload assets.",
+          {
+            artifactId: z.string().describe('The id upload_artifact returned (up-…).'),
+            repo: z.string().describe('owner/name, one of this Workspace\'s repos.'),
+            tag: z.string().optional().describe('The release tag, e.g. v0.2.1.'),
+            releaseId: z.number().optional().describe('The release id, instead of tag.'),
+            clobber: z.boolean().optional(),
+          },
+          async (a) => {
+            try {
+              const ws = ctx.ws();
+              return text(JSON.stringify(await attachReleaseAsset({ ...a, workspaceId: ws.id, workspaceRoot: ws.root ?? null })));
             } catch (err) {
               return text((err as Error).message);
             }

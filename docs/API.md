@@ -1535,6 +1535,25 @@ CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: s
   core-side paths, so cards and chat show it. A media path that can't be pulled (wrong type, oversize, outside, missing)
   is dropped, never forwarded, and named in the reply's `mediaSkipped`; the rest goes through. A report without media
   paths is the same single POST as before (the box `cwd` is dropped). The plugin waits up to 180 s for a publish.
+- **File hand-off (`upload_artifact`, `attach_release_asset`).** A Session hands a file (a release zip built in its box)
+  to the server, which keeps it and can attach it to a GitHub Release with its own `gh` login (a box's `GH_TOKEN` is a
+  proxy placeholder that gets 401 on uploads.github.com, and the server's tokens never go to a box). Files live in
+  `<dataDir>/artifacts/<requestId>/<id>/<name>` (`up-<hex>` ids; `<id>.json` record, `<id>.part` while open), at most
+  **200 MB**, kept **14 days** (open parts a day; swept on start and every 6 h). Routes (as the caller's pane):
+  `POST /mcp/uploads {name, size, sha256, purpose?}` → `{id, received, size, chunkBytes}` (the same file from the same
+  Session finds its open upload: that is the resume); `GET /mcp/uploads/:id`; `POST /mcp/uploads/:id/chunk?offset=N`
+  (`application/octet-stream`, ≤ 5 MB; a wrong offset is 409 with `received`); `POST /mcp/uploads/:id/complete` →
+  `{id, path, sha256, size}`, or 422 `sha256 mismatch` (nothing is kept). Only the Session that made an upload (or the
+  Workspace agent of its Workspace) can touch it. `POST /mcp/release-assets {artifactId, repo, tag | releaseId,
+  clobber?}` runs `gh release upload` on the server; `repo` must be one of the caller's Workspace's repos (403
+  otherwise), the file must be in the same Workspace, and `releaseId` is resolved to its tag first. In a box,
+  `upload_artifact {path, purpose?}` is a handler: the server hashes the file in the box, opens the upload, reads it in
+  4 MB slices over exec (the `pull.ts` scripts, re-checked each time), retries a failed slice with backoff and, when the
+  retries run out, keeps the part: calling again with the same path resumes (`resumedFrom` in the reply). A local
+  Session's plugin does the same over HTTP. **A Session is not closed (`closeSession`, even with `discard`) and its box
+  is not deleted (`CloudBoxes.close`, Worker release) while one of its uploads is in flight**: a lease while the box pull
+  runs, or a chunk in the last 2 minutes. The Workspace agent has `attach_release_asset` too. The plugin waits up to 20
+  min for an upload and 12 min for an attach.
 - **Workers and Projects from a box.** `spawn_worker` and `start_project` from a box go to `/mcp/workers` /
   `/mcp/projects` as the mirror pane, so scope decides exactly as for a local pane. A box never makes a box and never
   holds Instabox credentials: the core makes the new (sibling) box. Their body is only the tool's own fields, and the

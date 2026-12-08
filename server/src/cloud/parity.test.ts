@@ -284,6 +284,20 @@ const FIXTURES: Record<string, Fixture> = {
     note: 'In the box by `path` (pulled from the box); locally by `content`.',
   },
   list_artifacts: { caller: 'project', args: () => ({}), expect: 'ok', note: '' },
+  upload_artifact: {
+    caller: 'project',
+    args: () => ({ path: boxFile('out/parity.zip', 'parity bytes'), purpose: 'Parity' }),
+    expect: 'ok',
+    check: (r) => assert.match(r.id, /^up-[0-9a-f]{16}$/),
+    kind: 'handler (hash, open, read in chunks, complete)',
+    note: 'In the box the server pulls the file out in chunks; locally the plugin streams it over HTTP. Same `{id, path, sha256, size}`.',
+  },
+  attach_release_asset: {
+    caller: 'project',
+    args: () => ({ artifactId: 'up-0000000000000000', repo: 'acme/app', tag: 'v0.0.0' }),
+    expect: { error: /no uploaded file up-0000000000000000 in this Workspace/ },
+    note: 'Same refusal both ways (the real attach, the repo scope and gh are in handoff/handoff.test.ts).',
+  },
   add_routine: {
     caller: 'project',
     args: () => ({ title: 'Parity routine', question: 'Is the parity suite green?', everyMin: 60 }),
@@ -452,7 +466,7 @@ describe('cloud parity: every tool in tools/list', () => {
           const [cloudOut] = await Promise.all([mcp.cloud[fx.caller].call(name, args), fx.during?.(ctx)]);
           const ran = seen.slice(before).filter((s) => s.paneId === pane && !s.route.startsWith('/api/hooks/claude'));
           row.route = [...new Set(ran.map((s) => `${s.method} ${routeOf(s.route)}`))].join(', ');
-          assert.ok(ran.length > 0, `${name}: the call reached no route`);
+          assert.ok(ran.length > 0, `${name}: the call reached no route: ${cloudOut.text}`);
           const cloudRes = parse(cloudOut.text);
           if (fx.expect === 'ok') {
             assert.equal(cloudOut.isError, false, `${name} in a box: ${cloudOut.text}`);

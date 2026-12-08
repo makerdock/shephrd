@@ -25,6 +25,7 @@ import { type CallEntry, OUTBOX_ROUTES } from './outbox.ts';
 import type { BoxProvider } from './provider.ts';
 import { recordMacLease, recordMacStarter } from '../machines/nomac-macs.ts';
 import { requestSecretCall } from '../secrets/cloud.ts';
+import { uploadFromBox } from '../handoff/from-box.ts';
 import { PULL_ARTIFACT_MAX_BYTES, PULL_MEDIA_MAX_BYTES, PullError, checkCwd, cloudPullDir, pullPath, safeRel } from './pull.ts';
 
 export type CallMethod = 'GET' | 'POST';
@@ -353,6 +354,15 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   },
   publish_artifact: { method: 'POST', route: () => `${MCP}/artifacts`, handler: publishFromBox },
   list_artifacts: get(`${MCP}/artifacts`),
+
+  // File hand-off (handoff/): a file in the box streams to the server in chunks (resumable, sha256-checked); the server
+  // then attaches it to a Release with its own gh login. Both slow, so detached handlers.
+  upload_artifact: { method: 'POST', route: () => `${MCP}/uploads`, timeoutMs: SPAWN_TIMEOUT_MS, handler: uploadFromBox },
+  attach_release_asset: detachedPost(`${MCP}/release-assets`, (a) => ({
+    ...pick(a, { artifactId: 40, repo: 140, tag: 100 }),
+    ...(typeof a.releaseId === 'number' || typeof a.releaseId === 'string' ? { releaseId: a.releaseId } : {}),
+    ...(typeof a.clobber === 'boolean' ? { clobber: a.clobber } : {}),
+  })),
   list_reminders: get(`${MCP}/reminders`),
 
   // One-way: the route's real response comes back.

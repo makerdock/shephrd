@@ -32,6 +32,7 @@ import { warmCheapModel } from './workspace-agent/cheap-model.ts';
 import { setupPath } from './setup/exec.ts';
 import { startLoadGuard } from './system/live.ts';
 import { registerLaunchers } from './system/launchers.ts';
+import { sweepUploads } from './handoff/store.ts';
 import { startWorktreeSweep } from './worktrees/live.ts';
 import { registryOf } from './skills/routes.ts';
 import { SkillsService } from './skills/service.ts';
@@ -55,6 +56,9 @@ startLoadGuard(fleet);
 registerLaunchers(fleet);
 // Session worktrees whose work is over (worktrees/): removed on start and hourly; unsure ones go on a Needs-you card.
 startWorktreeSweep(fleet);
+// Files Sessions handed over (handoff/): kept 14 days, swept on start and every 6 hours.
+sweepUploads();
+setInterval(() => sweepUploads(), 6 * 3600_000).unref();
 
 const app = express();
 app.disable('x-powered-by');

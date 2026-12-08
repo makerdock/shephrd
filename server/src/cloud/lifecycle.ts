@@ -10,6 +10,7 @@
  * close: unless discarding, read uncommitted / unpushed work over exec and refuse if there is any (or if the box can't
  *        be read). Then delete the box.
  */
+import { inFlightFor, inFlightNote } from '../handoff/store.ts';
 import { randomUUID } from 'node:crypto';
 import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from './caps.ts';
 import { type BoxPlan, readInstaboxPrefs } from './prefs.ts';
@@ -210,6 +211,9 @@ export class CloudBoxes {
     const box = mine.find((b) => b.id === boxId);
     if (!box) return { closed: true, deleted: false };
     if (!this.owns(box)) return { closed: false, reason: `the box ${boxId} was not made by this Shephrd instance, so it is left alone` };
+    // Never under an upload: the file is still being read out of the box (with or without `discard`).
+    const uploading = inFlightFor({ boxId });
+    if (uploading.length) return { closed: false, reason: `the box is ${inFlightNote(uploading).replace(/^it is /, '')}` };
     if (!opts.discard) {
       const out = await this.provider.exec(boxId, unpushedScript(repo), { timeoutMs: 60_000 }).catch(() => null);
       const facts = parseUnpushed(out?.code === 0 ? out.stdout : '');
