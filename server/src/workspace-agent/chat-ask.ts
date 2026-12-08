@@ -2,6 +2,7 @@ import type { AttentionCleared, AttentionItem, CardDedupeResult, OpenCardSummary
 import { SUPERVISOR_ID } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { getRequest, listChatRequests, newRequest, remember, saveRequest } from './ledger.ts';
+import { settleSkillDecision } from '../taught-skills/settle.ts';
 import { answerRecord, cardId, collectRefs, decisionItem, decisionRecord, matchReply, pendingChat, readAnswer, readDecision, resolveDecision } from './chat-cards.ts';
 import { ANSWERED_WINDOW_MS, type CardFacts, type CardPlan, type Explicit, decisionFacts, dedupeResult, itemFacts, planCard, prKeys, prLabel, replaceable } from './card-dedupe.ts';
 import { workspaceRepos } from './scope.ts';
@@ -234,6 +235,8 @@ export function replyToDecision(fleet: Fleet, workspaceId: string, text: string,
   const r = getRequest(hit.requestId);
   if (!r) return null;
   saveRequest(resolveDecision(r, hit.chosen));
+  // A skill's approval card: the pick publishes or rejects the draft (taught-skills/approval.ts).
+  settleSkillDecision(r.id);
   // The user's pick is a durable decision (memory/learn.ts).
   learnDecision(r);
   emitRequest(fleet, r);

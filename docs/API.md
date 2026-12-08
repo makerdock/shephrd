@@ -2259,6 +2259,17 @@ The apps show "☁︎ Instabox · Workers ☁︎ ×2 · NoMac" (header) or "☁�
 
 **Skills in boxes.** At start every box (Session or Worker) gets the built-ins plus each registry skill that is enabled, `cloud: true`, reviewed at its current hash and not in `DENIED_SKILLS` (`skills/cloud-spec.ts`; quarantined or unreviewed skills never sync). Installed into `~/.claude/skills/<name>` and `~/.agents/skills/<name>` with a `.shephrd-pin` marker. Boxes start with a fresh home, so this happens at every start. NoMac installs nothing: it is an exec target and `nomac sync` carries the committed worktree.
 
+## Taught skills
+
+Skills the user taught the Workspace agent in chat (`skill_save`, `skill_list`, `skill_get`, `skill_publish`), versioned in `shephrd.db`. A skill's first version is live at once; later versions are drafts until approved on a "Needs you" card (Approve / Reject) or here.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/api/workspaces/:id/taught-skills` | | `TaughtSkillSummary[]`: this Workspace's skills and the owner's · localhost and phone |
+| GET | `/api/workspaces/:id/taught-skills/:name` | | `TaughtSkillDetail`: every version, newest first · localhost and phone · 404 for another Workspace's skill |
+| POST | `/api/workspaces/:id/taught-skills/:name/versions/:version/approve` | | `TaughtSkillVersion`, now published; closes the card · localhost · 409 unless a draft · 404 for the owner's or another Workspace's skill |
+| POST | `/api/workspaces/:id/taught-skills/:name/versions/:version/reject` | | `TaughtSkillVersion`, now rejected; the live version is untouched · localhost |
+
 ## Skills
 
 Skills imported from skills.sh or GitHub into Shephrd's registry (`<dataDir>/skills/`), each Workspace's own project skills, and

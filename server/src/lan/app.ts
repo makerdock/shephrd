@@ -107,6 +107,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // Skills, read-only: the registry overview and a Workspace's project skills. Every write stays on localhost.
   route('GET', '/api/skills'),
   route('GET', '/api/workspaces/:id/skills'),
+  route('GET', '/api/workspaces/:id/taught-skills'),
+  route('GET', '/api/workspaces/:id/taught-skills/:name'),
   route('GET', '/api/lan/me'),
   route('GET', '/api/workspaces/known'),
   route('POST', '/api/workspaces'),
