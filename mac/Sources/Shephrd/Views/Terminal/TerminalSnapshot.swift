@@ -40,6 +40,7 @@ enum TerminalSnapshot {
         let cwd = home + "/work/shephrd"
         // The demo store's first Workspace gets the Terminal tab; the strip draws it next to its Projects.
         let store = AppStore(demo: true)
+        DemoData.load(into: store)
         guard let ws = store.selectedWorkspace else { exit(1) }
         store.terminalOrder[ws.id] = ["t1", "t2"]
         store.terminalSessions["t2"] = TerminalSession(cwd: home, home: home, output: "~ $ htop\n")
