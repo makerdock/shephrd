@@ -329,7 +329,7 @@ export function eveHandoff(messages: { role: string; text: string }[]): string {
 }
 
 /** The shell rule every driver without its own guarded shell gets: commands go through run_command. */
-const RUN_COMMAND_RULE = 'Shell: the terminal\'s own shell tool is denied. Run every shell command with the run_command tool instead — anything destructive is refused there.';
+export const RUN_COMMAND_RULE = 'Shell: the terminal\'s own shell tool is denied. Run every shell command with the run_command tool instead — anything destructive is refused there.';
 
 /** The handoff a session starts with: the one its predecessor was handed, then the predecessor's own, newest kept. */
 export function chainHandoff(earlier: string | null, latest: string): string {
