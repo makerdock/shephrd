@@ -263,7 +263,7 @@ struct TerminalTab: View {
                 .frame(maxHeight: .infinity)
                 Color.clear.frame(height: 2)
             }
-            .frame(width: 132, height: 36)
+            .frame(width: 164, height: 36)
             .background(TabShape().fill(selected ? Theme.surface : .clear))
             .contentShape(Rectangle())
         }
