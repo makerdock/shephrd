@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { RootError, checkRoot, knownRoots, checkRepoUrl, checkCloneParent, cloneRepo, openWorkspaceRequest } from './open.ts';
+import { RootError, checkRoot, knownRoots, checkRepoUrl, checkCloneParent, cloneRepo, openWorkspaceRequest, isGithubHttps, githubCloneError } from './open.ts';
 
 /** A fake home with: repo/ (git), plain/ (no .git), wt/ (a worktree: .git is a file), link → repo, and a repo outside. */
 describe('opening a Workspace: checkRoot / knownRoots', () => {
@@ -173,6 +173,24 @@ describe('cloning a Workspace', () => {
       return { workspaceId: 'w-cloned', root: root as string };
     }, clone);
     assert.equal(result.workspaceId, 'w-cloned');
+  });
+
+  it('gives gh to github.com HTTPS URLs only, and explains a missing login', async () => {
+    const seen: Record<string, unknown> = {};
+    const run = (url: string) => openWorkspaceRequest({ repoUrl: url, parentDir: home }, async (r) => ({ workspaceId: 'w', root: r as string }),
+      async (u, _p, _h, _r, opts) => { seen[u] = opts; return path.join(home, 'x'); }, () => '/usr/bin/gh');
+    await run('https://github.com/makerdock/waykit');
+    await run('https://example.com/org/repo.git');
+    await run('git@github.com:makerdock/waykit.git');
+    assert.equal((seen['https://github.com/makerdock/waykit'] as { gh?: string }).gh, '/usr/bin/gh');
+    assert.equal((seen['https://example.com/org/repo.git'] as { gh?: string }).gh, undefined);
+    assert.equal((seen['git@github.com:makerdock/waykit.git'] as { gh?: string }).gh, undefined);
+    assert.equal(isGithubHttps('https://github.com/a/b'), true);
+    assert.equal(isGithubHttps('https://github.com.evil.io/a/b'), false);
+    const msg = githubCloneError("fatal: could not read Username for 'https://github.com': terminal prompts disabled");
+    assert.match(msg, /wouldn’t let this login clone/);
+    assert.doesNotMatch(msg, /https:/);
+    assert.match(githubCloneError('fatal: unable to access: Could not resolve host'), /Could not clone the repository/);
   });
 
   it('refuses existing folders and dangling symlinks without invoking git or deleting anything', async () => {

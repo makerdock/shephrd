@@ -27,6 +27,7 @@ import { workspaceSkillsRouter } from '../skills/workspace-routes.ts';
 import { slackSummaryRouter } from '../slack/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
 import { RootError, openWorkspaceRequest } from '../workspaces/open.ts';
+import { which } from '../pa/acpx.ts';
 import { startProject } from '../hierarchy/projects.ts';
 import { onHarnessSettingsChange, readHarnessSettings } from '../settings.ts';
 import { Interviews } from '../alignment/interview.ts';
@@ -143,7 +144,7 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
    */
   r.post('/workspaces', async (req, res) => {
     try {
-      res.json(await openWorkspaceRequest(req.body, (root) => fleet.openWorkspace(root)));
+      res.json(await openWorkspaceRequest(req.body, (root) => fleet.openWorkspace(root), undefined, () => which('gh')));
     } catch (err) {
       if (err instanceof RootError) return void res.status(err.status).json({ error: err.message, workspaceId: err.workspaceId });
       fail(res, err);
