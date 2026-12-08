@@ -103,8 +103,8 @@ export class Shell extends EventEmitter<{ event: [TerminalEvent] }> {
       if (this.child !== child) return;
       this.close(`shell exited (${signal ?? `code ${code}`})`);
     });
-    // `trap :` keeps the shell alive when Ctrl-C kills the command it waits for.
-    child.stdin.write('trap : INT\n');
+    // stderr joins stdout in the shell itself, so the two stay in order. `trap :` keeps the shell alive when Ctrl-C kills the command it waits for.
+    child.stdin.write('exec 2>&1\ntrap : INT\n');
   }
 
   /** Run one command in the shell. */

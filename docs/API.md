@@ -181,6 +181,21 @@ Who can read it: the localhost listener (the guard), and over the LAN only a **f
 
 `POST /api/agents/:paneId/prompt` takes `clientId` too (like `/workspaces/:id/agent/messages`, `/sessions/:id/messages`, `/ideas/:id/messages`): a repeat of an id already taken (for an hour) answers `{ok: true, duplicate: true}` and types nothing; a send that failed gives its id back. The Mac keeps a message whose send failed ("Not sent: <reason>"), sends it again once by itself when the event stream reconnects (or ~4 s after a transient failure), then leaves Retry / Dismiss to you.
 
+## Terminal (a shell on the server's machine)
+
+`/api/terminals` gives the Mac app's Terminal window (View → Terminal, ⌥⌘T) a persistent shell on the machine running the server. It is a command runner, not a terminal emulator: `bash` on pipes (no PTY), so `cd` and exports persist between commands but vim, top and password prompts do not work. Wire types: `TerminalInfo`, `TerminalEvent` (`packages/shared/src/terminal.ts`).
+
+| Route | |
+|---|---|
+| `GET /terminals` | `TerminalInfo[]`: the open shells (`id`, `cwd`, `home`, `running`, `exit`, `seq`). |
+| `POST /terminals` `{cwd?}` | 201 `TerminalInfo`. `cwd` must be an existing folder (400 otherwise); default the home folder. At most 4 shells: a new one replaces the least recently used idle one (429 when all 4 are running something). |
+| `GET /terminals/:id/stream?since=<seq>` | Server-Sent Events of `TerminalEvent`: `hello` (the shell, and `truncated` when `since` is older than the kept scrollback), then the output after `since`, then live `output {seq, text}` (stdout and stderr merged in order, escape sequences and control bytes removed, a lone `\r` becomes a line break, batched about every 40 ms), `state {running, cwd, exit, command?}` when a command starts or ends, `closed {reason}`. The server keeps the last ~1 MB per shell, so a reconnect (`since` = last `seq`) or a reopened window replays what it missed. 404 once the shell is gone. |
+| `POST /terminals/:id/run` `{command}` | 202. One command at a time (409 while one runs), ≤ 32,000 characters (413), not blank (400), 404/410 for a closed shell. The command is `eval`ed in the shell with its stdin on `/dev/null`, so a command that reads input ends instead of hanging. A command that prints over 16 MB is stopped. |
+| `POST /terminals/:id/interrupt` | Ctrl-C: SIGINT to every process under the shell. A shell that ignores it for 3 s (a builtin loop) is killed and replaced in the same folder (`[did not stop; the shell was restarted]`, exit 130). |
+| `DELETE /terminals/:id` | Ends the shell and everything it started. |
+
+**Safety model.** The routes sit inside `apiRouter`, so they have exactly the access every other route has and no auth of their own, no new port and no way around `http/guard.ts`: on the app's listener, a loopback Host, no foreign Origin and `X-Shephrd: 1` on writes (a missing header answers `403 {"error":"missing X-Shephrd header"}`); over the LAN, a paired device's token (401 without) and **only a full-scope device** (it already drives agents with bypassed permissions): they are not on `LAN_ALLOWLIST`, so a phone-scoped device gets 404. A full-scope write lands in the LAN audit log like any other (method and path, never the command). A shell runs as the server's user and sees its environment. Output is sent as it is, not through `redact.ts`: it is the owner's own shell, and hiding what a command printed would be wrong. Command history is the app's, in memory, never stored by the server; commands are not logged. Idle shells nobody watches are closed after an hour, and all of them when the server stops. Tests: `server/src/terminal/terminal.test.ts`; a live round trip: `SHEPHRD_PORT=4959 node server/scripts/e2e-terminal.ts` against a scratch server.
+
 ## Harnesses
 
 A tab or Session runs one of four harnesses (`TabAgentKind`: `claude`, `codex`, `opencode`, `devin`), chosen by the app's

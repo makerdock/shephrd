@@ -61,7 +61,7 @@ export function terminalRouter() {
   r.get('/terminals/:id/stream', (req, res) => {
     let s: Shell;
     try {
-      s = find(req.params.id);
+      s = find(String(req.params.id));
     } catch (err) {
       return void res.status((err as TerminalError).status).json({ error: (err as Error).message });
     }
@@ -88,17 +88,17 @@ export function terminalRouter() {
   r.post('/terminals/:id/run', guarded((req, res) => {
     const command = req.body?.command;
     if (typeof command !== 'string') throw new TerminalError(400, 'command must be a string');
-    find(req.params.id).run(command);
+    find(String(req.params.id)).run(command);
     res.status(202).json({ ok: true });
   }));
 
   r.post('/terminals/:id/interrupt', guarded((req, res) => {
-    find(req.params.id).interrupt();
+    find(String(req.params.id)).interrupt();
     res.json({ ok: true });
   }));
 
   r.delete('/terminals/:id', guarded((req, res) => {
-    const s = shells.get(req.params.id);
+    const s = shells.get(String(req.params.id));
     if (!s) throw new TerminalError(404, 'no such terminal');
     s.close('closed');
     shells.delete(s.id);

@@ -58,6 +58,10 @@ The rich agent UI catalog, re-exported from `index.ts` (`export type *`) and car
 `Tone`, `Cell`, `ColumnKind`, `RowMark` and `Status`. The validator lives in `server/src/rich-ui/`, since this package has no
 runtime code. The Swift mirror is `mac/…/Models/RichUI.swift`, with `Ui`-prefixed names. The wire format is in `docs/API.md`.
 
+## terminal.ts
+
+`TerminalInfo`, `TerminalEvent` (`hello` / `output` / `state` / `closed`), `TerminalRunRequest`, `TerminalCreateRequest`: the server's shells (`/api/terminals`). Swift mirror: `mac/Sources/Shephrd/Models/Terminal.swift`.
+
 ## devlog.ts
 
 | `DevLogLevel` / `DevLogEntry` / `DevLogPage` | `GET /api/dev/logs` (docs/API.md "Dev mode"): one redacted server log line `{seq, ts, level, text, requestId?}` and a page of them with `next` and `gap`. Swift mirror in `mac/…/Models/DevLogWire.swift`. |
