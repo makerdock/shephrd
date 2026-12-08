@@ -32,7 +32,7 @@ struct WorkspaceArtifactItem: Codable, Hashable, Sendable {
     var publicUrl: String?
 }
 
-/// `GET /api/public-host/artifacts?workspace=<id>` (`WorkspaceArtifacts`): localhost only.
+/// `GET /api/public-host/artifacts?workspace=<id>` (`WorkspaceArtifacts`): localhost or a full-scope LAN token.
 struct WorkspaceArtifacts: Codable, Hashable, Sendable {
     var publicHostRunning: Bool
     @DefaultEmpty var items: [WorkspaceArtifactItem] = []
